@@ -2,8 +2,8 @@
 rollout for it.
 
 The incident (rollout log `rollout-1785804160.log`): a rollout pinned
-e83c545b3 was aborted at Phase 0 because laptop-host was unreachable (tailscale
-down) — `_run_preflight_fetch` treated "unreachable" and "fatal" identically and
+e83c545b3 was aborted at Phase 0 because laptop-host was unreachable (the private
+network was down) — `_run_preflight_fetch` treated "unreachable" and "fatal" identically and
 aborted the whole rollout over one host that was never going to be touched by it.
 The rule behind this change: ignore an offline machine, roll
 out the rest; the machine's watchdog pin-drift self-heal converges it to the pin
