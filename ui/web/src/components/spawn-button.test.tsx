@@ -976,7 +976,6 @@ describe("SpawnButton model dropdown", () => {
 
   // an earlier Task: picking a preset that carries a model (config.llm_model) must
   // override the previously selected model.
-
   it("preset with a model overrides the model picker and the spawn", async () => {
     vi.mocked(api.getSystemStatus).mockResolvedValue(singleMachineStatus());
     vi.mocked(api.getModels).mockResolvedValue(modelsWithMimo());
