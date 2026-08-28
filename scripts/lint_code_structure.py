@@ -180,6 +180,10 @@ _OVERSIZE_ALLOWED: dict[str, tuple[str, int, str]] = {
     # reconcile all share the session/registry primitives; the reconcile-split
     # refactor is tracked, not forgotten (an earlier Task pushed it over the line).
     "ava/watcher.py": ("#1", 500, "2026-12-31"),
+    # The converge step table — one aggregation of every bring-up step; the
+    # source-tree guard step pushed it over the ceiling. The
+    # step-split refactor is tracked, not forgotten.
+    "cli/commands/_converge.py": ("#1", 800, "2026-12-31"),
 }
 
 
