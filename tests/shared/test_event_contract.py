@@ -111,8 +111,9 @@ def test_category_projection_matches_telemetry_whitelist() -> None:
     # checkpoint_table_sizes and an earlier Task's repair audit raise it to 114;
     # agent_boot_failed raises it to 115; gate_auth_probe_failed
     # raises it to 116; the heartbeat circuit breaker adds the
-    # five breaker/emergency-compact kinds, raising it to 124.
-    assert len(_TELEMETRY_KINDS) == 124
+    # five breaker/emergency-compact kinds, raising it to 124; the watchdog
+    # respawn breaker adds respawn_breaker_open, raising it to 125.
+    assert len(_TELEMETRY_KINDS) == 125
 
 
 def test_checkpoint_table_sizes_payload_and_metric_disposition() -> None:
