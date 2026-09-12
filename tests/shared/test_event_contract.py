@@ -152,9 +152,10 @@ def test_category_projection_matches_telemetry_whitelist() -> None:
     # (an earlier Task's explicit shell-TTL renewal) raises it to 163;
     # exec_request_quarantine (an earlier issue's stale exec-evidence preservation)
     # raises it to 164; chrome_page_ttl_renewed (an earlier task's Chrome page TTL)
-    # raises it to 165.
+    # raises it to 165; compact_boundary_stamp (an earlier task's failed compact
+    # boundary anchor stamp) raises it to 166.
     assert "restart_cas_lost" not in _TELEMETRY_KINDS
-    assert len(_TELEMETRY_KINDS) == 165
+    assert len(_TELEMETRY_KINDS) == 166
 
 
 def test_delivery_wake_suppressed_payload_names_escalation_evidence() -> None:
