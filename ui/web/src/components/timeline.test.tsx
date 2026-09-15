@@ -4263,11 +4263,13 @@ describe("TimelineView sticky work block", () => {
       const toggle = screen.getByTestId("turn-toggle");
       expect(toggle.getAttribute("data-stuck")).toBe("true");
       expect(toggle.className).toContain("backdrop-blur-md");
-      // The stuck variant's paint-only edge seals replaced
-      // the plain shadow-xs: gutter + child-slit masks ride on box-shadow.
+      // The stuck variant's paint-only edge treatment (an earlier task,
+      // retuned by #3536): the gutter seal rides on box-shadow, the
+      // child-slit mask is a ::after band with the separator line at its bottom.
       expect(toggle.className).toContain("shadow-[");
       expect(toggle.className).toContain("16px_0_0_0_var(--background)");
-      expect(toggle.className).toContain("0_2px_0_0_var(--background)");
+      expect(toggle.className).toContain("after:border-b");
+      expect(toggle.className).not.toContain("0_2px_0_0_var(--background)");
     });
   });
 
