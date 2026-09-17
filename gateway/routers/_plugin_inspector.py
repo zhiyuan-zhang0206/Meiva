@@ -18,7 +18,8 @@ process registry.
 
 Resolution happens server-side because the payloads are *data*, not routes:
 a ``taskList`` widget lists the agent's active tasks (owned by the agent, not
-done/cancelled, newest first, complete). A widget with an empty payload drops
+done/cancelled, priority-ordered — P0 first, ties by task id — complete).
+A widget with an empty payload drops
 out of the response entirely (the panel's empty-section rule). Import errors are fail-soft (the plugin-load contract —
  ava_ledger incident, restated for plugins): a plugin
 whose ``inspector.py`` fails to import, or whose registration raises, is
@@ -107,16 +108,18 @@ def _load_inspect_widgets() -> list[InspectWidgetSpec]:
 
 
 def _resolve_tasks(cur: Cursor[Any], agent_id: int) -> list[InspectWidgetTask]:
-    """The agent's active tasks, newest first — the ``taskList`` payload.
+    """The agent's active tasks, priority-first — the ``taskList`` payload.
 
     "Active" = ``in_progress``; the system root is excluded by its NULL
-    owner. The list is complete — every active task renders; there is no
+    owner. Rows come rung-first: P0..P3 ascending, ties by id ascending
+    (an earlier task, rule — the panel's order must be
+    legible). The list is complete — every active task renders; there is no
     display cap. Each row carries its own
     ``priority`` (the P0..P3 stakes rung the console badges — an earlier task)."""
     cur.execute(
         "SELECT id, title, priority FROM agent_tasks "
         "WHERE owner = %s AND status = 'in_progress' "
-        "ORDER BY updated_at DESC, id DESC",
+        "ORDER BY priority ASC, id ASC",
         (agent_id,),
     )
     return [
