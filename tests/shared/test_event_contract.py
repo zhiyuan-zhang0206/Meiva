@@ -194,9 +194,11 @@ def test_category_projection_matches_telemetry_whitelist() -> None:
     # inbound reconcile (an earlier task: host_turn_reconcile_skipped +
     # host_turn_reconcile_failed) raises the current total to 193.
     # impersonation core-component death auto-stop (an earlier task:
-    # impersonation_aborted) raises the current total to 194.
+    # impersonation_aborted) raises the current total to 194; the update
+    # straggler reap (an earlier task: update_straggler_reaped +
+    # update_straggler_reap_settled) raises the current total to 196.
     assert "restart_cas_lost" not in _TELEMETRY_KINDS
-    assert len(_TELEMETRY_KINDS) == 194
+    assert len(_TELEMETRY_KINDS) == 196
 
 
 def test_delivery_wake_suppressed_payload_names_escalation_evidence() -> None:
