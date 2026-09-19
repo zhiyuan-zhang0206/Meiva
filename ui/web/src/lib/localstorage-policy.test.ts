@@ -27,7 +27,6 @@ const SETITEM_ALLOWLIST = new Set<string>([
 // useDefaultLayout (a per-viewport ratio persisted by the library itself).
 const AUTOSAVE_ALLOWLIST = new Set<string>([
   "components/fleet/fleet-view.tsx", // ava.fleet.split
-  "components/fleet/inbox-queue/index.tsx", // ava.fleet.queue-split (dir split, an earlier task)
   "components/home-layout.tsx", // home Agent Tree + Inspector panel split ratios
   "app/memory/graph/page.tsx", // ava.memory.graph.split (memory graph side panel, an earlier task)
 ]);
@@ -38,7 +37,6 @@ const ALLOWED_KEYS = new Set<string>([
   "ava.fleet.mobileTab",
   "ava.active.agent_id",
   "ava.fleet.split",
-  "ava.fleet.queue-split",
   "ava.memory.graph.split",
   "ava.home.columns.desktop",
   "ava.home.columns.mobile",
