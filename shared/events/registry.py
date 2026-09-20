@@ -598,7 +598,7 @@ _EVENTS_RUNTIME: dict[str, EventSpec] = {
     # node / process lifecycle
     "node_enter": _telemetry(
         "node_enter",
-        "LangGraph node entered — sink-filtered out of the events table; log files only",
+        "LangGraph node entered — sink-filtered out of the event stream; log files only",
         destination="file",
         tier="noise",
     ),
