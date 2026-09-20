@@ -172,7 +172,8 @@ class ObservabilitySettings(EnvSettings):
             "at the last data. The mirror prevents data loss, but visibility stops. "
             "`ava trace ship` refuses while off (one kill switch for the whole OTLP "
             "surface). There is no Postgres fallback: the PG events copy was retired "
-            "with the LGTM cutover and is a read-only archive. Applies "
+            "with the LGTM cutover and dropped with the archive cleanup "
+            ". Applies "
             "on the next process start."
         ),
         json_schema_extra={

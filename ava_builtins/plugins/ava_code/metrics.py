@@ -4,9 +4,9 @@
 PluginContext) to collect the registrations below for the rendered Ava Ops
 dashboard (``ava lgtm render``, an earlier task); the plugin name comes from the
 context. Query templates target the unified event stream in Loki
-(an earlier task: the PG ``events`` table is a frozen archive since the LGTM
-cutover — every metric reads the event stream through LogQL, the same read
-the core panels use, an earlier task).
+(an earlier task: the PG ``events`` table was frozen at the LGTM cutover and
+dropped with the archive cleanup — every metric reads the event stream
+through LogQL, the same read the core panels use, an earlier task).
 
 Query dialect: each template selects
 ``{service_name="unknown_service"}`` (the unified emitter's OTLP resource),

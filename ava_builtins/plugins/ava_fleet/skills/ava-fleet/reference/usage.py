@@ -10,8 +10,8 @@ carries.
 
 This fleet report retains the historical ledger and retained-log sources that the
 fleet dashboard's cost path uses since the LGTM cutover (an earlier task: the PG
-`events` table is a frozen archive, an earlier task, and this script no longer reads
-it):
+`events` table was frozen at the LGTM cutover and later dropped, an earlier task —
+this script no longer reads it):
 
 - a windowed request (`--since` / `--hours`) aggregates **pure Loki** over the
   window;

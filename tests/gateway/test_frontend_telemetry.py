@@ -8,8 +8,8 @@ instead of letting a misbehaving tab blow up the table.
 
 Runs on ava_test: POST a batch through TestClient, then assert the JSONL
 mirror lines (telemetry.sync() before reading — the emitter's drain thread
-writes asynchronously). The PG `events` copy is a read-only archive since the
-LGTM cutover (an earlier task close-C).
+writes asynchronously). The PG `events` copy was retired at the LGTM cutover
+(an earlier task close-C) and dropped with the archive cleanup.
 """
 
 from __future__ import annotations
