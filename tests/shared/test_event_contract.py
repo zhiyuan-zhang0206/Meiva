@@ -215,9 +215,10 @@ def test_category_projection_matches_telemetry_whitelist() -> None:
     # restart_config_normalized) raises it to 208; the daily debt-sweep dispatch
     # (an earlier task: debt_sweep_daily) raises it to 209; the CI-run observability
     # trio (an earlier task: ci_runs_daily / ci_workflow_window / ci_runs_run) raises
-    # it to 212; persistent Loki write-path throttling raises it to 213.
+    # it to 212; persistent Loki write-path throttling raises it to 213;
+    # schema_mismatch_blocked raises it to 214.
     assert "restart_cas_lost" not in _TELEMETRY_KINDS
-    assert len(_TELEMETRY_KINDS) == 213
+    assert len(_TELEMETRY_KINDS) == 214
     assert payload_keys("debt_sweep_daily") == (
         "day",
         "scan_status",
