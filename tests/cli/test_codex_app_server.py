@@ -23,7 +23,7 @@ from uuid import UUID
 import pytest
 from websockets.sync.server import Server, ServerConnection, unix_serve
 
-from cli.commands import codex_app_server
+from cli.commands.agents import codex_app_server
 
 THREAD_ID = UUID("0190a000-0000-429b-843c-f04a7eee8638")
 
