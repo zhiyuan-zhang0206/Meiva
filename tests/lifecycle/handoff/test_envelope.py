@@ -16,7 +16,7 @@ from uuid import UUID
 
 import pytest
 
-from shared.api_contracts.release_handoff import HandoffRefusedError, read_envelope
+from base.api_contracts.release_handoff import HandoffRefusedError, read_envelope
 
 _ID = "0190a000-0000-428b-8e3f-4d452859c20f"
 _EXECUTOR = {
