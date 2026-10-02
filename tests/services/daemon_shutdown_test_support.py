@@ -9,9 +9,9 @@ lands within a small bound and that the drain reached ``run()``'s cleanup, and
 carries its own kill deadline so the old unbounded shape fails as an assertion
 instead of hanging the suite.
 
-The shape was proven by the pitr base-candidate regression (an earlier task, PR
-#3045); this module hosts it for the sweep-B daemons and carries that
-regression too. The child stubs ``main()``'s boot gates that would
+The shape was first proven on a daemon with a multi-minute ``to_thread`` scan
+; this module hosts it for the sweep-B daemons (task
+
 need a live cluster (the schema version check); everything from signal wiring
 down is production code. A caller whose test must observe a precondition before
 the stop window opens hands ``spawn_child`` a ``pre_ready`` callable: the child
