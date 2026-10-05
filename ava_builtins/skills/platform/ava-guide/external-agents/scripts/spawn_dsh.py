@@ -40,6 +40,7 @@ import time
 from pathlib import Path
 
 import ava
+import base.paths
 from base.agents import AgentNotFound, AgentStatus, GatewayUnavailable
 from base.sessions import coding_session_owner
 from base.sessions.coding_session_owner_record import CodingSessionStatus
@@ -130,7 +131,7 @@ def _takeover_bootstrap_message(agent_id: int, name: str, brief: str) -> str:
     """Inline the briefing; a takeover reads no task or work file."""
     from ava.impersonation.launch import bootstrap_message
 
-    guide = _HERE.parents[4] / ".agents" / "skills" / "impersonator-guide" / "SKILL.md"
+    guide = base.paths.repo_root() / ".agents" / "skills" / "impersonator-guide" / "SKILL.md"
     return bootstrap_message(agent_id, name, "dsh", brief, guide)
 
 
