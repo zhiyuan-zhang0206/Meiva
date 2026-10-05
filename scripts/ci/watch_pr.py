@@ -1,5 +1,6 @@
-"""Reference watcher: watch a PR's CI and wake the agent once it settles.
+"""Optional Ava watcher: watch a PR's CI and wake the agent once it settles.
 
+This Ava lifecycle wrapper is optional; contributors can poll ci_utils.py directly.
 One-shot — delivers exactly one wake message, then exits. Launch it from an
 agent-profile process carrying the runner DB and Redis URLs with
 `ava.watcher.launch(code, timeout=..., name="ci-watch-<pr>")` right after
@@ -104,6 +105,7 @@ def wake(message: str) -> tuple[bool, int, str | None]:
     the full retry window. Return delivery, attempts, and failure cause.
     """
     delay = WAKE_BACKOFF_S
+    cause: str | None = None
     for attempt in range(1, WAKE_ATTEMPTS + 1):
         try:
             ava.agents.send_message(WATCHER_ID, message)

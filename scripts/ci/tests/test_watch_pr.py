@@ -1,6 +1,6 @@
-"""Hermetic tests for the ship-a-change reference CI watcher.
+"""Hermetic tests for the optional Ava CI watcher.
 
-`.agents/skills/ship-a-change/reference/ci_watcher.py` is a launched code string,
+`scripts/ci/watch_pr.py` is a launched code string,
 not an importable module: the launching agent reads the file, string-substitutes
 the placeholder assignments (REPO_ROOT / PR_NUMBER / CI_UTILS / WATCHER_ID), then
 hands the result to `ava.watcher.launch`. These tests exercise that same
@@ -23,8 +23,8 @@ from typing import Any
 
 import pytest
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-_TEMPLATE = _REPO_ROOT / ".agents" / "skills" / "ship-a-change" / "reference" / "ci_watcher.py"
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_TEMPLATE = _REPO_ROOT / "scripts" / "ci" / "watch_pr.py"
 # The substitution below pins PR_NUMBER = "1234"; the verdict file name follows
 # from it (the template's VERDICT_FILE).
 _VERDICT_NAME = "ci-verdict-1234.txt"

@@ -1,7 +1,7 @@
 """`base.packages.plugins.manifest` unit tests — manifest validation, range algebra,
 pyproject mirror check (the S1–S2 contract layer, an earlier task).
 
-Spec: `conventions/plugin-spec-v2.md`.
+Spec: `docs/conventions/plugin-spec-v2.md`.
 """
 
 from pathlib import Path
