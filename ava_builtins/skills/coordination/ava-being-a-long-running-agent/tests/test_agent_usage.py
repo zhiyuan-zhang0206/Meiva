@@ -10,7 +10,9 @@ from psycopg.types.json import Jsonb
 
 from base.telemetry import usage as reader
 
-usage = importlib.import_module("ava_builtins.skills.coordination.ava-watcher.scripts.agent_usage")
+usage = importlib.import_module(
+    "ava_builtins.skills.coordination.ava-being-a-long-running-agent.scripts.agent_usage"
+)
 
 
 def seed_agent(conn: psycopg.Connection, parent: int | None = None, *, fork: bool = False) -> int:
