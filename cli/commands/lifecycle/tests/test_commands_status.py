@@ -1,4 +1,4 @@
-"""Gateway status, source drift, release identity, and host readings; split from tests/cli/test_commands.py."""
+"""Gateway status, source drift, release identity, and host readings; split from tests/components/cli/test_commands.py."""
 
 from __future__ import annotations
 

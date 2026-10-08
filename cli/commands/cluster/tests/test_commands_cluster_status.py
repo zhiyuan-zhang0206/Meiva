@@ -1,4 +1,4 @@
-"""Cluster roster, status transport, resume checklist, and hold banners; split from tests/cli/test_commands.py."""
+"""Cluster roster, status transport, resume checklist, and hold banners; split from tests/components/cli/test_commands.py."""
 
 from __future__ import annotations
 
