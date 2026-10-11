@@ -137,9 +137,7 @@ class ObservabilitySettings(EnvSettings):
             "scores, stats-dashboard cost, inspect event history, Grafana) freeze "
             "at the last data. The mirror prevents data loss, but visibility stops. "
             "`ava trace ship` refuses while off (one kill switch for the whole OTLP "
-            "surface). There is no Postgres fallback: the PG events copy was retired "
-            "with the LGTM cutover and dropped with the archive cleanup "
-            ". Applies "
+            "surface). There is no Postgres fallback. Applies "
             "on the next process start."
         ),
         json_schema_extra={
