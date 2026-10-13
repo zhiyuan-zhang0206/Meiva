@@ -1,6 +1,6 @@
 """ava_syntax_fix Grafana metrics — declared, not registered.
 
-``base/telemetry/metrics/grafana_dashboard_supply`` imports this module and takes its
+``base/packages/dashboard_supply`` imports this module and takes its
 ``contribute()`` declaration for the rendered Ava Ops dashboard (``ava lgtm render``,
 an earlier task); the plugin name comes from the registry entry. Query templates target the unified event stream in Loki
 (an earlier task: the PG ``events`` table was frozen at the LGTM cutover and
