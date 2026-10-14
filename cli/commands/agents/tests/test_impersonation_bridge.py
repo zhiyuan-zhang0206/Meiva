@@ -20,10 +20,10 @@ import pytest
 import base.agents.impersonation as agents_impersonation
 from base.agents.impersonation.status import ImpersonationStatus
 from base.cluster.machine import MachineIdentity
+from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.db import Database
 from base.events.live.bus import EventBus
 from cli.commands.agents import impersonation_relay as relay
-from tests.fixtures.unit.identity import machine_identity as machine_identity
 
 LEASE_ID = UUID("0190a000-0000-4259-88d9-62f1bbbf1801")
 THREAD_ID = UUID("0190a000-0000-429b-843c-f04a7eee8638")
