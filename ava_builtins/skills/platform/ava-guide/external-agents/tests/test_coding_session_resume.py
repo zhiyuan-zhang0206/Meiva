@@ -20,14 +20,7 @@ from ava.shell.coding_tools import _claude_checks, _common, claude, codex
 from base.sessions import coding_session_owner
 from base.sessions.coding_session_owner_record import CodingSessionStatus
 
-_SKILL_DIR = (
-    Path(__file__).parents[3]
-    / "ava_builtins"
-    / "skills"
-    / "platform"
-    / "ava-guide"
-    / "external-agents"
-)
+_SKILL_DIR = Path(__file__).parents[1]
 _SESSION = "0190a000-0000-72e3-8fbf-19db3173764c"
 _OTHER = "0190a000-0000-716f-8ff1-2944ddd773b1"
 _STATUS_CARD = f"│  Directory:  /ws\n│  Session:                     {_SESSION}   │\n"
