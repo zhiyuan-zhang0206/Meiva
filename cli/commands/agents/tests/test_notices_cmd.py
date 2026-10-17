@@ -1,4 +1,4 @@
-"""`ava notices` — operator CLI over the notice queue.
+"""`meiva notices` — operator CLI over the notice queue.
 
 Monkeypatched base.host.net.http_dial + gateway base; asserts arg plumbing, filters,
 resolve actions and the clear flow.

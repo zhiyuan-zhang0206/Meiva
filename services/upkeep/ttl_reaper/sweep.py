@@ -2,7 +2,7 @@
 impersonation leases, plus the slow maintenance phases on durable cadences.
 
 One resident loop (`sweep_loop`) runs `sweep_round` every
-`AVA_TTL_REAPER_POLL_INTERVAL_SECONDS`. A round runs its phases in order; each
+`MEIVA_TTL_REAPER_POLL_INTERVAL_SECONDS`. A round runs its phases in order; each
 phase is a bounded batch, and a backlog drains over successive rounds:
 
 - **Pages** — the row is terminalized with ``expired_at`` (the reverse proxy
@@ -151,7 +151,7 @@ def reap_expired_pages_blocking(
                     agent_id,
                     f"Page {name!r} (agent {agent_id}) was reclaimed after its TTL "
                     "expired. Stop the page's HTTP server to release its port; "
-                    "re-show with ava.ui.show() to republish.",
+                    "re-show with meiva.ui.show() to republish.",
                 )
             else:
                 notify_owner(
@@ -160,7 +160,7 @@ def reap_expired_pages_blocking(
                     bus,
                     agent_id,
                     f"Page {name!r} (agent {agent_id}) was reclaimed after its TTL "
-                    "expired. Serve it again with ava.ui.serve() to republish.",
+                    "expired. Serve it again with meiva.ui.serve() to republish.",
                 )
             telemetry.emit(
                 "log",
