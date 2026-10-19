@@ -126,6 +126,24 @@ def test_identity_digest_depends_only_on_the_allocation_fields() -> None:
         digest(deadline=deadline.replace(tzinfo=None))
 
 
+# meiva:note
+# This vector is frozen on purpose: every stored version 2 allocation re-derives its
+# identity during recovery, so reordering the canonical lines, printing the deadline
+# with `str()` or changing how the agent id is encoded would refuse all of them.
+# Changing the canonical form needs a new `digest_version`, not a new value here.
+def test_the_identity_digest_canonical_form_is_frozen() -> None:
+    digest = exec_identity_digest(
+        request=UUID("0190a000-0000-4f1c-8b88-90f15ad3a32c"),
+        domain=UUID("0190a000-0000-47ba-8ac5-e8a1e2379d95"),
+        agent_id=6090,
+        generation=UUID("0190a000-0000-43c2-8e45-746ed840dea5"),
+        runtime_owner=UUID("0190a000-0000-43c3-8f6a-a404da11fb00"),
+        deadline=datetime(2026, 10, 19, 4, 58, 6, 146566, tzinfo=UTC),
+    )
+
+    assert digest == "a88f219f1918307ee979288f47e20887bc55d37e96b3f0cfa006f35b08b47c60"
+
+
 def test_a_legacy_row_decodes_as_payload_authoritative() -> None:
     legacy = {
         "request": str(uuid4()),
