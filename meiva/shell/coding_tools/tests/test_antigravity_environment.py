@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from base.agents.impersonation.host_transport import AntigravityServer
+from base.lm.harness.antigravity import AntigravityServer
 from meiva.shell.coding_tools import antigravity
 
 _CONVERSATION = "0190a000-0000-437e-867b-050591555e0a"
