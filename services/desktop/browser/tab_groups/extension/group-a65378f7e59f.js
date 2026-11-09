@@ -28,8 +28,8 @@
 // This file's NAME carries a hash of its content (see tab_groups/grouping.py):
 // Chrome caches an extension's service-worker script in the profile and keeps
 // running the cached copy when only the content changes.
-// meiva:link services/desktop/browser/docs/tab-groups.meiva.okf.md
-// meiva:link services/desktop/browser/docs/browser-session-restore.meiva.okf.md
+// meiva:link services/desktop/browser/docs/tab-groups.md
+// meiva:link services/desktop/browser/docs/browser-session-restore.md
 const MEIVA_TITLE = /^Meiva #\d+$/;
 
 // meiva:note
@@ -211,7 +211,7 @@ self.meivaUngroupLast = async (targetId, title) => {
 // browser restart does not always bring back: `pinned` and the tab group's title.
 // Read-only, and the only thing that looks at windows: the stop-time session
 // ledger is a record, never a plan to re-create tabs.
-// meiva:link services/desktop/browser/docs/browser-session-restore.meiva.okf.md
+// meiva:link services/desktop/browser/docs/browser-session-restore.md
 self.meivaLayout = async () => {
   const windows = await chrome.windows.getAll({ populate: true });
   const groups = await chrome.tabGroups.query({});
@@ -239,7 +239,7 @@ self.meivaLayout = async () => {
 // nothing. It never closes, unpins or ungroups a tab: restoring what was there must
 // not destroy what is. Tabs are matched by URL in strip order, so two tabs with the
 // same URL keep their own pin and group.
-// meiva:link services/desktop/browser/docs/browser-session-restore.meiva.okf.md
+// meiva:link services/desktop/browser/docs/browser-session-restore.md
 self.meivaApplyLayout = async (spec) => {
   const pins = spec.pins || [];
   const groups = spec.groups || [];
@@ -327,7 +327,7 @@ self.meivaApplyLayout = async (spec) => {
 // A Chrome restart and an extension update both start this worker from scratch.
 // Converging here means neither can leave an agent with two groups, without the
 // daemon having to remember anything.
-// meiva:link services/desktop/browser/docs/tab-groups.meiva.okf.md
+// meiva:link services/desktop/browser/docs/tab-groups.md
 const meivaSelfConverge = () => {
   self.meivaConvergeAll().catch(() => {});
 };
