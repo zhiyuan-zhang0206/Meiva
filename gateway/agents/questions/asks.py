@@ -10,15 +10,14 @@ from psycopg.rows import class_row, scalar_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
-from base.api_contracts.notice_question import ChoiceQuestion
+from base.api_contracts.question import ChoiceQuestion
 from base.api_contracts.user_delivery import AskMessage
 from base.db.transaction import write_transaction
 from base.events.notifications.publish import stage_question_asked, stage_question_resolved
 from gateway.agents.inbound_provenance import request_inbound_provenance
-from gateway.agents.notice_operations.keyed_operation import operation_key
-from gateway.agents.notice_operations.notices import existing_receipt, save_receipt
+from gateway.agents.keyed_operations import existing_receipt, operation_key, save_receipt
 from gateway.http.config import gateway_state
-from ops.lifecycle import publish_notice_posted, publish_notice_resolved
+from ops.lifecycle import publish_question_asked, publish_question_resolved
 
 router = APIRouter()
 
@@ -53,7 +52,7 @@ async def ask(
                 if cur.fetchone() is None:
                     raise HTTPException(404, "agent does not exist")
                 cur.execute(
-                    "INSERT INTO agent_notices (agent_id, title, content, question, source_verified_by) "
+                    "INSERT INTO agent_questions (agent_id, title, content, question, source_verified_by) "
                     "VALUES (%s,%s,%s,%s,%s) RETURNING id",
                     (
                         agent_id,
@@ -66,12 +65,12 @@ async def ask(
                 question_id = cur.fetchone()
                 if not isinstance(question_id, int):
                     raise TypeError("question insert must return an integer id")
-            stage_question_asked(conn, agent_id=agent_id, notice_id=question_id, title=body.title)
+            stage_question_asked(conn, agent_id=agent_id, question_id=question_id, title=body.title)
             save_receipt(conn, request.url.path, key, payload, {"id": question_id})
             return question_id
 
     question_id = await asyncio.to_thread(write)
-    await publish_notice_posted(gateway_state(request).bus, agent_id, question_id, body.title)
+    await publish_question_asked(gateway_state(request).bus, agent_id, question_id, body.title)
     return {"id": question_id}
 
 
@@ -96,7 +95,7 @@ async def close_ask(
                 return False
             with conn.cursor(row_factory=class_row(_CloseTarget)) as cur:
                 cur.execute(
-                    "SELECT title, resolution FROM agent_notices "
+                    "SELECT title, resolution FROM agent_questions "
                     "WHERE id=%s AND agent_id=%s FOR UPDATE",
                     (question_id, agent_id),
                 )
@@ -110,17 +109,17 @@ async def close_ask(
                 closed = target.resolution is None
                 if closed:
                     cur.execute(
-                        "UPDATE agent_notices SET resolved_at=now(), resolution='withdrawn' "
+                        "UPDATE agent_questions SET resolved_at=now(), resolution='withdrawn' "
                         "WHERE id=%s",
                         (question_id,),
                     )
             if closed:
                 stage_question_resolved(
-                    conn, agent_id=agent_id, notice_id=question_id, title=target.title
+                    conn, agent_id=agent_id, question_id=question_id, title=target.title
                 )
             save_receipt(conn, request.url.path, key, payload, payload)
             return closed
 
     if await asyncio.to_thread(write):
-        await publish_notice_resolved(gateway_state(request).bus, agent_id, question_id)
+        await publish_question_resolved(gateway_state(request).bus, agent_id, question_id)
     return {"id": question_id}

@@ -9,30 +9,30 @@ import { AutoExpandTextarea } from "@/components/ui/auto-expand-textarea";
 import { SendButton } from "@/components/ui/send-button";
 import { newOperationKey } from "@/lib/transport/operation-key";
 import { errMsg } from "@/lib/contracts/errors";
-import type { NoticeAnswer, OpenNotice, ResolveNoticeIn } from "@/lib/contracts/types";
+import type { QuestionAnswer, OpenQuestion, ResolveQuestionIn } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1 } from "@/lib/layout/layout";
 
-import { NoticeQuestionForm } from "./notice-question-form";
+import { QuestionForm } from "./question-form";
 import { useApi } from "@/lib/transport/transport-context";
 
-export function OpenNoticeDetail({
+export function OpenQuestionDetail({
   agentId,
-  notice,
+  question,
   onResolved,
   autoFocus = false,
   className,
 }: {
   agentId: number;
-  notice: OpenNotice;
+  question: OpenQuestion;
   onResolved?: () => void;
   autoFocus?: boolean;
   className?: string;
 }) {
   const client = useApi();
-  const t = useTranslations("noticeDetail");
+  const t = useTranslations("questionDetail");
   const [reply, setReply] = useState("");
-  const [structuredAnswer, setStructuredAnswer] = useState<NoticeAnswer | null>(null);
+  const [structuredAnswer, setStructuredAnswer] = useState<QuestionAnswer | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,35 +40,38 @@ export function OpenNoticeDetail({
   const inFlight = useRef(false);
   const attempt = useRef<{ intent: string; key: string } | null>(null);
 
+  // meiva:note
   // Focus the reply box on mount when asked. The parent keys this component by
-  // notice id, so a new notice replacing a resolved one re-focuses too.
+  // question id, so a new question replacing a resolved one re-focuses too.
   useEffect(() => {
     if (autoFocus) textareaRef.current?.focus();
   }, [autoFocus]);
 
-  // On success we do NOT clear `pending`: the resolve removes the open notice,
+  // meiva:note
+  // On success we do NOT clear `pending`: the resolve removes the open question,
   // so the caller (via onResolved) refetches and this component unmounts — a
   // sticky disabled state avoids a flash of re-enabled controls before it goes.
-  const run = async (body: ResolveNoticeIn, alreadyMsg: string, failVerb: string) => {
+  const run = async (body: ResolveQuestionIn, alreadyMsg: string, failVerb: string) => {
     if (pending || unavailable || inFlight.current) return;
     inFlight.current = true;
     setPending(true);
     setError(null);
     try {
-      const intent = JSON.stringify({ agentId, noticeId: notice.id, body });
+      const intent = JSON.stringify({ agentId, questionId: question.id, body });
       if (attempt.current?.intent !== intent) {
         attempt.current = { intent, key: newOperationKey() };
       }
+      // meiva:note
       // Retain this intent's key after failure so a manual retry recovers its
       // original reply. A changed action/body/target starts a distinct intent.
-      await client.resolveNotice(agentId, notice.id, body, attempt.current.key);
+      await client.resolveQuestion(agentId, question.id, body, attempt.current.key);
       setReply("");
       onResolved?.();
     } catch (e: unknown) {
       const msg = errMsg(e);
       const conflict = msg.includes("409");
       setError(conflict ? alreadyMsg : t("failed", { verb: failVerb, msg }));
-      if (conflict && notice.question) setUnavailable(true);
+      if (conflict && question.question) setUnavailable(true);
       setPending(false);
     } finally {
       inFlight.current = false;
@@ -77,14 +80,14 @@ export function OpenNoticeDetail({
 
   // meiva:note
   // One answer path for a question, reached from the Submit button and from Enter
-  // in the answer or choice Note field. NoticeQuestionForm builds the answer from its
+  // in the answer or choice Note field. QuestionForm builds the answer from its
   // own draft, so Enter does not wait for the round trip through structuredAnswer.
   // meiva:link ui/web/src/docs/frontend-components/enter-to-send.md
-  const submitAnswer = (answer: NoticeAnswer) =>
+  const submitAnswer = (answer: QuestionAnswer) =>
     void run({ action: "answer", answer }, t("noLongerAvailable"), t("submitAnswer"));
 
   const answer = () => {
-    if (notice.question) {
+    if (question.question) {
       if (structuredAnswer) submitAnswer(structuredAnswer);
       return;
     }
@@ -93,23 +96,23 @@ export function OpenNoticeDetail({
     void run({ action: "answer", reply: text }, t("alreadyAnswered"), t("send"));
   };
   const dismiss = () =>
-    void run({ action: "dismiss" }, t(notice.question ? "noLongerAvailable" : "alreadyDismissed"), t("dismiss"));
+    void run({ action: "dismiss" }, t(question.question ? "noLongerAvailable" : "alreadyDismissed"), t("dismiss"));
 
   return (
     <div className={cn("space-y-3 text-[13px]", className)}>
       <div className="space-y-1.5">
-        <h4 className="text-[13px] font-semibold leading-snug break-words"><ChatMarkdown content={notice.title} inline /></h4>
-        {notice.content && (
+        <h4 className="text-[13px] font-semibold leading-snug break-words"><ChatMarkdown content={question.title} inline /></h4>
+        {question.content && (
           <div className="text-[13px] break-words text-foreground/85">
-            <ChatMarkdown content={notice.content} />
+            <ChatMarkdown content={question.content} />
           </div>
         )}
       </div>
 
       <div className="space-y-1.5">
-        {notice.question ? (
-          <NoticeQuestionForm
-            question={notice.question}
+        {question.question ? (
+          <QuestionForm
+            question={question.question}
             pending={pending || unavailable}
             focusAnswer={autoFocus}
             onAnswerChange={setStructuredAnswer}
@@ -133,7 +136,7 @@ export function OpenNoticeDetail({
               onSend={answer}
               placeholder={t("answerPlaceholder")}
               disabled={pending}
-              aria-label={t("replyTo", { title: notice.title })}
+              aria-label={t("replyTo", { title: question.title })}
               className={cn("min-h-[3.25rem] rounded border border-input bg-background px-2 py-1.5 font-mono text-xs focus:border-primary disabled:opacity-50", FLEX_1)}
             />
             <SendButton

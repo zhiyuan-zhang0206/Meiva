@@ -5,49 +5,50 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 
 import { useApi } from "../transport/transport-context";
-import type { NoticeItem } from "../contracts/types";
+import type { QuestionItem } from "../contracts/types";
 
 // meiva:note
-// The unresolved-questions query (GET /api/notices).
-export const NOTICES_QUERY_KEY = ["notices"] as const;
+// The unresolved-questions query (GET /api/questions).
+export const QUESTIONS_QUERY_KEY = ["questions"] as const;
 
 // meiva:note
-// Wire shape of GET /api/notices as cached under NOTICES_QUERY_KEY.
-export interface NoticesFeedWire {
-  awaiting: NoticeItem[];
+// Wire shape of GET /api/questions as cached under QUESTIONS_QUERY_KEY.
+export interface QuestionsFeedWire {
+  awaiting: QuestionItem[];
 }
 
-export interface NoticesFeed {
-  // meiva:link meiva_builtins/plugins/meiva_fleet/docs/notify.md
+export interface QuestionsFeed {
+  // meiva:link meiva_builtins/plugins/meiva_fleet/docs/ask.md
   // meiva:note
   // Unresolved questions across the fleet, oldest first.
-  awaiting: NoticeItem[];
+  awaiting: QuestionItem[];
   // meiva:note
   // The fetch failed. Stale-while-error: `awaiting` keeps its last data; the
   //  view flags the failure so "no questions" is never indistinguishable from
   //  "couldn't load".
   error: boolean;
-  /** First load in flight with nothing loaded yet. */
+  // meiva:note
+  // First load in flight with nothing loaded yet.
   isLoading: boolean;
 }
 
-/** Ids dropped optimistically whose server snapshot may still list them: one
- *  refetch initiated after the drop is enough to revive a row until the
- *  server resolve lands. The deadline bounds how long a drop
- *  can hide a row when no confirmation ever arrives. */
+// meiva:note
+// Ids dropped optimistically whose server snapshot may still list them: one refetch initiated
+// after the drop is enough to revive a row until the server resolve lands. The
+// deadline bounds how long a drop can hide a row when no confirmation ever arrives.
 const tombstoneState = {
   timers: new Map<number, ReturnType<typeof setTimeout>>(),
 };
-// KEEP (an earlier task exception inventory): the deadline gives one confirmation
-// round trip (SSE resolve + refetch) room to land — 15s covers that several
-// times over while keeping an unconfirmed drop from lingering.
+// meiva:note
+// The deadline gives one confirmation round trip (SSE resolve + refetch) room to land: 15s covers
+// that several times over while keeping an unconfirmed drop from lingering.
 const TOMBSTONE_MS = 15_000;
 
 // meiva:note
 // Drop tombstoned ids from one incoming snapshot. A snapshot that no longer
 //  lists an id proves the server resolved it — retire that tombstone; the
 //  deadline retires any tombstone no confirmation reaches.
-function withoutDroppedRows(wire: NoticesFeedWire): NoticesFeedWire {
+function withoutDroppedRows(wire: QuestionsFeedWire): QuestionsFeedWire {
   const { timers } = tombstoneState;
   if (timers.size === 0) return wire;
   const listed = new Set(wire.awaiting.map((n) => n.id));
@@ -61,14 +62,14 @@ function withoutDroppedRows(wire: NoticesFeedWire): NoticesFeedWire {
   return { ...wire, awaiting: wire.awaiting.filter((n) => !timers.has(n.id)) };
 }
 
-export function useNotices(): NoticesFeed {
+export function useQuestions(): QuestionsFeed {
   const api = useApi();
   const feedQuery = useQuery({
-    queryKey: NOTICES_QUERY_KEY,
+    queryKey: QUESTIONS_QUERY_KEY,
     // meiva:note
     // The page size comes from the server default
-    // (display.notices_open_default_limit, an earlier task); the client pins no window.
-    queryFn: async () => withoutDroppedRows(await api.getNotices()),
+    // (display.questions_open_default_limit, an earlier task); the client pins no window.
+    queryFn: async () => withoutDroppedRows(await api.getQuestions()),
   });
 
   return {
@@ -80,7 +81,7 @@ export function useNotices(): NoticesFeed {
 
 // meiva:note
 // Remove questions from the cache — the instant local half of a resolve
-//. Waiting for the SSE notice_resolved round trip + the fold's
+//. Waiting for the SSE question_resolved round trip + the fold's
 //  debounced refetch left an answered question visible ~2s after the click;
 //  dropping it here makes the list reflect the answer immediately. The
 //  SSE-triggered refetch reconciles a beat later (and is a no-op against
@@ -89,13 +90,13 @@ export function useNotices(): NoticesFeed {
 //  land over the drop and resurrect the row, and the dropped ids
 //  stay tombstoned for a beat so a refetch newly initiated after the drop
 //  cannot either.
-export function dropOpenNotices(queryClient: QueryClient, noticeIds: number[]): void {
-  if (noticeIds.length === 0) return;
-  // Arm the tombstone before the optimistic drop: a refetch newly initiated
-  // after this point (e.g. an SSE invalidation inside the resolve window)
-  // still returns the pre-resolve snapshot, and would revive the rows for
-  // the seconds until the resolve lands without this guard.
-  for (const id of noticeIds) {
+export function dropOpenQuestions(queryClient: QueryClient, questionIds: number[]): void {
+  if (questionIds.length === 0) return;
+  // meiva:note
+  // Arm the tombstone before the optimistic drop: a refetch newly initiated after this point (an
+  // SSE invalidation inside the resolve window) still returns the pre-resolve snapshot, and would
+  // revive the rows for the seconds until the resolve lands without this guard.
+  for (const id of questionIds) {
     const existing = tombstoneState.timers.get(id);
     if (existing !== undefined) clearTimeout(existing);
     tombstoneState.timers.set(
@@ -111,9 +112,9 @@ export function dropOpenNotices(queryClient: QueryClient, noticeIds: number[]): 
   // SSE-driven refetch corrects it — visible as the row bouncing back during a
   // resolve burst. Same guard as the settings optimistic update
   // (use-user-settings.ts).
-  void queryClient.cancelQueries({ queryKey: NOTICES_QUERY_KEY });
-  const gone = new Set(noticeIds);
-  queryClient.setQueryData<NoticesFeedWire>(NOTICES_QUERY_KEY, (old) => {
+  void queryClient.cancelQueries({ queryKey: QUESTIONS_QUERY_KEY });
+  const gone = new Set(questionIds);
+  queryClient.setQueryData<QuestionsFeedWire>(QUESTIONS_QUERY_KEY, (old) => {
     if (!old) return old;
     return { ...old, awaiting: old.awaiting.filter((n) => !gone.has(n.id)) };
   });

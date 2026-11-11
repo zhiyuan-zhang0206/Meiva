@@ -5,9 +5,9 @@ from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
 from base.api_contracts.idempotency import keyed_headers
-from gateway.tests.events.test_notices_endpoint import seed_agent
-from gateway.tests.receipts.test_guarded_notice_resolution import client as client
-from gateway.tests.receipts.test_notice_questions import QUESTION, post_question
+from gateway.tests.events.test_questions_endpoint import seed_agent
+from gateway.tests.receipts.test_guarded_question_resolution import client as client
+from gateway.tests.receipts.test_questions import QUESTION, post_question
 
 
 def test_accepted_read_replays_without_reopening_old_action(
@@ -15,18 +15,18 @@ def test_accepted_read_replays_without_reopening_old_action(
     db_conn: psycopg.Connection,
 ) -> None:
     agent = seed_agent(db_conn)
-    notice = post_question(client, agent, {"type": "text"})
-    path = f"/api/keyed/v1/agents/{agent}/notices/{notice}/resolve"
+    question = post_question(client, agent, {"type": "text"})
+    path = f"/api/keyed/v1/agents/{agent}/questions/{question}/resolve"
     headers = keyed_headers(str(uuid4()))
     first = client.post(path, json={"action": "answer", "reply": "Received"}, headers=headers)
     assert first.status_code == 201
     db_conn.execute(
-        "UPDATE notice_operation_receipts SET request=jsonb_set(request, '{action}', '\"read\"') WHERE path=%s",
+        "UPDATE keyed_operation_receipts SET request=jsonb_set(request, '{action}', '\"read\"') WHERE path=%s",
         (path,),
     )
     db_conn.execute(
-        "UPDATE agent_notices SET resolution='read', question=NULL, answer=NULL WHERE id=%s",
-        (notice,),
+        "UPDATE agent_questions SET resolution='dismissed', answer=NULL WHERE id=%s",
+        (question,),
     )
     db_conn.commit()
     body = {"action": "read", "reply": "Received"}
@@ -43,13 +43,15 @@ def test_legacy_other_is_readable_but_cannot_be_submitted_again(
     db_conn: psycopg.Connection,
 ) -> None:
     agent = seed_agent(db_conn)
-    notice = post_question(client, agent)
-    question = QUESTION | {"allow_other": True}
-    db_conn.execute("UPDATE agent_notices SET question=%s WHERE id=%s", (Jsonb(question), notice))
+    question_id = post_question(client, agent)
+    payload = QUESTION | {"allow_other": True}
+    db_conn.execute(
+        "UPDATE agent_questions SET question=%s WHERE id=%s", (Jsonb(payload), question_id)
+    )
     db_conn.commit()
-    assert client.get("/api/notices").json()["awaiting"][0]["question"] == question
+    assert client.get("/api/questions").json()["awaiting"][0]["question"] == payload
     rejected = client.post(
-        f"/api/keyed/v1/agents/{agent}/notices/{notice}/resolve",
+        f"/api/keyed/v1/agents/{agent}/questions/{question_id}/resolve",
         json={"action": "answer", "answer": {"other_text": "CLI"}},
         headers=keyed_headers(str(uuid4())),
     )

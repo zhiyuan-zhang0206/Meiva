@@ -1,7 +1,7 @@
 import pytest
 
-from base.api_contracts.notice_question import (
-    NoticeAnswer,
+from base.api_contracts.question import (
+    QuestionAnswer,
     answer_reply,
     parse_numbered_answer,
     parse_question,
@@ -36,7 +36,7 @@ def test_multi_select_and_comment_keep_canonical_order() -> None:
     question = choice()
     answer = validate_answer(
         question,
-        NoticeAnswer(option_ids=["desktop", "web"], comment="More context"),
+        QuestionAnswer(option_ids=["desktop", "web"], comment="More context"),
     )
     assert answer.option_ids == ["web", "desktop"]
     assert "Selected: 1, 2" in answer_reply(question, answer)
@@ -61,7 +61,7 @@ def test_a_numbered_reply_can_choose_nothing(kind: str) -> None:
     # meiva:note
     # `0` is the numbered clients' way to say "no option" so that a comment-only
     # answer is expressible outside the Web.
-    # meiva:link meiva_builtins/plugins/meiva_fleet/docs/notice-questions.md
+    # meiva:link meiva_builtins/plugins/meiva_fleet/docs/questions.md
     question = choice(kind)
     answer = parse_numbered_answer(question, "0\nNeither fits; hold until Monday.")
     assert answer.option_ids == []
@@ -86,7 +86,7 @@ def test_a_bare_zero_is_not_an_answer() -> None:
 )
 def test_invalid_structured_answers_fail(answer: dict[str, object]) -> None:
     with pytest.raises(ValueError):
-        validate_answer(choice(), NoticeAnswer.model_validate(answer))
+        validate_answer(choice(), QuestionAnswer.model_validate(answer))
 
 
 @pytest.mark.parametrize(
@@ -97,12 +97,12 @@ def test_invalid_structured_answers_fail(answer: dict[str, object]) -> None:
 )
 def test_single_select_cannot_combine_answers(answer: dict[str, object]) -> None:
     with pytest.raises(ValueError, match="at most one"):
-        validate_answer(choice("single_select"), NoticeAnswer.model_validate(answer))
+        validate_answer(choice("single_select"), QuestionAnswer.model_validate(answer))
 
 
 def test_legacy_other_is_not_an_answer_option() -> None:
     with pytest.raises(ValueError, match="Other is not an answer option"):
-        validate_answer(choice(other=True), NoticeAnswer(other_text="Alternative"))
+        validate_answer(choice(other=True), QuestionAnswer(other_text="Alternative"))
 
 
 @pytest.mark.parametrize("kind", ["single_select", "multi_select"])
@@ -110,9 +110,9 @@ def test_a_comment_alone_is_a_valid_answer(kind: str) -> None:
     # meiva:note
     # Answering without choosing anything is allowed in both kinds; the comment is then the whole
     # answer.
-    # meiva:link meiva_builtins/plugins/meiva_fleet/docs/notice-questions.md
+    # meiva:link meiva_builtins/plugins/meiva_fleet/docs/questions.md
     question = choice(kind)
-    answer = validate_answer(question, NoticeAnswer(comment="Please decide later"))
+    answer = validate_answer(question, QuestionAnswer(comment="Please decide later"))
     assert answer.option_ids == []
     assert answer.comment == "Please decide later"
     rendered = answer_reply(question, answer)
@@ -123,7 +123,7 @@ def test_a_comment_alone_is_a_valid_answer(kind: str) -> None:
 @pytest.mark.parametrize("kind", ["single_select", "multi_select"])
 def test_an_answer_with_neither_a_selection_nor_a_comment_is_refused(kind: str) -> None:
     with pytest.raises(ValueError, match="selection or a comment"):
-        validate_answer(choice(kind), NoticeAnswer())
+        validate_answer(choice(kind), QuestionAnswer())
 
 
 def test_open_answer_accepts_numbers_as_text() -> None:
@@ -132,7 +132,7 @@ def test_open_answer_accepts_numbers_as_text() -> None:
     assert answer.text == "Use 2 as the baseline, then consider 1."
     assert "Answer: Use 2" in answer_reply(question, answer)
     with pytest.raises(ValueError):
-        validate_answer(question, NoticeAnswer(option_ids=["web"]))
+        validate_answer(question, QuestionAnswer(option_ids=["web"]))
 
 
 @pytest.mark.parametrize(

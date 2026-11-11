@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 
 import { ChatMarkdown } from "@/components/content/markdown";
 import { AutoExpandTextarea } from "@/components/ui/auto-expand-textarea";
-import type { NoticeAnswer, NoticeQuestion } from "@/lib/contracts/types";
+import type { QuestionAnswer, QuestionSpec } from "@/lib/contracts/types";
 import { isImeComposition } from "@/lib/input/enter-to-send";
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
@@ -16,7 +16,7 @@ interface Draft {
   comment: string;
 }
 
-function answerFromDraft(question: NoticeQuestion, draft: Draft): NoticeAnswer | null {
+function answerFromDraft(question: QuestionSpec, draft: Draft): QuestionAnswer | null {
   const comment = draft.comment.trim();
   if (question.type === "text") {
     return draft.text.trim() ? { text: draft.text.trim() } : null;
@@ -25,7 +25,7 @@ function answerFromDraft(question: NoticeQuestion, draft: Draft): NoticeAnswer |
   // Choosing nothing is allowed in both kinds: a comment alone is a whole answer
   //. Submitting still needs one of the two, which is
   // what the disabled button expresses.
-  // meiva:link meiva_builtins/plugins/meiva_fleet/docs/notice-questions.md
+  // meiva:link meiva_builtins/plugins/meiva_fleet/docs/questions.md
   const count = draft.optionIds.length;
   if (count > 1 && question.type === "single_select") return null;
   if (count === 0 && !comment) return null;
@@ -41,7 +41,7 @@ function answerFromDraft(question: NoticeQuestion, draft: Draft): NoticeAnswer |
 // incomplete), which is what enables Submit; onSubmit sends an answer, and Enter
 // in the active answer or Note field calls it with the answer built from that draft.
 // meiva:link ui/web/src/docs/frontend-components/enter-to-send.md
-export function NoticeQuestionForm({
+export function QuestionForm({
   question,
   pending,
   focusAnswer,
@@ -50,13 +50,13 @@ export function NoticeQuestionForm({
   submitAction,
 }: {
   submitAction: ReactNode;
-  question: NoticeQuestion;
+  question: QuestionSpec;
   pending: boolean;
   focusAnswer: boolean;
-  onAnswerChange: (answer: NoticeAnswer | null) => void;
-  onSubmit: (answer: NoticeAnswer) => void;
+  onAnswerChange: (answer: QuestionAnswer | null) => void;
+  onSubmit: (answer: QuestionAnswer) => void;
 }) {
-  const t = useTranslations("noticeDetail");
+  const t = useTranslations("questionDetail");
   const fieldId = useId();
   const textRef = useRef<HTMLTextAreaElement>(null);
   const [draft, setDraft] = useState<Draft>({

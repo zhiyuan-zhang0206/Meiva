@@ -5,8 +5,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from base.api_contracts.idempotency import keyed_headers
-from gateway.tests.events.test_notices_endpoint import seed_agent
-from gateway.tests.receipts.test_guarded_notice_resolution import client as client
+from gateway.tests.events.test_questions_endpoint import seed_agent
+from gateway.tests.receipts.test_guarded_question_resolution import client as client
 
 QUESTION = {
     "type": "multi_select",
@@ -29,10 +29,10 @@ def post_question(client: TestClient, agent: int, question: dict[str, object] | 
         headers=keyed_headers(str(uuid4())),
     )
     assert response.status_code == 201, response.text
-    feed = client.get("/api/notices").json()
-    notice = next(n for n in feed["awaiting"] if n["agent_id"] == agent)
-    assert notice["question"] == (QUESTION if question is None else question)
-    return notice["id"]
+    feed = client.get("/api/questions").json()
+    row = next(n for n in feed["awaiting"] if n["agent_id"] == agent)
+    assert row["question"] == (QUESTION if question is None else question)
+    return row["id"]
 
 
 @pytest.mark.parametrize(
@@ -46,14 +46,14 @@ def test_answer_round_trip_and_retry_deliver_one_numbered_inbound(
     client: TestClient, db_conn: psycopg.Connection, body: dict[str, object]
 ) -> None:
     agent = seed_agent(db_conn)
-    notice = post_question(client, agent)
-    path = f"/api/keyed/v1/agents/{agent}/notices/{notice}/resolve"
+    question = post_question(client, agent)
+    path = f"/api/keyed/v1/agents/{agent}/questions/{question}/resolve"
     headers = keyed_headers(str(uuid4()))
     first = client.post(path, json=body, headers=headers)
     assert first.status_code == 201, first.text
     assert client.post(path, json=body, headers=headers).json() == first.json()
     row = db_conn.execute(
-        "SELECT resolution,answer,reply FROM agent_notices WHERE id=%s", (notice,)
+        "SELECT resolution,answer,reply FROM agent_questions WHERE id=%s", (question,)
     ).fetchone()
     assert row is not None
     assert row[0] == "answered"
@@ -65,9 +65,9 @@ def test_answer_round_trip_and_retry_deliver_one_numbered_inbound(
         "SELECT source,content FROM inbound_messages WHERE agent_id=%s", (agent,)
     ).fetchall()
     assert len(inbound) == 1
-    assert inbound[0][0] == "system:notice-reply"
+    assert inbound[0][0] == "system:question-reply"
     assert "Comment: Use 1 later." in inbound[0][1]
-    assert client.get("/api/notices").json()["awaiting"] == []
+    assert client.get("/api/questions").json()["awaiting"] == []
 
 
 @pytest.mark.parametrize(
@@ -77,15 +77,15 @@ def test_invalid_answer_has_no_resolution_or_inbound(
     client: TestClient, db_conn: psycopg.Connection, answer: dict[str, object]
 ) -> None:
     agent = seed_agent(db_conn)
-    notice = post_question(client, agent)
+    question = post_question(client, agent)
     response = client.post(
-        f"/api/keyed/v1/agents/{agent}/notices/{notice}/resolve",
+        f"/api/keyed/v1/agents/{agent}/questions/{question}/resolve",
         json={"action": "answer", "answer": answer},
         headers=keyed_headers(str(uuid4())),
     )
     assert response.status_code == 422, response.text
     assert db_conn.execute(
-        "SELECT resolved_at,answer FROM agent_notices WHERE id=%s", (notice,)
+        "SELECT resolved_at,answer FROM agent_questions WHERE id=%s", (question,)
     ).fetchone() == (None, None)
     assert db_conn.execute(
         "SELECT count(*) FROM inbound_messages WHERE agent_id=%s", (agent,)
@@ -96,22 +96,22 @@ def test_open_question_and_dismissal_have_distinct_effects(
     client: TestClient, db_conn: psycopg.Connection
 ) -> None:
     agent = seed_agent(db_conn)
-    notice = post_question(client, agent, {"type": "text"})
+    question = post_question(client, agent, {"type": "text"})
     response = client.post(
-        f"/api/keyed/v1/agents/{agent}/notices/{notice}/resolve",
+        f"/api/keyed/v1/agents/{agent}/questions/{question}/resolve",
         json={"action": "answer", "answer": {"text": "Keep it readable."}},
         headers=keyed_headers(str(uuid4())),
     )
     assert response.status_code == 201, response.text
     later = post_question(client, agent)
     dismissed = client.post(
-        f"/api/keyed/v1/agents/{agent}/notices/{later}/resolve",
+        f"/api/keyed/v1/agents/{agent}/questions/{later}/resolve",
         json={"action": "dismiss"},
         headers=keyed_headers(str(uuid4())),
     )
     assert dismissed.status_code == 201
     assert db_conn.execute(
-        "SELECT resolution,answer,reply FROM agent_notices WHERE id=%s", (later,)
+        "SELECT resolution,answer,reply FROM agent_questions WHERE id=%s", (later,)
     ).fetchone() == ("dismissed", None, None)
 
 
@@ -126,15 +126,15 @@ def test_ask_requires_a_response_and_cannot_be_marked_read(
         headers=keyed_headers(str(uuid4())),
     )
     assert response.status_code == 201, response.text
-    notice = next(n for n in client.get("/api/notices/open").json() if n["agent_id"] == agent)
+    question = next(n for n in client.get("/api/questions/open").json() if n["agent_id"] == agent)
     rejected = client.post(
-        f"/api/keyed/v1/agents/{agent}/notices/{notice['id']}/resolve",
+        f"/api/keyed/v1/agents/{agent}/questions/{question['id']}/resolve",
         json={"action": "read"},
         headers=keyed_headers(str(uuid4())),
     )
     assert rejected.status_code == 422
     assert db_conn.execute(
-        "SELECT resolved_at FROM agent_notices WHERE id=%s", (notice["id"],)
+        "SELECT resolved_at FROM agent_questions WHERE id=%s", (question["id"],)
     ).fetchone() == (None,)
 
 
@@ -161,13 +161,13 @@ def test_a_question_alerts_when_asked_and_is_retracted_when_resolved(
     client: TestClient, db_conn: psycopg.Connection, body: dict[str, object]
 ) -> None:
     agent = seed_agent(db_conn)
-    notice = post_question(client, agent)
-    tag = f"question:{notice}"
+    question = post_question(client, agent)
+    tag = f"question:{question}"
     assert question_notifications(db_conn, agent) == [
         ("alert", tag, "Which surfaces?", f"#{agent}")
     ]
 
-    path = f"/api/keyed/v1/agents/{agent}/notices/{notice}/resolve"
+    path = f"/api/keyed/v1/agents/{agent}/questions/{question}/resolve"
     assert client.post(path, json=body, headers=keyed_headers(str(uuid4()))).status_code == 201
 
     assert question_notifications(db_conn, agent)[1:] == [
@@ -179,8 +179,8 @@ def test_a_rejected_answer_leaves_the_question_notification_standing(
     client: TestClient, db_conn: psycopg.Connection
 ) -> None:
     agent = seed_agent(db_conn)
-    notice = post_question(client, agent)
-    path = f"/api/keyed/v1/agents/{agent}/notices/{notice}/resolve"
+    question = post_question(client, agent)
+    path = f"/api/keyed/v1/agents/{agent}/questions/{question}/resolve"
 
     rejected = client.post(
         path,

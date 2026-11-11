@@ -7,13 +7,13 @@ from fastapi.testclient import TestClient
 
 from base.events.live.bus import EventBus
 from gateway.tests.auth.gateway_config import GatewayTestClient, gateway_test_client
-from gateway.tests.events.test_notices_endpoint import insert_notice, seed_agent
+from gateway.tests.events.test_questions_endpoint import insert_question, seed_agent
 from gateway.tests.support.live_events.faults import unpublishable_bus
 from gateway.tests.support.openapi_document.document import openapi_document
 
 # meiva:note
-# An isolated credential for the keyed notice-resolution tests.
-SECRET = "guarded-notice-test-secret"  # noqa: S105
+# An isolated credential for the keyed question-resolution tests.
+SECRET = "guarded-question-test-secret"  # noqa: S105
 HEADERS = {"Idempotency-Key": "intent", "Idempotency-Scope": "principal-v1"}
 
 
@@ -27,8 +27,8 @@ def client() -> Iterator[GatewayTestClient]:
         yield value
 
 
-def _path(agent: int, notice: int) -> str:
-    return f"/api/keyed/v1/agents/{agent}/notices/{notice}/resolve"
+def _path(agent: int, question: int) -> str:
+    return f"/api/keyed/v1/agents/{agent}/questions/{question}/resolve"
 
 
 @pytest.mark.parametrize(
@@ -46,15 +46,15 @@ def test_required_identity_rejects_before_effects(
     client: TestClient, db_conn: psycopg.Connection, headers: dict[str, str]
 ) -> None:
     agent = seed_agent(db_conn)
-    notice = insert_notice(db_conn, agent, "Question")
+    question = insert_question(db_conn, agent, "Question")
     result = client.post(
-        _path(agent, notice), json={"action": "answer", "reply": "yes"}, headers=headers
+        _path(agent, question), json={"action": "answer", "reply": "yes"}, headers=headers
     )
     assert result.status_code == 422
     assert db_conn.execute(
-        "SELECT resolved_at FROM agent_notices WHERE id=%s", (notice,)
+        "SELECT resolved_at FROM agent_questions WHERE id=%s", (question,)
     ).fetchone() == (None,)
-    assert db_conn.execute("SELECT count(*) FROM notice_operation_receipts").fetchone() == (0,)
+    assert db_conn.execute("SELECT count(*) FROM keyed_operation_receipts").fetchone() == (0,)
     assert db_conn.execute("SELECT count(*) FROM inbound_messages").fetchone() == (0,)
 
 
@@ -62,8 +62,8 @@ def test_concurrent_answer_reply_replays_one_inbound(
     client: TestClient, db_conn: psycopg.Connection
 ) -> None:
     agent = seed_agent(db_conn)
-    notice = insert_notice(db_conn, agent, "Question")
-    path = _path(agent, notice)
+    question = insert_question(db_conn, agent, "Question")
+    path = _path(agent, question)
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = [
             pool.submit(
@@ -85,12 +85,12 @@ def test_concurrent_answer_reply_replays_one_inbound(
     ).fetchone() == (1,)
 
 
-def test_lost_tail_replays_after_notice_deletion_without_touching_later_row(
+def test_lost_tail_replays_after_question_deletion_without_touching_later_row(
     client: GatewayTestClient, db_conn: psycopg.Connection, event_bus: EventBus
 ) -> None:
     agent = seed_agent(db_conn)
-    notice = insert_notice(db_conn, agent, "A")
-    path = _path(agent, notice)
+    question = insert_question(db_conn, agent, "A")
+    path = _path(agent, question)
     body = {"action": "answer", "reply": "yes"}
 
     client.app.state.bus = unpublishable_bus()
@@ -100,13 +100,13 @@ def test_lost_tail_replays_after_notice_deletion_without_touching_later_row(
         "SELECT id FROM inbound_messages WHERE agent_id=%s", (agent,)
     ).fetchone()
     assert original is not None
-    later = insert_notice(db_conn, agent, "B")
-    db_conn.execute("DELETE FROM agent_notices WHERE id=%s", (notice,))
+    later = insert_question(db_conn, agent, "B")
+    db_conn.execute("DELETE FROM agent_questions WHERE id=%s", (question,))
     db_conn.commit()
     replay = client.post(path, json=body, headers=HEADERS)
     assert replay.status_code == 201 and replay.json()["inbound_id"] == original[0]
     assert db_conn.execute(
-        "SELECT resolved_at FROM agent_notices WHERE id=%s", (later,)
+        "SELECT resolved_at FROM agent_questions WHERE id=%s", (later,)
     ).fetchone() == (None,)
     assert db_conn.execute(
         "SELECT count(*) FROM inbound_messages WHERE agent_id=%s", (agent,)
@@ -118,8 +118,8 @@ def test_consumed_original_reply_does_not_resurrect(
     client: TestClient, db_conn: psycopg.Connection, remove: bool
 ) -> None:
     agent = seed_agent(db_conn)
-    notice = insert_notice(db_conn, agent, "A")
-    path = _path(agent, notice)
+    question = insert_question(db_conn, agent, "A")
+    path = _path(agent, question)
     body = {"action": "answer", "reply": "yes"}
     first = client.post(path, json=body, headers=HEADERS)
     assert first.status_code == 201
@@ -147,8 +147,8 @@ def test_authentication_is_rechecked_on_replay(
     client: TestClient, db_conn: psycopg.Connection
 ) -> None:
     agent = seed_agent(db_conn)
-    notice = insert_notice(db_conn, agent, "Question")
-    path = _path(agent, notice)
+    question = insert_question(db_conn, agent, "Question")
+    path = _path(agent, question)
     body = {"action": "answer", "reply": "yes"}
     first = client.post(path, json=body, headers=HEADERS)
     assert first.status_code == 201
@@ -162,7 +162,9 @@ def test_authentication_is_rechecked_on_replay(
 
 def test_openapi_requires_both_identity_headers() -> None:
     route = (
-        openapi_document().paths["/api/keyed/v1/agents/{agent_id}/notices/{notice_id}/resolve"].post
+        openapi_document()
+        .paths["/api/keyed/v1/agents/{agent_id}/questions/{question_id}/resolve"]
+        .post
     )
     assert route is not None
     headers = {

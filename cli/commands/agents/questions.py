@@ -8,7 +8,7 @@ from typing import TextIO
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
 from base.api_contracts.idempotency import keyed_headers
-from base.api_contracts.notice_question import parse_question, question_instructions
+from base.api_contracts.question import parse_question, question_instructions
 from base.clock.ids import new_uuid
 from base.cluster.machine import GatewayAccess, gateway_api_base, gateway_auth_headers
 from base.host.net import http_dial
@@ -29,7 +29,7 @@ def _api(access: GatewayAccess) -> str:
 # meiva:note
 # One unresolved question as the gateway lists it, with the fields the CLI reads. Other fields of the
 # answer are ignored.
-class _Notice(BaseModel):
+class _Question(BaseModel):
     id: int
     agent_id: int
     title: str
@@ -39,14 +39,14 @@ class _Notice(BaseModel):
     question: JsonValue = None
 
 
-_NOTICES = TypeAdapter(list[_Notice])
+_QUESTIONS = TypeAdapter(list[_Question])
 
 
 class _AgentStatus(BaseModel):
     status: str
 
 
-def _print_notice(n: _Notice, i: int, total: int, *, agent_status: str | None = None) -> None:
+def _print_question(n: _Question, i: int, total: int, *, agent_status: str | None = None) -> None:
     kind = "QUESTION"
     label = n.agent_label or ""
     status = f" [{agent_status}]" if agent_status else ""
@@ -85,33 +85,33 @@ def _agent_status_map(access: GatewayAccess, agent_ids: set[int]) -> dict[int, s
     return statuses
 
 
-def _fetch_open_notices(access: GatewayAccess) -> list[_Notice]:
+def _fetch_open_questions(access: GatewayAccess) -> list[_Question]:
     resp = http_dial.get(
-        f"{_api(access)}/notices/open",
+        f"{_api(access)}/questions/open",
         timeout=_TIMEOUT_S,
         headers=gateway_auth_headers(access),
     )
     resp.raise_for_status()
-    return _NOTICES.validate_json(resp.content)
+    return _QUESTIONS.validate_json(resp.content)
 
 
-def _filter_notices(notices: list[_Notice], *, agent_id: int | None) -> list[_Notice]:
+def _filter_questions(questions: list[_Question], *, agent_id: int | None) -> list[_Question]:
     if agent_id is None:
-        return notices
-    return [n for n in notices if n.agent_id == agent_id]
+        return questions
+    return [n for n in questions if n.agent_id == agent_id]
 
 
 # meiva:note
 # List what `clear` will resolve and ask for confirmation. An empty or closed stdin reads as
 # no.
 def _confirm_clear(
-    notices: list[_Notice], *, stale: bool, agent_id: int | None, stdin: TextIO
+    questions: list[_Question], *, stale: bool, agent_id: int | None, stdin: TextIO
 ) -> bool:
-    for i, n in enumerate(notices, start=1):
-        _print_notice(n, i, len(notices))
+    for i, n in enumerate(questions, start=1):
+        _print_question(n, i, len(questions))
     target = "stale (terminated-agent) questions" if stale else f"agent #{agent_id}"
     print(
-        f"Clear {len(notices)} question(s): {target}? "
+        f"Clear {len(questions)} question(s): {target}? "
         "(dismiss without answering; re-run with --force to skip this prompt)"
     )
     print("y/N: ", end="", flush=True)
@@ -120,37 +120,37 @@ def _confirm_clear(
 
 
 # meiva:note
-# `meiva notices list` — every unresolved question across the fleet (or one agent).
+# `meiva questions list` — every unresolved question across the fleet (or one agent).
 #
 # --stale narrows to questions whose agent is terminated: the invalid backlog of dead agents,
 # as opposed to live agents' open questions.
-def cmd_notices_list(
+def cmd_questions_list(
     access: GatewayAccess,
     *,
     agent_id: int | None,
     stale: bool = False,
 ) -> int:
-    notices = _fetch_open_notices(access)
-    notices = _filter_notices(notices, agent_id=agent_id)
+    questions = _fetch_open_questions(access)
+    questions = _filter_questions(questions, agent_id=agent_id)
     statuses: dict[int, str] = {}
     if stale:
-        statuses = _agent_status_map(access, {n.agent_id for n in notices})
-        notices = [n for n in notices if statuses.get(n.agent_id) == "terminated"]
-    if not notices:
+        statuses = _agent_status_map(access, {n.agent_id for n in questions})
+        questions = [n for n in questions if statuses.get(n.agent_id) == "terminated"]
+    if not questions:
         print("No open questions." if not stale else "No stale questions (terminated agents).")
         return 0
-    total = len(notices)
-    for i, n in enumerate(notices, start=1):
-        _print_notice(n, i, total, agent_status=statuses.get(n.agent_id) if stale else None)
+    total = len(questions)
+    for i, n in enumerate(questions, start=1):
+        _print_question(n, i, total, agent_status=statuses.get(n.agent_id) if stale else None)
     return 0
 
 
 # meiva:note
-# `meiva notices resolve <id> --agent <id> --action ...` — resolve one question.
-def cmd_notices_resolve(
+# `meiva questions resolve <id> --agent <id> --action ...` — resolve one question.
+def cmd_questions_resolve(
     access: GatewayAccess,
     *,
-    notice_id: int,
+    question_id: int,
     agent_id: int,
     action: str,
     reply: str | None,
@@ -163,22 +163,22 @@ def cmd_notices_resolve(
         print("--reply TEXT is required for action=answer")
         return 2
     resp = http_dial.post(
-        f"{_api(access)}/keyed/v1/agents/{agent_id}/notices/{notice_id}/resolve",
+        f"{_api(access)}/keyed/v1/agents/{agent_id}/questions/{question_id}/resolve",
         timeout=_TIMEOUT_S,
         headers=_keyed_headers(gateway_auth_headers(access), idempotency_key),
         json={"action": action, "reply": reply},
     )
     resp.raise_for_status()
-    print(f"question #{notice_id} resolved: {action}")
+    print(f"question #{question_id} resolved: {action}")
     return 0
 
 
 # meiva:link cli/docs/operator-surfaces/operator-surfaces.md
-def _resolve_all(access: GatewayAccess, notices: list[_Notice], rng: random.Random) -> int:
+def _resolve_all(access: GatewayAccess, questions: list[_Question], rng: random.Random) -> int:
     cleared = 0
-    for n in notices:
+    for n in questions:
         r = http_dial.post(
-            f"{_api(access)}/keyed/v1/agents/{n.agent_id}/notices/{n.id}/resolve",
+            f"{_api(access)}/keyed/v1/agents/{n.agent_id}/questions/{n.id}/resolve",
             timeout=_TIMEOUT_S,
             headers=_keyed_headers(gateway_auth_headers(access), new_uuid(rng).hex),
             json={"action": "dismiss", "reply": None},
@@ -189,7 +189,7 @@ def _resolve_all(access: GatewayAccess, notices: list[_Notice], rng: random.Rand
 
 
 # meiva:link cli/docs/operator-surfaces/operator-surfaces.md
-def cmd_notices_clear(
+def cmd_questions_clear(
     access: GatewayAccess,
     *,
     agent_id: int | None,
@@ -201,23 +201,23 @@ def cmd_notices_clear(
     if stale and agent_id is not None:
         print("--stale and --agent are mutually exclusive")
         return 2
-    notices = _fetch_open_notices(access)
+    questions = _fetch_open_questions(access)
     if stale:
-        statuses = _agent_status_map(access, {n.agent_id for n in notices})
-        notices = [n for n in notices if statuses.get(n.agent_id) == "terminated"]
+        statuses = _agent_status_map(access, {n.agent_id for n in questions})
+        questions = [n for n in questions if statuses.get(n.agent_id) == "terminated"]
     else:
-        notices = [n for n in notices if n.agent_id == agent_id]
-    if not notices:
+        questions = [n for n in questions if n.agent_id == agent_id]
+    if not questions:
         print(
             "No stale questions (terminated agents)."
             if stale
             else f"agent #{agent_id}: no open questions."
         )
         return 0
-    if not force and not _confirm_clear(notices, stale=stale, agent_id=agent_id, stdin=stdin):
+    if not force and not _confirm_clear(questions, stale=stale, agent_id=agent_id, stdin=stdin):
         print("aborted.")
         return 1
-    cleared = _resolve_all(access, notices, rng)
+    cleared = _resolve_all(access, questions, rng)
     target = "stale questions" if stale else f"agent #{agent_id}"
-    print(f"cleared {cleared}/{len(notices)} questions: {target}")
+    print(f"cleared {cleared}/{len(questions)} questions: {target}")
     return 0

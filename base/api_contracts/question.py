@@ -1,4 +1,4 @@
-# meiva:link meiva_builtins/plugins/meiva_fleet/docs/notice-questions.md
+# meiva:link meiva_builtins/plugins/meiva_fleet/docs/questions.md
 
 from enum import StrEnum
 from typing import Annotated, Literal
@@ -14,7 +14,7 @@ class QuestionType(StrEnum):
     TEXT = "text"
 
 
-class NoticeOption(BaseModel):
+class QuestionOption(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: NonBlank
     label: NonBlank
@@ -31,7 +31,7 @@ class ChoiceQuestion(BaseModel):
         default=None, max_length=2000, exclude_if=_omit_absent_note
     )
     type: Literal[QuestionType.SINGLE_SELECT, QuestionType.MULTI_SELECT]
-    options: Annotated[list[NoticeOption], Field(min_length=1, max_length=20)]
+    options: Annotated[list[QuestionOption], Field(min_length=1, max_length=20)]
     allow_other: Annotated[
         bool,
         Field(strict=True, description="Legacy stored flag; new questions cannot enable Other."),
@@ -52,10 +52,10 @@ class TextQuestion(BaseModel):
     type: Literal[QuestionType.TEXT]
 
 
-NoticeQuestion = Annotated[ChoiceQuestion | TextQuestion, Field(discriminator="type")]
+QuestionSpec = Annotated[ChoiceQuestion | TextQuestion, Field(discriminator="type")]
 
 
-class NoticeAnswer(BaseModel):
+class QuestionAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid")
     option_ids: list[NonBlank] = Field(default_factory=list)
     other_text: NonBlank | None = Field(
@@ -65,13 +65,15 @@ class NoticeAnswer(BaseModel):
     comment: NonBlank | None = None
 
 
-def parse_question(value: object) -> NoticeQuestion:
-    """Validate raw SDK, persisted or wire input; unknown types fail immediately."""
-    return TypeAdapter[ChoiceQuestion | TextQuestion](NoticeQuestion).validate_python(value)
+# meiva:note
+# Validate raw SDK, persisted or wire input; unknown types fail immediately.
+def parse_question(value: object) -> QuestionSpec:
+    return TypeAdapter[ChoiceQuestion | TextQuestion](QuestionSpec).validate_python(value)
 
 
-def validate_answer(question: NoticeQuestion, answer: NoticeAnswer) -> NoticeAnswer:
-    """Reject invalid answers and canonicalize selections into the frozen option order."""
+# meiva:note
+# Reject invalid answers and canonicalize selections into the frozen option order.
+def validate_answer(question: QuestionSpec, answer: QuestionAnswer) -> QuestionAnswer:
     if isinstance(question, TextQuestion):
         if answer.text is None or answer.option_ids or answer.other_text is not None:
             raise ValueError("text questions require text and cannot select options or Other")
@@ -84,7 +86,7 @@ def validate_answer(question: NoticeQuestion, answer: NoticeAnswer) -> NoticeAns
     # A selection is optional in both kinds: answering with a comment alone is a
     # real answer, so zero selections are valid as long
     # as the comment says something. An answer carrying neither is not an answer.
-    # meiva:link meiva_builtins/plugins/meiva_fleet/docs/notice-questions.md
+    # meiva:link meiva_builtins/plugins/meiva_fleet/docs/questions.md
     if selected_count == 0 and answer.comment is None:
         raise ValueError("an answer carries a selection or a comment")
     return answer.model_copy(
@@ -92,7 +94,7 @@ def validate_answer(question: NoticeQuestion, answer: NoticeAnswer) -> NoticeAns
     )
 
 
-def _validate_choice_fields(question: ChoiceQuestion, answer: NoticeAnswer) -> None:
+def _validate_choice_fields(question: ChoiceQuestion, answer: QuestionAnswer) -> None:
     if answer.text is not None:
         raise ValueError("choice questions cannot contain a text answer; use comment")
     if len(set(answer.option_ids)) != len(answer.option_ids):
@@ -116,8 +118,9 @@ def numbered_options(question: ChoiceQuestion) -> str:
     return "\n".join(lines)
 
 
-def question_instructions(question: NoticeQuestion) -> str:
-    """Explain the deliberately small numbered-reply grammar for text-only clients."""
+# meiva:note
+# Explain the deliberately small numbered-reply grammar for text-only clients.
+def question_instructions(question: QuestionSpec) -> str:
     if isinstance(question, TextQuestion):
         return "Reply with your answer."
     mode = (
@@ -134,14 +137,14 @@ def question_instructions(question: NoticeQuestion) -> str:
 
 # meiva:note
 # Adapts a CLI reply to the same answer contract as the Web form.
-def parse_numbered_answer(question: NoticeQuestion, reply: str) -> NoticeAnswer:
+def parse_numbered_answer(question: QuestionSpec, reply: str) -> QuestionAnswer:
     if isinstance(question, TextQuestion):
-        return validate_answer(question, NoticeAnswer(text=reply))
+        return validate_answer(question, QuestionAnswer(text=reply))
     first, _, following = reply.strip().partition("\n")
     numbers = _selected_numbers(question, first)
     return validate_answer(
         question,
-        NoticeAnswer(
+        QuestionAnswer(
             option_ids=[question.options[n - 1].id for n in numbers],
             comment=following if following.strip() else None,
         ),
@@ -160,7 +163,7 @@ def _selected_numbers(question: ChoiceQuestion, first: str) -> list[int]:
 
     # for "none" or it cannot express it at all. Mixing 0 with real numbers is
     # ambiguous, so it is refused rather than guessed.
-    # meiva:link meiva_builtins/plugins/meiva_fleet/docs/notice-questions.md
+    # meiva:link meiva_builtins/plugins/meiva_fleet/docs/questions.md
     if 0 in numbers:
         if numbers != [0]:
             raise ValueError("choose no option (0) or option numbers, not both")
@@ -173,8 +176,9 @@ def _selected_numbers(question: ChoiceQuestion, first: str) -> list[int]:
     return numbers
 
 
-def answer_reply(question: NoticeQuestion, answer: NoticeAnswer) -> str:
-    """Build a readable projection with every numbered reference preserved."""
+# meiva:note
+# Build a readable projection with every numbered reference preserved.
+def answer_reply(question: QuestionSpec, answer: QuestionAnswer) -> str:
     answer = validate_answer(question, answer)
     if isinstance(question, TextQuestion):
         lines = [f"Answer: {answer.text}"]

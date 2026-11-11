@@ -24,7 +24,7 @@ def seed_agent(db_conn: psycopg.Connection, status: str = "idling") -> int:
     return new_id
 
 
-def insert_notice(
+def insert_question(
     db_conn: psycopg.Connection,
     agent_id: int,
     title: str,
@@ -36,8 +36,8 @@ def insert_notice(
 ) -> int:
     with db_conn.cursor() as cur:
         cur.execute(
-            "INSERT INTO agent_notices (agent_id, title, content, resolved_at, resolution, reply) "
-            "VALUES (%s, %s, %s, %s::timestamptz, %s, %s) RETURNING id",
+            "INSERT INTO agent_questions (agent_id, title, content, question, resolved_at, resolution, reply) "
+            'VALUES (%s, %s, %s, \'{"type": "text"}\', %s::timestamptz, %s, %s) RETURNING id',
             (agent_id, title, content, resolved_at, resolution, reply),
         )
         row = cur.fetchone()
@@ -61,14 +61,14 @@ def test_snapshot_lists_awaiting_oldest_first(
     db_conn: psycopg.Connection, *, model_catalog: ModelCatalog
 ) -> None:
     a = seed_agent(db_conn)
-    n1 = insert_notice(
+    n1 = insert_question(
         db_conn,
         a,
         "deploy to prod?",
         content="A) yes\nB) no",
     )
-    n2 = insert_notice(db_conn, a, "name the branch?")
-    insert_notice(
+    n2 = insert_question(db_conn, a, "name the branch?")
+    insert_question(
         db_conn,
         a,
         "already decided",
@@ -84,10 +84,10 @@ def test_snapshot_lists_awaiting_oldest_first(
         default_model=settings.lm.llm_model,
     )
     assert snap is not None
-    assert [n.id for n in snap.notices_awaiting_response] == [n1, n2]
-    assert snap.notices_awaiting_response[0].title == "deploy to prod?"
-    assert snap.notices_awaiting_response[0].content == "A) yes\nB) no"
-    assert snap.notices_awaiting_response[1].content is None
+    assert [n.id for n in snap.questions_awaiting_response] == [n1, n2]
+    assert snap.questions_awaiting_response[0].title == "deploy to prod?"
+    assert snap.questions_awaiting_response[0].content == "A) yes\nB) no"
+    assert snap.questions_awaiting_response[1].content is None
 
 
 def test_snapshot_awaiting_empty_when_none(
@@ -101,7 +101,7 @@ def test_snapshot_awaiting_empty_when_none(
         default_model=settings.lm.llm_model,
     )
     assert snap is not None
-    assert snap.notices_awaiting_response == []
+    assert snap.questions_awaiting_response == []
 
 
 def test_snapshot_scoped_by_agent(
@@ -109,8 +109,8 @@ def test_snapshot_scoped_by_agent(
 ) -> None:
     a = seed_agent(db_conn)
     b = seed_agent(db_conn)
-    na = insert_notice(db_conn, a, "for a")
-    insert_notice(db_conn, b, "for b")
+    na = insert_question(db_conn, a, "for a")
+    insert_question(db_conn, b, "for b")
 
     snap_a = select_one(
         db_conn,
@@ -119,7 +119,7 @@ def test_snapshot_scoped_by_agent(
         default_model=settings.lm.llm_model,
     )
     assert snap_a is not None
-    assert [n.id for n in snap_a.notices_awaiting_response] == [na]
+    assert [n.id for n in snap_a.questions_awaiting_response] == [na]
 
 
 def test_open_feed_oldest_first(db_conn: psycopg.Connection) -> None:
@@ -127,12 +127,12 @@ def test_open_feed_oldest_first(db_conn: psycopg.Connection) -> None:
     with db_conn.cursor() as cur:
         cur.execute("UPDATE agents SET label = 'agent-a' WHERE id = %s", (a,))
     db_conn.commit()
-    insert_notice(db_conn, a, "older")
-    middle = insert_notice(db_conn, a, "middle")
-    insert_notice(db_conn, a, "newer")
+    insert_question(db_conn, a, "older")
+    middle = insert_question(db_conn, a, "middle")
+    insert_question(db_conn, a, "newer")
 
     with gateway_test_client() as client:
-        resp = client.get("/api/notices/open")
+        resp = client.get("/api/questions/open")
     assert resp.status_code == 200
     data = resp.json()
     assert [r["title"] for r in data] == ["older", "middle", "newer"]
@@ -141,13 +141,13 @@ def test_open_feed_oldest_first(db_conn: psycopg.Connection) -> None:
     assert data[0]["resolved_at"] is None
 
 
-def test_notices_feed_returns_awaiting_questions(
+def test_questions_feed_returns_awaiting_questions(
     db_conn: psycopg.Connection,
 ) -> None:
     a = seed_agent(db_conn)
-    aw1 = insert_notice(db_conn, a, "decision one")
-    aw2 = insert_notice(db_conn, a, "decision two")
-    insert_notice(
+    aw1 = insert_question(db_conn, a, "decision one")
+    aw2 = insert_question(db_conn, a, "decision two")
+    insert_question(
         db_conn,
         a,
         "done one",
@@ -155,7 +155,7 @@ def test_notices_feed_returns_awaiting_questions(
         resolution="answered",
         reply="ok",
     )
-    insert_notice(
+    insert_question(
         db_conn,
         a,
         "done two",
@@ -163,7 +163,7 @@ def test_notices_feed_returns_awaiting_questions(
         resolution="answered",
         reply="ok",
     )
-    insert_notice(
+    insert_question(
         db_conn,
         a,
         "done three",
@@ -172,18 +172,18 @@ def test_notices_feed_returns_awaiting_questions(
     )
 
     with gateway_test_client() as client:
-        feed = client.get("/api/notices").json()
+        feed = client.get("/api/questions").json()
 
     assert list(feed) == ["awaiting"]
     assert [n["title"] for n in feed["awaiting"]] == ["decision one", "decision two"]
     assert [n["id"] for n in feed["awaiting"]] == [aw1, aw2]
 
 
-def test_notices_feed_excludes_resolved_from_open_lists(
+def test_questions_feed_excludes_resolved_from_open_lists(
     db_conn: psycopg.Connection,
 ) -> None:
     a = seed_agent(db_conn)
-    insert_notice(
+    insert_question(
         db_conn,
         a,
         "was decision",
@@ -192,7 +192,7 @@ def test_notices_feed_excludes_resolved_from_open_lists(
         reply="ok",
     )
     with gateway_test_client() as client:
-        feed = client.get("/api/notices").json()
+        feed = client.get("/api/questions").json()
     assert feed["awaiting"] == []
 
 
@@ -200,10 +200,10 @@ def test_answer_marks_and_delivers_inbound(
     db_conn: psycopg.Connection, *, model_catalog: ModelCatalog
 ) -> None:
     a = seed_agent(db_conn)
-    nid = insert_notice(db_conn, a, "send the records-release email?")
+    nid = insert_question(db_conn, a, "send the records-release email?")
     with gateway_test_client() as client:
         resp = client.post(
-            f"/api/keyed/v1/agents/{a}/notices/{nid}/resolve",
+            f"/api/keyed/v1/agents/{a}/questions/{nid}/resolve",
             json={"action": "answer", "reply": "yes, send it"},
             headers={"Idempotency-Key": str(uuid4()), "Idempotency-Scope": "principal-v1"},
         )
@@ -212,20 +212,20 @@ def test_answer_marks_and_delivers_inbound(
 
     with db_conn.cursor() as cur:
         cur.execute(
-            "SELECT resolved_at, resolution, reply FROM agent_notices WHERE id = %s", (nid,)
+            "SELECT resolved_at, resolution, reply FROM agent_questions WHERE id = %s", (nid,)
         )
         row = cur.fetchone()
     assert row is not None
     resolved_at, resolution, reply = row
     assert resolved_at is not None
     assert resolution == "answered"
-    assert reply == "yes, send it"
+    assert reply == "Answer: yes, send it"
 
     rows = pending_rows(db_conn, a)
     assert len(rows) == 1
     kind, _status, inbound_text, source = rows[0]
     assert kind == "chat"
-    assert source == "system:notice-reply"
+    assert source == "system:question-reply"
     assert "send the records-release email?" in inbound_text
     assert "yes, send it" in inbound_text
 
@@ -236,17 +236,17 @@ def test_answer_marks_and_delivers_inbound(
         default_model=settings.lm.llm_model,
     )
     assert snap is not None
-    assert snap.notices_awaiting_response == []
+    assert snap.questions_awaiting_response == []
 
 
 def test_answer_without_reply_422(
     db_conn: psycopg.Connection, *, model_catalog: ModelCatalog
 ) -> None:
     a = seed_agent(db_conn)
-    nid = insert_notice(db_conn, a, "q?")
+    nid = insert_question(db_conn, a, "q?")
     with gateway_test_client() as client:
         resp = client.post(
-            f"/api/keyed/v1/agents/{a}/notices/{nid}/resolve",
+            f"/api/keyed/v1/agents/{a}/questions/{nid}/resolve",
             json={"action": "answer"},
             headers={"Idempotency-Key": str(uuid4()), "Idempotency-Scope": "principal-v1"},
         )
@@ -258,7 +258,7 @@ def test_answer_without_reply_422(
         default_model=settings.lm.llm_model,
     )
     assert snap is not None
-    assert [n.id for n in snap.notices_awaiting_response] == [nid]
+    assert [n.id for n in snap.questions_awaiting_response] == [nid]
     assert pending_rows(db_conn, a) == []
 
 
@@ -266,10 +266,10 @@ def test_answer_empty_reply_422(
     db_conn: psycopg.Connection, *, model_catalog: ModelCatalog
 ) -> None:
     a = seed_agent(db_conn)
-    nid = insert_notice(db_conn, a, "q?")
+    nid = insert_question(db_conn, a, "q?")
     with gateway_test_client() as client:
         resp = client.post(
-            f"/api/keyed/v1/agents/{a}/notices/{nid}/resolve",
+            f"/api/keyed/v1/agents/{a}/questions/{nid}/resolve",
             json={"action": "answer", "reply": "   "},
             headers={"Idempotency-Key": str(uuid4()), "Idempotency-Scope": "principal-v1"},
         )
@@ -281,23 +281,23 @@ def test_answer_empty_reply_422(
         default_model=settings.lm.llm_model,
     )
     assert snap is not None
-    assert [n.id for n in snap.notices_awaiting_response] == [nid]
+    assert [n.id for n in snap.questions_awaiting_response] == [nid]
     assert pending_rows(db_conn, a) == []
 
 
 def test_dismiss_delivers_system_note(db_conn: psycopg.Connection) -> None:
     a = seed_agent(db_conn)
-    nid = insert_notice(db_conn, a, "name the branch?")
+    nid = insert_question(db_conn, a, "name the branch?")
     with gateway_test_client() as client:
         resp = client.post(
-            f"/api/keyed/v1/agents/{a}/notices/{nid}/resolve",
+            f"/api/keyed/v1/agents/{a}/questions/{nid}/resolve",
             json={"action": "dismiss"},
             headers={"Idempotency-Key": str(uuid4()), "Idempotency-Scope": "principal-v1"},
         )
     assert resp.status_code == 201
 
     with db_conn.cursor() as cur:
-        cur.execute("SELECT resolution FROM agent_notices WHERE id = %s", (nid,))
+        cur.execute("SELECT resolution FROM agent_questions WHERE id = %s", (nid,))
         row = cur.fetchone()
     assert row is not None and row[0] == "dismissed"
 
@@ -305,22 +305,24 @@ def test_dismiss_delivers_system_note(db_conn: psycopg.Connection) -> None:
     assert len(rows) == 1
     kind, _status, inbound_text, source = rows[0]
     assert kind == "chat"
-    assert source == "system:notice-dismiss"
+    assert source == "system:question-dismiss"
     assert "name the branch?" in inbound_text
     assert "dismissed" in inbound_text.lower()
 
 
-def test_answer_publishes_notice_resolved(db_conn: psycopg.Connection, event_bus: EventBus) -> None:
+def test_answer_publishes_question_resolved(
+    db_conn: psycopg.Connection, event_bus: EventBus
+) -> None:
     a = seed_agent(db_conn)
-    nid = insert_notice(db_conn, a, "ship it?")
+    nid = insert_question(db_conn, a, "ship it?")
     with published_events(event_bus) as payloads, gateway_test_client() as client:
         resp = client.post(
-            f"/api/keyed/v1/agents/{a}/notices/{nid}/resolve",
+            f"/api/keyed/v1/agents/{a}/questions/{nid}/resolve",
             json={"action": "answer", "reply": "yes"},
             headers={"Idempotency-Key": str(uuid4()), "Idempotency-Scope": "principal-v1"},
         )
     assert resp.status_code == 201
-    resolved = [e for e in payloads if e.get("role") == "notice_resolved"]
+    resolved = [e for e in payloads if e.get("role") == "question_resolved"]
     assert len(resolved) == 1
     event = resolved[0]
-    assert event["notice_id"] == nid
+    assert event["question_id"] == nid

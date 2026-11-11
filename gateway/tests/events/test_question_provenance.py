@@ -4,9 +4,9 @@ from base.api_contracts.idempotency import keyed_headers
 from gateway.tests.auth.gateway_config import gateway_test_client
 
 # meiva:note
-# A notice row carries the credential the SERVER verified, not the caller's claim:
+# A question row carries the credential the SERVER verified, not the caller's claim:
 # the path's agent_id says who the caller says it is, this says what proved it.
-# meiva:link gateway/agents/docs/notice-receipts.md
+# meiva:link gateway/agents/docs/operation-receipts.md
 
 
 def seed_agent(db_conn: psycopg.Connection) -> int:
@@ -34,11 +34,11 @@ def test_ask_records_the_verified_credential(db_conn: psycopg.Connection) -> Non
             json={"title": "which credential posted this", "question": {"type": "text"}},
             headers=keyed_headers("provenance-create"),
         )
-        feed = client.get("/api/notices/open", params={"agent_id": agent}).json()
+        feed = client.get("/api/questions/open", params={"agent_id": agent}).json()
 
     assert created.status_code == 201
     with db_conn.cursor() as cur:
-        cur.execute("SELECT source_verified_by FROM agent_notices WHERE agent_id = %s", (agent,))
+        cur.execute("SELECT source_verified_by FROM agent_questions WHERE agent_id = %s", (agent,))
         assert cur.fetchone() == ("cluster_bearer",)
     assert feed[0]["source_verified_by"] == "cluster_bearer"
 
@@ -50,11 +50,11 @@ def test_a_row_without_a_credential_reads_as_null(db_conn: psycopg.Connection) -
     agent = seed_agent(db_conn)
     with db_conn.cursor() as cur:
         cur.execute(
-            "INSERT INTO agent_notices (agent_id, title) VALUES (%s, 'legacy row')",
+            "INSERT INTO agent_questions (agent_id, title, question) VALUES (%s, 'legacy row', '{\"type\": \"text\"}')",
             (agent,),
         )
     db_conn.commit()
 
     with gateway_test_client() as client:
-        feed = client.get("/api/notices/open", params={"agent_id": agent}).json()
+        feed = client.get("/api/questions/open", params={"agent_id": agent}).json()
     assert feed[0]["source_verified_by"] is None

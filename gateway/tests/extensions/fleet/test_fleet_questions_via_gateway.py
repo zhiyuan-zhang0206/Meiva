@@ -89,7 +89,7 @@ def test_sdk_question_keeps_number_order_in_snapshot(
         default_model=settings.lm.llm_model,
     )
     assert snapshot is not None
-    question = snapshot.notices_awaiting_response[0].question
+    question = snapshot.questions_awaiting_response[0].question
     assert question is not None
     assert question.model_dump(mode="json")["options"] == [
         {"id": "z", "label": "First", "description": None},

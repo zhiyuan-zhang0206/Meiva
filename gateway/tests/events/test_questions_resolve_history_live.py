@@ -10,7 +10,7 @@ from base.config import settings
 from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
 from gateway.tests.auth.gateway_config import gateway_test_client
-from gateway.tests.events.test_notices_endpoint import insert_notice, pending_rows, seed_agent
+from gateway.tests.events.test_questions_endpoint import insert_question, pending_rows, seed_agent
 from gateway.tests.support.live_events.recorder import recording_live_events
 
 
@@ -20,29 +20,29 @@ def test_new_read_operations_are_rejected_without_effects(
     reply: str | None,
 ) -> None:
     agent = seed_agent(db_conn)
-    notice = insert_notice(db_conn, agent, "Question")
+    question = insert_question(db_conn, agent, "Question")
     with gateway_test_client() as client:
         result = client.post(
-            f"/api/keyed/v1/agents/{agent}/notices/{notice}/resolve",
+            f"/api/keyed/v1/agents/{agent}/questions/{question}/resolve",
             json={"action": "read", "reply": reply},
             headers=keyed_headers(str(uuid4())),
         )
     assert result.status_code == 422
     assert db_conn.execute(
-        "SELECT resolved_at, reply FROM agent_notices WHERE id=%s", (notice,)
+        "SELECT resolved_at, reply FROM agent_questions WHERE id=%s", (question,)
     ).fetchone() == (None, None)
     assert pending_rows(db_conn, agent) == []
-    assert db_conn.execute("SELECT count(*) FROM notice_operation_receipts").fetchone() == (0,)
+    assert db_conn.execute("SELECT count(*) FROM keyed_operation_receipts").fetchone() == (0,)
 
 
 def test_read_keeps_question_in_snapshot(
     db_conn: psycopg.Connection, *, model_catalog: ModelCatalog
 ) -> None:
     a = seed_agent(db_conn)
-    nid = insert_notice(db_conn, a, "needs answer")
+    nid = insert_question(db_conn, a, "needs answer")
     with gateway_test_client() as client:
         resp = client.post(
-            f"/api/keyed/v1/agents/{a}/notices/{nid}/resolve",
+            f"/api/keyed/v1/agents/{a}/questions/{nid}/resolve",
             json={"action": "read"},
             headers={"Idempotency-Key": str(uuid4()), "Idempotency-Scope": "principal-v1"},
         )
@@ -54,7 +54,7 @@ def test_read_keeps_question_in_snapshot(
         default_model=settings.lm.llm_model,
     )
     assert snap is not None
-    assert [n.id for n in snap.notices_awaiting_response] == [nid]
+    assert [n.id for n in snap.questions_awaiting_response] == [nid]
     assert pending_rows(db_conn, a) == []
 
 
@@ -62,7 +62,7 @@ def test_resolve_nonexistent_409(db_conn: psycopg.Connection) -> None:
     a = seed_agent(db_conn)
     with gateway_test_client() as client:
         resp = client.post(
-            f"/api/keyed/v1/agents/{a}/notices/999999/resolve",
+            f"/api/keyed/v1/agents/{a}/questions/999999/resolve",
             json={"action": "dismiss"},
             headers={"Idempotency-Key": str(uuid4()), "Idempotency-Scope": "principal-v1"},
         )
@@ -72,15 +72,15 @@ def test_resolve_nonexistent_409(db_conn: psycopg.Connection) -> None:
 
 def test_resolve_twice_second_is_409_and_delivers_once(db_conn: psycopg.Connection) -> None:
     a = seed_agent(db_conn)
-    nid = insert_notice(db_conn, a, "q?")
+    nid = insert_question(db_conn, a, "q?")
     with gateway_test_client() as client:
         first = client.post(
-            f"/api/keyed/v1/agents/{a}/notices/{nid}/resolve",
+            f"/api/keyed/v1/agents/{a}/questions/{nid}/resolve",
             json={"action": "answer", "reply": "one"},
             headers={"Idempotency-Key": str(uuid4()), "Idempotency-Scope": "principal-v1"},
         )
         second = client.post(
-            f"/api/keyed/v1/agents/{a}/notices/{nid}/resolve",
+            f"/api/keyed/v1/agents/{a}/questions/{nid}/resolve",
             json={"action": "answer", "reply": "two"},
             headers={"Idempotency-Key": str(uuid4()), "Idempotency-Scope": "principal-v1"},
         )
@@ -94,10 +94,10 @@ def test_resolve_cross_agent_path_409(
 ) -> None:
     a = seed_agent(db_conn)
     b = seed_agent(db_conn)
-    nid = insert_notice(db_conn, a, "for a")
+    nid = insert_question(db_conn, a, "for a")
     with gateway_test_client() as client:
         resp = client.post(
-            f"/api/keyed/v1/agents/{b}/notices/{nid}/resolve",
+            f"/api/keyed/v1/agents/{b}/questions/{nid}/resolve",
             json={"action": "answer", "reply": "x"},
             headers={"Idempotency-Key": str(uuid4()), "Idempotency-Scope": "principal-v1"},
         )
@@ -109,19 +109,19 @@ def test_resolve_cross_agent_path_409(
         default_model=settings.lm.llm_model,
     )
     assert snap is not None
-    assert [n.id for n in snap.notices_awaiting_response] == [nid]
+    assert [n.id for n in snap.questions_awaiting_response] == [nid]
 
 
 def test_open_default_limit_comes_from_display_config(
     db_conn: psycopg.Connection,
 ) -> None:
     a = seed_agent(db_conn)
-    insert_notice(db_conn, a, "older")
-    insert_notice(db_conn, a, "newer")
-    insert_notice(db_conn, a, "newest")
+    insert_question(db_conn, a, "older")
+    insert_question(db_conn, a, "newer")
+    insert_question(db_conn, a, "newest")
 
-    with gateway_test_client(fields={"notices_open_default_limit": 2}) as client:
-        data = client.get("/api/notices/open").json()
+    with gateway_test_client(fields={"questions_open_default_limit": 2}) as client:
+        data = client.get("/api/questions/open").json()
     assert [r["title"] for r in data] == ["older", "newer"]
 
 
@@ -129,11 +129,11 @@ def test_feed_defaults_come_from_display_config(
     db_conn: psycopg.Connection,
 ) -> None:
     a = seed_agent(db_conn)
-    insert_notice(db_conn, a, "open older")
-    insert_notice(db_conn, a, "open newer")
+    insert_question(db_conn, a, "open older")
+    insert_question(db_conn, a, "open newer")
 
-    with gateway_test_client(fields={"notices_open_default_limit": 1}) as client:
-        feed = client.get("/api/notices").json()
+    with gateway_test_client(fields={"questions_open_default_limit": 1}) as client:
+        feed = client.get("/api/questions").json()
     assert [r["title"] for r in feed["awaiting"]] == ["open older"]
 
 
@@ -149,8 +149,8 @@ def test_check_constraints_reject_illegal_states(db_conn: psycopg.Connection) ->
     ) -> None:
         with db_conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO agent_notices (agent_id, title, resolved_at, resolution, reply) "
-                "VALUES (%s, 'x', %s::timestamptz, %s, %s)",
+                "INSERT INTO agent_questions (agent_id, title, question, resolved_at, resolution, reply) "
+                "VALUES (%s, 'x', '{\"type\": \"text\"}', %s::timestamptz, %s, %s)",
                 (a, resolved_at, resolution, reply),
             )
 
@@ -163,9 +163,9 @@ def test_check_constraints_reject_illegal_states(db_conn: psycopg.Connection) ->
     _expect_violation(lambda: _raw_insert(resolution="answered", reply="x"))
     _expect_violation(lambda: _raw_insert(resolved_at=ts, resolution="answered"))
 
-    _raw_insert(resolved_at=ts, resolution="read")
-    _raw_insert(resolved_at=ts, resolution="superseded")
-    _raw_insert(resolved_at=ts, resolution="expired")
+    _expect_violation(lambda: _raw_insert(resolved_at=ts, resolution="read"))
+    _expect_violation(lambda: _raw_insert(resolved_at=ts, resolution="expired"))
+    _raw_insert(resolved_at=ts, resolution="withdrawn")
     _raw_insert(resolved_at=ts, resolution="dismissed")
     _raw_insert(resolved_at=ts, resolution="answered", reply="ok")
     db_conn.commit()
@@ -174,17 +174,17 @@ def test_check_constraints_reject_illegal_states(db_conn: psycopg.Connection) ->
 # meiva:note
 # The published event carries the row id, which the frontend feed matches on, so the resolved
 # row leaves the open list without a refresh.
-# meiva:link gateway/agents/docs/notice-receipts.md
-def test_resolution_publishes_notice_id(db_conn: psycopg.Connection, event_bus: EventBus) -> None:
+# meiva:link gateway/agents/docs/operation-receipts.md
+def test_resolution_publishes_question_id(db_conn: psycopg.Connection, event_bus: EventBus) -> None:
     agent_id = seed_agent(db_conn)
-    open_id = insert_notice(db_conn, agent_id, "open notice")
+    open_id = insert_question(db_conn, agent_id, "open question")
 
     with recording_live_events(event_bus) as live, gateway_test_client() as client:
         resp = client.post(
-            f"/api/keyed/v1/agents/{agent_id}/notices/{open_id}/resolve",
+            f"/api/keyed/v1/agents/{agent_id}/questions/{open_id}/resolve",
             json={"action": "dismiss"},
             headers={"Idempotency-Key": str(uuid4()), "Idempotency-Scope": "principal-v1"},
         )
-        published = [event.payload["notice_id"] for event in live.settle("notice_resolved", 1)]
+        published = [event.payload["question_id"] for event in live.settle("question_resolved", 1)]
     assert resp.status_code == 201, resp.text
     assert published == [open_id]

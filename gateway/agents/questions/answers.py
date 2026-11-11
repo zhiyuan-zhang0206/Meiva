@@ -1,32 +1,32 @@
 # meiva:note
-# Bind a submitted answer to the locked notice's immutable question.
+# Bind a submitted answer to the locked question's immutable question.
 
 from typing import NamedTuple
 
 from fastapi import HTTPException
 
-from base.api_contracts.notice_question import (
-    NoticeAnswer,
-    NoticeQuestion,
+from base.api_contracts.question import (
+    QuestionAnswer,
+    QuestionSpec,
     answer_reply,
     parse_numbered_answer,
     parse_question,
     validate_answer,
 )
-from gateway.agents.schemas import ResolveNoticeIn
+from gateway.agents.schemas import ResolveQuestionIn
 
 
 class ResolutionAnswer(NamedTuple):
     reply: str | None
-    answer: NoticeAnswer | None
+    answer: QuestionAnswer | None
 
 
 # meiva:note
 # Adapt text-only clients and validate against the authoritative stored options.
-def resolution_answer(body: ResolveNoticeIn, raw_question: object) -> ResolutionAnswer:
+def resolution_answer(body: ResolveQuestionIn, raw_question: object) -> ResolutionAnswer:
     if raw_question is None:
         if body.answer is not None:
-            raise HTTPException(status_code=422, detail="this notice has no structured question")
+            raise HTTPException(status_code=422, detail="this question has no structured question")
         return ResolutionAnswer(body.reply, None)
     question = parse_question(raw_question)
     if body.action != "answer":
@@ -38,7 +38,7 @@ def resolution_answer(body: ResolveNoticeIn, raw_question: object) -> Resolution
     return ResolutionAnswer(answer_reply(question, answer), answer)
 
 
-def _submitted_answer(question: NoticeQuestion, body: ResolveNoticeIn) -> NoticeAnswer:
+def _submitted_answer(question: QuestionSpec, body: ResolveQuestionIn) -> QuestionAnswer:
     if body.answer is not None:
         return validate_answer(question, body.answer)
     if body.reply is not None:
@@ -47,10 +47,12 @@ def _submitted_answer(question: NoticeQuestion, body: ResolveNoticeIn) -> Notice
 
 
 # meiva:note
-# Render the resolution as notice-system content, never an implicit approval.
+# Render the resolution as question-system content, never an implicit approval.
 def resolution_inbound(title: str, action: str, reply: str | None) -> str | None:
     if reply is not None:
         return f'Re: "{title}"\n\n{reply}'
     if action == "dismiss":
-        return f'Re: "{title}"\n\n[This notice was dismissed by the user — no answer will arrive.]'
+        return (
+            f'Re: "{title}"\n\n[This question was dismissed by the user — no answer will arrive.]'
+        )
     return None
