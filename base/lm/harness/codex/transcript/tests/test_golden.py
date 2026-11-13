@@ -268,12 +268,12 @@ def test_e_a_background_command_that_outlived_its_turn_is_appended_after_the_rep
     assert {draft.turn for draft in from_rollout.drafts} == {"0190a000-0000-7094-8fa0-12b5353e6099"}
 
 
-def test_f_the_two_writes_of_one_message_make_one_draft() -> None:
+def test_f_the_two_writes_of_one_message_are_read_once() -> None:
     rollout = parse_rollout(load_lines("steer/rollout.jsonl"), record=MAIN_RECORD)
     answer = "agent:msg_7bbe4ed381ce5962f11f729f03a2f1bcea4216ff628c8dbee7"
-    assert [entry.key for entry in _of(rollout, AgentText)].count(answer) == 2
+    assert [entry.key for entry in _of(rollout, AgentText)].count(answer) == 1
     reasoning_keys = [entry.key for entry in _of(rollout, Reasoning)]
-    assert len(reasoning_keys) == 4 and len(set(reasoning_keys)) == 2
+    assert len(reasoning_keys) == 2 and len(set(reasoning_keys)) == 2
     _, projection = project(rollout, sent("cid-s2-a", "run"), sent("cid-s2-steer", "also"))
     assert [draft.key for draft in projection.drafts].count(answer) == 1
     assert len([draft for draft in projection.drafts if draft.kind.value == "agent_chat"]) == 1
@@ -344,11 +344,9 @@ def test_g_the_sub_agent_report_is_a_notice_and_its_spend_stays_apart() -> None:
     assert projector.usage_by_turn()[PARENT_TURN].messages == 5
     notices = [draft for draft in projection.drafts if draft.kind.value == "system_marker"]
     assert [draft.source for draft in notices] == ["background_task"]
-    assert [
-        observed.cause
-        for observed in projection.turns_observed
-        if observed.origin is TurnOrigin.HARNESS
-    ] == [HarnessCause.BACKGROUND_TASK]
+    assert not [
+        observed for observed in projection.turns_observed if observed.origin is TurnOrigin.HARNESS
+    ]
 
 
 def test_h_a_compaction_is_a_marker_in_its_own_turn_with_its_own_spend() -> None:
@@ -372,13 +370,13 @@ def test_i_an_unknown_item_type_is_skipped_and_reported_once_per_type() -> None:
     rows = page_rows(page)
     row_item(rows[1])["type"] = "holographicNote"
     row_item(rows[4])["type"] = "holographicNote"
-    row_item(rows[5])["type"] = "webSearch"
+    row_item(rows[5])["type"] = "plan"
     entries = parse_items_page(page)
-    assert {entry.detail for entry in _of(entries, Anomaly)} == {"holographicNote", "webSearch"}
+    assert {entry.detail for entry in _of(entries, Anomaly)} == {"holographicNote", "plan"}
     projector, projection = project(entries, sent("cid-s1-a", "first"), sent("cid-s1-b", "second"))
     assert sorted((a.anomaly, a.detail) for a in projection.anomalies) == [
         (AnomalyKind.UNKNOWN_TYPE, "holographicNote"),
-        (AnomalyKind.UNKNOWN_TYPE, "webSearch"),
+        (AnomalyKind.UNKNOWN_TYPE, "plan"),
     ]
     assert not any("holographic" in draft.payload for draft in projection.drafts)
     again = projector.feed(entries)
