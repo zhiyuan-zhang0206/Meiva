@@ -19,7 +19,6 @@ from base.lm.harness.session.transcript.projection import Projector
 FIXTURES = Path(__file__).parent / "fixtures"
 
 CHILD_THREAD = "00000000-0000-7000-8000-000000000111"
-SPAWN_CALL = "exec-0190a000-0000-4b16-8322-2f5e7bd7ae94"
 LATE_COMMAND = "exec-00000000-0000-7000-8000-000000000074"
 
 type Obj = dict[str, object]
