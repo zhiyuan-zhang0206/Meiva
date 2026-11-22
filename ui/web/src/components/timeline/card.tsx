@@ -47,7 +47,7 @@ export interface CardConfig {
   // meiva:note
 
 
-  // secondary card (attach, system inbound, notes, memory, lifecycle, tasks, notices, errors)
+  // secondary card (attach, system inbound, notes, memory, lifecycle, notices, errors)
   // starts collapsed.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
   readonly fixedDefault: boolean;
