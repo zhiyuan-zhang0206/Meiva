@@ -22,7 +22,7 @@ from base.agents.history.context_response import (
 from base.agents.inbox.chat_delivery import ClientMessageConflictError
 from base.agents.inbox.rows import list_pending_inbounds
 from base.agents.messages.envelope import sender_class
-from base.agents.messages.inbound import InboundKind
+from base.agents.messages.inbound import BROWSER_SEND_ID_KEY, InboundKind, payload_browser_send_id
 from base.agents.messages.inbound_images import inbound_image_urls, inbound_upload_files
 from base.agents.messages.quote import payload_quote
 from base.agents.model.harness_models import resolve_harness_catalog_model
@@ -97,7 +97,7 @@ def _message_payload(body: AgentMessageIn, key: str | None) -> dict[str, object]
         result["quote"] = body.quote.model_dump()
     send_id = browser_send_id(key)
     if send_id is not None and body.source == "user":
-        result["browser_send_id"] = send_id
+        result[BROWSER_SEND_ID_KEY] = send_id
     return result or None
 
 
@@ -404,11 +404,6 @@ def get_last_message(
     return LastMessageResponse(text=row[0] or None)
 
 
-def _pending_browser_send_id(payload: dict[str, object] | None) -> str | None:
-    value = (payload or {}).get("browser_send_id")
-    return value if isinstance(value, str) else None
-
-
 @router.get(
     "/api/agents/{agent_id}/pending",
     dependencies=[Depends(deny_isolated_result_read)],
@@ -427,7 +422,7 @@ def get_pending_messages(agent_id: int, request: Request) -> list[PendingInbound
             images=inbound_image_urls(agent_id, r.payload),
             files=inbound_upload_files(agent_id, r.payload),
             quote=payload_quote(r.payload),
-            browser_send_id=_pending_browser_send_id(r.payload),
+            browser_send_id=payload_browser_send_id(r.payload),
             created_at=r.created_at,
         )
         for r in rows

@@ -26,6 +26,10 @@ from base.api_contracts.agent_contract import AgentStatus
 from base.api_contracts.question import QuestionAnswer, QuestionSpec
 
 
+def _omit_none(value: object) -> bool:
+    return value is None
+
+
 class AgentRow(AgentSnapshot):
     """GET /api/agents/{id} detail, including response-required notice bodies.
 
@@ -157,7 +161,7 @@ class PendingInbound(BaseModel):
     files: list[TimelineUploadFile] | None = None
     quote: Quote | None = None
     created_at: datetime
-    browser_send_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    browser_send_id: str | None = Field(default=None, exclude_if=_omit_none)
 
 
 class AgentMessagesResponse(BaseModel):

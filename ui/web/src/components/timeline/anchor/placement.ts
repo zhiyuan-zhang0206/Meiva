@@ -173,6 +173,12 @@ export class PlacementMachine {
     this.step(inputs, effects);
   }
 
+  settleLocalSend(inputs: PlacementInputs): void {
+    this.goal = { kind: "placed" };
+    this.requested = null;
+    this.publish(inputs);
+  }
+
   isPlaced(): boolean {
     return this.goal.kind === "placed";
   }

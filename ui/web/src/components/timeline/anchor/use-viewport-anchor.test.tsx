@@ -390,7 +390,6 @@ describe("a local send", () => {
     view.rows(ids(1, 21));
     view.send("21");
 
-    // Readable interval [44, 600], with one third of it below the sent bubble.
     expect(view.rowNode("21")!.getBoundingClientRect().bottom).toBeCloseTo(414.67, 0);
     const parked = view.top();
     expect(view.max() - parked).toBeLessThan(1);

@@ -12,6 +12,7 @@ import {
   cleanupTimelineTest,
   makeItem,
   render,
+  timelineLayout,
 } from "./timeline-test-mock";
 
 vi.mock("@/components/ui/scroll-area", async () => ({
@@ -156,6 +157,31 @@ describe("TimelineView image placeholders and zero-jitter loading", () => {
     expect(slots).toHaveLength(2);
     expect(slots[0].style.width).toBe("500px");
     expect(slots[1].style.width).toBe("600px");
+  });
+
+  it("opens on the sent bubble while an earlier image is still unresolved", () => {
+    timelineLayout();
+    const history = makeItem({
+      item_id: "1.0",
+      kind: "agent_chat",
+      payload: "First ![unsettled](https://example.com/send-late-image.png)",
+    });
+    const target = { itemId: "send-over-image", rowItemId: "_local.send-over-image", token: 1 };
+    const prompt = {
+      ...makeItem({ item_id: target.rowItemId, kind: "inbound_chat", source: "user", payload: "My next message" }),
+      browser_send_id: target.itemId,
+    };
+    const { container, rerender } = render(<TimelineView threadKey="send-over-image" items={[history]} />);
+    const column = container.querySelector<HTMLElement>("[data-timeline-column]")!;
+    const image = container.querySelector<HTMLImageElement>('img[alt="unsettled"]')!;
+    expect(column.style.visibility).toBe("hidden");
+    expect(image.naturalWidth).toBe(0);
+
+    rerender(<TimelineView threadKey="send-over-image" items={[history, prompt]} localSendTarget={target} />);
+    expect(column.style.visibility).toBe("");
+    expect(screen.getByTestId("user-message-bubble").textContent).toContain("My next message");
+    expect(image.naturalWidth).toBe(0);
+    expect(screen.queryByTestId("cold-load-spinner")).toBeNull();
   });
 
   it("holds the initial reveal while ChatMarkdown chunk is pending for image-bearing content", async () => {

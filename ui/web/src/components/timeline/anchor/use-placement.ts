@@ -62,6 +62,7 @@ export interface Placement {
   // meiva:note
   // Place the reader at a row once it is mounted (quote, send, the arrow).
   request: (anchor: ViewAnchor, options?: { smooth?: boolean }) => void;
+  settleLocalSend: () => void;
   onAnchorChange: (anchor: ViewAnchor, cause: AnchorChangeCause) => void;
   onUnresolved: (row: RowRef) => void;
   onFree: () => void;
@@ -205,6 +206,8 @@ export function usePlacement({
     machine.request(target, current(), options);
   }, [current, machine]);
 
+  const settleLocalSend = useCallback(() => machine.settleLocalSend(current()), [current, machine]);
+
   return {
     visible: snapshot.visible,
     canColdFill: () => machine.snapshot().fillAllowed,
@@ -213,6 +216,7 @@ export function usePlacement({
     // Before the first pass the machine has published nothing: the opening row is pinned from the start.
     pin: snapshot.pin ?? (snapshot.visible ? null : machine.goalRow(inputs)),
     request,
+    settleLocalSend,
     onAnchorChange,
     onUnresolved,
     onFree,

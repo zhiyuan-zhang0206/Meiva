@@ -33,6 +33,44 @@ const arrow = () => screen.queryByTestId("scroll-to-bottom");
 // The state is the measured distance to the bottom, so appended content
 // re-decides it.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
+it.each([0, 50])("keeps a cold local send when unread history arrives over %i retained rows", (retainedCount) => {
+  displayLimits.set("MEIVA_TIMELINE_WINDOW_ACTIVATION_ROWS", 20);
+  const layout = timelineLayout({ rowHeight: 100, height: (node) => node.dataset.testid === "user-message-bubble" ? 75 : undefined });
+  const promptId = "local-preview";
+  const localSendTarget = { itemId: promptId, rowItemId: "_local.preview", token: 1 };
+  const localPrompt = {
+    ...makeItem({ kind: "inbound_chat", item_id: localSendTarget.rowItemId, source: "user", payload: "My prompt" }),
+    browser_send_id: promptId,
+  };
+  const history = Array.from({ length: 140 }, (_, i) => chat(`${i + 1}.0`));
+  const retained = history.slice(history.length - retainedCount);
+  const openingShown = vi.fn();
+  const view = render(<TimelineView
+    items={retained} loading threadKey="cold-local-send" reveal={{ decided: false, itemId: null }}
+    onOpeningShown={openingShown}
+  />);
+  view.rerender(<TimelineView
+    items={[...retained, localPrompt]} loading threadKey="cold-local-send" reveal={{ decided: false, itemId: null }}
+    localSendTarget={localSendTarget} onOpeningShown={openingShown}
+  />);
+
+  const column = screen.getByTestId("user-message-bubble").closest<HTMLElement>("[data-timeline-column]");
+  expect(column?.style.visibility).toBe("");
+  expect(screen.queryByTestId("cold-load-spinner")).toBeNull();
+  expect(openingShown).not.toHaveBeenCalled();
+  const promptTop = layout.rowTop(localPrompt.item_id);
+
+  const committed = { ...localPrompt, item_id: "141.0" };
+  view.rerender(<TimelineView
+    items={[...history, committed, chat("142.0", "Reply")]} threadKey="cold-local-send"
+    reveal={{ decided: true, itemId: "6.0" }} localSendTarget={localSendTarget} onOpeningShown={openingShown}
+  />);
+
+  expect(layout.viewport().querySelector('[data-timeline-spacer="before"]')).not.toBeNull();
+  expect(layout.rowTop(committed.item_id)).toBeCloseTo(promptTop, 0);
+  expect(openingShown).toHaveBeenCalledTimes(1);
+});
+
 describe("scroll-to-bottom control presence", () => {
   it("is absent at the bottom, also inside the bottom zone", () => {
     const layout = timelineLayout({ rowHeight: 5000 });

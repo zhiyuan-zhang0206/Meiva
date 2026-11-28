@@ -99,6 +99,7 @@ class MeivaUsage(TypedDict, total=False):
 class MeivaMessageKwargs(TypedDict, total=False):
     meiva_ephemeral_message_id: bool
     meiva_msg_type: str
+    meiva_browser_send_id: str
     meiva_quote: dict[str, object]
     meiva_quote_body: str
     meiva_source: str

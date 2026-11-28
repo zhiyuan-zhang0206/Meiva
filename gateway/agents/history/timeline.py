@@ -34,7 +34,6 @@ from base.agents.history.checkpoint import (
     load_checkpoint_timeline_source,
 )
 from base.agents.history.timeline import TimelineItem, build_timeline_items, tail_window
-from base.agents.inbox.rows import browser_sends_by_inbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.agent_contract import reads_timeline_from_record
 from base.api_contracts.reading import ReadingSourceUnavailableError, encode_reading_source
@@ -367,7 +366,7 @@ def _head_response(
 # meiva:note
 # A composed read reuses its consistent checkpoint view for the default head.
 # meiva:link base/agents/history/docs/timeline/timeline.md
-def _head_timeline(
+def head_timeline(
     agent_id: int, request: Request, source: CheckpointTimelineSource | None
 ) -> TimelineResponse:
     _require_agent(request, agent_id)
@@ -384,40 +383,6 @@ def _head_timeline(
     return _meiva_harness_response(
         request, agent_id, limit, None, None, read=read, preloaded_source=source
     )
-
-
-def _with_browser_sends(
-    agent_id: int, request: Request, result: TimelineResponse
-) -> TimelineResponse:
-    ids = [
-        identity
-        for item in result.items
-        if item.kind == "inbound_chat"
-        and item.source == "user"
-        and (identity := item.source_inbound_id or item.inbound_id) is not None
-    ]
-    if not ids:
-        return result
-    with gateway_state(request).db_pool.connection() as conn:
-        sends = browser_sends_by_inbound(conn, agent_id, ids)
-    return result.model_copy(
-        update={
-            "items": [
-                item.model_copy(update={"browser_send_id": send_id})
-                if item.kind == "inbound_chat"
-                and item.source == "user"
-                and (send_id := sends.get(item.source_inbound_id or item.inbound_id or 0))
-                else item
-                for item in result.items
-            ]
-        }
-    )
-
-
-def head_timeline(
-    agent_id: int, request: Request, source: CheckpointTimelineSource | None
-) -> TimelineResponse:
-    return _with_browser_sends(agent_id, request, _head_timeline(agent_id, request, source))
 
 
 def _current_page_before(
@@ -721,12 +686,10 @@ def get_timeline(
     harness = _get_agent_harness(request, agent_id)
     epochs = _epochs_of(request, agent_id, harness)
     if epochs:
-        result = _epoch_response(request, agent_id, epochs, limit, before, cursor, read=read)
-    elif harness != "meiva":
-        result = _external_harness_response(request, agent_id, harness, limit, before, cursor)
-    else:
-        result = _meiva_harness_response(request, agent_id, limit, before, cursor, read=read)
-    return _with_browser_sends(agent_id, request, result)
+        return _epoch_response(request, agent_id, epochs, limit, before, cursor, read=read)
+    if harness != "meiva":
+        return _external_harness_response(request, agent_id, harness, limit, before, cursor)
+    return _meiva_harness_response(request, agent_id, limit, before, cursor, read=read)
 
 
 def _retained_cursor(before: str | None, checkpoint_id: str | None) -> TimelineCursor | None:

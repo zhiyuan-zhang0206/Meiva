@@ -5,7 +5,9 @@ visible frame. Its bottom leaves one third of the readable height below it.
 That height excludes the header and dock overlap. The scrollport follows the
 visual viewport through the existing mobile shell, including while the
 keyboard is open. The target stops at the natural top for short conversations.
-For a tall bubble, the last part of its content remains visible.
+For a tall bubble, the last part of its content remains visible. The same
+placement opens a conversation if its first history read or image layout is
+still pending. When history arrives, it is laid out around the sent bubble.
 
 The local submission token is consumed once. The same row anchor holds the
 bubble on confirmation and streaming updates, using its stable local identity

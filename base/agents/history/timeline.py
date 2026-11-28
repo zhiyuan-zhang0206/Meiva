@@ -267,6 +267,7 @@ def _inbound_item(
         quote=Quote.model_validate(kwargs["meiva_quote"]) if "meiva_quote" in kwargs else None,
         created_at=kwargs_read_time(kwargs),
         inbound_id=embedded_id,
+        browser_send_id=kwargs.get("meiva_browser_send_id"),
         images=images,
         image_dimensions=image_dimensions,
         files=kwargs_upload_files(kwargs.get("meiva_upload_files")),

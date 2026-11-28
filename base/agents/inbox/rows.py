@@ -43,14 +43,3 @@ def list_pending_inbounds(db: psycopg.Connection, agent_id: int) -> list[Inbound
             (agent_id,),
         )
         return [InboundRow(*row) for row in cur.fetchall()]
-
-
-def browser_sends_by_inbound(
-    db: psycopg.Connection, agent_id: int, inbound_ids: list[int]
-) -> dict[int, str]:
-    rows = db.execute(
-        "SELECT id, payload->>'browser_send_id' FROM inbound_messages "
-        "WHERE agent_id = %s AND id = ANY(%s) AND payload ? 'browser_send_id'",
-        (agent_id, inbound_ids),
-    )
-    return dict(rows.fetchall())

@@ -15,7 +15,7 @@ import {
 export const INITIAL_IMAGE_GATE_TIMEOUT_MS = 2500;
 export const ITEM_IMAGE_BATCH_TIMEOUT_MS = 3000;
 
-export function useTimelineInitialImageGate(threadKey: string | undefined, placementVisible: boolean) {
+export function useTimelineInitialImageGate(threadKey: string | undefined, placementVisible: boolean, sentWhileOpening = false) {
   const [gateState, setGateState] = useState<{
     threadKey: string | undefined;
     store: ImageGateStore;
@@ -38,7 +38,7 @@ export function useTimelineInitialImageGate(threadKey: string | undefined, place
     activeStore.getSnapshot,
   );
   const imagesSettled = !snap.hasPending || snap.timedOut;
-  const visible = placementVisible && (snap.initialRevealed || imagesSettled);
+  const visible = placementVisible && (sentWhileOpening || snap.initialRevealed || imagesSettled);
 
   // meiva:note
   // Latch `initialRevealed` in `useEffect` (never during render) so every child

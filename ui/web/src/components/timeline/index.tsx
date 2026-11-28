@@ -269,11 +269,16 @@ export const TimelineView = memo(function TimelineView({
     store.trimOldestWhileFollowing(retainedItemsMax);
   }, [controls, retainedItemsMax, threadKey]);
   handlers.current = { onChange: placement.onAnchorChange, onUnresolved: placement.onUnresolved, onFree: placement.onFree, onRideEnd: trimWhileFollowing };
-  const { visible, scopeValue: imageScope } = useTimelineInitialImageGate(threadKey, placement.visible);
-  const pendingSend = placement.visible && localSendTarget?.token !== placedSendToken ? localSendTarget : undefined;
+  const hasLocalPlacement = placedSendToken !== null;
+  const { visible, scopeValue: imageScope } = useTimelineInitialImageGate(threadKey, placement.visible, hasLocalPlacement);
+  const pendingSend = localSendTarget?.token !== placedSendToken ? localSendTarget : undefined;
+  const settleLocalSend = placement.settleLocalSend;
   useLayoutEffect(() => {
-    if (!loading && pendingSend && controls.placeLocalSend(pendingSend.itemId)) setPlacedSendToken(pendingSend.token);
-  }, [controls, items, loading, pendingSend]);
+    if (!pendingSend || !controls.placeLocalSend(pendingSend.itemId)) return;
+    coldFill.current.open = false;
+    settleLocalSend();
+    setPlacedSendToken(pendingSend.token);
+  }, [controls, items, pendingSend, settleLocalSend]);
   // meiva:note
   // The writer applies after placement has seen this commit's rows and before the window measures it.
   useLayoutEffect(() => {
@@ -286,6 +291,11 @@ export const TimelineView = memo(function TimelineView({
     onOpeningShown?.();
   });
 
+  const localItemId = localSendTarget?.rowItemId ?? localSendTarget?.itemId;
+  const localRow = localSendTarget && (pendingSend || placement.pin?.itemId === localItemId)
+    ? items.find((item) => item.kind === "inbound_chat" && item.browser_send_id === localSendTarget.itemId)
+    : undefined;
+  const pin = localRow ? { itemId: localRow.item_id, rank: rankOf(localRow, compactBuffer) } : placement.pin;
   const isFollowing = useCallback(() => controls.current()?.kind === "tail", [controls]);
   const { groups, groupEntries, virtualEnabled, virtualRange, rowRange } = useTimelineGroupWindow({
     canonicalItems,
@@ -299,7 +309,7 @@ export const TimelineView = memo(function TimelineView({
     viewportRef,
     contentRef,
     isFollowing,
-    pin: pendingSend ? { itemId: pendingSend.rowItemId ?? pendingSend.itemId, rank: 0 } : placement.pin,
+    pin,
   });
 
   useLayoutEffect(() => {
@@ -431,7 +441,7 @@ export const TimelineView = memo(function TimelineView({
     setTurnAnnouncement(turnActive ? t("agentResponding") : t("agentResponseComplete"));
   }
 
-  const showRing = loading || !visible;
+  const showRing = !visible || (loading && !hasLocalPlacement);
   return (
     <TimelineImageScope value={imageScope}>
     <QuoteNavigation.Provider value={navigateQuote}>
