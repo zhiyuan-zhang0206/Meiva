@@ -168,8 +168,10 @@ Both settle the same way (`harness_turn.py::_settle_halted_turn`, `harness_inbox
 session is retired (a stalled CLI cannot act on the inputs later), the turn's unanswered rows, those already marked
 done by an echo included, go back to `pending` with their handback counted (`harness_quota_retries` in the payload),
 and the recovery breaker halts the agent in the same transaction with the reason `quota_exhausted` or `turn_stalled`.
-The alert is the turn's Error event, the anomaly event (`harness_quota_exhausted` / `harness_turn_stalled`), the
-`recovery halted` line of `meiva agents get`, and health-probe check 10, which counts each reason apart. A new chat
+The turn's Error event and the harness anomaly (`harness_quota_exhausted` / `harness_turn_stalled`)
+carry the failing turn's details. Grafana alerts on these events and on the delivery watchdog's
+fleet sample while a halt persists. `meiva agents ls` and `meiva agents get` show the current
+reason. Explicit operator restart or resurrection clears the halt before waking the agent. A new chat
 resumes the agent (`breaker.py::admit_pending_wake`); the handed-back rows ride with it. A stall or quota abort after
 the current input wave already delivered partial output (`has_delivered_output`) never requeues those side-effecting
 rows (`requeued_inbound_ids=()`) and still finishes flushing the timeline and trips the recovery breaker before

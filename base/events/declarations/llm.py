@@ -167,7 +167,7 @@ EVENTS: dict[str, EventSpec] = {
     "recovery_breaker_halt": telemetry_event(
         "recovery_breaker_halt",
         "recovery circuit breaker tripped — consecutive permanent provider rejections "
-        "halted every automatic recovery path until a turn succeeds (task #3617)",
+        "halted automatic recovery until a fresh chat or operator recovery (task #3617)",
         tier="anomaly",
     ),
     "compact_turn_aborted": telemetry_event(

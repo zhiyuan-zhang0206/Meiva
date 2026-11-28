@@ -3,16 +3,21 @@ from pathlib import Path
 import psycopg
 import pytest
 from psycopg import sql
-from psycopg_pool import ConnectionPool
+from psycopg_pool import AsyncConnectionPool, ConnectionPool
 
 from base.agents.incarnation.lifecycle_commands import TRIGGER_AFTER_KILL_COMMAND
 from base.agents.messages.kwargs import NoteTag
+from base.agents.recovery.breaker import (
+    HALT_REASON_TURN_STALLED,
+    admit_pending_wake,
+    record_harness_halt,
+)
 from base.db import Database
 from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
 from ops import lifecycle
 from ops.lifecycle.tests.loopback.agent_host import ServedAgentHost
-from ops.rpc_schemas import RestartAgentRequest
+from ops.rpc_schemas import RestartAgentRequest, ResurrectAgentRequest
 
 
 def _schedule(
@@ -224,3 +229,78 @@ def test_release_setting_does_not_leak_and_works_inside_savepoint(
     )
     db_conn.commit()
     assert _state(db_conn, sid) == (False, "cancelled", None)
+
+
+@pytest.mark.parametrize(
+    ("operation", "source", "recovered"),
+    [
+        ("restart", "agent:42", True),
+        ("restart", "system:maintenance", False),
+        ("restart", "self", False),
+        ("restart", "stranded_wake", False),
+        ("resurrect", "user", True),
+        ("resurrect", "system", False),
+        ("resurrect", "system:maintenance", False),
+    ],
+)
+async def test_idling_halt_recovery_requires_operator_intent(
+    db_conn: psycopg.Connection,
+    db_pool: ConnectionPool,
+    aops_pool: AsyncConnectionPool,
+    lifecycle_agent_id: int,
+    database: Database,
+    event_bus: EventBus,
+    model_catalog: ModelCatalog,
+    agent_host: ServedAgentHost,
+    unit_home: Path,
+    operation: str,
+    source: str,
+    recovered: bool,
+) -> None:
+    aid = lifecycle_agent_id
+    _ = db_conn.execute("UPDATE agents_meta SET harness='antigravity' WHERE id=%s", (aid,))
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages(agent_id,content,kind,source) "
+        "VALUES(%s,'queued before halt','chat','user')",
+        (aid,),
+    )
+    db_conn.commit()
+    async with aops_pool.connection() as conn:
+        await record_harness_halt(conn, aid, HALT_REASON_TURN_STALLED)
+    assert not await admit_pending_wake(aops_pool, aid)
+    if operation == "restart":
+        restart = await lifecycle.restart_agent_op(
+            database,
+            event_bus,
+            aid,
+            RestartAgentRequest(source=source, message="restart"),
+            db_pool,
+            host=agent_host.host,
+            catalog=model_catalog,
+            default_model="deepseek-flash",
+            home=unit_home,
+            environ={},
+        )
+        assert restart.status == "enqueued"
+    else:
+        resurrect = await lifecycle.resurrect_agent_op(
+            database, event_bus, aid, ResurrectAgentRequest(resurrected_by=source)
+        )
+        assert resurrect.status == ("spawned" if recovered else "already_alive")
+
+    row = db_conn.execute(
+        "SELECT status, permanent_reject_streak, last_permanent_reject_reason, "
+        "recovery_halted_at IS NULL, wake_suppressed_until, wake_suppress_reason "
+        "FROM agents_meta WHERE id=%s",
+        (aid,),
+    ).fetchone()
+    assert row == (
+        ("idling", 0, None, True, None, None)
+        if recovered
+        else ("idling", 1, HALT_REASON_TURN_STALLED, False, None, None)
+    )
+    assert await admit_pending_wake(aops_pool, aid) is recovered
+    assert db_conn.execute(
+        "SELECT status FROM inbound_messages WHERE agent_id=%s AND content='queued before halt'",
+        (aid,),
+    ).fetchone() == ("pending",)

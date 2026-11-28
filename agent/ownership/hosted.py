@@ -208,6 +208,11 @@ async def _apply_restart_command(
     stored_harness: str,
     read_extent: RecordExtentReader | None,
 ) -> HarnessSwitch | None:
+    from base.agents.recovery.breaker import (
+        clear_permanent_reject_halt,
+        is_operator_recovery_source,
+    )
+
     plan = restart_apply(
         incarnation.agent_id,
         RestartInputs(
@@ -234,6 +239,9 @@ async def _apply_restart_command(
         "runtime_owner=NULL WHERE id=%s",
         (incarnation.agent_id,),
     )
+    if is_operator_recovery_source(command.source):
+        async with conn.cursor() as cur:
+            await clear_permanent_reject_halt(cur, incarnation.agent_id)
     # meiva:note
     # The release marker is the maintenance drain's proof that this restart
     # executed, as opposed to being closed as failed or superseded.

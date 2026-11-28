@@ -7,6 +7,7 @@ from psycopg import sql as pgsql
 from psycopg_pool import AsyncConnectionPool
 
 from base.agents.messages.inbound import not_passive_inbound
+from base.agents.recovery.breaker import PENDING_WAKE_RETRIES_HALT
 
 
 # meiva:note
@@ -21,19 +22,23 @@ async def scan_rows(pool: AsyncConnectionPool[psycopg.AsyncConnection], machine:
         rows = await (
             await conn.execute(
                 pgsql.SQL(
-                    "SELECT m.id FROM agents_meta m WHERE m.machine=%s "
-                    "AND m.status IN ('idling','running') "
+                    "SELECT agents_meta.id FROM agents_meta WHERE machine=%s "
+                    "AND agents_meta.status IN ('idling','running') "
+                    "AND ({recovery}) IS NOT NULL "
                     "AND (EXISTS (SELECT 1 FROM inbound_messages pending "
-                    "WHERE pending.agent_id=m.id AND pending.status='pending' AND {not_passive}) "
+                    "WHERE pending.agent_id=agents_meta.id AND pending.status='pending' AND {not_passive}) "
                     "OR EXISTS (SELECT 1 FROM inbound_messages claimed "
-                    "WHERE claimed.agent_id=m.id AND claimed.kind IN ('restart','terminate') "
+                    "WHERE claimed.agent_id=agents_meta.id AND claimed.kind IN ('restart','terminate') "
                     "AND claimed.status='claimed') "
-                    "OR (m.status='idling' AND m.harness <> 'meiva' AND EXISTS ("
+                    "OR (agents_meta.status='idling' AND agents_meta.harness <> 'meiva' AND EXISTS ("
                     "SELECT 1 FROM inbound_messages handed "
-                    "WHERE handed.agent_id=m.id AND handed.status='claimed' "
+                    "WHERE handed.agent_id=agents_meta.id AND handed.status='claimed' "
                     "AND handed.kind IN ('chat','system_note','heartbeat') "
                     "AND COALESCE(handed.payload->>'harness_reconcile_deferred','')='')))"
-                ).format(not_passive=pgsql.SQL(not_passive_inbound("pending"))),
+                ).format(
+                    not_passive=pgsql.SQL(not_passive_inbound("pending")),
+                    recovery=pgsql.SQL(PENDING_WAKE_RETRIES_HALT),
+                ),
                 (machine,),
             )
         ).fetchall()

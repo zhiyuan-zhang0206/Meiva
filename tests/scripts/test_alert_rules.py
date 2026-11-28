@@ -51,6 +51,7 @@ _EXPECTED_UIDS = {
     "meiva-ops-checkpoint-blobs-growth",
     "meiva-ops-inbound-consumed-unknown",
     "meiva-ops-llm-billing-quota",
+    "meiva-ops-recovery-breaker-halted",
     "meiva-ops-gateway-latency-route-warning",
     "meiva-ops-gateway-latency-route-error",
     "meiva-ops-turn-duration-p95",
@@ -689,3 +690,23 @@ def test_loki_rule_relative_time_range_matches_logql_window() -> None:
     assert not mismatches, (
         "Loki relativeTimeRange must match LogQL [window] (+ offset): " + "; ".join(mismatches)
     )
+
+
+def test_recovery_breaker_alert_fires_on_a_halt_and_stays_active_with_fleet_samples() -> None:
+    rule = next(r for r in load_rules() if r["uid"] == "meiva-ops-recovery-breaker-halted")
+    (expr,) = rule_query_exprs(rule, "loki")
+    assert expr.startswith("sum(count_over_time(")
+    assert "agent_id" not in expr
+    matcher = re.search(r'event_name=~"([^"]+)"', expr)
+    assert matcher is not None
+    assert matcher.group(1).split("|") == [
+        "recovery_breaker_halt",
+        "harness_turn_stalled",
+        "harness_quota_exhausted",
+        "recovery_breaker_active",
+    ]
+    assert 'category="telemetry" [15m]' in expr
+    assert rule["for"] == "0m"
+    assert rule["labels"]["severity"] == "error"
+    assert rule["labels"]["team"] == "meiva-ops"
+    assert threshold_params(rule) == [[0]]

@@ -13,7 +13,10 @@ policy forbids.
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from psycopg import sql
+
 from base.agents.incarnation.lifecycle_commands import is_system_notice_source
+from base.agents.recovery.breaker import RECOVERY_BREAKER_CLEAR, SUPPRESS_REASON_PERMANENT_REJECT
 from base.api_contracts.agent_contract import AgentNotFound
 from base.db import Database
 from base.db.rows import query_one
@@ -35,12 +38,12 @@ def recovery_halted(db: Database, agent_id: int) -> bool:
     consecutive permanent provider rejections) — NOT the wake-suppression
     window, which a claim clears by design; only the streak can carry an
     until-human halt (task #3617)."""
-    from base.agents.recovery.breaker import HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS
-
     with db.connect() as conn:
         row = conn.execute(
-            "SELECT permanent_reject_streak >= %s FROM agents_meta WHERE id=%s",
-            (HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS, agent_id),
+            sql.SQL("SELECT NOT ({}) FROM agents_meta WHERE id=%s").format(
+                sql.SQL(RECOVERY_BREAKER_CLEAR)
+            ),
+            (agent_id,),
         ).fetchone()
     if row is None:
         raise AgentNotFound(f"agent {agent_id} does not exist")
@@ -78,8 +81,11 @@ def system_notice_source_of_trigger(
 
 def clear_wake_suppression(db: Database, agent_id: int) -> None:
     with db.connect() as conn:
-        conn.execute(
-            "UPDATE agents_meta SET wake_suppressed_until=NULL, wake_suppress_reason=NULL "
-            "WHERE id=%s AND wake_suppressed_until IS NOT NULL",
-            (agent_id,),
+        _ = conn.execute(
+            sql.SQL(
+                "UPDATE agents_meta SET wake_suppressed_until=NULL, wake_suppress_reason=NULL "
+                "WHERE id=%s AND wake_suppressed_until IS NOT NULL "
+                "AND {} AND wake_suppress_reason IS DISTINCT FROM %s"
+            ).format(sql.SQL(RECOVERY_BREAKER_CLEAR)),
+            (agent_id, SUPPRESS_REASON_PERMANENT_REJECT),
         )

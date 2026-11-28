@@ -112,7 +112,18 @@ class HarnessTurnStalled(TypedDict):
     reason: str
 
 
+class RecoveryBreakerActive(TypedDict):
+    count: int
+
+
 EVENTS: dict[str, EventSpec] = {
+    "recovery_breaker_active": telemetry_event(
+        "recovery_breaker_active",
+        "periodic fleet count of agents halted by the recovery circuit breaker, excluding "
+        "commanded terminations; emitted only while the count is positive",
+        payload=RecoveryBreakerActive,
+        tier="anomaly",
+    ),
     # node / process lifecycle
     "node_enter": telemetry_event(
         "node_enter",

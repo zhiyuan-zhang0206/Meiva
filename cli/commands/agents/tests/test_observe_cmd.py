@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from pydantic import JsonValue
 
+from cli.commands.agents.control import cmd_agents_ls
 from cli.commands.agents.observe import InboxFilter, cmd_agents_get, cmd_agents_inbox
 from cli.commands.cluster.tests.gateway_server import Reply, access_to, serving
 
@@ -220,3 +221,25 @@ def test_inbox_refusal_prints_the_gateways_reason_and_exits_1(
     with serving({INBOUND: refusal}) as gateway:
         assert cmd_agents_inbox(access_to(gateway.url), 7, InboxFilter(), as_json=False) == 1
     assert capsys.readouterr().err == "gateway 404: agent 7 not found\n"
+
+
+def test_list_marks_halted_agent_alongside_healthy_legacy_row(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    body: dict[str, JsonValue] = {
+        "agents": [
+            {
+                **_agent(),
+                "permanent_reject_streak": 1,
+                "last_permanent_reject_reason": "turn_stalled",
+            },
+            {**_agent(), "agent_id": 8, "label": "healthy"},
+        ],
+        "next_cursor": None,
+    }
+    with serving({("GET", "/api/agents"): Reply(body=body)}) as gateway:
+        assert cmd_agents_ls(access_to(gateway.url)) == 0
+    _, halted, healthy = capsys.readouterr().out.splitlines()
+    assert halted.split(maxsplit=3)[:3] == ["7", "idling", "macmini"]
+    assert halted.endswith("ops [halted: turn_stalled]")
+    assert healthy.split() == ["8", "idling", "macmini", "healthy"]

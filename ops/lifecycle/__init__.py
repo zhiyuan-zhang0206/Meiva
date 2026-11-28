@@ -279,8 +279,15 @@ async def resurrect_agent_op(
     `trigger_inbound_id` carries the internal auto-resurrect CAS to the home
     runner; manual resurrects omit it and may reopen a closed hosted agent.
     """
+    from base.agents.recovery.breaker import is_operator_recovery_source
+
     s = await asyncio.to_thread(get_agent_status, db, agent_id)
-    if s is not AgentStatus.TERMINATED:
+    if s is not AgentStatus.TERMINATED and (
+        s is not AgentStatus.IDLING
+        or trigger_inbound_id is not None
+        or not is_operator_recovery_source(body.resurrected_by)
+        or not await asyncio.to_thread(recovery_halted, db, agent_id)
+    ):
         return ResurrectAgentResponse(status=ResurrectResult.ALREADY_ALIVE)
     try:
         # Keep the synchronous row-lock transaction and wake publication off

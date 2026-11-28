@@ -1,0 +1,1 @@
+ALTER TABLE agents_meta ADD COLUMN IF NOT EXISTS recovery_halted_at TIMESTAMPTZ;

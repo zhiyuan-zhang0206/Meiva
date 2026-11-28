@@ -10,7 +10,6 @@ from base.agents.recovery.breaker import (
     RECOVERY_BREAKER_CLEAR,
     SUPPRESS_REASON_PERMANENT_REJECT,
     clear_permanent_reject_halt,
-    halt_automatic_recovery,
     record_permanent_reject_turn,
 )
 from base.agents.tests.units import spawn_agent
@@ -50,9 +49,6 @@ async def test_record_increments_and_halt_suppresses_until_human(
         "SELECT last_permanent_reject_reason FROM agents_meta WHERE id = %s", (aid,)
     ).fetchone()
     assert reason_row == (PERMANENT_REJECT_REASON_BILLING,)
-    assert await record_permanent_reject_turn(aops_pool, aid, PERMANENT_REJECT_REASON_BILLING) == 2
-
-    assert await halt_automatic_recovery(aops_pool, aid) is True
     row = db_conn.execute(
         "SELECT wake_suppress_reason, "
         "EXTRACT(EPOCH FROM (wake_suppressed_until - clock_timestamp())) "
@@ -60,11 +56,20 @@ async def test_record_increments_and_halt_suppresses_until_human(
         (aid,),
     ).fetchone()
     assert row is not None
+    initial_window = db_conn.execute(
+        "SELECT wake_suppressed_until FROM agents_meta WHERE id = %s", (aid,)
+    ).fetchone()
     reason, window_s = row
     assert reason == SUPPRESS_REASON_PERMANENT_REJECT
     assert window_s > 300 * 24 * 3600.0
 
-    assert await halt_automatic_recovery(aops_pool, aid) is False
+    assert await record_permanent_reject_turn(aops_pool, aid, PERMANENT_REJECT_REASON_BILLING) == 2
+    assert (
+        db_conn.execute(
+            "SELECT wake_suppressed_until FROM agents_meta WHERE id = %s", (aid,)
+        ).fetchone()
+        == initial_window
+    )
 
 
 async def test_halt_replaces_another_reasons_window(
@@ -91,7 +96,7 @@ async def test_halt_replaces_another_reasons_window(
     )
     db_conn.commit()
 
-    assert await halt_automatic_recovery(aops_pool, aid) is True
+    assert await record_permanent_reject_turn(aops_pool, aid, PERMANENT_REJECT_REASON_BILLING) == 1
     row = db_conn.execute(
         "SELECT wake_suppress_reason, wake_suppressed_until > now() + interval '300 days' "
         "FROM agents_meta WHERE id = %s",
@@ -137,7 +142,6 @@ async def test_clearing_the_halt_takes_the_breaker_window_and_leaves_the_cooldow
     assert (
         await record_permanent_reject_turn(aops_pool, halted, PERMANENT_REJECT_REASON_BILLING) == 1
     )
-    assert await halt_automatic_recovery(aops_pool, halted) is True
 
     cooling = spawn_agent(
         spawner="user",

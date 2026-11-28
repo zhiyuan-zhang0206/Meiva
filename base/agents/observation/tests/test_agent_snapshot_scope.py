@@ -534,3 +534,21 @@ def test_has_unread_user_messages_means_a_delivery_past_the_agents_seen_cursor(
         "SELECT 2, MAX(id) FROM agent_publications WHERE agent_id = 2"
     )
     assert unread() == {1: False, 2: False, 3: False}
+
+
+def test_directory_projects_breaker_without_changing_status(
+    model_catalog: ModelCatalog, db_conn: psycopg.Connection
+) -> None:
+    seed(db_conn, [(1, "user", "idling")])
+    _ = db_conn.execute(
+        "UPDATE agents_meta SET permanent_reject_streak=1, "
+        "last_permanent_reject_reason='turn_stalled' WHERE id=1"
+    )
+    (card,) = list_directory(
+        db_conn, catalog=model_catalog, default_model=settings.lm.llm_model
+    ).agents
+    assert (card.status, card.permanent_reject_streak, card.last_permanent_reject_reason) == (
+        "idling",
+        1,
+        "turn_stalled",
+    )

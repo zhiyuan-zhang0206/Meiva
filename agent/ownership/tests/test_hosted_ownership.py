@@ -575,3 +575,39 @@ async def test_external_terminate_preserves_fatal_reason(
         "SELECT status, termination_source, last_turn_fatal_reason FROM agents_meta WHERE id = %s",
         (agent_id,),
     ).fetchone() == ("terminated", "user", "fatal before kill")
+
+
+@pytest.mark.parametrize("source", ["user", "agent:42", "self", "system:maintenance"])
+async def test_claimed_restart_clears_the_breaker_only_for_operator_intent(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    source: str,
+) -> None:
+    from agent.ownership.hosted import apply_hosted_lifecycle
+    from base.agents.recovery.breaker import record_permanent_reject_turn
+
+    aid = _agent(db_conn)
+    await record_permanent_reject_turn(aops_pool, aid, "billing")
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages(agent_id,content,kind,source,status) "
+        "VALUES(%s,'restart','restart',%s,'claimed')",
+        (aid, source),
+    )
+    db_conn.commit()
+
+    incarnation = await admit_hosted_runtime(aops_pool, aid, "host-test", uuid4(), db=database)
+    assert incarnation is not None
+    applied = await apply_hosted_lifecycle(aops_pool, incarnation, resume_turn=True)
+    assert applied is not None and applied.kind == "restart"
+    row = db_conn.execute(
+        "SELECT permanent_reject_streak,last_permanent_reject_reason,"
+        "wake_suppress_reason,recovery_halted_at IS NULL FROM agents_meta WHERE id=%s",
+        (aid,),
+    ).fetchone()
+    operator = source in ("user", "agent:42")
+    assert row == (
+        (0, None, None, True) if operator else (1, "billing", "permanent_provider_reject", False)
+    )
+    successor = await admit_hosted_runtime(aops_pool, aid, "host-test", uuid4(), db=database)
+    assert (successor is not None) is operator

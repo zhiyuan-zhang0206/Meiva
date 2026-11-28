@@ -12,6 +12,7 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from base.agents.inbox.insert import insert_inbound_message
+from base.agents.messages.harness_input_key import HANDBACK_COUNT_FIELD
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine import MachineIdentityReader
@@ -24,6 +25,7 @@ from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from services.wake.delivery_watchdog.daemon import (
+    observe_recovery_halts,
     scan_once,
     select_stale_pending,
 )
@@ -649,3 +651,60 @@ def test_dead_letter_stale_pending_terminated_preserves_passive_lifecycle_notes(
             ([plain_id, passive_id],),
         )
         assert cur.fetchall() == [(plain_id, "done"), (passive_id, "pending")]
+
+
+def test_delivery_stall_reports_only_chat_that_can_retry_a_halted_owner(
+    db_conn: psycopg.Connection,
+    pool: ConnectionPool,
+) -> None:
+    agent = db_conn.execute("INSERT INTO agents DEFAULT VALUES RETURNING id").fetchone()
+    assert agent is not None
+    aid = agent[0]
+    _ = db_conn.execute(
+        "INSERT INTO agents_meta(id,status,permanent_reject_streak,recovery_halted_at) "
+        "VALUES(%s,'idling',1,now() - interval '10 minutes')",
+        (aid,),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages(agent_id,content,kind,source,created_at,payload) VALUES "
+        "(%s,'old','chat','user',now() - interval '11 minutes',NULL), "
+        "(%s,'handback','chat','user',now() - interval '9 minutes',jsonb_build_object(%s::text,1)), "
+        "(%s,'notice','chat','system:update',now() - interval '8 minutes',NULL)",
+        (aid, aid, HANDBACK_COUNT_FIELD, aid),
+    )
+    db_conn.commit()
+    assert select_stale_pending(pool, _THRESHOLD_S) == []
+
+    row = db_conn.execute(
+        "INSERT INTO inbound_messages(agent_id,content,kind,source,created_at) "
+        "VALUES(%s,'fresh','chat','user',now() - interval '5 minutes') RETURNING id",
+        (aid,),
+    ).fetchone()
+    assert row is not None
+    db_conn.commit()
+    assert [stall[0] for stall in select_stale_pending(pool, _THRESHOLD_S)] == [row[0]]
+
+
+def test_recovery_halt_sample_is_bounded_and_stops_after_recovery(
+    db_conn: psycopg.Connection,
+    pool: ConnectionPool,
+    emitted_events: EmittedEvents,
+) -> None:
+    _ = db_conn.execute("INSERT INTO agents(id) VALUES(1),(2),(3)")
+    _ = db_conn.execute(
+        "INSERT INTO agents_meta(id,status,termination_source,permanent_reject_streak) VALUES "
+        "(1,'idling',NULL,1),(2,'idling',NULL,1),(3,'terminated','user',1)"
+    )
+    db_conn.commit()
+    observe_recovery_halts(pool)
+    observe_recovery_halts(pool)
+    events = emitted_events.named("recovery_breaker_active")
+    assert [event.attributes for event in events] == [{"count": 2}, {"count": 2}]
+    assert all(event.agent_id is None for event in events)
+
+    _ = db_conn.execute(
+        "UPDATE agents_meta SET status='terminated',termination_source='user' WHERE id IN (1,2)"
+    )
+    db_conn.commit()
+    observe_recovery_halts(pool)
+    assert emitted_events.named("recovery_breaker_active") == events
