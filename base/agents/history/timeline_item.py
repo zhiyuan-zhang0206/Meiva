@@ -52,6 +52,7 @@ class TimelineItem(BaseModel):
 
     item_id: str
     reading_locator: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    model_call_ms: int | None = Field(default=None, exclude_if=_omitted_when_none)
     browser_send_id: str | None = Field(default=None, exclude_if=_omitted_when_none)
     publication_key: str | None = Field(default=None, exclude_if=_omitted_when_none)
     quote: Quote | None = None

@@ -581,6 +581,10 @@ def ai_message_items(
     out.extend(
         _tool_call_items(msg, msg_idx, content_indices, code_ms_by_block, created_at, sdk_by_id)
     )
+    model_call_ms = kwargs.get("meiva_model_call_ms")
+    if model_call_ms is not None:
+        for item in out:
+            item.model_call_ms = model_call_ms
     return out
 
 

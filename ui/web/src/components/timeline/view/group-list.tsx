@@ -93,9 +93,13 @@ function computeTurnKeySnapshot(
       }
     }
 
-    const first = group.members[0];
-    const firstIdentity = memberTurnIdentity(first, bufferEpoch);
-    if (resolvedVirtual === undefined || resolvedOverride === undefined) {
+    if (group.prompt) {
+      const promptKey = memberTurnIdentity(group.prompt, bufferEpoch);
+      resolvedVirtual = `${threadKey ?? ""}:work:${promptKey}`;
+      resolvedOverride = `work:${promptKey}`;
+    } else if (resolvedVirtual === undefined || resolvedOverride === undefined) {
+      const first = group.members[0];
+      const firstIdentity = memberTurnIdentity(first, bufferEpoch);
       const baseVirtual = `${threadKey ?? ""}:turn:${firstIdentity}`;
       const baseOverride = first.source === "canonical" && first.rank === 0
         ? first.item.item_id
@@ -182,11 +186,10 @@ export function useTimelineGroupWindow({
     setTurnKeySnapshot(activeTurnKeys);
   }
 
-  const workingPrompt = workingStartedAt === undefined ? -1 :
-    groups.findIndex((group) => group.kind === "single" && group.member.item.startsLocalWork);
+  const workingGroup = workingStartedAt === undefined ? -1 :
+    groups.findIndex((group) => group.kind === "turn" && group.prompt?.item.startsLocalWork);
   const lastServerGroup = groups.findLastIndex((group) => group.kind === "turn" || !group.member.item.localSend);
-  const activeGroup = workingPrompt < 0 ? lastServerGroup :
-    groups.findIndex((group, index) => index === workingPrompt + 1 && group.kind === "turn");
+  const activeGroup = workingGroup >= 0 ? workingGroup : lastServerGroup;
   const groupEntries = useMemo<GroupEntry[]>(() => groups.map((group, index) => {
     const groupKey = activeTurnKeys.turnOverrideKeys[index];
     const virtualKey = activeTurnKeys.virtualKeys[index];
@@ -196,7 +199,7 @@ export function useTimelineGroupWindow({
     // including when the turn settles.
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
     const isLiveTurn = group.kind === "turn" && isLastTurn && turnActive;
-    const runExpanded = group.kind === "turn" && (turnOverrides.has(groupKey)
+    const runExpanded = group.kind === "turn" && group.members.some((m) => !m.item.llmWaiting) && (turnOverrides.has(groupKey)
       ? (turnOverrides.get(groupKey) ?? false)
       : isLiveTurn && expandWorkingBlock);
     return { group, groupKey, virtualKey, isLiveTurn, isLastTurn, runExpanded };
@@ -212,7 +215,7 @@ export function useTimelineGroupWindow({
     const members = group.kind === "single" ? [group.member] : group.members;
     return {
       key: virtualKey,
-      rank: members[0].rank,
+      rank: members.at(0)?.rank ?? (group.kind === "turn" ? group.prompt?.rank ?? 0 : 0),
       itemIds: members.map((m) => m.item.item_id),
       memberRankKeys: members.map((m) => `${m.rank}:${m.item.item_id}`),
       estimatedHeight: group.kind === "turn"
@@ -325,17 +328,12 @@ export function TimelineGroupList({
   // source without a competing reader ring can present the first-step wait inline.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/loading-ring.md
   const lastGroup = groups.length > 0 ? groups[groups.length - 1] : null;
-  const workingPromptIndex = groups.findIndex((group) => group.kind === "single" && group.member.item.startsLocalWork);
-  const answerStarted = workingPromptIndex >= 0 && groups.slice(workingPromptIndex + 1).some((group) =>
-    group.kind === "single" && group.member.item.kind === "agent_chat");
-  const localPending = workingStartedAt !== undefined &&
-    !answerStarted && !groupEntries.some((entry) => entry.isLiveTurn);
   const showPendingActivityWindow =
-    localPending || (!loading && turnActive &&
+    workingStartedAt === undefined && !loading && turnActive &&
     (lastGroup === null ||
       (lastGroup.kind === "single" &&
         lastGroup.member.item.kind === "inbound_chat" &&
-        inboundKind(lastGroup.member.item.source) === "human")));
+        inboundKind(lastGroup.member.item.source) === "human"));
   // meiva:note
   // Before the work block's first item arrives, anchor the pending live header on the triggering
   // human prompt's timestamp so reloads and bridge restarts keep the same reading; an empty
@@ -343,7 +341,6 @@ export function TimelineGroupList({
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
   const pendingStartedAt = (() => {
     if (!showPendingActivityWindow) return 0;
-    if (workingStartedAt !== undefined) return workingStartedAt;
     if (lastGroup?.kind === "single" && lastGroup.member.item.created_at) {
       const parsed = Date.parse(lastGroup.member.item.created_at);
       if (Number.isFinite(parsed) && parsed > 0) return parsed;
@@ -364,8 +361,10 @@ export function TimelineGroupList({
               return renderRow(item, index, source, rank);
             }
 
-            const first = group.members[0];
-            const turnId = first.item.item_id;
+            const first = group.members.at(0);
+            const anchor = first ?? group.prompt;
+            if (!anchor) return null;
+            const turnId = first ? first.item.item_id : `_work.${anchor.item.browser_send_id ?? anchor.item.item_id}`;
             const rows = rowRange(virtualRange.start + offset);
             return (
               <TurnBlock
@@ -375,14 +374,16 @@ export function TimelineGroupList({
                 memberRanks={group.members.map((m) => `${m.rank}:${m.item.item_id}`)}
                 memberSources={group.members.map((m) => `${m.source}:${m.rank}:${m.item.item_id}`)}
                 summary={group.summary}
+                hasDetails={group.members.some((member) => !member.item.llmWaiting)}
+                answered={group.answered}
                 expanded={runExpanded}
                 onToggle={toggleTurn}
                 turnActive={turnActive && isLastTurn}
                 lastEventAt={lastEventAt}
                 workingStartedAt={isLiveTurn ? workingStartedAt : undefined}
                 liveWindow={isLiveTurn}
-                timelineSource={first.source}
-                displayRank={first.rank}
+                timelineSource={anchor.source}
+                displayRank={anchor.rank}
               >
                 {runExpanded && rows.before > 0 ? <div data-timeline-spacer="turn-before" style={{ height: rows.before }} aria-hidden="true" /> : null}
                 {runExpanded ? (
@@ -402,13 +403,10 @@ export function TimelineGroupList({
           return (
             <div key={virtualKey} data-virtual-group={virtualKey} className="py-1">
               {renderedGroup}
-              {localPending && group.kind === "single" && group.member.item.startsLocalWork
-                ? <div className="pt-2"><PendingLiveActivityWindow startedAt={pendingStartedAt} /></div>
-                : null}
             </div>
           );
         })}
-        {showPendingActivityWindow && !localPending ? (
+        {showPendingActivityWindow ? (
           <div className="py-1">
             <PendingLiveActivityWindow startedAt={pendingStartedAt} />
           </div>

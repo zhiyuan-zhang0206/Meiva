@@ -17481,6 +17481,17 @@
             ],
             "title": "Reading Locator"
           },
+          "model_call_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Call Ms"
+          },
           "browser_send_id": {
             "anyOf": [
               {

@@ -139,3 +139,16 @@ disclosure chevron, and expanded summary remain unshimmered.
 ## Relationship to Other Nodes
 
 - [Timeline View](timeline-view.md) — the renderer whose turn grouping and expansion this node owns.
+
+
+### Work around a browser send
+
+The work group is keyed to the submitted human row from its first paint. Before
+details arrive it displays one noninteractive Working row. Its live clock reads
+elapsed time since Send. Observable reasoning and tools use the same group's
+disclosure. Once the reply settles, Worked uses the union of recorded provider
+and tool execution intervals when the native runner supplies them. This excludes
+queue time, gaps, and duplicates where one provider call produced several rows.
+Other detail blocks retain the existing active-segment calculation. A direct reply
+without recorded timing shows Worked without a duration. The durable human and
+reply rows reconstruct the same group after reload.

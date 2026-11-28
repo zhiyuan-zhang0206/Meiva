@@ -44,6 +44,8 @@ interface TurnBlockProps {
   memberRanks?: readonly string[];
   memberSources?: readonly string[];
   summary: TurnSummary;
+  hasDetails?: boolean;
+  answered?: boolean;
   expanded: boolean;
   onToggle: (id: string, currentlyExpanded: boolean, button: HTMLButtonElement) => void;
   turnActive?: boolean;
@@ -82,6 +84,8 @@ function turnBlockPropsEqual(prev: TurnBlockProps, next: TurnBlockProps): boolea
     prev.id === next.id &&
     prev.toggleKey === next.toggleKey &&
     prev.expanded === next.expanded &&
+    prev.hasDetails === next.hasDetails &&
+    prev.answered === next.answered &&
     prev.onToggle === next.onToggle &&
     prev.turnActive === next.turnActive &&
     prev.lastEventAt === next.lastEventAt &&
@@ -104,6 +108,8 @@ export const TurnBlock = memo(function TurnBlock({
   memberRanks,
   memberSources,
   summary,
+  hasDetails = true,
+  answered = false,
   expanded,
   onToggle,
   turnActive,
@@ -129,7 +135,7 @@ export const TurnBlock = memo(function TurnBlock({
   );
   const liveNow = useNow(Boolean(turnActive));
 
-  const hasWork = summary.thinking > 0 || summary.code > 0 || summary.output > 0;
+  const hasWork = answered || summary.thinking > 0 || summary.code > 0 || summary.output > 0;
   const liveDuration =
     liveAnchor !== null
       ? formatWholeSecondsDuration((workingStartedAt === undefined ? summary.priorActiveMs : 0) + Math.max(liveNow - liveAnchor, 0))
@@ -165,6 +171,7 @@ export const TurnBlock = memo(function TurnBlock({
   ) : null;
 
 
+  const Header = hasDetails ? "button" : "div";
   return (
     <div
       data-item-id={id}
@@ -179,9 +186,13 @@ export const TurnBlock = memo(function TurnBlock({
       aria-live="off"
       className="relative isolate"
     >
-      <button
-        type="button"
-        onClick={(event) => onToggle(toggleKey ?? id, expanded, event.currentTarget)}
+      <Header
+        type={hasDetails ? "button" : undefined}
+        onClick={hasDetails ? (event: React.MouseEvent<HTMLElement>) => {
+          if (event.currentTarget instanceof HTMLButtonElement) {
+            onToggle(toggleKey ?? id, expanded, event.currentTarget);
+          }
+        } : undefined}
         className={cn(
           "group/disclosure w-[calc(100%+0.5rem)] -ml-2 px-2 pt-0.5 items-start gap-1.5 bg-background text-left text-muted-foreground select-none",
           FLEX,
@@ -189,10 +200,12 @@ export const TurnBlock = memo(function TurnBlock({
             ? cn("sticky z-20 pb-2.5 rounded-none", BAR_STICKY_TOP_CLASS, BAR_STICKY_TOP_MASK_CLASS)
             : "pb-0.5 rounded-md",
         )}
-        aria-expanded={expanded}
-        data-testid="turn-toggle"
+        aria-expanded={hasDetails ? expanded : undefined}
+        role={!hasDetails && liveWindow ? "status" : undefined}
+        data-testid={hasDetails ? "turn-toggle" : liveWindow ? "pending-live-activity-window" : "worked-activity-window"}
         data-turn-header
         data-expanded={expanded}
+        title={liveWindow && workingStartedAt !== undefined ? t("workingElapsedSinceSend") : undefined}
       >
         <span className={cn(expanded ? "gap-1" : "gap-0.5", FLEX, FLEX_COL, MIN_W_0, FLEX_1)}>
           <span className={cn("items-center gap-1.5 text-[13px] leading-snug", FLEX, MIN_W_0)}>
@@ -207,15 +220,15 @@ export const TurnBlock = memo(function TurnBlock({
             >
               {workedLabel}
             </span>
-            <DisclosureChevron expanded={expanded} />
+            {hasDetails ? <DisclosureChevron expanded={expanded} /> : null}
           </span>
           {actionSummary && (
             <span className="pl-5 text-xs leading-snug">{actionSummary}</span>
           )}
           {sdkChips}
         </span>
-      </button>
-      <div
+      </Header>
+      {hasDetails ? <div
         className={cn(
           "grid",
           expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
@@ -228,7 +241,7 @@ export const TurnBlock = memo(function TurnBlock({
             </div>
           ) : null}
         </div>
-      </div>
+      </div> : null}
     </div>
   );
 }, turnBlockPropsEqual);

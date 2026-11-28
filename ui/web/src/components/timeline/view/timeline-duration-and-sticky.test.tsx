@@ -13,6 +13,64 @@ afterEach(() => {
   cleanupTimelineTest();
 });
 describe("detail-block duration display", () => {
+  it("paints the bubble and clock together and retains one plain Worked row after reply and reload", () => {
+    const sentAt = Date.now() - 2_500;
+    const outbound = {
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "_local.chat", payload: "hello" }),
+      browser_send_id: "web-send:chat", startsLocalWork: true, localSend: { state: "sending" as const },
+    };
+    const accepted = { ...outbound, item_id: "1.0", localSend: undefined };
+    const response = makeItem({ kind: "agent_chat", item_id: "2.0", payload: "answer" });
+    const { rerender, unmount } = render(
+      <TimelineView items={[outbound]} turnActive workingStartedAt={sentAt} />,
+    );
+    expect(screen.getByTestId("user-message-bubble").textContent).toBe("hello");
+    const header = screen.getByTestId("pending-live-activity-window");
+    const work = header.closest("[data-turn-id]");
+    expect(header.textContent).toContain("Working for 2s");
+    expect(screen.queryByTestId("turn-toggle")).toBeNull();
+
+    rerender(<TimelineView items={[accepted, { ...response, partial: true }]} turnActive workingStartedAt={sentAt} />);
+    expect(screen.getByTestId("pending-live-activity-window").closest("[data-turn-id]")).toBe(work);
+    expect(screen.getByText("answer")).toBeTruthy();
+
+    const settled = [{ ...accepted, startsLocalWork: false }, { ...response, model_call_ms: 4_100 }];
+    rerender(<TimelineView items={settled} />);
+    expect(screen.getByTestId("worked-activity-window").closest("[data-turn-id]")).toBe(work);
+    expect(screen.getByTestId("worked-activity-window").textContent).toBe("Worked for 4s");
+    expect(screen.queryByTestId("turn-toggle")).toBeNull();
+    unmount();
+    render(<TimelineView items={settled} />);
+    expect(screen.getByTestId("worked-activity-window").textContent).toBe("Worked for 4s");
+  });
+
+  it("keeps the same Work group when public reasoning replaces the wait, then counts actual work once", () => {
+    const sentAt = Date.now() - 3_000;
+    const outbound = {
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "1.0", payload: "hello" }),
+      browser_send_id: "web-send:chat", startsLocalWork: true,
+    };
+    const { rerender } = render(<TimelineView items={[outbound]} turnActive workingStartedAt={sentAt} />);
+    const work = screen.getByTestId("pending-live-activity-window").closest("[data-turn-id]");
+    const reasoning = makeItem({ kind: "agent_reasoning", item_id: "2.0", payload: "public reasoning", reasoningStartedAt: sentAt + 2_000 });
+    rerender(<TimelineView items={[outbound, reasoning]} turnActive workingStartedAt={sentAt} />);
+    expect(screen.getByTestId("turn-toggle").closest("[data-turn-id]")).toBe(work);
+    expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 3s");
+    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+    fireEvent.click(screen.getByTestId("turn-toggle"));
+    expect(screen.getByTestId("card-toggle")).toBeTruthy();
+
+    const measured = { ...reasoning, created_at: new Date(sentAt + 6_000).toISOString(), model_call_ms: 4_000 };
+    const code = { ...measured, item_id: "2.1", kind: "agent_code" as const, payload: "tool code" };
+    const result = makeItem({ kind: "code_output", item_id: "3.0", payload: "done", exec_ms: 3_000, created_at: new Date(sentAt + 8_000).toISOString() });
+    const answer = { ...makeItem({ kind: "agent_chat", item_id: "4.0", payload: "answer" }), created_at: new Date(sentAt + 16_000).toISOString(), model_call_ms: 4_000 };
+    rerender(<TimelineView items={[{ ...outbound, startsLocalWork: false }, measured, code, result, answer]} />);
+    const settled = screen.getByTestId("turn-toggle");
+    expect(settled.closest("[data-turn-id]")).toBe(work);
+    expect(settled.textContent).toContain("Worked for 10s");
+    expect(settled.getAttribute("aria-expanded")).toBe("true");
+  });
+
   const runToggle = () => screen.getByTestId("turn-toggle");
   it("streaming code block inside the active last turn shows a live 'Writing code for'", () => {
     setUserSettings({ "display.expand_working_block": true });

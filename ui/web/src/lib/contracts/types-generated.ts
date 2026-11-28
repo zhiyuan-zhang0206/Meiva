@@ -3691,6 +3691,7 @@ export interface components {
         TimelineItem: {
             item_id: string;
             reading_locator?: string | null;
+            model_call_ms?: number | null;
             browser_send_id?: string | null;
             publication_key?: string | null;
             quote?: components["schemas"]["Quote"] | null;

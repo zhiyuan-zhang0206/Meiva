@@ -456,6 +456,26 @@ function summarizeActiveTiming(items: readonly BackendTimelineItem[]): {
   };
 }
 
+export function measuredWorkDuration(items: readonly BackendTimelineItem[]): number | null {
+  const recorded = items.filter((item) => !item.partial && !isLiveOverlayId(item.item_id));
+  if (!recorded.some((item) => item.model_call_ms != null)) return null;
+  const intervals = recorded.flatMap((item) => {
+    const duration = item.model_call_ms ?? (item.kind === "code_output" ? item.exec_ms : null);
+    const end = parseTimestampMs(item.created_at);
+    return duration != null && Number.isFinite(duration) && duration >= 0 && end !== null
+      ? [{ start: end - duration, end }]
+      : [];
+  }).sort((left, right) => left.start - right.start);
+  if (intervals.length === 0) return null;
+  let duration = 0;
+  let latestEnd = Number.NEGATIVE_INFINITY;
+  for (const interval of intervals) {
+    duration += Math.max(0, interval.end - Math.max(latestEnd, interval.start));
+    latestEnd = Math.max(latestEnd, interval.end);
+  }
+  return duration;
+}
+
 export function summarizeTurn(items: readonly BackendTimelineItem[]): TurnSummary {
   let thinking = 0;
   let code = 0;

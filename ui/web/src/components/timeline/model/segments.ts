@@ -5,6 +5,7 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 import {
   classifyItem,
   isSilentTimelineItem,
+  measuredWorkDuration,
   summarizeTurn,
   type TurnSummary,
 } from "./runs";
@@ -25,6 +26,8 @@ export type RankedTimelineGroup =
       readonly kind: "turn";
       readonly members: readonly RankedTimelineItem[];
       readonly summary: TurnSummary;
+      readonly prompt: RankedTimelineItem | null;
+      readonly answered: boolean;
     };
 
 // meiva:note
@@ -61,24 +64,38 @@ export function groupTimelineSegments(
 
   const groups: RankedTimelineGroup[] = [];
   let run: RankedTimelineItem[] = [];
+  let prompt: RankedTimelineItem | null = null;
+  let workIndex = 0;
 
-  const flush = () => {
-    if (run.length === 0) return;
-    groups.push({
-      kind: "turn",
-      members: run,
-      summary: summarizeTurn(run.map((m) => m.item)),
-    });
+  const flush = (answer?: BackendTimelineItem) => {
+    const answered = prompt !== null && answer !== undefined;
+    if (run.length === 0 && !prompt?.item.startsLocalWork && !answered) return;
+    const details = run.map((member) => member.item);
+    let summary = summarizeTurn(details);
+    const duration = answered ? measuredWorkDuration([...details, answer]) : null;
+    if (duration !== null) summary = { ...summary, settledActiveMs: duration };
+    const group: RankedTimelineGroup = { kind: "turn", members: run, summary, prompt, answered };
+    if (prompt) groups.splice(workIndex, 0, group);
+    else groups.push(group);
     run = [];
+    prompt = null;
   };
 
   for (const member of ranked) {
-    if (isSilentTimelineItem(member.item)) continue;
-    if (classifyItem(member.item) === "secondary") {
+    const { item } = member;
+    if (isSilentTimelineItem(item)) continue;
+    if (classifyItem(item) === "secondary") {
       run.push(member);
-    } else {
-      flush();
-      groups.push({ kind: "single", member });
+      continue;
+    }
+
+    if (item.kind === "agent_chat") flush(item);
+    else if (run.length > 0) flush();
+    groups.push({ kind: "single", member });
+    if (item.kind === "inbound_chat" && item.source === "user" &&
+        item.browser_send_id && (!item.localSend || item.startsLocalWork) && prompt === null) {
+      prompt = member;
+      workIndex = groups.length;
     }
   }
   flush();
