@@ -1,5 +1,5 @@
 # meiva:note
-# The `# Capabilities` section is the system prompt's single index of available skills and live MCP servers, rendering only non-empty halves and omitting the section when both are empty. It directs the agent to match every task against the index before starting so established playbooks and domain capabilities are not skipped or rebuilt. Skill resolution shares one resolver across the index and preloaded skills (`skill_selection.py`), folding unexpanded descendants under their nearest visible ancestor skill on wildcard selection while unfolding explicitly configured subtrees or sub-skills and preserving full catalog membership for drift tracking and preloading. Each skill entry carries its flattened 300-character description and `SKILL.md` file path (`base.packages.skills.names:skill_md_path`, matching `meiva.help`); recall candidates exclude preloaded skills. Disable checks honor the configured entries and the runtime removals folded into `SkillView.disabled`, so a disabled surface renders nothing. Every function here is a function of its `SkillView` and server list; the live reads that fill them are in `live.py`. Index drift diffs live membership in one scan and caps additions at 20 lines while advancing the snapshot over full membership. Prompt assembly records no skill attribution and requests no capability report in final output.
+# The `# Capabilities` section is the system prompt's single index of available skills and live MCP servers, rendering only non-empty halves and omitting the section when both are empty. It directs the agent to match every task against the index before starting so established playbooks and domain capabilities are not skipped or rebuilt. Skill resolution shares one resolver across the index and preloaded skills (`skill_selection.py`), folding unexpanded descendants under their nearest visible ancestor skill on wildcard selection while unfolding explicitly configured subtrees or sub-skills and preserving full catalog membership for drift tracking and preloading. Each `# Capabilities` index entry carries its flattened 300-character description and `SKILL.md` file path (`base.packages.skills.names:skill_md_path`, matching `meiva.help`); `recall_candidates` widens its flattened description to 500 characters so trigger keywords late in complex skill summaries are not clipped before skill recall scoring, and excludes preloaded skills. Disable checks honor the configured entries and the runtime removals folded into `SkillView.disabled`, so a disabled surface renders nothing. Every function here is a function of its `SkillView` and server list; the live reads that fill them are in `live.py`. Index drift diffs live membership in one scan and caps additions at 20 lines while advancing the snapshot over full membership. Prompt assembly records no skill attribution and requests no capability report in final output.
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -19,6 +19,7 @@ from .skill_selection import (
 )
 
 _DESC_MAX_CHARS = 300
+_RECALL_DESC_MAX_CHARS = 500
 
 
 @dataclass(frozen=True)
@@ -34,9 +35,9 @@ class RecallCandidate(NamedTuple):
     skill_md: str = ""
 
 
-def _one_line(description: str) -> str:
+def _one_line(description: str, *, max_chars: int = _DESC_MAX_CHARS) -> str:
     flat = " ".join(description.split())
-    return flat if len(flat) <= _DESC_MAX_CHARS else flat[: _DESC_MAX_CHARS - 1] + "…"
+    return flat if len(flat) <= max_chars else flat[: max_chars - 1] + "…"
 
 
 def index_entry(path: str, description: str, *, skill_md: str | None = None) -> str:
@@ -60,7 +61,7 @@ def recall_candidates(view: SkillView) -> list[RecallCandidate]:
         candidates.append(
             RecallCandidate(
                 ident,
-                _one_line(skill["description"]),
+                _one_line(skill["description"], max_chars=_RECALL_DESC_MAX_CHARS),
                 target(skill),
                 skill_md_path(skill["path"]),
             )

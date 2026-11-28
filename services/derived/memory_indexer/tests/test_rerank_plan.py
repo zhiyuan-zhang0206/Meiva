@@ -9,6 +9,7 @@ from services.derived.memory_indexer.rerank_plan import (
     EXCERPT_CHARS,
     pair_state_text,
     top_indices,
+    top_unique_indices,
     unit_probability,
 )
 
@@ -64,3 +65,11 @@ def test_the_best_scores_come_first_and_ties_keep_candidate_order() -> None:
 def test_k_beyond_the_candidates_returns_them_all() -> None:
     assert top_indices([0.1, 0.8], 5) == [1, 0]
     assert top_indices([], 5) == []
+
+
+def test_top_unique_indices_keeps_highest_scoring_chunk_per_path() -> None:
+    scores = [0.4, 0.85, 0.92, 0.7, 0.7]
+    paths = ["long.md", "other.md", "long.md", "tie.md", "tie.md"]
+    assert top_unique_indices(scores, paths, 3) == [2, 1, 3]
+    assert top_unique_indices(scores, paths, 2) == [2, 1]
+    assert top_unique_indices(scores, paths, 0) == []

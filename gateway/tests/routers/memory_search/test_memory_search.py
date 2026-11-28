@@ -223,6 +223,41 @@ class TestRerank:
         # meiva:note
         # a `k` above the candidate count does not widen the retrieval
         assert rig.service.asked == [40, 40]
+        assert rig.service.asked_chunks_per_path == [2, 2]
+
+    def test_multi_chunk_hits_for_one_note_deduplicate_to_highest_scored_chunk(
+        self, tmp_path: Path, rig: SearchRig
+    ) -> None:
+        (tmp_path / "long.md").write_text(
+            "---\ndescription: Long rulings\n---\n\n"
+            "## Opening\n\nOpening overview.\n\n"
+            "## Ruling\n\nLater specific ruling.\n",
+            encoding="utf-8",
+        )
+        (tmp_path / "other.md").write_text(
+            "---\ndescription: Other\n---\n\nOther body.\n", encoding="utf-8"
+        )
+        rig.service.hits = [
+            hit(tmp_path / "long.md", idx=0),
+            hit(tmp_path / "other.md", idx=0),
+            hit(tmp_path / "long.md", idx=1),
+        ]
+        rig.judge.rules = {
+            "Opening overview.": 0.30,
+            "Later specific ruling.": 0.94,
+            "Other body.": 0.65,
+        }
+
+        with rig.client(tmp_path) as client:
+            resp = client.post(
+                "/api/memory/search", json={"query": "specific ruling", "k": 5, "purpose": "recall"}
+            )
+
+        assert resp.status_code == 200
+        results = resp.json()["results"]
+        assert [(r["path"], r["score"]) for r in results] == [("long.md", 0.94), ("other.md", 0.65)]
+        assert "Later specific ruling." in results[0]["chunk"]
+        assert rig.service.asked_chunks_per_path == [2]
 
     def test_stale_vector_hits_are_dropped_before_ranking(
         self, tmp_path: Path, rig: SearchRig

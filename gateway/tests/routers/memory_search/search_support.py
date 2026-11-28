@@ -86,6 +86,7 @@ class SearchService:
     def __init__(self) -> None:
         self.hits: list[ChunkHit] = []
         self.asked: list[int] = []
+        self.asked_chunks_per_path: list[int] = []
         self.mode: Literal["answer", "fail", "hang"] = "answer"
         self._released = threading.Event()
         service = self
@@ -98,6 +99,7 @@ class SearchService:
                 length = int(self.headers.get("Content-Length", 0))
                 request = cast(dict[str, Any], json.loads(self.rfile.read(length)))
                 service.asked.append(int(request["k"]))
+                service.asked_chunks_per_path.append(int(request.get("chunks_per_path", 1)))
                 if service.mode == "hang":
                     service._released.wait(timeout=30)
                     return

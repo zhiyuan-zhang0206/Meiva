@@ -3607,7 +3607,7 @@
   "services/derived/memory_indexer/backends/base.py": 18,
   "services/derived/memory_indexer/backends/factory.py": 5,
   "services/derived/memory_indexer/backends/numpy.py": 14,
-  "services/derived/memory_indexer/backends/pgvector.py": 29,
+  "services/derived/memory_indexer/backends/pgvector.py": 28,
   "services/derived/memory_indexer/backends/probe.py": 7,
   "services/derived/memory_indexer/backends/tests/test_memory_backends.py": 1,
   "services/derived/memory_indexer/backends/tests/test_numpy_backend_backends.py": 1,

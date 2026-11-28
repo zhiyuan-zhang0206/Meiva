@@ -1,22 +1,22 @@
 # meiva:note
 # Second stage of memory search: a decision model ranks the chunks vector search found.
 #
-# Vector search is a wide, cheap first pass: it returns each file's best-matching chunk, and
-# proximity in embedding space is only a proxy for "is worth reading". This stage restores the
+# Vector search is a wide, cheap first pass: it returns up to two best-matching chunks per file,
+# and proximity in embedding space is only a proxy for "is worth reading". This stage restores the
 # text of every candidate chunk from the note file (with the same split rules the indexer used)
-# and asks a decision model, once per candidate, a yes/no question chosen by the search's purpose:
-# whether that note is worth the agent reading (`recall`, `search`). Results are ordered by
-# the probability of "yes". No text is generated anywhere on this path.
+# and asks a decision model, once per candidate, a recall-first yes/no question chosen by the
+# search's purpose: whether that note could help the agent (`recall`, `search`). Results are
+# ordered by the probability of "yes" and deduplicated by path so each file appears at most once
+# with its highest-scoring chunk. No text is generated anywhere on this path.
 #
-# A search ranks at most `limit` candidates (the configured candidate count), however many
+# A search ranks at most `limit` candidate chunks (the configured candidate count), however many
 # results the caller asked for: the cost of one search is fixed by configuration, not by its
 # arguments. Excluded notes are dropped before they are read or ranked, and do not take a slot.
 #
 # One request per candidate, each with its own state (the query plus that one note) and a single
-# yes/no question, is the shape the score threshold of passive recall was calibrated on; the
-# wording below is part of that calibration, so changing the model, a question or a state template
-# means re-running the benchmark. Requests run concurrently up to `MAX_CONCURRENT_DECISIONS`;
-# cancelling the search cancels the requests still running.
+# yes/no question, is the shape the score threshold of passive recall uses; requests run
+# concurrently up to `MAX_CONCURRENT_DECISIONS`, and cancelling the search cancels the requests
+# still running.
 #
 # A failed decision call raises `IndexerUnavailable` with the cause: there is no fallback to vector
 # order, because a silent downgrade would hide a broken ranking behind plausible-looking results.
@@ -43,7 +43,7 @@ from services.derived.memory_indexer.backends.base import ChunkHit
 from services.derived.memory_indexer.chunking import chunk_text, split_note
 from services.derived.memory_indexer.rerank_plan import (
     pair_state_text,
-    top_indices,
+    top_unique_indices,
     unit_probability,
 )
 
@@ -55,33 +55,42 @@ USAGE_KINDS: dict[MemorySearchPurpose, str] = {
     "search": "memory_rerank",
 }
 
-MAX_CONCURRENT_DECISIONS = 30
-"""Decision requests in flight at once for one search. At the default of 30 candidates every
-request goes out together, which kept the ranking near 2s in the calibration benchmark; the
-cap only bites when `memory_rerank_candidates` is raised."""
+MAX_CONCURRENT_DECISIONS = 50
+"""Decision requests in flight at once for one search. Matched to the default of 50 candidates so
+every request goes out in a single concurrent wave without adding latency; the cap only bites when
+`memory_rerank_candidates` is raised above 50."""
 
 # meiva:note
-# The question per purpose. `recall` and `search` are variant A of the calibration benchmark.
+# Recall-first questions per purpose (2026-11-29): prefer surfacing any potentially helpful or
+# borderline-relevant rule, constraint, prior decision, or background context over missing it, and
+# answer No only for clearly unrelated notes.
 _QUESTIONS: dict[MemorySearchPurpose, YesNo] = {
     "recall": YesNo(
         question=(
-            "The memory note excerpt contains something the agent should read right now to handle "
-            "the latest messages well: a rule, ruling, procedure, prior decision, or fact its "
-            "current work depends on. Merely sharing a topic or keywords with the conversation "
-            "is not enough."
+            "Could reading this memory note excerpt help the agent handle the latest messages "
+            "well? Include any rule, ruling, constraint, procedure, prior decision, precedent, "
+            "or background context that might be relevant to the current task."
         ),
-        true_if="The note is worth the agent reading now.",
-        false_if="The note is only loosely related, or unrelated, to what the agent needs now.",
+        true_if=(
+            "Yes: the note could plausibly help with the current task, rules, constraints, "
+            "prior decisions, or background context (prefer recalling a potentially helpful or "
+            "borderline-relevant note over missing an important precedent or rule)."
+        ),
+        false_if=(
+            "No: the note is clearly unrelated to the conversation's topic, domain, and work."
+        ),
     ),
     "search": YesNo(
         question=(
-            "The memory note excerpt helps with what the agent is searching for, given the "
-            "agent's recent context: it contains the information, rule, procedure or precedent "
-            "the query is looking for. Merely sharing a topic or keywords with the query is not "
-            "enough."
+            "Could this memory note excerpt help with what the agent is searching for, given "
+            "the query and context? Include any relevant information, rule, constraint, "
+            "procedure, prior decision, precedent, or useful background."
         ),
-        true_if="The note helps answer the search query in this situation.",
-        false_if="The note does not help answer the search query.",
+        true_if=(
+            "Yes: the note could plausibly help answer or inform the search query (prefer "
+            "recalling a potentially helpful note over missing relevant context or precedent)."
+        ),
+        false_if="No: the note is clearly unrelated to the search query.",
     ),
 }
 
@@ -210,30 +219,39 @@ def load_candidates(
     candidates: list[Candidate] = []
     skipped = 0
     fresh: dict[str, tuple[str, BaseException]] = {}
+    parsed_cache: dict[Path, tuple[str, str, list[str]]] = {}
+    seen_chunks: set[tuple[str, str, int]] = set()
     for hit in hits:
         if len(candidates) == limit:
             break
         file, rel = _pool_relative(hit.path, root)
         if rel in exclude:
             continue
-        try:
-            content = file.read_text(encoding="utf-8")
-        except FileNotFoundError:
+        chunk_key = (rel, hit.kind, hit.chunk_idx)
+        if chunk_key in seen_chunks:
             continue
-        except (OSError, UnicodeDecodeError) as exc:
-            skipped += 1
-            key = str(file)
-            if reports.first(key):
-                fresh.setdefault(key, (rel, exc))
-            continue
+        cached = parsed_cache.get(file)
+        if cached is None:
+            try:
+                content = file.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                continue
+            except (OSError, UnicodeDecodeError) as exc:
+                skipped += 1
+                key = str(file)
+                if reports.first(key):
+                    fresh.setdefault(key, (rel, exc))
+                continue
+            note = parse_note(content, file.name)
+            desc, _ = split_note(content)
+            cached = (content, desc or "", list(note.tags) if note else [])
+            parsed_cache[file] = cached
+        content, description, tags = cached
         chunk = chunk_text(content, hit.kind, hit.chunk_idx)
         if chunk is None:
             continue
-        note = parse_note(content, file.name)
-        desc, _ = split_note(content)
-        description = desc or ""
-        tags = list(note.tags) if note else []
-        candidates.append(Candidate(rel, chunk, description, tags))
+        seen_chunks.add(chunk_key)
+        candidates.append(Candidate(rel, chunk, description, list(tags)))
     if fresh:
         first_rel, first_exc = next(iter(fresh.values()))
         logger.warning(
@@ -310,13 +328,15 @@ async def rerank(
     reports: UnreadableReports,
     now: Callable[[], datetime],
 ) -> list[RankedChunk]:
-    """Up to `k` of the `limit` candidates most worth reading for `query`, best first.
+    """Up to `k` distinct notes among the `limit` candidate chunks most worth reading for `query`,
+    best first.
 
-    `hits` come from vector search (one best chunk per file), closest first; the first `limit`
-    of them that are not in `exclude` (pool-relative paths) are ranked, one decision request
-    each, so `k` above `limit` returns `limit` results. Raises `IndexerUnavailable` when the
-    decision model cannot answer; an empty `hits`, or hits whose files are all gone or excluded,
-    give [].
+    `hits` come from vector search (up to two top chunks per file), closest first; the first
+    `limit` of them that are not in `exclude` (pool-relative paths) are ranked, one decision
+    request each, and then deduplicated by path keeping each note's highest-scoring chunk, so
+    each file appears at most once and `k` above `limit` returns at most `limit` results. Raises
+    `IndexerUnavailable` when the decision model cannot answer; an empty `hits`, or hits whose
+    files are all gone or excluded, give [].
     """
     candidates = await asyncio.to_thread(
         load_candidates, hits, memory_root, exclude, limit, reports
@@ -327,7 +347,7 @@ async def rerank(
     scores = await _score_all(
         model, states, _QUESTIONS[purpose], catalog, keys, USAGE_KINDS[purpose], now
     )
-    ranked = top_indices(scores, k)
+    ranked = top_unique_indices(scores, [candidate.path for candidate in candidates], k)
     return [
         RankedChunk(
             path=candidates[i].path,

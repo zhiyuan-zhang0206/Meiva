@@ -294,6 +294,71 @@ async def test_purpose_selects_the_state_lead_in_and_the_question(
     # The recall and search state keeps its calibrated shape.
     assert "\n\nCandidate memory note:\n" in seen["recall"][0]
     assert "\n\nCandidate memory note:\n" in seen["search"][0]
+    for _state, question in seen.values():
+        assert "not enough" not in question.question.lower()
+        assert "loosely related" not in question.false_if.lower()
+
+
+async def test_rerank_deduplicates_multiple_chunks_per_file_keeping_highest_score(
+    tmp_path: Path,
+) -> None:
+    sections = [
+        "## Overview\n\nIntroductory overview about general workspace conventions.",
+        "## Routine\n\nMiddle background paragraph covering routine operations.",
+        "## Single Writer\n\nCritical single-writer architecture rule for shared state.",
+    ]
+    _write(
+        tmp_path,
+        "engineering-rulings.md",
+        "---\ndescription: Engineering rulings\n---\n\n" + "\n\n".join(sections),
+    )
+    _write(tmp_path, "other.md", "---\ndescription: Other note\n---\n\nOther body.")
+    judge = _FakeJudge(
+        {
+            "Introductory overview": 0.35,
+            "Critical single-writer architecture rule": 0.95,
+            "Other body.": 0.70,
+        }
+    )
+
+    ranked = await _rank(
+        tmp_path,
+        judge,
+        [
+            _hit(tmp_path, "engineering-rulings.md", KIND_BODY, 0),
+            _hit(tmp_path, "other.md", KIND_BODY, 0),
+            _hit(tmp_path, "engineering-rulings.md", KIND_BODY, 2),
+        ],
+        query="shared state single-writer rule",
+        k=5,
+        limit=10,
+    )
+
+    assert len(judge.calls) == 3
+    assert [item.path for item in ranked] == ["engineering-rulings.md", "other.md"]
+    assert [item.score for item in ranked] == [0.95, 0.70]
+    assert "Critical single-writer architecture rule" in ranked[0].chunk
+
+
+async def test_multi_chunk_candidates_respect_limit_budget(
+    tmp_path: Path,
+) -> None:
+    sections = ["## Part 0\n\nchunk zero", "## Part 1\n\nchunk one"]
+    for name in ("a", "b", "c"):
+        _write(tmp_path, f"{name}.md", "\n\n".join(sections))
+    hits = [
+        _hit(tmp_path, "a.md", KIND_BODY, 0),
+        _hit(tmp_path, "a.md", KIND_BODY, 1),
+        _hit(tmp_path, "b.md", KIND_BODY, 0),
+        _hit(tmp_path, "b.md", KIND_BODY, 1),
+        _hit(tmp_path, "c.md", KIND_BODY, 0),
+    ]
+    judge = _FakeJudge({}, default=0.6)
+
+    ranked = await _rank(tmp_path, judge, hits, k=5, limit=3)
+
+    assert len(judge.calls) == 3
+    assert [item.path for item in ranked] == ["a.md", "b.md"]
 
 
 async def test_recall_and_search_are_billed_as_memory_rerank(
@@ -528,9 +593,10 @@ async def test_requests_run_concurrently_up_to_the_cap(
 
 
 def test_default_candidates_all_go_out_together() -> None:
-    """The default depth (30, from the calibration benchmark) fits under the concurrency cap, so a
-    default search sends every request at once."""
-    assert settings.services.memory_rerank_candidates == 30
+    """The recall-first default depth (50) fits under the concurrency cap, so a
+    default search sends every request at once in a single wave."""
+    assert settings.services.memory_rerank_candidates == 50
+    assert rerank.MAX_CONCURRENT_DECISIONS == 50
     assert settings.services.memory_rerank_candidates <= rerank.MAX_CONCURRENT_DECISIONS
 
 

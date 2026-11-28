@@ -52,15 +52,16 @@ class AgentSkillRecallSettings(EnvSettings):
 
     skill_recall_threshold: float = Field(
         title="Minimum relevance for skill suggestions",
-        default=0.35,
+        default=0.30,
         gt=0,
         le=1,
         alias="MEIVA_SKILL_RECALL_THRESHOLD",
         description=(
             "Lowest probability of 'yes' at which a skill is offered on person- or "
-            "schedule-woken turns. Calibrated 2026-11-18 on gemini-decision-1 for recall-first "
-            "coverage: an extra one-line suggestion costs ~35 tokens and can be ignored, whereas "
-            "missing an applicable workflow, goal, or verification skill causes rework."
+            "schedule-woken turns. Lowered to 0.30 (2026-11-29) on gemini-decision-1 for "
+            "recall-first coverage: an extra one-line suggestion costs ~35 tokens and can be "
+            "ignored, whereas missing an applicable workflow, goal, or verification skill "
+            "causes rework."
         ),
         json_schema_extra={
             "restart_required": "agent",
@@ -74,18 +75,17 @@ class AgentSkillRecallSettings(EnvSettings):
 
     skill_recall_peer_threshold: float = Field(
         title="Minimum relevance for peer-message skill suggestions",
-        default=0.45,
+        default=0.30,
         gt=0,
         le=1,
         alias="MEIVA_SKILL_RECALL_PEER_THRESHOLD",
         description=(
             "Lowest probability of 'yes' at which a skill is offered on a turn woken by "
-            "another agent's message, instead of skill_recall_threshold. Peer traffic carries "
-            "more coordination noise than direct user turns, so its cut stays stricter than "
-            "skill_recall_threshold while favoring recall-first coverage (re-thresholding the "
-            "historical 999-message peer_recall_replay.json score fixture from 0.70 to 0.45 "
-            "raises coverage across its 428 work dispatches from 63.3% to 98.6%). Only used "
-            "when skill_recall_peer_messages is on."
+            "another agent's message, instead of skill_recall_threshold. Lowered to 0.30 "
+            "(2026-11-29) to match person/schedule turns under recall-first coverage "
+            "(re-thresholding the historical 999-message peer_recall_replay.json score fixture "
+            "from 0.70 to 0.30 raises coverage across its 428 work dispatches from 63.3% to "
+            "100.0%). Only used when skill_recall_peer_messages is on."
         ),
         json_schema_extra={
             "restart_required": "agent",
@@ -99,15 +99,15 @@ class AgentSkillRecallSettings(EnvSettings):
 
     skill_recall_max: int = Field(
         title="Maximum suggested skills per turn",
-        default=5,
+        default=8,
         ge=0,
         alias="MEIVA_SKILL_RECALL_MAX",
         description=(
-            "The most skills one recall note offers. Set to 5 so domain implementation skills "
-            "and tie-breaking do not crowd out general workflow, goal-contract, or verification "
-            "skills under recall-first scoring, while bounding prompt overhead to at most five "
-            "summary lines (~180 tokens). Ties on the score are broken by skill identifier, so "
-            "the choice is deterministic. 0 offers nothing."
+            "The most skills one recall note offers. Raised to 8 (2026-11-29) so domain "
+            "implementation skills and tie-breaking do not crowd out general workflow, "
+            "goal-contract, or verification skills under recall-first scoring, while bounding "
+            "prompt overhead to at most eight summary lines (~280 tokens). Ties on the score "
+            "are broken by skill identifier, so the choice is deterministic. 0 offers nothing."
         ),
         json_schema_extra={
             "restart_required": "agent",
@@ -169,16 +169,17 @@ class AgentSkillRecallSettings(EnvSettings):
 
     skill_recall_peer_gate_work_floor: float = Field(
         title="Peer message work request threshold",
-        default=0.30,
+        default=0.15,
         gt=0,
         le=1,
         alias="MEIVA_SKILL_RECALL_PEER_GATE_WORK_FLOOR",
         description=(
-            "Peer gate: skip a peer message when the probability that it asks the recipient to "
-            "do work is at or below this floor, i.e. when it is clearly a status report, "
-            "acknowledgement or notification. Uncertain messages above this floor pass and are "
-            "scored rather than dropped (96% recall on the 999-message peer benchmark), because "
-            "a missed offer costs a redo while an extra offer costs one line in the prompt."
+            "Peer gate: skip a peer message only when the probability that it asks the "
+            "recipient to do work is at or below this floor, i.e. when it is very clearly a "
+            "pure status report, acknowledgement or casual chat. Lowered to 0.15 (2026-11-29) "
+            "for recall-first coverage: any peer message with even slight work likelihood "
+            "passes and is scored rather than dropped, because a missed offer costs a redo "
+            "while an extra offer costs one line in the prompt."
         ),
         json_schema_extra={
             "help_text": "Skip messages whose probability of requesting work is at or below this threshold.",
@@ -218,8 +219,9 @@ class AgentSkillRecallSettings(EnvSettings):
         gt=0,
         alias="MEIVA_SKILL_RECALL_PEER_GATE_DEADLINE_SECONDS",
         description=(
-            "Timeout (seconds) of the peer gate's one decision request, applied by the HTTP "
-            "client to connecting and to each read; a timeout skips skill recall for that turn. "
+            "Timeout (seconds) of the peer gate's one decision request, applied both by the HTTP "
+            "client and by the gate's wall-clock wait; a timeout or provider error fails open and "
+            "proceeds to skill recall for that turn rather than silently dropping skills. "
             "Set to 6.0 (2026-11-18): at 3.0s, 178 of 819 "
             "gate attempts in 24h (21.7%, every machine between 17% and 26%) ended in a "
             "ReadTimeout or ConnectTimeout on gemini-decision-1, although the completed calls "

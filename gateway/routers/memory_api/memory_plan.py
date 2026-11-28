@@ -1,18 +1,22 @@
 # meiva:note
 # How big one memory search is: values in, the plan out.
 #
-# A search asks the vector index for `limit` candidates plus one per excluded note (an excluded
-# note takes no slot), ranks them with one decision request each, and stops at the tighter of
-# the gateway's deadline and the caller's. The backend's own timeout is that deadline plus a
-# configured grace, so it is the backstop of the deadline rather than a peer of it. The
-# endpoint in `memory.py` executes the plan.
+# A search asks the vector index for `limit` files plus one per excluded note (an excluded note
+# takes no slot), keeping up to `CHUNKS_PER_PATH` (2) top-matching chunks per file so long notes
+# do not lose a relevant later section to an earlier chunk with slightly higher cosine similarity.
+# Reranking caps total decision calls at `limit` and deduplicates back to one result per file. The
+# search stops at the tighter of the gateway's deadline and the caller's; the backend's own
+# timeout is that deadline plus a configured grace, so it is the backstop of the deadline rather
+# than a peer of it. The endpoint in `memory.py` executes the plan.
 
 from __future__ import annotations
 
 from collections.abc import Collection
 from dataclasses import dataclass
 
-__all__ = ["Deadlines", "SearchPlan", "search_plan"]
+__all__ = ["CHUNKS_PER_PATH", "Deadlines", "SearchPlan", "search_plan"]
+
+CHUNKS_PER_PATH = 2
 
 
 # meiva:note
@@ -47,6 +51,7 @@ class SearchPlan:
     limit: int
     vector_count: int
     exclude: frozenset[str]
+    chunks_per_path: int = CHUNKS_PER_PATH
 
 
 # meiva:note
@@ -54,7 +59,8 @@ class SearchPlan:
 #
 # `limit` is the candidate count: a `k` above it returns the candidates, and the number of
 # decision requests never grows with `k`. The vector query is widened by the exclusion list so
-# the excluded notes cost no candidate slot.
+# the excluded notes cost no candidate slot, and asks for up to `CHUNKS_PER_PATH` chunks per
+# file so long notes are not masked by one slightly higher-cosine chunk.
 def search_plan(
     *,
     deadlines: Deadlines,
@@ -67,4 +73,5 @@ def search_plan(
         limit=rerank_candidates,
         vector_count=rerank_candidates + len(excluded),
         exclude=excluded,
+        chunks_per_path=CHUNKS_PER_PATH,
     )

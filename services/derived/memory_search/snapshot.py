@@ -66,7 +66,11 @@ class Snapshot:
                 meta[row.path] = (row.mtime, row.content_hash, self.fingerprint)
         return meta
 
-    def search_topk(self, query_vector: np.ndarray, k: int) -> list[ChunkHit]:
+    def search_topk(
+        self, query_vector: np.ndarray, k: int, *, chunks_per_path: int = 1
+    ) -> list[ChunkHit]:
+        if chunks_per_path < 1:
+            raise ValueError(f"chunks_per_path must be >= 1, got {chunks_per_path}")
         query = query_vector.astype(np.float32).reshape(-1)
         dim = self.matrix.shape[1]
         if query.shape != (dim,):
@@ -75,17 +79,33 @@ class Snapshot:
             return []
         q_norm = float(np.linalg.norm(query))
         if q_norm == 0.0:
-            first: dict[str, int] = {}
-            for index, row in enumerate(self.rows):
-                _ = first.setdefault(row.path, index)
-            return [self._hit(index, 0.0) for index in list(first.values())[:k]]
+            return self._zero_query_hits(k, chunks_per_path)
         scores = [array_number(c) for c in array_items(self.matrix @ query / (self.norms * q_norm))]
-        best: dict[str, int] = {}
+        return self._top_chunks_per_path(scores, k, chunks_per_path)
+
+    def _zero_query_hits(self, k: int, chunks_per_path: int) -> list[ChunkHit]:
+        per_path: dict[str, list[int]] = {}
         for index, row in enumerate(self.rows):
-            if row.path not in best or scores[index] > scores[best[row.path]]:
-                best[row.path] = index
-        ranked = sorted(best.values(), key=lambda index: scores[index], reverse=True)[:k]
-        return [self._hit(index, scores[index]) for index in ranked]
+            bucket = per_path.setdefault(row.path, [])
+            if len(bucket) < chunks_per_path:
+                bucket.append(index)
+        selected = [idx for bucket in list(per_path.values())[:k] for idx in bucket]
+        return [self._hit(index, 0.0) for index in selected]
+
+    def _top_chunks_per_path(
+        self, scores: list[float], k: int, chunks_per_path: int
+    ) -> list[ChunkHit]:
+        by_path: dict[str, list[int]] = {}
+        for index, row in enumerate(self.rows):
+            by_path.setdefault(row.path, []).append(index)
+        per_path_best: list[list[int]] = []
+        for indices in by_path.values():
+            indices.sort(key=lambda idx: scores[idx], reverse=True)
+            per_path_best.append(indices[:chunks_per_path])
+        per_path_best.sort(key=lambda indices: scores[indices[0]], reverse=True)
+        selected = [idx for indices in per_path_best[:k] for idx in indices]
+        selected.sort(key=lambda idx: scores[idx], reverse=True)
+        return [self._hit(index, scores[index]) for index in selected]
 
     def _hit(self, index: int, score: float) -> ChunkHit:
         row = self.rows[index]

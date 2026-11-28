@@ -327,14 +327,14 @@ async def test_the_default_threshold_is_the_one_that_ships(
     memory_root: Path, context: MeivaContext, search: _MemoryGateway
 ) -> None:
     # meiva:note
-    # The calibrated default is a live setting, not decoration: at 0.72 a note scoring exactly
-    # 0.72 is injected and one scoring 0.71 is not. Guards a re-calibration that changes the field
+    # The recall-first default is a live setting, not decoration: at 0.40 a note scoring exactly
+    # 0.40 is injected and one scoring 0.39 is not. Guards a re-calibration that changes the field
     # without changing what recall actually does.
     for name in ("edge", "lo"):
         _write_note(memory_root, f"{name}.md", name)
     _set_search(
         search,
-        [_result("edge.md", score=0.72), _result("lo.md", score=0.71)],
+        [_result("edge.md", score=0.40), _result("lo.md", score=0.39)],
     )
 
     result = await _recall(context, memory_root)
@@ -436,11 +436,9 @@ async def test_search_is_issued_for_recall_not_as_an_agent_search(
 
 def test_defaults_are_the_calibrated_values() -> None:
     # meiva:note
-    # 0.72 comes from the 2026-10-18 replay of real inbound traffic; both values are calibrated
-    # for the default rerank model and prompts.
-    # meiva:link docs/decisions/agents/context/2026-10-18-passive-recall-threshold.md
-    assert FIELD_INFOS["memory_recall_inject_threshold"].default == 0.72
-    assert FIELD_INFOS["memory_recall_inject_max"].default == 3
+    # Recall-first defaults (2026-11-29): 0.40 threshold and up to 6 injected notes per turn.
+    assert FIELD_INFOS["memory_recall_inject_threshold"].default == 0.40
+    assert FIELD_INFOS["memory_recall_inject_max"].default == 6
 
 
 # ── search failure degrades, never propagates ──

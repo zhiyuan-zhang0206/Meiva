@@ -312,24 +312,24 @@ class ServiceRuntimeSettings(EnvSettings):
 
     memory_rerank_candidates: int = Field(
         title="Memory search ranking candidates",
-        # 30 rather than 50: in the 2026-10-11 benchmark, passive recall precision at the 0.80
-        # threshold was the same at 30 candidates (P(>=1) about 0.77), search nDCG@5 was 0.746
-        # against 0.755, and cost about 60%. Measured with every request in flight, ranking 30
-        # candidates took about 2s and 50 took about 3s.
-        default=30,
+        # meiva:note
+        # 50 (raised from 30 on 2026-11-29) for recall-first coverage and multi-chunk retrieval
+        # (up to 2 chunks per file before path deduplication): fits in one concurrent wave under
+        # `rerank.MAX_CONCURRENT_DECISIONS` (50) so latency stays single-wave while widening
+        # candidate recall.
+        default=50,
         ge=1,
         le=100,
         alias="MEIVA_MEMORY_RERANK_CANDIDATES",
         description=(
-            "How many notes vector search hands to the decision model per memory search "
-            "(each represented by its best-matching chunk), one decision request each. "
-            "More candidates raise the ranking's recall, its cost and its latency. This is "
-            "the most decision requests one search issues, whatever result count it asks "
-            "for (a search asking for more results than this returns at most this many) "
-            "and however many notes it excludes. The "
-            "default of 30 matched 50 on passive-recall precision and nearly on search "
-            "ranking quality in the 2026-10-11 benchmark, at about 60% of the cost and "
-            "a shorter ranking wait."
+            "How many candidate chunks vector search hands to the decision model per memory "
+            "search (up to two top-matching chunks per file, deduplicated by path after "
+            "ranking), one decision request each. More candidates raise the ranking's recall, "
+            "its cost and its latency. This is the most decision requests one search issues, "
+            "whatever result count it asks for (a search asking for more results than this "
+            "returns at most this many) and however many notes it excludes. Set to 50 "
+            "(2026-11-29) for recall-first coverage across multi-chunk notes while keeping all "
+            "requests in a single concurrent wave."
         ),
         json_schema_extra={
             "restart_required": "gateway",
