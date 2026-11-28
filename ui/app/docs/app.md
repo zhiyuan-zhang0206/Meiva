@@ -20,10 +20,17 @@ and the scoped remote IPC capability live in their own node:
 ## Desktop
 
 `src-tauri/src/desktop.rs` provides one-instance behavior, tray open/quit,
-close-to-tray, launch-at-login, and Tauri updater checks. The bundle and tray
-item use the brand `M` monogram assets in `src-tauri/icons/`, while Android
-launcher icons live in `android/res/` and are installed by
-`android/apply_overlay.py`. System notifications on macOS go through
+close-to-tray, launch-at-login, and Tauri updater checks. On macOS the bundle
+ships a macOS 26+ Icon Composer adaptive app icon (`src-tauri/icons/AppIcon.icon/`,
+pure white `#FFFFFF` Light / Coal Black `#292824` Dark plates with the `#ED8755`
+brand `M`) compiled into `Contents/Resources/Assets.car` by `macos/bundle_icons.py`
+alongside a white-plate `src-tauri/icons/icon.icns` fallback for older macOS and
+DMG views; the macOS menu bar tray explicitly loads the monochrome template
+`src-tauri/icons/tray-template.png` with `icon_as_template(true)` so macOS renders
+it white on dark menu bars and dark on light menu bars. Other desktop platforms
+keep the transparent `src-tauri/icons/*.png` monogram, while Android launcher
+icons live in `android/res/` and are installed by `android/apply_overlay.py`.
+System notifications on macOS go through
 `src-tauri/src/macos_notify.rs` (`UNUserNotificationCenter`; see
 [notifications](notifications.md)). Auto-login reads the
 local `$MEIVA_HOME/.env` secret, performs the gateway login outside web content,
@@ -67,9 +74,13 @@ verification, the installer hand-off, and both entry points — has its own node
 keeps the two equal); release tags (`app-v*`, `android-v*`) must match it
 exactly — the release workflows fail on mismatch — so a release starts by
 bumping `pyproject.toml` and its `Cargo.toml` mirror.
-`.github/workflows/ci-app.yml` path-filters Rust format/clippy, Android-target
-checking, and overlay/manifest tests.
-`release-app.yml` uploads the universal macOS DMG, updater archive and signature.
+`.github/workflows/ci-app.yml` path-filters Rust format/clippy, macOS `macos-26`
+app bundle and adaptive-icon smoke verification, Android-target checking, and
+overlay/manifest tests.
+`release-app.yml` builds on `macos-26` (Xcode 26+), compiles `AppIcon.icon` into
+`Assets.car`, verifies ATS transport security, `Assets.car`, `CFBundleIconName`,
+and `dark` appearance entries in `Meiva.app`, and uploads the universal macOS DMG,
+updater archive and signature.
 `release-android.yml` uploads the signed APK and returns its verified build identity.
 Manual dispatches build artifacts for inspection. Standalone tag pushes publish
 platform milestones with `--latest=false`.
@@ -117,5 +128,6 @@ network prefixes.
 - `src-tauri/scripts/` — scripts injected into the remote console
 - `app-ui/index.html` — bundled onboarding/retry/settings UI
 - `android/` — Kotlin/XML/ProGuard Keystore, cookie, click, and update overlay plus deterministic patcher
+- `macos/bundle_icons.py` — Xcode 26+ `actool` compiler and `assetutil` bundle verifier for `AppIcon.icon`
 - [README](../README.md) — local build and signing commands
 - [Future distribution work](../../../future/ui-app.md) — remaining external work

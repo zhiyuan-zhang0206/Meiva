@@ -105,6 +105,7 @@ _ENTRIES = [
         "services/supervision/meiva_root/daemon.py",
     ),
     ("ui/app/android/apply_overlay.py", None),
+    ("ui/app/macos/bundle_icons.py", None),
 ]
 
 _CASES = [(guard, definer, "main") for guard, definer in _ENTRIES]

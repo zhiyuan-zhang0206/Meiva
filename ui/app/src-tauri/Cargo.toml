@@ -29,6 +29,7 @@ tauri-plugin-notification = "2"
 # stable request identifier, which the notification plugin cannot express. The objc2 family is
 # already what tao and wry link, so this adds no new runtime to the app.
 [target.'cfg(target_os = "macos")'.dependencies]
+tauri = { version = "2.11", features = ["image-png"] }
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-user-notifications = "0.3"

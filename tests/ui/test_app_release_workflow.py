@@ -147,3 +147,25 @@ def test_standalone_desktop_tag_stamps_the_build_commit() -> None:
     assert 'archive="Meiva_${APP_VERSION}.app.tar.gz"' in text
     assert 'test -s "dist/$archive.sig"' in text
     assert '--tag "$REF_NAME" --version "$APP_VERSION" --commit "$TARGET_SHA"' in text
+
+
+def test_macos_release_builds_on_macos_26_and_verifies_adaptive_icon() -> None:
+    workflow = yaml.safe_load(_workflow())
+    desktop = workflow["jobs"]["desktop"]
+    [entry] = desktop["strategy"]["matrix"]["include"]
+    assert entry["runner"] == "macos-26"
+
+    steps = desktop["steps"]
+    names = [step.get("name") for step in steps]
+    compile_idx = names.index("Compile macOS adaptive app icon")
+    build_idx = names.index("Build")
+    ats_idx = names.index("Verify macOS bundle transport security")
+    icon_verify_idx = names.index("Verify macOS adaptive app icon")
+    assert compile_idx < build_idx < ats_idx < icon_verify_idx
+
+    assert "python3 ui/app/macos/bundle_icons.py compile" in steps[compile_idx]["run"]
+    assert "tauri.macos-icon.conf.json" in steps[build_idx]["run"]
+    verify_run = steps[icon_verify_idx]["run"]
+    assert 'test -s "$app/Contents/Resources/Assets.car"' in verify_run
+    assert "plutil -extract CFBundleIconName raw" in verify_run
+    assert "python3 ui/app/macos/bundle_icons.py verify" in verify_run
