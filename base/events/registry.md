@@ -210,6 +210,7 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `workspace_hygiene_check_failed` | the best-effort post-turn workspace hygiene check raised after a hosted turn settled to idle; logged and ignored so turn settlement and the agent's next wake stay unaffected | anomaly | — | — | events |
 | `personal_dream_reminded` | agent-host inspected an agent's local `<workspace>/memory/` after a normal turn settled to idle, matched Personal Self-Dream capacity or active-change criteria past cooldown, and enqueued a personal_dream system_note; carries reason, index_lines and file_count | observation | — | — | events |
 | `personal_dream_check_failed` | the best-effort post-turn personal Self-Dream check raised after a hosted turn settled to idle; logged and ignored so turn settlement and the agent's next wake stay unaffected | anomaly | — | — | events |
+| `recovery_breaker_active` | periodic fleet count of live (non-terminated) agents halted by the recovery circuit breaker; emitted only while the count is positive | anomaly | count | — | events |
 | `node_enter` | LangGraph node entered — sink-filtered out of the event stream (PR #1758); log files only | noise | — | — | file |
 | `node_exit` | LangGraph node exited | noise | count, nodes | — | events |
 | `service_started` | gateway/daemon started | noise | name, pid | — | events |
@@ -266,7 +267,7 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `llm_usage_ledger_write_failed` | synchronous LLM usage commit failed | anomaly | call_id, reason, error_type, failures | — | events |
 | `llm_usage_unpriced` | a completed LLM call had no price in the catalog (unknown model or a missing cache-write rate) | anomaly | model, cause, missing_classes | — | events |
 | `llm_turn_aborted` | turn aborted after retries | anomaly | error_class, provider, status, context_overflow, cause | LLM_ERROR | events |
-| `recovery_breaker_halt` | recovery circuit breaker tripped — consecutive permanent provider rejections halted every automatic recovery path until a turn succeeds (task #3617) | anomaly | — | — | events |
+| `recovery_breaker_halt` | recovery circuit breaker tripped — consecutive permanent provider rejections halted automatic recovery until a fresh chat or operator recovery (task #3617) | anomaly | — | — | events |
 | `compact_turn_aborted` | turn aborted because compaction failed | anomaly | — | — | events |
 | `llm_provider_error` | LLM provider failure | anomaly | error_class, provider, status, error_type, fatal, billing, vendor, model | LLM_ERROR | events |
 | `thinking_block_sanitized` | thinking block sanitized | noise | — | — | events |

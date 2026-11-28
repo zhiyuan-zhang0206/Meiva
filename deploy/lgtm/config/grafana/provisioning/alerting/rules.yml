@@ -4276,6 +4276,83 @@ groups:
                     params: [C]
 
       # meiva:note
+      # An individual committed halt fires on the next evaluation. The delivery
+      # watchdog's bounded fleet sample keeps the same alert active while any
+      # live (non-terminated) agent remains halted, including halts older than
+      # Loki's query window.
+      - uid: meiva-ops-recovery-breaker-halted
+        title: "Agent recovery breaker halted automatic wakes"
+        condition: D
+        for: 0m
+        keepFiringFor: *recovery-window
+        missing_series_evals_to_resolve: *missing-evals
+        noDataState: OK
+        execErrState: OK
+        labels:
+          severity: error
+          ruleUID: meiva-ops-recovery-breaker-halted
+          metric: recovery_breaker_halt
+          team: meiva-ops
+        annotations:
+          summary: "Agent recovery breaker halted automatic wakes"
+          description: >-
+            A harness stalled or exhausted quota, a model provider permanently
+            rejected a turn, or the delivery watchdog still sees a live halted
+            agent. Run `meiva agents ls` to find live halted agents and
+            `meiva agents get ID` for the recorded cause. In Loki, filter by the
+            agent ID and the harness_turn_stalled, harness_quota_exhausted or
+            recovery_breaker_halt event to inspect the failing turn. Fix the
+            provider or harness failure before restarting the agent. This alert
+            covers the last 15 minutes of halts and positive live fleet samples.
+        data:
+          - refId: A
+            datasourceUid: loki
+            queryType: ""
+            model:
+              refId: A
+              datasource:
+                type: loki
+                uid: loki
+              editorMode: code
+              expr: >-
+                sum(count_over_time({event_name=~"recovery_breaker_halt|harness_turn_stalled|harness_quota_exhausted|recovery_breaker_active"}
+                | json | cluster=".meiva" | category="telemetry" [15m])) or vector(0)
+              instant: true
+              queryType: instant
+            relativeTimeRange:
+              from: 900
+              to: 0
+          - refId: C
+            datasourceUid: __expr__
+            queryType: ""
+            model:
+              refId: C
+              datasource:
+                type: __expr__
+                uid: __expr__
+              type: reduce
+              expression: A
+              reducer: mean
+          - refId: D
+            datasourceUid: __expr__
+            queryType: ""
+            model:
+              refId: D
+              datasource:
+                type: __expr__
+                uid: __expr__
+              type: threshold
+              expression: C
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+
+      # meiva:note
       # The call ran and its `llm_usage` row was dropped: the spend happened and the ledger did not
       # see it. Silent by nature, so the only trace is an unexplained balance change later.
       - uid: meiva-ops-llm-usage-metering-failed

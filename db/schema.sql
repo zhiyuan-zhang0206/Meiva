@@ -142,8 +142,9 @@ CREATE TABLE agents_meta (
     last_probe_at             TIMESTAMPTZ,              -- when the gateway liveness pass last judged this row (Task #1174).
     last_turn_fatal_at        TIMESTAMPTZ,              -- first fatal turn crash since the last completed LLM turn (the corpse marker: NULL = healthy, set = crash-dead). Stamped with COALESCE (never refreshed while dead) by the hosted runner at crash catch time (agent/hosted_ownership.stamp_turn_fatal); cleared by a completed LLM turn (_persist_last_active) and the resurrect transition. The agent_host beat's reaper terminates marked idling rows past CORPSE_REAP_GRACE_S with termination_source='reaper'.
     last_turn_fatal_reason    TEXT,                     -- sanitized, bounded summary of the most recent fatal turn error since the last completed turn, normal self-termination, or resurrect. Written alongside last_turn_fatal_at by stamp_turn_fatal; cleared by persist_last_active, self-terminate, and resurrect. NULL = no active fatal turn error.
-    permanent_reject_streak    INTEGER NOT NULL DEFAULT 0 CHECK (permanent_reject_streak >= 0),  -- consecutive PERMANENT-class provider rejections since the last completed LLM turn (the recovery circuit breaker, task #3617): +1 at each permanent fatal turn settlement (agent/runloop.py), reset to 0 by the same completed-turn UPDATE that clears last_turn_fatal_at (agent/graph/llm/node.py::_persist_last_active). >= 2 halts every automatic recovery path (event-path resurrect / watchdog re-dispatch+retry / the stalled crash-marked harvest op / the relaxed reaper-marked trigger) until a turn succeeds; a manual resurrect stays exempt. See base/agents/recovery/breaker.py.
-    last_permanent_reject_reason TEXT,                   -- the CIRCUIT_REASON_* class (agent/state_channels) of the current consecutive permanent-reject streak: written in the SAME statement as the permanent_reject_streak +1 by base/agents/recovery_breaker.record_permanent_reject_turn, cleared with the streak by the completed-turn UPDATE. 'billing' + streak >= 2 is the billing batch-recovery whitelist (task #3919). NULL = no permanent rejection on the current streak (incl. pre-column rows — never guessed).
+    permanent_reject_streak    INTEGER NOT NULL DEFAULT 0 CHECK (permanent_reject_streak >= 0),  -- durable recovery breaker; see base/agents/recovery/breaker.py
+    last_permanent_reject_reason TEXT,                   -- class of the latest rejection or harness halt
+    recovery_halted_at         TIMESTAMPTZ,              -- cutoff for a fresh chat to retry; NULL on legacy halts
     runtime_generation UUID,
     runtime_owner UUID,
     last_admission_at TIMESTAMPTZ,  -- when the host last admitted a turn; NULL = never admitted (a fresh birth)
@@ -414,6 +415,9 @@ CREATE TABLE inbound_messages (
     -- gateway compute creation -> pickup latency (claimed_at - created_at),
     -- e.g. for the delivery watchdog / degraded-wake alerts.
     claimed_at TIMESTAMPTZ,
+    -- Stamped atomically when a recovery halt records pre-halt pending/claimed rows
+    -- so post-halt commits (even from earlier-started transactions) remain eligible.
+    recovery_held_at TIMESTAMPTZ,
     trace_context JSONB,
     CONSTRAINT inbound_agent_command_unique UNIQUE(agent_id,id)
 ) WITH (

@@ -205,3 +205,18 @@ def test_computer_session_events_registered_as_audit() -> None:
     end = EVENTS["computer_session_end"]
     assert end.category == "audit"
     assert end.payload is ComputerSessionEnd
+
+
+def test_recovery_breaker_alert_events_are_routed_to_loki() -> None:
+    events = (
+        "recovery_breaker_halt",
+        "harness_turn_stalled",
+        "harness_quota_exhausted",
+        "recovery_breaker_active",
+    )
+    for name in events:
+        spec = EVENTS[name]
+        assert spec.category == "telemetry"
+        assert spec.destination == "events"
+        assert spec.tier == "anomaly"
+    assert payload_keys("recovery_breaker_active") == ("count",)

@@ -1023,7 +1023,7 @@
     "/api/agents/{agent_id}/resurrect": {
       "post": {
         "summary": "Post Agent Resurrect",
-        "description": "Resurrect a terminated agent — UPDATE 'terminated' -> 'idling' +\nlaunch a fresh detached process attached to the same agent_id\n(LangGraph state preserved; the agent wakes and continues from its last\nturn).\n\nUsed by the frontend resurrect button. A bare resurrect is a pure\nlifecycle event with no message — the agent just gets the \"you have been\nresurrected\" marker; the \"resurrect with prompt\" path carries a `prompt`\nthat is INSERTed as a chat inbound in the **same transaction** as the\nlifecycle 'resurrect' inbound. The detached session may be created before\ncommit, but its child blocks on the agent row and cannot claim or process\neither inbound early. `resurrected_by` defaults to\n\"user\" and is validated against the envelope source whitelist.\n\nPeer agents have no dedicated resurrect API — they `send_message`, and\nauto-resurrect (`deliver_chat_inbound`) wakes a terminated target. This\nendpoint covers the case auto-resurrect cannot: a resurrect with no\nmessage to deliver.\n\nAlways runs on the agent's home machine via its ops server\n(`forward_to_home_machine`) — that host starts the new process; launching\nanywhere else would start it on the wrong host.\n\n404: agent_id does not exist (AgentNotFound -> handler returns 404 + reason).\n`already_alive`: agent is still alive\n    (running/idling); resurrect does not\n    apply — idempotent.",
+        "description": "Resurrect a terminated agent — UPDATE 'terminated' -> 'idling' +\nlaunch a fresh detached process attached to the same agent_id\n(LangGraph state preserved; the agent wakes and continues from its last\nturn).\n\nAn explicit operator can also resume a recovery-halted idling agent.\n\nUsed by the frontend resurrect button. A bare resurrect is a pure\nlifecycle event with no message — the agent just gets the \"you have been\nresurrected\" marker; the \"resurrect with prompt\" path carries a `prompt`\nthat is INSERTed as a chat inbound in the **same transaction** as the\nlifecycle 'resurrect' inbound. The detached session may be created before\ncommit, but its child blocks on the agent row and cannot claim or process\neither inbound early. `resurrected_by` defaults to\n\"user\" and is validated against the envelope source whitelist.\n\nPeer agents have no dedicated resurrect API — they `send_message`, and\nauto-resurrect (`deliver_chat_inbound`) wakes a terminated target. This\nendpoint covers the case auto-resurrect cannot: a resurrect with no\nmessage to deliver.\n\nAlways runs on the agent's home machine via its ops server\n(`forward_to_home_machine`) — that host starts the new process; launching\nanywhere else would start it on the wrong host.\n\n404: agent_id does not exist (AgentNotFound -> handler returns 404 + reason).\n`already_alive`: agent is running or already idling without an eligible explicit recovery.",
         "operationId": "post_agent_resurrect_api_agents__agent_id__resurrect_post",
         "parameters": [
           {
@@ -8069,11 +8069,200 @@
         "title": "AgentCost",
         "description": "Usage-time price and reported tokens for one agent over the requested window."
       },
+      "AgentDirectoryCard": {
+        "properties": {
+          "agent_id": {
+            "type": "integer",
+            "title": "Agent Id"
+          },
+          "spawner": {
+            "type": "string",
+            "title": "Spawner"
+          },
+          "fork_source_agent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fork Source Agent Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AgentStatus"
+          },
+          "harness": {
+            "$ref": "#/components/schemas/Harness"
+          },
+          "spawned_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Spawned At"
+          },
+          "last_active_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Active At"
+          },
+          "last_inbound_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Inbound At"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "machine": {
+            "type": "string",
+            "title": "Machine"
+          },
+          "supports_vision": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supports Vision"
+          },
+          "llm_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Model"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
+          "liveness_state": {
+            "$ref": "#/components/schemas/LivenessState"
+          },
+          "availability": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentAvailability"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observation": {
+            "$ref": "#/components/schemas/AgentObservation"
+          },
+          "has_pending_question": {
+            "type": "boolean",
+            "title": "Has Pending Question"
+          },
+          "has_unread_user_messages": {
+            "type": "boolean",
+            "title": "Has Unread User Messages",
+            "default": false
+          },
+          "heartbeat_paused_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heartbeat Paused Until"
+          },
+          "harness_exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness Exit Code"
+          },
+          "harness_exit_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness Exit At"
+          },
+          "permanent_reject_streak": {
+            "type": "integer",
+            "title": "Permanent Reject Streak",
+            "default": 0
+          },
+          "last_permanent_reject_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Permanent Reject Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "agent_id",
+          "spawner",
+          "fork_source_agent_id",
+          "status",
+          "harness",
+          "spawned_at",
+          "last_active_at",
+          "last_inbound_at",
+          "label",
+          "machine",
+          "supports_vision",
+          "llm_model",
+          "reasoning_effort",
+          "liveness_state",
+          "observation",
+          "has_pending_question",
+          "heartbeat_paused_until"
+        ],
+        "title": "AgentDirectoryCard"
+      },
       "AgentDirectoryPage": {
         "properties": {
           "agents": {
             "items": {
-              "$ref": "#/components/schemas/AgentCard"
+              "$ref": "#/components/schemas/AgentDirectoryCard"
             },
             "type": "array",
             "title": "Agents"

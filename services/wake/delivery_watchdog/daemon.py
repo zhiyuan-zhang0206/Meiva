@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
+from psycopg import sql
 from psycopg_pool import ConnectionPool
 
 from base import telemetry
@@ -19,6 +20,7 @@ from base.agents.incarnation.lifecycle_commands import (
     SYSTEM_NOTICE_SOURCE,
     TRIGGER_AFTER_KILL_COMMAND,
 )
+from base.agents.recovery.breaker import FRESH_RECOVERY_CHAT, RECOVERY_BREAKER_CLEAR
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.configuration import clock_config_from_boot
 from base.cluster.dataplane.direct_url import ClusterDirectUrl
@@ -33,7 +35,7 @@ from base.daemon.shutdown import cancel_and_drain, install_graceful_shutdown
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.db.config import db_config_from_boot
-from base.db.rows import query_all
+from base.db.rows import count_one, query_all
 from base.events.live.bus import EventBus
 from base.host.exit_codes import hard_exit
 from base.host.exit_codes import hard_exit as _hard_exit
@@ -91,9 +93,6 @@ _SCAN_LIVENESS_TIMEOUT_S = 60.0
 # loop's own bookkeeping around the launch RPCs.
 _STRANDED_WAKE_ROUND_MARGIN_S = 60.0
 
-# meiva:note
-# One connection per resident loop: the pool is shared by the scan and the wake
-# loop, and a single connection lets either starve the other while it holds one.
 _POOL_MAX_SIZE = 2
 
 
@@ -128,7 +127,9 @@ class _StaleRow:
 # may sit pending until the dead-letter sweep retires it. Any other source
 # (`agent:` / user) still counts — that is the delivery that actually failed.
 #
-# The interpolated fragments are those module constants, never caller input.
+# A halted owner is expected to hold its backlog. Only a chat eligible to
+# retry the breaker is a delivery stall. The aggregate halt alert covers the
+# breaker itself, even for agents with no pending messages.
 def select_stale_pending(
     pool: ConnectionPool,
     threshold_s: float,
@@ -147,10 +148,28 @@ def select_stale_pending(
             f"       OR (agents_meta.status = 'terminated' AND {TRIGGER_AFTER_KILL_COMMAND})) "
             "  AND m.created_at < now() - make_interval(secs => %s) "
             f"  AND NOT {SYSTEM_NOTICE_SOURCE} "
+            f"  AND ({RECOVERY_BREAKER_CLEAR} OR ({FRESH_RECOVERY_CHAT})) "
             "ORDER BY m.created_at ASC",
             (threshold_s,),
         )
     return [(r.id, r.agent_id, r.label, r.age_s) for r in rows]
+
+
+def observe_recovery_halts(pool: ConnectionPool) -> None:
+    """Emit one fleet sample while live agents remain halted by the recovery breaker."""
+    with pool.connection() as conn:
+        halted = count_one(
+            conn,
+            sql.SQL(
+                "SELECT count(*) AS n FROM agents_meta WHERE status <> 'terminated' AND NOT ({})"
+            ).format(sql.SQL(RECOVERY_BREAKER_CLEAR)),
+        )
+    if halted:
+        telemetry.emit(
+            "telemetry",
+            "recovery_breaker_active",
+            attributes={"count": halted},
+        )
 
 
 def select_pending_ids(pool: ConnectionPool) -> set[int]:
@@ -305,6 +324,7 @@ async def scan_loop(pool: ConnectionPool, progress: LoopProgress) -> None:
     last_sweep = 0.0
     while True:
         await round_loop.sleep_with_progress(progress, interval)
+        observe_recovery_halts(pool)
         _, alerted = scan_once(pool, settings.daemon.delivery_watchdog_threshold_seconds, alerted)
         last_sweep = _maybe_sweep_stale_inbounds(
             pool,
