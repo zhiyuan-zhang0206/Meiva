@@ -113,6 +113,19 @@ def _kill_and_reap(proc: subprocess.Popen[bytes]) -> None:
         proc.wait()
 
 
+def _kill_and_reap_both(
+    up: subprocess.Popen[bytes],
+    down: subprocess.Popen[bytes],
+) -> None:
+    for proc in (up, down):
+        if proc.poll() is None:
+            with suppress(OSError):
+                proc.kill()
+    for proc in (up, down):
+        with suppress(OSError):
+            proc.wait()
+
+
 def _drain_ready(
     sel: selectors.BaseSelector,
     buffers: dict[int, bytearray],
@@ -152,6 +165,8 @@ def run_pipe(
     *,
     timeout_s: float,
     progress: PipeProgress | None = None,
+    selector_factory: Callable[[], selectors.BaseSelector] = selectors.DefaultSelector,
+    popen: type[subprocess.Popen[bytes]] = subprocess.Popen,
 ) -> PipeResult:
     started = time.monotonic()
     deadline = started + timeout_s
@@ -160,42 +175,33 @@ def run_pipe(
 
     up_argv = list(upstream.argv)
     down_argv = list(downstream.argv)
-    up = subprocess.Popen(  # noqa: S603
+    up = popen(
         up_argv,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=dict(upstream.env),
     )
+    down: subprocess.Popen[bytes] | None = None
+    sel: selectors.BaseSelector | None = None
     try:
         assert up.stdout is not None  # noqa: S101
-        down = subprocess.Popen(  # noqa: S603
+        down = popen(
             down_argv,
             stdin=up.stdout,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             env=dict(downstream.env),
         )
-    except BaseException:
-        if up.stdout is not None:
-            with suppress(OSError):
-                up.stdout.close()
-        _kill_and_reap(up)
-        if up.stderr is not None:
-            with suppress(OSError):
-                up.stderr.close()
-        raise
-    up.stdout.close()
-
-    assert up.stderr is not None and down.stderr is not None  # noqa: S101
-    up_err = bytearray()
-    down_err = bytearray()
-    buffers: dict[int, bytearray] = {
-        up.stderr.fileno(): up_err,
-        down.stderr.fileno(): down_err,
-    }
-    sel = selectors.DefaultSelector()
-    try:
+        up.stdout.close()
+        assert up.stderr is not None and down.stderr is not None  # noqa: S101
+        up_err = bytearray()
+        down_err = bytearray()
+        buffers: dict[int, bytearray] = {
+            up.stderr.fileno(): up_err,
+            down.stderr.fileno(): down_err,
+        }
+        sel = selector_factory()
         sel.register(up.stderr, selectors.EVENT_READ)
         sel.register(down.stderr, selectors.EVENT_READ)
         first_failed = _wait_both(
@@ -219,17 +225,21 @@ def run_pipe(
             downstream_stderr=bytes(down_err),
             downstream_failed_first=first_failed == "down",
         )
-    except BaseException:
-        _kill_and_reap(up)
-        _kill_and_reap(down)
-        raise
     finally:
-        sel.close()
-        for stream in (up.stderr, down.stderr):
+        if up.stdout is not None:
             with suppress(OSError):
-                stream.close()
-        _kill_and_reap(up)
-        _kill_and_reap(down)
+                up.stdout.close()
+        if sel is not None:
+            with suppress(OSError):
+                sel.close()
+        for stream in (up.stderr, down.stderr if down is not None else None):
+            if stream is not None:
+                with suppress(OSError):
+                    stream.close()
+        if down is None:
+            _kill_and_reap(up)
+        else:
+            _kill_and_reap_both(up, down)
 
 
 @dataclass(frozen=True)

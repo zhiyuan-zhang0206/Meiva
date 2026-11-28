@@ -206,17 +206,18 @@ _ProgressSink = Callable[[str], None]
 # meiva:note
 # Dump the cluster DB into the managed pool and prune; return the dump path.
 #
-# Plaintext and encrypted intermediates use `.partial` names; only the
-# encrypted custom-format artifact is published after every pipeline step
-# succeeds. A failed step removes its intermediates once its tool is reaped.
+# The encrypted intermediate uses a `.partial` name (no plaintext dump file
+# touches disk); only the encrypted custom-format artifact is published after
+# the streamed `pg_dump | openssl enc` pipeline succeeds. A failed run removes
+# its partial once both children are reaped.
 # `staging` writes into a scheduled operation's private controls instead
 # and leaves publication and pruning to that operation's controller.
 #
 # `timeout_s` lets bounded callers use a tighter ceiling than the daily
 # backup default.
 #
-# `progress` narrates the stages that may run for minutes without writing
-# anything (`pg_dump` and the encryption pass) — see `run_with_progress`.
+# `progress` narrates the streamed `pg_dump | openssl enc` pipeline while it
+# runs — see `services.backup.pipeline.run_pipe`.
 def run_backup(
     now: datetime,
     *,

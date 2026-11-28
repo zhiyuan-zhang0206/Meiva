@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import os
+import selectors
 import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+import psutil
 import pytest
 
 from services.backup.pipeline import (
@@ -25,7 +27,7 @@ def _stage_script(mode: str, *args: str) -> list[str]:
 def _run_child(argv: list[str]) -> int:
     mode = argv[1]
     if mode == "print-nice":
-        sys.stdout.write(f"{os.nice(0)}\n")
+        sys.stdout.write(f"{os.getpriority(os.PRIO_PROCESS, 0)}\n")
         sys.stdout.flush()
         return 0
     if mode == "produce":
@@ -122,7 +124,7 @@ def test_low_priority_command_executes_with_empty_env_and_lowers_nice() -> None:
         timeout=30,
     )
     if "-n" in wrapped and "19" in wrapped:
-        assert int(proc.stdout.strip()) == 19
+        assert int(proc.stdout.strip()) >= 19
     if "-c" in wrapped:
         idx = wrapped.index("-c")
         assert wrapped[idx : idx + 3] == ["-c", "3", "-t"]
@@ -228,3 +230,63 @@ def test_is_openssl_pipe_close_recognizes_sigpipe_and_epipe_output_error() -> No
     assert is_openssl_pipe_close(1, b"error writing output file\n") is True
     assert is_openssl_pipe_close(1, b"bad decrypt\n") is False
     assert is_openssl_pipe_close(0, b"") is False
+
+
+def test_run_pipe_selector_error_kills_and_reaps_both_children_without_fd_leak(
+    tmp_path: Path,
+) -> None:
+    up_marker = tmp_path / "up-finished"
+    down_marker = tmp_path / "down-finished"
+    proc = psutil.Process()
+    before_pids = {child.pid for child in proc.children(recursive=True)}
+    before_fds = proc.num_fds()
+
+    def broken_selector() -> selectors.BaseSelector:
+        raise OSError("selector init failed")
+
+    with pytest.raises(OSError, match="selector init failed"):
+        run_pipe(
+            PipeStage(_stage_script("hang", str(up_marker)), {}),
+            PipeStage(_stage_script("hang", str(down_marker)), {}),
+            timeout_s=10.0,
+            selector_factory=broken_selector,
+        )
+
+    assert not up_marker.exists()
+    assert not down_marker.exists()
+    leftovers = [child for child in proc.children(recursive=True) if child.pid not in before_pids]
+    assert leftovers == []
+    assert proc.num_fds() <= before_fds
+
+
+def test_run_pipe_timeout_kills_both_children_before_waiting_on_either(tmp_path: Path) -> None:
+    up_marker = tmp_path / "up-finished"
+    down_marker = tmp_path / "down-finished"
+    events: list[tuple[str, int]] = []
+
+    class _TracedPopen(subprocess.Popen[bytes]):
+        def kill(self) -> None:
+            events.append(("kill", self.pid))
+            super().kill()
+
+        def wait(self, timeout: float | None = None) -> int:
+            events.append(("wait", self.pid))
+            return super().wait(timeout=timeout)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_pipe(
+            PipeStage(_stage_script("hang", str(up_marker)), {}),
+            PipeStage(_stage_script("hang", str(down_marker)), {}),
+            timeout_s=0.3,
+            popen=_TracedPopen,
+        )
+
+    assert len(events) >= 4
+    assert [action for action, _ in events[:2]] == ["kill", "kill"]
+    assert [action for action, _ in events[2:4]] == ["wait", "wait"]
+    killed_pids = {pid for _, pid in events[:2]}
+    waited_pids = {pid for _, pid in events[2:4]}
+    assert len(killed_pids) == 2
+    assert killed_pids == waited_pids
+    assert not up_marker.exists()
+    assert not down_marker.exists()

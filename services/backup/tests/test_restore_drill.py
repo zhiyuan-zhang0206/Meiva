@@ -7,7 +7,7 @@ import os
 import subprocess
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import ormsgpack
@@ -20,9 +20,11 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.jsonplus import EXT_PYDANTIC_V2
 from psycopg.conninfo import conninfo_to_dict
 
+from base.agents.history.checkpoint import CheckpointReadError
 from base.agents.history.checkpoint_serde import RetiredCheckpointType
 from base.cluster.authority import ensure_groups
 from base.cluster.dataplane.pg_throwaway_base import ThrowawayConfig
+from base.cluster.dataplane.pg_tools import throwaway_postgres
 from base.config import settings
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
@@ -37,6 +39,7 @@ from services.backup import restore_drill
 from services.backup.artifact import passphrase as backup_passphrase
 from services.backup.dump_plan import encrypt_argv
 from services.backup.layout import BackupTree
+from services.backup.pipeline import low_priority_command
 from services.backup.tests.support import held_table_lock, minted_tree, scratch_database
 
 
@@ -51,17 +54,33 @@ def _database_factory() -> Callable[[str], Database]:
     return for_url
 
 
-def _write_checkpoint(agent_id: int) -> None:
+def _write_checkpoint(
+    agent_id: int,
+    *,
+    ts: datetime | None = None,
+    messages: list[HumanMessage] | None = None,
+    include_messages_channel: bool = True,
+) -> None:
     checkpoint = empty_checkpoint()
-    checkpoint["ts"] = datetime.now(UTC).isoformat()  # real conversations carry a ts
-    checkpoint["channel_values"] = {"messages": [HumanMessage(content="restored conversation")]}
-    checkpoint["channel_versions"] = {"messages": "1", "__start__": "1"}
+    checkpoint["ts"] = (ts or datetime.now(UTC)).isoformat()  # real conversations carry a ts
+    new_versions: dict[str, str | int | float]
+    if include_messages_channel:
+        stored_messages = (
+            [HumanMessage(content="restored conversation")] if messages is None else messages
+        )
+        checkpoint["channel_values"] = {"messages": stored_messages}
+        checkpoint["channel_versions"] = {"messages": "1", "__start__": "1"}
+        new_versions = {"messages": "1"}
+    else:
+        checkpoint["channel_values"] = {}
+        checkpoint["channel_versions"] = {"__start__": "1"}
+        new_versions = {"__start__": "1"}
     with PostgresSaver.from_conn_string(settings.data_plane.db_url) as saver:
         saver.put(
             config={"configurable": {"thread_id": str(agent_id), "checkpoint_ns": ""}},
             checkpoint=checkpoint,
             metadata={"source": "input", "step": 1, "parents": {}},
-            new_versions={"messages": "1"},
+            new_versions=new_versions,
         )
 
 
@@ -580,3 +599,150 @@ def test_a_retired_option_is_rejected_by_the_parser(capsys: pytest.CaptureFixtur
 
     assert error.value.code == 2
     assert "--legacy-empty-secret-passphrase" in capsys.readouterr().err
+
+
+def _insert_agent(db_conn: psycopg.Connection) -> int:
+    with db_conn.cursor() as cur:
+        cur.execute("INSERT INTO agents DEFAULT VALUES RETURNING id")
+        row = cur.fetchone()
+    assert row is not None
+    db_conn.commit()
+    return int(row[0])
+
+
+def test_verification_skips_newer_empty_harness_threads_and_reads_message_thread(
+    db_conn: psycopg.Connection,
+) -> None:
+    base_ts = datetime(2026, 11, 29, 3, 0, tzinfo=UTC)
+    native_agent = _insert_agent(db_conn)
+    empty_messages_agent = _insert_agent(db_conn)
+    no_messages_channel_agent = _insert_agent(db_conn)
+
+    _write_checkpoint(native_agent, ts=base_ts)
+    _write_checkpoint(
+        empty_messages_agent,
+        ts=base_ts + timedelta(minutes=1),
+        messages=[],
+        include_messages_channel=True,
+    )
+    _write_checkpoint(
+        no_messages_channel_agent,
+        ts=base_ts + timedelta(minutes=2),
+        include_messages_channel=False,
+    )
+
+    report = _verify()
+
+    assert report.sample_agent_id == native_agent
+    assert report.sample_message_count == 1
+
+
+def test_verification_fails_when_all_threads_have_empty_messages(
+    db_conn: psycopg.Connection,
+) -> None:
+    base_ts = datetime(2026, 11, 29, 3, 0, tzinfo=UTC)
+    empty_agent = _insert_agent(db_conn)
+    no_channel_agent = _insert_agent(db_conn)
+
+    _write_checkpoint(
+        empty_agent,
+        ts=base_ts,
+        messages=[],
+        include_messages_channel=True,
+    )
+    _write_checkpoint(
+        no_channel_agent,
+        ts=base_ts + timedelta(minutes=1),
+        include_messages_channel=False,
+    )
+
+    with pytest.raises(RuntimeError, match="restored checkpoint conversation has no messages"):
+        _verify()
+
+
+def test_verification_fails_loudly_when_newest_messages_blob_is_corrupted(
+    db_conn: psycopg.Connection,
+) -> None:
+    base_ts = datetime(2026, 11, 29, 3, 0, tzinfo=UTC)
+    older_valid_agent = _insert_agent(db_conn)
+    corrupted_newest_agent = _insert_agent(db_conn)
+
+    _write_checkpoint(older_valid_agent, ts=base_ts)
+    _write_checkpoint(corrupted_newest_agent, ts=base_ts + timedelta(minutes=1))
+    with db_conn.cursor() as cur:
+        cur.execute(
+            "UPDATE checkpoint_blobs SET blob = %s WHERE thread_id = %s AND channel = 'messages'",
+            (b"\xc1", str(corrupted_newest_agent)),
+        )
+    db_conn.commit()
+
+    with pytest.raises(CheckpointReadError):
+        _verify()
+
+
+def test_large_wrong_passphrase_artifact_reports_passphrase_mismatch_instead_of_disk_space(
+    tmp_path: Path, db_url: str
+) -> None:
+    writer_tree = minted_tree(tmp_path / "writer")
+    reader_tree = minted_tree(tmp_path / "reader")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir(mode=0o700)
+    artifact = _encrypt_bytes(
+        b"PGDMP" + b"X" * (512 * 1024),
+        tree=writer_tree,
+        out=tmp_path / "large-wrong.dump.enc",
+    )
+
+    before = {child.pid for child in psutil.Process().children(recursive=True)}
+    with pytest.raises(RuntimeError) as failure:
+        restore_drill.restore_artifact(
+            artifact,
+            db_url,
+            scratch=scratch,
+            tree=reader_tree,
+            base=tmp_path,
+            env=dict(os.environ),
+        )
+
+    message = str(failure.value)
+    assert "passphrase mismatch" in message
+    assert "corrupted ciphertext header" in message
+    assert "did not find magic string in file header" in message
+    assert "MEIVA_PG_THROWAWAY_BASE" not in message
+    assert not list(scratch.iterdir())
+    leftovers = [
+        child.name()
+        for child in psutil.Process().children(recursive=True)
+        if child.pid not in before and ("openssl" in child.name() or "pg_restore" in child.name())
+    ]
+    assert leftovers == []
+
+
+@pytest.mark.skipif(
+    not restore_drill.has_pg_tool("postgres", home=meiva_home()), reason="needs native postgres"
+)
+@pytest.mark.parametrize("foreground", [False, True])
+def test_throwaway_postgres_inherits_low_priority_for_direct_and_foreground_restore_drill(
+    throwaway_config: ThrowawayConfig, postgres_access: None, foreground: bool
+) -> None:
+    wrapped = low_priority_command(["postgres"])
+    pid = 0
+    with throwaway_postgres(
+        config=throwaway_config,
+        foreground=foreground,
+        command_wrapper=low_priority_command,
+    ) as scratch_db_url:
+        with psycopg.connect(scratch_db_url) as conn:
+            row = conn.execute("SHOW data_directory").fetchone()
+        assert row is not None
+        data_dir = Path(row[0])
+        pid = int((data_dir / "postmaster.pid").read_text().splitlines()[0])
+        proc = psutil.Process(pid)
+        if "-n" in wrapped and "19" in wrapped:
+            assert os.getpriority(os.PRIO_PROCESS, pid) >= 19
+            assert proc.nice() >= 19
+        if "-c" in wrapped:
+            assert proc.ionice().ioclass == psutil.IOPRIO_CLASS_IDLE
+
+    assert pid > 0
+    assert not psutil.pid_exists(pid)

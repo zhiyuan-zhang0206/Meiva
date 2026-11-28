@@ -60,7 +60,11 @@ from base.paths.scratch import SYSTEM_SCRATCH, ScratchSpace
 from base.telemetry.delivery.state import process_name
 from services.backup import dump as backup
 from services.backup.artifact import passphrase as backup_passphrase
-from services.backup.dump_lines import restore_failure_message
+from services.backup.dump_lines import (
+    is_pg_restore_header_error,
+    restore_failure_message,
+    restore_header_failure_message,
+)
 from services.backup.dump_plan import decrypt_argv
 from services.backup.layout import BackupTree
 from services.backup.pipeline import (
@@ -155,9 +159,20 @@ def restore_artifact(
         with suppress(OSError):
             key_file.unlink(missing_ok=True)
 
-    if result.downstream_failed_first or (
+    pipe_closed = is_openssl_pipe_close(result.upstream_returncode, result.upstream_stderr)
+    if (
         result.downstream_returncode != 0
-        and is_openssl_pipe_close(result.upstream_returncode, result.upstream_stderr)
+        and pipe_closed
+        and is_pg_restore_header_error(result.downstream_stderr)
+    ):
+        raise RuntimeError(
+            restore_header_failure_message(
+                result.downstream_returncode,
+                result.downstream_stderr,
+            )
+        )
+    if (result.downstream_failed_first and (result.upstream_returncode == 0 or pipe_closed)) or (
+        result.downstream_returncode != 0 and pipe_closed
     ):
         raise RuntimeError(
             restore_failure_message(
@@ -529,14 +544,28 @@ def census_checkpoint_types(
     )
 
 
+_SAMPLE_MESSAGE_THREADS = """
+SELECT thread_id
+FROM checkpoints
+WHERE checkpoint_ns = ''
+  AND thread_id ~ '^[0-9]+$'
+  AND checkpoint->'channel_versions' ? 'messages'
+GROUP BY thread_id
+ORDER BY max((checkpoint->>'ts')::timestamptz) DESC NULLS LAST
+"""
+
+
 def verify_restored_database(
     db_url: str, *, database_for_url: Callable[[str], Database]
 ) -> RestoreReport:
     """Verify schema, table counts, and a readable checkpoint conversation.
 
-    The sample thread is the time-newest one (`checkpoint->>'ts'`): ordering
-    by `checkpoint_id` is textual, and non-UUID test rows sort above real
-    UUIDs, which picked a May test residue over a live conversation."""
+    Candidate threads are ordered by newest conversation timestamp
+    (`checkpoint->>'ts'`): ordering by `checkpoint_id` is textual, and non-UUID
+    test rows sort above real UUIDs. External-harness agents can occupy the
+    newest threads with an empty LangGraph `messages` channel, so the reader
+    walks newest-first until it decodes a non-empty conversation; any
+    corrupted checkpoint still fails immediately."""
 
     required_tables = ("agents", "checkpoint_blobs", "checkpoints", "checkpoint_writes")
     with connect_url(db_url, autocommit=True, unbounded=True) as conn:
@@ -548,11 +577,7 @@ def verify_restored_database(
         blobs = count_one(conn, "SELECT count(*) AS n FROM checkpoint_blobs")
         checkpoints = count_one(conn, "SELECT count(*) AS n FROM checkpoints")
         writes = count_one(conn, "SELECT count(*) AS n FROM checkpoint_writes")
-        sample = query_one(
-            conn,
-            _ThreadRow,
-            "SELECT thread_id FROM checkpoints ORDER BY checkpoint->>'ts' DESC NULLS LAST LIMIT 1",
-        )
+        sample_candidates = query_all(conn, _ThreadRow, _SAMPLE_MESSAGE_THREADS)
         owner = query_one(
             conn,
             _Owner,
@@ -560,13 +585,20 @@ def verify_restored_database(
             "WHERE relname = 'agents' AND relnamespace = to_regnamespace('public')",
         )
         census = census_checkpoint_types(conn)
-    if sample is None or not sample.thread_id.isdigit():
+    if not sample_candidates:
         raise RuntimeError("restored checkpoints contain no readable agent conversation")
 
-    sample_agent_id = int(sample.thread_id)
     restored = database_for_url(db_url)
-    messages = checkpoint_reader.load_checkpoint_messages_full(restored, sample_agent_id)
-    if not messages:
+    sample_agent_id: int | None = None
+    sample_message_count = 0
+    for candidate in sample_candidates:
+        candidate_id = int(candidate.thread_id)
+        candidate_messages = checkpoint_reader.load_checkpoint_messages_full(restored, candidate_id)
+        if candidate_messages:
+            sample_agent_id = candidate_id
+            sample_message_count = len(candidate_messages)
+            break
+    if sample_agent_id is None or sample_message_count == 0:
         raise RuntimeError("restored checkpoint conversation has no messages")
 
     if owner is None or not owner.owner:
@@ -581,7 +613,7 @@ def verify_restored_database(
         checkpoints=checkpoints,
         checkpoint_writes=writes,
         sample_agent_id=sample_agent_id,
-        sample_message_count=len(messages),
+        sample_message_count=sample_message_count,
         agents_owner=owner.owner,
         census=census,
     )
@@ -621,7 +653,9 @@ def run_drill(
     `scratch_root` places the temporary key file inside a caller-owned private
     directory, so a caller that proves the drill's closure can remove it even
     when the drill was killed before its own cleanup. No plaintext dump file is
-    written to disk.
+    written to disk, and the throwaway Postgres cluster (`initdb` and
+    `postgres` / `pg_ctl`) runs under `low_priority_command` (`ionice -c 3 -t`
+    and `nice -n 19`) even when invoked directly outside the scheduled worker.
     """
     if not artifact.is_file():
         raise RuntimeError(f"backup artifact does not exist: {artifact.name}")
@@ -634,7 +668,12 @@ def run_drill(
     )
     with (
         scratch_space.make(prefix="meiva-restore-drill-", parent=scratch_root) as scratch,
-        throwaway_postgres(config=throwaway, base=base, foreground=foreground) as scratch_db_url,
+        throwaway_postgres(
+            config=throwaway,
+            base=base,
+            foreground=foreground,
+            command_wrapper=low_priority_command,
+        ) as scratch_db_url,
     ):
         _ensure_restore_roles(scratch_db_url)
         restore_artifact(artifact, scratch_db_url, scratch=scratch, tree=tree, base=base, env=env)
