@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { BAR_HEIGHT_PX, BAR_STICKY_TOP_GAP_PX } from "@/lib/layout/layout";
 import { bottomZone, type StickyThresholds } from "@/lib/layout/sticky";
 
-import { expandedTurnHeader, findRowNode, offsetOf, READING_TOP_PX, readRowAnchor, rowOf, TAIL, type RowRef, type ViewAnchor } from "./dom";
+import { expandedTurnHeader, findRowNode, localSendRow, offsetOf, READING_TOP_PX, readRowAnchor, rowOf, sendBottomOffset, sentBubbleBottom, TAIL, type RowRef, type ViewAnchor } from "./dom";
 import { rideClock, rideDuration, rideProgress } from "./ride";
 
 // meiva:note
@@ -30,6 +30,7 @@ interface Args {
   viewportRef: RefObject<HTMLDivElement | null>;
   contentRef: RefObject<HTMLDivElement | null>;
   overlaySlackRef?: RefObject<HTMLDivElement | null>;
+  sendReserveRef?: RefObject<HTMLDivElement | null>;
   thresholds: StickyThresholds;
   onChange: (anchor: ViewAnchor, cause: AnchorChangeCause) => void;
   // meiva:note
@@ -62,6 +63,8 @@ export interface ViewportAnchor {
   // Upward pull intent at the top: the reader is reading history, not the tail.
   releaseTail: () => void;
   overlaySlackHeight: () => number;
+  sendReserveHeight: () => number;
+  placeLocalSend: (itemId: string) => boolean;
   // meiva:note
   // The arrow's smooth ride to the tail is under way.
   riding: () => boolean;
@@ -76,7 +79,7 @@ export interface ViewportAnchor {
 }
 
 export function useViewportAnchor({
-  wrapperRef, viewportRef, contentRef, overlaySlackRef, thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd,
+  wrapperRef, viewportRef, contentRef, overlaySlackRef, sendReserveRef, thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd,
   viewportObserverFactory,
 }: Args): { controls: ViewportAnchor; atEnd: boolean } {
   const anchorRef = useRef<ViewAnchor | null>(null);
@@ -109,15 +112,25 @@ export function useViewportAnchor({
     [viewportRef, wrapperRef],
   );
   const overlaySlackHeight = useCallback(() => overlaySlackRef?.current?.offsetHeight ?? 0, [overlaySlackRef]);
+  const sendReserveHeight = useCallback(() => sendReserveRef?.current?.offsetHeight ?? 0, [sendReserveRef]);
+  const contentEnd = useCallback((vp: HTMLElement) => {
+    const content = contentRef.current;
+    return content
+      ? vp.scrollTop + content.getBoundingClientRect().bottom - vp.getBoundingClientRect().top
+      : vp.scrollHeight - overlaySlackHeight() - sendReserveHeight();
+  }, [contentRef, overlaySlackHeight, sendReserveHeight]);
+  const fitSendReserve = useCallback((vp: HTMLElement, target: number, grow = false) => {
+    const reserve = sendReserveRef?.current;
+    if (!reserve || (!grow && !reserve.style.height)) return;
+    const needed = target > 0 ? Math.max(0, Math.ceil(target + vp.clientHeight - contentEnd(vp) - overlaySlackHeight())) : 0;
+    const height = grow ? needed : Math.min(needed, sendReserveHeight());
+    const next = height > 0 ? `${height}px` : "";
+    if (reserve.style.height !== next) reserve.style.setProperty("height", next);
+  }, [contentEnd, overlaySlackHeight, sendReserveHeight, sendReserveRef]);
   // meiva:note
   // The scroll offset at which the content's last row meets the viewport bottom: the tail.
-  const naturalEnd = useCallback((vp: HTMLElement, clearance = 0) => {
-    const content = contentRef.current;
-    const contentEnd = content
-      ? vp.scrollTop + content.getBoundingClientRect().bottom - vp.getBoundingClientRect().top
-      : vp.scrollHeight - overlaySlackHeight();
-    return Math.max(0, contentEnd + clearance - vp.clientHeight);
-  }, [contentRef, overlaySlackHeight]);
+  const naturalEnd = useCallback((vp: HTMLElement, clearance = 0) =>
+    Math.max(0, contentEnd(vp) + clearance - vp.clientHeight), [contentEnd]);
   const boundedEnd = useCallback((vp: HTMLElement) => naturalEnd(vp, overlaySlackHeight()), [naturalEnd, overlaySlackHeight]);
 
   // meiva:note
@@ -126,7 +139,9 @@ export function useViewportAnchor({
   const refreshEnd = useCallback((vp: HTMLElement) => {
     const distance = vp.scrollHeight - vp.scrollTop - vp.clientHeight;
     const natural = naturalEnd(vp) - vp.scrollTop;
-    const next = anchorRef.current?.kind === "bounded-tail" ? boundedEnd(vp) - vp.scrollTop <= 1 :
+    const anchor = anchorRef.current;
+    const next = anchor?.kind === "row" && anchor.send ? false :
+      anchor?.kind === "bounded-tail" ? boundedEnd(vp) - vp.scrollTop <= 1 :
       rideRef.current !== null || distance <= 1 || natural <= bottomZone(vp.clientHeight, latest.current.thresholds);
     setAtEnd((previous) => (previous === next ? previous : next));
   }, [boundedEnd, naturalEnd]);
@@ -150,9 +165,23 @@ export function useViewportAnchor({
     anchorRef.current = anchor;
     const same = previous?.kind === anchor.kind && (anchor.kind === "tail" ||
       (previous.kind !== "tail" && previous.row === anchor.row &&
-        (anchor.kind === "bounded-tail" || (previous.kind === "row" && previous.offset === anchor.offset && previous.clearTurnHeader === anchor.clearTurnHeader))));
+        (anchor.kind === "bounded-tail" || (previous.kind === "row" && previous.offset === anchor.offset && previous.clearTurnHeader === anchor.clearTurnHeader && previous.send === anchor.send))));
     if (!same) latest.current.onChange(anchor, cause);
   }, []);
+
+  const releaseSend = useCallback((vp: HTMLElement) => {
+    const anchor = anchorRef.current;
+    if (anchor?.kind !== "row" || !anchor.send) return false;
+    lastWrittenRef.current = vp.scrollTop;
+    const row = readRow(vp);
+    if (row) setAnchor(row, "reader");
+    else {
+      freeRef.current = true;
+      anchorRef.current = null;
+      latest.current.onFree?.();
+    }
+    return true;
+  }, [readRow, setAnchor]);
 
   const apply = useCallback(() => {
     const vp = viewport();
@@ -162,6 +191,7 @@ export function useViewportAnchor({
         freeRef.current = false;
         setAnchor(row, "reader");
       }
+      fitSendReserve(vp, vp.scrollTop);
       lastWrittenRef.current = vp.scrollTop;
       refreshEnd(vp);
       return;
@@ -189,6 +219,24 @@ export function useViewportAnchor({
     const last = lastWrittenRef.current;
     const clamped = last !== null && last > max + 0.5 && Math.abs(vp.scrollTop - max) < 0.5;
     const drift = last === null || clamped ? 0 : vp.scrollTop - last;
+    if (anchor.kind === "row" && anchor.send) {
+      const node = localSendRow(vp, anchor.send.itemId) ?? findRowNode(vp, anchor.row)?.node;
+      if (Math.abs(drift) >= 0.5 || !node) {
+        if (!rekeyPendingRef.current) releaseSend(vp);
+      } else {
+        const bottom = sentBubbleBottom(node) - vp.getBoundingClientRect().top;
+        const bottomOffset = Math.min(anchor.send.bottomOffset, sendBottomOffset(vp.clientHeight, overlaySlackHeight()));
+        const target = Math.max(0, vp.scrollTop + bottom - bottomOffset);
+        const row = rowOf(node, anchor.row, false);
+        const offset = offsetOf(vp, node) + vp.scrollTop - target;
+        const send = bottomOffset === anchor.send.bottomOffset ? anchor.send : { ...anchor.send, bottomOffset };
+        fitSendReserve(vp, target, true);
+        write(vp, target);
+        setAnchor({ kind: "row", row, offset, send }, "reader");
+      }
+      refreshEnd(vp);
+      return;
+    }
     if ((anchor.kind === "bounded-tail" || (anchor.kind === "row" && anchor.clearTurnHeader)) && Math.abs(drift) >= 0.5) {
       const row = readRow(vp);
       if (row) setAnchor(row, "reader");
@@ -224,6 +272,7 @@ export function useViewportAnchor({
       lastWrittenRef.current = vp.scrollTop;
     }
     if (anchor.kind === "tail") {
+      fitSendReserve(vp, 0);
       write(vp, naturalEnd(vp));
     } else {
       const hit = findRowNode(vp, anchor.row);
@@ -245,19 +294,23 @@ export function useViewportAnchor({
       if (anchor.kind === "row" && anchor.clampToTail) {
         const natural = naturalEnd(vp);
         if (!inOverlaySlackRef.current && rowTop >= natural - TAIL_ROUNDING_PX) {
+          fitSendReserve(vp, 0);
           write(vp, natural);
           setAnchor(TAIL, "reader");
         } else {
+          fitSendReserve(vp, rowTop);
           write(vp, rowTop);
           setAnchor({ kind: "row", row: current, offset: anchor.offset }, "reader");
         }
       } else {
         if (current !== anchor.row) setAnchor({ ...anchor, row: current }, "reader");
-        write(vp, anchor.kind === "bounded-tail" ? Math.min(boundedEnd(vp), rowTop) : rowTop);
+        const target = anchor.kind === "bounded-tail" ? Math.min(boundedEnd(vp), rowTop) : rowTop;
+        fitSendReserve(vp, target);
+        write(vp, target);
       }
     }
     refreshEnd(vp);
-  }, [boundedEnd, naturalEnd, overlaySlackHeight, readRow, refreshEnd, setAnchor, viewport, write]);
+  }, [boundedEnd, fitSendReserve, naturalEnd, overlaySlackHeight, readRow, refreshEnd, releaseSend, setAnchor, viewport, write]);
 
   const finishRide = useCallback(() => {
     const ride = rideRef.current;
@@ -280,6 +333,7 @@ export function useViewportAnchor({
   // slack, a row holds their place. The arrow's visibility zone is independent.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
   const derive = useCallback((vp: HTMLElement) => {
+    if (releaseSend(vp)) return;
     const distance = naturalEnd(vp) - vp.scrollTop;
     const pastNatural = distance < -0.5;
     if (!pastNatural && distance <= TAIL_ROUNDING_PX) {
@@ -304,7 +358,7 @@ export function useViewportAnchor({
       anchorRef.current = null;
       latest.current.onFree?.();
     }
-  }, [naturalEnd, overlaySlackHeight, readRow, setAnchor]);
+  }, [naturalEnd, overlaySlackHeight, readRow, releaseSend, setAnchor]);
 
   const releaseTailAt = useCallback((vp: HTMLElement) => {
     const current = anchorRef.current;
@@ -354,6 +408,26 @@ export function useViewportAnchor({
     apply();
   }, [apply, cancelRide, finishRide, naturalEnd, refreshEnd, setAnchor, viewport, write]);
 
+  const placeLocalSend = useCallback((itemId: string) => {
+    const vp = viewport();
+    if (!vp || vp.clientHeight <= 0) return false;
+    const node = localSendRow(vp, itemId);
+    const rowId = node?.dataset.itemId;
+    if (!node || !rowId) return false;
+    cancelRide();
+    freeRef.current = false;
+    inOverlaySlackRef.current = false;
+    lastWrittenRef.current = vp.scrollTop;
+    const row = { itemId: rowId, rank: Number(node.dataset.displayRank ?? 0) };
+    const bottom = sentBubbleBottom(node) - vp.getBoundingClientRect().top;
+    const desired = sendBottomOffset(vp.clientHeight, overlaySlackHeight());
+    const bottomOffset = Math.min(desired, vp.scrollTop + bottom);
+    const offset = offsetOf(vp, node) - bottom + bottomOffset;
+    setAnchor({ kind: "row", row, offset, send: { itemId, bottomOffset } }, "reader");
+    apply();
+    return true;
+  }, [apply, cancelRide, overlaySlackHeight, setAnchor, viewport]);
+
   useEffect(() => {
     const vp = viewport();
     if (!vp) return;
@@ -383,17 +457,20 @@ export function useViewportAnchor({
     const onWheel = (event: WheelEvent) => {
       if (event.ctrlKey || event.deltaY === 0 || Math.abs(event.deltaY) < Math.abs(event.deltaX)) return;
       cancelRide();
+      releaseSend(vp);
       // meiva:note
       // An upward notch leaves the tail before its scroll event: a chunk landing first must not pin.
       if (event.deltaY < -2) {
         releaseTailAt(vp);
       }
     };
-    const onInput = (event: Event) => {
-      if (event instanceof KeyboardEvent && !["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) return;
       cancelRide();
+      releaseSend(vp);
     };
     const onTouchStart = (event: TouchEvent) => {
+      releaseSend(vp);
       touchingRef.current = true;
       cancelRide();
       const top = vp.scrollTop;
@@ -449,15 +526,18 @@ export function useViewportAnchor({
     };
     vp.addEventListener("scroll", onScroll, { passive: true });
     vp.addEventListener("wheel", onWheel, { passive: true });
-    vp.addEventListener("keydown", onInput);
-    vp.addEventListener("pointerdown", onInput);
+    vp.addEventListener("keydown", onKey);
+    vp.addEventListener("pointerdown", cancelRide);
     vp.addEventListener("touchstart", onTouchStart, { passive: true });
     vp.addEventListener("touchmove", onTouchMove, { passive: true });
     vp.addEventListener("touchend", onTouchEnd, { passive: true });
     vp.addEventListener("touchcancel", onTouchEnd, { passive: true });
     const scrollbar = wrapperRef.current;
     const onScrollbar = (event: PointerEvent) => {
-      if ((event.target as HTMLElement | null)?.closest('[data-slot="scroll-area-scrollbar"]')) cancelRide();
+      if ((event.target as HTMLElement | null)?.closest('[data-slot="scroll-area-scrollbar"]')) {
+        cancelRide();
+        releaseSend(vp);
+      }
     };
     scrollbar?.addEventListener("pointerdown", onScrollbar, { capture: true });
     const observer = viewportObserverFactory ? viewportObserverFactory(() => apply()) : new ResizeObserver(() => apply());
@@ -466,8 +546,8 @@ export function useViewportAnchor({
     return () => {
       vp.removeEventListener("scroll", onScroll);
       vp.removeEventListener("wheel", onWheel);
-      vp.removeEventListener("keydown", onInput);
-      vp.removeEventListener("pointerdown", onInput);
+      vp.removeEventListener("keydown", onKey);
+      vp.removeEventListener("pointerdown", cancelRide);
       vp.removeEventListener("touchstart", onTouchStart);
       vp.removeEventListener("touchmove", onTouchMove);
       vp.removeEventListener("touchend", onTouchEnd);
@@ -476,7 +556,7 @@ export function useViewportAnchor({
       observer.disconnect();
       cancelRide();
     };
-  }, [apply, cancelRide, contentRef, derive, naturalEnd, refreshEnd, releaseTailAt, viewport, viewportObserverFactory, wrapperRef]);
+  }, [apply, cancelRide, contentRef, derive, naturalEnd, refreshEnd, releaseSend, releaseTailAt, viewport, viewportObserverFactory, wrapperRef]);
 
   const current = useCallback(() => anchorRef.current, []);
   const riding = useCallback(() => rideRef.current !== null, []);
@@ -493,7 +573,7 @@ export function useViewportAnchor({
       (anchorRef.current?.kind === "bounded-tail" && vp !== null && boundedEnd(vp) - vp.scrollTop <= TAIL_ROUNDING_PX);
   }, [boundedEnd, viewport]);
   const controls = useMemo<ViewportAnchor>(() => ({
-    viewport, current, place, apply, releaseTail, overlaySlackHeight, riding, atTail, rekey, rekeySettled,
-  }), [apply, atTail, current, overlaySlackHeight, place, rekey, rekeySettled, releaseTail, riding, viewport]);
+    viewport, current, place, apply, releaseTail, overlaySlackHeight, sendReserveHeight, placeLocalSend, riding, atTail, rekey, rekeySettled,
+  }), [apply, atTail, current, overlaySlackHeight, place, placeLocalSend, rekey, rekeySettled, releaseTail, riding, sendReserveHeight, viewport]);
   return { controls, atEnd };
 }
