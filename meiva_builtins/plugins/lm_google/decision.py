@@ -25,6 +25,7 @@ from . import decision_protocol
 
 ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions"
 MODEL = "gemini-decision-1"
+_MAX_QUESTIONS = 1000
 
 
 class GeminiDecisionBinding:
@@ -36,9 +37,9 @@ class GeminiDecisionBinding:
         self._key = ctx.keys.require("GEMINI_API_KEY")
 
     async def decide(self, state: str, questions: Mapping[str, Question]) -> DecisionResult:
-        if len(questions) > 1000:
+        if len(questions) > _MAX_QUESTIONS:
             raise DecisionInputTooLargeError(
-                "Gemini Decisions supports at most 1000 questions per request"
+                f"Gemini Decisions supports at most {_MAX_QUESTIONS} questions per request"
             )
         encoded = decision_protocol.encode_questions(questions)
         body = await post_json(
@@ -72,7 +73,9 @@ DECISION_PROVIDER = DecisionProviderContribution(
     build=build,
     models={
         MODEL: DecisionModelSpec(
-            context_window=256_000, media_types=frozenset({"image", "audio", "video", "pdf"})
+            context_window=256_000,
+            media_types=frozenset({"image", "audio", "video", "pdf"}),
+            max_questions=_MAX_QUESTIONS,
         )
     },
     pricing={

@@ -63,7 +63,7 @@ async def decide(
 ) -> Mapping[str, Decision]:
     _check_inputs(state, questions)
     spec = _spec_of(model, catalog)
-    _check_size(model, spec, state, questions)
+    check_decision_size(model, spec, state, questions)
     provider = catalog.decision_provider_of(model)
     if provider is None:
         raise UnknownDecisionModelError(f"no decision provider owns the prefix of {model!r}")
@@ -162,12 +162,12 @@ def _spec_of(model: str, catalog: ModelCatalog) -> DecisionModelSpec:
     )
 
 
-def _check_size(
+def check_decision_size(
     model: str, spec: DecisionModelSpec, state: str, questions: Mapping[str, Question]
 ) -> None:
     state_tokens = estimate_tokens(state)
     question_tokens = [estimate_tokens(question_text(q)) for q in questions.values()]
-    with_longest = state_tokens + max(question_tokens)
+    with_longest = state_tokens + max(question_tokens, default=0)
     total = state_tokens + sum(question_tokens)
     if with_longest > spec.context_window:
         raise DecisionInputTooLargeError(

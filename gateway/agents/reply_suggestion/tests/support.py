@@ -62,7 +62,7 @@ def with_provider_wire(catalog: ModelCatalog, wire: ProviderWire) -> ModelCatalo
         return provider.build(replace(context, transport=LocalTransport(wire.url)))
 
     decisions = dict(catalog.decision_providers)
-    for model in ("jev-1.13.0", "gemini-decision-1"):
+    for model in ("jev-1.13.0", "gemini-decision-1", "liquid-d1.2-ultra"):
         provider = catalog.decision_provider_of(model)
         assert provider is not None
         decisions[provider.prefix] = replace(provider, build=build_gate)

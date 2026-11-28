@@ -41,6 +41,13 @@ def test_emit_billing_from_message_skips_missing_usage_metadata(tmp_path: Path) 
         ("kimi-k2.7-code", "moonshot"),
         ("glm-5", "zhipu"),
         ("qwen3.8-max", "alibaba"),
+        ("jev-1.13.0", "typesafe"),
+        ("liquid-d1.2-ultra", "liquid"),
+        ("liquid-d1.2", "liquid"),
+        ("baseten-bison-1", "baseten"),
+        ("drex-max-v1.2", "nace"),
+        ("gemini-decision-1", "google"),
+        ("gpt-6-luna-decisions", "openai"),
         # meiva:note
         # Alibaba family ids nest directly after the stem; a bare dash prefix
         # would miss them, and a non-Alibaba "qwenfoo-*" must not be attributed.

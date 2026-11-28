@@ -1,6 +1,6 @@
 # meiva:note
 # Skill recall at the before_llm edge (`agent/graph/hooks/skill_recall.py`) over the real `decide()`:
-# a scripted binding replaces the default Gemini decision client (real id and price), on real SKILL.md files.
+# a scripted binding replaces the default Liquid decision client (real id and price), on real SKILL.md files.
 from __future__ import annotations
 
 import asyncio
@@ -72,7 +72,7 @@ def _inbound(content: str, source: str, inbound_id: int) -> HumanMessage:
 
 
 _CONFIG: RunnableConfig = {"configurable": {"thread_id": "1042"}}
-_MODEL = "gemini-decision-1"
+_MODEL = "liquid-d1.2-ultra"
 
 
 class _Scorer:

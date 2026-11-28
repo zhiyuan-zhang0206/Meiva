@@ -372,7 +372,7 @@ def _make_antigravity_recall_runtime(
             )
 
     base_catalog = build_model_catalog(home=unit_home)
-    provider = base_catalog.decision_provider_of("gemini-decision-1")
+    provider = base_catalog.decision_provider_of("liquid-d1.2-ultra")
     assert provider is not None
 
     def _build_scorer(_ctx: MeivaContext) -> _Scorer:

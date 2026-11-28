@@ -116,8 +116,9 @@ class ProviderWire:
                 (directory / f"{ordinal}.json").write_text(
                     json.dumps({"path": self.path, "body": parsed})
                 )
-                if self.path in ("/v1/systemone", "/v1beta/decisions"):
+                if self.path in ("/v1/systemone", "/decisions/v1/systemone", "/v1beta/decisions"):
                     gemini = self.path == "/v1beta/decisions"
+                    liquid = self.path == "/decisions/v1/systemone"
                     questions = as_object(parsed["questions"])
                     if gemini and any(
                         not re.fullmatch(r"^[A-Za-z0-9_-]{1,64}$", qid) for qid in questions
@@ -137,12 +138,17 @@ class ProviderWire:
                         return
                     replies = wire.gate_receipts()
                     reply = gate[min(len(replies) - 1, len(gate) - 1)]
+                    response_model = (
+                        "gemini-decision-1"
+                        if gemini
+                        else ("d1.2-ultra" if liquid else "jev-1.13.0")
+                    )
                     data = (
                         reply.body
                         if reply.body is not None
                         else json.dumps(
                             {
-                                "model": "gemini-decision-1" if gemini else "jev-1.13.0",
+                                "model": response_model,
                                 "answers": {
                                     qid: {
                                         "type": "noul",
@@ -213,7 +219,7 @@ class ProviderWire:
         assert not self._thread.is_alive()
 
     def gate_receipts(self) -> list[dict[str, object]]:
-        return self._receipts("/v1/systemone", "/v1beta/decisions")
+        return self._receipts("/v1/systemone", "/decisions/v1/systemone", "/v1beta/decisions")
 
     def draft_receipts(self) -> list[dict[str, object]]:
         return self._receipts("/responses")

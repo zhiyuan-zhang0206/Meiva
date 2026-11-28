@@ -60,7 +60,11 @@ NACE_PROVIDER = DecisionProviderContribution(
     key_env="NACE_API_KEY",
     build=build_nace,
     models={
-        _MODEL_MAX: DecisionModelSpec(context_window=262_144, media_types=frozenset({"image"})),
+        _MODEL_MAX: DecisionModelSpec(
+            context_window=262_144,
+            media_types=frozenset({"image"}),
+            max_questions=_MAX_QUESTIONS,
+        ),
     },
     pricing={
         _MODEL_MAX: PriceRates(

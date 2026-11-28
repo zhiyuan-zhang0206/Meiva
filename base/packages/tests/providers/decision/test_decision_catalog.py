@@ -217,14 +217,19 @@ def test_every_decision_model_needs_a_price_and_the_prefix() -> None:
 
 def test_repo_catalog_registers_builtin_decision_providers() -> None:
     catalog = build_model_catalog(home=meiva_home())
-    expected_specs: dict[str, tuple[int, int, frozenset[str]]] = {
-        "jev-1.13.0": (32_000, 64_000, frozenset()),
-        "liquid-d1.2-ultra": (65_536, 65_536, frozenset({"image", "audio"})),
-        "liquid-d1.2": (65_536, 65_536, frozenset({"image", "audio"})),
-        "baseten-bison-1": (131_072, 131_072, frozenset({"image"})),
-        "drex-max-v1.2": (262_144, 262_144, frozenset({"image"})),
-        "gpt-6-luna-decisions": (272_000, 272_000, frozenset({"image"})),
-        "gemini-decision-1": (256_000, 256_000, frozenset({"image", "audio", "video", "pdf"})),
+    expected_specs: dict[str, tuple[int, int, int | None, frozenset[str]]] = {
+        "jev-1.13.0": (32_000, 64_000, None, frozenset()),
+        "liquid-d1.2-ultra": (65_536, 65_536, 128, frozenset({"image", "audio"})),
+        "liquid-d1.2": (65_536, 65_536, 128, frozenset({"image", "audio"})),
+        "baseten-bison-1": (131_072, 131_072, 256, frozenset({"image"})),
+        "drex-max-v1.2": (262_144, 262_144, 512, frozenset({"image"})),
+        "gpt-6-luna-decisions": (272_000, 272_000, None, frozenset({"image"})),
+        "gemini-decision-1": (
+            256_000,
+            256_000,
+            1000,
+            frozenset({"image", "audio", "video", "pdf"}),
+        ),
     }
 
     assert set(catalog.decision_models) == set(expected_specs)
@@ -238,7 +243,7 @@ def test_repo_catalog_registers_builtin_decision_providers() -> None:
         "NACE_API_KEY",
     }
     actual_specs = {
-        model_id: (spec.context_window, spec.request_limit, spec.media_types)
+        model_id: (spec.context_window, spec.request_limit, spec.max_questions, spec.media_types)
         for model_id, spec in catalog.decision_models.items()
     }
     assert actual_specs == expected_specs

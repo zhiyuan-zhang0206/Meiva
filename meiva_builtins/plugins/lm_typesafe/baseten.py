@@ -26,6 +26,7 @@ _WIRE_MODELS: Mapping[str, str] = {
     _MODEL_BISON: "decision-models/baseten-bison-latest",
 }
 _MAX_OPTIONS = 512
+_MAX_YES_NO_QUESTIONS = _MAX_OPTIONS // 2
 
 
 def _option_count(questions: Mapping[str, Question]) -> int:
@@ -72,7 +73,11 @@ BASETEN_PROVIDER = DecisionProviderContribution(
     key_env="BASETEN_API_KEY",
     build=build_baseten,
     models={
-        _MODEL_BISON: DecisionModelSpec(context_window=131_072, media_types=frozenset({"image"})),
+        _MODEL_BISON: DecisionModelSpec(
+            context_window=131_072,
+            media_types=frozenset({"image"}),
+            max_questions=_MAX_YES_NO_QUESTIONS,
+        ),
     },
     pricing={
         _MODEL_BISON: PriceRates(

@@ -57,11 +57,24 @@ def test_decision_probability_rejects_unknown_outcome() -> None:
 
 def test_model_spec_limits_are_consistent() -> None:
     assert DecisionModelSpec(context_window=10).request_limit == 10
+    assert DecisionModelSpec(context_window=10).max_questions is None
     assert DecisionModelSpec(context_window=10, max_request_tokens=20).request_limit == 20
+    assert DecisionModelSpec(context_window=10, max_questions=128).max_questions == 128
     with pytest.raises(ValueError, match="positive"):
         DecisionModelSpec(context_window=0)
     with pytest.raises(ValueError, match="max_request_tokens"):
         DecisionModelSpec(context_window=10, max_request_tokens=5)
+    with pytest.raises(ValueError, match="max_questions must be positive"):
+        DecisionModelSpec(context_window=10, max_questions=0)
+    with pytest.raises(ValueError, match="max_questions must be positive"):
+        DecisionModelSpec(context_window=10, max_questions=-1)
+    for bad in (True, False):
+        with pytest.raises(TypeError, match=r"context_window.*not bool"):
+            DecisionModelSpec(context_window=bad)
+        with pytest.raises(TypeError, match=r"max_request_tokens.*not bool"):
+            DecisionModelSpec(context_window=1, max_request_tokens=bad)
+        with pytest.raises(TypeError, match=r"max_questions.*not bool"):
+            DecisionModelSpec(context_window=10, max_questions=bad)
 
 
 def test_token_estimate_counts_non_ascii_characters_individually() -> None:
