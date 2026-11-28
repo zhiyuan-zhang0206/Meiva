@@ -1,4 +1,4 @@
-# meiva:link meiva_builtins/plugins/lm_typesafe/docs/systemone/systemone.md
+# meiva:link base/lm/docs/decision-models.md
 
 from __future__ import annotations
 
@@ -41,6 +41,14 @@ def wire_question(question: Question) -> dict[str, object]:
                     for label, description in zip(question.scale, question.rubric, strict=True)
                 ],
             }
+
+
+def request_payload(model: str, state: str, questions: Mapping[str, Question]) -> dict[str, object]:
+    return {
+        "state": state,
+        "model": model,
+        "questions": {qid: wire_question(q) for qid, q in questions.items()},
+    }
 
 
 def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:

@@ -1,10 +1,9 @@
 [purity]
 "plugin.py" = "strict"
 "default_config.py" = "strict"
-"systemone.py" = "strict"
 
 [uses]
-"local_binding.py" = ["default_config.py", "systemone.py"]
+"local_binding.py" = ["default_config.py"]
 "local_provider.py" = ["default_config.py", "local_binding.py"]
-"provider.py" = ["local_provider.py", "systemone.py"]
+"provider.py" = ["baseten.py", "liquid.py", "local_provider.py", "nace.py"]
 "tests" = ["default_config.py", "local_provider.py"]

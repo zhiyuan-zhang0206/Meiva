@@ -43,9 +43,13 @@ async def verify() -> None:
     selected = build_model_catalog(home=home)
     if mode == "scratch":
         assert set(selected.decision_models) == {
+            "baseten-bison-1",
+            "drex-max-v1.2",
             "jev-1.13.0",
             "gpt-6-luna-decisions",
             "gemini-decision-1",
+            "liquid-d1.2",
+            "liquid-d1.2-ultra",
         }
         assert not (home / "configs").exists()
         return

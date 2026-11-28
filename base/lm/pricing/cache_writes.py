@@ -11,9 +11,12 @@ VENDOR_CACHE_WRITES: Mapping[str, frozenset[CacheWriteClass]] = MappingProxyType
     {
         "alibaba": frozenset(),
         "anthropic": frozenset({"5m", "1h"}),
+        "baseten": frozenset(),
         "deepseek": frozenset(),
         "google": frozenset(),
+        "liquid": frozenset(),
         "moonshot": frozenset({"5m", "1h"}),
+        "nace": frozenset(),
         "openai": frozenset({"30m"}),
         "typesafe": frozenset(),
         "xiaomi": frozenset(),

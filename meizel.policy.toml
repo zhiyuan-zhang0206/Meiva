@@ -441,12 +441,15 @@ rule-inputs = [
 
 [no-os-environ.provider-key-vars]
 "ANTHROPIC_API_KEY" = "read live by meiva_builtins/plugins/lm_anthropic"
+"BASETEN_API_KEY" = "read live by meiva_builtins/plugins/lm_typesafe"
 "DASHSCOPE_API_KEY" = "read live by meiva_builtins/plugins/lm_alibaba"
 "DEEPSEEK_API_KEY" = "read live by meiva_builtins/plugins/lm_deepseek"
 "GEMINI_API_KEY" = "read live by meiva_builtins/plugins/lm_google"
 "GLM_API_KEY" = "read live by meiva_builtins/plugins/lm_zhipu"
+"LIQUID_API_KEY" = "read live by meiva_builtins/plugins/lm_typesafe"
 "MIMO_API_KEY" = "read live by meiva_builtins/plugins/lm_xiaomi"
 "MOONSHOT_API_KEY" = "read live by meiva_builtins/plugins/lm_moonshot"
+"NACE_API_KEY" = "read live by meiva_builtins/plugins/lm_typesafe"
 "OPENAI_API_KEY" = "read live by meiva_builtins/plugins/lm_openai"
 "TYPESAFE_API_KEY" = "read live by meiva_builtins/plugins/lm_typesafe"
 

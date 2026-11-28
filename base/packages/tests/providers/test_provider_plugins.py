@@ -46,6 +46,7 @@ _REPO_PROVIDER_PLUGINS = {
 }
 
 _REPO_MODEL_VENDORS = {
+    "baseten-bison-1": "baseten",
     "claude-fable-5": "anthropic",
     "claude-fable-5-1": "anthropic",
     "claude-fable-5-2": "anthropic",
@@ -59,6 +60,7 @@ _REPO_MODEL_VENDORS = {
     "claude-sonnet-5": "anthropic",
     "claude-sonnet-5-5": "anthropic",
     "deepseek-flash": "deepseek",
+    "drex-max-v1.2": "nace",
     "gemini-3.1-pro-preview": "google",
     "gemini-3.5-flash": "google",
     "gemini-3.7-flash": "google",
@@ -98,6 +100,8 @@ _REPO_MODEL_VENDORS = {
     "kimi-k3": "moonshot",
     "kimi-k3.1-pro": "moonshot",
     "kimi-k3.1-pro-highspeed": "moonshot",
+    "liquid-d1.2": "liquid",
+    "liquid-d1.2-ultra": "liquid",
     "mimo-v2.6-pro": "xiaomi",
     "mimo-v2.6-pro-ultraspeed": "xiaomi",
     "qwen3.8-27b": "alibaba",

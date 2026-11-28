@@ -1,11 +1,13 @@
-exports = ["http.py", "types.py"]
+exports = ["http.py", "systemone.py", "types.py"]
 
 [uses]
 "http.py" = ["types.py"]
-"tests" = ["types.py"]
+"systemone.py" = ["types.py"]
+"tests" = ["systemone.py", "types.py"]
 
 [purity]
 "." = "strict"
 "__init__.py" = "strict"
+"systemone.py" = "strict"
 "types.py" = "strict"
 "http.py" = { mode = "off", why = "one authenticated JSON POST against the provider: it builds an httpx client around the transport the caller injected, sends the body, and hands the response to the pure rules in types.py; which status is a failure and what its message says, when a body is not JSON, and when a decoded body is not an object are decided in types.require_success, types.require_json_object, types.not_json_failure and types.transport_failure" }

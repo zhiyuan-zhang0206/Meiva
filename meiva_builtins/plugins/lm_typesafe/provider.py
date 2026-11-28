@@ -16,12 +16,15 @@ from base.lm.provider_api import (
     PriceRates,
     Question,
     post_json,
+    systemone,
 )
 from base.log import logger
 from base.packages.plugins.extensions import PluginContributions
 
-from . import systemone
+from .baseten import BASETEN_PROVIDER
+from .liquid import LIQUID_PROVIDER
 from .local_provider import local_contribution
+from .nace import NACE_PROVIDER
 
 _ENDPOINT = "https://api.typesafe.ai/v1/systemone"
 _MODEL = "jev-1.13.0"
@@ -35,11 +38,7 @@ class JevBinding:
         self._api_key = api_key
 
     async def decide(self, state: str, questions: Mapping[str, Question]) -> DecisionResult:
-        payload = {
-            "state": state,
-            "model": self._ctx.model,
-            "questions": {qid: systemone.wire_question(q) for qid, q in questions.items()},
-        }
+        payload = systemone.request_payload(self._ctx.model, state, questions)
         body = await post_json(self._ctx, url=_ENDPOINT, api_key=self._api_key, payload=payload)
         tokens = systemone.input_tokens(body)
         answered = body.get("model")
@@ -84,4 +83,12 @@ PROVIDER = DecisionProviderContribution(
 
 
 def configure(config: BaseModel) -> PluginContributions:
-    return PluginContributions(decision_providers=(PROVIDER, local_contribution(config)))
+    return PluginContributions(
+        decision_providers=(
+            PROVIDER,
+            LIQUID_PROVIDER,
+            BASETEN_PROVIDER,
+            NACE_PROVIDER,
+            local_contribution(config),
+        )
+    )

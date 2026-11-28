@@ -55,6 +55,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 
+from base.lm.catalog.decide import systemone as systemone
 from base.lm.catalog.decide.http import post_json as post_json
 from base.lm.catalog.decide.types import (
     FALSE as FALSE,
@@ -72,6 +73,9 @@ from base.lm.catalog.decide.types import (
     DecisionBinding as DecisionBinding,
 )
 from base.lm.catalog.decide.types import DecisionBuildContext as DecisionBuildContext
+from base.lm.catalog.decide.types import (
+    DecisionInputTooLargeError as DecisionInputTooLargeError,
+)
 from base.lm.catalog.decide.types import (
     DecisionModelSpec as DecisionModelSpec,
 )
