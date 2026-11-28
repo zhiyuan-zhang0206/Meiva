@@ -32,6 +32,8 @@ _DIRECTORY_CARD_KEYS = frozenset(
         "availability",
         "harness_exit_code",
         "harness_exit_at",
+        "permanent_reject_streak",
+        "last_permanent_reject_reason",
     }
 )
 
@@ -55,6 +57,10 @@ class TestList:
         assert len(rows) == 2
         assert set(rows[0]) == _DIRECTORY_CARD_KEYS
         assert rows[0]["observation"]["runtime_owner"] == "unknown"
+        assert (rows[0]["permanent_reject_streak"], rows[0]["last_permanent_reject_reason"]) == (
+            0,
+            None,
+        )
         by_id = {r["agent_id"]: r for r in rows}
         assert by_id[a_id]["status"] == "idling"
         assert by_id[a_id]["spawner"] == "user"
@@ -105,8 +111,8 @@ class TestList:
         agent_id = create_agent(db_conn)
         with db_conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO agents_meta (id, spawner, status, harness) "
-                "VALUES (%s, 'user', 'idling', %s)",
+                "INSERT INTO agents_meta (id, spawner, status, harness, permanent_reject_streak, "
+                "last_permanent_reject_reason) VALUES (%s, 'user', 'idling', %s, 1, 'billing')",
                 (agent_id, harness.value),
             )
         db_conn.commit()
@@ -118,6 +124,9 @@ class TestList:
         row = response.json()["agents"][0]
         assert set(row) == _DIRECTORY_CARD_KEYS
         assert row["harness"] == harness.value
+        assert row["status"] == "idling"
+        assert row["permanent_reject_streak"] == 1
+        assert row["last_permanent_reject_reason"] == "billing"
         assert row["observation"]["runtime_owner"] == "unknown"
         assert row["observation"]["machine_probe_at"] is None
         assert row["observation"]["machine_probe_valid_until"] is None

@@ -2246,8 +2246,33 @@ export interface components {
             tokens_reasoning: number;
             cache_hit_pct: number | null;
         };
+        AgentDirectoryCard: {
+            agent_id: number;
+            spawner: string;
+            fork_source_agent_id: number | null;
+            status: components["schemas"]["AgentStatus"];
+            harness: components["schemas"]["Harness"];
+            spawned_at: string;
+            last_active_at: string;
+            last_inbound_at: string;
+            label: string | null;
+            machine: string;
+            supports_vision: boolean | null;
+            llm_model: string | null;
+            reasoning_effort: string | null;
+            liveness_state: components["schemas"]["LivenessState"];
+            availability?: components["schemas"]["AgentAvailability"] | null;
+            observation: components["schemas"]["AgentObservation"];
+            has_pending_question: boolean;
+            has_unread_user_messages: boolean;
+            heartbeat_paused_until: string | null;
+            harness_exit_code?: number | null;
+            harness_exit_at?: string | null;
+            permanent_reject_streak: number;
+            last_permanent_reject_reason?: string | null;
+        };
         AgentDirectoryPage: {
-            agents: components["schemas"]["AgentCard"][];
+            agents: components["schemas"]["AgentDirectoryCard"][];
             next_cursor: number | null;
         };
         AgentEventRow: {

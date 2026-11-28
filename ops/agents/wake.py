@@ -10,11 +10,19 @@ from psycopg import sql
 from base import telemetry
 from base.agents.inbox.wake import publish_inbound_wake
 from base.agents.incarnation.lifecycle_commands import (
+    SYSTEM_NOTICE_SOURCE,
     TRIGGER_AFTER_KILL_COMMAND,
     supersede_lifecycle_for_resurrect,
 )
 from base.agents.messages.inbound import WakeTriggerKind, validate_wake_trigger_kind
 from base.agents.messages.kwargs import NoteTag
+from base.agents.recovery.breaker import (
+    FRESH_RECOVERY_CHAT,
+    HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS,
+    RECOVERY_BREAKER_CLEAR,
+    clear_permanent_reject_halt_sync,
+    is_operator_recovery_source,
+)
 from base.api_contracts.agent_contract import (
     AgentNotFound,
     AgentStatus,
@@ -41,10 +49,16 @@ class _StatusChange:
 
 # meiva:note
 # The locked row the gate judges.
-RESURRECTION_ROW: LiteralString = (
-    "SELECT status,machine,permanent_reject_streak,last_permanent_reject_reason "
-    "FROM agents_meta WHERE id = %s FOR UPDATE"
+_RESURRECTION_ROW: LiteralString = (
+    "SELECT status,machine,permanent_reject_streak FROM agents_meta WHERE id = %s FOR UPDATE"
 )
+
+
+@dataclass(frozen=True)
+class _ResurrectionFacts:
+    status: str
+    machine: str
+    permanent_reject_streak: int
 
 
 # meiva:note
@@ -64,8 +78,6 @@ def transition_terminated_to_unclaimed_idling(
     trigger_inbound_kind: WakeTriggerKind | None,
 ) -> datetime:
     if trigger_inbound_id is not None:
-        from base.agents.recovery.breaker import RECOVERY_BREAKER_CLEAR
-
         assert trigger_inbound_kind is not None  # validated at public helper boundary  # noqa: S101
         transition_row = query_one(
             cur.connection,
@@ -76,16 +88,22 @@ def transition_terminated_to_unclaimed_idling(
                 "harness_exit_code = NULL, harness_exit_at = NULL, "
                 "runtime_generation = NULL, runtime_owner = NULL "
                 "WHERE id = %s AND status = %s "
-                "AND {} "
                 "AND EXISTS ("
                 "  SELECT 1 FROM inbound_messages m "
                 "  WHERE m.id = %s AND m.agent_id = agents_meta.id "
                 "    AND m.status = 'pending' AND m.kind = %s "
-                "    AND {}"
+                "    AND {fence} "
+                "    AND {breaker} "
                 ") RETURNING status_changed_at"
             ).format(
-                sql.SQL("TRUE" if trigger_inbound_kind == "chat" else RECOVERY_BREAKER_CLEAR),
-                sql.SQL(TRIGGER_AFTER_KILL_COMMAND),
+                fence=sql.SQL(TRIGGER_AFTER_KILL_COMMAND),
+                breaker=sql.SQL("(NOT {} AND ({} OR {}))").format(
+                    sql.SQL(SYSTEM_NOTICE_SOURCE),
+                    sql.SQL(RECOVERY_BREAKER_CLEAR),
+                    sql.SQL(FRESH_RECOVERY_CHAT),
+                )
+                if trigger_inbound_kind == "chat"
+                else sql.SQL(RECOVERY_BREAKER_CLEAR),
             ),
             (
                 AgentStatus.IDLING,
@@ -108,12 +126,7 @@ def transition_terminated_to_unclaimed_idling(
         )
     if transition_row is not None:
         if trigger_inbound_kind == "chat":
-            cur.execute(
-                "UPDATE agents_meta SET permanent_reject_streak=0, "
-                "last_permanent_reject_reason=NULL, wake_suppressed_until=NULL, "
-                "wake_suppress_reason=NULL WHERE id=%s",
-                (agent_id,),
-            )
+            clear_permanent_reject_halt_sync(cur, agent_id)
         return transition_row.status_changed_at
     cur.execute(
         "SELECT home.paused_at IS NOT NULL "
@@ -161,40 +174,35 @@ def _prepare_resurrect_attempt(
 ) -> telemetry.Event:
     with db.write_transaction() as conn, conn.cursor() as cur:
         latched_machine = _lock_active_home_machine(cur, agent_id)
-        cur.execute(RESURRECTION_ROW, (agent_id,))
-        row = cur.fetchone()
+        row = query_one(conn, _ResurrectionFacts, _RESURRECTION_ROW, (agent_id,))
         if row is None:
             raise AgentNotFound(f"agent {agent_id} does not exist")
-        if row[1] != latched_machine:
+        if row.machine != latched_machine:
             raise ResurrectTriggerStaleError("resurrection placement changed after pause latch")
-        current = AgentStatus(row[0])
-        if current is not AgentStatus.TERMINATED:
+        current = AgentStatus(row.status)
+        operator = trigger_inbound_id is None and is_operator_recovery_source(
+            resurrected_by, agent_id
+        )
+        retry_idling = (
+            operator
+            and current is AgentStatus.IDLING
+            and row.permanent_reject_streak >= HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS
+        )
+        if current is not AgentStatus.TERMINATED and not retry_idling:
             raise ResurrectAlreadyAlive(
                 f"agent {agent_id} is in {current.value!r} state, not 'terminated'"
             )
-        # meiva:note
-        # The resurrection inbound is inserted first so its id can close every
-        # earlier open lifecycle command as superseded right here (issue
-        # #2158): a restart or terminate queued in the previous life must not
-        # act on the new one. A refusal below rolls the whole transaction back.
-        # Stamp after the lock: a transaction begun before termination committed
-        # must not sort its resurrection ahead of the interruption notices.
-        resurrect_row = query_one(
-            conn,
-            IdRow,
-            "INSERT INTO inbound_messages (agent_id, content, kind, source, created_at, payload) "
-            "VALUES (%s, '', 'resurrect', %s, clock_timestamp(), NULL) RETURNING id",
-            (agent_id, resurrected_by),
-        )
-        if resurrect_row is None:
-            raise RuntimeError("resurrect lifecycle inbound INSERT returned no id")
-        supersede_lifecycle_for_resurrect(conn, agent_id, resurrect_row.id)
-        transition_terminated_to_unclaimed_idling(
-            cur,
-            agent_id,
-            trigger_inbound_id=trigger_inbound_id,
-            trigger_inbound_kind=trigger_inbound_kind,
-        )
+        if current is AgentStatus.TERMINATED:
+            resurrect_id = _insert_resurrection_inbound(conn, agent_id, resurrected_by)
+            supersede_lifecycle_for_resurrect(conn, agent_id, resurrect_id)
+            transition_terminated_to_unclaimed_idling(
+                cur,
+                agent_id,
+                trigger_inbound_id=trigger_inbound_id,
+                trigger_inbound_kind=trigger_inbound_kind,
+            )
+        if operator:
+            clear_permanent_reject_halt_sync(cur, agent_id)
         if prompt is not None:
             cur.execute(
                 "INSERT INTO inbound_messages (agent_id, content, kind, source, created_at) "
@@ -218,6 +226,24 @@ def _prepare_resurrect_attempt(
         publish_agent_updated_sync(bus, agent_id)
     publish_inbound_wake(db, bus, agent_id, "0")
     return prepared_event
+
+
+# meiva:note
+# Stamp after the lock so resurrection follows the interruption notices even
+# when its transaction began before termination finished.
+def _insert_resurrection_inbound(
+    conn: psycopg.Connection, agent_id: int, resurrected_by: str
+) -> int:
+    row = query_one(
+        conn,
+        IdRow,
+        "INSERT INTO inbound_messages (agent_id, content, kind, source, created_at, payload) "
+        "VALUES (%s, '', 'resurrect', %s, clock_timestamp(), NULL) RETURNING id",
+        (agent_id, resurrected_by),
+    )
+    if row is None:
+        raise RuntimeError("resurrect lifecycle inbound INSERT returned no id")
+    return row.id
 
 
 def _stage_resurrect_event(

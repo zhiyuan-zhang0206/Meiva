@@ -2,15 +2,21 @@ from __future__ import annotations
 
 import psycopg
 import pytest
+from psycopg import sql
 from psycopg_pool import AsyncConnectionPool
 
 from base.agents.recovery.breaker import (
+    FRESH_RECOVERY_CHAT,
     HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS,
+    HALT_REASON_TURN_STALLED,
+    OPERATOR_RECOVERY_SOURCE,
     PERMANENT_REJECT_REASON_BILLING,
     RECOVERY_BREAKER_CLEAR,
     SUPPRESS_REASON_PERMANENT_REJECT,
+    admit_pending_wake,
     clear_permanent_reject_halt,
-    halt_automatic_recovery,
+    is_operator_recovery_source,
+    record_harness_halt,
     record_permanent_reject_turn,
 )
 from base.agents.tests.units import spawn_agent
@@ -50,9 +56,6 @@ async def test_record_increments_and_halt_suppresses_until_human(
         "SELECT last_permanent_reject_reason FROM agents_meta WHERE id = %s", (aid,)
     ).fetchone()
     assert reason_row == (PERMANENT_REJECT_REASON_BILLING,)
-    assert await record_permanent_reject_turn(aops_pool, aid, PERMANENT_REJECT_REASON_BILLING) == 2
-
-    assert await halt_automatic_recovery(aops_pool, aid) is True
     row = db_conn.execute(
         "SELECT wake_suppress_reason, "
         "EXTRACT(EPOCH FROM (wake_suppressed_until - clock_timestamp())) "
@@ -60,11 +63,20 @@ async def test_record_increments_and_halt_suppresses_until_human(
         (aid,),
     ).fetchone()
     assert row is not None
+    initial_window = db_conn.execute(
+        "SELECT wake_suppressed_until FROM agents_meta WHERE id = %s", (aid,)
+    ).fetchone()
     reason, window_s = row
     assert reason == SUPPRESS_REASON_PERMANENT_REJECT
     assert window_s > 300 * 24 * 3600.0
 
-    assert await halt_automatic_recovery(aops_pool, aid) is False
+    assert await record_permanent_reject_turn(aops_pool, aid, PERMANENT_REJECT_REASON_BILLING) == 2
+    assert (
+        db_conn.execute(
+            "SELECT wake_suppressed_until FROM agents_meta WHERE id = %s", (aid,)
+        ).fetchone()
+        == initial_window
+    )
 
 
 async def test_halt_replaces_another_reasons_window(
@@ -91,7 +103,7 @@ async def test_halt_replaces_another_reasons_window(
     )
     db_conn.commit()
 
-    assert await halt_automatic_recovery(aops_pool, aid) is True
+    assert await record_permanent_reject_turn(aops_pool, aid, PERMANENT_REJECT_REASON_BILLING) == 1
     row = db_conn.execute(
         "SELECT wake_suppress_reason, wake_suppressed_until > now() + interval '300 days' "
         "FROM agents_meta WHERE id = %s",
@@ -137,7 +149,6 @@ async def test_clearing_the_halt_takes_the_breaker_window_and_leaves_the_cooldow
     assert (
         await record_permanent_reject_turn(aops_pool, halted, PERMANENT_REJECT_REASON_BILLING) == 1
     )
-    assert await halt_automatic_recovery(aops_pool, halted) is True
 
     cooling = spawn_agent(
         spawner="user",
@@ -168,3 +179,132 @@ async def test_clearing_the_halt_takes_the_breaker_window_and_leaves_the_cooldow
         "FROM agents_meta WHERE id = %s",
         (cooling,),
     ).fetchone() == (0, True, "stranded_wake")
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("user", True),
+        ("agent:42", True),
+        ("agent:<self>", False),
+        ("agent:", False),
+        ("agent:abc", False),
+        ("external_agent:codex", True),
+        ("external_agent:codex:1", True),
+        ("external_agent:", False),
+        ("unknown:caller", False),
+        ("watcher:1", False),
+        ("shell:1", False),
+        ("schedule:1", False),
+        ("self", False),
+        ("system", False),
+        ("system:restart", False),
+        ("system:maintenance", False),
+        ("stranded_wake", False),
+        ("", False),
+    ],
+)
+def test_operator_source_whitelist_matches_between_python_and_sql(
+    redis_url: str,
+    db_conn: psycopg.Connection,
+    *,
+    model_catalog: ModelCatalog,
+    config_authority: ConfigAuthority,
+    database_gate: ProcessDbGate,
+    machine_identity: MachineIdentityReader,
+    source: str,
+    expected: bool,
+) -> None:
+    aid = spawn_agent(
+        spawner="user",
+        catalog=model_catalog,
+        authority=config_authority,
+        database_gate=database_gate,
+        machine=machine_identity,
+    )
+    actual_source = f"agent:{aid}" if source == "agent:<self>" else source
+    assert is_operator_recovery_source(actual_source, aid) is expected
+    row = db_conn.execute(
+        sql.SQL(
+            "SELECT ({pred}) FROM agents_meta "
+            "CROSS JOIN (SELECT %s::text AS source) AS m WHERE agents_meta.id = %s"
+        ).format(pred=sql.SQL(OPERATOR_RECOVERY_SOURCE)),
+        (actual_source, aid),
+    ).fetchone()
+    assert row == (expected,)
+
+
+@pytest.mark.parametrize("insert_before_halt", [False, True])
+async def test_cross_transaction_operator_chat_is_not_masked_by_halt_clock(
+    redis_url: str,
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    *,
+    model_catalog: ModelCatalog,
+    config_authority: ConfigAuthority,
+    database_gate: ProcessDbGate,
+    machine_identity: MachineIdentityReader,
+    insert_before_halt: bool,
+) -> None:
+    aid = spawn_agent(
+        spawner="user",
+        catalog=model_catalog,
+        authority=config_authority,
+        database_gate=database_gate,
+        machine=machine_identity,
+    )
+    pre_row = db_conn.execute(
+        "INSERT INTO inbound_messages(agent_id,content,kind,source) "
+        "VALUES(%s,'committed before halt','chat','user') RETURNING id",
+        (aid,),
+    ).fetchone()
+    assert pre_row is not None
+    pre_id = int(pre_row[0])
+    db_conn.commit()
+
+    async with aops_pool.connection() as chat_conn, chat_conn.transaction():
+        await chat_conn.execute("SELECT now()")
+        if insert_before_halt:
+            raced_row = await (
+                await chat_conn.execute(
+                    "INSERT INTO inbound_messages(agent_id,content,kind,source) "
+                    "VALUES(%s,'concurrent chat','chat','user') RETURNING id",
+                    (aid,),
+                )
+            ).fetchone()
+        else:
+            raced_row = None
+
+        async with aops_pool.connection() as halt_conn, halt_conn.transaction():
+            await halt_conn.execute("SELECT pg_sleep(0.002)")
+            await record_harness_halt(halt_conn, aid, HALT_REASON_TURN_STALLED)
+
+        if raced_row is None:
+            raced_row = await (
+                await chat_conn.execute(
+                    "INSERT INTO inbound_messages(agent_id,content,kind,source) "
+                    "VALUES(%s,'concurrent chat','chat','user') RETURNING id",
+                    (aid,),
+                )
+            ).fetchone()
+        assert raced_row is not None
+        raced_id = int(raced_row[0])
+
+    check = db_conn.execute(
+        sql.SQL(
+            "SELECT m.id, m.created_at < agents_meta.recovery_halted_at, "
+            "m.recovery_held_at IS NULL, ({fresh}) "
+            "FROM inbound_messages m JOIN agents_meta ON agents_meta.id = m.agent_id "
+            "WHERE m.id = ANY(%s) ORDER BY m.id"
+        ).format(fresh=sql.SQL(FRESH_RECOVERY_CHAT)),
+        ([pre_id, raced_id],),
+    ).fetchall()
+    assert check == [
+        (pre_id, True, False, False),
+        (raced_id, True, True, True),
+    ]
+    assert await admit_pending_wake(aops_pool, aid) is True
+    assert db_conn.execute(
+        "SELECT permanent_reject_streak, recovery_halted_at FROM agents_meta WHERE id = %s",
+        (aid,),
+    ).fetchone() == (0, None)

@@ -131,6 +131,10 @@ async def test_halt_suppression_failure_keeps_its_traceback(
     record = _sole_record(loguru_records, "failed to suppress automatic wakes")
     assert record["exception"] is not None
     assert record["exception"].type is errors.RaiseException
+    assert db_conn.execute(
+        "SELECT permanent_reject_streak, wake_suppressed_until FROM agents_meta WHERE id=%s",
+        (agent_id,),
+    ).fetchone() == (1, None)
 
 
 async def test_ancestor_report_failure_keeps_its_traceback(

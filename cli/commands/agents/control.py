@@ -16,6 +16,7 @@ from pydantic import BaseModel, JsonValue
 
 from base.agents.messages.delivery.retry import retryable_response
 from base.agents.messages.envelope import validate_source
+from base.agents.recovery.breaker import HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS
 from base.api_contracts.agent_contract import ShellSessionKillTiming
 from base.api_contracts.idempotency import keyed_headers, scoped_chat_message_key
 from base.cluster.machine import GatewayAccess, gateway_api_base, gateway_auth_headers
@@ -69,6 +70,14 @@ class _AgentListItem(BaseModel):
     status: str
     machine: str
     label: str | None
+    permanent_reject_streak: int = 0
+    last_permanent_reject_reason: str | None = None
+
+    def halt_marker(self) -> str:
+        if self.permanent_reject_streak < HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS:
+            return ""
+        reason = self.last_permanent_reject_reason or "unrecorded reason"
+        return f"[halted: {' '.join(reason.split())}]"
 
 
 # meiva:note
@@ -110,14 +119,14 @@ def cmd_agents_ls(
         return 0
 
     id_w = max(len("id"), *(len(str(r.agent_id)) for r in rows))
-    status_w = max(len("status"), *(len(str(r.status)) for r in rows))
+    status_w = max(len("status"), *(len(r.status) for r in rows))
     machine_w = max(len("machine"), *(len(r.machine) for r in rows))
     print(f"{'id'.rjust(id_w)}  {'status'.ljust(status_w)}  {'machine'.ljust(machine_w)}  label")
     for r in rows:
-        label = r.label or ""
+        tail = " ".join(part for part in (r.label or "", r.halt_marker()) if part)
         print(
-            f"{str(r.agent_id).rjust(id_w)}  {str(r.status).ljust(status_w)}  "
-            f"{r.machine.ljust(machine_w)}  {label}"
+            f"{str(r.agent_id).rjust(id_w)}  {r.status.ljust(status_w)}  "
+            f"{r.machine.ljust(machine_w)}  {tail}"
         )
     if page.next_cursor is not None:
         print(f"(more agents: repeat with --before-id {page.next_cursor})")

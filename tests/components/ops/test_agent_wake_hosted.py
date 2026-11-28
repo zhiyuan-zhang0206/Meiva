@@ -598,7 +598,7 @@ def test_manual_resurrect_stays_exempt_from_the_gates(
         "SELECT permanent_reject_streak, wake_suppress_reason FROM agents_meta WHERE id = %s",
         (aid,),
     ).fetchone()
-    assert row == (2, "permanent_provider_reject")
+    assert row == (0, None)
 
 
 @pytest.mark.parametrize("has_identity", [False, True])

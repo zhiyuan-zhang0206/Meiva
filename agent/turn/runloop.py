@@ -141,7 +141,6 @@ async def _record_permanent_reject_outcome(
     """
     from base.agents.recovery.breaker import (
         HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS,
-        halt_automatic_recovery,
         record_permanent_reject_turn,
     )
 
@@ -157,15 +156,7 @@ async def _record_permanent_reject_outcome(
         return
     if streak < HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS:
         return
-    try:
-        freshly_tripped = await halt_automatic_recovery(ctx.ops_pool, agent_id)
-    except Exception:
-        freshly_tripped = False
-        logger.opt(exception=True).warning(
-            "failed to suppress automatic wakes for halted agent {agent_id}",
-            agent_id=agent_id,
-        )
-    if freshly_tripped:
+    if streak == HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS:
         logger.warning(
             "recovery circuit breaker tripped for agent {agent_id} — automatic "
             "recovery halted after {streak} consecutive permanent provider "

@@ -71,10 +71,15 @@ class AgentCard(AgentLineage):
     harness_exit_at: datetime | None = None
 
 
+class AgentDirectoryCard(AgentCard):
+    permanent_reject_streak: int = 0
+    last_permanent_reject_reason: str | None = None
+
+
 class AgentDirectoryPage(BaseModel):
     """One newest-first directory page; the cursor is the last returned agent ID."""
 
-    agents: list[AgentCard]
+    agents: list[AgentDirectoryCard]
     next_cursor: int | None
 
 
@@ -188,13 +193,14 @@ class _CardJsonRow:
     card: object
 
 
-def _card(
+def _card[CardT: AgentCard](
+    card_type: type[CardT],
     data: dict[str, object],
     *,
     catalog: ModelCatalog | None,
     default_model: str | None = None,
     now: datetime,
-) -> AgentCard:
+) -> CardT:
     facts = _CardFacts.model_validate(data)
     card_data = {key: value for key, value in data.items() if key not in _FACT_COLUMNS}
     card_data["supports_vision"] = agent_supports_vision(
@@ -218,7 +224,7 @@ def _card(
         now=now,
         launch_failure=(facts.last_launch_failure_reason, facts.last_launch_failure_at),
     )
-    return AgentCard.model_validate(card_data)
+    return card_type.model_validate(card_data)
 
 
 def select_roster(
@@ -234,7 +240,7 @@ def select_roster(
         raise RuntimeError("roster aggregate did not return a row")
     return AgentRoster(
         agents=[
-            _card(data, catalog=catalog, default_model=default_model, now=now)
+            _card(AgentCard, data, catalog=catalog, default_model=default_model, now=now)
             for data in _CARD_LIST_JSON.validate_python(row.cards)
         ],
         ancestors=_LINEAGE_LIST_JSON.validate_python(row.links),
@@ -291,13 +297,16 @@ def list_directory(
         ) cards
     """).format(
         where=sql.SQL(" AND ").join(conditions),
-        columns=sql.SQL(_CARD_COLUMNS),
+        columns=sql.SQL(
+            _CARD_COLUMNS + ", a.permanent_reject_streak, a.last_permanent_reject_reason"
+        ),
         source=sql.SQL(_CARD_FROM),
     )
     now = db_now(conn)
     rows = query_all(conn, _CardJsonRow, statement, params)
     agents = [
         _card(
+            AgentDirectoryCard,
             _CARD_JSON.validate_python(row.card),
             catalog=catalog,
             default_model=default_model,
