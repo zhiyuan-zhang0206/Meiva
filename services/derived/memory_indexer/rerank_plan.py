@@ -8,7 +8,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-__all__ = ["EXCERPT_CHARS", "pair_state_text", "top_indices", "unit_probability"]
+__all__ = [
+    "EXCERPT_CHARS",
+    "pair_state_text",
+    "top_indices",
+    "top_unique_indices",
+    "unit_probability",
+]
 
 # meiva:note
 # The most characters of a chunk shown to the model (the indexer's chunk size).
@@ -42,6 +48,24 @@ def unit_probability(probability: float) -> float:
 
 # meiva:note
 # The indices of the `k` best scores, best first; equal scores keep their candidate order
-# (vector-search order), so a tie never reshuffles the results.
+# (vector-search order), so a tie never reshuffles the results. `top_unique_indices` adds
+# per-key (note path) deduplication so only the highest-scoring chunk of each file survives.
 def top_indices(scores: Sequence[float], k: int) -> list[int]:
     return sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:k]
+
+
+def top_unique_indices(scores: Sequence[float], keys: Sequence[str], k: int) -> list[int]:
+    if k <= 0:
+        return []
+    ordered = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)
+    picked: list[int] = []
+    seen: set[str] = set()
+    for index in ordered:
+        key = keys[index]
+        if key in seen:
+            continue
+        seen.add(key)
+        picked.append(index)
+        if len(picked) == k:
+            break
+    return picked

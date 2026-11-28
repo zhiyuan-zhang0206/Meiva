@@ -84,17 +84,19 @@ class _Scorer:
         *,
         delay: float = 0.0,
         error: Exception | None = None,
+        error_on_call: int | None = None,
+        delay_on_call: int | None = None,
     ) -> None:
-        self.scores = scores
-        self.delay = delay
-        self.error = error
+        self.scores, self.delay, self.error = scores, delay, error
+        self.error_on_call, self.delay_on_call = error_on_call, delay_on_call
         self.calls: list[tuple[str, Mapping[str, Question]]] = []
 
     async def decide(self, state: str, questions: Mapping[str, Question]) -> DecisionResult:
+        call_index = len(self.calls)
         self.calls.append((state, dict(questions)))
-        if self.delay:
+        if self.delay and (self.delay_on_call is None or self.delay_on_call == call_index):
             await asyncio.sleep(self.delay)
-        if self.error is not None:
+        if self.error is not None and self.error_on_call in (None, call_index):
             raise self.error
         decisions = {
             question_id: Decision(
@@ -332,7 +334,7 @@ async def test_the_state_is_the_conversation_memory_recall_reads(
     assert scorer.calls[0][0] == STATE_PREAMBLE + build_conversation_query(messages)
 
 
-async def test_the_description_is_the_one_line_the_index_quotes(
+async def test_the_description_is_the_one_line_capped_at_500_chars(
     skills_dir: Path, database: Database
 ) -> None:
     _install(skills_dir, "alpha", "word " * 120, skills=skills_dir)
@@ -342,7 +344,7 @@ async def test_the_description_is_the_one_line_the_index_quotes(
 
     question = scorer.calls[0][1]["alpha"].question  # pyright: ignore[reportAttributeAccessIssue]
     description = question.split(" -- ", 1)[1].split("\n\n", 1)[0]
-    assert len(description) == 300
+    assert len(description) == 500
     assert description.endswith("…")
 
 
@@ -408,7 +410,7 @@ async def test_no_candidates_means_no_call(three_skills: Path, database: Databas
 async def test_only_scores_at_or_over_the_threshold_are_offered(
     three_skills: Path, database: Database
 ) -> None:
-    scorer = _Scorer({"alpha": 0.34, "beta": 0.35, "gamma": 0.10})
+    scorer = _Scorer({"alpha": 0.29, "beta": 0.30, "gamma": 0.10})
 
     update = await _run(database, _state(_tail("user")), scorer)
 
@@ -418,7 +420,7 @@ async def test_only_scores_at_or_over_the_threshold_are_offered(
 async def test_nothing_over_the_threshold_injects_nothing(
     three_skills: Path, database: Database
 ) -> None:
-    scorer = _Scorer({"alpha": 0.34, "beta": 0.20})
+    scorer = _Scorer({"alpha": 0.29, "beta": 0.20})
 
     assert await _run(database, _state(_tail("user")), scorer) is None
     assert len(scorer.calls) == 1
@@ -427,12 +429,12 @@ async def test_nothing_over_the_threshold_injects_nothing(
 async def test_at_most_max_skills_best_first_with_identifier_breaking_ties(
     skills_dir: Path, database: Database
 ) -> None:
-    names = ("zeta", "alpha", "gamma", "beta", "delta", "epsilon")
+    names = ("zeta", "alpha", "gamma", "beta", "delta", "epsilon", "eta", "theta", "iota")
     for name in names:
         _install(skills_dir, name, skills=skills_dir)
     scorer = _Scorer({n: (0.9 if n == "zeta" else 0.8) for n in names})
     update = await _run(database, _state(_tail("user")), scorer)
-    assert _offered(update) == ["zeta", "alpha", "beta", "delta", "epsilon"]
+    assert _offered(update) == ["zeta", "alpha", "beta", "delta", "epsilon", "eta", "gamma", "iota"]
 
 
 async def test_the_cap_and_threshold_come_from_the_agents_own_config(
@@ -689,38 +691,24 @@ async def test_a_peer_request_is_scored_when_the_gate_passes(
     assert _offered(update) == ["beta"]
 
 
-async def test_a_peer_status_message_is_not_scored(three_skills: Path, database: Database) -> None:
-    scorer = _Scorer({"work": 0.05, "beta": 0.9})
-    update = await _run(
-        database, _state(_tail("agent:402", "PR merged, nothing else to do")), scorer
-    )
-
-    assert update is None
-    assert len(scorer.calls) == 1
-
-
-async def test_a_peer_brief_with_steps_or_criteria_still_passes_the_work_gate(
-    three_skills: Path, database: Database
+@pytest.mark.parametrize(
+    ("work", "text", "expected_calls"),
+    [
+        (0.05, "PR merged, nothing else to do", 1),
+        (0.95, "implement dark mode; acceptance: screenshot has no white border", 2),
+        (0.50, "look at the failing suite", 2),
+    ],
+    ids=["status-skip", "brief-with-criteria", "uncertain-pass"],
+)
+async def test_peer_gate_work_score_gates_scoring(
+    three_skills: Path, database: Database, work: float, text: str, expected_calls: int
 ) -> None:
-    scorer = _Scorer({"work": 0.95, "beta": 0.9})
-    update = await _run(
-        database,
-        _state(
-            _tail("agent:402", "implement dark mode; acceptance: screenshot has no white border")
-        ),
-        scorer,
+    scorer = _Scorer({"work": work, "beta": 0.9})
+    update = await _run(database, _state(_tail("agent:402", text)), scorer)
+    assert len(scorer.calls) == expected_calls
+    assert (_offered(update) if expected_calls == 2 else update) == (
+        ["beta"] if expected_calls == 2 else None
     )
-
-    assert len(scorer.calls) == 2
-    assert _offered(update) == ["beta"]
-
-
-async def test_an_uncertain_peer_gate_still_scores(three_skills: Path, database: Database) -> None:
-    scorer = _Scorer({"work": 0.5, "beta": 0.9})
-    update = await _run(database, _state(_tail("agent:402", "look at the failing suite")), scorer)
-
-    assert len(scorer.calls) == 2
-    assert _offered(update) == ["beta"]
 
 
 async def test_peer_messages_are_on_by_default_and_can_be_disabled(
@@ -753,12 +741,26 @@ async def test_first_turn_peer_dispatch_bypasses_peer_gate_and_subsequent_turns_
         assert [set(q) for _s, q in gate_scorer.calls] == [{"work"}]
 
 
-async def test_a_failed_gate_keeps_the_behaviour_before_peer_messages(
+async def test_a_failed_or_timed_out_gate_fails_open_to_skill_recall(
     three_skills: Path, database: Database
 ) -> None:
-    scorer = _Scorer({}, error=DecisionRequestError("provider down"))
-    assert await _run(database, _state(_tail("agent:402")), scorer) is None
-    assert len(scorer.calls) == 1
+    state = _state(_tail("agent:402", "check deploy"))
+    err_scorer = _Scorer({"beta": 0.9}, error=DecisionRequestError("503"), error_on_call=0)
+    assert _offered(await _run(database, state, err_scorer)) == ["beta"]
+    assert len(err_scorer.calls) == 2
+
+    slow = _Scorer({"beta": 0.9}, delay=5.0, delay_on_call=0)
+    out = await _run(
+        database,
+        state,
+        slow,
+        skill_recall_peer_gate_deadline_seconds=0.05,
+        skill_recall_deadline_seconds=5.0,
+    )
+    assert _offered(out) == ["beta"] and len(slow.calls) == 2
+
+    down = _Scorer({}, error=DecisionRequestError("provider down"))
+    assert await _run(database, state, down) is None and len(down.calls) == 2
 
 
 async def test_the_gate_reads_only_the_first_four_thousand_characters(
@@ -766,7 +768,6 @@ async def test_the_gate_reads_only_the_first_four_thousand_characters(
 ) -> None:
     scorer = _Scorer({"work": 0.95, "beta": 0.9})
     await _run(database, _state(_tail("agent:402", "x" * 5000)), scorer)
-
     assert scorer.calls[0][0] == PEER_GATE_PREAMBLE + "x" * 4000
 
 
@@ -775,16 +776,22 @@ async def test_a_person_message_still_skips_the_gate(
 ) -> None:
     scorer = _Scorer({"beta": 0.9})
     await _run(database, _state(_tail("user")), scorer)
-
-    assert len(scorer.calls) == 1
-    assert set(scorer.calls[0][1]) == {"alpha", "beta", "gamma"}
+    assert len(scorer.calls) == 1 and set(scorer.calls[0][1]) == {"alpha", "beta", "gamma"}
 
 
 async def test_a_peer_turn_uses_the_peer_threshold_not_the_person_cut(
     three_skills: Path, database: Database
 ) -> None:
-    scorer = _Scorer({"work": 0.95, "gamma": 0.40})
+    scorer = _Scorer({"work": 0.95, "gamma": 0.30})
     state = _state(_tail("agent:402", "have a look at the staging alerts"))
-    assert await _run(database, state, scorer) is None
-    update = await _run(database, state, scorer, skill_recall_peer_threshold=0.35)
-    assert _offered(update) == ["gamma"], "0.40 clears the person cut and misses the peer cut"
+    assert _offered(await _run(database, state, scorer)) == ["gamma"]
+    assert (
+        await _run(
+            database, state, scorer, skill_recall_threshold=0.2, skill_recall_peer_threshold=0.45
+        )
+        is None
+    )
+    looser = await _run(
+        database, state, scorer, skill_recall_threshold=0.5, skill_recall_peer_threshold=0.3
+    )
+    assert _offered(looser) == ["gamma"]

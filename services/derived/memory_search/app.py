@@ -35,6 +35,7 @@ _log = logging.getLogger("services.derived.memory_search.app")
 # composition root supplies its embedding width so the wire models reject
 # oversized vectors before numpy allocates; the store also checks exact width.
 MAX_K = 1000
+MAX_CHUNKS_PER_PATH = 10
 
 # One stats sample per minute — bounded row rate, same cadence as the
 # gateway's gauge flushers (agent_registry / auth401 / latency). A 60s
@@ -166,6 +167,7 @@ def build_app(store: MemoryStore, max_batch_rows: int, *, embedding_dim: int) ->
     class SearchBody(BaseModel):
         vector: list[float] = Field(max_length=embedding_dim)
         k: int = Field(ge=1, le=MAX_K)
+        chunks_per_path: int = Field(default=1, ge=1, le=MAX_CHUNKS_PER_PATH)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
@@ -206,7 +208,7 @@ def build_app(store: MemoryStore, max_batch_rows: int, *, embedding_dim: int) ->
     def search(body: SearchBody) -> dict[str, list[dict[str, str | int | float]]]:
         vector = np.asarray(body.vector, dtype=np.float32)
         try:
-            hits = store.search_topk(vector, body.k)
+            hits = store.search_topk(vector, body.k, chunks_per_path=body.chunks_per_path)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"hits": [hit._asdict() for hit in hits]}

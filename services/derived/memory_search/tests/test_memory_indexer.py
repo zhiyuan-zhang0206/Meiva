@@ -342,12 +342,16 @@ class _RecordingBackend(MemorySearchBackend):
     ) -> None:
         self.upsert_many([(path, mtime, content_hash, embedding, kind, chunk_idx)])
 
-    def search_topk(self, query_vector: np.ndarray, k: int) -> list[ChunkHit]:
+    def search_topk(
+        self, query_vector: np.ndarray, k: int, *, chunks_per_path: int = 1
+    ) -> list[ChunkHit]:
+        del query_vector, k, chunks_per_path
         raise AssertionError("indexing must not search")
 
     async def search_topk_async(
-        self, query_vector: np.ndarray, k: int, *, timeout: float
+        self, query_vector: np.ndarray, k: int, *, timeout: float, chunks_per_path: int = 1
     ) -> list[ChunkHit]:
+        del query_vector, k, timeout, chunks_per_path
         raise AssertionError("indexing must not search")
 
     def all_meta(self) -> dict[str, tuple[float, str, str]]:

@@ -177,26 +177,34 @@ class NumPyBackend:
         resp.raise_for_status()
         return _META.validate_json(resp.content)
 
-    def search_topk(self, query_vector: np.ndarray, k: int) -> list[ChunkHit]:
-        """Exact cosine top-k files, each with its best chunk row — see `backends.base`."""
-        resp = self._require_client().post(
-            f"{INDEX_API_PREFIX}/search",
-            json={"vector": query_vector.astype(np.float32).tolist(), "k": k},
-        )
+    def search_topk(
+        self, query_vector: np.ndarray, k: int, *, chunks_per_path: int = 1
+    ) -> list[ChunkHit]:
+        """Exact cosine top-k files, up to `chunks_per_path` best chunks each — see `backends.base`."""
+        payload: dict[str, object] = {
+            "vector": query_vector.astype(np.float32).tolist(),
+            "k": k,
+        }
+        if chunks_per_path != 1:
+            payload["chunks_per_path"] = chunks_per_path
+        resp = self._require_client().post(f"{INDEX_API_PREFIX}/search", json=payload)
         resp.raise_for_status()
         return _hits_of(resp.content)
 
     async def search_topk_async(
-        self, query_vector: np.ndarray, k: int, *, timeout: float
+        self, query_vector: np.ndarray, k: int, *, timeout: float, chunks_per_path: int = 1
     ) -> list[ChunkHit]:
         """Async twin of `search_topk` — a per-call async client bounded by
         the caller's deadline, closed in `finally`."""
+        payload: dict[str, object] = {
+            "vector": query_vector.astype(np.float32).tolist(),
+            "k": k,
+        }
+        if chunks_per_path != 1:
+            payload["chunks_per_path"] = chunks_per_path
         async with httpx.AsyncClient(
             base_url=self._uri, timeout=timeout, headers=self._headers
         ) as client:
-            resp = await client.post(
-                f"{INDEX_API_PREFIX}/search",
-                json={"vector": query_vector.astype(np.float32).tolist(), "k": k},
-            )
+            resp = await client.post(f"{INDEX_API_PREFIX}/search", json=payload)
             resp.raise_for_status()
             return _hits_of(resp.content)

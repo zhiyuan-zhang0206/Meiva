@@ -58,10 +58,12 @@ class StoreBackend:
     def all_meta(self) -> dict[str, tuple[float, str, str]]:
         return self.store.all_meta()
 
-    def search_topk(self, query_vector: np.ndarray, k: int) -> list[ChunkHit]:
-        return self.store.search_topk(query_vector, k)
+    def search_topk(
+        self, query_vector: np.ndarray, k: int, *, chunks_per_path: int = 1
+    ) -> list[ChunkHit]:
+        return self.store.search_topk(query_vector, k, chunks_per_path=chunks_per_path)
 
     async def search_topk_async(
-        self, query_vector: np.ndarray, k: int, *, timeout: float
+        self, query_vector: np.ndarray, k: int, *, timeout: float, chunks_per_path: int = 1
     ) -> list[ChunkHit]:
-        return self.store.search_topk(query_vector, k)
+        return self.store.search_topk(query_vector, k, chunks_per_path=chunks_per_path)

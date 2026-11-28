@@ -116,6 +116,8 @@ async def _backend_topk(
     dim: int,
     fingerprint: str,
     inputs: MemorySearchSettings,
+    *,
+    chunks_per_path: int = 1,
 ) -> list[ChunkHit]:
     # meiva:link gateway/routers/docs/memory.md
     from services.derived.memory_indexer.backends import factory
@@ -126,7 +128,7 @@ async def _backend_topk(
         dim=dim,
         fingerprint=fingerprint,
         uri=inputs.uri,
-    ).search_topk_async(query_vector, k, timeout=backend_deadline)
+    ).search_topk_async(query_vector, k, timeout=backend_deadline, chunks_per_path=chunks_per_path)
 
 
 @router.post(
@@ -137,10 +139,11 @@ async def _backend_topk(
         "Search the memory pool; return the `k` notes most relevant to the query,\n"
         "each with the chunk that matched and a relevance score.\n"
         "\n"
-        "Two stages. Vector search finds the best chunk of the closest\n"
-        "`memory_rerank_candidates` notes; a decision model then judges each chunk\n"
-        "against the query, and the response is ordered by the probability that the\n"
-        "chunk is relevant (`score`). No text is generated on this path.\n"
+        "Two stages. Vector search finds up to two top-matching chunks of the closest\n"
+        "`memory_rerank_candidates` notes; a decision model then judges up to\n"
+        "`memory_rerank_candidates` candidate chunks against the query, deduplicates by\n"
+        "path keeping each note's highest-scoring chunk, and orders the response by the\n"
+        "probability that the chunk is relevant (`score`). No text is generated on this path.\n"
         "\n"
         "One search issues at most that many decision requests, whatever `k` is: `k` above the\n"
         "candidate count returns the candidates. Notes in `exclude` are dropped from the vector\n"
@@ -264,6 +267,7 @@ async def _vector_candidates(
                 provider.dim,
                 provider.fingerprint,
                 inputs,
+                chunks_per_path=plan.chunks_per_path,
             )
     except IndexerUnavailable:
         raise

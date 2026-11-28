@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import NamedTuple
@@ -233,13 +234,15 @@ PEER_GATE_WORK = YesNo(
 
 
 # meiva:note
-# `True` when the message may ask for work; `False` for a clear status/acknowledgement message
-# or a failed decision call. A gate failure falls back to the behaviour before peer messages
-# were considered, so a broken gate never changes what an agent sees.
+# `True` when the message may ask for work or when the gate call fails/times out (fail-open under
+# recall-first policy: prefer scoring the skill catalog over silently missing a skill due to a
+# transient gate error or timeout); `False` only for an empty message or a clear
+# status/acknowledgement message scoring at or below `skill_recall_peer_gate_work_floor`.
 #
 # Every decided gate logs one `skill_recall` event with `stage="peer_gate"`, its `outcome`
 # (`passed` / `skipped` / `failed`) and `latency_ms`; a pass or skip adds the `work` probability,
-# a failure the `reason` (the innermost exception class, e.g. `ReadTimeout`) and stays at warning.
+# a failure the `reason` (the innermost exception class, e.g. `ReadTimeout` or `TimeoutError`)
+# and stays at warning.
 # meiva:link agent/graph/docs/skill-recall.md
 async def peer_gate_passes(
     text: str,
@@ -256,30 +259,36 @@ async def peer_gate_passes(
         return False
     started = now()
     try:
-        decisions = await decide(
-            settings.skill_recall_model,
-            PEER_GATE_PREAMBLE + stripped[: settings.skill_recall_peer_gate_max_chars],
-            {"work": PEER_GATE_WORK},
-            catalog=catalog,
-            keys=keys,
-            usage_kind="skill_recall_peer_gate",
-            for_agent_id=agent_id,
+        decisions = await asyncio.wait_for(
+            decide(
+                settings.skill_recall_model,
+                PEER_GATE_PREAMBLE + stripped[: settings.skill_recall_peer_gate_max_chars],
+                {"work": PEER_GATE_WORK},
+                catalog=catalog,
+                keys=keys,
+                usage_kind="skill_recall_peer_gate",
+                for_agent_id=agent_id,
+                timeout=settings.skill_recall_peer_gate_deadline_seconds,
+                now=now,
+            ),
             timeout=settings.skill_recall_peer_gate_deadline_seconds,
-            now=now,
         )
-    except DecisionError as exc:
+    except (DecisionError, TimeoutError) as exc:
+        reason = (
+            "TimeoutError" if isinstance(exc, TimeoutError) else type(exc.__cause__ or exc).__name__
+        )
         logger.warning(
             "[{label}] {body}",
             label=_LABEL,
-            body=f"peer gate failed, no skill note this turn ({type(exc).__name__}: {exc})",
+            body=f"peer gate failed, failing open to skill recall ({type(exc).__name__}: {exc})",
             event="skill_recall",
             agent_id=agent_id,
             stage="peer_gate",
             outcome="failed",
             latency_ms=_elapsed_ms(started, now()),
-            reason=type(exc.__cause__ or exc).__name__,
+            reason=reason,
         )
-        return False
+        return True
     work = decisions["work"].probability("true")
     passed = work > settings.skill_recall_peer_gate_work_floor
     logger.info(

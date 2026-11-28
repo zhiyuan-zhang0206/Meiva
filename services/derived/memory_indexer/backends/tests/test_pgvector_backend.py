@@ -305,6 +305,30 @@ def test_search_topk_reports_best_chunk_and_cosine_score(backend: PGVectorBacken
     assert hit.score == pytest.approx(1.0)
 
 
+def test_search_topk_chunks_per_path_returns_top_chunks_globally_ordered(
+    backend: PGVectorBackend,
+) -> None:
+    axis = np.eye(_DIM, dtype=np.float32)
+    backend.upsert("/long.md", 1.0, "ha", axis[0], kind="body", chunk_idx=0)
+    backend.upsert("/long.md", 1.0, "ha", axis[1], kind="body", chunk_idx=1)
+    backend.upsert("/long.md", 1.0, "ha", axis[2], kind="body", chunk_idx=2)
+    backend.upsert("/mid.md", 2.0, "hb", axis[3], kind="body", chunk_idx=0)
+    backend.upsert("/far.md", 3.0, "hc", axis[4], kind="body", chunk_idx=0)
+    query = 1.0 * axis[0] + 0.8 * axis[1] + 0.2 * axis[2] + 0.9 * axis[3] + 0.1 * axis[4]
+
+    sync = backend.search_topk(query, k=2, chunks_per_path=2)
+    async_hits = asyncio.run(backend.search_topk_async(query, 2, timeout=5.0, chunks_per_path=2))
+
+    assert async_hits == sync
+    assert [(h.path, h.kind, h.chunk_idx) for h in sync] == [
+        ("/long.md", "body", 0),
+        ("/mid.md", "body", 0),
+        ("/long.md", "body", 1),
+    ]
+    with pytest.raises(ValueError, match="chunks_per_path"):
+        backend.search_topk(query, k=2, chunks_per_path=0)
+
+
 def test_search_topk_empty_table(backend: PGVectorBackend) -> None:
     assert backend.search_topk(_vec(0), k=5) == []
 

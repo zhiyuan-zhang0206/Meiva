@@ -245,6 +245,27 @@ def test_search_topk_reports_each_files_best_chunk_and_cosine_score(tmp_path: Pa
     assert hits[1].score == pytest.approx(0.5 / norm)
 
 
+def test_search_topk_returns_top_chunks_per_path_globally_ordered(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    axis = np.eye(_DIM, dtype=np.float32)
+    store.upsert("/long.md", 1.0, "ha", axis[0], kind="body", chunk_idx=0)
+    store.upsert("/long.md", 1.0, "ha", axis[1], kind="body", chunk_idx=1)
+    store.upsert("/long.md", 1.0, "ha", axis[2], kind="body", chunk_idx=2)
+    store.upsert("/mid.md", 2.0, "hb", axis[3], kind="body", chunk_idx=0)
+    store.upsert("/far.md", 3.0, "hc", axis[4], kind="body", chunk_idx=0)
+    query = 1.0 * axis[0] + 0.8 * axis[1] + 0.2 * axis[2] + 0.9 * axis[3] + 0.1 * axis[4]
+
+    hits = store.search_topk(query, k=2, chunks_per_path=2)
+
+    assert [(h.path, h.kind, h.chunk_idx) for h in hits] == [
+        ("/long.md", "body", 0),
+        ("/mid.md", "body", 0),
+        ("/long.md", "body", 1),
+    ]
+    with pytest.raises(ValueError, match="chunks_per_path"):
+        store.search_topk(query, k=2, chunks_per_path=0)
+
+
 def test_search_topk_empty_store(tmp_path: Path) -> None:
     assert _store(tmp_path).search_topk(_vec(0), k=5) == []
 

@@ -125,6 +125,24 @@ def test_search_topk_async_matches_sync(backend: NumPyBackend) -> None:
     assert sync[0].score == pytest.approx(1.0)
 
 
+def test_search_topk_chunks_per_path_roundtrips_sync_and_async(backend: NumPyBackend) -> None:
+    axis = np.eye(_DIM, dtype=np.float32)
+    backend.upsert("/multi.md", 1.0, "hm", axis[0], kind="body", chunk_idx=0)
+    backend.upsert("/multi.md", 1.0, "hm", axis[1], kind="body", chunk_idx=1)
+    backend.upsert("/multi.md", 1.0, "hm", axis[2], kind="body", chunk_idx=2)
+    query = 1.0 * axis[0] + 0.8 * axis[1] + 0.1 * axis[2]
+    try:
+        sync = backend.search_topk(query, k=10, chunks_per_path=2)
+        async_hits = asyncio.run(
+            backend.search_topk_async(query, 10, timeout=5.0, chunks_per_path=2)
+        )
+        assert async_hits == sync
+        multi_hits = [(h.kind, h.chunk_idx) for h in sync if h.path == "/multi.md"]
+        assert multi_hits == [("body", 0), ("body", 1)]
+    finally:
+        backend.delete("/multi.md")
+
+
 def test_each_backend_dials_the_uri_it_was_given(memory_search_uri: str, tmp_path: Path) -> None:
     ones = np.ones(_DIM, dtype=np.float32)
     with serve_memory_search(tmp_path / "other.npz", dim=_DIM, fingerprint=_FP) as other_uri:

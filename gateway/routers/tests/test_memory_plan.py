@@ -3,15 +3,27 @@
 
 from dataclasses import replace
 
-from gateway.routers.memory_api.memory_plan import Deadlines, SearchPlan, search_plan
+from gateway.routers.memory_api.memory_plan import (
+    CHUNKS_PER_PATH,
+    Deadlines,
+    SearchPlan,
+    search_plan,
+)
 
 BUDGET = Deadlines(configured_s=15.0, requested_s=None, backend_grace_s=0.5)
 
 
 def test_a_search_ranks_the_configured_candidate_count() -> None:
-    plan = search_plan(deadlines=BUDGET, rerank_candidates=30, exclude=())
+    plan = search_plan(deadlines=BUDGET, rerank_candidates=50, exclude=())
 
-    assert plan == SearchPlan(deadlines=BUDGET, limit=30, vector_count=30, exclude=frozenset())
+    assert plan == SearchPlan(
+        deadlines=BUDGET,
+        limit=50,
+        vector_count=50,
+        exclude=frozenset(),
+        chunks_per_path=CHUNKS_PER_PATH,
+    )
+    assert plan.chunks_per_path == 2
 
 
 def test_an_excluded_note_widens_the_vector_query_but_takes_no_candidate_slot() -> None:

@@ -148,11 +148,13 @@ class MemorySearchBackend(Protocol):
         ...
 
     # Read path (gateway).
-    def search_topk(self, query_vector: np.ndarray, k: int) -> list[ChunkHit]:
-        """The k best files, each represented by its best-scoring chunk row,
-        most similar first. Fewer than k when the index holds fewer files."""
+    def search_topk(
+        self, query_vector: np.ndarray, k: int, *, chunks_per_path: int = 1
+    ) -> list[ChunkHit]:
+        """Up to `chunks_per_path` best-scoring chunk rows from each of the `k` best files,
+        ordered by cosine similarity descending. Fewer than k files when the index holds fewer."""
         ...
 
     async def search_topk_async(
-        self, query_vector: np.ndarray, k: int, *, timeout: float
+        self, query_vector: np.ndarray, k: int, *, timeout: float, chunks_per_path: int = 1
     ) -> list[ChunkHit]: ...

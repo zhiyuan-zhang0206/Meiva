@@ -121,8 +121,10 @@ class MemoryStore:
     def all_meta(self) -> dict[str, tuple[float, str, str]]:
         return self._snapshot.all_meta()
 
-    def search_topk(self, query_vector: np.ndarray, k: int) -> list[ChunkHit]:
-        return self._snapshot.search_topk(query_vector, k)
+    def search_topk(
+        self, query_vector: np.ndarray, k: int, *, chunks_per_path: int = 1
+    ) -> list[ChunkHit]:
+        return self._snapshot.search_topk(query_vector, k, chunks_per_path=chunks_per_path)
 
     def stats(self) -> tuple[int, float | None]:
         snapshot = self._snapshot
