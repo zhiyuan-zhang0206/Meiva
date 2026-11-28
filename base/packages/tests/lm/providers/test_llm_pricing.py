@@ -87,8 +87,11 @@ def test_pricing_catalog_schema_v2_vendor_lock() -> None:
     # first, but a new model reusing a registered vendor needs no test edit.
     assert {entry["vendor"] for entry in models.values()} <= {
         "anthropic",
+        "baseten",
         "deepseek",
         "google",
+        "liquid",
+        "nace",
         "openai",
         "xiaomi",
         "moonshot",

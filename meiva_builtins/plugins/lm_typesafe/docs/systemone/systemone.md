@@ -1,8 +1,8 @@
 # SystemOne Decision Services
 
-`lm_typesafe` owns Jev and optional local SystemOne services under the
+`lm_typesafe` owns hosted SystemOne decision services (TypeSafe Jev, Liquid AI, Baseten, and Nace.AI) plus optional local SystemOne services under the
 [Decision Models](../../../../../base/lm/docs/decision-models.md) contract. Inference libraries stay
-outside Meiva. Defaults preserve Jev and Memory thresholds; registering a local
+outside Meiva. Defaults preserve existing selections; registering a local
 model alone changes no selection.
 
 ## Configuration and catalog identity
@@ -71,8 +71,9 @@ Input token counts still come from the service and produce ordinary usage rows.
 ## Supported wire protocol
 
 The client sends one `POST` with `model`, shared text `state`, and `questions`
-keyed by Meiva question ID. The plugin's shared `systemone.py` codec follows the
-[TypeSafe wire API](https://docs.typesafe.ai/api) for both hosted and local calls:
+keyed by Meiva question ID. Both hosted and local calls use the shared
+`base/lm/catalog/decide/systemone.py` codec following the
+[TypeSafe wire API](https://docs.typesafe.ai/api):
 
 - `YesNo`: `type: noul`, `instructions`, and `criteria` with `true` / `false`.
   The response's numeric `noul` is P(true); P(false) is its complement.

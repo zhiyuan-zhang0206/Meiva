@@ -8,6 +8,9 @@
   "contributions": {
     "decisionProviders": [
       "jev-",
+      "liquid-",
+      "baseten-",
+      "drex-",
       "local-decision-"
     ],
     "config": {

@@ -800,6 +800,9 @@ whether a restart is required — see
 | `MIMO_API_KEY` | this provider's own developer console |
 | `DASHSCOPE_API_KEY` | bailian.console.aliyun.com -> API-KEY |
 | `TYPESAFE_API_KEY` | TypeSafe console -> API keys (Jev decision models) |
+| `LIQUID_API_KEY` | console.liquid.ai -> Dashboard -> API Keys (Liquid d1 decision models) |
+| `BASETEN_API_KEY` | app.baseten.co -> Settings -> API keys (Baseten bison-1 decision model) |
+| `NACE_API_KEY` | console.nace.ai -> API Keys (Nace Drex decision models) |
 | `BRAVE_API_KEY` | api-dashboard.search.brave.com |
 | `JINA_API_KEY` | jina.ai -> API keys |
 | `WANDB_API_KEY` | wandb.ai -> Settings -> API keys |

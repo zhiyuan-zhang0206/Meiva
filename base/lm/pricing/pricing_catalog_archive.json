@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "catalog_version": "2026-11-18-gpt-6.2-sol-and-astra",
+  "catalog_version": "2026-11-29-decision-providers-liquid-baseten-nace",
   "currency": "USD",
   "unit_tokens": 1000000,
   "models": {
@@ -2035,6 +2035,98 @@
               "rates": {
                 "input": "0.10",
                 "cache_read": "0.10",
+                "output": "0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "drex-max-v1.2": {
+      "vendor": "nace",
+      "source_url": "https://console.nace.ai/docs/drex/reference/pricing",
+      "source_checked_at": "2026-11-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.03",
+                "cache_read": "0.03",
+                "output": "0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "baseten-bison-1": {
+      "vendor": "baseten",
+      "source_url": "https://www.baseten.co/library/bison-1/",
+      "source_checked_at": "2026-11-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.10",
+                "cache_read": "0.10",
+                "output": "0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "liquid-d1.2": {
+      "vendor": "liquid",
+      "source_url": "https://docs.liquid.ai/lfm/models/d1",
+      "source_checked_at": "2026-11-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.02",
+                "cache_read": "0.02",
+                "output": "0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "liquid-d1.2-ultra": {
+      "vendor": "liquid",
+      "source_url": "https://docs.liquid.ai/lfm/models/d1",
+      "source_checked_at": "2026-11-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.042",
+                "cache_read": "0.042",
                 "output": "0"
               },
               "utc_daily_overrides": []

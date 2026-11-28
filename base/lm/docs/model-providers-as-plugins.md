@@ -61,7 +61,7 @@ The repository ships this default enabled set:
 | `lm_google` | `gemini-` | `ChatGoogleGenerativeAI` | `lm_google` (`google_genai`) |
 | `lm_moonshot` | `kimi-` | `ChatMoonshot` | `lm_moonshot` (`moonshot`) |
 | `lm_openai` | `gpt-` | `ChatOpenAI` Responses API | `lm_openai` (`openai`) |
-| `lm_typesafe` | `jev-` (decision only) | none; HTTP decision binding | none |
+| `lm_typesafe` | `jev-`, `liquid-`, `baseten-`, `drex-`, `local-decision-` (decision only) | none; HTTP SystemOne decision bindings | none |
 | `lm_xiaomi` | `mimo-` | `ReasoningContentChatModel` | `lm_openai` (`openai`) |
 | `lm_zhipu` | `glm-` | `ReasoningContentChatModel` | `lm_openai` (`openai`) |
 
@@ -190,7 +190,7 @@ adding a provider.
   the contract and an all-enabled default set, not fallback providers.
 - **Tests:** provider contract tests lock duplicate/nested-prefix rejection,
   immediate model visibility, the exact default plugin set, zero-provider
-  startup failure, all 57 model/vendor mappings, archive/plugin price
+  startup failure, all 61 model/vendor mappings, archive/plugin price
   equivalence, stop-vocabulary ownership, and gateway model views.
 
 ## Alternatives rejected

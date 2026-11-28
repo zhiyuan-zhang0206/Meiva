@@ -217,28 +217,50 @@ def test_every_decision_model_needs_a_price_and_the_prefix() -> None:
 
 def test_repo_catalog_registers_builtin_decision_providers() -> None:
     catalog = build_model_catalog(home=meiva_home())
-
-    assert set(catalog.decision_models) == {
-        "jev-1.13.0",
-        "gpt-6-luna-decisions",
-        "gemini-decision-1",
+    expected_specs: dict[str, tuple[int, int, frozenset[str]]] = {
+        "jev-1.13.0": (32_000, 64_000, frozenset()),
+        "liquid-d1.2-ultra": (65_536, 65_536, frozenset({"image", "audio"})),
+        "liquid-d1.2": (65_536, 65_536, frozenset({"image", "audio"})),
+        "baseten-bison-1": (131_072, 131_072, frozenset({"image"})),
+        "drex-max-v1.2": (262_144, 262_144, frozenset({"image"})),
+        "gpt-6-luna-decisions": (272_000, 272_000, frozenset({"image"})),
+        "gemini-decision-1": (256_000, 256_000, frozenset({"image", "audio", "video", "pdf"})),
     }
+
+    assert set(catalog.decision_models) == set(expected_specs)
     assert {p.key_env for p in catalog.decision_providers.values()} == {
         "TYPESAFE_API_KEY",
         "OPENAI_API_KEY",
         "LOCAL_DECISION_API_KEY",
         "GEMINI_API_KEY",
+        "LIQUID_API_KEY",
+        "BASETEN_API_KEY",
+        "NACE_API_KEY",
     }
-    assert catalog.decision_models["jev-1.13.0"].context_window == 32_000
-    assert catalog.decision_models["jev-1.13.0"].request_limit == 64_000
-    assert catalog.decision_models["jev-1.13.0"].media_types == frozenset()
-    assert catalog.decision_models["gpt-6-luna-decisions"].media_types == frozenset({"image"})
-    assert not {"jev-1.13.0", "gpt-6-luna-decisions", "gemini-decision-1"} & set(catalog.models)
-    assert "jev-1.13.0" not in str(catalog.supported_models)
+    actual_specs = {
+        model_id: (spec.context_window, spec.request_limit, spec.media_types)
+        for model_id, spec in catalog.decision_models.items()
+    }
+    assert actual_specs == expected_specs
+    assert not set(catalog.decision_models) & set(catalog.models)
+    supported_text = str(catalog.supported_models)
+    assert all(model_id not in supported_text for model_id in expected_specs)
 
 
-@pytest.mark.parametrize(("model", "rate"), [("jev-1.13.0", 0.042), ("gpt-6-luna-decisions", 0.10)])
-def test_repo_decision_prices_are_input_only_with_provenance(model: str, rate: float) -> None:
+@pytest.mark.parametrize(
+    ("model", "rate", "checked_at"),
+    [
+        ("jev-1.13.0", 0.042, "2026-10-11"),
+        ("gpt-6-luna-decisions", 0.10, "2026-10-11"),
+        ("liquid-d1.2-ultra", 0.042, "2026-11-29"),
+        ("liquid-d1.2", 0.02, "2026-11-29"),
+        ("baseten-bison-1", 0.10, "2026-11-29"),
+        ("drex-max-v1.2", 0.03, "2026-11-29"),
+    ],
+)
+def test_repo_decision_prices_are_input_only_with_provenance(
+    model: str, rate: float, checked_at: str
+) -> None:
     catalog = build_model_catalog(home=meiva_home())
 
     rates = catalog.prices.rates_at(model, None, 1_000)
@@ -246,4 +268,4 @@ def test_repo_decision_prices_are_input_only_with_provenance(model: str, rate: f
     assert rates.as_tuple() == (rate, rate, 0.0)
     provenance = catalog.prices.provenance(model)
     assert provenance is not None
-    assert provenance[1] == "2026-10-11"
+    assert provenance[1] == checked_at
