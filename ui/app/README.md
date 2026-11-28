@@ -30,9 +30,20 @@ Desktop auto-login reads `MEIVA_CLUSTER_SECRET` from `$MEIVA_HOME/.env` only whe
 For a production desktop bundle:
 
 ```bash
+python3 ui/app/macos/bundle_icons.py compile \
+  --icon ui/app/src-tauri/icons/AppIcon.icon \
+  --tauri-config ui/app/src-tauri/tauri.conf.json \
+  --out-dir /tmp/meiva-macos-icon
 cd ui/app
-cargo tauri build
+cargo tauri build --config /tmp/meiva-macos-icon/tauri.macos-icon.conf.json
 ```
+
+`bundle_icons.py compile` runs Xcode 26+ `xcrun actool` with stdin redirected
+from `/dev/null` to compile `AppIcon.icon` into `Assets.car` and emits a Tauri
+config overlay that hands the compiled catalog to `tauri-bundler` (which copies
+`Assets.car` into `Contents/Resources/` and writes `CFBundleIconName`). On a
+machine without Xcode 26+, `cargo tauri build` still bundles the legacy
+`icon.icns` fallback.
 
 The updater public key is checked into `tauri.conf.json`; its private key is
 never stored in this repository. Use Tauri's `TAURI_SIGNING_PRIVATE_KEY` and
@@ -42,11 +53,25 @@ path.
 
 ## Icons
 
-Desktop bundles and the tray item use the brand `M` monogram assets under
-`src-tauri/icons/` (`32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.icns`,
-`icon.ico`, and `icon.png`). Android launcher icons (`mipmap-*` and the
-Coal Black `#292824` `ic_launcher_background.xml`) live under `android/res/`
-and are copied into the generated Gradle project by `android/apply_overlay.py`.
+- **macOS 26+ adaptive app icon**: `src-tauri/icons/AppIcon.icon/` (Icon
+  Composer `icon.json` + `Assets/M.svg`, matching `ui/web/src/app/icon.svg`):
+  pure white `#FFFFFF` plate in Light appearance and Coal Black `#292824` plate
+  in Dark appearance with the `#ED8755` brand `M`. Compiled to `Assets.car` at
+  bundle time by `macos/bundle_icons.py` on `macos-26` (Xcode 26+) runners and
+  verified by `macos/bundle_icons.py verify`.
+- **Legacy macOS & DMG fallback**: `src-tauri/icons/icon.icns`, built from an
+  Apple HIG `824×824` white superellipse plate on a `1024×1024` canvas with a
+  subtle drop shadow and centered `#ED8755` `M`.
+- **macOS menu bar tray icon**: `src-tauri/icons/tray-template.png` (`44×44` @2x
+  monochrome black silhouette on transparent background), loaded explicitly in
+  `src-tauri/src/desktop.rs` with `TrayIconBuilder::icon_as_template(true)` so
+  macOS renders it white on dark menu bars and dark on light menu bars.
+- **Cross-platform window/tray PNGs & Windows ICO**: `32x32.png`, `128x128.png`,
+  `128x128@2x.png`, `icon.png`, and `icon.ico` keep the transparent `#ED8755`
+  monogram.
+- **Android launcher icons**: `mipmap-*` and the Coal Black `#292824`
+  `ic_launcher_background.xml` live under `android/res/` and are copied into the
+  generated Gradle project by `android/apply_overlay.py`.
 
 ## Android
 
@@ -123,6 +148,9 @@ cargo test
 cargo check --target aarch64-linux-android
 cd ../../..
 .venv/bin/pytest tests/ui/test_android_overlay.py \
+  tests/ui/test_app_ci.py \
+  tests/ui/test_app_release_workflow.py \
+  tests/ui/test_macos_icons.py \
   scripts/codegen/tests/test_build_app_update_manifest.py \
   scripts/codegen/tests/test_build_android_release.py -q
 ```

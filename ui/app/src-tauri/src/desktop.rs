@@ -16,6 +16,9 @@ const MENU_AUTOSTART: &str = "autostart";
 const MENU_UPDATE: &str = "update";
 const MENU_QUIT: &str = "quit";
 
+#[cfg(target_os = "macos")]
+const MACOS_TRAY_TEMPLATE_ICON: &[u8] = include_bytes!("../icons/tray-template.png");
+
 /// Bring the window back from the tray.
 pub fn show_main_window(app: &AppHandle) {
     match app.get_webview_window(MAIN_WINDOW) {
@@ -85,6 +88,12 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             }
         })
         .on_menu_event(on_menu_event);
+    #[cfg(target_os = "macos")]
+    {
+        let icon = tauri::image::Image::from_bytes(MACOS_TRAY_TEMPLATE_ICON)?;
+        tray = tray.icon(icon).icon_as_template(true);
+    }
+    #[cfg(not(target_os = "macos"))]
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
@@ -230,5 +239,41 @@ pub fn show_notification(
         .show()
     {
         log::error!("could not show a notification: {err}");
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::MACOS_TRAY_TEMPLATE_ICON;
+
+    #[test]
+    fn macos_tray_icon_is_a_valid_monochrome_template_png() {
+        let image = tauri::image::Image::from_bytes(MACOS_TRAY_TEMPLATE_ICON)
+            .expect("embedded macOS tray template PNG must decode");
+        assert_eq!((image.width(), image.height()), (44, 44));
+
+        let mut has_transparent = false;
+        let mut has_opaque = false;
+        for pixel in image.rgba().chunks_exact(4) {
+            let [r, g, b, a] = [pixel[0], pixel[1], pixel[2], pixel[3]];
+            if a == 0 {
+                has_transparent = true;
+            } else {
+                has_opaque = true;
+                assert_eq!(
+                    (r, g, b),
+                    (0, 0, 0),
+                    "template image pixels must be pure black with shape encoded in alpha"
+                );
+            }
+        }
+        assert!(
+            has_transparent,
+            "template icon must have a transparent background"
+        );
+        assert!(
+            has_opaque,
+            "template icon must contain visible glyph pixels"
+        );
     }
 }
