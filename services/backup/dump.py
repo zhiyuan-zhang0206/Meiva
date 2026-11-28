@@ -14,15 +14,18 @@
 # UTC timestamps. Retention orders those timestamps independently of host DST.
 #
 # Local dumps guard against bad migrations / accidental deletes / DB
-# corruption. `run_backup` is `dump -> encrypt -> prune`; the dump never leaves
-# this machine (see `docs/decisions/data/database/2026-11-12-no-offsite-postgres-backup.md`).
+# corruption. `run_backup` streams `pg_dump | openssl enc` directly into an
+# encrypted partial, then renames and prunes; no plaintext dump file ever
+# touches disk, and the dump never leaves this machine (see
+# `docs/decisions/data/database/2026-11-12-no-offsite-postgres-backup.md`).
 # The dump uses PostgreSQL's compressed custom format.
 #
 # The LangGraph checkpoint tables (`checkpoint_blobs`, `checkpoints`, and
 # `checkpoint_writes`) are the only copy of conversation history: messages, tool
 # outputs, and compaction segments all live there. Every daily dump includes them.
-# The custom dump is encrypted before publication, so the local artifact contains the
-# complete recoverable database without storing plaintext conversation data at rest.
+# The custom dump is encrypted on the fly before publication, so the local artifact
+# contains the complete recoverable database without storing plaintext conversation
+# data at rest.
 #
 # Only files matching `services.backup.artifact.names` are managed (counted
 # for due-ness, pruned); a hand-made dump parked in the same directory is never
@@ -33,9 +36,9 @@
 from __future__ import annotations
 
 import logging
+import signal
 import subprocess
 import threading
-import time
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
@@ -56,7 +59,7 @@ from base.paths.private_dir import ensure_private_dir
 from services.backup.artifact import passphrase as backup_passphrase
 from services.backup.artifact.intermediates import sweep_closed_partials
 from services.backup.artifact.names import DUMP_NAME_RE, stamp_utc
-from services.backup.dump_lines import beat_line, size_breakdown, started_line
+from services.backup.dump_lines import size_breakdown
 from services.backup.dump_plan import (
     DumpFiles,
     decrypt_argv,
@@ -67,6 +70,7 @@ from services.backup.dump_plan import (
     target_files,
 )
 from services.backup.layout import BackupTree
+from services.backup.pipeline import PipeProgress, PipeStage, low_priority_command, run_pipe
 
 _log = logging.getLogger(__name__)
 
@@ -181,7 +185,7 @@ def decrypt_artifact(
     key_file = backup_passphrase.write_key_file(custom_dump.parent, tree.home)
     try:
         proc = subprocess.run(  # noqa: S603
-            decrypt_argv(key_file, artifact, custom_dump),
+            low_priority_command(decrypt_argv(key_file, artifact, custom_dump)),
             capture_output=True,
             check=False,
             env=env,
@@ -194,94 +198,26 @@ def decrypt_artifact(
             key_file.unlink(missing_ok=True)
 
 
-# A one-line progress report, called at most every `PROGRESS_INTERVAL_S` while a
-# long, otherwise-silent pipeline stage runs (see `run_with_progress`).
+# A one-line progress report, called at most every `PROGRESS_INTERVAL_S` while the
+# streamed dump+encryption pipeline runs (see `services.backup.pipeline.run_pipe`).
 _ProgressSink = Callable[[str], None]
-
-
-# meiva:note
-# Bytes a child's output file holds — None when it cannot be read.
-def _written_bytes(size_path: Path | None) -> int | None:
-    if size_path is None:
-        return None
-    try:
-        return size_path.stat().st_size
-    except OSError:
-        return None
-
-
-# meiva:note
-# `subprocess.run(argv, capture_output=True, check=False)` that narrates its wait.
-#
-# With `progress=None` this is exactly `subprocess.run`. With a sink, one line
-# names the child's bound and one every `interval_s` carries the
-# elapsed time and the bytes `size_path` holds, so a caller's operator sees a
-# long silent dump or encryption alive until its own `timeout_s`.
-#
-# Like `subprocess.run`, expiry or any interruption kills and reaps the child
-# before raising, so its output never has a live writer afterwards.
-def run_with_progress(
-    argv: list[str],
-    *,
-    timeout_s: float,
-    label: str,
-    progress: _ProgressSink | None,
-    env: Mapping[str, str],
-    size_path: Path | None = None,
-    interval_s: float = PROGRESS_INTERVAL_S,
-) -> subprocess.CompletedProcess[bytes]:
-    if progress is None:
-        return subprocess.run(  # noqa: S603
-            argv, capture_output=True, check=False, env=dict(env), timeout=timeout_s
-        )
-    started = time.monotonic()
-    progress(started_line(label, timeout_s))
-    with subprocess.Popen(  # noqa: S603
-        argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=dict(env)
-    ) as proc:
-        try:
-            stdout, stderr = _narrated_wait(
-                proc, argv, timeout_s, started, (label, progress, size_path), interval_s
-            )
-        except BaseException:
-            proc.kill()
-            raise  # `Popen.__exit__` reaps it.
-        return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
-
-
-def _narrated_wait(
-    proc: subprocess.Popen[bytes],
-    argv: list[str],
-    timeout_s: float,
-    started: float,
-    narration: tuple[str, _ProgressSink, Path | None],
-    interval_s: float,
-) -> tuple[bytes, bytes]:
-    label, progress, size_path = narration
-    while True:
-        remaining_s = timeout_s - (time.monotonic() - started)
-        if remaining_s <= 0:
-            raise subprocess.TimeoutExpired(argv, timeout_s)
-        try:
-            return proc.communicate(timeout=min(interval_s, remaining_s))
-        except subprocess.TimeoutExpired:
-            progress(beat_line(label, time.monotonic() - started, _written_bytes(size_path)))
 
 
 # meiva:note
 # Dump the cluster DB into the managed pool and prune; return the dump path.
 #
-# Plaintext and encrypted intermediates use `.partial` names; only the
-# encrypted custom-format artifact is published after every pipeline step
-# succeeds. A failed step removes its intermediates once its tool is reaped.
+# The encrypted intermediate uses a `.partial` name (no plaintext dump file
+# touches disk); only the encrypted custom-format artifact is published after
+# the streamed `pg_dump | openssl enc` pipeline succeeds. A failed run removes
+# its partial once both children are reaped.
 # `staging` writes into a scheduled operation's private controls instead
 # and leaves publication and pruning to that operation's controller.
 #
 # `timeout_s` lets bounded callers use a tighter ceiling than the daily
 # backup default.
 #
-# `progress` narrates the stages that may run for minutes without writing
-# anything (`pg_dump` and the encryption pass) — see `run_with_progress`.
+# `progress` narrates the streamed `pg_dump | openssl enc` pipeline while it
+# runs — see `services.backup.pipeline.run_pipe`.
 def run_backup(
     now: datetime,
     *,
@@ -392,12 +328,10 @@ class _Bound:
 # meiva:note
 # Write one managed dump while `backup_lock` is held.
 #
-# Pipeline: `pg_dump --format=custom --compress=zstd:3` (the custom archive
-# compresses in-dump; there is no separate gzip stage), then AES-CBC
-# encryption. `bound.timeout_s` bounds every subprocess; the caller owns the lock.
-#
-# `bound.progress` narrates the two stages that may run for minutes without writing
-# anything: `pg_dump` and the encryption pass (see `run_with_progress`).
+# Pipeline: `pg_dump --format=custom --compress=zstd:3` streamed over a pipe into
+# AES-256-CBC encryption (`openssl enc`), both wrapped with idle I/O and lowest CPU
+# priority. No plaintext dump ever lands on disk; `bound.timeout_s` bounds the whole
+# pipeline, and the caller owns the lock.
 def run_locked_backup(
     now: datetime,
     *,
@@ -414,15 +348,14 @@ def run_locked_backup(
     dbname = str(conninfo_to_dict(db_url)["dbname"])
     _log.info("[backup] db composition: %s", db_size_breakdown(db_url))
     files = target_files(directory, dbname, now, {entry.name for entry in directory.iterdir()})
-    files.dump_partial.touch(mode=0o600, exist_ok=False)
+    files.encrypted_partial.touch(mode=0o600, exist_ok=False)
     try:
         _dump_and_encrypt(files, db_conninfo, password, tree, bound, env)
         files.encrypted_partial.rename(files.target)
     finally:
-        # Every tool below is a reaped direct child once control returns here,
-        # so its plaintext output has no live writer and never outlives the run.
-        for partial in (files.dump_partial, files.encrypted_partial):
-            partial.unlink(missing_ok=True)
+        # Both pipeline children are killed and reaped before control returns here,
+        # so the partial has no live writer and never outlives a failed run.
+        files.encrypted_partial.unlink(missing_ok=True)
     ensure_private_file(files.target)
     return files.target
 
@@ -435,37 +368,41 @@ def _dump_and_encrypt(
     bound: _Bound,
     env: Mapping[str, str],
 ) -> None:
-    files.dump_partial.chmod(0o600)
-    # The scheduler owns this subprocess in its own process, so its bound
-    # cannot delay watchdog supervision. Expiry kills the child and
-    # TimeoutExpired lets the scheduler schedule its retry.
-    proc = run_with_progress(
-        pg_dump_argv(str(pg_tool("pg_dump", home=tree.home)), files.dump_partial, db_conninfo),
-        timeout_s=bound.timeout_s,
-        label="pg_dump",
-        progress=bound.progress,
-        env=pg_dump_env(password),
-        size_path=files.dump_partial,
-        interval_s=bound.interval_s,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(f"pg_dump exited {proc.returncode}")
-
-    files.encrypted_partial.touch(mode=0o600, exist_ok=False)
     files.encrypted_partial.chmod(0o600)
-    key_file = backup_passphrase.write_key_file(files.dump_partial.parent, tree.home)
-    try:
-        proc = run_with_progress(
-            encrypt_argv(key_file, files.dump_partial, files.encrypted_partial),
-            timeout_s=bound.timeout_s,
-            label="backup encryption",
-            progress=bound.progress,
-            env=env,
+    key_file = backup_passphrase.write_key_file(files.encrypted_partial.parent, tree.home)
+    progress = (
+        PipeProgress(
+            label="pg_dump | backup encryption",
+            sink=bound.progress,
             size_path=files.encrypted_partial,
             interval_s=bound.interval_s,
         )
-        if proc.returncode != 0:
-            raise RuntimeError(f"backup encryption exited {proc.returncode}")
+        if bound.progress is not None
+        else None
+    )
+    try:
+        result = run_pipe(
+            PipeStage(
+                argv=low_priority_command(
+                    pg_dump_argv(str(pg_tool("pg_dump", home=tree.home)), db_conninfo)
+                ),
+                env=pg_dump_env(password),
+            ),
+            PipeStage(
+                argv=low_priority_command(encrypt_argv(key_file, files.encrypted_partial)),
+                env=env,
+            ),
+            timeout_s=bound.timeout_s,
+            progress=progress,
+        )
+        if result.downstream_failed_first or (
+            result.downstream_returncode != 0 and result.upstream_returncode == -signal.SIGPIPE
+        ):
+            raise RuntimeError(f"backup encryption exited {result.downstream_returncode}")
+        if result.upstream_returncode != 0:
+            raise RuntimeError(f"pg_dump exited {result.upstream_returncode}")
+        if result.downstream_returncode != 0:
+            raise RuntimeError(f"backup encryption exited {result.downstream_returncode}")
     finally:
         with suppress(OSError):
             key_file.unlink(missing_ok=True)

@@ -5,9 +5,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-__all__ = ["beat_line", "restore_failure_message", "size_breakdown", "started_line"]
+__all__ = [
+    "beat_line",
+    "is_pg_restore_header_error",
+    "restore_failure_message",
+    "restore_header_failure_message",
+    "size_breakdown",
+    "started_line",
+]
 
 _MIB = 2**20
+_PG_RESTORE_HEADER_MAGIC_ERROR = b"did not find magic string in file header"
 
 
 # meiva:note
@@ -55,6 +63,20 @@ def restore_failure_message(returncode: int, stderr: bytes | None, base: Path, f
         f"({free} free). If the server closed "
         f"the connection mid-copy, the scratch base ran out of room — free space on "
         f"{base} or point MEIVA_PG_THROWAWAY_BASE at a larger volume."
+    )
+    stderr_tail = "\n".join((stderr or b"").decode(errors="replace").splitlines()[-5:])
+    return f"{hint}\npg_restore stderr tail:\n{stderr_tail}" if stderr_tail else hint
+
+
+def is_pg_restore_header_error(stderr: bytes) -> bool:
+    return _PG_RESTORE_HEADER_MAGIC_ERROR in stderr
+
+
+def restore_header_failure_message(returncode: int, stderr: bytes | None) -> str:
+    hint = (
+        f"pg_restore exited {returncode} before reading a valid custom-archive header "
+        "(likely a backup passphrase mismatch or corrupted ciphertext header; openssl "
+        "stopped on a closed pipe before reaching the end of the artifact)."
     )
     stderr_tail = "\n".join((stderr or b"").decode(errors="replace").splitlines()[-5:])
     return f"{hint}\npg_restore stderr tail:\n{stderr_tail}" if stderr_tail else hint

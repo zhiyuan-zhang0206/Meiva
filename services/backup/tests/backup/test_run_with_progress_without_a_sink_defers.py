@@ -12,6 +12,7 @@ import pytest
 from base.native_process.os_platform import LockTimeoutError
 from services.backup import dump as backup
 from services.backup.layout import BackupTree
+from services.backup.pipeline import PipeProgress, PipeStage, run_pipe
 from services.backup.tests.support import minted_tree
 from services.backup.tests.test_backup import (
     await_backup_lock_holder,
@@ -23,6 +24,14 @@ _TRY_LOCK = Path(__file__).parent.parent / "child_try_lock.py"
 
 def _run_child_stage(argv: list[str]) -> int:
     mode = argv[1]
+    if mode == "noop":
+        return 0
+    if mode == "emit-ok":
+        sys.stdout.write("ok")
+        sys.stdout.flush()
+        return 0
+    if mode == "expect-ok":
+        return 0 if sys.stdin.read() == "ok" else 1
     if mode == "slow":
         out = Path(argv[2])
         for _ in range(30):
@@ -43,12 +52,15 @@ if __name__ == "__main__":
 
 
 def test_run_with_progress_without_a_sink_is_a_plain_subprocess_run() -> None:
-    result = backup.run_with_progress(
-        [sys.executable, "--version"], timeout_s=30.0, label="python", progress=None, env={}
+    result = run_pipe(
+        PipeStage([sys.executable, __file__, "emit-ok"], {}),
+        PipeStage([sys.executable, __file__, "expect-ok"], {}),
+        timeout_s=30.0,
+        progress=None,
     )
 
-    assert result.returncode == 0
-    assert result.stdout.startswith(b"Python ")
+    assert result.upstream_returncode == 0
+    assert result.downstream_returncode == 0
 
 
 def test_run_with_progress_heartbeats_while_a_slow_child_runs(tmp_path: Path) -> None:
@@ -56,17 +68,15 @@ def test_run_with_progress_heartbeats_while_a_slow_child_runs(tmp_path: Path) ->
     out.write_bytes(b"")
     lines: list[str] = []
 
-    proc = backup.run_with_progress(
-        [sys.executable, __file__, "slow", str(out)],
+    result = run_pipe(
+        PipeStage([sys.executable, __file__, "noop"], {}),
+        PipeStage([sys.executable, __file__, "slow", str(out)], {}),
         timeout_s=120.0,
-        label="pg_dump",
-        progress=lines.append,
-        env={},
-        size_path=out,
-        interval_s=0.2,
+        progress=PipeProgress(label="pg_dump", sink=lines.append, size_path=out, interval_s=0.2),
     )
 
-    assert proc.returncode == 0
+    assert result.upstream_returncode == 0
+    assert result.downstream_returncode == 0
     assert lines[0] == "pg_dump started (bounded at 2 min)"
     beats = lines[1:]
     assert len(beats) >= 3, f"expected a beat per interval, got {lines}"
@@ -82,13 +92,11 @@ def test_run_with_progress_timeout_still_kills_the_child(tmp_path: Path) -> None
     started = time.monotonic()
 
     with pytest.raises(subprocess.TimeoutExpired):
-        backup.run_with_progress(
-            [sys.executable, __file__, "hung", str(marker)],
+        run_pipe(
+            PipeStage([sys.executable, __file__, "hung", str(marker)], {}),
+            PipeStage([sys.executable, __file__, "hung", str(marker)], {}),
             timeout_s=1.0,
-            label="pg_dump",
-            progress=lines.append,
-            env={},
-            interval_s=0.2,
+            progress=PipeProgress(label="pg_dump", sink=lines.append, interval_s=0.2),
         )
 
     assert time.monotonic() - started < 10
@@ -98,7 +106,7 @@ def test_run_with_progress_timeout_still_kills_the_child(tmp_path: Path) -> None
     assert not marker.exists(), "the killed child must never complete its work"
 
 
-def test_run_backup_narrates_both_silent_stages_through_progress(
+def test_run_backup_narrates_streamed_dump_and_encryption_through_progress(
     tmp_path: Path, db_url: str
 ) -> None:
     tree = minted_tree(tmp_path)
@@ -116,8 +124,7 @@ def test_run_backup_narrates_both_silent_stages_through_progress(
     assert path.exists()
     minutes = backup.DUMP_TIMEOUT_S / 60
     assert lines == [
-        f"pg_dump started (bounded at {minutes:.0f} min)",
-        f"backup encryption started (bounded at {minutes:.0f} min)",
+        f"pg_dump | backup encryption started (bounded at {minutes:.0f} min)",
     ]
 
 
@@ -192,6 +199,6 @@ def test_run_backup_holds_the_lock_while_its_stages_run(tmp_path: Path, db_url: 
         env=dict(os.environ),
     )
 
-    assert probes == [("pg_dump", 7), ("backup encryption", 7)]
+    assert probes == [("pg_dump | backup encryption", 7)]
     with backup.backup_lock(tree, timeout_s=0):
         pass

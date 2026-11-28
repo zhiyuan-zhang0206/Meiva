@@ -156,12 +156,15 @@ def foreground_stop_argv(
             raise TypeError("foreground Postgres requires an argv list")
         command.append(arg)
     try:
-        data = command[command.index("-D") + 1]
+        data_flag_index = command.index("-D")
+        data = command[data_flag_index + 1]
     except (ValueError, IndexError) as exc:
         raise ValueError(
             "foreground Postgres must name its private data directory with -D"
         ) from exc
-    pg_ctl = Path(command[0]).with_name("pg_ctl")
+    if data_flag_index == 0:
+        raise ValueError("foreground Postgres must name its postgres binary before -D")
+    pg_ctl = Path(command[data_flag_index - 1]).with_name("pg_ctl")
     return [
         str(pg_ctl),
         "-D",

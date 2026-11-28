@@ -22,6 +22,7 @@ from services.backup.dump_plan import (
     prune_victims,
     target_files,
 )
+from services.backup.pipeline import low_priority_argv, pg_restore_argv
 
 _DIR = Path("/backups/db")
 
@@ -41,10 +42,9 @@ def test_the_dump_name_is_stamped_in_utc_whatever_zone_the_instant_carries() -> 
     assert files.target == _DIR / "meiva-20260609T190000Z.dump.enc"
 
 
-def test_the_two_intermediates_are_named_after_the_artifact() -> None:
+def test_the_encrypted_partial_is_named_after_the_artifact() -> None:
     files = target_files(_DIR, "meiva", _at(2026, 8, 8, 10), frozenset())
 
-    assert files.dump_partial == _DIR / "meiva-20260808T100000Z.dump.partial"
     assert files.encrypted_partial == _DIR / "meiva-20260808T100000Z.dump.enc.partial"
 
 
@@ -65,16 +65,15 @@ def test_sixty_taken_seconds_in_a_row_are_a_fault() -> None:
 
 # meiva:note
 # The recoverable dump keeps the checkpoint tables: they are the sole copy of conversation history.
-def test_pg_dump_compresses_in_dump_and_excludes_no_table() -> None:
-    argv = pg_dump_argv(
-        "/pg/bin/pg_dump", _DIR / "x.dump.partial", "dbname=whatever host=db.example"
-    )
+# It writes to stdout (no `--file`) so `openssl enc` encrypts it in-flight without a plaintext file.
+def test_pg_dump_compresses_in_dump_streams_to_stdout_and_excludes_no_table() -> None:
+    argv = pg_dump_argv("/pg/bin/pg_dump", "dbname=whatever host=db.example")
 
     assert argv[0] == "/pg/bin/pg_dump"
     assert "--format=custom" in argv
     assert "--compress=zstd:3" in argv
+    assert "--file" not in argv
     assert not [arg for arg in argv if arg.startswith("--exclude")]
-    assert argv[argv.index("--file") + 1] == str(_DIR / "x.dump.partial")
     assert argv[argv.index("--dbname") + 1] == "dbname=whatever host=db.example"
 
 
@@ -90,7 +89,7 @@ def test_the_password_travels_only_in_the_child_environment() -> None:
         "port": "5432",
         "user": "backup",
     }
-    assert sentinel not in " ".join(pg_dump_argv("pg_dump", _DIR / "x", conninfo))
+    assert sentinel not in " ".join(pg_dump_argv("pg_dump", conninfo))
     assert pg_dump_env(sentinel) == {"PGPASSWORD": sentinel}
 
 
@@ -107,13 +106,75 @@ def test_a_dump_without_a_password_gets_an_empty_environment() -> None:
 def test_encryption_and_decryption_are_one_cipher_with_the_key_in_a_file() -> None:
     key, source, out = Path("/k"), Path("/in"), Path("/out")
 
-    encrypt = encrypt_argv(key, source, out)
-    decrypt = decrypt_argv(key, source, out)
+    encrypt = encrypt_argv(key, out)
+    decrypt_stream = decrypt_argv(key, source)
+    decrypt_file = decrypt_argv(key, source, out)
 
     assert {"enc", "-aes-256-cbc", "-pbkdf2", "-salt", "-kfile"}.issubset(encrypt)
     assert "-d" not in encrypt
-    assert decrypt == [*encrypt[:2], "-d", *encrypt[2:]]
+    assert "-in" not in encrypt
+    assert encrypt[encrypt.index("-out") + 1] == "/out"
     assert encrypt[encrypt.index("-kfile") + 1] == "/k"
+    assert decrypt_stream == [
+        "openssl",
+        "enc",
+        "-d",
+        "-aes-256-cbc",
+        "-pbkdf2",
+        "-salt",
+        "-kfile",
+        "/k",
+        "-in",
+        "/in",
+    ]
+    assert decrypt_file == [*decrypt_stream, "-out", "/out"]
+
+
+def test_pg_restore_argv_streams_custom_format_from_stdin_without_jobs_flag() -> None:
+    stream = pg_restore_argv("/pg/bin/pg_restore", "postgresql://meiva@127.0.0.1:5433/db")
+    from_file = pg_restore_argv(
+        "/pg/bin/pg_restore", "postgresql://meiva@127.0.0.1:5433/db", _DIR / "a.dump"
+    )
+
+    assert stream == [
+        "/pg/bin/pg_restore",
+        "--format=custom",
+        "--clean",
+        "--if-exists",
+        "--dbname",
+        "postgresql://meiva@127.0.0.1:5433/db",
+    ]
+    assert not any(arg == "-j" or arg.startswith("--jobs") for arg in stream)
+    assert from_file == [*stream, str(_DIR / "a.dump")]
+
+
+def test_low_priority_argv_prefixes_available_wrappers_and_degrades_cleanly() -> None:
+    cmd = ["pg_dump", "--format=custom"]
+
+    assert low_priority_argv(cmd, ionice="/usr/bin/ionice", nice="/usr/bin/nice") == [
+        "/usr/bin/ionice",
+        "-c",
+        "3",
+        "-t",
+        "/usr/bin/nice",
+        "-n",
+        "19",
+        *cmd,
+    ]
+    assert low_priority_argv(cmd, ionice=None, nice="/usr/bin/nice") == [
+        "/usr/bin/nice",
+        "-n",
+        "19",
+        *cmd,
+    ]
+    assert low_priority_argv(cmd, ionice="/usr/bin/ionice", nice=None) == [
+        "/usr/bin/ionice",
+        "-c",
+        "3",
+        "-t",
+        *cmd,
+    ]
+    assert low_priority_argv(cmd, ionice=None, nice=None) == cmd
 
 
 def test_retention_keeps_the_newest_and_names_the_rest_oldest_first() -> None:

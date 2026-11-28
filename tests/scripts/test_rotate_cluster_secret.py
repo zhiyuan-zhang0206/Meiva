@@ -129,10 +129,7 @@ def backups(tmp_path: Path, db_url: str) -> Callable[[], Path]:
         fake_dump = bin_dir / "pg_dump"
         if not fake_dump.exists():
             fake_dump.write_text(
-                f"#!{sys.executable}\n"
-                "from pathlib import Path\n"
-                "import sys\n"
-                "Path(sys.argv[sys.argv.index('--file') + 1]).write_bytes(b'PGDMP fake dump')\n",
+                f"#!{sys.executable}\nimport sys\nsys.stdout.buffer.write(b'PGDMP fake dump')\n",
                 encoding="utf-8",
             )
             fake_dump.chmod(0o755)

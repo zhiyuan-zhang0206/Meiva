@@ -2,7 +2,7 @@
 # What one logical dump runs and keeps, as values in and values out.
 #
 # `services.backup.dump` owns the processes, the lock and the files. This module owns the
-# decisions that need none of them: which names a dump and its two intermediates take,
+# decisions that need none of them: which names a dump and its encrypted partial take,
 # the exact argv of each tool, the one environment variable a dump child gets, and
 # which managed dumps retention removes.
 
@@ -29,45 +29,40 @@ _TARGET_NAME_ATTEMPTS = 60
 
 
 # meiva:note
-# The three paths of one dump: the published artifact and the two private
-# intermediates that exist only while the pipeline runs.
+# The two paths of one streamed dump: the published encrypted artifact and the private
+# encrypted partial written by `pg_dump | openssl enc` (no plaintext dump touches disk).
 @dataclass(frozen=True)
 class DumpFiles:
     target: Path
-    dump_partial: Path
     encrypted_partial: Path
 
 
 # meiva:note
 # An unused managed name in `directory` for a dump of `dbname` taken at `now`, plus its
-# intermediates. A name already in `taken` moves the stamp one second later, so a dump
+# encrypted partial. A name already in `taken` moves the stamp one second later, so a dump
 # never replaces a prior one; sixty taken seconds in a row is a fault, not a retry.
 def target_files(directory: Path, dbname: str, now: datetime, taken: Collection[str]) -> DumpFiles:
     for offset_s in range(_TARGET_NAME_ATTEMPTS):
         stamp = (now + timedelta(seconds=offset_s)).astimezone(UTC).strftime(TS_FORMAT)
         name = f"{dbname}-{stamp}.dump.enc"
         if name not in taken:
-            stem = name.removesuffix(".dump.enc")
             return DumpFiles(
                 target=directory / name,
-                dump_partial=directory / f"{stem}.dump.partial",
                 encrypted_partial=directory / f"{name}.partial",
             )
     raise RuntimeError("could not choose a distinct backup filename within 60 seconds")
 
 
 # meiva:note
-# The `pg_dump` argv. The archive compresses in-dump (zstd, PG 17+): a second external
-# pass over the already-compressed archive gained under one percent for 13 to 47 s on
-# the production database. No table is excluded: the LangGraph checkpoint tables are the
-# only copy of conversation history. The password is never part of argv.
-def pg_dump_argv(pg_dump: str, dump_partial: Path, conninfo: str) -> list[str]:
+# The `pg_dump` argv. Writes the in-dump zstd-compressed custom archive directly to stdout
+# so `openssl enc` can encrypt it on the fly without landing a multi-GiB plaintext dump on
+# disk. No table is excluded: the LangGraph checkpoint tables are the only copy of
+# conversation history. The password is never part of argv.
+def pg_dump_argv(pg_dump: str, conninfo: str) -> list[str]:
     return [
         pg_dump,
         "--format=custom",
         "--compress=zstd:3",
-        "--file",
-        str(dump_partial),
         "--dbname",
         conninfo,
     ]
@@ -81,8 +76,8 @@ def pg_dump_env(password: str) -> dict[str, str]:
 
 
 # meiva:note
-# The `openssl enc` argv that encrypts a plaintext dump under the key file.
-def encrypt_argv(key_file: Path, source: Path, out: Path) -> list[str]:
+# The `openssl enc` argv that encrypts a plaintext dump stream from stdin into `out`.
+def encrypt_argv(key_file: Path, out: Path) -> list[str]:
     return [
         "openssl",
         "enc",
@@ -91,17 +86,17 @@ def encrypt_argv(key_file: Path, source: Path, out: Path) -> list[str]:
         "-salt",
         "-kfile",
         str(key_file),
-        "-in",
-        str(source),
         "-out",
         str(out),
     ]
 
 
 # meiva:note
-# The `openssl enc -d` argv that reverses `encrypt_argv`.
-def decrypt_argv(key_file: Path, artifact: Path, out: Path) -> list[str]:
-    return [
+# The `openssl enc -d` argv that reverses `encrypt_argv`. When `out` is None, decrypted
+# bytes stream to stdout so `pg_restore` can consume them directly over a pipe without
+# landing a plaintext archive on disk.
+def decrypt_argv(key_file: Path, artifact: Path, out: Path | None = None) -> list[str]:
+    argv = [
         "openssl",
         "enc",
         "-d",
@@ -112,9 +107,10 @@ def decrypt_argv(key_file: Path, artifact: Path, out: Path) -> list[str]:
         str(key_file),
         "-in",
         str(artifact),
-        "-out",
-        str(out),
     ]
+    if out is not None:
+        argv.extend(("-out", str(out)))
+    return argv
 
 
 # meiva:note

@@ -53,9 +53,9 @@ def test_interrupted_snapshot_dump_leaves_no_plaintext(tree: BackupTree, db_url:
     leftovers = [
         child.name()
         for child in psutil.Process().children(recursive=True)
-        if child.pid not in before and "pg_dump" in child.name()
+        if child.pid not in before and ("pg_dump" in child.name() or "openssl" in child.name())
     ]
-    assert leftovers == [], "the interrupted run left its pg_dump child running"
+    assert leftovers == [], f"the interrupted run left pipeline children running: {leftovers}"
     assert not list(tree.managed.glob("*.partial")) and not list(tree.managed.glob(".backup-key-*"))
 
 
