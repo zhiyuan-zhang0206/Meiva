@@ -123,6 +123,7 @@ EVENTS: dict[str, EventSpec] = {
         "commanded terminations; emitted only while the count is positive",
         payload=RecoveryBreakerActive,
         tier="anomaly",
+        site='services/wake/delivery_watchdog/daemon.py:observe_recovery_halts telemetry.emit("telemetry", ...)',
     ),
     # node / process lifecycle
     "node_enter": telemetry_event(

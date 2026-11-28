@@ -17,6 +17,7 @@ from base.agents.messages.harness_input_key import HANDBACK_COUNT_FIELD
 from base.db.protocols import AsyncCursor, AsyncPool
 from base.db.rows import aquery_one
 from base.db.transaction import async_write_transaction
+from base.log import logger
 
 HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS = 1
 
@@ -60,7 +61,9 @@ class _StreakRow:
 async def record_permanent_reject_turn(
     pool: AsyncConnectionPool, agent_id: int, reason: str
 ) -> int:
-    """Count a rejected turn and write its suppression window in one transaction.
+    """Count a rejected turn and set its suppression window under the same row lock.
+
+    The durable streak remains in force when the secondary window write fails.
 
     `reason` is the ``_circuit_reason`` class of THIS rejection; it is
     recorded beside the streak (``last_permanent_reject_reason``) so durable
@@ -75,7 +78,14 @@ async def record_permanent_reject_turn(
                 f"agent {agent_id} disappeared while recording a permanent rejection"
             )
         if row.permanent_reject_streak >= HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS:
-            await _suppress_permanent_reject(conn, agent_id)
+            try:
+                async with conn.transaction():
+                    await _suppress_permanent_reject(conn, agent_id)
+            except psycopg.Error:
+                logger.opt(exception=True).warning(
+                    "failed to suppress automatic wakes via a deadline for halted agent {agent_id}",
+                    agent_id=agent_id,
+                )
     return row.permanent_reject_streak
 
 
