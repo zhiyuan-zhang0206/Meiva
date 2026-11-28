@@ -30,15 +30,16 @@ class AgentSkillRecallSettings(EnvSettings):
 
     skill_recall_model: str = Field(
         title="Skill suggestion decision model",
-        default="gemini-decision-1",
+        default="liquid-d1.2-ultra",
         alias="MEIVA_SKILL_RECALL_MODEL",
         description=(
-            "Decision model that scores the skill index for skill recall: one request per "
-            "inbound-woken turn, one yes/no question per skill. Must be a decision model "
-            "(not a chat model). Calibrated 2026-10-11 by benchmark together with the question "
-            "wording, the skill description format and the conversation template skill recall "
-            "sends, and skill_recall_threshold is a score on this model's scale: recalibrate "
-            "before changing any of them."
+            "Decision model that scores the skill index for skill recall: one yes/no question "
+            "per skill against the shared conversation state, split into parallel batches of "
+            "at most the model's `max_questions` when the catalog exceeds a single request cap "
+            "(128 on Liquid AI). Must be a decision model (not a chat model). Default switched "
+            "to liquid-d1.2-ultra on 2026-11-29 after live verification of parallel batching, "
+            "recall-first thresholds, and peer-gate separation; recalibrate thresholds before "
+            "changing the model or prompt wording."
         ),
         json_schema_extra={
             "restart_required": "agent",
@@ -58,10 +59,10 @@ class AgentSkillRecallSettings(EnvSettings):
         alias="MEIVA_SKILL_RECALL_THRESHOLD",
         description=(
             "Lowest probability of 'yes' at which a skill is offered on person- or "
-            "schedule-woken turns. Lowered to 0.30 (2026-11-29) on gemini-decision-1 for "
-            "recall-first coverage: an extra one-line suggestion costs ~35 tokens and can be "
-            "ignored, whereas missing an applicable workflow, goal, or verification skill "
-            "causes rework."
+            "schedule-woken turns. Lowered to 0.30 (2026-11-29) for recall-first coverage and "
+            "live-verified on liquid-d1.2-ultra: an extra one-line suggestion costs ~35 tokens "
+            "and can be ignored, whereas missing an applicable workflow, goal, or verification "
+            "skill causes rework."
         ),
         json_schema_extra={
             "restart_required": "agent",
@@ -129,12 +130,12 @@ class AgentSkillRecallSettings(EnvSettings):
             "on every person- or schedule-woken turn, so a slow decision provider must not hold "
             "the turn: when the deadline expires the turn proceeds with no skill note and the "
             "next one tries again. Independent of memory_recall_deadline_seconds. Set to 6.0 "
-            "(2026-11-18) because the default skill_recall_model, gemini-decision-1, has a long "
-            "tail: its completed recall calls over 24h (n=471) all finished under the old 3.0s "
-            "cut (max 2.98s, i.e. the slower ones were cut off), and its memory-rerank calls on "
-            "the same model (n=1722) ran p95 3.1s / p99 7.7s, with 5.6% over 3s and 2.2% over "
-            "6s. 6.0s keeps the bound on the turn's first LLM call while no longer dropping the "
-            "tail a 3.0s cut drops."
+            "(2026-11-18) when the default skill_recall_model was gemini-decision-1, which had "
+            "a long tail: its completed recall calls over 24h (n=471) all finished under the "
+            "old 3.0s cut (max 2.98s, i.e. the slower ones were cut off), and its memory-rerank "
+            "calls on the same model (n=1722) ran p95 3.1s / p99 7.7s, with 5.6% over 3s and "
+            "2.2% over 6s. 6.0s keeps the bound on the turn's first LLM call while leaving "
+            "headroom for parallel skill-recall batches."
         ),
         json_schema_extra={
             "restart_required": "agent",

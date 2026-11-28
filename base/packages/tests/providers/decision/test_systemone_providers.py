@@ -311,6 +311,89 @@ async def test_provider_specific_request_limits_fail_before_http(
     assert server.requests == []
 
 
+def _baseten_choice_questions(total_options: int) -> dict[str, Question]:
+    full, rem = divmod(total_options, 8)
+    questions: dict[str, Question] = {
+        f"c{i}": Choice("Pick?", {f"o{j}": f"opt {j}" for j in range(8)}) for i in range(full)
+    }
+    if rem:
+        if rem == 1:
+            del questions[f"c{full - 1}"]
+            questions["c_a"] = Choice("Pick?", {f"o{j}": f"opt {j}" for j in range(6)})
+            questions["c_b"] = Choice("Pick?", {f"o{j}": f"opt {j}" for j in range(3)})
+        else:
+            questions["c_rem"] = Choice("Pick?", {f"o{j}": f"opt {j}" for j in range(rem)})
+    return questions
+
+
+def _baseten_score_questions(total_options: int) -> dict[str, Question]:
+    full, rem = divmod(total_options, 8)
+    questions: dict[str, Question] = {
+        f"s{i}": Score("Rate?", tuple(f"l{j}" for j in range(8)), tuple(f"d{j}" for j in range(8)))
+        for i in range(full)
+    }
+    if rem:
+        if rem == 1:
+            del questions[f"s{full - 1}"]
+            questions["s_a"] = Score(
+                "Rate?", tuple(f"l{j}" for j in range(6)), tuple(f"d{j}" for j in range(6))
+            )
+            questions["s_b"] = Score(
+                "Rate?", tuple(f"l{j}" for j in range(3)), tuple(f"d{j}" for j in range(3))
+            )
+        else:
+            questions["s_rem"] = Score(
+                "Rate?", tuple(f"l{j}" for j in range(rem)), tuple(f"d{j}" for j in range(rem))
+            )
+    return questions
+
+
+@pytest.mark.parametrize(
+    ("builder", "kind"),
+    [(_baseten_choice_questions, "choice"), (_baseten_score_questions, "score")],
+    ids=("choice", "score"),
+)
+async def test_baseten_choice_and_score_512_513_option_boundaries(
+    catalog: ModelCatalog,
+    builder: object,
+    kind: str,
+) -> None:
+    case = _CASES[2]
+    build_fn = _baseten_choice_questions if kind == "choice" else _baseten_score_questions
+    del builder
+
+    at_limit = build_fn(512)
+    answers: dict[str, object] = {}
+    for qid, question in at_limit.items():
+        if isinstance(question, Choice):
+            first = next(iter(question.options))
+            answers[qid] = {
+                "type": "choice",
+                "choice": first,
+                "confidence": 1.0,
+                "probabilities": {opt: (1.0 if opt == first else 0.0) for opt in question.options},
+            }
+        elif isinstance(question, Score):
+            answers[qid] = {
+                "type": "score",
+                "score": 0.0,
+                "confidence": 1.0,
+                "probabilities": {
+                    str(idx): (1.0 if idx == 0 else 0.0) for idx in range(len(question.scale))
+                },
+            }
+    ok_server = _Server(httpx.Response(200, json=_body(case, answers=answers)))
+    decisions = await _run_decide(catalog, case, ok_server, questions=at_limit)
+    assert len(ok_server.requests) == 1
+    assert set(decisions) == set(at_limit)
+
+    over_limit = build_fn(513)
+    fail_server = _Server(httpx.Response(200, json=_body(case)))
+    with pytest.raises(DecisionInputTooLargeError, match="512-option limit"):
+        await _run_decide(catalog, case, fail_server, questions=over_limit)
+    assert fail_server.requests == []
+
+
 @pytest.mark.parametrize("case", _CASES, ids=lambda c: c.model)
 @pytest.mark.parametrize("status", [402, 422, 429, 529])
 async def test_non_success_status_fails_without_retry(

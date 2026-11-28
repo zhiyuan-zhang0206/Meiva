@@ -1,7 +1,11 @@
 # meiva:note
-# The real default provider's question cap must degrade at recall's existing safe-skip boundary.
+# The default provider's per-request question cap (Liquid AI: 128) is handled via parallel batching
+# in skill recall, while token-capacity exhaustion still degrades at recall's existing safe-skip boundary.
 from __future__ import annotations
 
+import asyncio
+import json
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -13,22 +17,108 @@ from agent.graph.recall.skill_recall import recall_skills
 from agent.messages import InboundTimes, inbound_message
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.config.tests.configuration import defaults
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import AgentSlices
-from base.lm.provider_api import DecisionBinding, DecisionBuildContext
+from base.lm.provider_api import (
+    Decision,
+    DecisionBinding,
+    DecisionBuildContext,
+    DecisionModelSpec,
+    DecisionRequestError,
+    DecisionResult,
+    Question,
+)
 from base.log.tests.log_records import LogRecords
 from base.packages.plugin_providers import build_model_catalog
 from base.packages.tests.model_catalog import inert_keys
 from base.paths import meiva_home
 
+_DEFAULT_MODEL = "liquid-d1.2-ultra"
+_AT = datetime(2026, 11, 29, tzinfo=UTC)
+
+
+async def test_default_provider_parallel_batches_over_128_skills_and_bills_each_batch(
+    loguru_records: LogRecords,
+) -> None:
+    catalog = build_model_catalog(home=meiva_home())
+    provider = catalog.decision_provider_of(_DEFAULT_MODEL)
+    assert provider is not None
+    original_build = provider.build
+    batch_sizes: list[int] = []
+
+    def handle_liquid(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://api.liquid.ai/decisions/v1/systemone"
+        body = object_of(json.loads, request.content)
+        assert is_object_dict(body)
+        assert body["model"] == "d1.2-ultra"
+        questions = body["questions"]
+        assert is_object_dict(questions)
+        assert 1 <= len(questions) <= 128
+        batch_sizes.append(len(questions))
+        answers = {
+            qid: {"type": "noul", "noul": 0.94 if qid in {"skill0", "skill145"} else 0.05}
+            for qid in questions
+        }
+        return httpx.Response(
+            200,
+            json={
+                "model": "d1.2-ultra",
+                "answers": answers,
+                "usage": {"input_tokens": len(questions) * 100, "output_tokens": 0},
+            },
+        )
+
+    def build(ctx: DecisionBuildContext) -> DecisionBinding:
+        return original_build(replace(ctx, transport=httpx.MockTransport(handle_liquid)))
+
+    catalog = replace(
+        catalog,
+        decision_providers={
+            **catalog.decision_providers,
+            provider.prefix: replace(provider, build=build),
+        },
+    )
+    candidates = [RecallCandidate(f"skill{n}", "Synthetic skill", f"skill{n}") for n in range(150)]
+    result = await recall_skills(
+        [
+            inbound_message(
+                content="Find the skill for this synthetic request.",
+                source="user",
+                inbound_id=1,
+                body_start=0,
+                times=InboundTimes(arrived_at=None, picked_up_at=_AT),
+            )
+        ],
+        candidates,
+        agent=AgentSlices.resolve({}, default_reader=defaults()),
+        catalog=catalog,
+        keys=inert_keys(catalog),
+        agent_id=600373,
+        created_at=_AT,
+        inputs=TimestampPolicy.off(),
+    )
+
+    assert sorted(batch_sizes) == [22, 128]
+    assert result is not None
+    assert result.identifiers == {"skill0", "skill145"}
+    usage_rows = loguru_records.extras(event="llm_usage")
+    assert len(usage_rows) == 2
+    assert {row["model"] for row in usage_rows} == {_DEFAULT_MODEL}
+    in_totals = [row["in_total"] for row in usage_rows]
+    assert all(isinstance(total, int) for total in in_totals)
+    assert sorted(total for total in in_totals if isinstance(total, int)) == [2200, 12800]
+    assert loguru_records.extras(event="skill_recall", level="WARNING") == []
+
 
 # meiva:note
 # The shared agent host binds no agent to its logger, so the skip warning names its agent itself.
-@pytest.mark.parametrize("count", [0, 1001])
-async def test_default_provider_question_capacity_safely_skips_recall_without_http(
+@pytest.mark.parametrize("count", [0, 10])
+async def test_default_provider_token_capacity_safely_skips_recall_without_http(
     count: int, loguru_records: LogRecords
 ) -> None:
     catalog = build_model_catalog(home=meiva_home())
-    provider = catalog.decision_provider_of("gemini-decision-1")
+    provider = catalog.decision_provider_of(_DEFAULT_MODEL)
     assert provider is not None
     original_build = provider.build
     builds: list[str] = []
@@ -44,6 +134,10 @@ async def test_default_provider_question_capacity_safely_skips_recall_without_ht
 
     catalog = replace(
         catalog,
+        decision_models={
+            **catalog.decision_models,
+            _DEFAULT_MODEL: DecisionModelSpec(context_window=60, max_questions=128),
+        },
         decision_providers={
             **catalog.decision_providers,
             provider.prefix: replace(provider, build=build),
@@ -56,9 +150,7 @@ async def test_default_provider_question_capacity_safely_skips_recall_without_ht
                 source="user",
                 inbound_id=1,
                 body_start=0,
-                times=InboundTimes(
-                    arrived_at=None, picked_up_at=datetime(2026, 11, 12, tzinfo=UTC)
-                ),
+                times=InboundTimes(arrived_at=None, picked_up_at=_AT),
             )
         ],
         [RecallCandidate(f"skill{n}", "Synthetic skill", f"skill{n}") for n in range(count)],
@@ -66,11 +158,161 @@ async def test_default_provider_question_capacity_safely_skips_recall_without_ht
         catalog=catalog,
         keys=inert_keys(catalog),
         agent_id=600373,
-        created_at=datetime(2026, 11, 12, tzinfo=UTC),
+        created_at=_AT,
         inputs=TimestampPolicy.off(),
     )
     assert result is None
-    assert builds == (["gemini-decision-1"] if count else [])
+    assert builds == []
     assert requests == []
     skips = loguru_records.extras(event="skill_recall", level="WARNING")
     assert [skip["agent_id"] for skip in skips] == ([600373] if count else [])
+
+
+async def test_parallel_batches_run_concurrently_in_fixed_order_and_merge_scores() -> None:
+    base_catalog = build_model_catalog(home=meiva_home())
+    provider = base_catalog.decision_provider_of(_DEFAULT_MODEL)
+    assert provider is not None
+
+    in_flight = 0
+    peak_in_flight = 0
+    both_started = asyncio.Event()
+    started_batches: list[list[str]] = []
+    scores = {"alpha": 0.4, "delta": 0.85, "epsilon": 0.95}
+
+    class _ParallelBinding:
+        async def decide(self, state: str, questions: Mapping[str, Question]) -> DecisionResult:
+            del state
+            nonlocal in_flight, peak_in_flight
+            started_batches.append(list(questions))
+            in_flight += 1
+            peak_in_flight = max(peak_in_flight, in_flight)
+            if in_flight >= 2:
+                both_started.set()
+            try:
+                _ = await asyncio.wait_for(both_started.wait(), timeout=1.0)
+                return DecisionResult(
+                    {
+                        qid: Decision(
+                            top="true" if scores.get(qid, 0.0) >= 0.5 else "false",
+                            probabilities={
+                                "true": scores.get(qid, 0.0),
+                                "false": 1.0 - scores.get(qid, 0.0),
+                            },
+                        )
+                        for qid in questions
+                    },
+                    input_tokens=50,
+                )
+            finally:
+                in_flight -= 1
+
+    binding = _ParallelBinding()
+
+    def build(_ctx: DecisionBuildContext) -> DecisionBinding:
+        return binding
+
+    catalog = replace(
+        base_catalog,
+        decision_models={
+            **base_catalog.decision_models,
+            _DEFAULT_MODEL: DecisionModelSpec(context_window=65_536, max_questions=2),
+        },
+        decision_providers={
+            **base_catalog.decision_providers,
+            provider.prefix: replace(provider, build=build),
+        },
+    )
+    candidates = [
+        RecallCandidate(name, f"{name} desc", name)
+        for name in ("alpha", "beta", "gamma", "delta", "epsilon")
+    ]
+    result = await recall_skills(
+        [
+            inbound_message(
+                content="Find the skill for this synthetic request.",
+                source="user",
+                inbound_id=1,
+                body_start=0,
+                times=InboundTimes(arrived_at=None, picked_up_at=_AT),
+            )
+        ],
+        candidates,
+        agent=AgentSlices.resolve({"skill_recall_max": 2}, default_reader=defaults()),
+        catalog=catalog,
+        keys=inert_keys(catalog),
+        agent_id=600373,
+        created_at=_AT,
+        inputs=TimestampPolicy.off(),
+    )
+
+    assert peak_in_flight >= 2
+    assert started_batches == [["alpha", "beta"], ["gamma", "delta"], ["epsilon"]]
+    assert result is not None
+    assert result.identifiers == {"epsilon", "delta"}
+
+
+async def test_a_failing_batch_cancels_siblings_and_skips_cleanly(
+    loguru_records: LogRecords,
+) -> None:
+    base_catalog = build_model_catalog(home=meiva_home())
+    provider = base_catalog.decision_provider_of(_DEFAULT_MODEL)
+    assert provider is not None
+
+    calls = 0
+    cancelled = False
+
+    class _FailingBatchBinding:
+        async def decide(self, state: str, questions: Mapping[str, Question]) -> DecisionResult:
+            del state, questions
+            nonlocal calls, cancelled
+            idx = calls
+            calls += 1
+            if idx == 0:
+                try:
+                    await asyncio.sleep(5.0)
+                except asyncio.CancelledError:
+                    cancelled = True
+                    raise
+            raise DecisionRequestError("batch 2 failed with HTTP 503")
+
+    binding = _FailingBatchBinding()
+
+    def build(_ctx: DecisionBuildContext) -> DecisionBinding:
+        return binding
+
+    catalog = replace(
+        base_catalog,
+        decision_models={
+            **base_catalog.decision_models,
+            _DEFAULT_MODEL: DecisionModelSpec(context_window=65_536, max_questions=2),
+        },
+        decision_providers={
+            **base_catalog.decision_providers,
+            provider.prefix: replace(provider, build=build),
+        },
+    )
+    candidates = [
+        RecallCandidate(name, f"{name} desc", name) for name in ("alpha", "beta", "gamma", "delta")
+    ]
+    result = await recall_skills(
+        [
+            inbound_message(
+                content="Find the skill for this synthetic request.",
+                source="user",
+                inbound_id=1,
+                body_start=0,
+                times=InboundTimes(arrived_at=None, picked_up_at=_AT),
+            )
+        ],
+        candidates,
+        agent=AgentSlices.resolve({}, default_reader=defaults()),
+        catalog=catalog,
+        keys=inert_keys(catalog),
+        agent_id=600373,
+        created_at=_AT,
+        inputs=TimestampPolicy.off(),
+    )
+
+    assert result is None
+    assert cancelled is True
+    assert any("batch 2 failed with HTTP 503" in msg for msg in loguru_records.messages("WARNING"))

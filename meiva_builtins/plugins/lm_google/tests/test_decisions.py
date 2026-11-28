@@ -318,10 +318,14 @@ def test_new_defaults_keep_explicit_decision_pins_and_chat_selection() -> None:
     from base.config.domains.lm import LmSettings
     from base.config.domains.services.settings import ServiceSettings
 
-    assert AgentSettings().skill_recall_model == MODEL
-    assert ServiceSettings().memory_rerank_model == MODEL
-    assert LmSettings().reply_suggestion_gate_model == MODEL
+    assert AgentSettings().skill_recall_model == "liquid-d1.2-ultra"
+    assert ServiceSettings().memory_rerank_model == "liquid-d1.2-ultra"
+    assert LmSettings().reply_suggestion_gate_model == "liquid-d1.2-ultra"
     assert LmSettings().llm_model == "deepseek-flash"
+    assert (
+        AgentSettings.model_validate({"MEIVA_SKILL_RECALL_MODEL": MODEL}).skill_recall_model
+        == MODEL
+    )
     assert (
         AgentSettings.model_validate({"MEIVA_SKILL_RECALL_MODEL": "jev-1.13.0"}).skill_recall_model
         == "jev-1.13.0"
@@ -399,7 +403,7 @@ async def test_recall_skills_scores_colon_and_long_subskills_over_gemini_server(
             )
         ],
         candidates,
-        agent=AgentSlices.resolve({}, default_reader=defaults()),
+        agent=AgentSlices.resolve({"skill_recall_model": MODEL}, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
         agent_id=7683,

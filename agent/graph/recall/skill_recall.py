@@ -11,12 +11,14 @@
 # or verification playbook causes silent quality and process regressions. Both the question wording
 # and the thresholds therefore favor recall over stingy filtering.
 #
-# One request, one question per skill. The conversation is sent once as the state and every skill
-# adds only its own yes/no question (about 150 tokens each), so the request grows with the catalog.
-# A catalog too large for the decision model's request limit raises `DecisionInputTooLargeError`;
-# that is logged and nothing is offered. The state is never truncated and the catalog is never
-# chunked here: a partial score over some of the skills would offer the best of an arbitrary subset,
-# and a request split by chunks would multiply the cost of every inbound turn.
+# One question per skill against the shared conversation state. When the model declares a
+# `max_questions` cap smaller than the candidate list (for example Liquid AI's 128-question
+# request cap against a ~145-skill catalog), candidates are split in deterministic order into
+# batches of at most `max_questions` and scored concurrently via `asyncio.TaskGroup`, each batch
+# recording its own `llm_usage` row, and all scores are merged before `pick_skills()` runs so no
+# candidate is ever dropped. A batch that still exceeds the model's token limits raises
+# `DecisionInputTooLargeError`; that is logged and nothing is offered (the state is never truncated
+# and partial subsets are never scored alone).
 #
 # A removable layer, like passive memory recall: a decision failure of any kind returns `None`
 # and the turn goes on without the note.
@@ -36,7 +38,12 @@ from agent.messages import NoteTag, system_note_message
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
-from base.lm.catalog.decide.types import DecisionError, DecisionInputTooLargeError, YesNo
+from base.lm.catalog.decide.types import (
+    Decision,
+    DecisionError,
+    DecisionInputTooLargeError,
+    YesNo,
+)
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.decision.call import decide
 from base.log import logger
@@ -130,6 +137,57 @@ def render_note(
     )
 
 
+def _candidate_batches(
+    candidates: Sequence[RecallCandidate], max_questions: int | None
+) -> list[Sequence[RecallCandidate]]:
+    if max_questions is None or len(candidates) <= max_questions:
+        return [candidates]
+    return [
+        candidates[start : start + max_questions]
+        for start in range(0, len(candidates), max_questions)
+    ]
+
+
+async def _score_batches(
+    batches: Sequence[Sequence[RecallCandidate]],
+    *,
+    model: str,
+    state: str,
+    catalog: ModelCatalog,
+    keys: ProviderKeys,
+    agent_id: int,
+    timeout: float,
+    created_at: datetime,
+) -> dict[str, Decision]:
+    async def score_batch(batch: Sequence[RecallCandidate]) -> Mapping[str, Decision]:
+        return await decide(
+            model,
+            state,
+            skill_questions(batch),
+            catalog=catalog,
+            keys=keys,
+            usage_kind="skill_recall",
+            for_agent_id=agent_id,
+            timeout=timeout,
+            now=lambda: created_at,
+        )
+
+    if len(batches) == 1:
+        return dict(await score_batch(batches[0]))
+    try:
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(score_batch(batch)) for batch in batches]
+    except ExceptionGroup as failures:
+        for exc in failures.exceptions:
+            if not isinstance(exc, DecisionError):
+                raise exc from None
+        raise failures.exceptions[0] from None
+    merged: dict[str, Decision] = {}
+    for task in tasks:
+        merged.update(task.result())
+    return merged
+
+
 async def recall_skills(
     messages: Sequence[AnyMessage],
     candidates: Sequence[RecallCandidate],
@@ -155,17 +213,18 @@ async def recall_skills(
     if not query or not candidates:
         return None
     by_identifier = {c.identifier: c for c in candidates}
+    spec = catalog.decision_models.get(settings.skill_recall_model)
+    batches = _candidate_batches(candidates, spec.max_questions if spec is not None else None)
     try:
-        decisions = await decide(
-            settings.skill_recall_model,
-            STATE_PREAMBLE + query,
-            skill_questions(candidates),
+        decisions = await _score_batches(
+            batches,
+            model=settings.skill_recall_model,
+            state=STATE_PREAMBLE + query,
             catalog=catalog,
             keys=keys,
-            usage_kind="skill_recall",
-            for_agent_id=agent_id,
+            agent_id=agent_id,
             timeout=settings.skill_recall_deadline_seconds,
-            now=lambda: created_at,
+            created_at=created_at,
         )
     except DecisionInputTooLargeError as exc:
         # Not a transient failure: this agent's catalog does not fit one request, so recall
@@ -192,10 +251,11 @@ async def recall_skills(
         settings.skill_recall_peer_threshold if peer_turn else settings.skill_recall_threshold
     )
     picked = pick_skills(scores, threshold=threshold, limit=settings.skill_recall_max)
+    batch_note = f" across {len(batches)} batches" if len(batches) > 1 else ""
     logger.info(
         "[{label}] {body}",
         label=_LABEL,
-        body=f"scored {len(candidates)} skills, offering {picked or 'none'}",
+        body=f"scored {len(candidates)} skills{batch_note}, offering {picked or 'none'}",
         event="skill_recall",
         agent_id=agent_id,
         candidates=len(candidates),
