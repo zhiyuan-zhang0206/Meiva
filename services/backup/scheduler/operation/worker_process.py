@@ -20,6 +20,7 @@ from typing import TypeGuard
 from base.clock import Timers
 from base.host.boundary.untyped import object_of
 from base.native_process.os_platform import LockTimeoutError, file_lock
+from services.backup.pipeline import low_priority_command
 from services.backup.scheduler.operation.staging import (
     OperationBusyError,
     OperationDeferred,
@@ -190,16 +191,18 @@ def _launch(module: str, work: Path, env: dict[str, str]) -> subprocess.Popen[by
         os.fchmod(stdout.fileno(), 0o600)
         os.fchmod(stderr.fileno(), 0o600)
         return subprocess.Popen(  # noqa: S603 -- fixed trusted worker in this checkout
-            [
-                sys.executable,
-                "-I",
-                "-B",
-                str(BOOTSTRAP),
-                str(_CODE_ROOT),
-                module,
-                str(work / "request.json"),
-                str(work / "result.json"),
-            ],
+            low_priority_command(
+                [
+                    sys.executable,
+                    "-I",
+                    "-B",
+                    str(BOOTSTRAP),
+                    str(_CODE_ROOT),
+                    module,
+                    str(work / "request.json"),
+                    str(work / "result.json"),
+                ]
+            ),
             start_new_session=True,
             stdin=subprocess.DEVNULL,
             stdout=stdout,

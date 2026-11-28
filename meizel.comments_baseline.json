@@ -3545,7 +3545,7 @@
   "services/backup/artifact/passphrase.py": 11,
   "services/backup/artifact/tests/passphrase.py": 1,
   "services/backup/artifact/tests/test_passphrase.py": 1,
-  "services/backup/dump.py": 24,
+  "services/backup/dump.py": 20,
   "services/backup/dump_lines.py": 6,
   "services/backup/dump_plan.py": 8,
   "services/backup/layout.py": 8,

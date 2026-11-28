@@ -4,18 +4,21 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 import ormsgpack
+import psutil
 import psycopg
 import pytest
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.jsonplus import EXT_PYDANTIC_V2
+from psycopg.conninfo import conninfo_to_dict
 
 from base.agents.history.checkpoint_serde import RetiredCheckpointType
 from base.cluster.authority import ensure_groups
@@ -31,8 +34,10 @@ from base.native_process.loaded_commit import LoadedCommit
 from base.paths import meiva_home
 from services.backup import dump as backup
 from services.backup import restore_drill
+from services.backup.artifact import passphrase as backup_passphrase
+from services.backup.dump_plan import encrypt_argv
 from services.backup.layout import BackupTree
-from services.backup.tests.support import minted_tree
+from services.backup.tests.support import held_table_lock, minted_tree, scratch_database
 
 
 def _database_factory() -> Callable[[str], Database]:
@@ -398,18 +403,49 @@ def test_scratch_space_requirement_scales_with_the_dump_size(tmp_path: Path) -> 
     assert restore_drill.scratch_space_requirement(dump) == 3000
 
 
+def _encrypt_bytes(payload: bytes, *, tree: BackupTree, out: Path) -> Path:
+    key_file = backup_passphrase.write_key_file(out.parent, tree.home)
+    try:
+        proc = subprocess.run(  # noqa: S603
+            encrypt_argv(key_file, out),
+            input=payload,
+            capture_output=True,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr.decode(errors="replace")
+        return out
+    finally:
+        key_file.unlink(missing_ok=True)
+
+
+def _refused_url(db_url: str) -> str:
+    parts = conninfo_to_dict(db_url)
+    return f"postgresql://{parts['user']}@127.0.0.1:1/{parts['dbname']}"
+
+
 # meiva:note
 # A restore that fails must carry the diagnosis, not a bare exit code (the 2026-09-14
 # failure): the message names the base, its free space and the knob that moves it.
 def test_a_dump_pg_restore_cannot_read_fails_with_the_base_and_the_capacity_knob(
     tmp_path: Path, db_url: str
 ) -> None:
-    garbage = tmp_path / "backup.dump"
-    garbage.write_bytes(b"this is not a custom-format archive")
+    tree = minted_tree(tmp_path / "home")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir(mode=0o700)
+    artifact = _encrypt_bytes(
+        b"this is not a custom-format archive",
+        tree=tree,
+        out=tmp_path / "garbage.dump.enc",
+    )
 
     with pytest.raises(RuntimeError) as failure:
-        restore_drill.restore_dump(
-            garbage, db_url, base=tmp_path, home=meiva_home(), env=dict(os.environ)
+        restore_drill.restore_artifact(
+            artifact,
+            db_url,
+            scratch=scratch,
+            tree=tree,
+            base=tmp_path,
+            env=dict(os.environ),
         )
 
     message = str(failure.value)
@@ -417,6 +453,125 @@ def test_a_dump_pg_restore_cannot_read_fails_with_the_base_and_the_capacity_knob
     assert str(tmp_path) in message
     assert " free)" in message
     assert "MEIVA_PG_THROWAWAY_BASE" in message
+    assert not list(scratch.iterdir())
+
+
+def test_streaming_restore_fails_on_wrong_passphrase_and_cleans_key_file(
+    tmp_path: Path, db_url: str
+) -> None:
+    writer_tree = minted_tree(tmp_path / "writer")
+    reader_tree = minted_tree(tmp_path / "reader")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir(mode=0o700)
+    artifact = _encrypt_bytes(b"PGDMP payload", tree=writer_tree, out=tmp_path / "wrong.dump.enc")
+
+    with pytest.raises(RuntimeError, match=r"^backup decrypt exited [1-9]\d*"):
+        restore_drill.restore_artifact(
+            artifact,
+            db_url,
+            scratch=scratch,
+            tree=reader_tree,
+            base=tmp_path,
+            env=dict(os.environ),
+        )
+
+    assert not list(scratch.iterdir())
+
+
+def test_streaming_restore_fails_on_truncated_ciphertext(tmp_path: Path, db_url: str) -> None:
+    tree = minted_tree(tmp_path / "home")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir(mode=0o700)
+    full = _encrypt_bytes(b"PGDMP " + b"x" * 65536, tree=tree, out=tmp_path / "full.dump.enc")
+    truncated = tmp_path / "truncated.dump.enc"
+    truncated.write_bytes(full.read_bytes()[: len(full.read_bytes()) // 2])
+
+    with pytest.raises(RuntimeError, match=r"^backup decrypt exited [1-9]\d*"):
+        restore_drill.restore_artifact(
+            truncated,
+            db_url,
+            scratch=scratch,
+            tree=tree,
+            base=tmp_path,
+            env=dict(os.environ),
+        )
+
+    assert not list(scratch.iterdir())
+
+
+def test_mid_stream_pg_restore_failure_is_not_masked_by_openssl_epipe(
+    tmp_path: Path, db_url: str
+) -> None:
+    tree = minted_tree(tmp_path / "home")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir(mode=0o700)
+    artifact = _encrypt_bytes(
+        b"PGDMP" + b"Z" * (4 * 1024 * 1024),
+        tree=tree,
+        out=tmp_path / "large.dump.enc",
+    )
+
+    before = {child.pid for child in psutil.Process().children(recursive=True)}
+    with pytest.raises(RuntimeError) as failure:
+        restore_drill.restore_artifact(
+            artifact,
+            _refused_url(db_url),
+            scratch=scratch,
+            tree=tree,
+            base=tmp_path,
+            env=dict(os.environ),
+        )
+
+    message = str(failure.value)
+    assert "pg_restore exited" in message
+    assert "MEIVA_PG_THROWAWAY_BASE" in message
+    assert not list(scratch.iterdir())
+    leftovers = [
+        child.name()
+        for child in psutil.Process().children(recursive=True)
+        if child.pid not in before and ("openssl" in child.name() or "pg_restore" in child.name())
+    ]
+    assert leftovers == []
+
+
+def test_streaming_restore_timeout_kills_both_children_and_cleans_key_file(
+    tmp_path: Path, db_url: str
+) -> None:
+    tree = minted_tree(tmp_path / "home")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir(mode=0o700)
+    with scratch_database(db_url) as source_url:
+        with psycopg.connect(source_url, autocommit=True) as conn:
+            conn.execute("CREATE TABLE held_for_dump (n int)")
+        artifact = backup.run_backup(
+            datetime(2026, 8, 8, 10, tzinfo=UTC),
+            tree=tree,
+            db_url=source_url,
+            keep=7,
+            env=dict(os.environ),
+        )
+        before = {child.pid for child in psutil.Process().children(recursive=True)}
+        with (
+            held_table_lock(source_url),
+            pytest.raises(subprocess.TimeoutExpired),
+        ):
+            restore_drill.restore_artifact(
+                artifact,
+                source_url,
+                scratch=scratch,
+                tree=tree,
+                base=tmp_path,
+                env=dict(os.environ),
+                timeout_s=1.0,
+            )
+
+    assert not list(scratch.iterdir())
+    leftovers = [
+        child.name()
+        for child in psutil.Process().children(recursive=True)
+        if child.pid not in before and ("openssl" in child.name() or "pg_restore" in child.name())
+    ]
+    assert leftovers == []
 
 
 def test_a_retired_option_is_rejected_by_the_parser(capsys: pytest.CaptureFixture[str]) -> None:

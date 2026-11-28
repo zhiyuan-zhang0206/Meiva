@@ -1,11 +1,12 @@
 exports = ["artifact", "dump.py", "layout.py", "restore_drill.py", "scheduler"]
 
 [uses]
-"dump.py" = ["artifact", "dump_lines.py", "dump_plan.py", "layout.py"]
+"dump.py" = ["artifact", "dump_lines.py", "dump_plan.py", "layout.py", "pipeline.py"]
 "dump_plan.py" = ["artifact"]
-"restore_drill.py" = ["dump.py", "dump_lines.py", "layout.py"]
-"scheduler" = ["artifact", "dump.py", "layout.py", "restore_drill.py", "schedule.py", "tests"]
-"tests" = ["artifact", "dump.py", "dump_lines.py", "dump_plan.py", "layout.py", "restore_drill.py", "schedule.py"]
+"pipeline.py" = ["dump_lines.py"]
+"restore_drill.py" = ["artifact", "dump.py", "dump_lines.py", "dump_plan.py", "layout.py", "pipeline.py"]
+"scheduler" = ["artifact", "dump.py", "layout.py", "pipeline.py", "restore_drill.py", "schedule.py", "tests"]
+"tests" = ["artifact", "dump.py", "dump_lines.py", "dump_plan.py", "layout.py", "pipeline.py", "restore_drill.py", "schedule.py"]
 
 [purity]
 "dump_lines.py" = "strict"
