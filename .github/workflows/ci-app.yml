@@ -50,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, macos-15]
+        runner: [ubuntu-24.04, macos-26]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -91,6 +91,38 @@ jobs:
         working-directory: ui/app/src-tauri
         shell: bash
         run: cargo test --lib
+
+      - name: Install the Tauri CLI
+        if: matrix.runner == 'macos-26'
+        shell: bash
+        run: cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked
+
+      - name: Compile macOS adaptive app icon
+        if: matrix.runner == 'macos-26'
+        shell: bash
+        run: |
+          python3 ui/app/macos/bundle_icons.py compile \
+            --icon ui/app/src-tauri/icons/AppIcon.icon \
+            --tauri-config ui/app/src-tauri/tauri.conf.json \
+            --out-dir "$RUNNER_TEMP/macos-icon"
+
+      - name: Build macOS app bundle smoke
+        if: matrix.runner == 'macos-26'
+        working-directory: ui/app
+        shell: bash
+        run: |
+          cargo tauri build --debug --bundles app --no-sign \
+            --config "$RUNNER_TEMP/macos-icon/tauri.macos-icon.conf.json"
+
+      - name: Verify macOS bundle transport security and adaptive icon
+        if: matrix.runner == 'macos-26'
+        shell: bash
+        run: |
+          app="ui/app/src-tauri/target/debug/bundle/macos/Meiva.app"
+          test -s "$app/Contents/Resources/Assets.car"
+          icon_name=$(plutil -extract CFBundleIconName raw -o - "$app/Contents/Info.plist")
+          test -n "$icon_name"
+          python3 ui/app/macos/bundle_icons.py verify --app "$app"
 
   android:
     name: android (APK smoke)
@@ -182,6 +214,8 @@ jobs:
         run: |
           uv run --frozen python -m pytest --noconftest tests/ui/test_android_overlay.py \
             tests/ui/test_android_update_check.py \
+            tests/ui/test_app_ci.py \
             tests/ui/test_app_release_workflow.py \
+            tests/ui/test_macos_icons.py \
             scripts/codegen/tests/test_build_app_update_manifest.py \
             scripts/codegen/tests/test_build_android_release.py -q

@@ -10,8 +10,15 @@ def _workflow() -> str:
 
 def test_desktop_matrix_compiles_on_every_supported_host_platform() -> None:
     text = _workflow()
-    assert "macos-15" in text
+    assert "macos-26" in text
     assert "ubuntu-24.04" in text
+
+
+def test_macos_desktop_lane_smoke_builds_and_verifies_adaptive_icon() -> None:
+    text = _workflow()
+    assert "python3 ui/app/macos/bundle_icons.py compile" in text
+    assert "cargo tauri build --debug --bundles app --no-sign" in text
+    assert "python3 ui/app/macos/bundle_icons.py verify" in text
 
 
 def test_android_job_builds_an_apk_after_applying_the_overlay() -> None:

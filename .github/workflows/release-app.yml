@@ -117,7 +117,7 @@ jobs:
       matrix:
         include:
           - label: macOS (universal dmg)
-            runner: macos-15
+            runner: macos-26
             target: universal-apple-darwin
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
             bundles: app,dmg
@@ -204,11 +204,22 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "" "$KEYCHAIN"
           rm "$RUNNER_TEMP/certificate.p12"
 
+      - name: Compile macOS adaptive app icon
+        shell: bash
+        run: |
+          python3 ui/app/macos/bundle_icons.py compile \
+            --icon ui/app/src-tauri/icons/AppIcon.icon \
+            --tauri-config ui/app/src-tauri/tauri.conf.json \
+            --out-dir "$RUNNER_TEMP/macos-icon"
+
       - name: Build
         working-directory: ui/app
         shell: bash
         run: |
-          EXTRA=(--config "{\"version\":\"$APP_VERSION\"}")
+          EXTRA=(
+            --config "{\"version\":\"$APP_VERSION\"}"
+            --config "$RUNNER_TEMP/macos-icon/tauri.macos-icon.conf.json"
+          )
           # With a configured public key Tauri otherwise fails when the private
           # key is absent. --no-sign is the explicit unsigned-build path.
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
@@ -235,6 +246,15 @@ jobs:
           plist="ui/app/src-tauri/target/${{ matrix.target }}/release/bundle/macos/Meiva.app/Contents/Info.plist"
           web_content=$(plutil -extract NSAppTransportSecurity.NSAllowsArbitraryLoadsInWebContent raw -expect bool -o - "$plist")
           test "$web_content" = true
+
+      - name: Verify macOS adaptive app icon
+        shell: bash
+        run: |
+          app="ui/app/src-tauri/target/${{ matrix.target }}/release/bundle/macos/Meiva.app"
+          test -s "$app/Contents/Resources/Assets.car"
+          icon_name=$(plutil -extract CFBundleIconName raw -o - "$app/Contents/Info.plist")
+          test -n "$icon_name"
+          python3 ui/app/macos/bundle_icons.py verify --app "$app"
 
       - name: Collect artifacts
         shell: bash
