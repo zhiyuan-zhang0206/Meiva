@@ -89,6 +89,18 @@ def scoped_message_key(request: Request, key: str) -> str:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def _message_payload(body: AgentMessageIn, key: str | None) -> dict[str, object] | None:
+    from base.api_contracts.idempotency import browser_send_id
+
+    result: dict[str, object] = {}
+    if body.quote is not None:
+        result["quote"] = body.quote.model_dump()
+    send_id = browser_send_id(key)
+    if send_id is not None and body.source == "user":
+        result["browser_send_id"] = send_id
+    return result or None
+
+
 def _completion_delivery_required(
     agent_id: int,
     notice: CompletionNotice,
@@ -123,6 +135,7 @@ async def post_agent_message(
 ) -> AgentMessageEnqueued:
 
     provenance = request_inbound_provenance(request)
+    payload = _message_payload(body, idempotency_key)
     if idempotency_key is not None:
         idempotency_key = scoped_message_key(request, idempotency_key)
     if _message_content_size_bytes(body.content) > _MAX_MESSAGE_CONTENT_BYTES:
@@ -145,7 +158,7 @@ async def post_agent_message(
                 client_message_id=idempotency_key,
                 content=body.content,
                 source=body.source,
-                payload={"quote": body.quote.model_dump()} if body.quote is not None else None,
+                payload=payload,
                 local_machine=gateway_state(request).machine.name(),
                 rpc=gateway_rpc(request),
             )
@@ -181,7 +194,7 @@ async def post_agent_message(
             agent_id,
             prepare=lambda _conn: body.content,
             source=body.source,
-            payload={"quote": body.quote.model_dump()} if body.quote is not None else None,
+            payload=payload,
             client_message_id=idempotency_key,
             provenance=provenance,
             local_machine=gateway_state(request).machine.name(),
@@ -268,6 +281,7 @@ async def reconcile_agent_message(
     idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=128),
 ) -> AgentMessageEnqueued:
 
+    payload = _message_payload(body, idempotency_key)
     idempotency_key = scoped_message_key(request, idempotency_key)
     if _message_content_size_bytes(body.content) > _MAX_MESSAGE_CONTENT_BYTES:
         raise HTTPException(
@@ -287,7 +301,7 @@ async def reconcile_agent_message(
             client_message_id=idempotency_key,
             content=body.content,
             source=body.source,
-            payload={"quote": body.quote.model_dump()} if body.quote is not None else None,
+            payload=payload,
             local_machine=gateway_state(request).machine.name(),
             rpc=gateway_rpc(request),
         )
@@ -390,6 +404,11 @@ def get_last_message(
     return LastMessageResponse(text=row[0] or None)
 
 
+def _pending_browser_send_id(payload: dict[str, object] | None) -> str | None:
+    value = (payload or {}).get("browser_send_id")
+    return value if isinstance(value, str) else None
+
+
 @router.get(
     "/api/agents/{agent_id}/pending",
     dependencies=[Depends(deny_isolated_result_read)],
@@ -408,6 +427,7 @@ def get_pending_messages(agent_id: int, request: Request) -> list[PendingInbound
             images=inbound_image_urls(agent_id, r.payload),
             files=inbound_upload_files(agent_id, r.payload),
             quote=payload_quote(r.payload),
+            browser_send_id=_pending_browser_send_id(r.payload),
             created_at=r.created_at,
         )
         for r in rows

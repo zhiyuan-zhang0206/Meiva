@@ -89,6 +89,7 @@ class Manifest(Record):
 
 
 class FrozenMessage(Record):
+    browser_send_id: str | None = None
     quote: Quote | None = None
     text: str = Field(max_length=1_048_576)
     source: Literal["user"]

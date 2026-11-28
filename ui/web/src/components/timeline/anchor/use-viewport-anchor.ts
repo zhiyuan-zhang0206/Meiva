@@ -29,6 +29,8 @@ interface Args {
   wrapperRef: RefObject<HTMLDivElement | null>;
   viewportRef: RefObject<HTMLDivElement | null>;
   contentRef: RefObject<HTMLDivElement | null>;
+  endRef?: RefObject<HTMLDivElement | null>;
+  measureBottomOverlayHeight?: () => number;
   overlaySlackRef?: RefObject<HTMLDivElement | null>;
   sendReserveRef?: RefObject<HTMLDivElement | null>;
   thresholds: StickyThresholds;
@@ -79,7 +81,7 @@ export interface ViewportAnchor {
 }
 
 export function useViewportAnchor({
-  wrapperRef, viewportRef, contentRef, overlaySlackRef, sendReserveRef, thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd,
+  wrapperRef, viewportRef, contentRef, endRef, overlaySlackRef, sendReserveRef, measureBottomOverlayHeight, thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd,
   viewportObserverFactory,
 }: Args): { controls: ViewportAnchor; atEnd: boolean } {
   const anchorRef = useRef<ViewAnchor | null>(null);
@@ -101,9 +103,9 @@ export function useViewportAnchor({
   // nothing is written until rows mount there and the place can be read.
   const freeRef = useRef(false);
   const rekeyPendingRef = useRef(false);
-  const latest = useRef({ thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd });
+  const latest = useRef({ thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd, measureBottomOverlayHeight });
   useLayoutEffect(() => {
-    latest.current = { thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd };
+    latest.current = { thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd, measureBottomOverlayHeight };
   });
   const readRow = useCallback((vp: HTMLElement) => readRowAnchor(vp, latest.current.pinnedHead), []);
 
@@ -112,6 +114,7 @@ export function useViewportAnchor({
     [viewportRef, wrapperRef],
   );
   const overlaySlackHeight = useCallback(() => overlaySlackRef?.current?.offsetHeight ?? 0, [overlaySlackRef]);
+  const readableOverlayHeight = useCallback(() => latest.current.measureBottomOverlayHeight?.() ?? overlaySlackHeight(), [overlaySlackHeight]);
   const sendReserveHeight = useCallback(() => sendReserveRef?.current?.offsetHeight ?? 0, [sendReserveRef]);
   const contentEnd = useCallback((vp: HTMLElement) => {
     const content = contentRef.current;
@@ -140,11 +143,18 @@ export function useViewportAnchor({
     const distance = vp.scrollHeight - vp.scrollTop - vp.clientHeight;
     const natural = naturalEnd(vp) - vp.scrollTop;
     const anchor = anchorRef.current;
-    const next = anchor?.kind === "row" && anchor.send ? false :
-      anchor?.kind === "bounded-tail" ? boundedEnd(vp) - vp.scrollTop <= 1 :
+    if (anchor?.kind === "row" && anchor.send) {
+      const viewportTop = vp.getBoundingClientRect().top;
+      const contentBottom = endRef?.current?.previousElementSibling?.getBoundingClientRect().bottom
+        ?? contentEnd(vp) - vp.scrollTop + viewportTop;
+      const readableBottom = viewportTop + vp.clientHeight - readableOverlayHeight();
+      setAtEnd(natural <= TAIL_ROUNDING_PX || contentBottom <= readableBottom + TAIL_ROUNDING_PX);
+      return;
+    }
+    const next = anchor?.kind === "bounded-tail" ? boundedEnd(vp) - vp.scrollTop <= 1 :
       rideRef.current !== null || distance <= 1 || natural <= bottomZone(vp.clientHeight, latest.current.thresholds);
     setAtEnd((previous) => (previous === next ? previous : next));
-  }, [boundedEnd, naturalEnd]);
+  }, [boundedEnd, contentEnd, endRef, naturalEnd, readableOverlayHeight]);
 
   const write = useCallback((vp: HTMLElement, top: number) => {
     const before = vp.scrollTop;
@@ -225,7 +235,7 @@ export function useViewportAnchor({
         if (!rekeyPendingRef.current) releaseSend(vp);
       } else {
         const bottom = sentBubbleBottom(node) - vp.getBoundingClientRect().top;
-        const bottomOffset = Math.min(anchor.send.bottomOffset, sendBottomOffset(vp.clientHeight, overlaySlackHeight()));
+        const bottomOffset = Math.min(anchor.send.bottomOffset, sendBottomOffset(vp.clientHeight, readableOverlayHeight()));
         const target = Math.max(0, vp.scrollTop + bottom - bottomOffset);
         const row = rowOf(node, anchor.row, false);
         const offset = offsetOf(vp, node) + vp.scrollTop - target;
@@ -310,7 +320,7 @@ export function useViewportAnchor({
       }
     }
     refreshEnd(vp);
-  }, [boundedEnd, fitSendReserve, naturalEnd, overlaySlackHeight, readRow, refreshEnd, releaseSend, setAnchor, viewport, write]);
+  }, [boundedEnd, fitSendReserve, naturalEnd, overlaySlackHeight, readableOverlayHeight, readRow, refreshEnd, releaseSend, setAnchor, viewport, write]);
 
   const finishRide = useCallback(() => {
     const ride = rideRef.current;
@@ -420,13 +430,13 @@ export function useViewportAnchor({
     lastWrittenRef.current = vp.scrollTop;
     const row = { itemId: rowId, rank: Number(node.dataset.displayRank ?? 0) };
     const bottom = sentBubbleBottom(node) - vp.getBoundingClientRect().top;
-    const desired = sendBottomOffset(vp.clientHeight, overlaySlackHeight());
+    const desired = sendBottomOffset(vp.clientHeight, readableOverlayHeight());
     const bottomOffset = Math.min(desired, vp.scrollTop + bottom);
     const offset = offsetOf(vp, node) - bottom + bottomOffset;
     setAnchor({ kind: "row", row, offset, send: { itemId, bottomOffset } }, "reader");
     apply();
     return true;
-  }, [apply, cancelRide, overlaySlackHeight, setAnchor, viewport]);
+  }, [apply, cancelRide, readableOverlayHeight, setAnchor, viewport]);
 
   useEffect(() => {
     const vp = viewport();

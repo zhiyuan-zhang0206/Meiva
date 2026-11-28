@@ -3126,6 +3126,7 @@ export interface components {
             files?: components["schemas"]["TimelineUploadFile"][] | null;
             quote?: components["schemas"]["Quote"] | null;
             created_at: string;
+            browser_send_id?: string | null;
         };
         PermissionItemRow: {
             id: string;
@@ -3690,6 +3691,7 @@ export interface components {
         TimelineItem: {
             item_id: string;
             reading_locator?: string | null;
+            browser_send_id?: string | null;
             publication_key?: string | null;
             quote?: components["schemas"]["Quote"] | null;
             activity_pending?: boolean | null;

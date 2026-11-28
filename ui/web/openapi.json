@@ -13569,6 +13569,17 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "browser_send_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browser Send Id"
           }
         },
         "type": "object",
@@ -17469,6 +17480,17 @@
               }
             ],
             "title": "Reading Locator"
+          },
+          "browser_send_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browser Send Id"
           },
           "publication_key": {
             "anyOf": [

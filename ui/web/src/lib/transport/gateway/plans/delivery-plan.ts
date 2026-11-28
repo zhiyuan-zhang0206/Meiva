@@ -13,7 +13,7 @@ export class MessageDeliveryUnknownError extends Error {
   constructor(clientMessageId: string) {
     super(
       `Message delivery is still unconfirmed (id ${clientMessageId}); ` +
-        "the draft has been kept.",
+        "retry with the original message ID.",
     );
     this.name = "MessageDeliveryUnknownError";
     this.clientMessageId = clientMessageId;
@@ -36,7 +36,7 @@ export type DeliveryState =
   | { stage: "waiting"; attempt: number; resent: boolean };
 
 export type DeliveryEvent =
-  | { kind: "begin" }
+  | { kind: "begin" | "resume" }
   | { kind: "succeeded" }
   | { kind: "failed"; error: unknown }
   | { kind: "waited" };
@@ -80,6 +80,12 @@ function unexpected(state: DeliveryState, event: DeliveryEvent): Error {
 export function nextDeliveryStep(state: DeliveryState, event: DeliveryEvent): DeliveryStep {
   switch (state.stage) {
     case "start":
+      if (event.kind === "resume") {
+        return {
+          state: { stage: "reconciling", attempt: 0, resent: false },
+          action: { kind: "reconcile", timeoutMs: MESSAGE_RECONCILE_TIMEOUT_MS },
+        };
+      }
       if (event.kind !== "begin") throw unexpected(state, event);
       return { state: { stage: "posted" }, action: { kind: "post", timeoutMs: MESSAGE_POST_TIMEOUT_MS } };
     case "posted":

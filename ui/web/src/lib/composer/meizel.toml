@@ -1,4 +1,5 @@
-exports = ["use-reply-suggestion.ts"]
+exports = ["use-reply-suggestion.ts", "use-local-sends.ts"]
 
 [uses]
+"use-local-sends.test.ts" = ["use-local-sends.ts"]
 "use-reply-suggestion.test.ts" = ["use-reply-suggestion.ts"]

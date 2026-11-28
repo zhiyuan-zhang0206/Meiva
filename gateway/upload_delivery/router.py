@@ -177,6 +177,8 @@ async def upload(
     if body.quote is not None:
         await asyncio.to_thread(deny_isolated_result_read, request)
     await validate_quote_source(request, agent_id, body.quote)
+    from base.api_contracts.idempotency import browser_send_id
+
     config = gateway_config(request)
     batch_id = UUID(int=config.rng.getrandbits(128), version=4).hex
     sent_at = gateway_clock(request).now()
@@ -192,6 +194,7 @@ async def upload(
             provenance=request_inbound_provenance(request),
             sent_at=sent_at,
             batch_id=batch_id,
+            browser_send_id=browser_send_id(request.headers.get("Idempotency-Key")),
             local_machine=gateway_state(request).machine.name(),
             home=gateway_state(request).gateway_process.home,
             upload_root=config.upload_staging_root,

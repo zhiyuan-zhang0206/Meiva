@@ -46,6 +46,7 @@ interface Props {
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
   footer?: ReactNode;
   bottomOverlayHeight?: number;
+  measureBottomOverlayHeight?: () => number;
   localSendTarget?: { itemId: string; rowItemId?: string; token: number };
   workingStartedAt?: number;
   items: BackendTimelineItem[];
@@ -115,6 +116,7 @@ export const TimelineView = memo(function TimelineView({
   onQuote,
   footer,
   bottomOverlayHeight = 0,
+  measureBottomOverlayHeight,
   localSendTarget,
   workingStartedAt,
 }: Props) {
@@ -138,8 +140,8 @@ export const TimelineView = memo(function TimelineView({
   );
 
   // meiva:note
-  // Load-bearing although this ref is never read: the `<div>` it is attached to
-  // below is what the log's bottom padding applies above. Without that element
+  // The `<div>` at the end of the log also marks the last content box. It
+  // keeps the log's bottom padding inside the scroll range. Without that element
   // the last row overflows the log by exactly that padding and the gap above the
   // composer's rule silently falls to the composer's share alone (measured
   // 10px → 4px at 1440x900 with it removed). Delete it only together with a
@@ -173,8 +175,13 @@ export const TimelineView = memo(function TimelineView({
   const pinnedHeadRef = useRef(pinnedHeadIds);
   useLayoutEffect(() => { pinnedHeadRef.current = pinnedHeadIds; });
   const pinnedHead = useCallback((id: string) => pinnedHeadRef.current.has(id), []);
+  const footerRef = useRef<HTMLDivElement>(null);
+  const measureSendOverlayHeight = measureBottomOverlayHeight
+    ? () => measureBottomOverlayHeight() + (footerRef.current?.offsetHeight ?? 0)
+    : undefined;
   const { controls, atEnd } = useViewportAnchor({
-    wrapperRef, viewportRef, contentRef, overlaySlackRef, sendReserveRef, thresholds,
+    wrapperRef, viewportRef, contentRef, endRef, overlaySlackRef, sendReserveRef, thresholds,
+    measureBottomOverlayHeight: measureSendOverlayHeight,
     onChange: onAnchorChange, onUnresolved, pinnedHead, onFree, onRideEnd, viewportObserverFactory,
   });
 
@@ -182,7 +189,6 @@ export const TimelineView = memo(function TimelineView({
   // The floating bottom overlay's height (optional footer plus grown composer/pending dock above the
   // resting band) drives the arrow's offset and the manual scroll slack below the log without
   // resizing the log itself, so growing overlays cover rows instead of pushing them up.
-  const footerRef = useRef<HTMLDivElement>(null);
   const hasFooter = footer !== undefined;
   const normalizedOverlayHeight = Math.max(0, Math.ceil(bottomOverlayHeight));
   useLayoutEffect(() => {

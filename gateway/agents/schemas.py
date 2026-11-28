@@ -157,6 +157,7 @@ class PendingInbound(BaseModel):
     files: list[TimelineUploadFile] | None = None
     quote: Quote | None = None
     created_at: datetime
+    browser_send_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class AgentMessagesResponse(BaseModel):

@@ -364,8 +364,8 @@ const MAX_INLINE_IMAGE_BYTES = 8 * 1024 * 1024;
 function UploadedFileCard({ file }: { file: TimelineUploadFile }) {
   const [imgFailed, setImgFailed] = useState(false);
   const canPreviewImage =
-    isRasterImageType(file.content_type) && file.size <= MAX_INLINE_IMAGE_BYTES;
-  const resolvedUrl = assetUrl(file.url);
+    Boolean(file.url) && isRasterImageType(file.content_type) && file.size <= MAX_INLINE_IMAGE_BYTES;
+  const resolvedUrl = file.url.startsWith("blob:") ? file.url : assetUrl(file.url);
   if (canPreviewImage && !imgFailed) {
     const dims = normalizeImageDimensions({ width: file.width, height: file.height });
     return (
@@ -386,14 +386,14 @@ function UploadedFileCard({ file }: { file: TimelineUploadFile }) {
       )}
     >
       <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-      <a
+      {file.url ? <a
         href={resolvedUrl}
         target="_blank"
         rel="noopener noreferrer"
         className="truncate font-mono font-medium text-foreground underline-offset-2 hover:underline"
       >
         {file.name}
-      </a>
+      </a> : <span className="truncate font-mono font-medium">{file.name}</span>}
       <span className="shrink-0 text-[11px] text-muted-foreground">
         {formatFileSize(file.size)} · {file.content_type}
       </span>

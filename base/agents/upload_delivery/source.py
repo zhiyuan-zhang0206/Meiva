@@ -155,8 +155,11 @@ def send(
     local_machine: str,
     home: Path,
     upload_root: Path,
+    browser_send_id: str | None = None,
 ) -> Acceptance:
-    frozen_message = FrozenMessage(text=text, source="user", quote=quote)
+    frozen_message = FrozenMessage(
+        text=text, source="user", quote=quote, browser_send_id=browser_send_id
+    )
     fingerprint = request_hash(agent_id, file_ids, frozen_message.text, quote)
     source = current_unit(local_machine=local_machine, home=home)
     directory = agent_upload_dir(agent_id, create=False, root=upload_root).resolve()
@@ -221,7 +224,7 @@ def send(
                 Jsonb(acceptance.model_dump()),
                 PROTOCOL,
                 manifest.directory,
-                Jsonb(frozen_message.model_dump()),
+                Jsonb(frozen_message.model_dump(exclude_none=True)),
             ),
         )
         conn.execute(
@@ -591,6 +594,11 @@ def complete(pool: ConnectionSource, request: ReceiveRequest, proof: CopyProof) 
                 {
                     **({"image_uploads": image_uploads} if image_uploads else {}),
                     **({"quote": frozen.quote.model_dump()} if frozen.quote is not None else {}),
+                    **(
+                        {"browser_send_id": frozen.browser_send_id}
+                        if frozen.browser_send_id is not None
+                        else {}
+                    ),
                 }
                 or None
             ),

@@ -4,10 +4,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 
 SCOPE_HEADER = "Idempotency-Scope"
 PRINCIPAL_SCOPE = "principal-v1"
 _STORAGE_PREFIX = "principal-v1:"
+
+
+_UUID4 = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+_BROWSER_SEND = re.compile(rf"(web-send:{_UUID4})(?::{_UUID4})?")
+
+
+def browser_send_id(key: str | None) -> str | None:
+    match = _BROWSER_SEND.fullmatch(key) if key is not None else None
+    return match.group(1) if match is not None else None
 
 
 def validate_idempotency_key(value: object) -> str:

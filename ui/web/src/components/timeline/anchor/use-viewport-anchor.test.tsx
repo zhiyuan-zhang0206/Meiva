@@ -20,7 +20,7 @@ const rowAt = (itemId: string, offset: number): Extract<ViewAnchor, { kind: "row
 function harness(
   initial: string[],
   heights: Record<string, number> = {},
-  options: { thresholds?: StickyThresholds; viewportHeight?: number; overlay?: number; sendId?: string } = {},
+  options: { thresholds?: StickyThresholds; viewportHeight?: number; overlay?: number; sendId?: string; measureOverlay?: () => number } = {},
 ) {
   const thresholds = options.thresholds ?? POINTER_STICKY_THRESHOLDS;
   const layout = timelineLayout({
@@ -30,16 +30,19 @@ function harness(
   const changes: { anchor: ViewAnchor; cause: AnchorChangeCause }[] = [];
   const onChange = (anchor: ViewAnchor, cause: AnchorChangeCause) => changes.push({ anchor, cause });
   let controls: ViewportAnchor | null = null;
+  let atEnd = true;
   function Harness({ rows }: { rows: string[] }) {
     const wrapperRef = useRef<HTMLDivElement>(null);
     const viewportRef = useRef<HTMLDivElement>(null);
     const contentRef = useRef<HTMLDivElement>(null);
     const overlaySlackRef = useRef<HTMLDivElement>(null);
     const sendReserveRef = useRef<HTMLDivElement>(null);
-    const anchor = useViewportAnchor({
+    const result = useViewportAnchor({
       wrapperRef, viewportRef, contentRef, overlaySlackRef, sendReserveRef, thresholds,
-      onChange, onUnresolved: () => undefined,
-    }).controls;
+      onChange, onUnresolved: () => undefined, measureBottomOverlayHeight: options.measureOverlay,
+    });
+    const anchor = result.controls;
+    atEnd = result.atEnd;
     controls = anchor;
     // meiva:note
     // The view applies the anchor after every commit, as TimelineView does once placement has run.
@@ -65,6 +68,7 @@ function harness(
   return {
     ...layout,
     changes,
+    atEnd: () => atEnd,
     rows: (rows: string[]) => view.rerender(<Harness rows={rows} />),
     place: (anchor: ViewAnchor) => act(() => controls!.place(anchor)),
     send: (id: string) => act(() => { controls!.placeLocalSend(id); }),
@@ -390,6 +394,7 @@ describe("a local send", () => {
     expect(view.rowNode("21")!.getBoundingClientRect().bottom).toBeCloseTo(414.67, 0);
     const parked = view.top();
     expect(view.max() - parked).toBeLessThan(1);
+    expect(view.atEnd()).toBe(true);
 
     view.writes.length = 0;
     view.rows([...ids(1, 20), "confirmed", "22"]);
@@ -399,6 +404,7 @@ describe("a local send", () => {
     view.heights["22"] = 1100;
     view.resize();
     expect(view.rowTop("22")).toBeCloseTo(firstReplyTop, 0);
+    expect(view.atEnd()).toBe(false);
     expect(view.writes).toEqual([]);
 
     view.place(TAIL);
@@ -415,6 +421,7 @@ describe("a local send", () => {
     view.rows(["1", "2"]);
     expect(view.top()).toBe(0);
     expect(view.rowTop("1")).toBe(52);
+    expect(view.atEnd()).toBe(true);
   });
 
   it("clears a grown dock and a smaller keyboard viewport and keeps the end of a tall bubble visible", () => {
@@ -429,6 +436,13 @@ describe("a local send", () => {
     view.setViewportHeight(340);
     view.resize();
     expect(view.rowNode("21")!.getBoundingClientRect().bottom).toBeCloseTo(181.33, 0);
+  });
+
+  it("uses the live dock even when the scroll slack still matches the previous dock height", () => {
+    const view = harness(ids(1, 21), {}, { sendId: "21", overlay: 90, measureOverlay: () => 0 });
+    view.place(TAIL);
+    view.send("21");
+    expect(view.rowNode("21")!.getBoundingClientRect().bottom).toBeCloseTo(414.67, 0);
   });
 
   it.each(["wheel", "key", "touch"])("releases the sent bubble on %s intent before its scroll event", (gesture) => {

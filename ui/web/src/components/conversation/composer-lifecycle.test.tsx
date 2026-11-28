@@ -51,6 +51,30 @@ function renderComposerTree(
 }
 
 describe("Composer input lifecycle", () => {
+  it("locally submits two identical drafts while the first delivery is still waiting", async () => {
+    const first = Promise.withResolvers<boolean>();
+    const second = Promise.withResolvers<boolean>();
+    const onLocalSend = vi.fn<NonNullable<React.ComponentProps<typeof Composer>["onLocalSend"]>>()
+      .mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const key = vi.spyOn(transport, "newOperationKey");
+    key.mockReturnValueOnce("first").mockReturnValueOnce("second");
+    renderComposerTree(<Composer {...baseProps} mode="busy" agentId={58} onLocalSend={onLocalSend} />, { wallNow: () => 175_000 });
+    const input = screen.getByTestId<HTMLTextAreaElement>("composer-input");
+    const submit = () => {
+      fireEvent.change(input, { target: { value: "same text" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(input.value).toBe("");
+    };
+    submit();
+    submit();
+    expect(onLocalSend.mock.calls.map(([r]) => [r.clientMessageId, r.content, r.sentAt])).toEqual([
+      ["web-send:first", "same text", 175_000], ["web-send:second", "same text", 175_000],
+    ]);
+    fireEvent.change(input, { target: { value: "next draft" } });
+    await act(async () => { second.resolve(true); first.resolve(false); await first.promise; });
+    expect(input.value).toBe("next draft");
+  });
+
   it("send succeeds (returns true) → input cleared", async () => {
     const onSend = vi.fn<(content: string) => Promise<boolean>>(() => Promise.resolve(true));
     renderComposerTree(<Composer {...baseProps} mode="idle" onSend={onSend} />);

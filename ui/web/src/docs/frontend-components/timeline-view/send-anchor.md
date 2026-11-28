@@ -21,9 +21,9 @@ Wheel, touch, scrolling keys, and the scrollbar return position control to the
 reader. An explicit quote jump, work-block toggle or the down arrow uses the
 ordinary placement path. Any reserve still needed to hold the reader's
 position recedes as the reader moves up or the log grows. The centered down
-arrow is available from the post-send reading position and rides to the
-natural end, resuming tail following. It steps aside while the question panel
-is open.
+arrow appears when reply content continues below the readable area and the
+natural end lies farther down. It rides to the natural end and resumes tail
+following. It steps aside while the question panel is open.
 
 The ride is timed by the timeline, not by the browser's smooth scroll, whose
 duration grows with the distance without bound (user ruling 2026-11-20):

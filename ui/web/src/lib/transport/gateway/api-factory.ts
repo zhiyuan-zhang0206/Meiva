@@ -178,8 +178,9 @@ export function createApi(http: Http) {
       content: string,
       clientMessageId: string,
       quote?: Quote,
+      options?: { reconcileFirst?: boolean },
     ): Promise<AgentMessageEnqueued> => {
-      return sendMessageWithReconciliation(http, agentId, content, clientMessageId, quote);
+      return sendMessageWithReconciliation(http, agentId, content, clientMessageId, quote, options?.reconcileFirst);
     },
 
     // meiva:note
