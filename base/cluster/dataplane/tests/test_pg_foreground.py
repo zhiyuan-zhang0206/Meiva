@@ -387,3 +387,32 @@ def test_foreground_start_is_handed_the_built_start_env(
     for key, value in expected_env.items():
         assert spawned_env.get(key) == value
     assert spawned_env.get("LC_ALL") == "C.UTF-8"
+
+
+def test_foreground_stop_argv_resolves_pg_ctl_past_priority_wrappers(tmp_path: Path) -> None:
+    data_dir = str(tmp_path / "meiva-pg-demo" / "data")
+    wrapped = [
+        "/usr/bin/ionice",
+        "-c",
+        "3",
+        "-t",
+        "/usr/bin/nice",
+        "-n",
+        "19",
+        "/opt/pg/bin/postgres",
+        "-D",
+        data_dir,
+        "-p",
+        "5555",
+    ]
+    assert pg_plan.foreground_stop_argv(wrapped) == [
+        "/opt/pg/bin/pg_ctl",
+        "-D",
+        data_dir,
+        "stop",
+        "-m",
+        "immediate",
+        "-w",
+        "-t",
+        "10",
+    ]

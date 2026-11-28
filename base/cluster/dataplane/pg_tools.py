@@ -23,7 +23,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
-from collections.abc import Generator, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import NamedTuple, Protocol, TypedDict, TypeGuard
@@ -590,6 +590,13 @@ def teardown_throwaway(
     unregister_throwaway(registration)
 
 
+def _wrap_argv(
+    argv: Sequence[str],
+    wrapper: Callable[[Sequence[str]], Sequence[str]] | None,
+) -> list[str]:
+    return list(wrapper(argv)) if wrapper is not None else list(argv)
+
+
 @contextmanager
 def throwaway_postgres(
     schema_sql: str | None = None,
@@ -599,6 +606,7 @@ def throwaway_postgres(
     foreground: bool = False,
     watch_stalls: bool = True,
     readiness_timeout_s: float = 60,
+    command_wrapper: Callable[[Sequence[str]], Sequence[str]] | None = None,
 ) -> Generator[str]:
     import psycopg
 
@@ -627,41 +635,47 @@ def throwaway_postgres(
         try:
             try:
                 subprocess.run(  # noqa: S603 — argv is the resolved initdb path + static flags
-                    [
-                        pg_tool("initdb", bin_dir=config.bin_dir, home=config.home),
-                        "-D",
-                        str(data),
-                        "-U",
-                        "meiva",
-                        "-A",
-                        "trust",
-                        "--no-sync",
-                        "--encoding=UTF8",
-                        "--locale=C",
-                    ],
+                    _wrap_argv(
+                        [
+                            str(pg_tool("initdb", bin_dir=config.bin_dir, home=config.home)),
+                            "-D",
+                            str(data),
+                            "-U",
+                            "meiva",
+                            "-A",
+                            "trust",
+                            "--no-sync",
+                            "--encoding=UTF8",
+                            "--locale=C",
+                        ],
+                        command_wrapper,
+                    ),
                     check=True,
                     capture_output=True,
                 )
                 if foreground:
                     process = start_foreground_postgres(
-                        [
-                            str(pg_tool("postgres", bin_dir=config.bin_dir, home=config.home)),
-                            "-D",
-                            str(data),
-                            "-p",
-                            str(port),
-                            "-c",
-                            "listen_addresses=127.0.0.1",
-                            "-c",
-                            f"unix_socket_directories={tmp}",
-                            "-c",
-                            "fsync=off",
-                            "-c",
-                            "full_page_writes=off",
-                            "-c",
-                            "synchronous_commit=off",
-                            *shlex.split(f"{pg_tz_args()} {pg_shm_args()}"),
-                        ],
+                        _wrap_argv(
+                            [
+                                str(pg_tool("postgres", bin_dir=config.bin_dir, home=config.home)),
+                                "-D",
+                                str(data),
+                                "-p",
+                                str(port),
+                                "-c",
+                                "listen_addresses=127.0.0.1",
+                                "-c",
+                                f"unix_socket_directories={tmp}",
+                                "-c",
+                                "fsync=off",
+                                "-c",
+                                "full_page_writes=off",
+                                "-c",
+                                "synchronous_commit=off",
+                                *shlex.split(f"{pg_tz_args()} {pg_shm_args()}"),
+                            ],
+                            command_wrapper,
+                        ),
                         log=log,
                         env=pg_start_env(config.environ),
                     )
@@ -675,22 +689,25 @@ def throwaway_postgres(
                     )
                 else:
                     subprocess.run(  # noqa: S603 — argv is the resolved pg_ctl path + static flags
-                        [
-                            pg_tool("pg_ctl", bin_dir=config.bin_dir, home=config.home),
-                            "-D",
-                            str(data),
-                            "-l",
-                            str(log),
-                            "-w",
-                            "-t",
-                            "60",
-                            "start",
-                            "-o",
-                            f"-p {port} -c listen_addresses=127.0.0.1 "
-                            f"-c unix_socket_directories={tmp} "
-                            "-c fsync=off -c full_page_writes=off -c synchronous_commit=off "
-                            f"{pg_tz_args()} {pg_shm_args()}",
-                        ],
+                        _wrap_argv(
+                            [
+                                str(pg_tool("pg_ctl", bin_dir=config.bin_dir, home=config.home)),
+                                "-D",
+                                str(data),
+                                "-l",
+                                str(log),
+                                "-w",
+                                "-t",
+                                "60",
+                                "start",
+                                "-o",
+                                f"-p {port} -c listen_addresses=127.0.0.1 "
+                                f"-c unix_socket_directories={tmp} "
+                                "-c fsync=off -c full_page_writes=off -c synchronous_commit=off "
+                                f"{pg_tz_args()} {pg_shm_args()}",
+                            ],
+                            command_wrapper,
+                        ),
                         check=True,
                         capture_output=True,
                         env=pg_start_env(config.environ),

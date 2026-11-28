@@ -13,10 +13,10 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import shutil
-import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -59,8 +59,21 @@ from base.paths import meiva_home
 from base.paths.scratch import SYSTEM_SCRATCH, ScratchSpace
 from base.telemetry.delivery.state import process_name
 from services.backup import dump as backup
-from services.backup.dump_lines import restore_failure_message
+from services.backup.artifact import passphrase as backup_passphrase
+from services.backup.dump_lines import (
+    is_pg_restore_header_error,
+    restore_failure_message,
+    restore_header_failure_message,
+)
+from services.backup.dump_plan import decrypt_argv
 from services.backup.layout import BackupTree
+from services.backup.pipeline import (
+    PipeStage,
+    is_openssl_pipe_close,
+    low_priority_command,
+    pg_restore_argv,
+    run_pipe,
+)
 
 
 @dataclass(frozen=True)
@@ -112,28 +125,76 @@ def _ensure_restore_roles(db_url: str) -> None:
 
 
 # meiva:note
-# Load the custom dump into the disposable target database.
-def restore_dump(
-    raw_dump: Path, db_url: str, *, base: Path, home: Path, env: Mapping[str, str]
+# Stream-decrypt an encrypted artifact directly into `pg_restore` over a pipe so no
+# multi-GiB plaintext dump touches disk. Both children run at idle I/O and lowest CPU
+# priority; failure attribution preserves `pg_restore` capacity diagnosis when downstream
+# exits mid-stream (and OpenSSL reports a closed output pipe) while never missing a bad
+# passphrase or truncated ciphertext from `openssl enc -d`.
+def restore_artifact(
+    artifact: Path,
+    db_url: str,
+    *,
+    scratch: Path,
+    tree: BackupTree,
+    base: Path,
+    env: Mapping[str, str],
+    timeout_s: float = backup.DUMP_TIMEOUT_S,
 ) -> None:
-    proc = subprocess.run(  # noqa: S603
-        [
-            str(pg_tool("pg_restore", home=home)),
-            "--clean",
-            "--if-exists",
-            "--dbname",
-            db_url,
-            str(raw_dump),
-        ],
-        capture_output=True,
-        check=False,
-        timeout=backup.DUMP_TIMEOUT_S,
-        env=env,
-    )
-    if proc.returncode != 0:
+    key_file = backup_passphrase.write_key_file(scratch, tree.home)
+    try:
+        result = run_pipe(
+            PipeStage(
+                argv=low_priority_command(decrypt_argv(key_file, artifact)),
+                env=env,
+            ),
+            PipeStage(
+                argv=low_priority_command(
+                    pg_restore_argv(str(pg_tool("pg_restore", home=tree.home)), db_url)
+                ),
+                env=env,
+            ),
+            timeout_s=timeout_s,
+        )
+    finally:
+        with suppress(OSError):
+            key_file.unlink(missing_ok=True)
+
+    pipe_closed = is_openssl_pipe_close(result.upstream_returncode, result.upstream_stderr)
+    if (
+        result.downstream_returncode != 0
+        and pipe_closed
+        and is_pg_restore_header_error(result.downstream_stderr)
+    ):
+        raise RuntimeError(
+            restore_header_failure_message(
+                result.downstream_returncode,
+                result.downstream_stderr,
+            )
+        )
+    if (result.downstream_failed_first and (result.upstream_returncode == 0 or pipe_closed)) or (
+        result.downstream_returncode != 0 and pipe_closed
+    ):
         raise RuntimeError(
             restore_failure_message(
-                proc.returncode, proc.stderr, base, format_bytes(shutil.disk_usage(base).free)
+                result.downstream_returncode,
+                result.downstream_stderr,
+                base,
+                format_bytes(shutil.disk_usage(base).free),
+            )
+        )
+    if result.upstream_returncode != 0:
+        detail = "\n".join(
+            result.upstream_stderr.decode(errors="replace").splitlines()[-5:]
+        ).strip()
+        suffix = f": {detail}" if detail else ""
+        raise RuntimeError(f"backup decrypt exited {result.upstream_returncode}{suffix}")
+    if result.downstream_returncode != 0:
+        raise RuntimeError(
+            restore_failure_message(
+                result.downstream_returncode,
+                result.downstream_stderr,
+                base,
+                format_bytes(shutil.disk_usage(base).free),
             )
         )
 
@@ -483,14 +544,28 @@ def census_checkpoint_types(
     )
 
 
+_SAMPLE_MESSAGE_THREADS = """
+SELECT thread_id
+FROM checkpoints
+WHERE checkpoint_ns = ''
+  AND thread_id ~ '^[0-9]+$'
+  AND checkpoint->'channel_versions' ? 'messages'
+GROUP BY thread_id
+ORDER BY max((checkpoint->>'ts')::timestamptz) DESC NULLS LAST
+"""
+
+
 def verify_restored_database(
     db_url: str, *, database_for_url: Callable[[str], Database]
 ) -> RestoreReport:
     """Verify schema, table counts, and a readable checkpoint conversation.
 
-    The sample thread is the time-newest one (`checkpoint->>'ts'`): ordering
-    by `checkpoint_id` is textual, and non-UUID test rows sort above real
-    UUIDs, which picked a May test residue over a live conversation."""
+    Candidate threads are ordered by newest conversation timestamp
+    (`checkpoint->>'ts'`): ordering by `checkpoint_id` is textual, and non-UUID
+    test rows sort above real UUIDs. External-harness agents can occupy the
+    newest threads with an empty LangGraph `messages` channel, so the reader
+    walks newest-first until it decodes a non-empty conversation; any
+    corrupted checkpoint still fails immediately."""
 
     required_tables = ("agents", "checkpoint_blobs", "checkpoints", "checkpoint_writes")
     with connect_url(db_url, autocommit=True, unbounded=True) as conn:
@@ -502,11 +577,7 @@ def verify_restored_database(
         blobs = count_one(conn, "SELECT count(*) AS n FROM checkpoint_blobs")
         checkpoints = count_one(conn, "SELECT count(*) AS n FROM checkpoints")
         writes = count_one(conn, "SELECT count(*) AS n FROM checkpoint_writes")
-        sample = query_one(
-            conn,
-            _ThreadRow,
-            "SELECT thread_id FROM checkpoints ORDER BY checkpoint->>'ts' DESC NULLS LAST LIMIT 1",
-        )
+        sample_candidates = query_all(conn, _ThreadRow, _SAMPLE_MESSAGE_THREADS)
         owner = query_one(
             conn,
             _Owner,
@@ -514,13 +585,20 @@ def verify_restored_database(
             "WHERE relname = 'agents' AND relnamespace = to_regnamespace('public')",
         )
         census = census_checkpoint_types(conn)
-    if sample is None or not sample.thread_id.isdigit():
+    if not sample_candidates:
         raise RuntimeError("restored checkpoints contain no readable agent conversation")
 
-    sample_agent_id = int(sample.thread_id)
     restored = database_for_url(db_url)
-    messages = checkpoint_reader.load_checkpoint_messages_full(restored, sample_agent_id)
-    if not messages:
+    sample_agent_id: int | None = None
+    sample_message_count = 0
+    for candidate in sample_candidates:
+        candidate_id = int(candidate.thread_id)
+        candidate_messages = checkpoint_reader.load_checkpoint_messages_full(restored, candidate_id)
+        if candidate_messages:
+            sample_agent_id = candidate_id
+            sample_message_count = len(candidate_messages)
+            break
+    if sample_agent_id is None or sample_message_count == 0:
         raise RuntimeError("restored checkpoint conversation has no messages")
 
     if owner is None or not owner.owner:
@@ -535,7 +613,7 @@ def verify_restored_database(
         checkpoints=checkpoints,
         checkpoint_writes=writes,
         sample_agent_id=sample_agent_id,
-        sample_message_count=len(messages),
+        sample_message_count=sample_message_count,
         agents_owner=owner.owner,
         census=census,
     )
@@ -543,20 +621,20 @@ def verify_restored_database(
 
 _SCRATCH_SPACE_FACTOR = 3.0
 """Scratch space the drill reserves on the base holding the restored copy, as a
-multiple of the (decrypted) dump's size. A floor for picking the base, not a size
-prediction: the restore holds the dump's content decompressed, and in-dump zstd
-ratios vary with content mix. Measured on the daily drill: 2026-09-14 restored
->=17 GiB from a 10.16 GiB artifact (~1.7x); 2026-09-19 restored ~8 GiB from a
-~3.0 GiB artifact (>=2.7x at 60s sampling — it outgrew the 7.8 GiB tmpfs that 2x
-had cleared, task #4033). 3x keeps margin above the observed maximum while
-remaining a floor. A base that clears it is not guaranteed to fit; one that fails
-it is almost certainly too small."""
+multiple of the artifact's size (AES-CBC adds at most 32 bytes over the plaintext
+custom dump). A floor for picking the base, not a size prediction: the restore holds
+the dump's content decompressed, and in-dump zstd ratios vary with content mix.
+Measured on the daily drill: 2026-09-14 restored >=17 GiB from a 10.16 GiB artifact
+(~1.7x); 2026-09-19 restored ~8 GiB from a ~3.0 GiB artifact (>=2.7x at 60s sampling —
+it outgrew the 7.8 GiB tmpfs that 2x had cleared, task #4033). 3x keeps margin above
+the observed maximum while remaining a floor. A base that clears it is not guaranteed
+to fit; one that fails it is almost certainly too small."""
 
 
-def scratch_space_requirement(raw_dump: Path) -> int:
-    """Bytes the base holding this dump's restore must offer (an estimate — see
+def scratch_space_requirement(artifact: Path) -> int:
+    """Bytes the base holding this artifact's restore must offer (an estimate — see
     `_SCRATCH_SPACE_FACTOR`)."""
-    return int(raw_dump.stat().st_size * _SCRATCH_SPACE_FACTOR)
+    return int(artifact.stat().st_size * _SCRATCH_SPACE_FACTOR)
 
 
 def run_drill(
@@ -570,32 +648,36 @@ def run_drill(
     scratch_space: ScratchSpace = SYSTEM_SCRATCH,
     env: Mapping[str, str],
 ) -> tuple[RestoreReport, float]:
-    """Run the complete decrypt, restore, and verification drill.
+    """Run the complete streaming decrypt, restore, and verification drill.
 
-    `scratch_root` places the decrypted dump inside a caller-owned private
+    `scratch_root` places the temporary key file inside a caller-owned private
     directory, so a caller that proves the drill's closure can remove it even
-    when the drill was killed before its own cleanup.
+    when the drill was killed before its own cleanup. No plaintext dump file is
+    written to disk, and the throwaway Postgres cluster (`initdb` and
+    `postgres` / `pg_ctl`) runs under `low_priority_command` (`ionice -c 3 -t`
+    and `nice -n 19`) even when invoked directly outside the scheduled worker.
     """
     if not artifact.is_file():
         raise RuntimeError(f"backup artifact does not exist: {artifact.name}")
     started = time.monotonic()
-    with scratch_space.make(prefix="meiva-restore-drill-", parent=scratch_root) as scratch:
-        raw_dump = scratch / "backup.dump"
-        backup.decrypt_artifact(artifact, raw_dump, tree=tree, env=env)
-        required = scratch_space_requirement(raw_dump)
-        base = select_throwaway_base(
-            required, override=throwaway.override, environ=throwaway.environ
-        )
-        logger.info(
-            f"restore drill: scratch cluster on {base} "
-            f"(estimate {format_bytes(required)} for artifact {artifact.name})"
-        )
-        with throwaway_postgres(
-            config=throwaway, base=base, foreground=foreground
-        ) as scratch_db_url:
-            _ensure_restore_roles(scratch_db_url)
-            restore_dump(raw_dump, scratch_db_url, base=base, home=tree.home, env=env)
-            report = verify_restored_database(scratch_db_url, database_for_url=database_for_url)
+    required = scratch_space_requirement(artifact)
+    base = select_throwaway_base(required, override=throwaway.override, environ=throwaway.environ)
+    logger.info(
+        f"restore drill: scratch cluster on {base} "
+        f"(estimate {format_bytes(required)} for artifact {artifact.name})"
+    )
+    with (
+        scratch_space.make(prefix="meiva-restore-drill-", parent=scratch_root) as scratch,
+        throwaway_postgres(
+            config=throwaway,
+            base=base,
+            foreground=foreground,
+            command_wrapper=low_priority_command,
+        ) as scratch_db_url,
+    ):
+        _ensure_restore_roles(scratch_db_url)
+        restore_artifact(artifact, scratch_db_url, scratch=scratch, tree=tree, base=base, env=env)
+        report = verify_restored_database(scratch_db_url, database_for_url=database_for_url)
     return report, time.monotonic() - started
 
 
