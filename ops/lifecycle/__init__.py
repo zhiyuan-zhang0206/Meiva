@@ -285,7 +285,7 @@ async def resurrect_agent_op(
     if s is not AgentStatus.TERMINATED and (
         s is not AgentStatus.IDLING
         or trigger_inbound_id is not None
-        or not is_operator_recovery_source(body.resurrected_by)
+        or not is_operator_recovery_source(body.resurrected_by, agent_id)
         or not await asyncio.to_thread(recovery_halted, db, agent_id)
     ):
         return ResurrectAgentResponse(status=ResurrectResult.ALREADY_ALIVE)

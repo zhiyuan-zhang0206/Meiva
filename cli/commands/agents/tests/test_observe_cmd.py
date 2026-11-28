@@ -233,13 +233,21 @@ def test_list_marks_halted_agent_alongside_healthy_legacy_row(
                 "permanent_reject_streak": 1,
                 "last_permanent_reject_reason": "turn_stalled",
             },
+            {
+                **_agent(),
+                "agent_id": 9,
+                "label": None,
+                "permanent_reject_streak": 1,
+                "last_permanent_reject_reason": "billing",
+            },
             {**_agent(), "agent_id": 8, "label": "healthy"},
         ],
         "next_cursor": None,
     }
     with serving({("GET", "/api/agents"): Reply(body=body)}) as gateway:
         assert cmd_agents_ls(access_to(gateway.url)) == 0
-    _, halted, healthy = capsys.readouterr().out.splitlines()
+    _, halted, unlabeled_halted, healthy = capsys.readouterr().out.splitlines()
     assert halted.split(maxsplit=3)[:3] == ["7", "idling", "macmini"]
     assert halted.endswith("ops [halted: turn_stalled]")
+    assert unlabeled_halted.split(maxsplit=3) == ["9", "idling", "macmini", "[halted: billing]"]
     assert healthy.split() == ["8", "idling", "macmini", "healthy"]

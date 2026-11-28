@@ -83,19 +83,28 @@ def test_relaxed_guard_consumers_embed_the_shared_predicates() -> None:
 
 
 def test_the_breaker_owns_all_halt_state_writes() -> None:
-    update = re.compile(r"\bUPDATE\s+agents_meta(?:\s+(?:AS\s+)?\w+)?\s+SET\s+", re.IGNORECASE)
+    update_meta = re.compile(r"\bUPDATE\s+agents_meta(?:\s+(?:AS\s+)?\w+)?\s+SET\s+", re.IGNORECASE)
+    update_inbound = re.compile(
+        r"\bUPDATE\s+inbound_messages(?:\s+(?:AS\s+)?\w+)?\s+SET\s+", re.IGNORECASE
+    )
     end = re.compile(r"\b(?:WHERE|RETURNING)\b", re.IGNORECASE)
-    assignment = re.compile(
+    meta_assignment = re.compile(
         r"\b(?:permanent_reject_streak|last_permanent_reject_reason|recovery_halted_at)\s*="
     )
+    inbound_assignment = re.compile(r"\brecovery_held_at\s*=")
     writers: set[str] = set()
     for path in _python_files():
         text = path.read_text(encoding="utf-8")
-        if not assignment.search(text):
+        if not meta_assignment.search(text) and not inbound_assignment.search(text):
             continue
         for node in ast.walk(ast.parse(text)):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                for match in update.finditer(node.value):
-                    if assignment.search(end.split(node.value[match.end() :], maxsplit=1)[0]):
+                for match in update_meta.finditer(node.value):
+                    if meta_assignment.search(end.split(node.value[match.end() :], maxsplit=1)[0]):
+                        writers.add(path.relative_to(_REPO).as_posix())
+                for match in update_inbound.finditer(node.value):
+                    if inbound_assignment.search(
+                        end.split(node.value[match.end() :], maxsplit=1)[0]
+                    ):
                         writers.add(path.relative_to(_REPO).as_posix())
     assert writers == {"base/agents/recovery/breaker.py"}

@@ -4277,8 +4277,9 @@ groups:
 
       # meiva:note
       # An individual committed halt fires on the next evaluation. The delivery
-      # watchdog's bounded fleet sample keeps the same alert active for existing
-      # halts, including those older than Loki's query window.
+      # watchdog's bounded fleet sample keeps the same alert active while any
+      # live (non-terminated) agent remains halted, including halts older than
+      # Loki's query window.
       - uid: meiva-ops-recovery-breaker-halted
         title: "Agent recovery breaker halted automatic wakes"
         condition: D
@@ -4296,13 +4297,13 @@ groups:
           summary: "Agent recovery breaker halted automatic wakes"
           description: >-
             A harness stalled or exhausted quota, a model provider permanently
-            rejected a turn, or the delivery watchdog still sees a halted agent.
-            Run `meiva agents ls` to find halted agents and `meiva agents get ID`
-            for the recorded cause. In Loki, filter by the agent ID and the
-            harness_turn_stalled, harness_quota_exhausted or recovery_breaker_halt
-            event to inspect the failing turn. Fix the provider or harness
-            failure before restarting the agent. This alert covers the last
-            15 minutes of halts and positive fleet samples.
+            rejected a turn, or the delivery watchdog still sees a live halted
+            agent. Run `meiva agents ls` to find live halted agents and
+            `meiva agents get ID` for the recorded cause. In Loki, filter by the
+            agent ID and the harness_turn_stalled, harness_quota_exhausted or
+            recovery_breaker_halt event to inspect the failing turn. Fix the
+            provider or harness failure before restarting the agent. This alert
+            covers the last 15 minutes of halts and positive live fleet samples.
         data:
           - refId: A
             datasourceUid: loki

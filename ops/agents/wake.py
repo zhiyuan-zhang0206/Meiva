@@ -180,7 +180,9 @@ def _prepare_resurrect_attempt(
         if row.machine != latched_machine:
             raise ResurrectTriggerStaleError("resurrection placement changed after pause latch")
         current = AgentStatus(row.status)
-        operator = trigger_inbound_id is None and is_operator_recovery_source(resurrected_by)
+        operator = trigger_inbound_id is None and is_operator_recovery_source(
+            resurrected_by, agent_id
+        )
         retry_idling = (
             operator
             and current is AgentStatus.IDLING
@@ -190,8 +192,8 @@ def _prepare_resurrect_attempt(
             raise ResurrectAlreadyAlive(
                 f"agent {agent_id} is in {current.value!r} state, not 'terminated'"
             )
-        resurrect_id = _insert_resurrection_inbound(conn, agent_id, resurrected_by)
         if current is AgentStatus.TERMINATED:
+            resurrect_id = _insert_resurrection_inbound(conn, agent_id, resurrected_by)
             supersede_lifecycle_for_resurrect(conn, agent_id, resurrect_id)
             transition_terminated_to_unclaimed_idling(
                 cur,

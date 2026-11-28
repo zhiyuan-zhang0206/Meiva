@@ -234,12 +234,26 @@ def test_release_setting_does_not_leak_and_works_inside_savepoint(
 @pytest.mark.parametrize(
     ("operation", "source", "recovered"),
     [
+        ("restart", "user", True),
         ("restart", "agent:42", True),
+        ("restart", "external_agent:codex", True),
+        ("restart", "agent:<self>", False),
+        ("restart", "watcher:1", False),
+        ("restart", "shell:1", False),
+        ("restart", "schedule:1", False),
+        ("restart", "system", False),
+        ("restart", "system:restart", False),
         ("restart", "system:maintenance", False),
         ("restart", "self", False),
-        ("restart", "stranded_wake", False),
         ("resurrect", "user", True),
+        ("resurrect", "agent:42", True),
+        ("resurrect", "external_agent:codex", True),
+        ("resurrect", "agent:<self>", False),
+        ("resurrect", "watcher:1", False),
+        ("resurrect", "shell:1", False),
+        ("resurrect", "schedule:1", False),
         ("resurrect", "system", False),
+        ("resurrect", "system:restart", False),
         ("resurrect", "system:maintenance", False),
     ],
 )
@@ -258,6 +272,7 @@ async def test_idling_halt_recovery_requires_operator_intent(
     recovered: bool,
 ) -> None:
     aid = lifecycle_agent_id
+    actual_source = f"agent:{aid}" if source == "agent:<self>" else source
     _ = db_conn.execute("UPDATE agents_meta SET harness='antigravity' WHERE id=%s", (aid,))
     _ = db_conn.execute(
         "INSERT INTO inbound_messages(agent_id,content,kind,source) "
@@ -273,7 +288,7 @@ async def test_idling_halt_recovery_requires_operator_intent(
             database,
             event_bus,
             aid,
-            RestartAgentRequest(source=source, message="restart"),
+            RestartAgentRequest(source=actual_source, message="restart"),
             db_pool,
             host=agent_host.host,
             catalog=model_catalog,
@@ -284,7 +299,7 @@ async def test_idling_halt_recovery_requires_operator_intent(
         assert restart.status == "enqueued"
     else:
         resurrect = await lifecycle.resurrect_agent_op(
-            database, event_bus, aid, ResurrectAgentRequest(resurrected_by=source)
+            database, event_bus, aid, ResurrectAgentRequest(resurrected_by=actual_source)
         )
         assert resurrect.status == ("spawned" if recovered else "already_alive")
 
@@ -304,3 +319,33 @@ async def test_idling_halt_recovery_requires_operator_intent(
         "SELECT status FROM inbound_messages WHERE agent_id=%s AND content='queued before halt'",
         (aid,),
     ).fetchone() == ("pending",)
+    if operation == "resurrect":
+        assert db_conn.execute(
+            "SELECT count(*) FROM inbound_messages WHERE agent_id=%s AND kind='resurrect'",
+            (aid,),
+        ).fetchone() == (0,)
+
+
+async def test_idling_halt_resurrect_with_prompt_skips_resurrect_marker(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    lifecycle_agent_id: int,
+    database: Database,
+    event_bus: EventBus,
+) -> None:
+    aid = lifecycle_agent_id
+    async with aops_pool.connection() as conn:
+        await record_harness_halt(conn, aid, HALT_REASON_TURN_STALLED)
+    resurrect = await lifecycle.resurrect_agent_op(
+        database,
+        event_bus,
+        aid,
+        ResurrectAgentRequest(resurrected_by="user", prompt="retry after top-up"),
+    )
+    assert resurrect.status == "spawned"
+    rows = db_conn.execute(
+        "SELECT kind, source, content, status FROM inbound_messages WHERE agent_id=%s ORDER BY id",
+        (aid,),
+    ).fetchall()
+    assert rows == [("chat", "user", "retry after top-up", "pending")]
+    assert await admit_pending_wake(aops_pool, aid) is True

@@ -210,7 +210,7 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `workspace_hygiene_check_failed` | the best-effort post-turn workspace hygiene check raised after a hosted turn settled to idle; logged and ignored so turn settlement and the agent's next wake stay unaffected | anomaly | — | — | events |
 | `personal_dream_reminded` | agent-host inspected an agent's local `<workspace>/memory/` after a normal turn settled to idle, matched Personal Self-Dream capacity or active-change criteria past cooldown, and enqueued a personal_dream system_note; carries reason, index_lines and file_count | observation | — | — | events |
 | `personal_dream_check_failed` | the best-effort post-turn personal Self-Dream check raised after a hosted turn settled to idle; logged and ignored so turn settlement and the agent's next wake stay unaffected | anomaly | — | — | events |
-| `recovery_breaker_active` | periodic fleet count of agents halted by the recovery circuit breaker, excluding commanded terminations; emitted only while the count is positive | anomaly | count | — | events |
+| `recovery_breaker_active` | periodic fleet count of live (non-terminated) agents halted by the recovery circuit breaker; emitted only while the count is positive | anomaly | count | — | events |
 | `node_enter` | LangGraph node entered — sink-filtered out of the event stream (PR #1758); log files only | noise | — | — | file |
 | `node_exit` | LangGraph node exited | noise | count, nodes | — | events |
 | `service_started` | gateway/daemon started | noise | name, pid | — | events |

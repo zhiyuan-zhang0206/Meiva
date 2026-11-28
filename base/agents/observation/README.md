@@ -71,10 +71,10 @@ resurrect clears it (task #7348).
 
 Directory cards and snapshots carry the recovery breaker's `permanent_reject_streak` and
 `last_permanent_reject_reason`. At the halt threshold the agent is stopped after a permanent
-provider rejection or an external-harness quota exhaustion (`quota_exhausted`): nothing
+provider rejection or an external-harness halt (`quota_exhausted`, `turn_stalled`): nothing
 automatic wakes it, and a new chat or an operator restart resumes it
-(`base/agents/recovery/breaker.py`). `meiva agents ls` appends the halt reason to the
-displayed status, while `meiva agents get` prints the `recovery halted` diagnostic.
+(`base/agents/recovery/breaker.py`). `meiva agents ls` appends `[halted: <reason>]` after
+the agent's label, while `meiva agents get` prints the `recovery halted` diagnostic.
 
 ## Agent capability projection
 

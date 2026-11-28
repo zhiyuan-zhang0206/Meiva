@@ -239,7 +239,7 @@ async def _apply_restart_command(
         "runtime_owner=NULL WHERE id=%s",
         (incarnation.agent_id,),
     )
-    if is_operator_recovery_source(command.source):
+    if is_operator_recovery_source(command.source, incarnation.agent_id):
         async with conn.cursor() as cur:
             await clear_permanent_reject_halt(cur, incarnation.agent_id)
     # meiva:note

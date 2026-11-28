@@ -8,11 +8,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Final, LiteralString
 
 import psycopg
 from psycopg_pool import AsyncConnectionPool
 
+from base.agents.messages.envelope import sender_class
 from base.agents.messages.harness_input_key import HANDBACK_COUNT_FIELD
 from base.db.protocols import AsyncCursor, AsyncPool
 from base.db.rows import aquery_one
@@ -43,7 +45,12 @@ HARNESS_HALT_REASONS: Final = (HALT_REASON_QUOTA_EXHAUSTED, HALT_REASON_TURN_STA
 _COUNT_REJECTED_TURN: LiteralString = (
     "UPDATE agents_meta SET permanent_reject_streak = permanent_reject_streak + 1, "
     "last_permanent_reject_reason = %s, recovery_halted_at = clock_timestamp() "
-    "WHERE id = %s RETURNING permanent_reject_streak"
+    "WHERE id = %s RETURNING permanent_reject_streak, recovery_halted_at"
+)
+
+_HOLD_PRE_HALT_INBOUNDS: LiteralString = (
+    "UPDATE inbound_messages SET recovery_held_at = %s "
+    "WHERE agent_id = %s AND status IN ('pending', 'claimed') AND recovery_held_at IS NULL"
 )
 
 # Correlated against the unaliased agents_meta row. This is the SQL half of the
@@ -56,6 +63,17 @@ RECOVERY_BREAKER_CLEAR: LiteralString = "permanent_reject_streak < 1"
 @dataclass(frozen=True)
 class _StreakRow:
     permanent_reject_streak: int
+    recovery_halted_at: datetime
+
+
+async def _record_halt_rows(
+    conn: psycopg.AsyncConnection, agent_id: int, reason: str, *, missing_context: str
+) -> _StreakRow:
+    row = await aquery_one(conn, _StreakRow, _COUNT_REJECTED_TURN, (reason, agent_id))
+    if row is None:
+        raise RuntimeError(f"agent {agent_id} disappeared while {missing_context}")
+    await conn.execute(_HOLD_PRE_HALT_INBOUNDS, (row.recovery_halted_at, agent_id))
+    return row
 
 
 async def record_permanent_reject_turn(
@@ -72,11 +90,9 @@ async def record_permanent_reject_turn(
     the original provider rejection.
     """
     async with async_write_transaction(pool) as conn:
-        row = await aquery_one(conn, _StreakRow, _COUNT_REJECTED_TURN, (reason, agent_id))
-        if row is None:
-            raise RuntimeError(
-                f"agent {agent_id} disappeared while recording a permanent rejection"
-            )
+        row = await _record_halt_rows(
+            conn, agent_id, reason, missing_context="recording a permanent rejection"
+        )
         if row.permanent_reject_streak >= HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS:
             try:
                 async with conn.transaction():
@@ -97,9 +113,9 @@ async def record_permanent_reject_turn(
 async def record_harness_halt(conn: psycopg.AsyncConnection, agent_id: int, reason: str) -> None:
     if reason not in HARNESS_HALT_REASONS:
         raise ValueError(f"unknown harness halt reason {reason!r}")
-    row = await aquery_one(conn, _StreakRow, _COUNT_REJECTED_TURN, (reason, agent_id))
-    if row is None:
-        raise RuntimeError(f"agent {agent_id} disappeared while recording a {reason} halt")
+    _ = await _record_halt_rows(
+        conn, agent_id, reason, missing_context=f"recording a {reason} halt"
+    )
 
 
 # meiva:note
@@ -123,31 +139,43 @@ async def _suppress_permanent_reject(conn: psycopg.AsyncConnection, agent_id: in
     )
 
 
-_SYSTEM_SOURCE: Final = "system"
-_SYSTEM_PREFIX: Final = "system:"
-_SELF_SOURCE: Final = "self"
-_STRANDED_WAKE_SOURCE: Final = "stranded_wake"
+_AGENT_PREFIX: Final = "agent:"
+_EXTERNAL_AGENT_PREFIX: Final = "external_agent:"
 
 
-def is_operator_recovery_source(source: str) -> bool:
-    return source not in (
-        _SELF_SOURCE,
-        _SYSTEM_SOURCE,
-        _STRANDED_WAKE_SOURCE,
-    ) and not source.startswith(_SYSTEM_PREFIX)
+def is_operator_recovery_source(source: str, target_agent_id: int) -> bool:
+    kind = sender_class(source)
+    if kind == "user":
+        return True
+    if kind != "agent":
+        return False
+    if source.startswith(_AGENT_PREFIX):
+        ident = source.removeprefix(_AGENT_PREFIX)
+        return ident.isascii() and ident.isdigit() and source != f"{_AGENT_PREFIX}{target_agent_id}"
+    return source.startswith(_EXTERNAL_AGENT_PREFIX) and len(source) > len(_EXTERNAL_AGENT_PREFIX)
 
 
 # meiva:note
-# Correlated against inbound m and the unaliased agents_meta row. The callers own
-# inbox status and kind. Legacy halts without a dedicated stamp retain their old cutoff.
-_OPERATOR_SOURCE: LiteralString = (
-    f"m.source NOT IN ('{_SELF_SOURCE}','{_SYSTEM_SOURCE}','{_STRANDED_WAKE_SOURCE}') "
-    f"AND NOT starts_with(m.source, '{_SYSTEM_PREFIX}')"
+# Correlated against inbound m and the unaliased agents_meta row. Whitelist operator sources
+# (human user, another peer agent, or a named external agent), matching
+# `is_operator_recovery_source` (locked by tests/components/base/test_recovery_breaker.py).
+# Automation (`watcher:*`, `shell:*`, `schedule:*`), self, and system sources are excluded.
+# Committed pre-halt pending/claimed rows are stamped with `recovery_held_at` under the
+# agents_meta lock so concurrent post-halt commits stay eligible despite `now()` vs
+# `clock_timestamp()` skew; legacy halts without `recovery_halted_at` keep their old cutoff.
+OPERATOR_RECOVERY_SOURCE: LiteralString = (
+    "(m.source = 'user' "
+    "OR (m.source ~ '^agent:[0-9]+$' AND m.source <> ('agent:' || agents_meta.id::text)) "
+    "OR (starts_with(m.source, 'external_agent:') "
+    "AND length(m.source) > length('external_agent:')))"
 )
 FRESH_RECOVERY_CHAT: LiteralString = (
-    f"{_OPERATOR_SOURCE} "
-    "AND m.created_at > COALESCE(agents_meta.recovery_halted_at, "
-    "agents_meta.last_turn_fatal_at, agents_meta.status_changed_at) "
+    f"{OPERATOR_RECOVERY_SOURCE} "
+    "AND ("
+    "(agents_meta.recovery_halted_at IS NOT NULL AND m.recovery_held_at IS NULL) "
+    "OR (agents_meta.recovery_halted_at IS NULL "
+    "AND m.created_at > COALESCE(agents_meta.last_turn_fatal_at, agents_meta.status_changed_at))"
+    ") "
     f"AND jsonb_exists(COALESCE(m.payload, '{{}}'::jsonb), '{HANDBACK_COUNT_FIELD}') IS FALSE"
 )
 
@@ -160,7 +188,7 @@ PENDING_WAKE_RETRIES_HALT: LiteralString = (
     f"CASE WHEN {RECOVERY_BREAKER_CLEAR} OR EXISTS ("  # noqa: S608
     "SELECT 1 FROM inbound_messages m WHERE m.agent_id=agents_meta.id "
     "AND m.kind IN ('restart','terminate') "
-    f"AND (m.status='claimed' OR (m.status='pending' AND {_OPERATOR_SOURCE}))) THEN FALSE "
+    f"AND (m.status='claimed' OR (m.status='pending' AND {OPERATOR_RECOVERY_SOURCE}))) THEN FALSE "
     "WHEN EXISTS (SELECT 1 FROM inbound_messages m WHERE m.agent_id=agents_meta.id "
     f"AND m.status='pending' AND m.kind='chat' AND {FRESH_RECOVERY_CHAT}) THEN TRUE END"
 )

@@ -119,8 +119,8 @@ class RecoveryBreakerActive(TypedDict):
 EVENTS: dict[str, EventSpec] = {
     "recovery_breaker_active": telemetry_event(
         "recovery_breaker_active",
-        "periodic fleet count of agents halted by the recovery circuit breaker, excluding "
-        "commanded terminations; emitted only while the count is positive",
+        "periodic fleet count of live (non-terminated) agents halted by the recovery "
+        "circuit breaker; emitted only while the count is positive",
         payload=RecoveryBreakerActive,
         tier="anomaly",
         site='services/wake/delivery_watchdog/daemon.py:observe_recovery_halts telemetry.emit("telemetry", ...)',

@@ -77,7 +77,7 @@ class _AgentListItem(BaseModel):
         if self.permanent_reject_streak < HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS:
             return ""
         reason = self.last_permanent_reject_reason or "unrecorded reason"
-        return f" [halted: {' '.join(reason.split())}]"
+        return f"[halted: {' '.join(reason.split())}]"
 
 
 # meiva:note
@@ -119,14 +119,14 @@ def cmd_agents_ls(
         return 0
 
     id_w = max(len("id"), *(len(str(r.agent_id)) for r in rows))
-    status_w = max(len("status"), *(len(row.status) for row in rows))
+    status_w = max(len("status"), *(len(r.status) for r in rows))
     machine_w = max(len("machine"), *(len(r.machine) for r in rows))
     print(f"{'id'.rjust(id_w)}  {'status'.ljust(status_w)}  {'machine'.ljust(machine_w)}  label")
     for r in rows:
-        label = r.label or ""
+        tail = " ".join(part for part in (r.label or "", r.halt_marker()) if part)
         print(
             f"{str(r.agent_id).rjust(id_w)}  {r.status.ljust(status_w)}  "
-            f"{r.machine.ljust(machine_w)}  {label}{r.halt_marker()}"
+            f"{r.machine.ljust(machine_w)}  {tail}"
         )
     if page.next_cursor is not None:
         print(f"(more agents: repeat with --before-id {page.next_cursor})")

@@ -156,13 +156,12 @@ def select_stale_pending(
 
 
 def observe_recovery_halts(pool: ConnectionPool) -> None:
-    """Emit one fleet sample while recoverable halts remain after commanded stops."""
+    """Emit one fleet sample while live agents remain halted by the recovery breaker."""
     with pool.connection() as conn:
         halted = count_one(
             conn,
             sql.SQL(
-                "SELECT count(*) AS n FROM agents_meta WHERE NOT ({}) "
-                "AND (status <> 'terminated' OR termination_source IS DISTINCT FROM 'user')"
+                "SELECT count(*) AS n FROM agents_meta WHERE status <> 'terminated' AND NOT ({})"
             ).format(sql.SQL(RECOVERY_BREAKER_CLEAR)),
         )
     if halted:

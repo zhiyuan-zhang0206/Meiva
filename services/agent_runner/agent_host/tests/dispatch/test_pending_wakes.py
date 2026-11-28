@@ -21,6 +21,8 @@ from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
     ("kind", "source", "state", "status"),
     [
         ("chat", "user", "pending", "idling"),
+        ("chat", "agent:42", "pending", "idling"),
+        ("chat", "external_agent:codex", "pending", "idling"),
         ("restart", "agent:42", "pending", "idling"),
         ("terminate", "user", "pending", "idling"),
         ("restart", "self", "claimed", "running"),
@@ -63,9 +65,13 @@ async def test_pending_scan_and_admission_share_the_breaker(
         "INSERT INTO inbound_messages(agent_id,content,kind,source,status,payload) VALUES "
         "(%s,'handed back','chat','user','pending',jsonb_build_object(%s::text,1)), "
         "(%s,'notification','chat','system:notice','pending',NULL), "
+        "(%s,'watcher','chat','watcher:1','pending',NULL), "
+        "(%s,'shell','chat','shell:1','pending',NULL), "
+        "(%s,'schedule','chat','schedule:1','pending',NULL), "
+        "(%s,'self agent','chat',%s,'pending',NULL), "
         "(%s,'maintenance','restart','system:maintenance','pending',NULL), "
         "(%s,'reconcile later','chat','user','claimed',NULL)",
-        (aid, HANDBACK_COUNT_FIELD, aid, aid, aid),
+        (aid, HANDBACK_COUNT_FIELD, aid, aid, aid, aid, aid, f"agent:{aid}", aid, aid),
     )
     db_conn.commit()
 

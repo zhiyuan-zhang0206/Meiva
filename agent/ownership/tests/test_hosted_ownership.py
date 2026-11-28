@@ -577,22 +577,39 @@ async def test_external_terminate_preserves_fatal_reason(
     ).fetchone() == ("terminated", "user", "fatal before kill")
 
 
-@pytest.mark.parametrize("source", ["user", "agent:42", "self", "system:maintenance"])
+@pytest.mark.parametrize(
+    ("source", "operator"),
+    [
+        ("user", True),
+        ("agent:42", True),
+        ("external_agent:codex", True),
+        ("agent:<self>", False),
+        ("watcher:1", False),
+        ("shell:1", False),
+        ("schedule:1", False),
+        ("self", False),
+        ("system", False),
+        ("system:restart", False),
+        ("system:maintenance", False),
+    ],
+)
 async def test_claimed_restart_clears_the_breaker_only_for_operator_intent(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
     source: str,
+    operator: bool,
 ) -> None:
     from agent.ownership.hosted import apply_hosted_lifecycle
     from base.agents.recovery.breaker import record_permanent_reject_turn
 
     aid = _agent(db_conn)
+    actual_source = f"agent:{aid}" if source == "agent:<self>" else source
     await record_permanent_reject_turn(aops_pool, aid, "billing")
     _ = db_conn.execute(
         "INSERT INTO inbound_messages(agent_id,content,kind,source,status) "
         "VALUES(%s,'restart','restart',%s,'claimed')",
-        (aid, source),
+        (aid, actual_source),
     )
     db_conn.commit()
 
@@ -605,7 +622,6 @@ async def test_claimed_restart_clears_the_breaker_only_for_operator_intent(
         "wake_suppress_reason,recovery_halted_at IS NULL FROM agents_meta WHERE id=%s",
         (aid,),
     ).fetchone()
-    operator = source in ("user", "agent:42")
     assert row == (
         (0, None, None, True) if operator else (1, "billing", "permanent_provider_reject", False)
     )

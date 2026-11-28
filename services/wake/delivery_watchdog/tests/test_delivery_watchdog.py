@@ -666,23 +666,60 @@ def test_delivery_stall_reports_only_chat_that_can_retry_a_halted_owner(
         (aid,),
     )
     _ = db_conn.execute(
-        "INSERT INTO inbound_messages(agent_id,content,kind,source,created_at,payload) VALUES "
-        "(%s,'old','chat','user',now() - interval '11 minutes',NULL), "
-        "(%s,'handback','chat','user',now() - interval '9 minutes',jsonb_build_object(%s::text,1)), "
-        "(%s,'notice','chat','system:update',now() - interval '8 minutes',NULL)",
-        (aid, aid, HANDBACK_COUNT_FIELD, aid),
+        "INSERT INTO inbound_messages("
+        "agent_id,content,kind,source,created_at,recovery_held_at,payload"
+        ") VALUES "
+        "(%s,'old','chat','user',now() - interval '11 minutes',now() - interval '10 minutes',NULL), "
+        "(%s,'handback','chat','user',now() - interval '9 minutes',NULL,"
+        "jsonb_build_object(%s::text,1)), "
+        "(%s,'watcher','chat','watcher:1',now() - interval '8 minutes',NULL,NULL), "
+        "(%s,'shell','chat','shell:1',now() - interval '8 minutes',NULL,NULL), "
+        "(%s,'schedule','chat','schedule:1',now() - interval '8 minutes',NULL,NULL), "
+        "(%s,'self agent','chat',%s,now() - interval '8 minutes',NULL,NULL), "
+        "(%s,'notice','chat','system:update',now() - interval '8 minutes',NULL,NULL)",
+        (aid, aid, HANDBACK_COUNT_FIELD, aid, aid, aid, aid, f"agent:{aid}", aid),
     )
     db_conn.commit()
     assert select_stale_pending(pool, _THRESHOLD_S) == []
 
-    row = db_conn.execute(
+    raced = db_conn.execute(
         "INSERT INTO inbound_messages(agent_id,content,kind,source,created_at) "
-        "VALUES(%s,'fresh','chat','user',now() - interval '5 minutes') RETURNING id",
+        "VALUES(%s,'raced-fresh','chat','user',now() - interval '11 minutes') RETURNING id",
         (aid,),
     ).fetchone()
-    assert row is not None
+    assert raced is not None
     db_conn.commit()
-    assert [stall[0] for stall in select_stale_pending(pool, _THRESHOLD_S)] == [row[0]]
+    assert [stall[0] for stall in select_stale_pending(pool, _THRESHOLD_S)] == [raced[0]]
+
+
+def test_delivery_stall_legacy_halt_without_stamp_keeps_timestamp_cutoff(
+    db_conn: psycopg.Connection,
+    pool: ConnectionPool,
+) -> None:
+    agent = db_conn.execute("INSERT INTO agents DEFAULT VALUES RETURNING id").fetchone()
+    assert agent is not None
+    aid = agent[0]
+    _ = db_conn.execute(
+        "INSERT INTO agents_meta(id,status,permanent_reject_streak,last_turn_fatal_at) "
+        "VALUES(%s,'idling',1,now() - interval '10 minutes')",
+        (aid,),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages(agent_id,content,kind,source,created_at) "
+        "VALUES(%s,'pre-legacy-halt','chat','user',now() - interval '11 minutes')",
+        (aid,),
+    )
+    db_conn.commit()
+    assert select_stale_pending(pool, _THRESHOLD_S) == []
+
+    fresh = db_conn.execute(
+        "INSERT INTO inbound_messages(agent_id,content,kind,source,created_at) "
+        "VALUES(%s,'post-legacy-halt','chat','user',now() - interval '5 minutes') RETURNING id",
+        (aid,),
+    ).fetchone()
+    assert fresh is not None
+    db_conn.commit()
+    assert [stall[0] for stall in select_stale_pending(pool, _THRESHOLD_S)] == [fresh[0]]
 
 
 def test_recovery_halt_sample_is_bounded_and_stops_after_recovery(
@@ -690,10 +727,17 @@ def test_recovery_halt_sample_is_bounded_and_stops_after_recovery(
     pool: ConnectionPool,
     emitted_events: EmittedEvents,
 ) -> None:
-    _ = db_conn.execute("INSERT INTO agents(id) VALUES(1),(2),(3)")
+    _ = db_conn.execute("INSERT INTO agents(id) VALUES(1),(2),(3),(4),(5),(6),(7),(8)")
     _ = db_conn.execute(
         "INSERT INTO agents_meta(id,status,termination_source,permanent_reject_streak) VALUES "
-        "(1,'idling',NULL,1),(2,'idling',NULL,1),(3,'terminated','user',1)"
+        "(1,'idling',NULL,1),"
+        "(2,'running',NULL,1),"
+        "(3,'terminated','user',1),"
+        "(4,'terminated','reaper',1),"
+        "(5,'terminated','exit',1),"
+        "(6,'terminated','launch-confirm',1),"
+        "(7,'terminated','integrity',1),"
+        "(8,'terminated',NULL,1)"
     )
     db_conn.commit()
     observe_recovery_halts(pool)
@@ -703,7 +747,7 @@ def test_recovery_halt_sample_is_bounded_and_stops_after_recovery(
     assert all(event.agent_id is None for event in events)
 
     _ = db_conn.execute(
-        "UPDATE agents_meta SET status='terminated',termination_source='user' WHERE id IN (1,2)"
+        "UPDATE agents_meta SET status='terminated',termination_source='reaper' WHERE id IN (1,2)"
     )
     db_conn.commit()
     observe_recovery_halts(pool)
