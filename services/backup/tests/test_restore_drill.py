@@ -718,9 +718,6 @@ def test_large_wrong_passphrase_artifact_reports_passphrase_mismatch_instead_of_
     assert leftovers == []
 
 
-@pytest.mark.skipif(
-    not restore_drill.has_pg_tool("postgres", home=meiva_home()), reason="needs native postgres"
-)
 @pytest.mark.parametrize("foreground", [False, True])
 def test_throwaway_postgres_inherits_low_priority_for_direct_and_foreground_restore_drill(
     throwaway_config: ThrowawayConfig, postgres_access: None, foreground: bool
