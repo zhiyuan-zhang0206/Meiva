@@ -54,9 +54,6 @@ from services.derived.memory_indexer.backends.base import KIND_BODY, ChunkHit, p
 _log = logging.getLogger("services.derived.memory_indexer.backends.pgvector")
 
 EMBEDDINGS_TABLE = "memory_embeddings"
-_RAW_SEARCH_LIMIT = 200
-"""Raw chunk rows scanned per query; aggregation then reduces to top-k paths
-(a few hundred chunk rows cover any realistic k)."""
 
 # The table name is a module constant and appears verbatim in every
 # statement (a plain LiteralString satisfies psycopg's execute typing); only
@@ -110,11 +107,35 @@ _DELETE_STALE_SQL = (
 _ALL_META_SQL = "SELECT path, mtime, content_hash, embedder FROM memory_embeddings"
 
 _SEARCH_SQL = """
-SELECT path, kind, chunk_idx, (vector <=> %s::vector) AS distance
-FROM memory_embeddings
-WHERE embedder = %s
-ORDER BY distance
-LIMIT %s
+WITH scored AS (
+    SELECT path, kind, chunk_idx, (vector <=> %s::vector) AS distance
+    FROM memory_embeddings
+    WHERE embedder = %s
+),
+per_path AS (
+    SELECT
+        path,
+        kind,
+        chunk_idx,
+        distance,
+        ROW_NUMBER() OVER (
+            PARTITION BY path
+            ORDER BY distance ASC, kind ASC, chunk_idx ASC
+        ) AS chunk_rank
+    FROM scored
+),
+top_paths AS (
+    SELECT path
+    FROM per_path
+    WHERE chunk_rank = 1
+    ORDER BY distance ASC, path ASC
+    LIMIT %s
+)
+SELECT p.path, p.kind, p.chunk_idx, p.distance
+FROM per_path p
+JOIN top_paths t ON p.path = t.path
+WHERE p.chunk_rank <= %s
+ORDER BY p.distance ASC, p.path ASC, p.chunk_rank ASC
 """
 
 
@@ -446,32 +467,42 @@ class PGVectorBackend:
                 meta[row.path] = (row.mtime, row.content_hash, row.embedder)
         return meta
 
-    def search_topk(self, query_vector: np.ndarray, k: int) -> list[ChunkHit]:
-        """Cosine top-k files, each with its best chunk row — see
+    def search_topk(
+        self, query_vector: np.ndarray, k: int, *, chunks_per_path: int = 1
+    ) -> list[ChunkHit]:
+        """Cosine top-k files, up to `chunks_per_path` best chunks each — see
         `_search_topk`."""
-        return self._search_topk(query_vector, k, None)
+        return self._search_topk(query_vector, k, None, chunks_per_path=chunks_per_path)
 
     def _search_topk(
-        self, query_vector: np.ndarray, k: int, timeout: float | None
+        self,
+        query_vector: np.ndarray,
+        k: int,
+        timeout: float | None,
+        *,
+        chunks_per_path: int = 1,
     ) -> list[ChunkHit]:
-        """Cosine top-k **files**, each with its best chunk row.
+        """Cosine top-k **files**, up to `chunks_per_path` best chunks each.
 
         `vector <=> %s` is pgvector's cosine distance (1 - cosine_similarity,
-        ascending). Raw rows aggregate per path (minimum distance wins) and
-        the top-k files return in that order, scored as the cosine similarity
-        `1 - distance`; fewer than k when the table has fewer distinct paths;
-        empty when the table is empty. `timeout` bounds the pool-borrow wait
-        when connected (None = the pool's default)."""
+        ascending). Exact top-k paths are chosen by minimum chunk distance, up
+        to `chunks_per_path` chunks per path are kept, and all returned chunks
+        are ordered by cosine similarity `1 - distance` descending; fewer than k
+        files when the table has fewer distinct paths; empty when empty.
+        `timeout` bounds the pool-borrow wait when connected (None = the pool's
+        default)."""
+        if chunks_per_path < 1:
+            raise ValueError(f"chunks_per_path must be >= 1, got {chunks_per_path}")
         with self._conn(timeout=timeout) as conn:
             rows = (
                 conn.cursor(row_factory=class_row(_HitRow))
                 .execute(
                     _SEARCH_SQL,
-                    (_vector_text(query_vector), self._fingerprint, max(_RAW_SEARCH_LIMIT, k)),
+                    (_vector_text(query_vector), self._fingerprint, k, chunks_per_path),
                 )
                 .fetchall()
             )
-        best: dict[str, tuple[float, str, int]] = {}
+        results: list[ChunkHit] = []
         for hit in rows:
             if hit.distance is None:
                 # Defensive branch, unreachable against current pgvector
@@ -485,19 +516,16 @@ class PGVectorBackend:
             # A zero query vector yields a NaN distance; it has no direction, so every
             # row is equally (un)similar — score 0 rather than a NaN that no ranking holds.
             row_distance = 1.0 if math.isnan(hit.distance) else hit.distance
-            if hit.path not in best or row_distance < best[hit.path][0]:
-                best[hit.path] = (row_distance, hit.kind, hit.chunk_idx)
-        ranked = sorted(best.items(), key=lambda item: item[1][0])[:k]
-        return [
-            ChunkHit(path, kind, chunk_idx, 1.0 - distance)
-            for path, (distance, kind, chunk_idx) in ranked
-        ]
+            results.append(ChunkHit(hit.path, hit.kind, hit.chunk_idx, 1.0 - row_distance))
+        return results
 
     async def search_topk_async(
-        self, query_vector: np.ndarray, k: int, *, timeout: float
+        self, query_vector: np.ndarray, k: int, *, timeout: float, chunks_per_path: int = 1
     ) -> list[ChunkHit]:
         """Async twin of `search_topk` — thread-pooled over the sync query
         (the protocol allows it; psycopg is sync here). `timeout` bounds the
         pool-borrow wait when connected; the caller's `asyncio.timeout` covers
         the whole call either way."""
-        return await asyncio.to_thread(self._search_topk, query_vector, k, timeout)
+        return await asyncio.to_thread(
+            self._search_topk, query_vector, k, timeout, chunks_per_path=chunks_per_path
+        )

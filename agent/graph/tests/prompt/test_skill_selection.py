@@ -103,6 +103,26 @@ def test_recall_candidates_follow_the_inject_list_including_subtree_patterns(
     assert [c.identifier for c in candidates] == ["beta", "beta:sub"]
 
 
+def test_recall_candidates_keep_up_to_500_chars_while_index_stays_at_300(tmp_path: Path) -> None:
+    from agent.graph.prompt.capabilities import capabilities_section
+
+    mid_desc = "a" * 350 + " trigger-keyword"
+    long_desc = "b" * 600
+    write_skill(tmp_path, "mid", "mid", mid_desc)
+    write_skill(tmp_path, "long", "long", long_desc)
+    view = skill_view(tmp_path)
+
+    candidates = {c.identifier: c.description for c in recall_candidates(view)}
+    assert candidates["mid"] == mid_desc
+    assert len(candidates["long"]) == 500
+    assert candidates["long"] == "b" * 499 + "…"
+
+    section = capabilities_section(view, ())
+    assert "trigger-keyword" not in section
+    assert "b" * 299 + "…" in section
+    assert "b" * 300 not in section
+
+
 def test_drift_note_lists_new_skills_in_the_index_line_shape(tmp_path: Path) -> None:
     write_skill(tmp_path, "beta", "beta", "Beta desc")
     added = indexed_skills(skill_view(tmp_path))

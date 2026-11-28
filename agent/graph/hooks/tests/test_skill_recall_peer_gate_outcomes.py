@@ -4,6 +4,7 @@
 # meiva:link agent/graph/docs/skill-recall.md
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -36,13 +37,18 @@ _AT = datetime(2026, 11, 18, tzinfo=UTC)
 # A decision binding that answers every question with one scripted probability of "true", or
 # raises `error`, and records the request timeout each build was given.
 class _Binding:
-    def __init__(self, probability: float = 0.0, *, error: Exception | None = None) -> None:
+    def __init__(
+        self, probability: float = 0.0, *, error: Exception | None = None, delay: float = 0.0
+    ) -> None:
         self.probability = probability
         self.error = error
+        self.delay = delay
         self.timeouts: list[float | None] = []
 
     async def decide(self, state: str, questions: Mapping[str, Question]) -> DecisionResult:
         del state
+        if self.delay:
+            await asyncio.sleep(self.delay)
         if self.error is not None:
             raise self.error
         p = self.probability
@@ -81,11 +87,11 @@ def _stepping_clock() -> Callable[[], datetime]:
     return lambda: next(readings)
 
 
-async def _gate(model_catalog: ModelCatalog, binding: _Binding) -> bool:
+async def _gate(model_catalog: ModelCatalog, binding: _Binding, **pins: object) -> bool:
     catalog = _catalog(model_catalog, binding)
     return await peer_gate_passes(
         "please review PR 1234 against the docs",
-        agent=AgentSlices.resolve({}, default_reader=defaults()),
+        agent=AgentSlices.resolve(pins, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
         agent_id=7798,
@@ -101,7 +107,13 @@ def _gate_event(loguru_records: LogRecords) -> dict[str, object]:
 
 
 @pytest.mark.parametrize(
-    ("work", "outcome", "passed"), [(0.95, "passed", True), (0.05, "skipped", False)]
+    ("work", "outcome", "passed"),
+    [
+        (0.95, "passed", True),
+        (0.16, "passed", True),
+        (0.15, "skipped", False),
+        (0.05, "skipped", False),
+    ],
 )
 async def test_a_decided_gate_records_its_outcome_latency_and_work(
     model_catalog: ModelCatalog, loguru_records: LogRecords, work: float, outcome: str, passed: bool
@@ -118,13 +130,13 @@ async def test_a_decided_gate_records_its_outcome_latency_and_work(
     assert loguru_records.messages("WARNING") == []
 
 
-async def test_a_failed_gate_records_the_innermost_cause_at_warning(
+async def test_a_failed_gate_fails_open_and_records_the_innermost_cause_at_warning(
     model_catalog: ModelCatalog, loguru_records: LogRecords
 ) -> None:
     error = DecisionRequestError(f"{_MODEL}: request failed: ReadTimeout")
     error.__cause__ = httpx.ReadTimeout("read timed out")
 
-    assert await _gate(model_catalog, _Binding(error=error)) is False
+    assert await _gate(model_catalog, _Binding(error=error)) is True
 
     event = _gate_event(loguru_records)
     assert event["outcome"] == "failed"
@@ -136,12 +148,28 @@ async def test_a_failed_gate_records_the_innermost_cause_at_warning(
     assert loguru_records.extras(event="skill_recall", level="WARNING") == [event]
 
 
-async def test_a_failure_without_a_cause_records_its_own_class(
+async def test_a_failure_without_a_cause_fails_open_and_records_its_own_class(
     model_catalog: ModelCatalog, loguru_records: LogRecords
 ) -> None:
-    assert await _gate(model_catalog, _Binding(error=DecisionRequestError("HTTP 503"))) is False
+    assert await _gate(model_catalog, _Binding(error=DecisionRequestError("HTTP 503"))) is True
 
     assert _gate_event(loguru_records)["reason"] == "DecisionRequestError"
+
+
+async def test_a_gate_timeout_fails_open_and_records_timeout_error_at_warning(
+    model_catalog: ModelCatalog, loguru_records: LogRecords
+) -> None:
+    assert (
+        await _gate(
+            model_catalog, _Binding(delay=5.0), skill_recall_peer_gate_deadline_seconds=0.05
+        )
+        is True
+    )
+
+    event = _gate_event(loguru_records)
+    assert event["outcome"] == "failed"
+    assert event["reason"] == "TimeoutError"
+    assert loguru_records.extras(event="skill_recall", level="WARNING") == [event]
 
 
 async def test_the_gate_and_the_recall_pass_send_the_six_second_default_timeout(

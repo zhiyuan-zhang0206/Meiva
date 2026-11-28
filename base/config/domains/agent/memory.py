@@ -158,24 +158,23 @@ class AgentMemorySettings(EnvSettings):
     memory_recall_inject_threshold: float = Field(
         title="Minimum relevance for recalled memories",
         # meiva:note
-        # Two calibrations, both for jev-1.13.0 with the rerank question and state templates of
-        # services/derived/memory_indexer/rerank.py (scores are only comparable under that exact
-        # model and wording). 2026-10-11 set 0.80 against a benchmark; 2026-10-18 replayed 523
-        # real inbound messages and found 0.80 injected on 58% of turns while 35% carried a usable
-        # note in the top five that scored below it (median 0.72; rank 1 in two thirds of them).
-        # 0.72 moves recall 59% -> 81% for 94% -> 92% turn precision.
+        # Recall-first default (2026-11-29): lowered from 0.72 to 0.40 alongside the recall-first
+        # rerank prompt wording in `services/derived/memory_indexer/rerank.py`. An extra recalled
+        # note costs a few lines of context and can be ignored, whereas missing a relevant ruling,
+        # constraint, or prior decision causes rework. Earlier calibrations (2026-10-11 at 0.80,
+        # 2026-10-18 at 0.72) targeted high precision on `jev-1.13.0` with stricter prompt wording.
         # meiva:link docs/decisions/agents/context/2026-10-18-passive-recall-threshold.md
-        default=0.72,
+        default=0.40,
         ge=0,
         le=1,
         alias="MEIVA_MEMORY_RECALL_INJECT_THRESHOLD",
         description=(
             "Minimum relevance score (0..1, the decision model's probability that a "
-            "note's best chunk is relevant to the conversation) for passive recall to "
-            "inject a note. A turn where no note reaches it injects nothing. The default was "
-            "calibrated for the default memory_rerank_model and the ranking prompts, then "
-            "lowered to 0.72 on 2026-10-18 because real inbound traffic scored usable notes "
-            "just under 0.80; recalibrate it when the model or the prompts change."
+            "note's matched chunk could help with the conversation) for passive recall to "
+            "inject a note. A turn where no note reaches it injects nothing. Set to 0.40 "
+            "(2026-11-29) under recall-first scoring so borderline-relevant rules, constraints, "
+            "and prior decisions are surfaced rather than missed; recalibrate when the model or "
+            "ranking prompts change."
         ),
         json_schema_extra={
             "restart_required": "agent",
@@ -189,14 +188,15 @@ class AgentMemorySettings(EnvSettings):
 
     memory_recall_inject_max: int = Field(
         title="Maximum recalled memories per turn",
-        default=3,
+        default=6,
         ge=0,
         le=100,
         alias="MEIVA_MEMORY_RECALL_INJECT_MAX",
         description=(
             "The most notes passive recall injects in one turn, taken best score first "
-            "among the notes that reach memory_recall_inject_threshold. Notes crowd the "
-            "context they are meant to inform, so the cap holds even when more qualify. "
+            "among the notes that reach memory_recall_inject_threshold. Set to 6 "
+            "(2026-11-29) under recall-first scoring so multiple relevant rulings, procedures, "
+            "and background notes can surface together in one turn without flooding context. "
             "It is also the number of results recall asks the search for (at most 100, the "
             "search's result limit); notes injected earlier in the session are left out of "
             "that search, so the cost of a pass does not grow with the session."

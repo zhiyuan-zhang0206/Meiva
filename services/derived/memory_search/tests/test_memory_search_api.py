@@ -122,6 +122,52 @@ def test_search_returns_ordered_hits(tmp_path: Path) -> None:
         assert set(body) == {"hits"}
 
 
+def test_search_honors_chunks_per_path(tmp_path: Path) -> None:
+    with _client(tmp_path) as client:
+        axis = np.eye(_DIM, dtype=np.float32)
+        for path, idx, vector in [
+            ("/long.md", 0, axis[0]),
+            ("/long.md", 1, axis[1]),
+            ("/long.md", 2, axis[2]),
+            ("/other.md", 0, axis[3]),
+        ]:
+            assert (
+                client.post(
+                    "/v1/upsert",
+                    json={
+                        "path": path,
+                        "mtime": 1.0,
+                        "content_hash": "h",
+                        "kind": "body",
+                        "chunk_idx": idx,
+                        "vector": vector.tolist(),
+                    },
+                ).status_code
+                == 200
+            )
+        query = (1.0 * axis[0] + 0.7 * axis[1] + 0.2 * axis[2] + 0.85 * axis[3]).tolist()
+        body = client.post(
+            "/v1/search", json={"vector": query, "k": 5, "chunks_per_path": 2}
+        ).json()
+        assert [(h["path"], h["chunk_idx"]) for h in body["hits"]] == [
+            ("/long.md", 0),
+            ("/other.md", 0),
+            ("/long.md", 1),
+        ]
+        assert (
+            client.post(
+                "/v1/search", json={"vector": query, "k": 5, "chunks_per_path": 0}
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/v1/search", json={"vector": query, "k": 5, "chunks_per_path": 11}
+            ).status_code
+            == 422
+        )
+
+
 def test_upsert_persists_before_ack(tmp_path: Path) -> None:
     with _client(tmp_path) as client:
         ones = np.ones(_DIM, dtype=np.float32)
