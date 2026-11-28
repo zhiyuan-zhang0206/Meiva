@@ -104,15 +104,12 @@ Optional registered local HTTP services and their capacity/identity boundaries:
 |---|---|---|---|---|---|---|
 | `lm_google` | `gemini-decision-1` | `gemini-decision-1` | `POST https://generativelanguage.googleapis.com/v1beta/decisions` | `GEMINI_API_KEY` | 256K conservative text request ceiling | $0.10 |
 | `lm_typesafe` | `jev-1.13.0` | `jev-1.13.0` (pinned, no alias) | `POST https://api.typesafe.ai/v1/systemone` | `TYPESAFE_API_KEY` | 32K state + longest question, 64K total, text only | $0.042 |
+| `lm_typesafe` (`liquid.py`) | `liquid-d1.2-ultra`, `liquid-d1.2` | `d1.2-ultra`, `d1.2` (pinned) | `POST https://api.liquid.ai/decisions/v1/systemone` | `LIQUID_API_KEY` | 65,536 tokens, max 128 questions, text (images/audio unused) | $0.042 / $0.02 |
+| `lm_typesafe` (`baseten.py`) | `baseten-bison-1` | `decision-models/baseten-bison-latest` | `POST https://inference.baseten.co/v1/systemone` | `BASETEN_API_KEY` | 131,072 tokens, max 512 total options, text (images unused) | $0.10 |
+| `lm_typesafe` (`nace.py`) | `drex-max-v1.2` | `drex-max-v1.2` (pinned, no alias) | `POST https://console.nace.ai/v1/systemone` | `NACE_API_KEY` | 262,144 whole-request tokens, max 512 questions, text (images unused) | $0.03 |
 | `lm_openai` | `gpt-6-luna-decisions` | `gpt-6-luna` | `POST https://api.openai.com/v1/decisions` | `OPENAI_API_KEY` | 272K, text (images unused) | $0.10 |
 
-Jev takes all questions keyed by id; its `noul` answer is the probability of true. The
-OpenAI Decisions API takes a `questions` array with unique names (the question id), answers
-in an array echoing each name; its `predicate` answer is the probability of true, and a
-`refusal` answer is an error. Both providers carry every question in one request.
-`YesNo.true_if`/`false_if` are Jev's `criteria`; for OpenAI, which has none, they are
-appended to the instructions. `Score` labels and rubric become `"label: description"`
-criteria for Jev and `levels` for OpenAI.
+All SystemOne providers inside `lm_typesafe` (TypeSafe Jev, Liquid AI, Baseten, Nace.AI, and optional local SystemOne services) share the pure SystemOne wire codec in `base/lm/catalog/decide/systemone.py` (re-exported through `base/lm/provider_api.py`). SystemOne providers take all questions keyed by id; `noul` returns the probability of true (`YesNo.true_if`/`false_if` map to `criteria`), `Choice` maps option descriptions to `criteria`, and `Score` formats `"label: description"` criteria. Billed input comes from `usage.input_tokens` (output tokens are unbilled even when a provider reports non-zero `usage.output_tokens` such as Baseten's 1 per question or Nace's diagnostic count). The OpenAI Decisions API takes a `questions` array with unique names (the question id), answers in an array echoing each name; its `predicate` answer is the probability of true, and a `refusal` answer is an error. All providers carry every question in one request. For OpenAI, which has no `YesNo` criteria field, `true_if`/`false_if` are appended to the instructions, and `Score` labels and rubric become `levels`.
 
 The default skill recall, memory rerank and reply-suggestion gate now use Gemini Decision 1. Explicit per-agent or environment model overrides remain authoritative. This changes decision calls only; chat models and harness selections are separate. Existing thresholds retain their previous calibration and have not been retuned for Gemini. Production activation follows the normal rollout boundary; changing source defaults does not migrate stored pins or running processes.
 

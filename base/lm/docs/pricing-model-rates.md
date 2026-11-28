@@ -38,6 +38,9 @@ Decision models are priced on input only; output, and for OpenAI also cache read
 not charged, so cache hit and miss carry the same rate. Both ids have archive rows.
 
 - **jev-1.13.0** costs $0.042 per 1M input tokens, output free ([TypeSafe models](https://docs.typesafe.ai/models), checked 2026-10-11). The id is a pinned release; the `jev-latest` alias is deliberately not used.
+- **liquid-d1.2-ultra** (wire `d1.2-ultra`) costs $0.042 per 1M input tokens and **liquid-d1.2** (wire `d1.2`) costs $0.02 per 1M input tokens, output free ([Liquid d1 docs](https://docs.liquid.ai/lfm/models/d1), checked 2026-11-29). Both use pinned wire ids (`d1.3-ultra` is not yet live on `/decisions/v1/models`).
+- **baseten-bison-1** (wire slug `decision-models/baseten-bison-latest` on `/v1/systemone`) costs $0.10 per 1M input tokens, output unbilled ([Baseten bison-1](https://www.baseten.co/library/bison-1/), checked 2026-11-29).
+- **drex-max-v1.2** costs $0.03 per 1M input tokens, output unbilled ([Nace Drex pricing](https://console.nace.ai/docs/drex/reference/pricing), checked 2026-11-29). The id is a pinned release; `drex-latest` and the retired `drex-max` alias are deliberately not used.
 - **gpt-6-luna-decisions** (wire model `gpt-6-luna` on `/v1/decisions`) costs $0.10 per 1M input tokens ([Decisions guide](https://developers.openai.com/api/docs/guides/decisions), checked 2026-10-11). The guide mentions long-context multipliers without a threshold; the model's input ceiling is held at the chat model's 272K base tier.
 
 ## Published model rates

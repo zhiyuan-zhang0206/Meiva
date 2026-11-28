@@ -15,9 +15,9 @@ from base.lm.provider_api import (
     Question,
     Score,
     post_json,
+    systemone,
 )
 
-from . import systemone
 from .default_config import LocalDecisionModel
 
 
