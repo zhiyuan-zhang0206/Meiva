@@ -316,3 +316,209 @@ async def test_a_failing_batch_cancels_siblings_and_skips_cleanly(
     assert result is None
     assert cancelled is True
     assert any("batch 2 failed with HTTP 503" in msg for msg in loguru_records.messages("WARNING"))
+
+
+async def test_multi_batch_over_max_request_tokens_makes_zero_http_and_returns_none(
+    loguru_records: LogRecords,
+) -> None:
+    catalog = build_model_catalog(home=meiva_home())
+    provider = catalog.decision_provider_of(_DEFAULT_MODEL)
+    assert provider is not None
+    original_build = provider.build
+    builds: list[str] = []
+    requests: list[httpx.Request] = []
+
+    def unexpected(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        raise AssertionError("pre-flight capacity rejection reached HTTP")
+
+    def build(ctx: DecisionBuildContext) -> DecisionBinding:
+        builds.append(ctx.model)
+        return original_build(replace(ctx, transport=httpx.MockTransport(unexpected)))
+
+    candidates = [
+        RecallCandidate(f"skill{n}", "Synthetic skill", f"skill{n}") for n in range(128)
+    ] + [RecallCandidate(f"skill{n}", "x" * 4_000, f"skill{n}") for n in range(128, 150)]
+    catalog = replace(
+        catalog,
+        decision_models={
+            **catalog.decision_models,
+            _DEFAULT_MODEL: DecisionModelSpec(
+                context_window=18_000,
+                max_request_tokens=20_000,
+                max_questions=128,
+            ),
+        },
+        decision_providers={
+            **catalog.decision_providers,
+            provider.prefix: replace(provider, build=build),
+        },
+    )
+
+    result = await recall_skills(
+        [
+            inbound_message(
+                content="Find the skill for this synthetic request.",
+                source="user",
+                inbound_id=1,
+                body_start=0,
+                times=InboundTimes(arrived_at=None, picked_up_at=_AT),
+            )
+        ],
+        candidates,
+        agent=AgentSlices.resolve({}, default_reader=defaults()),
+        catalog=catalog,
+        keys=inert_keys(catalog),
+        agent_id=600373,
+        created_at=_AT,
+        inputs=TimestampPolicy.off(),
+    )
+
+    assert result is None
+    assert builds == []
+    assert requests == []
+    skips = loguru_records.extras(event="skill_recall", level="WARNING")
+    assert [skip["agent_id"] for skip in skips] == [600373]
+    assert any("request limit" in msg for msg in loguru_records.messages("WARNING"))
+
+
+async def test_external_cancellation_propagates_and_cancels_all_parallel_batches() -> None:
+    base_catalog = build_model_catalog(home=meiva_home())
+    provider = base_catalog.decision_provider_of(_DEFAULT_MODEL)
+    assert provider is not None
+
+    all_started = asyncio.Event()
+    started = 0
+    cancelled_batches: list[list[str]] = []
+
+    class _CancellableBinding:
+        async def decide(self, state: str, questions: Mapping[str, Question]) -> DecisionResult:
+            del state
+            nonlocal started
+            started += 1
+            if started == 2:
+                all_started.set()
+            try:
+                await asyncio.sleep(5.0)
+            except asyncio.CancelledError:
+                cancelled_batches.append(list(questions))
+                raise
+            raise AssertionError("batch should have been cancelled")
+
+    binding = _CancellableBinding()
+
+    def build(_ctx: DecisionBuildContext) -> DecisionBinding:
+        return binding
+
+    catalog = replace(
+        base_catalog,
+        decision_models={
+            **base_catalog.decision_models,
+            _DEFAULT_MODEL: DecisionModelSpec(context_window=65_536, max_questions=2),
+        },
+        decision_providers={
+            **base_catalog.decision_providers,
+            provider.prefix: replace(provider, build=build),
+        },
+    )
+    candidates = [
+        RecallCandidate(name, f"{name} desc", name) for name in ("alpha", "beta", "gamma", "delta")
+    ]
+    task = asyncio.create_task(
+        recall_skills(
+            [
+                inbound_message(
+                    content="Find the skill for this synthetic request.",
+                    source="user",
+                    inbound_id=1,
+                    body_start=0,
+                    times=InboundTimes(arrived_at=None, picked_up_at=_AT),
+                )
+            ],
+            candidates,
+            agent=AgentSlices.resolve({}, default_reader=defaults()),
+            catalog=catalog,
+            keys=inert_keys(catalog),
+            agent_id=600373,
+            created_at=_AT,
+            inputs=TimestampPolicy.off(),
+        )
+    )
+
+    _ = await asyncio.wait_for(all_started.wait(), timeout=1.0)
+    _ = task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        _ = await task
+
+    assert sorted(cancelled_batches) == [["alpha", "beta"], ["gamma", "delta"]]
+
+
+async def test_concurrent_decision_error_does_not_mask_runtime_error_and_preserves_cause() -> None:
+    base_catalog = build_model_catalog(home=meiva_home())
+    provider = base_catalog.decision_provider_of(_DEFAULT_MODEL)
+    assert provider is not None
+
+    both_started = asyncio.Event()
+    calls = 0
+    decision_cause = httpx.ReadTimeout("provider timed out")
+    runtime_cause = ValueError("unexpected corrupt payload")
+
+    class _MixedFailureBinding:
+        async def decide(self, state: str, questions: Mapping[str, Question]) -> DecisionResult:
+            del state, questions
+            nonlocal calls
+            idx = calls
+            calls += 1
+            if idx == 0:
+                _ = await asyncio.wait_for(both_started.wait(), timeout=1.0)
+                raise DecisionRequestError("batch 1 timed out") from decision_cause
+            both_started.set()
+            await asyncio.sleep(0)
+            raise RuntimeError("batch 2 internal bug") from runtime_cause
+
+    binding = _MixedFailureBinding()
+
+    def build(_ctx: DecisionBuildContext) -> DecisionBinding:
+        return binding
+
+    catalog = replace(
+        base_catalog,
+        decision_models={
+            **base_catalog.decision_models,
+            _DEFAULT_MODEL: DecisionModelSpec(context_window=65_536, max_questions=2),
+        },
+        decision_providers={
+            **base_catalog.decision_providers,
+            provider.prefix: replace(provider, build=build),
+        },
+    )
+    candidates = [
+        RecallCandidate(name, f"{name} desc", name) for name in ("alpha", "beta", "gamma", "delta")
+    ]
+
+    with pytest.raises(ExceptionGroup) as excinfo:
+        _ = await recall_skills(
+            [
+                inbound_message(
+                    content="Find the skill for this synthetic request.",
+                    source="user",
+                    inbound_id=1,
+                    body_start=0,
+                    times=InboundTimes(arrived_at=None, picked_up_at=_AT),
+                )
+            ],
+            candidates,
+            agent=AgentSlices.resolve({}, default_reader=defaults()),
+            catalog=catalog,
+            keys=inert_keys(catalog),
+            agent_id=600373,
+            created_at=_AT,
+            inputs=TimestampPolicy.off(),
+        )
+
+    decision_errors, runtime_errors = excinfo.value.split(DecisionRequestError)
+    assert decision_errors is not None
+    assert runtime_errors is not None
+    assert decision_errors.exceptions[0].__cause__ is decision_cause
+    assert isinstance(runtime_errors.exceptions[0], RuntimeError)
+    assert runtime_errors.exceptions[0].__cause__ is runtime_cause

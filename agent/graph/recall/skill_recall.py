@@ -3,8 +3,9 @@
 #
 # The standing `# Capabilities` index asks the agent to match every task against it by hand, and an
 # index of dozens of skills is easy to skim past. Before a turn woken by a person's message, a
-# schedule, or a work-bearing peer message, one decision-model request scores every candidate skill
-# against the recent conversation and the top matches are named in a system note.
+# schedule, or a work-bearing peer message, decision-model scoring evaluates every candidate skill
+# against the recent conversation (in one request, or in parallel batches when candidates exceed
+# `max_questions`) and the top matches are named in a system note.
 #
 # Recall-first policy (2026-11-18): an extra offered skill costs one summary line (~35 tokens) and
 # the agent simply ignores an unhelpful match, whereas missing a relevant workflow, goal-contract,
@@ -16,9 +17,10 @@
 # request cap against a ~145-skill catalog), candidates are split in deterministic order into
 # batches of at most `max_questions` and scored concurrently via `asyncio.TaskGroup`, each batch
 # recording its own `llm_usage` row, and all scores are merged before `pick_skills()` runs so no
-# candidate is ever dropped. A batch that still exceeds the model's token limits raises
-# `DecisionInputTooLargeError`; that is logged and nothing is offered (the state is never truncated
-# and partial subsets are never scored alone).
+# candidate is ever dropped. All batches are pre-checked against the model's token limits before
+# any request is sent; if any batch exceeds them, `DecisionInputTooLargeError` is raised with
+# zero HTTP requests, logged, and nothing is offered (the state is never truncated and partial
+# subsets are never scored alone).
 #
 # A removable layer, like passive memory recall: a decision failure of any kind returns `None`
 # and the turn goes on without the note.
@@ -45,7 +47,7 @@ from base.lm.catalog.decide.types import (
     YesNo,
 )
 from base.lm.catalog.provider_keys import ProviderKeys
-from base.lm.decision.call import decide
+from base.lm.decision.call import check_decision_size, decide
 from base.log import logger
 
 _LABEL = "skill-recall"
@@ -148,6 +150,13 @@ def _candidate_batches(
     ]
 
 
+def _first_decision_error(group: ExceptionGroup[DecisionError]) -> DecisionError:
+    first = group.exceptions[0]
+    while isinstance(first, ExceptionGroup):
+        first = first.exceptions[0]
+    return first
+
+
 async def _score_batches(
     batches: Sequence[Sequence[RecallCandidate]],
     *,
@@ -159,11 +168,17 @@ async def _score_batches(
     timeout: float,
     created_at: datetime,
 ) -> dict[str, Decision]:
-    async def score_batch(batch: Sequence[RecallCandidate]) -> Mapping[str, Decision]:
+    batch_questions = [skill_questions(batch) for batch in batches]
+    spec = catalog.decision_models.get(model)
+    if spec is not None:
+        for questions in batch_questions:
+            check_decision_size(model, spec, state, questions)
+
+    async def score_batch(questions: Mapping[str, YesNo]) -> Mapping[str, Decision]:
         return await decide(
             model,
             state,
-            skill_questions(batch),
+            questions,
             catalog=catalog,
             keys=keys,
             usage_kind="skill_recall",
@@ -172,16 +187,17 @@ async def _score_batches(
             now=lambda: created_at,
         )
 
-    if len(batches) == 1:
-        return dict(await score_batch(batches[0]))
+    if len(batch_questions) == 1:
+        return dict(await score_batch(batch_questions[0]))
     try:
         async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(score_batch(batch)) for batch in batches]
+            tasks = [group.create_task(score_batch(questions)) for questions in batch_questions]
     except ExceptionGroup as failures:
-        for exc in failures.exceptions:
-            if not isinstance(exc, DecisionError):
-                raise exc from None
-        raise failures.exceptions[0] from None
+        decision_errors, other_errors = failures.split(DecisionError)
+        if other_errors is not None or decision_errors is None:
+            raise
+        first = _first_decision_error(decision_errors)
+        raise first from first.__cause__
     merged: dict[str, Decision] = {}
     for task in tasks:
         merged.update(task.result())

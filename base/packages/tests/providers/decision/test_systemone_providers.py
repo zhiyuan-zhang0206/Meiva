@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TypeGuard
@@ -349,20 +349,17 @@ def _baseten_score_questions(total_options: int) -> dict[str, Question]:
 
 
 @pytest.mark.parametrize(
-    ("builder", "kind"),
-    [(_baseten_choice_questions, "choice"), (_baseten_score_questions, "score")],
+    "builder",
+    [_baseten_choice_questions, _baseten_score_questions],
     ids=("choice", "score"),
 )
 async def test_baseten_choice_and_score_512_513_option_boundaries(
     catalog: ModelCatalog,
-    builder: object,
-    kind: str,
+    builder: Callable[[int], dict[str, Question]],
 ) -> None:
     case = _CASES[2]
-    build_fn = _baseten_choice_questions if kind == "choice" else _baseten_score_questions
-    del builder
 
-    at_limit = build_fn(512)
+    at_limit = builder(512)
     answers: dict[str, object] = {}
     for qid, question in at_limit.items():
         if isinstance(question, Choice):
@@ -387,7 +384,7 @@ async def test_baseten_choice_and_score_512_513_option_boundaries(
     assert len(ok_server.requests) == 1
     assert set(decisions) == set(at_limit)
 
-    over_limit = build_fn(513)
+    over_limit = builder(513)
     fail_server = _Server(httpx.Response(200, json=_body(case)))
     with pytest.raises(DecisionInputTooLargeError, match="512-option limit"):
         await _run_decide(catalog, case, fail_server, questions=over_limit)
