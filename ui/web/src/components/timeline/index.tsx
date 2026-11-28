@@ -302,7 +302,6 @@ export const TimelineView = memo(function TimelineView({
     compactBuffer,
     bufferedItems,
     currentItems,
-    hasMoreOlder,
     threadKey,
     turnOverrides,
     turnActive,

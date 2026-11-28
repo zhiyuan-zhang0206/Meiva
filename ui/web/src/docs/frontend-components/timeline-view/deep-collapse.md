@@ -143,18 +143,26 @@ disclosure chevron, and expanded summary remain unshimmered.
 
 ### Work around a browser send
 
-The work group is keyed to the submitted human row from its first paint. Before
-details arrive it displays one noninteractive Working row. Its live clock reads
-elapsed time since Send. Observable reasoning and tools use the same group's
-disclosure. Once the reply settles, Worked uses the union of recorded provider
-and tool execution intervals when the native runner supplies them. This excludes
-queue time, gaps, and duplicates where one provider call produced several rows.
-Other detail blocks retain the existing active-segment calculation. A direct reply
-without recorded timing shows Worked without a duration. The durable human and
-reply rows reconstruct the same group after reload.
+The work slot is keyed to the submitted human row from its first paint and sits
+after the latest human row of its stretch, so a message sent while the agent is
+busy lands above the Working row. Before details arrive the slot displays one
+noninteractive Working row whose live clock reads elapsed time since Send.
 
-Older native records can reconstruct a plain Worked row from a durable human
-inbound followed immediately by a committed public reply with consecutive
-message positions in the same segment. When the older side of a page is
-missing or a wake contains multiple inputs, the renderer leaves the pairing
-unset. Existing expandable legacy details continue to render as one block.
+A reply mounts once its repaired Markdown holds a character that draws as text.
+An empty start, whitespace, a pending visibility prefix, or bare syntax such as
+`**` or a fence opener leaves the Working row in place. When a reply arrives with
+no detail before it, the reply takes over the slot's key and position, so the
+Working row and the reply's first text swap in one commit at one vertical
+position. A settled direct reply leaves no Worked row, live, after idle, and
+after reload. An external harness's live overlay reply and the transcript row
+that retires it render in the same slot.
+
+Observable reasoning and tools keep the slot as the expandable Work group, and
+the reply follows it. Once the reply settles, Worked uses the union of recorded
+provider and tool execution intervals when the native runner supplies them.
+This excludes queue time, gaps, and duplicates where one provider call produced
+several rows. Other detail blocks, including every external harness, retain the
+existing active-segment calculation. Detail that first appears after the reply
+is already shown inserts the Worked row above it, which moves the reply down by
+one header row; live reasoning overlays normally arrive before the reply, so
+this happens only when a harness records reasoning it did not stream.

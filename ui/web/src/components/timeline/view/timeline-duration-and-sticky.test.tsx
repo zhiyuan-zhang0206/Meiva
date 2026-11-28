@@ -12,79 +12,112 @@ afterEach(() => {
   vi.unstubAllGlobals();
   cleanupTimelineTest();
 });
-describe("Work for older conversations", () => {
-  const prompt = (item_id: string, inbound_id: number, source = "user") =>
-    makeItem({ kind: "inbound_chat", item_id, inbound_id, source, payload: "question" });
-  const answer = (item_id: string) =>
-    makeItem({ kind: "agent_chat", item_id, payload: "public reply", user_facing: true });
-
-  it("restores both unmeasured direct answers in a legacy two-turn conversation", () => {
-    render(<TimelineView items={[prompt("8.0", 133), answer("9.0"), prompt("10.0", 149), answer("11.0")]} />);
-    expect(screen.getAllByTestId("worked-activity-window").map((row) => row.textContent)).toEqual(["Worked", "Worked"]);
-    expect(screen.queryByTestId("turn-toggle")).toBeNull();
-    const kinds = Array.from(screen.getByRole("log").querySelectorAll(".timeline-item, [data-testid=worked-activity-window]"))
-      .map((row) => row.getAttribute("data-message-role") ?? row.textContent);
-    expect(kinds).toEqual(["user", "Worked", "assistant", "user", "Worked", "assistant"]);
-  });
-
-  it("leaves real legacy work details in the existing expandable group", () => {
-    render(<TimelineView items={[
-      prompt("8.0", 133),
-      makeItem({ kind: "agent_reasoning", item_id: "9.0", payload: "reasoning", reasoning_ms: 2000 }),
-      answer("9.1"),
-    ]} />);
-    expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked for 2s");
-    expect(screen.queryByTestId("worked-activity-window")).toBeNull();
-  });
-
-  it.each([
-    ["unprompted", [answer("9.0")]],
-    ["peer", [prompt("8.0", 133, "agent:12"), answer("9.0")]],
-    ["multiple human inputs", [prompt("7.0", 132), prompt("8.0", 133), answer("9.0")]],
-    ["missing records between rows", [prompt("8.0", 133), answer("13.0")]],
-    ["uncommitted reply", [prompt("8.0", 133), { ...answer("9.0"), partial: true }]],
-    ["epoch boundary", [prompt("e0.8.0", 133), answer("9.0")]],
-  ] as const)("does not construct a reply summary for %s", (_case, items) => {
-    render(<TimelineView items={[...items]} />);
-    expect(screen.queryByTestId("worked-activity-window")).toBeNull();
-  });
-
-  it("waits for the older side of a paged head before inferring a direct answer", () => {
-    render(<TimelineView items={[prompt("8.0", 133), answer("9.0")]} hasMoreOlder />);
-    expect(screen.queryByTestId("worked-activity-window")).toBeNull();
-  });
-});
-
 describe("detail-block duration display", () => {
-  it("paints the bubble and clock together and retains one plain Worked row after reply and reload", () => {
+  it("swaps Working for the first drawable reply text in the same slot and leaves no Worked row", () => {
     const sentAt = Date.now() - 2_500;
     const outbound = {
       ...makeItem({ kind: "inbound_chat", source: "user", item_id: "_local.chat", payload: "hello" }),
       browser_send_id: "web-send:chat", startsLocalWork: true, localSend: { state: "sending" as const },
     };
     const accepted = { ...outbound, item_id: "1.0", localSend: undefined };
-    const response = makeItem({ kind: "agent_chat", item_id: "2.0", payload: "answer" });
+    const reply = (payload: string) => ({ ...makeItem({ kind: "agent_chat", item_id: "2.0", payload }), partial: true });
     const { rerender, unmount } = render(
       <TimelineView items={[outbound]} turnActive workingStartedAt={sentAt} />,
     );
     expect(screen.getByTestId("user-message-bubble").textContent).toBe("hello");
     const header = screen.getByTestId("pending-live-activity-window");
-    const work = header.closest("[data-turn-id]");
+    const slot = header.closest("[data-virtual-group]");
     expect(header.textContent).toContain("Working for 2s");
     expect(screen.queryByTestId("turn-toggle")).toBeNull();
 
-    rerender(<TimelineView items={[accepted, { ...response, partial: true }]} turnActive workingStartedAt={sentAt} />);
-    expect(screen.getByTestId("pending-live-activity-window").closest("[data-turn-id]")).toBe(work);
-    expect(screen.getByText("answer")).toBeTruthy();
+    for (const pending of ["", "  \n", "**", "```", "![alt](https://exa"]) {
+      rerender(<TimelineView items={[accepted, reply(pending)]} turnActive workingStartedAt={sentAt} />);
+      expect(screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]")).toBe(slot);
+      expect(document.querySelector('[data-item-id="2.0"]')).toBeNull();
+    }
 
-    const settled = [{ ...accepted, startsLocalWork: false }, { ...response, model_call_ms: 4_100 }];
+    rerender(<TimelineView items={[accepted, reply("**an")]} turnActive workingStartedAt={sentAt} />);
+    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+    expect(document.querySelector('[data-item-id="2.0"]')?.closest("[data-virtual-group]")).toBe(slot);
+    expect(screen.getByText(/an/)).toBeTruthy();
+
+    const settled = [{ ...accepted, startsLocalWork: false }, { ...reply("**answer**"), partial: undefined, model_call_ms: 4_100 }];
     rerender(<TimelineView items={settled} />);
-    expect(screen.getByTestId("worked-activity-window").closest("[data-turn-id]")).toBe(work);
-    expect(screen.getByTestId("worked-activity-window").textContent).toBe("Worked for 4s");
+    expect(document.querySelector('[data-item-id="2.0"]')?.closest("[data-virtual-group]")).toBe(slot);
+    expect(screen.queryByTestId("worked-activity-window")).toBeNull();
     expect(screen.queryByTestId("turn-toggle")).toBeNull();
     unmount();
     render(<TimelineView items={settled} />);
-    expect(screen.getByTestId("worked-activity-window").textContent).toBe("Worked for 4s");
+    expect(screen.queryByTestId("worked-activity-window")).toBeNull();
+    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+  });
+
+  it("hands an external harness's live reply to its transcript row inside the same slot", () => {
+    const sentAt = Date.now() - 2_000;
+    const prompt = {
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "h10.0", payload: "hi" }),
+      browser_send_id: "web-send:ext", startsLocalWork: true,
+    };
+    const live = { ...makeItem({ kind: "agent_chat", item_id: "live.turn-1.n0", payload: "Hel" }), partial: true };
+    const { rerender } = render(<TimelineView items={[prompt]} turnActive workingStartedAt={sentAt} />);
+    const slot = screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]");
+    rerender(<TimelineView items={[prompt, { ...live, payload: " " }]} turnActive workingStartedAt={sentAt} />);
+    expect(screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]")).toBe(slot);
+
+    rerender(<TimelineView items={[prompt, live]} turnActive workingStartedAt={sentAt} />);
+    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+    expect(document.querySelector('[data-item-id="live.turn-1.n0"]')?.closest("[data-virtual-group]")).toBe(slot);
+
+    const committed = makeItem({ kind: "agent_chat", item_id: "h11.0", payload: "Hello there" });
+    rerender(<TimelineView items={[{ ...prompt, startsLocalWork: false }, committed]} />);
+    expect(document.querySelectorAll('[data-item-id^="live."]')).toHaveLength(0);
+    expect(document.querySelector('[data-item-id="h11.0"]')?.closest("[data-virtual-group]")).toBe(slot);
+    expect(screen.queryByTestId("worked-activity-window")).toBeNull();
+    expect(screen.queryByTestId("turn-toggle")).toBeNull();
+  });
+
+  it("keeps the empty work slot after the latest human row of a busy stretch", () => {
+    const sentAt = Date.now() - 2_000;
+    const first = {
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "1.0", payload: "first" }),
+      browser_send_id: "web-send:first", startsLocalWork: true,
+    };
+    const busyLocal = {
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "_local.second", payload: "second" }),
+      browser_send_id: "web-send:second", localSend: { state: "sending" as const },
+    };
+    const busyCanonical = { ...busyLocal, item_id: "2.0", localSend: undefined };
+    const order = () => [...document.querySelectorAll("[data-virtual-group]")].map((group) =>
+      group.querySelector('[data-testid="pending-live-activity-window"]')
+        ? "working" : group.querySelector('[data-testid="user-message-bubble"]')?.textContent);
+    const { rerender } = render(<TimelineView items={[first]} turnActive workingStartedAt={sentAt} />);
+    const slot = screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]");
+    rerender(<TimelineView items={[first, busyLocal]} turnActive workingStartedAt={sentAt} />);
+    expect(order()).toEqual(["first", "second", "working"]);
+    rerender(<TimelineView items={[first, busyCanonical]} turnActive workingStartedAt={sentAt} />);
+    expect(order()).toEqual(["first", "second", "working"]);
+    expect(screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]")).toBe(slot);
+    rerender(<TimelineView items={[first, busyCanonical, makeItem({ kind: "agent_chat", item_id: "3.0", payload: "both" })]} turnActive workingStartedAt={sentAt} />);
+    expect(document.querySelector('[data-item-id="3.0"]')?.closest("[data-virtual-group]")).toBe(slot);
+  });
+
+  it("keeps an expandable Worked row when observable detail precedes the reply, live or committed together", () => {
+    const sentAt = Date.now() - 2_000;
+    const prompt = {
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "h1.0", payload: "hi" }),
+      browser_send_id: "web-send:detail", startsLocalWork: true,
+    };
+    const thought = makeItem({ kind: "agent_reasoning", item_id: "h2.0", payload: "public thought", reasoning_ms: 900 });
+    const answer = makeItem({ kind: "agent_chat", item_id: "h3.0", payload: "Answer" });
+    const { rerender } = render(<TimelineView items={[prompt]} turnActive workingStartedAt={sentAt} />);
+    const slot = screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]");
+    rerender(<TimelineView items={[{ ...prompt, startsLocalWork: false }, thought, answer]} />);
+    const toggle = screen.getByTestId("turn-toggle");
+    expect(toggle.closest("[data-virtual-group]")).toBe(slot);
+    expect(toggle.textContent).toContain("Worked");
+    expect(document.querySelector('[data-item-id="h3.0"]')?.closest("[data-virtual-group]")).not.toBe(slot);
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("card-toggle")).toBeTruthy();
   });
 
   it("keeps the same Work group when public reasoning replaces the wait, then counts actual work once", () => {

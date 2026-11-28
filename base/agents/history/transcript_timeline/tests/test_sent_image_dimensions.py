@@ -87,3 +87,20 @@ def test_row_item_returns_none_image_dimensions_when_legacy_uploads_lack_sizes()
     assert item is not None
     assert item.images == [f"/api/agents/9/uploads/{batch_id}/0"]
     assert item.image_dimensions is None
+
+
+def test_row_item_carries_the_browser_send_id_to_an_external_record_row() -> None:
+    from base.agents.messages.inbound import BROWSER_SEND_ID_KEY
+
+    row = SentRow(
+        id=43,
+        agent_id=9,
+        kind="chat",
+        source="user",
+        content="hi",
+        payload={BROWSER_SEND_ID_KEY: "web-send:ext"},
+        created_at=datetime(2026, 11, 29, tzinfo=UTC),
+    )
+    item = row_item(row)
+    assert item is not None
+    assert item.browser_send_id == "web-send:ext"

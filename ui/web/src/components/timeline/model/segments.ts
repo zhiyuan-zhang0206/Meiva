@@ -1,7 +1,6 @@
 import type { CompactTransitionBuffer } from "@/lib/layout/compact-transition";
 import { parseItemIdParts } from "@/lib/timeline/timeline";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
-import { parseEpochItemId } from "@/lib/fold";
 
 import {
   classifyItem,
@@ -22,46 +21,14 @@ export type RankedTimelineGroup =
   | {
       readonly kind: "single";
       readonly member: RankedTimelineItem;
+      readonly slot?: RankedTimelineItem;
     }
   | {
       readonly kind: "turn";
       readonly members: readonly RankedTimelineItem[];
       readonly summary: TurnSummary;
       readonly prompt: RankedTimelineItem | null;
-      readonly answered: boolean;
     };
-
-function nativeMessagePosition(id: string) {
-  const epoch = parseEpochItemId(id);
-  const local = epoch?.local ?? id;
-  if (local.split(".").at(-2)?.startsWith("h")) return null;
-  const parts = parseItemIdParts(local);
-  return parts ? { ...parts, epoch: epoch?.epoch } : null;
-}
-
-function followsNativeMessage(previous: RankedTimelineItem, next: RankedTimelineItem): boolean {
-  if (previous.source !== next.source || previous.rank !== next.rank) return false;
-  const before = nativeMessagePosition(previous.item.item_id);
-  const after = nativeMessagePosition(next.item.item_id);
-  return before !== null && after !== null && before.epoch === after.epoch &&
-    before.rank === after.rank && before.checkpointId === after.checkpointId &&
-    before.msg + 1 === after.msg && after.block === 0;
-}
-
-function legacyDirectPrompt(rows: readonly RankedTimelineItem[], index: number, hasMoreOlder: boolean) {
-  if (index < 1) return null;
-  const reply = rows[index];
-  const prompt = rows[index - 1];
-  if (prompt.item.kind !== "inbound_chat" || prompt.item.source !== "user" ||
-      (prompt.item.source_inbound_id ?? prompt.item.inbound_id) == null ||
-      reply.item.partial || reply.item.interrupted || !followsNativeMessage(prompt, reply)) return null;
-
-  const preceding = index > 1 ? rows[index - 2] : undefined;
-  const hasPrecedingMessage = preceding !== undefined && followsNativeMessage(preceding, prompt);
-  if (hasMoreOlder && !hasPrecedingMessage) return null;
-  if (hasPrecedingMessage && preceding.item.kind === "inbound_chat") return null;
-  return prompt;
-}
 
 // meiva:note
 // Group the continuous display stream into maximal secondary TurnBlocks in one
@@ -72,7 +39,6 @@ export function groupTimelineSegments(
   canonicalItems: readonly BackendTimelineItem[],
   compactBuffer: CompactTransitionBuffer | null = null,
   currentItems: readonly BackendTimelineItem[] = canonicalItems,
-  hasMoreOlder = false,
 ): RankedTimelineGroup[] {
   const ranked: RankedTimelineItem[] = compactBuffer
     ? [
@@ -101,21 +67,28 @@ export function groupTimelineSegments(
   let prompt: RankedTimelineItem | null = null;
   let workIndex = 0;
 
-  const flush = (answer?: BackendTimelineItem) => {
-    const answered = prompt !== null && answer !== undefined;
-    if (run.length === 0 && !prompt?.item.startsLocalWork && !answered) return;
+  const flush = (answer?: BackendTimelineItem): RankedTimelineItem | undefined => {
+    const owner = prompt;
+    prompt = null;
+    if (run.length === 0) {
+      if (answer !== undefined) return owner ?? undefined;
+      if (owner?.item.startsLocalWork) {
+        groups.splice(workIndex, 0, { kind: "turn", members: [], summary: summarizeTurn([]), prompt: owner });
+      }
+      return undefined;
+    }
     const details = run.map((member) => member.item);
     let summary = summarizeTurn(details);
-    const duration = answered ? measuredWorkDuration([...details, answer]) : null;
+    const duration = owner && answer ? measuredWorkDuration([...details, answer]) : null;
     if (duration !== null) summary = { ...summary, settledActiveMs: duration };
-    const group: RankedTimelineGroup = { kind: "turn", members: run, summary, prompt, answered };
-    if (prompt) groups.splice(workIndex, 0, group);
+    const group: RankedTimelineGroup = { kind: "turn", members: run, summary, prompt: owner };
+    if (owner) groups.splice(workIndex, 0, group);
     else groups.push(group);
     run = [];
-    prompt = null;
+    return undefined;
   };
 
-  for (const [index, member] of ranked.entries()) {
+  for (const member of ranked) {
     const { item } = member;
     if (isSilentTimelineItem(item)) continue;
     if (classifyItem(item) === "secondary") {
@@ -124,17 +97,16 @@ export function groupTimelineSegments(
     }
 
     if (item.kind === "agent_chat") {
-      if (prompt === null && run.length === 0) {
-        prompt = legacyDirectPrompt(ranked, index, hasMoreOlder);
-        workIndex = groups.length;
-      }
-      flush(item);
-    } else if (run.length > 0) {
-      flush();
+      const slot = flush(item);
+      groups.push(slot ? { kind: "single", member, slot } : { kind: "single", member });
+      continue;
     }
+    if (run.length > 0) flush();
     groups.push({ kind: "single", member });
-    if (item.kind === "inbound_chat" && item.source === "user" &&
-        item.browser_send_id && (!item.localSend || item.startsLocalWork) && prompt === null) {
+    if (prompt !== null) {
+      workIndex = groups.length;
+    } else if (item.kind === "inbound_chat" && item.source === "user" &&
+        item.browser_send_id && (!item.localSend || item.startsLocalWork)) {
       prompt = member;
       workIndex = groups.length;
     }

@@ -68,7 +68,9 @@ function computeTurnKeySnapshot(
     const group = groups[g];
     if (group.kind === "single") {
       const m = group.member;
-      virtualKeys[g] = `${threadKey ?? ""}:${memberTurnIdentity(m, bufferEpoch)}`;
+      virtualKeys[g] = group.slot
+        ? `${threadKey ?? ""}:work:${memberTurnIdentity(group.slot, bufferEpoch)}`
+        : `${threadKey ?? ""}:${memberTurnIdentity(m, bufferEpoch)}`;
       turnOverrideKeys[g] = m.item.item_id;
       continue;
     }
@@ -141,7 +143,6 @@ export function useTimelineGroupWindow({
   canonicalItems,
   compactBuffer,
   currentItems,
-  hasMoreOlder,
   threadKey,
   turnOverrides,
   turnActive,
@@ -155,7 +156,6 @@ export function useTimelineGroupWindow({
   compactBuffer: CompactTransitionBuffer | null;
   bufferedItems?: BackendTimelineItem[];
   currentItems: BackendTimelineItem[];
-  hasMoreOlder: boolean;
   threadKey: string | undefined;
   turnOverrides: ReadonlyMap<string, boolean>;
   turnActive: boolean;
@@ -170,8 +170,8 @@ export function useTimelineGroupWindow({
   const expandWorkingBlock = settings["display.expand_working_block"] === true;
 
   const groups = useMemo(
-    () => groupTimelineSegments(canonicalItems, compactBuffer, currentItems, hasMoreOlder),
-    [canonicalItems, compactBuffer, currentItems, hasMoreOlder],
+    () => groupTimelineSegments(canonicalItems, compactBuffer, currentItems),
+    [canonicalItems, compactBuffer, currentItems],
   );
 
   const bufferEpoch = compactBuffer?.epoch;
@@ -377,7 +377,6 @@ export function TimelineGroupList({
                 memberSources={group.members.map((m) => `${m.source}:${m.rank}:${m.item.item_id}`)}
                 summary={group.summary}
                 hasDetails={group.members.some((member) => !member.item.llmWaiting)}
-                answered={group.answered}
                 expanded={runExpanded}
                 onToggle={toggleTurn}
                 turnActive={turnActive && isLastTurn}

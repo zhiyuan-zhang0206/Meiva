@@ -69,7 +69,7 @@ it.each([0, 50])("keeps a cold local send when unread history arrives over %i re
 
   expect(layout.viewport().querySelector('[data-timeline-spacer="before"]')).not.toBeNull();
   expect(layout.rowTop(committed.item_id)).toBeCloseTo(promptTop, 0);
-  expect(screen.getByTestId("worked-activity-window").textContent).toBe("Worked");
+  expect(screen.queryByTestId("worked-activity-window")).toBeNull();
   expect(openingShown).toHaveBeenCalledTimes(1);
 });
 

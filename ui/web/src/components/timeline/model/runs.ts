@@ -10,6 +10,7 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { isEphemeralMarkerId, isLiveOverlayId } from "@/lib/fold";
 import { EXTERNAL_AGENT_PREFIX } from "@/lib/format/inbound-source";
 import { orderSdkCalls, type SdkCall } from "@/lib/format/item-summary";
+import { repairStreamingMarkdown } from "@/lib/markdown/streaming-repair";
 import enMessages from "../../../../messages/en";
 
 import { classifyMarker, HARNESS_SWITCH_SOURCE, isSilentMarker } from "./marker-classify";
@@ -77,11 +78,19 @@ export function isRenderedKind(kind: string): boolean {
 // mounting empty vertical padding gaps. NoteTag markers are NOT here - every
 // note the agent read now renders (user ruling 2026-11-09).
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
+const MARKDOWN_SYNTAX_OR_SPACE = /^[\s#*_~`>|+=-]*$/u;
+
+export function hasDrawableReplyText(item: BackendTimelineItem): boolean {
+  return !MARKDOWN_SYNTAX_OR_SPACE.test(item.payload) &&
+    !MARKDOWN_SYNTAX_OR_SPACE.test(repairStreamingMarkdown(item.payload));
+}
+
 export function isSilentTimelineItem(item: BackendTimelineItem): boolean {
   if (!isRenderedKind(item.kind)) return true;
   if (item.kind === "system_marker" && isSilentMarker(item.source, item.payload)) {
     return true;
   }
+  if (item.kind === "agent_chat" && !hasDrawableReplyText(item)) return true;
   if (
     item.kind === "inbound_chat" &&
     item.source === "user" &&
