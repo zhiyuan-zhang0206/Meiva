@@ -1,5 +1,4 @@
 {
-  "color-space-for-untagged-svg-colors": "srgb",
   "fill-specializations": [
     {
       "value": {
@@ -25,12 +24,12 @@
       ],
       "shadow": {
         "kind": "none",
-        "opacity": 0.0
+        "opacity": 0.5
       },
       "specular": false,
       "translucency": {
         "enabled": false,
-        "value": 0.0
+        "value": 0.5
       }
     }
   ],
