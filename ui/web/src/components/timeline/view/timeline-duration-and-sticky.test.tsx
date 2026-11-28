@@ -12,6 +12,49 @@ afterEach(() => {
   vi.unstubAllGlobals();
   cleanupTimelineTest();
 });
+describe("Work for older conversations", () => {
+  const prompt = (item_id: string, inbound_id: number, source = "user") =>
+    makeItem({ kind: "inbound_chat", item_id, inbound_id, source, payload: "question" });
+  const answer = (item_id: string) =>
+    makeItem({ kind: "agent_chat", item_id, payload: "public reply", user_facing: true });
+
+  it("restores both unmeasured direct answers in a legacy two-turn conversation", () => {
+    render(<TimelineView items={[prompt("8.0", 133), answer("9.0"), prompt("10.0", 149), answer("11.0")]} />);
+    expect(screen.getAllByTestId("worked-activity-window").map((row) => row.textContent)).toEqual(["Worked", "Worked"]);
+    expect(screen.queryByTestId("turn-toggle")).toBeNull();
+    const kinds = Array.from(screen.getByRole("log").querySelectorAll(".timeline-item, [data-testid=worked-activity-window]"))
+      .map((row) => row.getAttribute("data-message-role") ?? row.textContent);
+    expect(kinds).toEqual(["user", "Worked", "assistant", "user", "Worked", "assistant"]);
+  });
+
+  it("leaves real legacy work details in the existing expandable group", () => {
+    render(<TimelineView items={[
+      prompt("8.0", 133),
+      makeItem({ kind: "agent_reasoning", item_id: "9.0", payload: "reasoning", reasoning_ms: 2000 }),
+      answer("9.1"),
+    ]} />);
+    expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked for 2s");
+    expect(screen.queryByTestId("worked-activity-window")).toBeNull();
+  });
+
+  it.each([
+    ["unprompted", [answer("9.0")]],
+    ["peer", [prompt("8.0", 133, "agent:12"), answer("9.0")]],
+    ["multiple human inputs", [prompt("7.0", 132), prompt("8.0", 133), answer("9.0")]],
+    ["missing records between rows", [prompt("8.0", 133), answer("13.0")]],
+    ["uncommitted reply", [prompt("8.0", 133), { ...answer("9.0"), partial: true }]],
+    ["epoch boundary", [prompt("e0.8.0", 133), answer("9.0")]],
+  ] as const)("does not construct a reply summary for %s", (_case, items) => {
+    render(<TimelineView items={[...items]} />);
+    expect(screen.queryByTestId("worked-activity-window")).toBeNull();
+  });
+
+  it("waits for the older side of a paged head before inferring a direct answer", () => {
+    render(<TimelineView items={[prompt("8.0", 133), answer("9.0")]} hasMoreOlder />);
+    expect(screen.queryByTestId("worked-activity-window")).toBeNull();
+  });
+});
+
 describe("detail-block duration display", () => {
   it("paints the bubble and clock together and retains one plain Worked row after reply and reload", () => {
     const sentAt = Date.now() - 2_500;

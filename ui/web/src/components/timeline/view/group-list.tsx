@@ -141,6 +141,7 @@ export function useTimelineGroupWindow({
   canonicalItems,
   compactBuffer,
   currentItems,
+  hasMoreOlder,
   threadKey,
   turnOverrides,
   turnActive,
@@ -154,6 +155,7 @@ export function useTimelineGroupWindow({
   compactBuffer: CompactTransitionBuffer | null;
   bufferedItems?: BackendTimelineItem[];
   currentItems: BackendTimelineItem[];
+  hasMoreOlder: boolean;
   threadKey: string | undefined;
   turnOverrides: ReadonlyMap<string, boolean>;
   turnActive: boolean;
@@ -168,8 +170,8 @@ export function useTimelineGroupWindow({
   const expandWorkingBlock = settings["display.expand_working_block"] === true;
 
   const groups = useMemo(
-    () => groupTimelineSegments(canonicalItems, compactBuffer, currentItems),
-    [canonicalItems, compactBuffer, currentItems],
+    () => groupTimelineSegments(canonicalItems, compactBuffer, currentItems, hasMoreOlder),
+    [canonicalItems, compactBuffer, currentItems, hasMoreOlder],
   );
 
   const bufferEpoch = compactBuffer?.epoch;

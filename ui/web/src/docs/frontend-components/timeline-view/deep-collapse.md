@@ -152,3 +152,9 @@ queue time, gaps, and duplicates where one provider call produced several rows.
 Other detail blocks retain the existing active-segment calculation. A direct reply
 without recorded timing shows Worked without a duration. The durable human and
 reply rows reconstruct the same group after reload.
+
+Older native records can reconstruct a plain Worked row from a durable human
+inbound followed immediately by a committed public reply with consecutive
+message positions in the same segment. When the older side of a page is
+missing or a wake contains multiple inputs, the renderer leaves the pairing
+unset. Existing expandable legacy details continue to render as one block.
