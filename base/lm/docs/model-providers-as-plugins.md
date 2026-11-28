@@ -101,8 +101,7 @@ and traceback. No failed attempt publishes a partial catalog.
 
 ## Decision providers
 
-`lm_typesafe` contributes no chat model: Jev is a decision model, so its plugin declares only
-`decision_providers`, and `lm_openai` adds the Decisions API beside its chat provider. Decision
+`lm_typesafe` contributes no chat model: it owns only decision providers (hosted SystemOne services — TypeSafe Jev, Liquid AI, Baseten, and Nace.AI — plus optional local SystemOne services), while `lm_google` and `lm_openai` each add a decision provider beside their chat provider. Decision
 models are installed into parallel catalog tables and are unreachable from any chat path; see
 [decision-models.md](decision-models.md).
 

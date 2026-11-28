@@ -67,10 +67,14 @@ LIQUID_PROVIDER = DecisionProviderContribution(
     build=build_liquid,
     models={
         _MODEL_ULTRA: DecisionModelSpec(
-            context_window=65_536, media_types=frozenset({"image", "audio"})
+            context_window=65_536,
+            media_types=frozenset({"image", "audio"}),
+            max_questions=_MAX_QUESTIONS,
         ),
         _MODEL_STANDARD: DecisionModelSpec(
-            context_window=65_536, media_types=frozenset({"image", "audio"})
+            context_window=65_536,
+            media_types=frozenset({"image", "audio"}),
+            max_questions=_MAX_QUESTIONS,
         ),
     },
     pricing={

@@ -7,8 +7,7 @@ model alone changes no selection.
 
 ## Configuration and catalog identity
 
-Local fields configure only the local service; Jev retains its fixed endpoint, ID,
-price and required TypeSafe key. The plugin's `default_config.py` owns the image at
+Local fields configure only the local service; hosted SystemOne providers (TypeSafe Jev, Liquid AI, Baseten, and Nace.AI) retain their fixed endpoints, IDs, prices, and required provider keys. The plugin's `default_config.py` owns the image at
 `$MEIVA_HOME/configs/lm_typesafe/config.json`. Its `local_endpoint` and `local_models`
 are cluster-pinned, non-secret fields. Catalogs freeze configuration;
 rebuild each owner after changes.

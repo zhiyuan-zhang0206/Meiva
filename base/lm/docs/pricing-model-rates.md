@@ -35,7 +35,9 @@ Anthropic cache writes are still outside Meiva's three-rate accounting model.
 ## Decision models
 
 Decision models are priced on input only; output, and for OpenAI also cache reads and writes, are
-not charged, so cache hit and miss carry the same rate. Both ids have archive rows.
+not charged, so cache hit and miss carry the same rate. All hosted decision model ids have archive rows.
+
+- **gemini-decision-1** costs $0.10 per 1M input tokens, output free ([Gemini Decisions API](https://blog.google/innovation-and-ai/technology/developers-tools/gemini-decisions-api/), checked 2026-11-12).
 
 - **jev-1.13.0** costs $0.042 per 1M input tokens, output free ([TypeSafe models](https://docs.typesafe.ai/models), checked 2026-10-11). The id is a pinned release; the `jev-latest` alias is deliberately not used.
 - **liquid-d1.2-ultra** (wire `d1.2-ultra`) costs $0.042 per 1M input tokens and **liquid-d1.2** (wire `d1.2`) costs $0.02 per 1M input tokens, output free ([Liquid d1 docs](https://docs.liquid.ai/lfm/models/d1), checked 2026-11-29). Both use pinned wire ids (`d1.3-ultra` is not yet live on `/decisions/v1/models`).

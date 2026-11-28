@@ -146,19 +146,32 @@ class DecisionModelSpec:
 
     ``context_window`` bounds the state plus the longest single question;
     ``max_request_tokens`` bounds the state plus all questions together (``None`` = the same as
-    ``context_window``). ``media_types`` lists non-text inputs the model accepts natively; text
-    is always accepted, and ``decide()`` currently passes text only.
+    ``context_window``). ``max_questions`` bounds the number of questions a single request may
+    carry (``None`` = no provider-imposed question-count cap). ``media_types`` lists non-text
+    inputs the model accepts natively; text is always accepted, and ``decide()`` currently passes
+    text only.
     """
 
     context_window: int
     media_types: frozenset[str] = frozenset()
     max_request_tokens: int | None = None
+    max_questions: int | None = None
 
     def __post_init__(self) -> None:
+        if isinstance(self.context_window, bool):
+            raise TypeError("DecisionModelSpec.context_window must be an int, not bool")
         if self.context_window <= 0:
             raise ValueError("DecisionModelSpec.context_window must be positive")
-        if self.max_request_tokens is not None and self.max_request_tokens < self.context_window:
-            raise ValueError("DecisionModelSpec.max_request_tokens must be >= context_window")
+        if self.max_request_tokens is not None:
+            if isinstance(self.max_request_tokens, bool):
+                raise TypeError("DecisionModelSpec.max_request_tokens must be an int, not bool")
+            if self.max_request_tokens < self.context_window:
+                raise ValueError("DecisionModelSpec.max_request_tokens must be >= context_window")
+        if self.max_questions is not None:
+            if isinstance(self.max_questions, bool):
+                raise TypeError("DecisionModelSpec.max_questions must be an int, not bool")
+            if self.max_questions <= 0:
+                raise ValueError("DecisionModelSpec.max_questions must be positive")
 
     @property
     def request_limit(self) -> int:

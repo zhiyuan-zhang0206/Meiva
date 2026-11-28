@@ -29,7 +29,10 @@ from gateway.agents.reply_suggestion.tests.support import Harness
 from gateway.tests.auth.gateway_config import gateway_test_client
 
 _KEYS = (
-    "TYPESAFE_API_KEY=ts-test-key\nGEMINI_API_KEY=gemini-test-key\nDEEPSEEK_API_KEY=sk-test-key\n"
+    "TYPESAFE_API_KEY=ts-test-key\n"
+    "LIQUID_API_KEY=liquid-test-key\n"
+    "GEMINI_API_KEY=gemini-test-key\n"
+    "DEEPSEEK_API_KEY=sk-test-key\n"
 )
 
 
@@ -163,7 +166,7 @@ def test_an_unavailable_memory_indexer_degrades_the_recall_not_the_request(
     assert "Reply suggestion memory recall unavailable" in loguru_records.messages("WARNING")
 
 
-@pytest.mark.parametrize("model", ["gemini-decision-1", "jev-1.13.0"])
+@pytest.mark.parametrize("model", ["liquid-d1.2-ultra", "gemini-decision-1", "jev-1.13.0"])
 def test_explicit_decision_model_overrides_reach_the_native_adapter(
     harness: Harness, model: str
 ) -> None:
@@ -172,6 +175,7 @@ def test_explicit_decision_model_overrides_reach_the_native_adapter(
     assert response.json()["suggestions"]
     receipt = harness.wire.gate_receipts()
     assert len(receipt) == 1
-    assert receipt[0]["model"] == model
+    expected_wire_model = "d1.2-ultra" if model == "liquid-d1.2-ultra" else model
+    assert receipt[0]["model"] == expected_wire_model
     expected_keys = ["q0"] if model == "gemini-decision-1" else ["useful_reply"]
     assert list(as_object(receipt[0]["questions"])) == expected_keys

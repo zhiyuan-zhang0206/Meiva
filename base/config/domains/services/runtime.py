@@ -290,7 +290,7 @@ class ServiceRuntimeSettings(EnvSettings):
 
     memory_rerank_model: str = Field(
         title="Memory search ranking model",
-        default="gemini-decision-1",
+        default="liquid-d1.2-ultra",
         alias="MEIVA_MEMORY_RERANK_MODEL",
         description=(
             "Decision model that ranks memory search results. After vector search, the "

@@ -37,9 +37,12 @@ primitive from chat models, not a kind of chat model.
   option names for `Choice`, scale labels for `Score`. `confidence` (0..1) is set for
   `Choice` and `Score`; `score` is the probability-weighted 0-based level index, `Score` only.
   `decision.probability(outcome)` raises `KeyError` for an outcome the question lacks.
-- `DecisionModelSpec(context_window, media_types, max_request_tokens)`: `context_window`
+- `DecisionModelSpec(context_window, media_types, max_request_tokens, max_questions)`: `context_window`
   bounds the state plus the longest single question, `max_request_tokens` the state plus
-  all questions (default: the same). `media_types` lists non-text inputs the model accepts;
+  all questions (default: the same), and `max_questions` bounds the number of questions a
+  single request may carry (`None` = no provider-imposed question-count cap; e.g. `128` for
+  Liquid AI, `256` for Baseten's 512-option ceiling at >=2 options per question, `512` for
+  Nace.AI, `1000` for Gemini). `media_types` lists non-text inputs the model accepts;
   `decide()` sends text only.
 - `DecisionBinding` is the provider-facing protocol: `async decide(state, questions) ->
   DecisionResult(decisions, input_tokens)`. The token count is the provider's billed input,
@@ -111,6 +114,6 @@ Optional registered local HTTP services and their capacity/identity boundaries:
 
 All SystemOne providers inside `lm_typesafe` (TypeSafe Jev, Liquid AI, Baseten, Nace.AI, and optional local SystemOne services) share the pure SystemOne wire codec in `base/lm/catalog/decide/systemone.py` (re-exported through `base/lm/provider_api.py`). SystemOne providers take all questions keyed by id; `noul` returns the probability of true (`YesNo.true_if`/`false_if` map to `criteria`), `Choice` maps option descriptions to `criteria`, and `Score` formats `"label: description"` criteria. Billed input comes from `usage.input_tokens` (output tokens are unbilled even when a provider reports non-zero `usage.output_tokens` such as Baseten's 1 per question or Nace's diagnostic count). The OpenAI Decisions API takes a `questions` array with unique names (the question id), answers in an array echoing each name; its `predicate` answer is the probability of true, and a `refusal` answer is an error. All providers carry every question in one request. For OpenAI, which has no `YesNo` criteria field, `true_if`/`false_if` are appended to the instructions, and `Score` labels and rubric become `levels`.
 
-The default skill recall, memory rerank and reply-suggestion gate now use Gemini Decision 1. Explicit per-agent or environment model overrides remain authoritative. This changes decision calls only; chat models and harness selections are separate. Existing thresholds retain their previous calibration and have not been retuned for Gemini. Production activation follows the normal rollout boundary; changing source defaults does not migrate stored pins or running processes.
+The default skill recall, memory rerank and reply-suggestion gate now use Liquid AI `liquid-d1.2-ultra` (switched from `gemini-decision-1` on 2026-11-29 after live verification of parallel skill-recall batching, recall-first thresholds, peer-gate separation, and reply-suggestion gating). Explicit per-agent or environment model overrides remain authoritative. This changes decision calls only; chat models and harness selections are separate. Production activation follows the normal rollout boundary; changing source defaults does not migrate stored pins or running processes.
 
 Gemini uses `x-goog-api-key`, `input` content blocks and a keyed question map. Because `v1beta/decisions` restricts wire question IDs to `^[A-Za-z0-9_-]{1,64}$` while `decide()` accepts arbitrary non-empty caller keys (such as colon-delimited sub-skill identifiers or keys over 64 characters), `lm_google` bijectively maps caller keys to sequential wire IDs (`q0`, `q1`, ...) on request and restores the caller keys after verifying answer-key completeness on response. Its `noul` criteria use `true_description`/`false_description`; score probabilities use numeric indices translated back to caller labels. Billed input comes from `usage.total_input_tokens`, including invalid billed answers. The common text-only decide entry does not send media although the provider supports it.

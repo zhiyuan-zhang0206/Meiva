@@ -1,6 +1,6 @@
 # meiva:note
-# Default Gemini decision recall must translate colon-delimited and >64-character skill identifiers
-# into wire-legal question keys instead of triggering HTTP 400 skips at the before-LLM boundary.
+# Skill recall must handle colon-delimited, dotted, and >64-character skill identifiers cleanly
+# both on the default Liquid SystemOne provider (verbatim keys) and on Gemini (wire-key translation).
 # meiva:link agent/graph/docs/skill-recall.md
 from __future__ import annotations
 
@@ -27,14 +27,12 @@ from base.packages.skills.tree import Skill
 from base.packages.tests.model_catalog import inert_keys
 
 _GEMINI_QUESTION_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_LONG_LEAF = "reproducible-measurement-and-ablation-control-playbook"
+_LONG_IDENTIFIER = f"meiva-serious-research:practices:{_LONG_LEAF}"
 
 
-async def test_default_provider_recalls_colon_and_over_64_char_subskills_without_http_400(
-    model_catalog: ModelCatalog,
-    loguru_records: LogRecords,
-) -> None:
-    long_leaf = "reproducible-measurement-and-ablation-control-playbook"
-    skills = (
+def _sample_skills() -> tuple[Skill, ...]:
+    return (
         Skill(
             name="mcp",
             description="Add, inspect, or remove MCP servers.",
@@ -48,15 +46,99 @@ async def test_default_provider_recalls_colon_and_over_64_char_subskills_without
             namespace=("rss-pack",),
         ),
         Skill(
-            name=long_leaf,
+            name=_LONG_LEAF,
             description="Design reproducible ablation measurements.",
-            path=f"/skills/meiva-serious-research/practices/{long_leaf}/SKILL.md",
+            path=f"/skills/meiva-serious-research/practices/{_LONG_LEAF}/SKILL.md",
             namespace=("meiva-serious-research", "practices"),
         ),
     )
-    candidates = recall_candidates(SkillView(inject=("*",), expand=(), disabled=(), skills=skills))
-    long_identifier = f"meiva-serious-research:practices:{long_leaf}"
-    assert len(long_identifier) > 64
+
+
+async def test_default_liquid_provider_recalls_colon_and_over_64_char_subskills(
+    model_catalog: ModelCatalog,
+    loguru_records: LogRecords,
+) -> None:
+    candidates = recall_candidates(
+        SkillView(inject=("*",), expand=(), disabled=(), skills=_sample_skills())
+    )
+    assert len(_LONG_IDENTIFIER) > 64
+
+    provider = model_catalog.decision_provider_of("liquid-d1.2-ultra")
+    assert provider is not None
+    original_build = provider.build
+    wire_keys_seen: list[list[str]] = []
+
+    def liquid_decisions(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://api.liquid.ai/decisions/v1/systemone"
+        body = object_of(json.loads, request.content)
+        assert is_object_dict(body)
+        assert body.get("model") == "d1.2-ultra"
+        questions = body.get("questions")
+        assert is_object_dict(questions) and questions
+        wire_keys_seen.append(list(questions))
+        answers: dict[str, dict[str, object]] = {}
+        for qid in questions:
+            relevant = qid in {"meiva-guide:mcp", _LONG_IDENTIFIER}
+            answers[qid] = {"type": "noul", "noul": 0.92 if relevant else 0.04}
+        return httpx.Response(
+            200,
+            json={
+                "model": "d1.2-ultra",
+                "answers": answers,
+                "usage": {"input_tokens": 175, "output_tokens": 0},
+            },
+        )
+
+    def build(ctx: DecisionBuildContext) -> DecisionBinding:
+        return original_build(replace(ctx, transport=httpx.MockTransport(liquid_decisions)))
+
+    catalog = replace(
+        model_catalog,
+        decision_providers={
+            **model_catalog.decision_providers,
+            provider.prefix: replace(provider, build=build),
+        },
+    )
+
+    result = await recall_skills(
+        [
+            inbound_message(
+                content="Add an MCP server and check the ablation measurement rubric.",
+                source="user",
+                inbound_id=1,
+                body_start=0,
+                times=InboundTimes(
+                    arrived_at=None, picked_up_at=datetime(2026, 11, 29, tzinfo=UTC)
+                ),
+            )
+        ],
+        candidates,
+        agent=AgentSlices.resolve({}, default_reader=defaults()),
+        catalog=catalog,
+        keys=inert_keys(catalog),
+        agent_id=7683,
+        created_at=datetime(2026, 11, 29, tzinfo=UTC),
+        inputs=TimestampPolicy.off(),
+    )
+
+    assert wire_keys_seen == [["meiva-guide:mcp", "rss-pack:rss", _LONG_IDENTIFIER]]
+    assert loguru_records.messages("WARNING") == []
+    assert result is not None
+    assert result.identifiers == {"meiva-guide:mcp", _LONG_IDENTIFIER}
+    usage_rows = loguru_records.extras(event="llm_usage")
+    assert len(usage_rows) == 1
+    assert usage_rows[0]["model"] == "liquid-d1.2-ultra"
+    assert usage_rows[0]["in_total"] == 175
+
+
+async def test_gemini_provider_recalls_colon_and_over_64_char_subskills_without_http_400(
+    model_catalog: ModelCatalog,
+    loguru_records: LogRecords,
+) -> None:
+    candidates = recall_candidates(
+        SkillView(inject=("*",), expand=(), disabled=(), skills=_sample_skills())
+    )
+    assert len(_LONG_IDENTIFIER) > 64
 
     provider = model_catalog.decision_provider_of("gemini-decision-1")
     assert provider is not None
@@ -91,7 +173,7 @@ async def test_default_provider_recalls_colon_and_over_64_char_subskills_without
             assert is_object_dict(payload)
             instructions = payload.get("instructions")
             assert isinstance(instructions, str)
-            relevant = "meiva-guide:mcp" in instructions or long_identifier in instructions
+            relevant = "meiva-guide:mcp" in instructions or _LONG_IDENTIFIER in instructions
             prob = 0.92 if relevant else 0.04
             answers[qid] = {
                 "type": "noul",
@@ -131,7 +213,9 @@ async def test_default_provider_recalls_colon_and_over_64_char_subskills_without
             )
         ],
         candidates,
-        agent=AgentSlices.resolve({}, default_reader=defaults()),
+        agent=AgentSlices.resolve(
+            {"skill_recall_model": "gemini-decision-1"}, default_reader=defaults()
+        ),
         catalog=catalog,
         keys=inert_keys(catalog),
         agent_id=7683,
@@ -142,7 +226,7 @@ async def test_default_provider_recalls_colon_and_over_64_char_subskills_without
     assert wire_keys_seen == [["q0", "q1", "q2"]]
     assert loguru_records.messages("WARNING") == []
     assert result is not None
-    assert result.identifiers == {"meiva-guide:mcp", long_identifier}
+    assert result.identifiers == {"meiva-guide:mcp", _LONG_IDENTIFIER}
     usage_rows = loguru_records.extras(event="llm_usage")
     assert len(usage_rows) == 1
     assert usage_rows[0]["model"] == "gemini-decision-1"
