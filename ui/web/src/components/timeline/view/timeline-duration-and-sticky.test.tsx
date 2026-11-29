@@ -101,6 +101,41 @@ describe("detail-block duration display", () => {
     expect(document.querySelector('[data-item-id="3.0"]')?.closest("[data-virtual-group]")).toBe(slot);
   });
 
+  it("keeps Working continuous under a busy second turn after reply 1 settles until reply 2 swaps into the same slot", () => {
+    const sentAt1 = Date.now() - 4_000;
+    const sentAt2 = Date.now() - 2_000;
+    const first = {
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "63.0", payload: "first", created_at: new Date(sentAt1).toISOString() }),
+      browser_send_id: "web-send:first", startsLocalWork: true,
+    };
+    const reply1 = makeItem({ kind: "agent_chat", item_id: "64.1", payload: "Reply 1" });
+    const secondLocal = {
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "_local.second", payload: "second", created_at: new Date(sentAt2).toISOString() }),
+      browser_send_id: "web-send:second", localSend: { state: "accepted" as const },
+    };
+    const secondCanonical = { ...secondLocal, item_id: "65.0", localSend: undefined };
+    const keepalive = { ...makeItem({ kind: "agent_reasoning", item_id: "66.0", payload: "" }), llmWaiting: true, partial: true };
+    const reply2 = makeItem({ kind: "agent_chat", item_id: "66.1", payload: "Reply 2" });
+
+    const { rerender } = render(<TimelineView items={[first, reply1, secondLocal]} turnActive workingStartedAt={sentAt1} />);
+    const slot2 = screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]");
+    expect(screen.getByTestId("pending-live-activity-window").textContent).toContain("Working for 2s");
+
+    rerender(<TimelineView items={[first, reply1, secondCanonical]} turnActive workingStartedAt={sentAt1} />);
+    expect(screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]")).toBe(slot2);
+
+    rerender(<TimelineView items={[first, reply1, secondCanonical, keepalive]} turnActive workingStartedAt={sentAt1} />);
+    expect(screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]")).toBe(slot2);
+
+    rerender(<TimelineView items={[first, reply1, secondCanonical, reply2]} turnActive workingStartedAt={sentAt1} />);
+    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+    expect(document.querySelector('[data-item-id="66.1"]')?.closest("[data-virtual-group]")).toBe(slot2);
+
+    const failedSecond = { ...secondLocal, localSend: { state: "failed" as const } };
+    rerender(<TimelineView items={[first, reply1, failedSecond]} turnActive workingStartedAt={sentAt1} />);
+    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+  });
+
   it("keeps an expandable Worked row when observable detail precedes the reply, live or committed together", () => {
     const sentAt = Date.now() - 2_000;
     const prompt = {

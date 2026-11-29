@@ -53,4 +53,30 @@ describe("local send projection", () => {
     expect(result.items).toHaveLength(1);
     expect(result.items[0]).toMatchObject({ item_id: "8.0", browser_send_id: "original" });
   });
+
+  it("keeps an unclaimed busy follow-up at the tail after turn 1's reply instead of splicing above it", () => {
+    const first = canonical(63, "first");
+    const reply1: BackendTimelineItem = {
+      item_id: "64.1",
+      inbound_id: null,
+      kind: "agent_chat",
+      source: null,
+      payload: "Reply 1",
+      show_timestamp: true,
+      created_at: new Date(sentAt + 5_000).toISOString(),
+      partial: true,
+    };
+    const busyFollowUp: LocalSend = {
+      ...send("second"),
+      request: { ...send("second").request, sentAt: sentAt + 150 },
+      delivery: { state: "accepted", inboundId: 65 },
+    };
+
+    const whilePending = projectLocalSends([first, reply1], [], [busyFollowUp], "first");
+    expect(whilePending.items.map((i) => i.item_id)).toEqual(["63.0", "64.1", "_local.second"]);
+
+    const committedSecond = { ...canonical(65, "second"), created_at: new Date(sentAt + 5_100).toISOString() };
+    const afterCommit = projectLocalSends([first, reply1, committedSecond], [], [busyFollowUp], "first");
+    expect(afterCommit.items.map((i) => i.item_id)).toEqual(["63.0", "64.1", "65.0"]);
+  });
 });

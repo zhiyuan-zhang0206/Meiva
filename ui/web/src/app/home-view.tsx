@@ -585,7 +585,11 @@ function HomeContent({
   const activeLabel = activeAgent
     ? `Agent #${activeAgent.agent_id}${activeAgent.label ? ` \u00b7 ${activeAgent.label}` : ""}`
     : "\u2026";
-  const timelineWorking = workingStartedAt !== undefined || (agentBusy && !awaitingPickup);
+  const hasInFlightSend = agentSends.some(
+    (send) => !projection.canonical.has(send.request.clientMessageId) &&
+      (send.delivery.state === "sending" || send.delivery.state === "accepted"),
+  );
+  const timelineWorking = workingStartedAt !== undefined || hasInFlightSend || (agentBusy && !awaitingPickup);
   const composerMode: "disabled" | "idle" | "busy" =
     activeId == null ? "disabled" : agentBusy ? "busy" : "idle";
   const publications = useUserMessages(activeId);

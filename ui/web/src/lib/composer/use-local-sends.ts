@@ -77,7 +77,13 @@ export function projectLocalSends(
       startsLocalWork: id === workingSendId,
       localSend: { state: state === "held" ? "failed" : state },
     };
-    const next = merged.findIndex((item) => item.created_at !== null && Date.parse(item.created_at) > sentAt);
+    const lastNonHuman = merged.findLastIndex(
+      (item) => !(item.kind === "inbound_chat" && item.source === "user"),
+    );
+    const searchFrom = lastNonHuman + 1;
+    const next = merged.findIndex(
+      (item, idx) => idx >= searchFrom && item.created_at !== null && Date.parse(item.created_at) > sentAt,
+    );
     if (next === -1) merged.push(row);
     else merged.splice(next, 0, row);
   }

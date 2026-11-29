@@ -73,7 +73,7 @@ export function groupTimelineSegments(
     prompt = null;
     if (run.length === 0) {
       if (answer !== undefined) return owner ?? undefined;
-      if (showLocalWork && owner?.item.startsLocalWork) {
+      if (showLocalWork && owner !== null) {
         groups.splice(workIndex, 0, { kind: "turn", members: [], summary: summarizeTurn([]), prompt: owner });
       }
       return undefined;
@@ -106,8 +106,12 @@ export function groupTimelineSegments(
     groups.push({ kind: "single", member });
     if (prompt !== null) {
       workIndex = groups.length;
-    } else if (item.kind === "inbound_chat" && item.source === "user" &&
-        item.browser_send_id && (!item.localSend || item.startsLocalWork)) {
+    } else if (
+      item.kind === "inbound_chat" &&
+      item.source === "user" &&
+      item.browser_send_id &&
+      (!item.localSend || item.localSend.state === "sending" || item.localSend.state === "accepted")
+    ) {
       prompt = member;
       workIndex = groups.length;
     }

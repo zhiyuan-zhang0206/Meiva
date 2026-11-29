@@ -326,9 +326,10 @@ export function TimelineGroupList({
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/loading-ring.md
   const lastGroup = groups.length > 0 ? groups[groups.length - 1] : null;
   const showPendingActivityWindow =
-    workingStartedAt === undefined && !loading && turnActive &&
+    !loading && turnActive &&
     (lastGroup === null ||
       (lastGroup.kind === "single" &&
+        !lastGroup.member.item.localSend &&
         lastGroup.member.item.kind === "inbound_chat" &&
         inboundKind(lastGroup.member.item.source) === "human"));
   // meiva:note
@@ -362,6 +363,14 @@ export function TimelineGroupList({
             const anchor = first ?? group.prompt;
             if (!anchor) return null;
             const turnId = first ? first.item.item_id : `_work.${anchor.item.browser_send_id ?? anchor.item.item_id}`;
+            const promptStartedAt = group.prompt?.item.created_at ? Date.parse(group.prompt.item.created_at) : Number.NaN;
+            const liveStartedAt = isLiveTurn
+              ? (group.prompt?.item.startsLocalWork
+                  ? workingStartedAt
+                  : Number.isFinite(promptStartedAt) && promptStartedAt > 0
+                    ? promptStartedAt
+                    : workingStartedAt)
+              : undefined;
             const rows = rowRange(virtualRange.start + offset);
             return (
               <TurnBlock
@@ -376,7 +385,7 @@ export function TimelineGroupList({
                 onToggle={toggleTurn}
                 turnActive={turnActive && isLastTurn}
                 lastEventAt={lastEventAt}
-                workingStartedAt={isLiveTurn ? workingStartedAt : undefined}
+                workingStartedAt={liveStartedAt}
                 liveWindow={isLiveTurn}
                 timelineSource={anchor.source}
                 displayRank={anchor.rank}
