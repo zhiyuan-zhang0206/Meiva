@@ -171,8 +171,8 @@ async def test_stdout_assembles_large_and_unterminated_frames(
             assert any("stream line exceeded" in line for line in transport.stderr_tail)
         else:
             assert frames == [
-                {"jsonrpc": "2.0", "blob": "x" * (10 * 1024**2)},
-                {"jsonrpc": "2.0", "tail": "end"},
+                {"jsonrpc": "2.0", "method": "test/blob", "params": ["x" * (10 * 1024**2)]},
+                {"jsonrpc": "2.0", "method": "test/tail", "params": ["end"]},
             ]
     finally:
         await transport.close()

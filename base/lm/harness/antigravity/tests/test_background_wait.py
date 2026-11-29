@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -12,13 +13,14 @@ from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.tests.support import (
     Harness,
     start,
+    trajectory_http_stub,
     trajectory_summary,
     write_live_child,
     write_summaries,
     write_trajectory,
 )
 from base.lm.harness.delivery import HarnessInput
-from base.lm.harness.events import AssistantText, ToolResult, ToolUse
+from base.lm.harness.events import AssistantText, SessionFailed, ToolResult, ToolUse
 
 
 class _ProbeTimers(ManualTimers):
@@ -448,3 +450,52 @@ async def test_child_rpc_timeout_makes_room_for_the_next_candidate(tmp_path: Pat
         for child in slow:
             (control / f"release-{child}").touch()
         await harness.stop()
+
+
+async def test_truncated_trajectory_response_leaves_acp_usable(tmp_path: Path) -> None:
+    async with trajectory_http_stub(truncated=True) as rpc:
+        harness = await start(tmp_path, rpc_address=rpc.address)
+        try:
+            session = harness.session
+            transport = session._transport
+            assert transport is not None
+            assert not await transport.foreground_idle()
+            assert rpc.requests == 1
+            assert transport.alive and not transport.stdout_ended
+            await session.deliver([HarnessInput.of("prompt", "reactive")])
+            reply = await harness.wait_for_type(AssistantText)
+            assert "Parked until the tool completes" in reply.text
+            assert session._transport is transport
+            assert not any(isinstance(event, SessionFailed) for event in harness.events)
+        finally:
+            await harness.stop()
+
+
+@pytest.mark.parametrize("termination", ["deadline", "close"])
+async def test_slow_trajectory_body_has_a_total_deadline_and_closes_with_the_cli(
+    tmp_path: Path, termination: str
+) -> None:
+    async with trajectory_http_stub() as rpc:
+        harness = await start(tmp_path, rpc_address=rpc.address)
+        try:
+            session = harness.session
+            transport = session._transport
+            assert transport is not None
+            probe = asyncio.create_task(transport.foreground_idle())
+            _ = await asyncio.wait_for(rpc.started.wait(), timeout=2)
+            if termination == "close":
+                _ = probe.cancel()
+                with suppress(asyncio.CancelledError):
+                    _ = await probe
+                await session.deliver([HarnessInput.of("exit", "eof")])
+                async with asyncio.timeout(2):
+                    _ = await harness.wait_for_type(SessionFailed)
+                    await harness.stop()
+                assert session.exit_code == 0
+            else:
+                assert not await asyncio.wait_for(probe, timeout=6)
+            _ = await asyncio.wait_for(rpc.disconnected.wait(), timeout=1)
+            assert rpc.requests == 1
+        finally:
+            rpc.stop.set()
+            await harness.stop()

@@ -88,7 +88,9 @@ def background_notice(transcript: Path) -> None:
 
 
 def exit_reactive_prompt(mode: str) -> None:
-    if mode == "usage":
+    if mode == "clean":
+        frame({"method": "test/unknown_notification"})
+    elif mode == "usage":
         update("usage_update", used=51, size=1000)
     elif mode == "schedule":
         update(
@@ -101,6 +103,12 @@ def exit_reactive_prompt(mode: str) -> None:
     elif mode == "protocol":
         _ = sys.stdout.write("{broken ACP JSON\n")
         sys.stdout.flush()
+    elif mode == "invalid_envelope":
+        frame({})
+    elif mode == "delayed_eof":
+        os.close(sys.stdout.fileno())
+        while not Path("allow-natural-exit").exists():
+            time.sleep(0.005)
     elif mode == "unknown":
         os.close(sys.stdout.fileno())
         return

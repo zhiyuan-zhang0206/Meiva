@@ -14,13 +14,13 @@ from pathlib import Path
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.harness_binaries import resolve_harness_binary
+from base.lm.harness.antigravity.acp import validate_envelope
 from base.lm.harness.antigravity.config import MINIMUM_ACP_VERSION, AntigravityConfig
 from base.lm.harness.antigravity.rpc import (
     LIVE_SUBMIT_TIMEOUT_SECONDS,
     AntigravityServer,
-    antigravity_rpc,
-    discover_process_antigravity_server,
-    get_cascade_trajectory,
+    antigravity_rpc_async,
+    find_process_rpc_server,
 )
 from base.lm.harness.antigravity.timing_store import store_timings
 from base.lm.harness.antigravity.trajectory import (
@@ -33,7 +33,7 @@ from base.lm.harness.antigravity.trajectory import (
 )
 from base.lm.harness.antigravity.transcript.window import session_file
 from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
-from base.lm.harness.events import SessionFailed, StreamEnd, StreamEndReason
+from base.lm.harness.events import StreamEnd, StreamEndReason
 from base.lm.harness.process import (
     READ_CHUNK_BYTES,
     ChildProbe,
@@ -78,9 +78,9 @@ class TransportClosedError(RuntimeError):
 
 
 class StreamEndError(SessionClosedError):
-    def __init__(self, reason: StreamEndReason, detail: str) -> None:
+    def __init__(self, stream_end: StreamEnd, detail: str) -> None:
         super().__init__(detail)
-        self.reason = reason
+        self.stream_end = stream_end
 
 
 type WaitKey = tuple[str | None, int, int]
@@ -137,12 +137,15 @@ class AgyTransport:
         self._close_lock = asyncio.Lock()
         self._session_ready = False
         self._stdout_ended = asyncio.Event()
+        self._eof_at: float | None = None
+        self._closing = False
         self._stream_end: tuple[StreamEndReason, str] | None = None
         self._rpc_server: AntigravityServer | None = None
         self._last_live_descendant: tuple[str, str] | None = None
         self._background_epoch = 0
         self._background_sample: WaitSample | None = None
         self._parent_sample: WaitSample | None = None
+        self._watchdog_tasks: asyncio.TaskGroup | None = None
         self._wait_probe: asyncio.Task[None] | None = None
 
     @classmethod
@@ -212,8 +215,9 @@ class AgyTransport:
         if process.stdout is None or process.stderr is None:
             raise RuntimeError("agy stdio pipes are not available")
         if not self._tasks_entered:
-            await self._tasks.__aenter__()
+            _ = await self._tasks.__aenter__()
             self._tasks_entered = True
+            self._watchdog_tasks = await asyncio.TaskGroup().__aenter__()
         self._pumps = [
             self._tasks.create_task(self._pump_stdout(process.stdout)),
             self._tasks.create_task(self._pump_stderr(process.stderr, agent_id=agent_id)),
@@ -411,7 +415,7 @@ class AgyTransport:
     # and child-step statuses while stdout is silent. An unexpected shape raises `AgyInterfaceError`.
     async def trajectory(self, *, conversation_id: str | None = None) -> Trajectory:
         server, target_conversation = await self._rpc_target(conversation_id)
-        trajectory = await asyncio.to_thread(_read_trajectory, server, target_conversation)
+        trajectory = await _read_trajectory(server, target_conversation)
         try:
             record = self._timing_record(target_conversation)
             if record is not None:
@@ -430,13 +434,16 @@ class AgyTransport:
     def _wait_key(self) -> WaitKey:
         return self._conversation_id, self._request_id, self._background_epoch
 
-    def _current_sample(self, sample: WaitSample | None, key: WaitKey) -> bool | None:
-        if sample is None or sample.key != key or self._clock.monotonic() >= sample.expires:
+    def _current_sample(
+        self, sample: WaitSample | None, key: WaitKey, *, at: float | None = None
+    ) -> bool | None:
+        now = self._clock.monotonic() if at is None else at
+        if sample is None or sample.key != key or now >= sample.expires:
             return None
         return sample.confirmed
 
-    def confirmed_background_wait(self) -> bool:
-        return self._current_sample(self._background_sample, self._wait_key()) is True
+    def confirmed_background_wait(self, *, at: float | None = None) -> bool:
+        return self._current_sample(self._background_sample, self._wait_key(), at=at) is True
 
     async def foreground_idle(self) -> bool:
         return await self._sample_wait(scheduled_until=None)
@@ -446,6 +453,9 @@ class AgyTransport:
 
     async def _sample_wait(self, *, scheduled_until: Callable[[], float | None] | None) -> bool:
         key = self._wait_key()
+        tasks = self._watchdog_tasks
+        if tasks is None:
+            return False
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(LIVE_SUBMIT_TIMEOUT_SECONDS):
                 for _ in range(2):
@@ -457,12 +467,10 @@ class AgyTransport:
                     if (confirmed := self._current_sample(sample, key)) is not None:
                         return confirmed
                     if self._wait_probe is None or self._wait_probe.done():
-                        self._wait_probe = self._tasks.create_task(
-                            self._probe_wait(key, scheduled_until)
-                        )
-                        await asyncio.shield(self._wait_probe)
+                        self._wait_probe = tasks.create_task(self._probe_wait(key, scheduled_until))
+                        _ = await asyncio.wait((self._wait_probe,))
                         break
-                    await asyncio.shield(self._wait_probe)
+                    _ = await asyncio.wait((self._wait_probe,))
         sample = self._parent_sample if scheduled_until is None else self._background_sample
         return self._probe_current(key) and self._current_sample(sample, key) is True
 
@@ -471,22 +479,28 @@ class AgyTransport:
         self, key: WaitKey, scheduled_until: Callable[[], float | None] | None
     ) -> None:
         target = key[0]
-        deadline = asyncio.get_running_loop().time() + LIVE_SUBMIT_TIMEOUT_SECONDS
         until = None
         parent = None
         try:
-            server, target = await self._rpc_target(target)
-            parent = await self._parent_trajectory(server, target, deadline)
-            if self._probe_current(key):
-                self._remember_parent(key, idle=parent.is_idle_without_planner())
-                if scheduled_until is not None and parent.is_idle_without_planner():
-                    until = await self._parked_until(
-                        key, server, target, parent, scheduled_until, deadline
-                    )
-        except (OSError, RuntimeError, ValueError):
+            async with asyncio.timeout(LIVE_SUBMIT_TIMEOUT_SECONDS):
+                server, target = await self._rpc_target(target)
+                parent = await _read_trajectory(server, target)
+                if self._probe_current(key):
+                    idle = parent.is_idle_without_planner()
+                    self._remember_parent(key, idle=idle)
+                    if idle and scheduled_until is not None:
+                        until = await self._parked_until(
+                            key, server, target, parent, scheduled_until
+                        )
+        except Exception as exc:
             if parent is None and self._probe_current(key):
                 self._remember_parent(key, idle=False)
-            logger.opt(exception=True).debug("Antigravity trajectory probe failed")
+            if isinstance(exc, (OSError, RuntimeError, ValueError)):
+                logger.opt(exception=True).debug("Antigravity trajectory probe failed")
+            else:
+                logger.opt(exception=True).warning(
+                    "Unexpected Antigravity trajectory probe failure"
+                )
         if scheduled_until is not None and self._probe_current(key):
             expires = (
                 min(until, self._sample_expiry()) if until is not None else self._sample_expiry()
@@ -494,7 +508,9 @@ class AgyTransport:
             self._background_sample = WaitSample(key, expires, until is not None)
 
     def _probe_current(self, key: WaitKey) -> bool:
-        return self.alive and not self.stdout_ended and key == self._wait_key()
+        return (
+            not self._closing and self.alive and not self.stdout_ended and key == self._wait_key()
+        )
 
     def _sample_expiry(self) -> float:
         return self._clock.monotonic() + self._config.background_wait_probe_interval_seconds
@@ -511,37 +527,27 @@ class AgyTransport:
         target: str,
         parent: Trajectory,
         scheduled_until: Callable[[], float | None],
-        deadline: float,
     ) -> float | None:
         if parent.is_reactive_background_idle():
             return float("inf")
         if (until := scheduled_until()) is not None:
             return until
-        if not await self._has_live_descendant(
-            key, server, target, deadline
-        ) or not self._probe_current(key):
+        if not await self._has_live_descendant(key, server, target) or not self._probe_current(key):
             return None
-        parent = await self._parent_trajectory(server, target, deadline)
+        parent = await _read_trajectory(server, target)
         if not self._probe_current(key):
             return None
         idle = parent.is_idle_without_planner()
         self._remember_parent(key, idle=idle)
         return float("inf") if idle else None
 
-    async def _parent_trajectory(
-        self, server: AntigravityServer, target: str, deadline: float
-    ) -> Trajectory:
-        return await asyncio.to_thread(
-            _read_trajectory, server, target, timeout=_remaining_probe_time(deadline)
-        )
-
     async def _has_live_descendant(
-        self, key: WaitKey, server: AntigravityServer, parent: str, deadline: float
+        self, key: WaitKey, server: AntigravityServer, parent: str
     ) -> bool:
         cached = self._last_live_descendant
         self._last_live_descendant = None
-        summaries = await asyncio.to_thread(
-            _read_trajectory_summaries, server, timeout=_remaining_probe_time(deadline)
+        summaries = trajectory_summaries(
+            await antigravity_rpc_async("GetAllCascadeTrajectories", {}, server=server)
         )
         previous = (
             cached[1]
@@ -556,9 +562,7 @@ class AgyTransport:
         for child in candidates if previous is None else (previous, *candidates):
             if not self._probe_current(key):
                 return False
-            if await _probe_descendant(
-                server, child, deadline, self._config.descendant_rpc_timeout_seconds
-            ):
+            if await _probe_descendant(server, child, self._config.descendant_rpc_timeout_seconds):
                 self._last_live_descendant = (parent, child)
                 return True
         return False
@@ -577,20 +581,18 @@ class AgyTransport:
         return server, target_conversation
 
     async def _discover_rpc_server(self, pid: int) -> AntigravityServer:
-        deadline = self._clock.monotonic() + LIVE_SUBMIT_TIMEOUT_SECONDS
-        last_error: RuntimeError | None = None
-        while True:
-            try:
-                return await asyncio.to_thread(
-                    discover_process_antigravity_server,
-                    pid,
-                    self._csrf_token,
-                )
-            except RuntimeError as exc:
-                last_error = exc
-            if not self.alive or self._clock.monotonic() >= deadline:
-                raise last_error
-            await asyncio.sleep(CANCEL_POLL_SECONDS)
+        try:
+            async with asyncio.timeout(LIVE_SUBMIT_TIMEOUT_SECONDS):
+                while self.alive and not self._closing:
+                    server = await find_process_rpc_server(pid, self._csrf_token)
+                    if server is not None:
+                        return server
+                    await asyncio.sleep(CANCEL_POLL_SECONDS)
+        except TimeoutError as exc:
+            raise RuntimeError(
+                f"No Antigravity Connect RPC endpoint responded for process {pid}"
+            ) from exc
+        raise TransportClosedError("agy is not running")
 
     def observe_children(self) -> None:
         if self._family is not None:
@@ -598,7 +600,15 @@ class AgyTransport:
 
     async def close(self, *, broken: bool = False, agent_id: int | None = None) -> None:
         async with self._close_lock:
-            await self._close_process(broken=broken, agent_id=agent_id)
+            self._closing = True
+            try:
+                if (probe := self._wait_probe) is not None:
+                    _ = probe.cancel()
+                if (tasks := self._watchdog_tasks) is not None:
+                    self._watchdog_tasks = None
+                    _ = await tasks.__aexit__(None, None, None)
+            finally:
+                await self._close_process(broken=broken, agent_id=agent_id)
 
     async def _close_process(self, *, broken: bool, agent_id: int | None) -> None:
         process, io, family = self._process, self._stdio, self._family
@@ -685,31 +695,26 @@ class AgyTransport:
             self._queue.put_nowait(None)
         return False
 
-    def failure_event(self, error: BaseException, parked_turn_id: str | None) -> SessionFailed:
-        if not isinstance(error, StreamEndError):
-            return SessionFailed(str(error))
-        parked = (
-            parked_turn_id
-            if error.reason is StreamEndReason.CLEAN_EOF and self.confirmed_background_wait()
-            else None
-        )
-        return SessionFailed(str(error), StreamEnd(error.reason, parked))
-
-    async def stream_end(self) -> StreamEndError:
+    async def stream_end(self, *, parked_turn_id: str | None) -> StreamEndError:
         reason, detail = self._stream_end or (
             StreamEndReason.PROCESS_ERROR,
             "agy ACP stream closed without EOF",
         )
         if reason is not StreamEndReason.CLEAN_EOF:
-            return StreamEndError(reason, detail)
+            return StreamEndError(StreamEnd(reason), detail)
+        parked = (
+            parked_turn_id
+            if self._eof_at is not None and self.confirmed_background_wait(at=self._eof_at)
+            else None
+        )
         process = self._require_process()
         if process.returncode is None:
             with contextlib.suppress(TimeoutError):
                 _ = await asyncio.wait_for(process.wait(), self._config.cancel_settle_seconds)
         if (code := process.returncode) == 0:
-            return StreamEndError(reason, detail)
+            return StreamEndError(StreamEnd(reason, parked), detail)
         return StreamEndError(
-            StreamEndReason.PROCESS_ERROR, f"{detail} (process exit code: {code})"
+            StreamEnd(StreamEndReason.PROCESS_ERROR), f"{detail} (process exit code: {code})"
         )
 
     async def _pump_stdout(self, stream: asyncio.StreamReader) -> None:
@@ -726,6 +731,7 @@ class AgyTransport:
         except (TransportClosedError, OSError) as exc:
             self._stream_end = (StreamEndReason.PROCESS_ERROR, f"agy ACP stream failed: {exc}")
         else:
+            self._eof_at = self._clock.monotonic()
             self._stream_end = (StreamEndReason.CLEAN_EOF, "agy ACP stream ended")
         finally:
             self._stdout_ended.set()
@@ -736,9 +742,8 @@ class AgyTransport:
             self._queue.put_nowait(None)
         await drain_pipe(stream)
 
-    def _route(self, event: object) -> None:
-        if not is_object_dict(event) or event.get("jsonrpc") != "2.0":
-            raise ValueError("agy stdout contains a frame outside JSON-RPC 2.0")
+    def _route(self, payload: object) -> None:
+        event = validate_envelope(payload)
         request_id = event.get("id")
         method = event.get("method")
         if method is None and type(request_id) is int:
@@ -770,31 +775,19 @@ class AgyTransport:
         return self._process
 
 
-def _remaining_probe_time(deadline: float) -> float:
-    remaining = deadline - asyncio.get_running_loop().time()
-    if remaining <= 0:
-        raise TimeoutError("Antigravity background wait probe deadline expired")
-    return remaining
-
-
-def _read_trajectory_summaries(server: AntigravityServer, *, timeout: float) -> dict[str, object]:
-    return trajectory_summaries(
-        antigravity_rpc("GetAllCascadeTrajectories", {}, server=server, timeout=timeout)
+async def _read_trajectory(
+    server: AntigravityServer, conversation_id: str, *, timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS
+) -> Trajectory:
+    return parse_trajectory(
+        await antigravity_rpc_async(
+            "GetCascadeTrajectory", {"cascadeId": conversation_id}, server=server, timeout=timeout
+        )
     )
 
 
-def _read_trajectory(
-    server: AntigravityServer, conversation_id: str, *, timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS
-) -> Trajectory:
-    return parse_trajectory(get_cascade_trajectory(conversation_id, server=server, timeout=timeout))
-
-
-async def _probe_descendant(
-    server: AntigravityServer, child: str, deadline: float, per_child_timeout: float
-) -> bool:
-    timeout = min(_remaining_probe_time(deadline), per_child_timeout)
+async def _probe_descendant(server: AntigravityServer, child: str, timeout: float) -> bool:
     try:
-        snap = await asyncio.to_thread(_read_trajectory, server, child, timeout=timeout)
+        snap = await _read_trajectory(server, child, timeout=timeout)
     except (OSError, RuntimeError, ValueError):
         return False
     return snap.status is RunStatus.RUNNING or snap.has_live_steps()

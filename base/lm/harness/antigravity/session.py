@@ -22,7 +22,7 @@ from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.timing_refresh import TimingRefresh
 from base.lm.harness.antigravity.transcript.input_store import drop_input, log_prompt, settle_inputs
 from base.lm.harness.antigravity.transcript.snapshot import PrefixReader, TranscriptSnapshot
-from base.lm.harness.antigravity.transport import AgyTransport, TransportClosedError
+from base.lm.harness.antigravity.transport import AgyTransport, StreamEndError, TransportClosedError
 from base.lm.harness.base_session import (
     EVENT_STREAM_END,
     ActiveTurn,
@@ -392,7 +392,9 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             async for payload in transport.events():
                 if self._transport is transport and self._ledger.accepts(generation):
                     self._handle(transport, payload)
-            error: BaseException = await transport.stream_end()
+            turn = self._prompt_turn
+            parked = turn.ticket.turn_id if turn and turn.open_for_wait_probe else None
+            error: BaseException = await transport.stream_end(parked_turn_id=parked)
         except Exception as exc:
             error = exc
         self._retire_transport(transport, error)
@@ -415,9 +417,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._projection = None
         self._idle_replies = IdleReplies(0, self.config.max_buffered_events)
         if error is not None:
-            turn = self._prompt_turn
-            parked = turn.ticket.turn_id if turn and turn.open_for_wait_probe else None
-            self._emit(transport.failure_event(error, parked))
+            stream_end = error.stream_end if isinstance(error, StreamEndError) else None
+            self._emit(SessionFailed(str(error), stream_end))
             self._fail_prompt_turn(error)
         self._retirement = self._spawn(self._close_retired(transport, broken=error is not None))
 

@@ -40,6 +40,7 @@ from base.lm.harness import (
 from base.lm.harness.antigravity.session import AgySession
 from base.lm.harness.antigravity.tests.support import (
     make_session,
+    trajectory_http_stub,
     write_live_child,
     write_trajectory,
 )
@@ -55,13 +56,20 @@ class TurnTimers(ProbeTimers):
 
 @asynccontextmanager
 async def _reactive_turn(
-    cwd: Path, runtime: RuntimeFixture, agent_id: int, timers: ProbeTimers, *flags: str
+    cwd: Path,
+    runtime: RuntimeFixture,
+    agent_id: int,
+    timers: ProbeTimers,
+    *flags: str,
+    rpc_address: str | None = None,
 ) -> AsyncGenerator[
     tuple[AgySession, HarnessBridge, MeivaContext, asyncio.Task[Command[Literal["claim"]]]]
 ]:
     clock = clock_over(timers)
     roots = bridge_root_values()
-    session = make_session(cwd, clock=clock, extra_args=("--test-force-reactive", *flags))
+    session = make_session(
+        cwd, clock=clock, extra_args=("--test-force-reactive", *flags), rpc_address=rpc_address
+    )
     bridge = HarnessBridge(
         Harness.ANTIGRAVITY,
         agent_id,
@@ -89,11 +97,13 @@ async def _reactive_turn(
     ("mode", "reason"),
     [
         ("clean", StreamEndReason.CLEAN_EOF),
+        ("delayed_eof", StreamEndReason.CLEAN_EOF),
         ("usage", StreamEndReason.CLEAN_EOF),
         ("schedule", StreamEndReason.CLEAN_EOF),
         ("interrupt", StreamEndReason.CLEAN_EOF),
         ("expired", StreamEndReason.CLEAN_EOF),
         ("protocol", StreamEndReason.PROTOCOL_ERROR),
+        ("invalid_envelope", StreamEndReason.PROTOCOL_ERROR),
         ("nonzero", StreamEndReason.PROCESS_ERROR),
         ("unknown", StreamEndReason.PROCESS_ERROR),
     ],
@@ -128,14 +138,27 @@ async def test_open_antigravity_turn_exit_uses_current_evidence_and_exit_reason(
             _ = await bridge.interrupt()
         else:
             (tmp_path / "release-exit").touch()
-        if mode == "clean":
+        if mode == "delayed_eof":
+            await _expire_evidence_after_eof(session, tmp_path, timers)
+        if mode in {"clean", "delayed_eof"}:
             assert (await turn).goto == "claim"
             assert bridge.exit_code == 0
             assert loguru_records.events("llm_turn_aborted") == []
             return
         await _assert_aborted_exit(turn, ctx, agent_id, reason, loguru_records)
-        if mode == "protocol":
+        if reason is StreamEndReason.PROTOCOL_ERROR:
             assert bridge.exit_code == 0
+
+
+async def _expire_evidence_after_eof(session: AgySession, cwd: Path, timers: TurnTimers) -> None:
+    transport = session._transport
+    assert transport is not None
+    try:
+        _ = await transport._stdout_ended.wait()
+        assert transport.confirmed_background_wait()
+        timers.advance(2)
+    finally:
+        (cwd / "allow-natural-exit").touch()
 
 
 async def _assert_aborted_exit(
@@ -161,36 +184,42 @@ async def test_empty_wakes_cannot_extend_stall_or_duplicate_a_blocked_parent_rpc
     tmp_path: Path, db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
 ) -> None:
     agent_id = agent_row(db_conn)
-    _ = insert_row(db_conn, agent_id, "chat", "user", "check the planner")
+    inbound = insert_row(db_conn, agent_id, "chat", "user", "check the planner")
     timers = TurnTimers()
-    write_trajectory(tmp_path / "trajectory.json", running=True)
-    control = tmp_path / "rpc-control"
-    control.mkdir()
-    (control / "block-conv-acp").touch()
-    (control / "count-requests").touch()
-    requests = control / "requests-conv-acp"
     async with (
-        asyncio.timeout(10),
+        asyncio.timeout(15),
+        trajectory_http_stub() as rpc,
         _reactive_turn(
-            tmp_path, harness_runtime, agent_id, timers, "--test-reactive-tool-boundary"
-        ) as (_, bridge, _, turn),
+            tmp_path,
+            harness_runtime,
+            agent_id,
+            timers,
+            "--test-reactive-tool-boundary",
+            rpc_address=rpc.address,
+        ) as (session, bridge, _, turn),
     ):
-        await wait_until(requests.exists, "the real parent RPC is blocked")
+        await wait_until(lambda: row_status(db_conn, inbound) == "done", "input in context")
+        _ = await rpc.started.wait()
+        transport = session._transport
+        assert transport is not None
+        probe = transport._wait_probe
+        assert probe is not None and not probe.done()
         timers.advance(897.5)
         for _ in range(4):
             await asyncio.sleep(0.5)
             timers.advance(0.5)
             bridge.notify_inbound()
             assert bridge.session_active and not turn.done()
+            assert transport._wait_probe is probe and not probe.done()
         assert timers.monotonic() == 899.5
         await asyncio.sleep(0.5)
+        assert not probe.done()
         timers.advance(0.5)
         bridge.notify_inbound()
-        async with asyncio.timeout(1):
-            await wait_until(lambda: not bridge.session_active, "the watchdog retired the session")
-        assert requests.read_text().splitlines() == ["started"]
-        (control / "release-conv-acp").touch()
-        with pytest.raises(HarnessTurnHaltedError) as halted:
-            _ = await turn
+        async with asyncio.timeout(5):
+            with pytest.raises(HarnessTurnHaltedError) as halted:
+                _ = await turn
+            _ = await rpc.disconnected.wait()
+        assert probe.cancelled()
         cause = halted.value.__cause__
         assert isinstance(cause, HarnessTurnStalledError) and cause.silent_seconds == 900

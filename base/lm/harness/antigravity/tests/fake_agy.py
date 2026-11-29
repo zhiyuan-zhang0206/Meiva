@@ -705,8 +705,8 @@ def raw_peer(*, version: str, large_frames: bool) -> None:
             }
         )
     if large_frames:
-        frame({"blob": "x" * (10 * 1024**2)})
-        _ = sys.stdout.write(json.dumps({"jsonrpc": "2.0", "tail": "end"}))
+        frame({"method": "test/blob", "params": ["x" * (10 * 1024**2)]})
+        _ = sys.stdout.write('{"jsonrpc":"2.0","method":"test/tail","params":["end"]}')
         sys.stdout.flush()
 
 

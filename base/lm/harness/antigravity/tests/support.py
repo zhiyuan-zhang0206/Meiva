@@ -4,13 +4,15 @@ import asyncio
 import json
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.antigravity.config import AntigravityConfig
+from base.lm.harness.antigravity.rpc import AntigravityServer
 from base.lm.harness.antigravity.session import AgySession
 from base.lm.harness.antigravity.transcript.input_store import (
     inputs_path,
@@ -150,6 +152,7 @@ def make_session(
     clock: SessionClock | None = None,
     registry: SessionRegistry | None = None,
     count_prefix: PrefixReader = TranscriptSnapshot.count_prefix,
+    rpc_address: str | None = None,
 ) -> AgySession:
     env = {"HOME": str(tmp_path / "home")}
     clock = clock if clock is not None else system_clock()
@@ -162,12 +165,19 @@ def make_session(
         prompt_write_seconds=write_seconds,
         background_reply_seconds=reply_seconds,
     )
+
+    def transport_factory() -> AgyTransport:
+        transport = AgyTransport(
+            config, environ=env, owner_uid=os.getuid(), generation_id=uuid4().hex, clock=clock
+        )
+        if rpc_address is not None:
+            transport._rpc_server = AntigravityServer(rpc_address, "test-token")
+        return transport
+
     return AgySession(
         config,
         environ=env,
-        transport_factory=lambda: AgyTransport(
-            config, environ=env, owner_uid=os.getuid(), generation_id=uuid4().hex, clock=clock
-        ),
+        transport_factory=transport_factory,
         binding=SessionBinding(
             agent_id=1 if registry is not None else None, registry=registry, unsolicited=unsolicited
         ),
@@ -189,6 +199,7 @@ async def start(
     reply_seconds: float = 30.0,
     clock: SessionClock | None = None,
     registry: SessionRegistry | None = None,
+    rpc_address: str | None = None,
 ) -> Harness:
     session = make_session(
         tmp_path,
@@ -199,6 +210,7 @@ async def start(
         reply_seconds=reply_seconds,
         clock=clock,
         registry=registry,
+        rpc_address=rpc_address,
     )
     await session.start(resume=resume)
     return Harness(session, tmp_path)
@@ -225,3 +237,63 @@ def seed_replay_history(tmp_path: Path) -> None:
             for row in rows
         )
     )
+
+
+class TrajectoryHTTPStub:
+    def __init__(self, *, truncated: bool) -> None:
+        self.truncated = truncated
+        self.started = asyncio.Event()
+        self.disconnected = asyncio.Event()
+        self.stop = asyncio.Event()
+        self.requests = 0
+        self.address = ""
+
+    async def respond(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            headers = (await reader.readuntil(b"\r\n\r\n")).split(b"\r\n")
+            length = next(
+                line.split(b":")[1]
+                for line in headers
+                if line.lower().startswith(b"content-length:")
+            )
+            _ = await reader.readexactly(int(length))
+            self.requests += 1
+            length = 1024 if self.truncated else 128
+            writer.write(f"HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n{{".encode())
+            await writer.drain()
+            self.started.set()
+            if self.truncated:
+                return
+            for _ in range(length - 1):
+                if self.stop.is_set():
+                    return
+                try:
+                    _ = await asyncio.wait_for(reader.read(1), timeout=0.1)
+                    self.disconnected.set()
+                    break
+                except TimeoutError:
+                    writer.write(b" ")
+                    await writer.drain()
+        except (asyncio.IncompleteReadError, OSError):
+            self.disconnected.set()
+        finally:
+            writer.close()
+            with suppress(OSError):
+                await writer.wait_closed()
+
+
+@asynccontextmanager
+async def trajectory_http_stub(*, truncated: bool = False) -> AsyncGenerator[TrajectoryHTTPStub]:
+    stub = TrajectoryHTTPStub(truncated=truncated)
+    async with asyncio.TaskGroup() as tasks:
+
+        def accept(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            _ = tasks.create_task(stub.respond(reader, writer))
+
+        async with await asyncio.start_server(accept, "127.0.0.1", 0) as server:
+            port = int(server.sockets[0].getsockname()[1])
+            stub.address = f"127.0.0.1:{port}"
+            try:
+                yield stub
+            finally:
+                stub.stop.set()
