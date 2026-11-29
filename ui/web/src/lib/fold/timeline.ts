@@ -250,7 +250,7 @@ function appendDeltaById(
     ...(kind === "agent_code" ? { codeStartedAt: nowMs } : {}),
     // Start the live "Running for Xs" clock the moment the first exec output
     // chunk lands.
-    ...(kind === "code_output" ? { execStartedAt: nowMs } : {}),
+    ...(kind === "code_output" ? { execPending: true, execStartedAt: nowMs } : {}),
   };
   // Stable insert by item_id: a brand-new id is NOT guaranteed to be the
   // largest — deltas can arrive out of order (mid-stream join that missed
@@ -466,6 +466,7 @@ export function applySystemEvent(
           created_at: now,
           inbound_id: null,
           show_timestamp: true,
+          execPending: true,
           execStartedAt: nowMs,
         },
       );
@@ -791,7 +792,7 @@ export function foldEvent(t: ThreadTimelineState, ev: SystemEvent, nowMs = 1): T
           !it.llmWaiting &&
           !t.streamingIds.has(it.item_id) &&
           !isLiveOverlayId(it.item_id) &&
-          !(it.kind === "code_output" && it.payload === "" && it.exec_ms == null),
+          !(it.kind === "code_output" && it.execPending === true && it.payload === ""),
       ),
     };
   }

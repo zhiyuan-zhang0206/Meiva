@@ -23,6 +23,7 @@ export type BackendTimelineItem = Omit<
 
   readonly codeElapsedMs?: number;
 
+  readonly execPending?: true;
   readonly execStartedAt?: number;
   readonly execElapsedMs?: number;
   readonly startsLocalWork?: boolean;

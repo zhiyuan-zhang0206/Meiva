@@ -7,9 +7,13 @@ vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
 import { TimelineView } from "..";
 import { applySystemEvent } from "@/lib/fold/timeline";
+import { useTimelineStore } from "@/lib/timeline/timeline-store";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 
-afterEach(cleanupTimelineTest);
+afterEach(() => {
+  cleanupTimelineTest();
+  useTimelineStore.getState().switchThread(null, [], false);
+});
 describe("work block expansion", () => {
   const runToggle = () => screen.getByTestId("turn-toggle");
 
@@ -20,8 +24,6 @@ describe("work block expansion", () => {
       makeItem({ item_id: "h2.1", kind: "agent_code", source: "run_command", payload: '{"command":"pnpm build"}' }),
     ];
     const answer = makeItem({ item_id: "h3.0", kind: "agent_chat", payload: "I'll report when the build finishes." });
-    const wait = { ...makeItem({ item_id: "h4.0", kind: "agent_reasoning", payload: "" }), llmWaiting: true };
-    const output = makeItem({ item_id: "h4.1", kind: "code_output", payload: "" });
     const receipt = makeItem({ item_id: "h5.0", kind: "system_marker", source: "background_task", payload: "The build passed." });
     const reasoning = makeItem({ item_id: "h6.0", kind: "agent_reasoning", payload: "Check the returned build summary" });
     const { rerender, unmount } = render(<TimelineView turnActive items={[prompt, ...tools]} threadKey="parent" />);
@@ -32,7 +34,10 @@ describe("work block expansion", () => {
     expect(screen.getByText(/pnpm build/)).toBeTruthy();
 
     const answered = [prompt, ...tools, answer];
-    for (const items of [answered, [...answered, wait], [...answered, { ...wait, llmWaiting: undefined }, output]]) {
+    const waiting = applySystemEvent(answered, { role: "llm_keepalive", agent_id: 405, msg_idx: 4, content: "" });
+    const thinking = applySystemEvent(waiting, { role: "reasoning_start", agent_id: 405, item_id: "4.0" });
+    const executing = applySystemEvent(thinking, { role: "exec_start", agent_id: 405, item_id: "4.1" });
+    for (const items of [answered, waiting, thinking, executing]) {
       rerender(<TimelineView turnActive items={items} threadKey="parent" />);
       expect(screen.getByText(answer.payload)).toBeTruthy();
       expect(screen.getByText(/Verify build/)).toBeTruthy();
@@ -57,6 +62,48 @@ describe("work block expansion", () => {
     render(<TimelineView items={resumed} threadKey="parent" />);
     expect(screen.queryByText(/Working for/)).toBeNull();
     expect(screen.getAllByTestId("turn-toggle").map((toggle) => toggle.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
+  });
+
+  it.each(["exec_start", "exec_output_chunk"] as const)(
+    "keeps an empty %s inline until its zero-duration result arrives",
+    (role) => {
+      const startedAt = Date.now() - 3_000;
+      const prompt = makeItem({ item_id: "1.0", kind: "inbound_chat", source: "user", payload: "Run a command" });
+      const id = "2.0";
+      const items = applySystemEvent([prompt], role === "exec_start"
+        ? { role, agent_id: 405, item_id: id }
+        : { role, agent_id: 405, item_id: id, content: "", keepalive: true }, startedAt);
+      const { container, rerender } = render(<TimelineView turnActive items={items} />);
+
+      expect(screen.getByTestId("pending-live-activity-window").textContent).toMatch(/Working for [34]s/);
+      expect(screen.queryByTestId("turn-toggle")).toBeNull();
+
+      const command = makeItem({ item_id: "1.1", kind: "agent_code", source: "run_command", payload: '{"command":"true"}' });
+      rerender(<TimelineView turnActive items={[prompt, command, items[1]]} />);
+      fireEvent.click(runToggle());
+      expect(screen.getByText(/Running for/)).toBeTruthy();
+
+      const completed = applySystemEvent(items, {
+        role: "exec_output", agent_id: 405, item_id: id, content: "",
+      }, startedAt);
+      expect(completed[1].execElapsedMs).toBe(0);
+      rerender(<TimelineView items={completed} />);
+      revealCollapsedCards();
+      expect(container.querySelector('.timeline-item[data-item-id="2.0"]')).toBeTruthy();
+    },
+  );
+
+  it("retains a committed empty output with no duration after loading history", () => {
+    const command = makeItem({ item_id: "s1.9.1.0", kind: "agent_code", source: "run_command", payload: '{"command":"true"}' });
+    const output = makeItem({ item_id: "s1.9.2.0", kind: "code_output", payload: "" });
+    useTimelineStore.getState().switchThread(405, [], true);
+    useTimelineStore.getState().prependOlder([command, output], false);
+    const history = useTimelineStore.getState().items;
+
+    const { container } = render(<TimelineView items={history} />);
+    fireEvent.click(runToggle());
+    expect(container.querySelector('.timeline-item[data-item-id="s1.9.2.0"]')).toBeTruthy();
+    expect(screen.getByText("Output")).toBeTruthy();
   });
 
   it("contains a streamed SSE error as a collapsed card before and after committing the timeline", () => {

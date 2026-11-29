@@ -33,14 +33,14 @@ export type RankedTimelineGroup =
 
 function isWorkPlaceholder(item: BackendTimelineItem): boolean {
   if (item.llmWaiting) return true;
-  if (item.payload.trim() !== "") return false;
+  if (item.payload.trim() !== "" || item.images?.length || item.files?.length) return false;
   switch (item.kind) {
     case "agent_reasoning":
       return true;
     case "agent_code":
       return !item.source;
     case "code_output":
-      return item.execStartedAt == null && item.exec_ms == null;
+      return item.execPending === true;
     default:
       return false;
   }
@@ -89,8 +89,7 @@ export function groupTimelineSegments(
   const flush = (answer?: BackendTimelineItem, pending = false): RankedTimelineItem | undefined => {
     const owner = prompt;
     prompt = null;
-    const visibleMembers = run.filter((member) => !isWorkPlaceholder(member.item));
-    const hasDetails = visibleMembers.length > 0;
+    const hasDetails = run.some(({ item }) => !isWorkPlaceholder(item));
     if (!hasDetails && (!pending || (run.length === 0 && owner === null))) {
       run = [];
       return answer !== undefined ? (owner ?? undefined) : undefined;
@@ -99,8 +98,12 @@ export function groupTimelineSegments(
     let summary = summarizeTurn(details);
     const duration = owner && answer ? measuredWorkDuration([...details, answer]) : null;
     if (duration !== null) summary = { ...summary, settledActiveMs: duration };
+    const members = hasDetails
+      ? run.filter(({ item }) => !isWorkPlaceholder(item) ||
+        (item.kind === "code_output" && item.execStartedAt != null))
+      : run;
     const group: RankedTimelineGroup = {
-      kind: "turn", members: hasDetails ? visibleMembers : run, hasDetails, summary, prompt: owner,
+      kind: "turn", members, hasDetails, summary, prompt: owner,
     };
     groups.splice(owner ? workIndex : runStartIndex, 0, group);
     run = [];
