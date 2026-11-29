@@ -20,7 +20,7 @@ const rowAt = (itemId: string, offset: number): Extract<ViewAnchor, { kind: "row
 function harness(
   initial: string[],
   heights: Record<string, number> = {},
-  options: { thresholds?: StickyThresholds; viewportHeight?: number } = {},
+  options: { thresholds?: StickyThresholds; viewportHeight?: number; overlay?: number; sendId?: string; measureOverlay?: () => number } = {},
 ) {
   const thresholds = options.thresholds ?? POINTER_STICKY_THRESHOLDS;
   const layout = timelineLayout({
@@ -30,14 +30,19 @@ function harness(
   const changes: { anchor: ViewAnchor; cause: AnchorChangeCause }[] = [];
   const onChange = (anchor: ViewAnchor, cause: AnchorChangeCause) => changes.push({ anchor, cause });
   let controls: ViewportAnchor | null = null;
+  let atEnd = true;
   function Harness({ rows }: { rows: string[] }) {
     const wrapperRef = useRef<HTMLDivElement>(null);
     const viewportRef = useRef<HTMLDivElement>(null);
     const contentRef = useRef<HTMLDivElement>(null);
-    const anchor = useViewportAnchor({
-      wrapperRef, viewportRef, contentRef, thresholds,
-      onChange, onUnresolved: () => undefined,
-    }).controls;
+    const overlaySlackRef = useRef<HTMLDivElement>(null);
+    const sendReserveRef = useRef<HTMLDivElement>(null);
+    const result = useViewportAnchor({
+      wrapperRef, viewportRef, contentRef, overlaySlackRef, sendReserveRef, thresholds,
+      onChange, onUnresolved: () => undefined, measureBottomOverlayHeight: options.measureOverlay,
+    });
+    const anchor = result.controls;
+    atEnd = result.atEnd;
     controls = anchor;
     // meiva:note
     // The view applies the anchor after every commit, as TimelineView does once placement has run.
@@ -47,8 +52,13 @@ function harness(
         <div ref={viewportRef} data-testid="scroll-viewport" data-slot="scroll-area-viewport">
           <div data-timeline-column>
             <div ref={contentRef} role="log" className="space-y-3">
-              {rows.map((id) => <div key={id} className="timeline-item" data-item-id={id} data-display-rank="0" />)}
+              {rows.map((id) => (
+                <div key={id} className="timeline-item" data-item-id={id} data-display-rank="0"
+                  data-local-send-id={id === options.sendId || id === "confirmed" ? options.sendId : undefined} />
+              ))}
             </div>
+            <div ref={overlaySlackRef} data-timeline-overlay-slack style={{ height: options.overlay ?? 0 }} />
+            <div ref={sendReserveRef} data-timeline-spacer="send" />
           </div>
         </div>
       </div>
@@ -58,8 +68,10 @@ function harness(
   return {
     ...layout,
     changes,
+    atEnd: () => atEnd,
     rows: (rows: string[]) => view.rerender(<Harness rows={rows} />),
     place: (anchor: ViewAnchor) => act(() => controls!.place(anchor)),
+    send: (id: string) => act(() => { controls!.placeLocalSend(id); }),
     current: () => controls!.current(),
     heights,
   };
@@ -368,5 +380,107 @@ describe("the viewport anchor writer", () => {
     view.rows(ids(1, 22));
     expect(view.rowTop("12")).toBe(44);
     expect(view.top()).toBeLessThan(view.naturalEnd());
+  });
+});
+
+describe("a local send", () => {
+  it("places the bubble once and holds the reply start while content consumes the reserve", () => {
+    const view = harness(ids(1, 20), {}, { sendId: "21" });
+    view.place(TAIL);
+    view.rows(ids(1, 21));
+    view.send("21");
+
+    expect(view.rowNode("21")!.getBoundingClientRect().bottom).toBeCloseTo(414.67, 0);
+    const parked = view.top();
+    expect(view.max() - parked).toBeLessThan(1);
+    expect(view.atEnd()).toBe(true);
+
+    view.writes.length = 0;
+    view.rows([...ids(1, 20), "confirmed", "22"]);
+    const firstReplyTop = view.rowTop("22");
+    expect(view.top()).toBeCloseTo(parked, 0);
+
+    view.heights["22"] = 1100;
+    view.resize();
+    expect(view.rowTop("22")).toBeCloseTo(firstReplyTop, 0);
+    expect(view.atEnd()).toBe(false);
+    expect(view.writes).toEqual([]);
+
+    view.place(TAIL);
+    expect(view.top()).toBe(view.naturalEnd());
+  });
+
+  it("keeps a short first send at the natural top after a short reply", () => {
+    const view = harness(["1"], {}, { sendId: "1" });
+    view.place(TAIL);
+    view.send("1");
+    expect(view.top()).toBe(0);
+    expect(view.max()).toBe(0);
+
+    view.rows(["1", "2"]);
+    expect(view.top()).toBe(0);
+    expect(view.rowTop("1")).toBe(52);
+    expect(view.atEnd()).toBe(true);
+  });
+
+  it("clears a grown dock and a smaller keyboard viewport and keeps the end of a tall bubble visible", () => {
+    const view = harness(ids(1, 21), { "21": 900 }, { sendId: "21", overlay: 90, viewportHeight: 430 });
+    view.place(TAIL);
+    view.send("21");
+    expect(view.rowNode("21")!.getBoundingClientRect().bottom).toBeCloseTo(241.33, 0);
+
+    view.heights["21"] = 1200;
+    view.resize();
+    expect(view.rowNode("21")!.getBoundingClientRect().bottom).toBeCloseTo(241.33, 0);
+    view.setViewportHeight(340);
+    view.resize();
+    expect(view.rowNode("21")!.getBoundingClientRect().bottom).toBeCloseTo(181.33, 0);
+  });
+
+  it("uses the live dock even when the scroll slack still matches the previous dock height", () => {
+    const view = harness(ids(1, 21), {}, { sendId: "21", overlay: 90, measureOverlay: () => 0 });
+    view.place(TAIL);
+    view.send("21");
+    expect(view.rowNode("21")!.getBoundingClientRect().bottom).toBeCloseTo(414.67, 0);
+  });
+
+  it.each(["wheel", "key", "touch"])("releases the sent bubble on %s intent before its scroll event", (gesture) => {
+    const view = harness(ids(1, 21), {}, { sendId: "21" });
+    view.place(TAIL);
+    view.send("21");
+    const parked = view.top();
+    act(() => {
+      if (gesture === "wheel") view.viewport().dispatchEvent(new WheelEvent("wheel", { deltaY: -8 }));
+      if (gesture === "key") view.viewport().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp" }));
+    });
+    if (gesture === "touch") view.touchStart(250);
+
+    view.heights["21"] = 180;
+    view.resize();
+    expect(view.top()).toBeCloseTo(parked, 0);
+
+    view.scrollTo(parked - 50);
+    if (gesture === "touch") view.touchEnd();
+    view.rows(ids(1, 28));
+    expect(view.top()).toBeCloseTo(parked - 50, 0);
+  });
+
+  it("shrinks sendReserve when scrolling up in a non-virtualized thread and restores TAIL when scrolling back down", () => {
+    const view = harness(ids(1, 21), {}, { sendId: "21" });
+    view.place(TAIL);
+    view.send("21");
+    const natural = view.naturalEnd();
+    expect(view.max()).toBeGreaterThan(natural);
+
+    act(() => {
+      view.viewport().dispatchEvent(new WheelEvent("wheel", { deltaY: -40 }));
+    });
+    view.scrollTo(Math.max(0, natural - 300));
+    expect(view.max()).toBe(natural);
+    expect(view.atEnd()).toBe(false);
+
+    view.scrollTo(natural);
+    expect(view.current()).toEqual(TAIL);
+    expect(view.atEnd()).toBe(true);
   });
 });

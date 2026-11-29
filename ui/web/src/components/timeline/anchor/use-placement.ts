@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { subscribeBeforeCompactDisplayChange, type CompactTransitionBuffer } from "@/lib/layout/compact-transition";
+import { isDisplayOnlyItemId } from "@/lib/timeline/timeline";
 import type { OlderLoadOrigin } from "@/lib/timeline/use-timeline";
 
 import {
@@ -61,6 +62,7 @@ export interface Placement {
   // meiva:note
   // Place the reader at a row once it is mounted (quote, send, the arrow).
   request: (anchor: ViewAnchor, options?: { smooth?: boolean }) => void;
+  settleLocalSend: () => void;
   onAnchorChange: (anchor: ViewAnchor, cause: AnchorChangeCause) => void;
   onUnresolved: (row: RowRef) => void;
   onFree: () => void;
@@ -139,6 +141,11 @@ export function usePlacement({
     return { identity, offset: hit && vp ? offsetOf(vp, hit.node) : row.offset, ...(epoch !== null ? { epoch } : {}) };
   }, [anchor]);
 
+  const bookmarkRow = useCallback((now: ViewAnchor | null, vp: HTMLElement | null) => {
+    if (now?.kind === "row" && !isDisplayOnlyItemId(now.row.itemId)) return now;
+    return vp ? readRowAnchor(vp) : null;
+  }, []);
+
   const saveFrame = useRef(0);
   const onAnchorChange = useCallback((next: ViewAnchor, cause: AnchorChangeCause) => {
     const { items: rows, compactBuffer: buffer } = live.current.inputs;
@@ -154,14 +161,15 @@ export function usePlacement({
         writeSessionPlace(threadKey, config, null, 0);
         return;
       }
-      const row = now?.kind === "row" ? now : vp ? readRowAnchor(vp) : null;
+      const row = bookmarkRow(now, vp);
       if (!row) return;
-      const identity = now?.kind === "row" && identityRef.current ? identityRef.current : identify(row.row, rows, buffer);
+      const identity = identityRef.current && sameRow(identityRef.current.row, row.row)
+        ? identityRef.current : identify(row.row, rows, buffer);
       const place = placeOf(row, identity);
       writeMemoryPlace(entryKey, threadKey, place);
       writeSessionPlace(threadKey, config, place, vp?.scrollTop ?? 0);
     });
-  }, [anchor, current, entryKey, machine, openingShown, placeOf, threadKey]);
+  }, [anchor, bookmarkRow, current, entryKey, machine, openingShown, placeOf, threadKey]);
 
   const onUnresolved = useCallback((row: RowRef) => {
     const now = anchor.current();
@@ -182,7 +190,7 @@ export function usePlacement({
       writeSessionPlace(threadKey, config, null, 0);
       return;
     }
-    const row = now?.kind === "row" ? now : vp ? readRowAnchor(vp) : null;
+    const row = bookmarkRow(now, vp);
     if (!row) return;
     const identity = identityRef.current && sameRow(identityRef.current.row, row.row)
       ? identityRef.current
@@ -190,13 +198,15 @@ export function usePlacement({
     const place = placeOf(row, identity);
     writeMemoryPlace(entryKey, threadKey, place);
     writeSessionPlace(threadKey, config, place, vp?.scrollTop ?? 0);
-  }, [anchor, entryKey, machine, openingShown, placeOf, threadKey]);
+  }, [anchor, bookmarkRow, entryKey, machine, openingShown, placeOf, threadKey]);
 
   const onFree = useCallback(() => machine.readerMoved(current(), null), [current, machine]);
 
   const request = useCallback((target: ViewAnchor, options: { smooth?: boolean } = {}) => {
     machine.request(target, current(), options);
   }, [current, machine]);
+
+  const settleLocalSend = useCallback(() => machine.settleLocalSend(current()), [current, machine]);
 
   return {
     visible: snapshot.visible,
@@ -206,6 +216,7 @@ export function usePlacement({
     // Before the first pass the machine has published nothing: the opening row is pinned from the start.
     pin: snapshot.pin ?? (snapshot.visible ? null : machine.goalRow(inputs)),
     request,
+    settleLocalSend,
     onAnchorChange,
     onUnresolved,
     onFree,

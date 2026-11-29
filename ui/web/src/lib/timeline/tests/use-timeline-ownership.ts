@@ -336,5 +336,85 @@ describe("latest-message refresh lifecycle", () => {
 
     await waitFor(() => expect(result.current.items[0].reasoningElapsedMs).toBe(3000));
   });
+
+  it("defers idle turn settlement until the post-idle timeline fetch commits the reply atomically", async () => {
+    const prompt = snapshotItem({ item_id: "1.0", kind: "inbound_chat", source: "user", payload: "hi" });
+    const committedReply = snapshotItem({ item_id: "2.0", kind: "agent_chat", payload: "READY" });
+    ctx.getQueryClient().setQueryData(["timeline", 7], tlResp([prompt]));
+    let resolveFetch!: (value: TimelineResponse) => void;
+    timeline.always(new Promise<TimelineResponse>((resolve) => { resolveFetch = resolve; }).then(resolves));
+    const { result, rerender } = renderHook(
+      ({ status }: { status?: string }) => useTimeline(7, vi.fn(), status),
+      { wrapper, initialProps: { status: "running" } },
+    );
+    act(() => {
+      pushEvent({ role: "chat_start", agent_id: 7, item_id: "2.0" });
+    });
+    expect(result.current.turnActive).toBe(true);
+
+    rerender({ status: "idling" });
+    expect(result.current.turnActive).toBe(true);
+    expect(result.current.settlingIdle).toBe(true);
+    expect(result.current.items.find((it) => it.item_id === "2.0")?.payload).toBe("");
+
+    act(() => {
+      resolveFetch(tlResp([prompt, committedReply]));
+    });
+    await waitFor(() => expect(result.current.turnActive).toBe(false));
+    expect(result.current.settlingIdle).toBe(false);
+    expect(result.current.items.find((it) => it.item_id === "2.0")?.payload).toBe("READY");
+  });
+
+  it("still settles turnActive if the post-idle timeline fetch fails", async () => {
+    ctx.getQueryClient().setQueryData(["timeline", 7], tlResp([]));
+    timeline.always(ctx.rejects(new Error("network down")));
+    const { result, rerender } = renderHook(
+      ({ status }: { status?: string }) => useTimeline(7, vi.fn(), status),
+      { wrapper, initialProps: { status: "running" } },
+    );
+    act(() => {
+      pushEvent({ role: "chat_start", agent_id: 7, item_id: "2.0" });
+    });
+    expect(result.current.turnActive).toBe(true);
+    rerender({ status: "idling" });
+    await waitFor(() => expect(result.current.turnActive).toBe(false));
+    expect(result.current.settlingIdle).toBe(false);
+  });
+
+  it("settles turnActive immediately when agentStatus leaves running while tab is hidden", async () => {
+    ctx.getQueryClient().setQueryData(["timeline", 7], tlResp([]));
+    setVisibility("hidden");
+    const { result, rerender } = renderHook(
+      ({ status }: { status?: string }) => useTimeline(7, vi.fn(), status),
+      { wrapper, initialProps: { status: "running" } },
+    );
+    act(() => {
+      pushEvent({ role: "chat_start", agent_id: 7, item_id: "2.0" });
+    });
+    expect(result.current.turnActive).toBe(true);
+    rerender({ status: "idling" });
+    await waitFor(() => expect(result.current.turnActive).toBe(false));
+    expect(result.current.settlingIdle).toBe(false);
+  });
+
+  it("clears settlingIdle without deadlock when compact_done cancels the post-idle fetch", async () => {
+    ctx.getQueryClient().setQueryData(["timeline", 7], tlResp([]));
+    timeline.always(new Promise<TimelineResponse>(() => undefined).then(resolves));
+    const { result, rerender } = renderHook(
+      ({ status }: { status?: string }) => useTimeline(7, vi.fn(), status),
+      { wrapper, initialProps: { status: "running" } },
+    );
+    act(() => {
+      pushEvent({ role: "chat_start", agent_id: 7, item_id: "2.0" });
+    });
+    rerender({ status: "idling" });
+    expect(result.current.settlingIdle).toBe(true);
+
+    act(() => {
+      pushEvent({ role: "compact_done", agent_id: 7 });
+    });
+    await waitFor(() => expect(result.current.settlingIdle).toBe(false));
+    expect(result.current.turnActive).toBe(false);
+  });
 });
 }

@@ -14,6 +14,7 @@ export function sendMessageWithReconciliation(
   content: string,
   clientMessageId: string,
   quote?: Quote,
+  reconcileFirst = false,
 ): Promise<AgentMessageEnqueued> {
   const path = `/api/agents/${agentId}/messages`;
   const init = messageInit(content, clientMessageId, quote);
@@ -47,5 +48,5 @@ export function sendMessageWithReconciliation(
         return Promise.reject(new Error("delivery finished without a receipt"));
     }
   };
-  return runStep(nextDeliveryStep({ stage: "start" }, { kind: "begin" }));
+  return runStep(nextDeliveryStep({ stage: "start" }, { kind: reconcileFirst ? "resume" : "begin" }));
 }

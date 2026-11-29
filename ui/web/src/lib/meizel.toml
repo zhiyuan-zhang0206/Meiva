@@ -3,7 +3,7 @@ exports = ["agents", "auth", "browser", "composer", "context", "contracts", "fle
 [uses]
 "agents" = ["browser", "context", "contracts", "fold", "format", "layout", "state", "telemetry", "transport"]
 "auth" = ["browser", "transport"]
-"composer" = ["contracts", "layout", "transport"]
+"composer" = ["browser", "contracts", "layout", "transport"]
 "context" = ["browser", "contracts", "fold", "layout", "state", "transport"]
 "fleet" = ["contracts", "transport"]
 "fold" = ["contracts"]

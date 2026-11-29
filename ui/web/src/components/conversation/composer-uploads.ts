@@ -321,6 +321,7 @@ export function useComposerUploads({
       if (agentId != null) {
         writeActiveUploadBatch(session, agentId, accepted.batch_id);
       }
+      if (prevAgentIdRef.current !== agentId) return;
       setActiveBatchId(accepted.batch_id);
       setActiveBatchStatus(initialPendingStatus(accepted, messageText, quote));
     },

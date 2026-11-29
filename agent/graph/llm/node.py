@@ -98,6 +98,8 @@ async def _finalize_turn_observability(
 ) -> None:
     kw = read_meiva_kwargs(final_msg)
     kw["meiva_created_at"] = now.isoformat()
+    if handler.llm_latency_ms is not None:
+        kw["meiva_model_call_ms"] = round(handler.llm_latency_ms)
     kw["meiva_explicit_visibility"] = handler.delivery_mode == "prefix"
     if handler.delivery_mode is not None:
         kw["meiva_user_delivery_mode"] = handler.delivery_mode.value

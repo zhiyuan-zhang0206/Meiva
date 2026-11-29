@@ -11,7 +11,7 @@ from base.agents.messages.harness_input_key import (
     handed_input_keys,
 )
 from base.agents.messages.image_dimensions import ImageDimensions
-from base.agents.messages.inbound import InboundKind
+from base.agents.messages.inbound import InboundKind, payload_browser_send_id
 from base.agents.messages.inbound_images import (
     inbound_image_dimensions,
     inbound_upload_files,
@@ -251,6 +251,7 @@ def row_item(row: SentRow) -> TimelineItem | None:
             quote=payload_quote(row.payload),
             created_at=created,
             inbound_id=row.id,
+            browser_send_id=payload_browser_send_id(row.payload),
             images=images or None,
             image_dimensions=image_dimensions,
             files=inbound_upload_files(row.agent_id, row.payload),

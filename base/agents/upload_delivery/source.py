@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from base.agents.inbox.chat_delivery import insert_chat_inbound_in_transaction
+from base.agents.messages.inbound import BROWSER_SEND_ID_KEY
 from base.agents.messages.inbound_images import image_mime_for
 from base.agents.messages.inbound_provenance import InboundProvenance
 from base.agents.messages.quote import Quote
@@ -155,8 +156,11 @@ def send(
     local_machine: str,
     home: Path,
     upload_root: Path,
+    browser_send_id: str | None = None,
 ) -> Acceptance:
-    frozen_message = FrozenMessage(text=text, source="user", quote=quote)
+    frozen_message = FrozenMessage(
+        text=text, source="user", quote=quote, browser_send_id=browser_send_id
+    )
     fingerprint = request_hash(agent_id, file_ids, frozen_message.text, quote)
     source = current_unit(local_machine=local_machine, home=home)
     directory = agent_upload_dir(agent_id, create=False, root=upload_root).resolve()
@@ -221,7 +225,7 @@ def send(
                 Jsonb(acceptance.model_dump()),
                 PROTOCOL,
                 manifest.directory,
-                Jsonb(frozen_message.model_dump()),
+                Jsonb(frozen_message.model_dump(exclude_none=True)),
             ),
         )
         conn.execute(
@@ -531,6 +535,26 @@ def partition_delivered_uploads(
     return image_uploads, file_uploads
 
 
+def _upload_chat_payloads(
+    frozen: FrozenMessage,
+    images: list[dict[str, object]],
+    files: list[dict[str, object]],
+) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+    user: dict[str, object] = {}
+    if images:
+        user["image_uploads"] = images
+    if frozen.quote is not None:
+        user["quote"] = frozen.quote.model_dump()
+    note: dict[str, object] = {}
+    if frozen.browser_send_id is not None:
+        user[BROWSER_SEND_ID_KEY] = frozen.browser_send_id
+        if files:
+            user["upload_files"] = files
+    elif files:
+        note["upload_files"] = files
+    return note or None, user or None
+
+
 def complete(pool: ConnectionSource, request: ReceiveRequest, proof: CopyProof) -> int:
     if (
         proof.version != PROTOCOL
@@ -572,12 +596,13 @@ def complete(pool: ConnectionSource, request: ReceiveRequest, proof: CopyProof) 
         image_uploads, file_uploads = partition_delivered_uploads(
             manifest, paths, storage_directory=row.storage_directory
         )
+        note_payload, user_payload = _upload_chat_payloads(frozen, image_uploads, file_uploads)
         note_receipt, _ = insert_chat_inbound_in_transaction(
             conn,
             agent_id=manifest.agent_id,
             content=note_content,
             source="system:upload",
-            payload={"upload_files": file_uploads} if file_uploads else None,
+            payload=note_payload,
             client_message_id=f"upload-delivery-v2:{manifest.batch_id}:note",
             provenance=provenance,
         )
@@ -587,13 +612,7 @@ def complete(pool: ConnectionSource, request: ReceiveRequest, proof: CopyProof) 
             agent_id=manifest.agent_id,
             content=user_content,
             source=frozen.source,
-            payload=(
-                {
-                    **({"image_uploads": image_uploads} if image_uploads else {}),
-                    **({"quote": frozen.quote.model_dump()} if frozen.quote is not None else {}),
-                }
-                or None
-            ),
+            payload=user_payload,
             client_message_id=f"upload-delivery-v2:{manifest.batch_id}:message",
             provenance=provenance,
         )

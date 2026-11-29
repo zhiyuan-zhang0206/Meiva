@@ -36,7 +36,7 @@ function memberTurnIdentity(
   member: { source: "buffer" | "canonical"; rank: number; item: BackendTimelineItem },
   bufferEpoch: number | undefined,
 ): string {
-  return `${member.source}:${member.source === "buffer" ? (bufferEpoch ?? "") : ""}:${member.rank}:${member.item.item_id}`;
+  return `${member.source}:${member.source === "buffer" ? (bufferEpoch ?? "") : ""}:${member.rank}:${member.item.browser_send_id ?? member.item.item_id}`;
 }
 
 // meiva:note
@@ -68,7 +68,9 @@ function computeTurnKeySnapshot(
     const group = groups[g];
     if (group.kind === "single") {
       const m = group.member;
-      virtualKeys[g] = `${threadKey ?? ""}:${memberTurnIdentity(m, bufferEpoch)}`;
+      virtualKeys[g] = group.slot
+        ? `${threadKey ?? ""}:work:${memberTurnIdentity(group.slot, bufferEpoch)}`
+        : `${threadKey ?? ""}:${memberTurnIdentity(m, bufferEpoch)}`;
       turnOverrideKeys[g] = m.item.item_id;
       continue;
     }
@@ -93,9 +95,13 @@ function computeTurnKeySnapshot(
       }
     }
 
-    const first = group.members[0];
-    const firstIdentity = memberTurnIdentity(first, bufferEpoch);
-    if (resolvedVirtual === undefined || resolvedOverride === undefined) {
+    if (group.prompt) {
+      const promptKey = memberTurnIdentity(group.prompt, bufferEpoch);
+      resolvedVirtual = `${threadKey ?? ""}:work:${promptKey}`;
+      resolvedOverride = `work:${promptKey}`;
+    } else if (resolvedVirtual === undefined || resolvedOverride === undefined) {
+      const first = group.members[0];
+      const firstIdentity = memberTurnIdentity(first, bufferEpoch);
       const baseVirtual = `${threadKey ?? ""}:turn:${firstIdentity}`;
       const baseOverride = first.source === "canonical" && first.rank === 0
         ? first.item.item_id
@@ -162,8 +168,8 @@ export function useTimelineGroupWindow({
   const expandWorkingBlock = settings["display.expand_working_block"] === true;
 
   const groups = useMemo(
-    () => groupTimelineSegments(canonicalItems, compactBuffer, currentItems),
-    [canonicalItems, compactBuffer, currentItems],
+    () => groupTimelineSegments(canonicalItems, compactBuffer, currentItems, turnActive),
+    [canonicalItems, compactBuffer, currentItems, turnActive],
   );
 
   const bufferEpoch = compactBuffer?.epoch;
@@ -180,20 +186,21 @@ export function useTimelineGroupWindow({
     setTurnKeySnapshot(activeTurnKeys);
   }
 
+  const activeGroup = groups.findLastIndex((group) => group.kind === "turn" || !group.member.item.localSend);
   const groupEntries = useMemo<GroupEntry[]>(() => groups.map((group, index) => {
     const groupKey = activeTurnKeys.turnOverrideKeys[index];
     const virtualKey = activeTurnKeys.virtualKeys[index];
-    const isLastTurn = group === groups[groups.length - 1];
+    const isLastTurn = index === activeGroup;
     // meiva:note
     // Manual toggles take precedence over the live expansion preference,
     // including when the turn settles.
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
     const isLiveTurn = group.kind === "turn" && isLastTurn && turnActive;
-    const runExpanded = group.kind === "turn" && (turnOverrides.has(groupKey)
+    const runExpanded = group.kind === "turn" && group.members.some((m) => !m.item.llmWaiting) && (turnOverrides.has(groupKey)
       ? (turnOverrides.get(groupKey) ?? false)
       : isLiveTurn && expandWorkingBlock);
     return { group, groupKey, virtualKey, isLiveTurn, isLastTurn, runExpanded };
-  }), [groups, activeTurnKeys, turnOverrides, turnActive, expandWorkingBlock]);
+  }), [groups, activeTurnKeys, turnOverrides, turnActive, expandWorkingBlock, activeGroup]);
 
   const renderedRows = groupEntries.reduce(
     (total, { group, runExpanded }) =>
@@ -205,7 +212,7 @@ export function useTimelineGroupWindow({
     const members = group.kind === "single" ? [group.member] : group.members;
     return {
       key: virtualKey,
-      rank: members[0].rank,
+      rank: members.at(0)?.rank ?? (group.kind === "turn" ? group.prompt?.rank ?? 0 : 0),
       itemIds: members.map((m) => m.item.item_id),
       memberRankKeys: members.map((m) => `${m.rank}:${m.item.item_id}`),
       estimatedHeight: group.kind === "turn"
@@ -238,6 +245,7 @@ export function TimelineGroupList({
   compactBuffer,
   streamingCode,
   turnActive,
+  workingStartedAt,
   loading = false,
   lastEventAt = 0,
   overrides,
@@ -253,6 +261,7 @@ export function TimelineGroupList({
   compactBuffer: CompactTransitionBuffer | null;
   streamingCode: boolean;
   turnActive: boolean;
+  workingStartedAt?: number;
   loading?: boolean;
   lastEventAt?: number;
   overrides: ReadonlyMap<string, boolean>;
@@ -272,7 +281,7 @@ export function TimelineGroupList({
   ) => {
     const renderKey = source === "buffer"
       ? `buffer:${compactBuffer?.epoch}:${rank}:${item.item_id}`
-      : `canonical:${item.item_id}`;
+      : `canonical:${item.browser_send_id ?? item.item_id}`;
     const config = cardConfigFor(item);
     const streaming =
       streamingCode && index === items.length - 1 && item.kind === "agent_code";
@@ -320,6 +329,7 @@ export function TimelineGroupList({
     !loading && turnActive &&
     (lastGroup === null ||
       (lastGroup.kind === "single" &&
+        !lastGroup.member.item.localSend &&
         lastGroup.member.item.kind === "inbound_chat" &&
         inboundKind(lastGroup.member.item.source) === "human"));
   // meiva:note
@@ -349,8 +359,18 @@ export function TimelineGroupList({
               return renderRow(item, index, source, rank);
             }
 
-            const first = group.members[0];
-            const turnId = first.item.item_id;
+            const first = group.members.at(0);
+            const anchor = first ?? group.prompt;
+            if (!anchor) return null;
+            const turnId = first ? first.item.item_id : `_work.${anchor.item.browser_send_id ?? anchor.item.item_id}`;
+            const promptStartedAt = group.prompt?.item.created_at ? Date.parse(group.prompt.item.created_at) : Number.NaN;
+            const liveStartedAt = isLiveTurn && workingStartedAt !== undefined
+              ? (group.prompt?.item.startsLocalWork
+                  ? workingStartedAt
+                  : Number.isFinite(promptStartedAt) && promptStartedAt >= workingStartedAt
+                    ? promptStartedAt
+                    : undefined)
+              : undefined;
             const rows = rowRange(virtualRange.start + offset);
             return (
               <TurnBlock
@@ -360,13 +380,15 @@ export function TimelineGroupList({
                 memberRanks={group.members.map((m) => `${m.rank}:${m.item.item_id}`)}
                 memberSources={group.members.map((m) => `${m.source}:${m.rank}:${m.item.item_id}`)}
                 summary={group.summary}
+                hasDetails={group.members.some((member) => !member.item.llmWaiting)}
                 expanded={runExpanded}
                 onToggle={toggleTurn}
                 turnActive={turnActive && isLastTurn}
                 lastEventAt={lastEventAt}
+                workingStartedAt={liveStartedAt}
                 liveWindow={isLiveTurn}
-                timelineSource={first.source}
-                displayRank={first.rank}
+                timelineSource={anchor.source}
+                displayRank={anchor.rank}
               >
                 {runExpanded && rows.before > 0 ? <div data-timeline-spacer="turn-before" style={{ height: rows.before }} aria-hidden="true" /> : null}
                 {runExpanded ? (

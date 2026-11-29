@@ -24,6 +24,7 @@ from base.agents.messages.image_dimensions import (
     image_dimensions_from_bytes,
     image_dimensions_from_data_uri,
 )
+from base.agents.messages.inbound import payload_browser_send_id
 from base.agents.messages.inbound_images import (
     image_mime_for,
     inbound_upload_files,
@@ -340,6 +341,9 @@ def build_chat_inbound(
         expand_command=lambda text: quoted_context(expand_command(text), quote),
         gateway=gateway,
     )
+    send_id = payload_browser_send_id(item.payload)
+    if send_id is not None:
+        message.additional_kwargs["meiva_browser_send_id"] = send_id
     if quote is not None:
         message.additional_kwargs["meiva_quote"] = quote.model_dump()
         message.additional_kwargs["meiva_quote_body"] = item.content
