@@ -717,4 +717,63 @@ describe("summarizeTurn — external harness items", () => {
     });
     expect(summarizeTurn([live]).liveSegmentStartMs).toBe(t0);
   });
+
+  it("ignores stale-timestamp ephemeral error and non-wake markers injected inside or at the tail of an active segment", () => {
+    const t1 = Date.parse("2026-11-29T09:55:00.000Z");
+    const MIN = 60_000;
+    const iso = (ms: number) => new Date(ms).toISOString();
+
+    const withTailError = summarizeTurn([
+      item("agent_reasoning", null, "h410.0", { created_at: iso(t1 + 5_000), reasoning_ms: 5_000 }),
+      item("agent_code", "Bash", "h411.0", { created_at: iso(t1 + 8_000) }),
+      item("system_marker", null, "_marker.stale", {
+        payload: "error:HarnessTurnHaltedError",
+        created_at: iso(t1 - 108 * MIN),
+        show_timestamp: true,
+      }),
+    ]);
+    expect(withTailError.liveSegmentStartMs).toBe(t1);
+    expect(withTailError.settledActiveMs).toBe(8_000);
+
+    const withMidNonWake = summarizeTurn([
+      item("agent_reasoning", null, "h410.0", { created_at: iso(t1 + 5_000), reasoning_ms: 5_000 }),
+      item("system_marker", "sdk_hint", "h410.5", {
+        payload: "hint",
+        created_at: iso(t1 - 108 * MIN),
+        show_timestamp: true,
+      }),
+      item("system_marker", "compact_failed", "h410.6", {
+        payload: "status:compact failed",
+        created_at: iso(t1 + 120 * MIN),
+        show_timestamp: true,
+      }),
+      item("agent_code", "Bash", "h411.0", { created_at: iso(t1 + 8_000) }),
+    ]);
+    expect(withMidNonWake.liveSegmentStartMs).toBe(t1);
+    expect(withMidNonWake.settledActiveMs).toBe(8_000);
+
+    const overlayPlusStaleError = summarizeTurn([
+      item("agent_reasoning", null, "live.t4.msg_a:0", {
+        created_at: iso(t1),
+        reasoningStartedAt: t1,
+      }),
+      item("system_marker", null, "_marker.stale", {
+        payload: "error:HarnessTurnHaltedError",
+        created_at: iso(t1 - 108 * MIN),
+        show_timestamp: true,
+      }),
+    ]);
+    expect(overlayPlusStaleError.liveSegmentStartMs).toBe(t1);
+
+    const unstampedPlusStaleError = summarizeTurn([
+      item("agent_code", "Bash", "h411.0", { created_at: null }),
+      item("system_marker", null, "_marker.stale", {
+        payload: "error:HarnessTurnHaltedError",
+        created_at: iso(t1 - 108 * MIN),
+        show_timestamp: true,
+      }),
+    ]);
+    expect(unstampedPlusStaleError.liveSegmentStartMs).toBeNull();
+    expect(unstampedPlusStaleError.settledActiveMs).toBeNull();
+  });
 });

@@ -118,6 +118,17 @@ overlay row so an idle page always settles. Overlay rows are client-clocked, so 
 Working/Worked segments (`computeSegment`) are bounded by the record's own rows as soon as
 the segment holds one with a timestamp; before that the overlay rows anchor the live clock.
 
+Ephemeral `_marker.*` items (such as SSE `error` notices) have no canonical record coordinate,
+so snapshot merges (`mergeSnapshotWithStreaming`) and older-page prepends (`prependOlder`)
+preserve each existing marker's inline anchor relative to its neighboring ordered items via
+`sortPreservingEphemeralMarkers` (`lib/fold/overlay-id.ts`) rather than letting `sortByItemId`
+float historical errors past newer messages to the tail (a disjoint snapshot gap drops pre-gap
+markers alongside the evicted pre-gap window). As an independent timing invariant,
+`computeSegment` (`timedBasis` in `components/timeline/model/runs.ts`) excludes non-wake
+`system_marker` items and `_marker.*` rows from segment start/end bounds (retaining only
+committed turn-closing lifecycle markers for `endMs`) so a stale notice can never pull a
+subsequent turn's `Working` clock backwards.
+
 ## Earlier harness epochs
 
 An agent that switched harness keeps one timeline. The gateway reads the current
