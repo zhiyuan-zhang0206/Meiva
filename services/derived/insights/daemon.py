@@ -135,9 +135,9 @@ def main() -> None:
     config.boot()
     machine = ConfiguredMachineIdentity(config)
     process_home = meiva_home().resolve()
-    assert_schema_current(config.view.data_plane.db_url)
     version = CodeVersion(image)
     gate = ProcessDbGate(version=version.get, process="insights", end_process=hard_exit)
+    assert_schema_current(config.view.data_plane.db_url, gate=gate)
 
     def database() -> Database:
         return Database(

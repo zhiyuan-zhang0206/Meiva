@@ -57,7 +57,7 @@ home carrying its own `<home>/source` checkout is changed only by that checkout
 environment has that cluster's DB URL *and* its home, while still carrying its own
 `migrations/`, and the checkout rule is what refuses it.
 
-The check runs only when something is actually pending, so an agent-runner's
+The ordinary mutation authority check runs only when something is actually pending, so an agent-runner's
 ordinary `meiva start` — which calls this and applies nothing — is unaffected. An
 empty `machine_units` means a fresh birth (step 2.5 migrates before step 3
 registers the unit) and is allowed.
@@ -77,13 +77,13 @@ floors: [Schema reset generations](reset-generations.md).
 
 ## Version assertion is bidirectional
 
-Every long-running process (gateway / agent-host / ops / labeler) calls
+Every long-running process with schema startup admission (gateway / agent-host / ops / labeler) calls
 `base.deploy.schema.migrations.assert_schema_current(db_url)` at startup:
 
 | Condition | Exception | Meaning |
 |---|---|---|
 | DB applied < code required | `SchemaVersionMismatch` | the normal "migration not run yet" |
-| DB applied > code required | `CodeBehindSchema` | this host missed a rollout — local **code** is stale |
+| DB has unknown applied migration names | `CodeBehindSchema` | this host missed a rollout — local **code** is stale |
 
 `CodeBehindSchema` refuses startup. No watchdog or automatic updater repairs the
 code/schema mismatch; the operator must establish a compatible image and schema.
@@ -95,7 +95,7 @@ retransmission timeout.
 
 ## Notes
 
-- There is **no standalone migrate command**. Pending migrations are applied as
+- Ordinary pending migrations are applied as
   a step of `meiva start`, early in boot — after Postgres is up and before the
   assertion — so any restart crossing a schema change catches the DB up.
 - A migration that changes a trigger or function body must add an exercise line
@@ -118,3 +118,40 @@ Contributor steps and validation commands: [database migration guide](../../../.
 The daemon-shutdown child in `tests/schema_gate.py` deliberately replaces
 schema admission so the signal test does not dial a live cluster. It exercises
 shutdown wiring, not compatibility admission or successful schema validation.
+
+## Forward migrations during a mixed-version rollout
+
+A compatible release declares each additive migration in
+[the forward manifest](../forward_markers.py). The entry binds a migration name,
+its dependencies, the SHA-256 of its tracked SQL, and a SQL predicate that returns one Boolean to verify the shared schema
+contract. Publish the manifest in the compatibility release with
+`compatible_release=None`, then pin that release's exact SHA in the build that
+will run the explicit apply. Every release allowed to start after apply retains the manifest
+entry and can verify the resulting schema. The manifest is initially empty.
+
+The ordinary start applier defers manifest entries even if the checkout carries
+their SQL. Schema startup and fleet readiness accept each applied forward marker
+only after checking its dependencies and schema contract. An unrecognized marker
+blocks startup and apply. A historical reset deletes only names from its frozen,
+complete history under its anchor. Forward markers and their still-required
+dependencies survive.
+
+The explicit forward applier runs on the Gateway under the same
+`schema_mutation_lock`. Transactional SQL, contract verification, and marker
+insertion commit together. A concurrent index must occupy its own entry and
+declare its schema, name, and canonical `pg_get_indexdef` value. Apply holds the
+session lock on the direct autocommit connection, bounds index lock acquisition
+to five seconds to limit contention with live traffic, checks the existing definition
+and validity, drops a matching invalid index concurrently and retries the build.
+A conflicting definition or failure leaves the marker unapplied. The predicate
+and index validity are checked again before marker insertion. The apply role
+must be able to execute the SQL, and predicates must be readable by every
+runtime startup role. The migration must grant any new object access it needs.
+
+For a fresh baseline that includes a forward migration's effects, stamp its
+name and satisfy its dependencies in the fresh-install path. Keep the original
+SQL file for live upgrades. A later feature may use the new objects only after
+checking all its required markers and schema contracts.
+
+Before the first apply, follow the
+[fleet compatibility procedure](../../../../cli/fleet_update/docs/structure.md#forward-migration-preflight).

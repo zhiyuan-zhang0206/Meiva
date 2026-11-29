@@ -69,6 +69,11 @@ the drift gate refuses unmirrored dependency changes before DB mutation.
    Keep the guard narrow: it covers the fixture, never a cluster that should have the
    table
 
+## Forward migrations
+
+Use the [forward manifest and explicit applier](../../base/deploy/schema/docs/migrations.md#forward-migrations-during-a-mixed-version-rollout)
+for additive schema changes that must support a mixed-version rollout window.
+
 ## Pre-commit lint
 
 `.venv/bin/python scripts/content_lint/lint_migrations.py` checks the migration

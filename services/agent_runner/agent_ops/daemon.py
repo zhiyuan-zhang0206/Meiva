@@ -493,6 +493,7 @@ async def serve_ops_daemon(  # noqa: PLR0915 — composition root wires each ops
     home: Path,
     receiver: ReceiverConfig,
     access: GatewayAccess,
+    gate: ProcessDbGate,
     tracer: Tracer | None = None,
 ) -> None:
     from base.deploy.schema.migrations import assert_schema_current
@@ -519,7 +520,7 @@ async def serve_ops_daemon(  # noqa: PLR0915 — composition root wires each ops
     dispatch_sem = asyncio.Semaphore(config.view.services.ops_concurrency)
     our_machine = local_machine.name()
     try:
-        assert_schema_current(config.view.data_plane.db_url)
+        assert_schema_current(config.view.data_plane.db_url, gate=gate)
     except Exception as exc:
         _log.error(
             "schema version mismatch on ops-server startup: %s — run `git pull && uv sync && meiva start --all-services` (or this unit's own service selection) to catch up",
@@ -730,6 +731,7 @@ def main(*, argv: list[str]) -> None:
         try:
             runner.run(
                 serve_ops_daemon(
+                    gate=gate,
                     database=database,
                     image=image,
                     local_machine=machine,

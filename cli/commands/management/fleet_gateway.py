@@ -11,7 +11,7 @@ import sys
 
 from pydantic import JsonValue
 
-from base.cluster.machine import gateway_api_base, gateway_auth_headers
+from base.cluster.machine import GatewayAccess, gateway_api_base, gateway_auth_headers
 from base.cluster.machine.boot import gateway_access_from_boot
 from base.config import ConfigBoot
 from base.host.boundary.untyped import object_of
@@ -31,13 +31,19 @@ def main(argv: list[str]) -> int:
         print(f"usage: fleet_gateway.py roster|bootstrap (got {argv!r})", file=sys.stderr)
         return 2
     access = gateway_access_from_boot(ConfigBoot())
-    base, headers = gateway_api_base(access.gateway_url), gateway_auth_headers(access)
     if argv == ["bootstrap"]:
+        base, headers = gateway_api_base(access.gateway_url), gateway_auth_headers(access)
         response = get(f"{base}/api/bootstrap", headers=headers, timeout=10)
         response.raise_for_status()
         validated_bootstrap_config(object_of(response.json), require_plugin_config=True)
         return 0
 
+    print(json.dumps(read_roster(access)))
+    return 0
+
+
+def read_roster(access: GatewayAccess) -> list[dict[str, JsonValue]]:
+    base, headers = gateway_api_base(access.gateway_url), gateway_auth_headers(access)
     rows = get(f"{base}/api/cluster/roster?fresh=true", headers=headers, timeout=90)
     rows.raise_for_status()
     keep = (
@@ -49,8 +55,7 @@ def main(argv: list[str]) -> int:
         "serve_agent_runner",
     )
     roster = response_list(rows)
-    print(json.dumps([{key: _field(row, key) for key in keep} for row in roster]))
-    return 0
+    return [{key: _field(row, key) for key in keep} for row in roster]
 
 
 if __name__ == "__main__":

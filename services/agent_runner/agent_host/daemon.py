@@ -690,10 +690,10 @@ def main() -> None:
     home = resolve_meiva_home()
     config = boot_process()
     disabled_entries = process_disable_entries()
-    assert_schema_current(config.view.data_plane.db_url)
     machine = ConfiguredMachineIdentity(config)
     version = CodeVersion(process_context.loaded_code_image())
     gate = ProcessDbGate(version=version.get, process="agent_host", end_process=hard_exit)
+    assert_schema_current(config.view.data_plane.db_url, gate=gate)
 
     def database() -> Database:
         return Database(

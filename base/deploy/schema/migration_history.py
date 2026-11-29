@@ -4,7 +4,7 @@ These inventories are restore boundaries, not executable migration history.
 Keep the 2026-08-14 inventory until older backup/PITR restores are ruled out.
 """
 
-from base.deploy.schema.migration_errors import MigrationHistoryGap
+from base.deploy.schema.migration_errors import CodeBehindSchema, MigrationHistoryGap
 
 RESET_ANCHOR = "20261101T170000_schema-baseline"
 
@@ -330,3 +330,16 @@ def assert_reset_history(applied: set[str], required: set[str]) -> None:
                 "Upgrade through the release immediately before this reset so "
                 "the full history is applied, then upgrade across the reset."
             )
+
+
+RESET_INVENTORY = V010_PRE_RESET_SET | SEP2026_PRE_RESET_SET | OCT2026_PRE_RESET_SET | PRE_RESET_SET
+
+
+def reset_history_names(applied: set[str], required: set[str]) -> set[str]:
+    extra = applied - required
+    if unknown := extra - RESET_INVENTORY:
+        raise CodeBehindSchema(f"Unknown applied migration names: {sorted(unknown)}")
+    if extra and RESET_ANCHOR not in required:
+        raise MigrationHistoryGap("Cannot squash migration history without the reset anchor")
+    assert_reset_history(applied, required)
+    return extra

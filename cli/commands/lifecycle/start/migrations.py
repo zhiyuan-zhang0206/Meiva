@@ -7,14 +7,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 import psycopg
 from psycopg.rows import TupleRow
 
 from base.cluster.checkpoint_schema import CheckpointSchema, PostgresCheckpointSchema
+from base.cluster.dataplane import pg_admin
 from base.cluster.machine import MachineIdentityReader
+from base.db.code_version_gate import ProcessDbGate
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR
+from base.host.exit_codes import hard_exit
+from base.native_process.code_version import CodeVersion
+from base.native_process.loaded_commit import LoadedCommit
 from cli.commands.data_plane.config import DataPlaneConfig
 from cli.commands.lifecycle.start.cold_start_plan import (
     MigrationAuthority,
@@ -49,7 +56,6 @@ def cmd_migrations_apply(
     checkpoint_schema: CheckpointSchema = _DEFAULT_CHECKPOINT_SCHEMA,
 ) -> list[str]:
     from base import cluster
-    from base.cluster.dataplane import pg_admin
     from base.cluster.provision import CHECKPOINT_SCHEMA_MEIVA_MIGRATIONS
     from base.deploy.schema.migration_layout import required_migration_set
 
@@ -63,14 +69,19 @@ def cmd_migrations_apply(
         upstream_migrations=checkpoint_schema.migrations,
     )
 
-    if migration_authority(remote_plane=config.is_remote) is MigrationAuthority.ACCESS_URL:
-        with database_factory().connect(unbounded=True) as conn:
-            done = _apply(conn, machine=machine, home=home)
+    gate = ProcessDbGate(
+        version=CodeVersion(LoadedCommit.capture()).get,
+        process="migration-applier",
+        end_process=hard_exit,
+    )
+    with migration_connection(database_factory=database_factory, config=config, home=home) as (
+        conn,
+        authority,
+    ):
+        done = _apply(conn, machine=machine, home=home, gate=gate)
+    if authority is None:
         cluster.assert_checkpoint_schema_current(database_factory.db_url())
     else:
-        authority = pg_admin.local_owner_authority(config.db_url, remote_plane=False, home=home)
-        with authority.session() as conn:
-            done = _apply(conn, machine=machine, home=home)
         cluster.assert_checkpoint_schema_current(
             authority.conninfo, expected_data_dir=authority.data_dir
         )
@@ -78,11 +89,28 @@ def cmd_migrations_apply(
     return done
 
 
+@contextmanager
+def migration_connection(
+    *, database_factory: OperatorDatabaseFactory, config: DataPlaneConfig, home: Path
+) -> Generator[tuple[psycopg.Connection[TupleRow], pg_admin.OwnerAuthority | None]]:
+    if migration_authority(remote_plane=config.is_remote) is MigrationAuthority.ACCESS_URL:
+        with database_factory().connect(unbounded=True, autocommit=True) as conn:
+            yield conn, None
+    else:
+        authority = pg_admin.local_owner_authority(config.db_url, remote_plane=False, home=home)
+        with authority.session(autocommit=True) as conn:
+            yield conn, authority
+
+
 def _apply(
-    conn: psycopg.Connection[TupleRow], *, machine: MachineIdentityReader, home: Path
+    conn: psycopg.Connection[TupleRow],
+    *,
+    machine: MachineIdentityReader,
+    home: Path,
+    gate: ProcessDbGate,
 ) -> list[str]:
     from base.deploy.schema.migrations import apply_pending_migrations
 
     return apply_pending_migrations(
-        conn, machine_name=machine.name, migrations_dir=MIGRATIONS_DIR, home=home
+        conn, machine_name=machine.name, migrations_dir=MIGRATIONS_DIR, home=home, gate=gate
     )

@@ -17,16 +17,14 @@ from base.cluster.provision import CHECKPOINT_SCHEMA_MEIVA_MIGRATIONS, checkpoin
 from base.db import connect_url
 from base.deploy.schema.migrations import (
     BASELINE_NAME,
-    applied_migration_names,
-    required_migration_set,
+    schema_migration_sets,
 )
 
 
 def schema_sets(url: str, migrations: Path) -> tuple[set[str], set[str]]:
-    required = required_migration_set(migrations_dir=migrations)
-    with connect_url(url, autocommit=True) as connection:
-        applied = applied_migration_names(connection)
-    return required, applied
+    with connect_url(url, autocommit=True) as connection, connection.transaction():
+        _ = connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        return schema_migration_sets(connection, migrations_dir=migrations)
 
 
 def schema_version(names: set[str]) -> str:

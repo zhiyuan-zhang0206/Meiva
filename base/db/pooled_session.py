@@ -21,7 +21,7 @@ from typing import LiteralString
 import psycopg
 from psycopg.rows import tuple_row
 
-from base.db.code_version_gate import ProcessDbGate
+from base.db.code_version_gate import MINIMUM_CODE_VERSION_SQL, ProcessDbGate
 from base.db.protocols import RestoreAbandonedError as RestoreAbandonedError
 
 # meiva:note
@@ -143,8 +143,7 @@ def restore_budget_statement(budget_seconds: float | None = None) -> tuple[Liter
 # cluster with no `deployment_state` row has recorded no minimum: 0, never a refusal.
 # The S608 suppression above is the format's: module constants only, no caller input.
 PG_POOLED_RESTORE_WITH_MIN_SQL: LiteralString = (
-    f"SELECT {_PG_POOLED_SESSION_SQL}, "  # noqa: S608
-    "COALESCE((SELECT min_code_version FROM public.deployment_state WHERE id = 1), 0)"
+    f"SELECT {_PG_POOLED_SESSION_SQL}, {MINIMUM_CODE_VERSION_SQL}"
 )
 
 

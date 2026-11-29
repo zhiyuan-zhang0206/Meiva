@@ -678,7 +678,7 @@
   "base/deploy/tests/db_authority_tests.py": 4,
   "base/deploy/tests/pgbouncer.py": 9,
   "base/deploy/tests/test_cluster_redis_acl.py": 9,
-  "base/deploy/tests/test_migration_authority.py": 16,
+  "base/deploy/tests/test_migration_authority.py": 15,
   "base/deploy/tests/test_timing_topology.py": 1,
   "base/deploy/timing.py": 19,
   "base/events/alarms/__init__.py": 1,

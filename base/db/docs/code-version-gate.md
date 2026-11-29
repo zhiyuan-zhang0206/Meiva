@@ -25,13 +25,23 @@ caller's thread. PgBouncer's `SHOW CLIENTS` lists these names.
 pool-backend creation and borrow (`_restore_pooled_session` and its async twin).
 Its statements re-apply the statement ceiling and the connection's
 `application_name` that `RESET ALL` cleared; on a borrow where
-the retained `ProcessDbGate.min_read_due()` (the process's first, then at most every
-`MIN_REFRESH_INTERVAL_S`), `observe_minimum` updates the last read timestamp.
+the retained `ProcessDbGate.min_read_due()`, the process reads the cluster
+minimum. A version below the minimum logs both versions and exits with code
+78 before handing out the connection. A version at or above the minimum
+refreshes the process-local read timestamp. The first restore checks immediately
+and later borrows refresh after `MIN_REFRESH_INTERVAL_S`.
+
+Daemon schema startup also checks the minimum using the same process gate.
+The ordinary migration applier checks it before changing schema or tracking
+history. Starts and ordinary releases leave the minimum unchanged. Before the
+first forward migration, an authorized operator sets the lower bound to the
+reviewed compatible release after verifying the fleet as described in the
+[forward migration procedure](../../deploy/schema/docs/migrations.md#forward-migrations-during-a-mixed-version-rollout).
 
 ## Exemptions
 
 - Direct connections (`direct=True`: administrator, migration applier, `pg_dump`) and
-  `connect_url` targets. They carry no name.
+  `connect_url` targets. They carry no name. Startup and migrations explicitly check compatibility at their entry points.
 - The `meiva` CLI: one `cli.database.OperatorDatabaseFactory` retains an explicitly
   exempt gate for its command, because `meiva stop` must still drain agents on a
   stale host. Its ordinary and scratch-URL builders share that owner and dial as

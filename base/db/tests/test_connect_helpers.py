@@ -16,7 +16,7 @@ from base import db
 from base.config import settings
 from base.db import Database, connections, pooled_session
 from base.db import code_version_gate as gate
-from base.host.exit_codes import hard_exit
+from base.host.exit_codes import CODE_BEHIND_MINIMUM_EXIT_CODE, hard_exit
 
 
 def _session_direct_url(_config: object = None, **_kwargs: object) -> connections.DirectResolution:
@@ -140,12 +140,21 @@ def test_an_exempt_process_never_reads_the_minimum(monkeypatch: pytest.MonkeyPat
 # ── the verdict ──────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("minimum", [0, _VERSION - 1, _VERSION, _VERSION + 10])
-def test_a_process_observes_minimum_without_exiting(
+@pytest.mark.parametrize("minimum", [0, _VERSION - 1, _VERSION])
+def test_a_compatible_process_accepts_the_minimum(
     process_gate: gate.ProcessDbGate, minimum: int, _gated_process: list[int]
 ) -> None:
     process_gate.observe_minimum(minimum)
     assert _gated_process == []
+
+
+def test_a_stale_process_exits_before_accepting_the_minimum(
+    process_gate: gate.ProcessDbGate, _gated_process: list[int]
+) -> None:
+    with pytest.raises(_Exited):
+        process_gate.observe_minimum(_VERSION + 10)
+    assert _gated_process == [CODE_BEHIND_MINIMUM_EXIT_CODE]
+    assert process_gate.min_read_due()
 
 
 # ── the restore statement schedule (fake connection) ─────────────────────────
@@ -317,6 +326,29 @@ def test_a_pooled_dial_at_the_stored_minimum_works_and_keeps_the_ceiling(
         row = conn.execute("SHOW application_name").fetchone()
         assert row is not None and row[0] == f"meiva:{_PROCESS}:v{_VERSION}"
     assert _gated_process == []
+
+
+def test_a_stale_pooled_dial_never_returns_a_connection(
+    process_gate: gate.ProcessDbGate, stored_minimum: int, _gated_process: list[int]
+) -> None:
+    _set_minimum(_VERSION + 1)
+    with pytest.raises(_Exited), db.connect(gate=process_gate):
+        pytest.fail("a stale process obtained a database connection")
+    assert _gated_process == [CODE_BEHIND_MINIMUM_EXIT_CODE]
+
+
+async def test_async_restore_refuses_a_stale_borrow_after_the_refresh(
+    process_gate: gate.ProcessDbGate, _gated_process: list[int]
+) -> None:
+    conn = _FakeAsyncConn(minimum=_VERSION)
+    restore: Any = pooled_session.restore_pooled_session_async
+    await restore(conn, gate=process_gate)
+    process_gate.age_last_read(gate.MIN_REFRESH_INTERVAL_S)
+    conn.minimum += 1
+    with pytest.raises(_Exited):
+        await restore(conn, gate=process_gate)
+    assert conn.commits == 1
+    assert _gated_process == [CODE_BEHIND_MINIMUM_EXIT_CODE]
 
 
 def test_a_dict_row_pool_borrows_through_the_gate(
