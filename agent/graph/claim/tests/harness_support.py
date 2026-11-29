@@ -137,6 +137,7 @@ def in_a_turn(
 class FakeSubscription:
     def __init__(self, engine: FakeEngine) -> None:
         self._engine = engine
+        self.waiting_for_event = False
         self.queue: asyncio.Queue[BridgeEvent | None] = asyncio.Queue()
 
     @property
@@ -144,7 +145,11 @@ class FakeSubscription:
         return not self.queue.empty()
 
     async def get(self) -> BridgeEvent | None:
-        event = await self.queue.get()
+        self.waiting_for_event = True
+        try:
+            event = await self.queue.get()
+        finally:
+            self.waiting_for_event = False
         if self._engine.read_error is not None:
             raise self._engine.read_error
         return event
@@ -245,6 +250,9 @@ class FakeEngine:
         self.compaction_notes.append(compaction_note)
         self.emit(*self._script(inputs))
         self._delivery_signal.set()
+
+    def reader_is_idle(self) -> bool:
+        return any(s.waiting_for_event and not s.unread for s in self.subscriptions)
 
     async def wait_deliveries(self, count: int) -> None:
         while len(self.delivered) < count:

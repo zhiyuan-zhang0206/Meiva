@@ -566,7 +566,10 @@ def hold_prompt(transcript: Path, command: str, request: int) -> None:
         )
     if command == "reactive":
         message("Parked until the tool completes")
-        update("usage_update", used=50, size=1000)
+        if "--test-reactive-tool-boundary" in sys.argv:
+            update("tool_call", toolCallId="reactive-work", name="run_command", status="pending")
+        else:
+            update("usage_update", used=50, size=1000)
     if command == "hold-no-stdin":
         threading.Event().wait()
 

@@ -715,7 +715,7 @@ async def test_running_planner_stalls_at_900s_after_intermediate_text(
     with_tool: bool, db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
 ) -> None:
     agent_id = agent_row(db_conn)
-    chat_id = insert_row(db_conn, agent_id, "chat", "user", "investigate logs")
+    _ = insert_row(db_conn, agent_id, "chat", "user", "investigate logs")
     timers = ProbeTimers(start=100.0)
     engine = FakeEngine(
         script=lambda inputs: turn_events(
@@ -735,7 +735,7 @@ async def test_running_planner_stalls_at_900s_after_intermediate_text(
     task = asyncio.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
     async with asyncio.timeout(10):
         await engine.wait_deliveries(1)
-        await wait_until(lambda: row_status(db_conn, chat_id) == "done", "input in context")
+        await wait_until(engine.reader_is_idle, "foreground events drained")
         await timers.advance_and_probe(engine, 899.0)
         assert not task.done()
         timers.advance(1.0)
