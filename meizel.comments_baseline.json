@@ -659,7 +659,7 @@
   "base/deploy/schema/migration_layout.py": 15,
   "base/deploy/schema/migrations.py": 21,
   "base/deploy/schema/rollback_snapshot.py": 2,
-  "base/deploy/schema/tests/migration_support.py": 9,
+  "base/deploy/schema/tests/migration_support.py": 8,
   "base/deploy/schema/tests/test_agent_user_seen_migration.py": 1,
   "base/deploy/schema/tests/test_checkpoints_compact_boundary_index.py": 2,
   "base/deploy/schema/tests/test_drop_notice_legacy_columns_migration.py": 1,

@@ -14,11 +14,10 @@ import pytest
 from psycopg import sql
 
 from base.config import settings
-from base.deploy.schema.migration_layout import MIGRATIONS_DIR
 from base.deploy.schema.migrations import (
     BASELINE_NAME,
     MIGRATION_LOCK_KEY,
-    required_migration_set,
+    applied_migration_names,
 )
 
 SCHEMA_SQL = Path(__file__).resolve().parents[4] / "db" / "schema.sql"
@@ -108,15 +107,11 @@ def reset_schema_migrations_state(db_url: str) -> Iterator[None]:
         with psycopg.connect(settings.data_plane.db_url, autocommit=True) as conn:
             set_table_to(conn, "set", names)
 
-    _canonical_applied = sorted(required_migration_set(migrations_dir=MIGRATIONS_DIR))
+    with psycopg.connect(settings.data_plane.db_url, autocommit=True) as conn:
+        original = sorted(applied_migration_names(conn))
     _reseed([BASELINE_NAME])
     yield
-    # Restore the canonical fully-applied state (baseline + every migration file),
-    # NOT a hard-coded prefix list: a freshly folded strict migration must stay
-    # in the canonical applied set, or a later cmd_migrations_apply in the same
-    # worker re-runs it against an already-current schema and fails loudly
-    # (DuplicateColumn — the class that hit PR #1587's migration).
-    _reseed(_canonical_applied)
+    _reseed(original)
 
 
 def git(repo: Path, *args: str) -> None:
