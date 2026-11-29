@@ -1,12 +1,14 @@
-exports = ["window.py"]
+exports = ["output_evidence.py", "window.py"]
 
 [uses]
+"output_evidence.py" = ["parse.py"]
 "__init__.py" = []
 "parse.py" = []
 "window.py" = ["parse.py"]
 "tests" = ["parse.py", "window.py"]
 
 [purity]
+"output_evidence.py" = { mode = "off", why = "reads the explicit parent transcript for an input attempt" }
 "." = "strict"
 "__init__.py" = "strict"
 "parse.py" = "strict"
