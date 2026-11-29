@@ -47,6 +47,44 @@ def sent_request(record: Path, key: str, text: str) -> str:
     return request_content(text)
 
 
+def write_trajectory(path: Path, kind: str | None = None, *, running: bool = False) -> None:
+    steps = (
+        [{"type": f"CORTEX_STEP_TYPE_{kind}", "status": "CORTEX_STEP_STATUS_RUNNING"}]
+        if kind
+        else []
+    )
+    _ = path.write_text(
+        json.dumps(
+            {
+                "status": "CASCADE_RUN_STATUS_RUNNING" if running else "CASCADE_RUN_STATUS_IDLE",
+                "trajectory": {"steps": steps},
+                "numTotalSteps": len(steps),
+            }
+        )
+    )
+
+
+def trajectory_summary(
+    parent: str, *, killed: bool = False, running: bool = False, modified: str = ""
+) -> dict[str, object]:
+    return {
+        "status": "CASCADE_RUN_STATUS_RUNNING" if running else "CASCADE_RUN_STATUS_IDLE",
+        "killed": killed,
+        "lastModifiedTime": modified,
+        "trajectoryMetadata": {"parentConversationId": parent},
+    }
+
+
+def write_summaries(tmp_path: Path, summaries: object) -> None:
+    _ = (tmp_path / "trajectories.json").write_text(json.dumps({"trajectorySummaries": summaries}))
+
+
+def write_live_child(tmp_path: Path) -> None:
+    write_summaries(tmp_path, {"child": trajectory_summary("conv-acp")})
+    write_trajectory(tmp_path / "trajectory.json")
+    write_trajectory(tmp_path / "trajectory-child.json", running=True)
+
+
 class Harness:
     def __init__(self, session: AgySession, cwd: Path) -> None:
         self.session = session

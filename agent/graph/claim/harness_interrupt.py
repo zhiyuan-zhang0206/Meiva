@@ -148,7 +148,12 @@ class TimelineNotifications:
 
 
 async def probe_foreground_idle(
-    bridge: TurnEngine, turn_ids: Collection[str], changed: asyncio.Event, agent_id: int
+    bridge: TurnEngine,
+    turn_ids: Collection[str],
+    changed: asyncio.Event,
+    agent_id: int,
+    *,
+    timeout: float,
 ) -> bool:
     if not isinstance(bridge, ForegroundIdleReporting):
         return False
@@ -166,9 +171,11 @@ async def probe_foreground_idle(
     async with asyncio.TaskGroup() as tasks:
         idle = tasks.create_task(probe())
         wake = tasks.create_task(changed.wait())
-        _ = await asyncio.wait((idle, wake), return_when=asyncio.FIRST_COMPLETED)
+        done, _ = await asyncio.wait(
+            (idle, wake), timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+        )
         _ = wake.cancel()
-        if changed.is_set():
+        if idle not in done:
             _ = idle.cancel()
             return False
     return idle.result()

@@ -8,8 +8,7 @@ import re
 import signal
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
-from dataclasses import replace
-from itertools import islice
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -34,17 +33,20 @@ from base.lm.harness.antigravity.trajectory import (
 )
 from base.lm.harness.antigravity.transcript.window import session_file
 from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
+from base.lm.harness.events import SessionFailed, StreamEnd, StreamEndReason
 from base.lm.harness.process import (
+    READ_CHUNK_BYTES,
     ChildProbe,
     ProcessFamily,
     PsutilChildProbe,
     WaitClock,
+    drain_pipe,
+    iter_lines,
     stderr_lines,
     wait_gone,
 )
+from base.lm.harness.session import SessionClosedError
 from base.log import logger
-
-READ_CHUNK_BYTES = 65536
 
 # meiva:note
 # A single NDJSON line can carry a large tool result or accumulated turn state;
@@ -53,50 +55,10 @@ READ_CHUNK_BYTES = 65536
 # from a wedged child cannot grow memory without bound.
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 MAX_FRAME_BYTES = 256 * 1024 * 1024
+
+
 CANCEL_POLL_SECONDS = 0.02
 STDERR_TAIL_LINES = 40
-
-
-async def _iter_lines(
-    stream: asyncio.StreamReader, *, max_frame_bytes: int
-) -> AsyncIterator[bytes]:
-    buffer = bytearray()
-    while True:
-        chunk = await stream.read(READ_CHUNK_BYTES)
-        if not chunk:
-            if buffer:
-                yield bytes(buffer)
-            return
-        if b"\n" not in chunk:
-            if len(buffer) + len(chunk) > max_frame_bytes:
-                raise ValueError(f"stream line exceeded {max_frame_bytes} bytes")
-            buffer.extend(chunk)
-            continue
-        parts = chunk.split(b"\n")
-        if len(buffer) + len(parts[0]) > max_frame_bytes:
-            raise ValueError(f"stream line exceeded {max_frame_bytes} bytes")
-        if buffer:
-            buffer.extend(parts[0])
-            first = bytes(buffer)
-            buffer = bytearray()
-        else:
-            first = parts[0]
-        yield first
-        for middle in parts[1:-1]:
-            if len(middle) > max_frame_bytes:
-                raise ValueError(f"stream line exceeded {max_frame_bytes} bytes")
-            yield middle
-        tail = parts[-1]
-        if len(tail) > max_frame_bytes:
-            raise ValueError(f"stream line exceeded {max_frame_bytes} bytes")
-        if tail:
-            buffer.extend(tail)
-
-
-async def _drain_pipe(stream: asyncio.StreamReader) -> None:
-    """Release pipe backpressure while the owner closes an invalid stream."""
-    while await stream.read(READ_CHUNK_BYTES):
-        pass
 
 
 def _permission_outcome(params: dict[str, object]) -> dict[str, object]:
@@ -113,6 +75,22 @@ def _permission_outcome(params: dict[str, object]) -> dict[str, object]:
 
 class TransportClosedError(RuntimeError):
     pass
+
+
+class StreamEndError(SessionClosedError):
+    def __init__(self, reason: StreamEndReason, detail: str) -> None:
+        super().__init__(detail)
+        self.reason = reason
+
+
+type WaitKey = tuple[str | None, int, int]
+
+
+@dataclass(frozen=True, slots=True)
+class WaitSample:
+    key: WaitKey
+    expires: float
+    confirmed: bool
 
 
 class AgyTransport:
@@ -158,11 +136,14 @@ class AgyTransport:
         self._live_request: int | None = None
         self._close_lock = asyncio.Lock()
         self._session_ready = False
-        self._stream_closed = False
+        self._stdout_ended = asyncio.Event()
+        self._stream_end: tuple[StreamEndReason, str] | None = None
         self._rpc_server: AntigravityServer | None = None
         self._last_live_descendant: tuple[str, str] | None = None
         self._background_epoch = 0
-        self._background_sample: tuple[tuple[str | None, int, int], float, bool] | None = None
+        self._background_sample: WaitSample | None = None
+        self._parent_sample: WaitSample | None = None
+        self._wait_probe: asyncio.Task[None] | None = None
 
     @classmethod
     def create(
@@ -386,7 +367,7 @@ class AgyTransport:
         self, payload: dict[str, object], *, before_write: Callable[[], None] | None = None
     ) -> None:
         stream = self._require_process().stdin
-        if stream is None or stream.is_closing() or not self.alive or self._stream_closed:
+        if stream is None or stream.is_closing() or not self.alive or self.stdout_ended:
             raise TransportClosedError("agy ACP stream is closed")
         data = (json.dumps({"jsonrpc": "2.0", **payload}) + "\n").encode()
         if before_write is not None:
@@ -444,65 +425,108 @@ class AgyTransport:
 
     def invalidate_background_wait(self) -> None:
         self._background_epoch += 1
-        self._background_sample = None
+        self._background_sample = self._parent_sample = None
 
-    async def foreground_idle(self, conversation_id: str | None) -> bool:
-        epoch = self._background_epoch
-        deadline = asyncio.get_running_loop().time() + LIVE_SUBMIT_TIMEOUT_SECONDS
-        async with asyncio.timeout_at(deadline):
-            server, target = await self._rpc_target(conversation_id)
-            parent = await self._parent_trajectory(server, target, deadline)
-        return self.alive and epoch == self._background_epoch and parent.is_idle_without_planner()
+    def _wait_key(self) -> WaitKey:
+        return self._conversation_id, self._request_id, self._background_epoch
 
-    async def background_wait(
-        self,
-        conversation_id: str | None,
-        has_scheduled_wait: Callable[[], bool],
-        *,
-        agent_id: int | None,
-    ) -> bool:
-        key = (conversation_id, self._request_id, self._background_epoch)
-        sample = self._background_sample
-        if sample is not None and sample[0] == key and self._clock.monotonic() < sample[1]:
-            return sample[2]
+    def _current_sample(self, sample: WaitSample | None, key: WaitKey) -> bool | None:
+        if sample is None or sample.key != key or self._clock.monotonic() >= sample.expires:
+            return None
+        return sample.confirmed
+
+    def confirmed_background_wait(self) -> bool:
+        return self._current_sample(self._background_sample, self._wait_key()) is True
+
+    async def foreground_idle(self) -> bool:
+        return await self._sample_wait(scheduled_until=None)
+
+    async def background_wait(self, scheduled_until: Callable[[], float | None]) -> bool:
+        return await self._sample_wait(scheduled_until=scheduled_until)
+
+    async def _sample_wait(self, *, scheduled_until: Callable[[], float | None] | None) -> bool:
+        key = self._wait_key()
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(LIVE_SUBMIT_TIMEOUT_SECONDS):
+                for _ in range(2):
+                    if not self._probe_current(key):
+                        return False
+                    sample = (
+                        self._parent_sample if scheduled_until is None else self._background_sample
+                    )
+                    if (confirmed := self._current_sample(sample, key)) is not None:
+                        return confirmed
+                    if self._wait_probe is None or self._wait_probe.done():
+                        self._wait_probe = self._tasks.create_task(
+                            self._probe_wait(key, scheduled_until)
+                        )
+                        await asyncio.shield(self._wait_probe)
+                        break
+                    await asyncio.shield(self._wait_probe)
+        sample = self._parent_sample if scheduled_until is None else self._background_sample
+        return self._probe_current(key) and self._current_sample(sample, key) is True
+
+    # meiva:link base/lm/harness/antigravity/docs/antigravity.md
+    async def _probe_wait(
+        self, key: WaitKey, scheduled_until: Callable[[], float | None] | None
+    ) -> None:
+        target = key[0]
         deadline = asyncio.get_running_loop().time() + LIVE_SUBMIT_TIMEOUT_SECONDS
+        until = None
+        parent = None
         try:
-            async with asyncio.timeout_at(deadline):
-                waiting = await self._probe_background_wait(
-                    conversation_id, has_scheduled_wait, deadline
-                )
-        except Exception as exc:
-            if isinstance(exc, (OSError, RuntimeError, ValueError)):
-                _ = self._remember_background_wait(key, waiting=False)
-            logger.opt(exception=True).warning(
-                "agent {agent_id}: background wait trajectory check failed", agent_id=agent_id
+            server, target = await self._rpc_target(target)
+            parent = await self._parent_trajectory(server, target, deadline)
+            if self._probe_current(key):
+                self._remember_parent(key, idle=parent.is_idle_without_planner())
+                if scheduled_until is not None and parent.is_idle_without_planner():
+                    until = await self._parked_until(
+                        key, server, target, parent, scheduled_until, deadline
+                    )
+        except (OSError, RuntimeError, ValueError):
+            if parent is None and self._probe_current(key):
+                self._remember_parent(key, idle=False)
+            logger.opt(exception=True).debug("Antigravity trajectory probe failed")
+        if scheduled_until is not None and self._probe_current(key):
+            expires = (
+                min(until, self._sample_expiry()) if until is not None else self._sample_expiry()
             )
-            return False
-        return self._remember_background_wait(key, waiting=waiting)
+            self._background_sample = WaitSample(key, expires, until is not None)
 
-    def _remember_background_wait(self, key: tuple[str | None, int, int], *, waiting: bool) -> bool:
-        if not self.alive or key[1:] != (self._request_id, self._background_epoch):
-            return False
-        expires = self._clock.monotonic() + self._config.background_wait_probe_interval_seconds
-        self._background_sample = (key, expires, waiting)
-        return waiting
+    def _probe_current(self, key: WaitKey) -> bool:
+        return self.alive and not self.stdout_ended and key == self._wait_key()
 
-    async def _probe_background_wait(
-        self, conversation_id: str | None, has_scheduled_wait: Callable[[], bool], deadline: float
-    ) -> bool:
-        server, target = await self._rpc_target(conversation_id)
-        parent = await self._parent_trajectory(server, target, deadline)
+    def _sample_expiry(self) -> float:
+        return self._clock.monotonic() + self._config.background_wait_probe_interval_seconds
+
+    def _remember_parent(self, key: WaitKey, *, idle: bool) -> None:
+        self._parent_sample = WaitSample(key, self._sample_expiry(), idle)
+        if not idle:
+            self._background_sample = None
+
+    async def _parked_until(
+        self,
+        key: WaitKey,
+        server: AntigravityServer,
+        target: str,
+        parent: Trajectory,
+        scheduled_until: Callable[[], float | None],
+        deadline: float,
+    ) -> float | None:
         if parent.is_reactive_background_idle():
-            return True
-        if not parent.is_idle_without_planner():
-            return False
-        if has_scheduled_wait():
-            return True
-        child = await self._live_descendant(server, target, deadline)
-        if child is None:
-            return False
+            return float("inf")
+        if (until := scheduled_until()) is not None:
+            return until
+        if not await self._has_live_descendant(
+            key, server, target, deadline
+        ) or not self._probe_current(key):
+            return None
         parent = await self._parent_trajectory(server, target, deadline)
-        return parent.is_idle_without_planner()
+        if not self._probe_current(key):
+            return None
+        idle = parent.is_idle_without_planner()
+        self._remember_parent(key, idle=idle)
+        return float("inf") if idle else None
 
     async def _parent_trajectory(
         self, server: AntigravityServer, target: str, deadline: float
@@ -511,37 +535,33 @@ class AgyTransport:
             _read_trajectory, server, target, timeout=_remaining_probe_time(deadline)
         )
 
-    async def _live_descendant(
-        self, server: AntigravityServer, parent: str, deadline: float
-    ) -> str | None:
+    async def _has_live_descendant(
+        self, key: WaitKey, server: AntigravityServer, parent: str, deadline: float
+    ) -> bool:
         cached = self._last_live_descendant
         self._last_live_descendant = None
         summaries = await asyncio.to_thread(
             _read_trajectory_summaries, server, timeout=_remaining_probe_time(deadline)
         )
-        previous = None
-        if (
-            cached is not None
+        previous = (
+            cached[1]
+            if cached is not None
             and cached[0] == parent
             and is_unkilled_descendant(summaries, parent, cached[1])
-        ):
-            previous = cached[1]
-            if await _probe_descendant(
-                server, previous, deadline, self._config.descendant_rpc_timeout_seconds
-            ):
-                self._last_live_descendant = cached
-                return previous
-        candidates = await asyncio.to_thread(
-            descendant_ids,
-            summaries,
-            parent,
-            self._config.max_idle_descendant_probes,
-            skip=previous,
+            else None
         )
-        child = await _first_live_descendant(server, candidates, deadline, self._config)
-        if child is not None:
-            self._last_live_descendant = (parent, child)
-        return child
+        candidates = descendant_ids(
+            summaries, parent, self._config.max_idle_descendant_probes, skip=previous
+        )
+        for child in candidates if previous is None else (previous, *candidates):
+            if not self._probe_current(key):
+                return False
+            if await _probe_descendant(
+                server, child, deadline, self._config.descendant_rpc_timeout_seconds
+            ):
+                self._last_live_descendant = (parent, child)
+                return True
+        return False
 
     async def _rpc_target(self, conversation_id: str | None) -> tuple[AntigravityServer, str]:
         process = self._require_process()
@@ -568,7 +588,7 @@ class AgyTransport:
                 )
             except RuntimeError as exc:
                 last_error = exc
-            if self._clock.monotonic() >= deadline:
+            if not self.alive or self._clock.monotonic() >= deadline:
                 raise last_error
             await asyncio.sleep(CANCEL_POLL_SECONDS)
 
@@ -646,22 +666,75 @@ class AgyTransport:
                 return
             yield item
 
+    @property
+    def stdout_ended(self) -> bool:
+        return self._stdout_ended.is_set()
+
+    async def watch_stdout(self) -> bool:
+        if self.stdout_ended:
+            return False
+        if self.alive:
+            return True
+        try:
+            await asyncio.wait_for(self._stdout_ended.wait(), self._config.cancel_settle_seconds)
+        except TimeoutError:
+            self._stream_end = (
+                StreamEndReason.PROCESS_ERROR,
+                f"agy process exited ({self.returncode}) with stdout still open",
+            )
+            self._queue.put_nowait(None)
+        return False
+
+    def failure_event(self, error: BaseException, parked_turn_id: str | None) -> SessionFailed:
+        if not isinstance(error, StreamEndError):
+            return SessionFailed(str(error))
+        parked = (
+            parked_turn_id
+            if error.reason is StreamEndReason.CLEAN_EOF and self.confirmed_background_wait()
+            else None
+        )
+        return SessionFailed(str(error), StreamEnd(error.reason, parked))
+
+    async def stream_end(self) -> StreamEndError:
+        reason, detail = self._stream_end or (
+            StreamEndReason.PROCESS_ERROR,
+            "agy ACP stream closed without EOF",
+        )
+        if reason is not StreamEndReason.CLEAN_EOF:
+            return StreamEndError(reason, detail)
+        process = self._require_process()
+        if process.returncode is None:
+            with contextlib.suppress(TimeoutError):
+                _ = await asyncio.wait_for(process.wait(), self._config.cancel_settle_seconds)
+        if (code := process.returncode) == 0:
+            return StreamEndError(reason, detail)
+        return StreamEndError(
+            StreamEndReason.PROCESS_ERROR, f"{detail} (process exit code: {code})"
+        )
+
     async def _pump_stdout(self, stream: asyncio.StreamReader) -> None:
         try:
-            async for line in _iter_lines(stream, max_frame_bytes=self._max_frame_bytes):
+            async for line in iter_lines(stream, max_frame_bytes=self._max_frame_bytes):
                 if not line.strip():
                     continue
                 event = object_of(json.loads, line)
                 self._route(event)
-        except (ValueError, TransportClosedError, OSError) as exc:
-            self._stderr.append(f"invalid ACP frame: {exc}")
+        except ValueError as exc:
+            detail = f"invalid ACP frame: {exc}"
+            self._stderr.append(detail)
+            self._stream_end = (StreamEndReason.PROTOCOL_ERROR, detail)
+        except (TransportClosedError, OSError) as exc:
+            self._stream_end = (StreamEndReason.PROCESS_ERROR, f"agy ACP stream failed: {exc}")
+        else:
+            self._stream_end = (StreamEndReason.CLEAN_EOF, "agy ACP stream ended")
         finally:
-            self._stream_closed = True
+            self._stdout_ended.set()
             for future in self._setup.values():
                 if not future.done():
-                    future.set_exception(TransportClosedError("agy ACP stream ended"))
+                    detail = self._stream_end[1] if self._stream_end else "agy ACP stream closed"
+                    future.set_exception(TransportClosedError(detail))
             self._queue.put_nowait(None)
-        await _drain_pipe(stream)
+        await drain_pipe(stream)
 
     def _route(self, event: object) -> None:
         if not is_object_dict(event) or event.get("jsonrpc") != "2.0":
@@ -718,37 +791,10 @@ def _read_trajectory(
 
 async def _probe_descendant(
     server: AntigravityServer, child: str, deadline: float, per_child_timeout: float
-) -> str | None:
+) -> bool:
+    timeout = min(_remaining_probe_time(deadline), per_child_timeout)
     try:
-        timeout = min(_remaining_probe_time(deadline), per_child_timeout)
-        async with asyncio.timeout(timeout):
-            snap = await asyncio.to_thread(_read_trajectory, server, child, timeout=timeout)
+        snap = await asyncio.to_thread(_read_trajectory, server, child, timeout=timeout)
     except (OSError, RuntimeError, ValueError):
-        return None
-    return child if snap.status is RunStatus.RUNNING or snap.has_live_steps() else None
-
-
-async def _first_live_descendant(
-    server: AntigravityServer,
-    candidates: tuple[str, ...],
-    deadline: float,
-    config: AntigravityConfig,
-) -> str | None:
-    children = iter(candidates)
-    async with asyncio.TaskGroup() as probes:
-
-        def start(child: str) -> asyncio.Task[str | None]:
-            return probes.create_task(
-                _probe_descendant(server, child, deadline, config.descendant_rpc_timeout_seconds)
-            )
-
-        pending = {start(child) for child in islice(children, config.descendant_rpc_concurrency)}
-        while pending:
-            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-            for task in done:
-                if (child := task.result()) is not None:
-                    for remaining in pending:
-                        _ = remaining.cancel()
-                    return child
-            pending.update(start(child) for child in islice(children, len(done)))
-    return None
+        return False
+    return snap.status is RunStatus.RUNNING or snap.has_live_steps()

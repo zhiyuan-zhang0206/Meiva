@@ -267,12 +267,16 @@ transport retirement. This local read is outside ACP startup timing.
 | `background_reply_seconds` | 30 s | Covers provider generation after a detached timer fires. In the measured trace the delay was 5.65 s. |
 | `cancel_settle_seconds` | 5 s | Bounds the wait for a cancel confirmation and the following wait for tracked tools, and bounds each close escalation interval. |
 | `max_buffered_events` | 256 | Allows dropping deltas when readers lag while retaining control events. |
-| `descendant_rpc_concurrency` | 4 | Caps concurrent child trajectory reads to bound local response decoding and memory pressure. |
 | `descendant_rpc_timeout_seconds` | 1.5 s | Gives slow child reads time to finish while leaving room for other candidates and the final parent check inside the five-second budget. Each child also uses the remaining budget as a ceiling. |
-| `max_idle_descendant_probes` | 8 | Caps fallback probes of historical IDLE summaries at two default concurrency windows. Older IDLE children outside the window can go unconfirmed. RUNNING summaries and the last confirmed live descendant remain eligible within the wall-clock budget. |
-| `background_wait_probe_interval_seconds` | 2 s | Reuses a prompt's last sample across frequent transcript wakeups and bounds how long the watchdog holds prior evidence before sampling again. |
+| `max_idle_descendant_probes` | 8 | Caps fallback probes of historical IDLE summaries. Older IDLE children outside the window can go unconfirmed. RUNNING summaries and the last confirmed live descendant remain eligible within the wall-clock budget. |
+| `background_wait_probe_interval_seconds` | 2 s | Bounds reuse of planner and parked-work samples across wakeups. A confirmed timer can expire sooner. |
 | `max_schedule_timer_seconds` | 86400 s | Caps the wait declared by any one schedule so malformed durations cannot disable stall detection indefinitely. |
 | `MAX_FRAME_BYTES` | 256 MiB | Allows multi-megabyte tool results and caps memory for an unterminated frame. |
+
+Foreground and parked-work probes share one in-flight trajectory probe per
+process. A new inbound wake may preempt the graph's wait while the transport
+keeps ownership until the synchronous RPC finishes. Child checks run in
+sequence and the previously confirmed live descendant is tried first.
 
 ## Native reasoning measurements
 

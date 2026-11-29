@@ -388,17 +388,14 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         )
 
     async def _read_loop(self, transport: AgyTransport, generation: int) -> None:
-        error: BaseException = SessionClosedError("agy ACP stream ended")
         try:
             async for payload in transport.events():
                 if self._transport is transport and self._ledger.accepts(generation):
                     self._handle(transport, payload)
-        except asyncio.CancelledError:
-            raise
+            error: BaseException = await transport.stream_end()
         except Exception as exc:
             error = exc
-        finally:
-            self._retire_transport(transport, error)
+        self._retire_transport(transport, error)
 
     def _retire_transport(
         self, transport: AgyTransport, error: BaseException | None = None
@@ -418,7 +415,9 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._projection = None
         self._idle_replies = IdleReplies(0, self.config.max_buffered_events)
         if error is not None:
-            self._emit(SessionFailed(error=str(error)))
+            turn = self._prompt_turn
+            parked = turn.ticket.turn_id if turn and turn.open_for_wait_probe else None
+            self._emit(transport.failure_event(error, parked))
             self._fail_prompt_turn(error)
         self._retirement = self._spawn(self._close_retired(transport, broken=error is not None))
 
@@ -545,6 +544,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         for event in turn.flush_text():
             self._emit(event)
             if isinstance(event, AssistantText):
+                self._invalidate_background_wait()
                 self._schedules = self._schedules.on_assistant_text(
                     turn.ticket.turn_id, monotonic_now=self._monotonic()
                 )
@@ -602,6 +602,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             return
         self._apply(self._ledger.in_context(key, turn.ticket.turn_id))
         self._adopted.discard(key)
+        self._invalidate_background_wait()
         self._schedules = self._schedules.on_input(
             turn.ticket.turn_id, monotonic_now=self._monotonic()
         )
@@ -659,10 +660,10 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
     async def _watch(self, transport: AgyTransport, generation: int) -> None:
         while self._transport is transport and self._ledger.accepts(generation):
             await self._clock.asleep(TRANSCRIPT_POLL_SECONDS)
-            if self._transport is not transport or self._closed:
+            if self._transport is not transport or not await transport.watch_stdout():
                 return
             transport.observe_children()
-            if (error := self._watch_output(transport)) is not None:
+            if (error := self._watch_output()) is not None:
                 self._retire_transport(transport, RuntimeError(error))
                 return
             turn = self._prompt_turn
@@ -675,9 +676,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             if self._adopted and self._transport is transport:
                 await self._ack_adopted(transport)
 
-    def _watch_output(self, transport: AgyTransport) -> str | None:
-        if not transport.alive:
-            return "agy ACP stream ended"
+    def _watch_output(self) -> str | None:
         projection, turn, mono = self._projection, self._prompt_turn, self._monotonic()
         now = self._clock.now().timestamp()
         deadline = self._schedules.reply_deadline(now)
@@ -773,16 +772,14 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             return False
         waiting = (
             await t.background_wait(
-                self._session_id,
-                lambda: self._schedules.has_active_wait(
+                lambda: self._schedules.confirmed_wait_until(
                     turn.ticket.turn_id,
                     now=self._clock.now().timestamp(),
                     monotonic_now=self._monotonic(),
-                ),
-                agent_id=self.agent_id,
+                )
             )
             if require_work
-            else await t.foreground_idle(self._session_id)
+            else await t.foreground_idle()
         )
         current = self._prompt_turn is turn and self._transport is t
         return waiting and current and turn.open_for_wait_probe

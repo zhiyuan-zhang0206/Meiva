@@ -28,9 +28,12 @@ from base.lm.harness.antigravity.tests.fake_wire import (
     background_notice,
     declare_child,
     frame,
+    mark_rpc,
     message,
     planner_row,
+    reactive_exit,
     record,
+    release_reactive_exit,
     result,
     update,
 )
@@ -54,7 +57,7 @@ class LocalRPC(BaseHTTPRequestHandler):
                 return
             control = Path("rpc-control")
             if control.is_dir():
-                (control / f"seen-{target}").touch()
+                mark_rpc(control, target)
                 if (control / f"block-{target}").exists():
                     gate = threading.Event()
                     after_release(control / f"release-{target}", gate.set)
@@ -570,6 +573,7 @@ def hold_prompt(transcript: Path, command: str, request: int) -> None:
             update("tool_call", toolCallId="reactive-work", name="run_command", status="pending")
         else:
             update("usage_update", used=50, size=1000)
+        release_reactive_exit()
     if command == "hold-no-stdin":
         threading.Event().wait()
 
@@ -635,6 +639,8 @@ def handle_prompt(
 ) -> tuple[int | None, int | None]:
     request = data["id"]
     text = command = prompt_text(data)
+    if "--test-force-reactive" in sys.argv:
+        command = "reactive"
     record_user_input(transcript, text, written=command != "unwritten")
     if command == "steer":
         assert original is not None
@@ -736,6 +742,14 @@ def replay_timer_on_load() -> None:
     update("usage_update", used=3, size=10)
 
 
+def cancel_or_exit(transcript: Path, original: int | None) -> int | None:
+    reactive_exit()
+    if original is not None and "--test-ignore-cancel" not in sys.argv:
+        cancel_prompt(transcript, original)
+        return None
+    return original
+
+
 def main() -> None:
     home = Path(os.environ["HOME"])
     transcript = (
@@ -766,9 +780,7 @@ def main() -> None:
         elif method == "session/set_model":
             frame({"id": request, "result": {}})
         elif method == "session/cancel":
-            if original is not None and "--test-ignore-cancel" not in sys.argv:
-                cancel_prompt(transcript, original)
-                original = None
+            original = cancel_or_exit(transcript, original)
         elif method == "session/prompt":
             original, permission_prompt = handle_prompt(transcript, data, original)
         elif request == "collision-receipt":

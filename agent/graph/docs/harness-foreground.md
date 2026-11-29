@@ -152,21 +152,23 @@ tick measures host custody and `harness_turn` is exempt from the node stall prob
 
 The live adapter can suspend the stall clock when every open turn has delivered
 an `AssistantText` reply and the foreground planner is idle
-(`ForegroundIdleReporting.foreground_idle()`). Antigravity checks the live parent
-trajectory. A running planner, an unavailable sample or an unanswered input
-keeps the watchdog armed. An explicit timer in the current input wave can set
-`silence_floor_monotonic()` to its due time even before the reply. Steer starts a
-fresh delivery wave and invalidates the previous wait and timer floor. The
-ordinary event reader and the inbound wake remain active during an idle wait.
+(`ForegroundIdleReporting.foreground_idle()`). Antigravity samples the parent
+trajectory. An unavailable sample, a running planner or an unanswered input
+keeps the watchdog armed. The graph bounds the probe by the remaining stall
+budget and checks elapsed silence after an inbound wake preempts the probe.
+A declared timer may extend the silence floor until the current input wave has
+a reply. Steer starts a fresh wave and releases the previous timer floor.
 
-Clean EOF settlement requires its own evidence. For an open turn, all inputs
-must be settled and `waiting_on_background()` must already have confirmed that
-the idle planner parked real background work. That check runs alongside
-delivery and has no bearing on the stall clock. Foreground activity or a new
-handoff invalidates the confirmation. A known abnormal process exit with an
-open turn takes the abort path. Claude Code and Codex close turns with `TurnCompleted`
-and keep the watchdog armed while a turn is open. Idle TTL and LRU eviction
-read the session's independent [background work inventory](../../../base/lm/harness/docs/background-work.md).
+For clean EOF settlement of an open turn, the graph requires a matching settled
+reply, normal ACP EOF, exit code 0, and the adapter's still-valid confirmation
+of parked work at stream closure. Antigravity binds that confirmation to the
+process generation, prompt request, activity epoch and expiry. Foreground
+activity, schedule changes and cancellation invalidate it before the stream can
+close. Confirmed schedules may supply evidence up to their due time. Protocol
+errors and abnormal or unknown exits take the abort path with their diagnostics.
+Claude Code and Codex close turns with `TurnCompleted` and keep the watchdog
+armed while a turn is open. Idle TTL and LRU eviction read the session's
+independent [background work inventory](../../../base/lm/harness/docs/background-work.md).
 
 Both settle the same way (`harness_turn.py::_settle_halted_turn`, `harness_inbox.py::settle_halted_turn`): the
 session is retired (a stalled CLI cannot act on the inputs later), the turn's unanswered rows, those already marked

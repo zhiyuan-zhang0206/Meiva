@@ -65,6 +65,8 @@ from base.lm.harness import (
     InputRejected,
     SessionFailed,
     SessionRecord,
+    StreamEnd,
+    StreamEndReason,
     TurnOrigin,
     TurnStarted,
 )
@@ -764,9 +766,7 @@ async def test_steer_after_long_background_silence_resets_stall_clock(
     assert "turn stalled" in engine.retired
 
 
-@pytest.mark.parametrize("close_mode", ["eof", "session_failed"])
 async def test_answered_background_turn_exits_cleanly_on_process_eof_without_abort_error(
-    close_mode: str,
     db_conn: psycopg.Connection,
     harness_runtime: RuntimeFixture,
     loguru_records: LogRecords,
@@ -788,11 +788,8 @@ async def test_answered_background_turn_exits_cleanly_on_process_eof_without_abo
         await wait_until(lambda: row_status(db_conn, chat_id) == "done", "chat committed")
         await timers.advance_and_probe(engine, 2000.0)
         assert not task.done()
-        if close_mode == "eof":
-            engine.end_stream()
-        else:
-            engine.exit_code = 0
-            engine.emit(SessionFailed("agy stream ended"))
+        engine.exit_code = 0
+        engine.emit(SessionFailed("agy stream ended", StreamEnd(StreamEndReason.CLEAN_EOF, "t1")))
         command = await task
     assert command.goto == "claim" and row_status(db_conn, chat_id) == "done"
     assert "session unavailable" in engine.retired

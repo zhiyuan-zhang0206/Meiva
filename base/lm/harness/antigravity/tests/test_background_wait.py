@@ -9,37 +9,16 @@ import pytest
 from base.clock.tests.fakes import clock_over
 from base.clock.tests.manual_timers import ManualTimers
 from base.lm.harness.antigravity.config import AntigravityConfig
-from base.lm.harness.antigravity.tests.support import Harness, start
+from base.lm.harness.antigravity.tests.support import (
+    Harness,
+    start,
+    trajectory_summary,
+    write_live_child,
+    write_summaries,
+    write_trajectory,
+)
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.events import AssistantText, ToolResult, ToolUse
-
-
-def _trajectory(path: Path, kind: str | None = None, *, running: bool = False) -> None:
-    steps = (
-        [{"type": f"CORTEX_STEP_TYPE_{kind}", "status": "CORTEX_STEP_STATUS_RUNNING"}]
-        if kind
-        else []
-    )
-    _ = path.write_text(
-        json.dumps(
-            {
-                "status": "CASCADE_RUN_STATUS_RUNNING" if running else "CASCADE_RUN_STATUS_IDLE",
-                "trajectory": {"steps": steps},
-                "numTotalSteps": len(steps),
-            }
-        )
-    )
-
-
-def _summary(
-    parent: str, *, killed: bool = False, running: bool = False, modified: str = ""
-) -> dict[str, object]:
-    return {
-        "status": "CASCADE_RUN_STATUS_RUNNING" if running else "CASCADE_RUN_STATUS_IDLE",
-        "killed": killed,
-        "lastModifiedTime": modified,
-        "trajectoryMetadata": {"parentConversationId": parent},
-    }
 
 
 class _ProbeTimers(ManualTimers):
@@ -59,30 +38,22 @@ async def _start_wait(tmp_path: Path) -> tuple[Harness, list[str], ManualTimers]
         raise
 
 
-def _summaries(tmp_path: Path, summaries: object) -> None:
-    _ = (tmp_path / "trajectories.json").write_text(json.dumps({"trajectorySummaries": summaries}))
-
-
-def _live_child(tmp_path: Path) -> None:
-    _summaries(tmp_path, {"child": _summary("conv-acp")})
-    _trajectory(tmp_path / "trajectory.json")
-    _trajectory(tmp_path / "trajectory-child.json", running=True)
-
-
 async def test_foreground_idle_checks_only_the_live_parent(tmp_path: Path) -> None:
-    _live_child(tmp_path)
+    write_live_child(tmp_path)
     control = tmp_path / "rpc-control"
     control.mkdir()
     (control / "block-child").touch()
-    harness, turns, _ = await _start_wait(tmp_path)
+    harness, turns, clock = await _start_wait(tmp_path)
     try:
         session = harness.session
         assert await asyncio.wait_for(session.foreground_idle(turns), timeout=1)
         assert not (control / "seen-child").exists()
         assert not await session.foreground_idle(["another-turn"])
-        _trajectory(tmp_path / "trajectory.json", "PLANNER_RESPONSE")
+        write_trajectory(tmp_path / "trajectory.json", "PLANNER_RESPONSE")
+        clock.advance(2)
         assert not await session.foreground_idle(turns)
-        _trajectory(tmp_path / "trajectory.json", running=True)
+        write_trajectory(tmp_path / "trajectory.json", running=True)
+        clock.advance(2)
         assert not await session.foreground_idle(turns)
     finally:
         (control / "release-child").touch()
@@ -94,12 +65,12 @@ async def test_foreground_idle_checks_only_the_live_parent(tmp_path: Path) -> No
 async def test_parent_activity_refreshes_wait_within_the_same_prompt(
     tmp_path: Path, activity: str
 ) -> None:
-    _live_child(tmp_path)
+    write_live_child(tmp_path)
     harness, turns, _ = await _start_wait(tmp_path)
     session = harness.session
     try:
         assert await session.waiting_on_background(turns)
-        _trajectory(tmp_path / "trajectory.json", running=True)
+        write_trajectory(tmp_path / "trajectory.json", running=True)
         if activity == "stdout":
             session._handle_update(
                 {
@@ -115,7 +86,7 @@ async def test_parent_activity_refreshes_wait_within_the_same_prompt(
 
 
 async def test_child_output_keeps_the_cached_wait_until_it_expires(tmp_path: Path) -> None:
-    _live_child(tmp_path)
+    write_live_child(tmp_path)
     harness, turns, clock = await _start_wait(tmp_path)
     try:
         assert await harness.session.waiting_on_background(turns)
@@ -149,7 +120,7 @@ async def test_child_output_keeps_the_cached_wait_until_it_expires(tmp_path: Pat
             '"status":"DONE","content":"Child update",'
             '"tool_calls":[{"name":"run_command","args":{}}]}\n'
         )
-        _trajectory(tmp_path / "trajectory.json", running=True)
+        write_trajectory(tmp_path / "trajectory.json", running=True)
         _ = await harness.wait_for(
             lambda event: isinstance(event, ToolResult) and event.tool_use_id == "child"
         )
@@ -209,7 +180,7 @@ async def test_conditional_timer_uses_a_real_parent_notice_as_its_wakeup(tmp_pat
 async def test_background_wait_discards_a_result_outdated_during_the_probe(
     tmp_path: Path, change: str
 ) -> None:
-    _live_child(tmp_path)
+    write_live_child(tmp_path)
     control = tmp_path / "rpc-control"
     control.mkdir()
     (control / "block-child").touch()
@@ -231,7 +202,7 @@ async def test_background_wait_discards_a_result_outdated_during_the_probe(
         assert not await probe
         if change == "epoch":
             assert transport._background_sample is None
-            _trajectory(tmp_path / "trajectory.json", running=True)
+            write_trajectory(tmp_path / "trajectory.json", running=True)
             assert not await session.waiting_on_background(turns)
     finally:
         (control / "release-child").touch()
@@ -249,41 +220,41 @@ async def test_live_grandchild_keeps_parent_waiting_until_work_ends(
         parent = tmp_path / "trajectory.json"
         child = tmp_path / "trajectory-child.json"
         grandchild = tmp_path / "trajectory-grandchild.json"
-        _trajectory(parent)
-        _trajectory(child)
-        _trajectory(grandchild, kind)
-        _trajectory(tmp_path / "trajectory-unrelated.json", "GENERIC")
+        write_trajectory(parent)
+        write_trajectory(child)
+        write_trajectory(grandchild, kind)
+        write_trajectory(tmp_path / "trajectory-unrelated.json", "GENERIC")
         live = {
-            "child": _summary("conv-acp"),
-            "grandchild": _summary("child"),
-            "unrelated": _summary("another-conversation"),
+            "child": trajectory_summary("conv-acp"),
+            "grandchild": trajectory_summary("child"),
+            "unrelated": trajectory_summary("another-conversation"),
         }
-        _summaries(tmp_path, live)
+        write_summaries(tmp_path, live)
         assert await harness.session.waiting_on_background(turns)
 
-        _trajectory(parent, "PLANNER_RESPONSE")
+        write_trajectory(parent, "PLANNER_RESPONSE")
         clock.advance(2)
         assert not await harness.session.waiting_on_background(turns)
-        _trajectory(parent, running=True)
+        write_trajectory(parent, running=True)
         clock.advance(2)
         assert not await harness.session.waiting_on_background(turns)
-        _trajectory(parent)
-        _trajectory(grandchild)
+        write_trajectory(parent)
+        write_trajectory(grandchild)
         clock.advance(2)
         assert not await harness.session.waiting_on_background(turns)
 
         _ = grandchild.write_text('{"status":"unknown"}')
         clock.advance(2)
         assert not await harness.session.waiting_on_background(turns)
-        _trajectory(child, running=True)
+        write_trajectory(child, running=True)
         clock.advance(2)
         assert await harness.session.waiting_on_background(turns)
 
-        _trajectory(child, "GENERIC")
+        write_trajectory(child, "GENERIC")
         clock.advance(2)
         assert await harness.session.waiting_on_background(turns)
-        _trajectory(grandchild, kind)
-        _summaries(tmp_path, {**live, "child": _summary("conv-acp", killed=True)})
+        write_trajectory(grandchild, kind)
+        write_summaries(tmp_path, {**live, "child": trajectory_summary("conv-acp", killed=True)})
         clock.advance(2)
         assert not await harness.session.waiting_on_background(turns)
     finally:
@@ -296,14 +267,14 @@ async def test_parent_becoming_busy_during_child_probe_fails_confirmation(
 ) -> None:
     control = tmp_path / "rpc-control"
     control.mkdir()
-    _trajectory(tmp_path / "trajectory.json")
-    _trajectory(tmp_path / "trajectory-child.json", running=True)
-    _trajectory(
+    write_trajectory(tmp_path / "trajectory.json")
+    write_trajectory(tmp_path / "trajectory-child.json", running=True)
+    write_trajectory(
         control / "parent-after-child",
         "PLANNER_RESPONSE" if live_planner else None,
         running=not live_planner,
     )
-    _summaries(tmp_path, {"child": _summary("conv-acp")})
+    write_summaries(tmp_path, {"child": trajectory_summary("conv-acp")})
     harness, turns, _ = await _start_wait(tmp_path)
     try:
         assert not await harness.session.waiting_on_background(turns)
@@ -316,20 +287,20 @@ async def test_parent_becoming_busy_during_child_probe_fails_confirmation(
 async def test_cyclic_summaries_cannot_make_the_parent_or_unrelated_cascades_descendants(
     tmp_path: Path,
 ) -> None:
-    _summaries(
+    write_summaries(
         tmp_path,
         {
-            "conv-acp": _summary("child", running=True),
-            "child": _summary("conv-acp"),
-            "self": _summary("self", running=True),
-            "loop-a": _summary("loop-b", running=True),
-            "loop-b": _summary("loop-a", running=True),
+            "conv-acp": trajectory_summary("child", running=True),
+            "child": trajectory_summary("conv-acp"),
+            "self": trajectory_summary("self", running=True),
+            "loop-a": trajectory_summary("loop-b", running=True),
+            "loop-b": trajectory_summary("loop-a", running=True),
         },
     )
     control = tmp_path / "rpc-control"
     control.mkdir()
     for child in ("self", "loop-a", "loop-b"):
-        _trajectory(tmp_path / f"trajectory-{child}.json", running=True)
+        write_trajectory(tmp_path / f"trajectory-{child}.json", running=True)
     harness, turns, _ = await _start_wait(tmp_path)
     try:
         assert not await harness.session.waiting_on_background(turns)
@@ -338,17 +309,25 @@ async def test_cyclic_summaries_cannot_make_the_parent_or_unrelated_cascades_des
         await harness.stop()
 
 
-async def test_fast_child_wins_and_confirmed_child_skips_historical_probes(tmp_path: Path) -> None:
+async def test_confirmed_child_is_probed_first_on_the_next_sample(tmp_path: Path) -> None:
     control = tmp_path / "rpc-control"
     control.mkdir()
     (control / "block-slow").touch()
     (control / "block-live").touch()
-    _summaries(tmp_path, {"slow": _summary("conv-acp", running=True), "live": _summary("conv-acp")})
-    _trajectory(tmp_path / "trajectory-live.json", "GENERIC")
+    write_summaries(
+        tmp_path,
+        {
+            "slow": trajectory_summary("conv-acp", running=True),
+            "live": trajectory_summary("conv-acp"),
+        },
+    )
+    write_trajectory(tmp_path / "trajectory-live.json", "GENERIC")
     harness, turns, clock = await _start_wait(tmp_path)
     try:
         probe = asyncio.create_task(harness.session.waiting_on_background(turns))
         await harness.wait_for_marker("rpc-control/seen-slow")
+        assert not (control / "seen-live").exists()
+        (control / "release-slow").touch()
         await harness.wait_for_marker("rpc-control/seen-live")
         (control / "release-live").touch()
         assert await asyncio.wait_for(probe, timeout=1)
@@ -359,14 +338,18 @@ async def test_fast_child_wins_and_confirmed_child_skips_historical_probes(tmp_p
         assert not list(control.glob("seen-*"))
 
         clock.advance(2)
-        _summaries(
-            tmp_path, {"slow": _summary("conv-acp", running=True), "live": _summary("conv-acp")}
+        write_summaries(
+            tmp_path,
+            {
+                "slow": trajectory_summary("conv-acp", running=True),
+                "live": trajectory_summary("conv-acp"),
+            },
         )
         assert await harness.session.waiting_on_background(turns)
         assert {file.name for file in control.glob("seen-*")} == {"seen-conv-acp", "seen-live"}
 
         clock.advance(2)
-        _summaries(tmp_path, {"live": _summary("conv-acp", killed=True)})
+        write_summaries(tmp_path, {"live": trajectory_summary("conv-acp", killed=True)})
         (control / "seen-live").unlink()
         assert not await harness.session.waiting_on_background(turns)
         assert not (control / "seen-live").exists()
@@ -379,11 +362,14 @@ async def test_probe_prioritizes_running_and_caps_old_idle_children(tmp_path: Pa
     control = tmp_path / "rpc-control"
     control.mkdir()
     summaries = {
-        f"idle-{i}": _summary("conv-acp", modified=f"2026-11-29T00:00:{i:02}Z") for i in range(12)
+        f"idle-{i}": trajectory_summary("conv-acp", modified=f"2026-11-29T00:00:{i:02}Z")
+        for i in range(12)
     }
-    summaries.update({f"running-{i}": _summary("conv-acp", running=True) for i in range(10)})
-    _summaries(tmp_path, summaries)
-    _trajectory(tmp_path / "trajectory-idle-0.json", running=True)
+    summaries.update(
+        {f"running-{i}": trajectory_summary("conv-acp", running=True) for i in range(10)}
+    )
+    write_summaries(tmp_path, summaries)
+    write_trajectory(tmp_path / "trajectory-idle-0.json", running=True)
     harness, turns, _ = await _start_wait(tmp_path)
     try:
         assert not await harness.session.waiting_on_background(turns)
@@ -400,7 +386,7 @@ async def test_probe_prioritizes_running_and_caps_old_idle_children(tmp_path: Pa
 async def test_malformed_trajectory_summaries_do_not_prove_background_wait(
     tmp_path: Path, malformed: object
 ) -> None:
-    _summaries(tmp_path, malformed)
+    write_summaries(tmp_path, malformed)
     harness, turns, _ = await _start_wait(tmp_path)
     try:
         assert not await harness.session.waiting_on_background(turns)
@@ -412,7 +398,7 @@ async def test_cancelling_background_wait_propagates_during_child_probe(tmp_path
     control = tmp_path / "rpc-control"
     control.mkdir()
     (control / "block-child").touch()
-    _summaries(tmp_path, {"child": _summary("conv-acp")})
+    write_summaries(tmp_path, {"child": trajectory_summary("conv-acp")})
     harness, turns, _ = await _start_wait(tmp_path)
     try:
         probe = asyncio.create_task(harness.session.waiting_on_background(turns))
@@ -428,7 +414,6 @@ async def test_cancelling_background_wait_propagates_during_child_probe(tmp_path
 @pytest.mark.parametrize(
     "field",
     [
-        "descendant_rpc_concurrency",
         "max_idle_descendant_probes",
         "descendant_rpc_timeout_seconds",
         "background_wait_probe_interval_seconds",
@@ -445,11 +430,11 @@ def test_background_probe_bounds_require_positive_numbers(
 async def test_child_rpc_timeout_makes_room_for_the_next_candidate(tmp_path: Path) -> None:
     control = tmp_path / "rpc-control"
     control.mkdir()
-    slow = {f"slow-{i}": _summary("conv-acp", running=True) for i in range(4)}
+    slow = {"slow": trajectory_summary("conv-acp", running=True)}
     for child in slow:
         (control / f"block-{child}").touch()
-    _summaries(tmp_path, {**slow, "live": _summary("conv-acp")})
-    _trajectory(tmp_path / "trajectory-live.json", "GENERIC")
+    write_summaries(tmp_path, {**slow, "live": trajectory_summary("conv-acp")})
+    write_trajectory(tmp_path / "trajectory-live.json", "GENERIC")
     harness, turns, _ = await _start_wait(tmp_path)
     try:
         async with asyncio.timeout(4):

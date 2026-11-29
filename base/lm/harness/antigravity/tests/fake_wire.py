@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -83,3 +85,43 @@ def background_notice(transcript: Path) -> None:
             "content": f"[Message] timestamp={STAMP} sender={sender} priority=MESSAGE_PRIORITY_HIGH content=timer prompt",
         },
     )
+
+
+def exit_reactive_prompt(mode: str) -> None:
+    if mode == "usage":
+        update("usage_update", used=51, size=1000)
+    elif mode == "schedule":
+        update(
+            "tool_call",
+            toolCallId="timer",
+            name="schedule",
+            status="pending",
+            rawInput={"DurationSeconds": 7200},
+        )
+    elif mode == "protocol":
+        _ = sys.stdout.write("{broken ACP JSON\n")
+        sys.stdout.flush()
+    elif mode == "unknown":
+        os.close(sys.stdout.fileno())
+        return
+    os._exit(17 if mode == "nonzero" else 0)
+
+
+def mark_rpc(control: Path, target: str) -> None:
+    (control / f"seen-{target}").touch()
+    if (control / "count-requests").exists():
+        with (control / f"requests-{target}").open("a") as requests:
+            _ = requests.write("started\n")
+
+
+def release_reactive_exit() -> None:
+    for flag in sys.argv:
+        if flag.startswith("--test-reactive-exit="):
+            mode = flag.split("=", 1)[1]
+            after_release(Path("release-exit"), partial(exit_reactive_prompt, mode))
+            return
+
+
+def reactive_exit() -> None:
+    if "--test-reactive-exit=interrupt" in sys.argv:
+        exit_reactive_prompt("interrupt")

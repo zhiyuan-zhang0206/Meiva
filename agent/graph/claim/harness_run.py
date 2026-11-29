@@ -165,7 +165,6 @@ class ForegroundRun:
         self._clock = ctx.require_clock()
         self._stall_seconds = stall_seconds
         self._last_heard = 0.0
-        self._confirmed_background_wait = False
         self._background_probe: asyncio.Task[None] | None = None
 
     def _unsettled(self) -> tuple[Handed, ...]:
@@ -175,14 +174,16 @@ class ForegroundRun:
     def awaiting_reply(self) -> bool:
         return self.fg.awaiting_reply or bool(self._settling)
 
-    @property
-    def settled_for_background_exit(self) -> bool:
+    def settled_for_background_exit(self, parked_turn_id: str | None) -> bool:
         return (
             not self._synthetic
-            and not self.fg.handed
-            and not self._settling
+            and not self._unsettled()
             and (
-                (self._confirmed_background_wait and self.fg.can_wait_on_background)
+                (
+                    parked_turn_id is not None
+                    and self.fg.can_wait_on_background
+                    and self.fg.turns == frozenset((parked_turn_id,))
+                )
                 or (not self.fg.turns and self._turn_ended)
             )
         )
@@ -413,8 +414,6 @@ class ForegroundRun:
     def _advance_foreground(self, event: BridgeEvent) -> tuple[Settlement, ...]:
         self.fg, settlements = self.fg.on_event(event)
         self._settling.extend(s.handed for s in settlements)
-        if not self.fg.can_wait_on_background:
-            self._confirmed_background_wait = False
         if isinstance(event, AssistantText) and event.text.strip():
             _ = self._committed_by_turn.pop(event.turn_id, None)
         return settlements
@@ -555,60 +554,54 @@ class ForegroundRun:
         await self._wait_for_change(tasks, backoff if backoff > 0 else DELIVERY_FALLBACK_SECONDS)
         return False
 
-    async def _confirm_background_wait(self, foreground: Foreground) -> None:
+    async def _sample_background_wait(self) -> None:
         bridge = self._bridge
         if not isinstance(bridge, BackgroundWaitReporting):
             return
         try:
-            waiting = await bridge.waiting_on_background(foreground.turns)
+            _ = await bridge.waiting_on_background(self.fg.turns)
         except Exception:
             logger.opt(exception=True).warning(
                 "agent {agent_id}: background work could not be confirmed for EOF settlement",
                 agent_id=self._agent_id,
             )
-            waiting = False
-        if self.fg is foreground and not self._settling and self._failure is None:
-            self._confirmed_background_wait = waiting
 
-    def _sample_background_wait(self, tasks: asyncio.TaskGroup, *, idle: bool) -> None:
-        probe = self._background_probe
-        if idle and (probe is None or probe.done()):
-            self._background_probe = tasks.create_task(self._confirm_background_wait(self.fg))
-        if not idle:
-            self._confirmed_background_wait = False
-            if probe is not None:
-                _ = probe.cancel()
-
-    # meiva:note
-    # Live planner idleness suspends the stall clock. A wake interrupts the probe and the wait.
-    # meiva:link agent/graph/docs/harness-foreground.md
-    async def _wait_for_change(self, tasks: asyncio.TaskGroup, timeout: float) -> None:
-        quiet = self._foreground_quiet()
-        idle = (
-            self.fg.can_wait_on_background
-            and not self._settling
-            and await probe_foreground_idle(
-                self._bridge, self.fg.turns, self._changed, self._agent_id
-            )
-        )
-        if self._changed.is_set():
-            return
-        self._sample_background_wait(tasks, idle=idle)
+    def _stall_silence(self) -> float:
+        if self._failure is not None or self._foreground_quiet():
+            return 0.0
         now = self._clock.monotonic()
         if self._reading or (self._subscription is not None and self._subscription.unread):
             self._last_heard = now
-        if not quiet and not idle:
-            heard = self._last_heard
-            if not self._unsettled():
-                floor = self._bridge.silence_floor_monotonic(self.fg.turns)
-                if floor is not None:
-                    heard = max(heard, floor)
+        heard = self._last_heard
+        if not self.fg.can_wait_on_background and not self._unsettled():
+            floor = self._bridge.silence_floor_monotonic(self.fg.turns)
+            if floor is not None:
+                heard = max(heard, floor)
+        return now - heard
+
+    # meiva:link agent/graph/docs/harness-foreground.md
+    async def _wait_for_change(self, tasks: asyncio.TaskGroup, timeout: float) -> None:
+        foreground = self.fg
+        budget = max(0.0, self._stall_seconds - self._stall_silence())
+        idle = (
+            foreground.can_wait_on_background
+            and not self._settling
+            and await probe_foreground_idle(
+                self._bridge, foreground.turns, self._changed, self._agent_id, timeout=budget
+            )
+            and self.fg is foreground
+            and self._failure is None
+        )
+        if idle:
+            if self._background_probe is None or self._background_probe.done():
+                self._background_probe = tasks.create_task(self._sample_background_wait())
+        else:
             timeout = self.fg.bound_stall_wait(
-                timeout=timeout, silent=now - heard, stall_seconds=self._stall_seconds
+                timeout=timeout, silent=self._stall_silence(), stall_seconds=self._stall_seconds
             )
         with suppress(TimeoutError):
             _ = await asyncio.wait_for(self._changed.wait(), timeout)
-        if idle:
+        if idle and self.fg is foreground:
             self._last_heard = self._clock.monotonic()
 
     # meiva:note
@@ -704,7 +697,6 @@ class ForegroundRun:
     def _begin_delivery(self, handed: Sequence[Handed]) -> None:
         if not self.awaiting_reply:
             self.protocol.has_delivered_output = False
-        self._confirmed_background_wait = False
         self.last_key = handed[-1].key
         self.fg = self.fg.hand(tuple(handed))
         self._last_heard = self._clock.monotonic()

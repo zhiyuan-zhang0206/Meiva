@@ -14,6 +14,46 @@ from base.log.redaction import REDACTED, redact_text
 SIGTERM = 15
 SIGKILL = 9
 _STDERR_LOG_CHARS = 4096
+READ_CHUNK_BYTES = 65536
+
+
+async def iter_lines(stream: asyncio.StreamReader, *, max_frame_bytes: int) -> AsyncIterator[bytes]:
+    buffer = bytearray()
+    while True:
+        chunk = await stream.read(READ_CHUNK_BYTES)
+        if not chunk:
+            if buffer:
+                yield bytes(buffer)
+            return
+        if b"\n" not in chunk:
+            if len(buffer) + len(chunk) > max_frame_bytes:
+                raise ValueError(f"stream line exceeded {max_frame_bytes} bytes")
+            buffer.extend(chunk)
+            continue
+        parts = chunk.split(b"\n")
+        if len(buffer) + len(parts[0]) > max_frame_bytes:
+            raise ValueError(f"stream line exceeded {max_frame_bytes} bytes")
+        if buffer:
+            buffer.extend(parts[0])
+            first = bytes(buffer)
+            buffer = bytearray()
+        else:
+            first = parts[0]
+        yield first
+        for middle in parts[1:-1]:
+            if len(middle) > max_frame_bytes:
+                raise ValueError(f"stream line exceeded {max_frame_bytes} bytes")
+            yield middle
+        tail = parts[-1]
+        if len(tail) > max_frame_bytes:
+            raise ValueError(f"stream line exceeded {max_frame_bytes} bytes")
+        if tail:
+            buffer.extend(tail)
+
+
+async def drain_pipe(stream: asyncio.StreamReader) -> None:
+    while await stream.read(READ_CHUNK_BYTES):
+        pass
 
 
 async def stderr_lines(

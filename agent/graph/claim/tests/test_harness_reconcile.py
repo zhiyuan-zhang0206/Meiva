@@ -710,27 +710,26 @@ async def test_a_passive_note_goes_along_with_the_next_real_input(
     assert text.index("was interrupted") < text.index("carry on")
 
 
-@pytest.mark.parametrize("with_tool", [False, True])
+@pytest.mark.parametrize("tool", [None, "run_command", "schedule"])
 async def test_running_planner_stalls_at_900s_after_intermediate_text(
-    with_tool: bool, db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
+    tool: str | None, db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
 ) -> None:
     agent_id = agent_row(db_conn)
     _ = insert_row(db_conn, agent_id, "chat", "user", "investigate logs")
     timers = ProbeTimers(start=100.0)
+    tail = ()
+    if tool is not None:
+        params: dict[str, object] = {"DurationSeconds": 7200} if tool == "schedule" else {}
+        tail = (ToolUse("t1", "t1#1", tool, params), ToolResult("t1", "t1#1", False, "ok"))
     engine = FakeEngine(
         script=lambda inputs: turn_events(
             inputs,
+            *tail,
             AssistantText("t1", "MEIVA_HIDE_FROM_USER\nChecking logs first."),
-            *(
-                (
-                    ToolUse("t1", "t1#1", "run_command", {"CommandLine": "tail -n 20 app.log"}),
-                    ToolResult("t1", "t1#1", False, "ok"),
-                )
-                if with_tool
-                else ()
-            ),
         )
     )
+    if tool == "schedule":
+        engine.silence_floor = lambda _: 7300.0
     rt = with_virtual_clock(harness_runtime(engine, agent_id=agent_id), timers)
     task = asyncio.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
     async with asyncio.timeout(10):
