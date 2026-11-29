@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, LiteralString, cast
+from typing import LiteralString, cast
 
 import psycopg
 import pytest
@@ -26,64 +26,25 @@ from base.deploy.schema.tests.migration_support import (
 from base.paths.home import resolve_meiva_home
 
 
-def test_apply_pending_squashes_orphaned_applied_names(
+def test_unknown_applied_name_blocks_before_any_migration(
     db_conn: psycopg.Connection,
     tmp_path: Path,
     machine_identity: MachineIdentityReader,
 ) -> None:
-    _ = db_conn
-    orphan = "20260815T000001_synthetic-orphan"
-    init_repo(tmp_path)
-    with psycopg.connect(db_url(), autocommit=True) as c:
-        c.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (orphan,))
-    try:
-        with psycopg.connect(db_url()) as fresh:
-            assert (
-                apply_pending_migrations(
-                    fresh,
-                    machine_name=machine_identity.name,
-                    migrations_dir=tmp_path,
-                    home=resolve_meiva_home(),
-                )
-                == []
-            )
-        with psycopg.connect(db_url(), autocommit=True) as v, v.cursor() as cur:
-            cur.execute("SELECT name FROM schema_migrations ORDER BY name")
-            assert cur.fetchall() == [(BASELINE_NAME,)]
-    finally:
-        with psycopg.connect(db_url(), autocommit=True) as c:
-            c.execute("DELETE FROM schema_migrations WHERE name = %s", (orphan,))
+    from base.deploy.schema.migrations import CodeBehindSchema, applied_migration_names
 
-
-def test_apply_pending_squash_then_apply_pending(
-    db_conn: psycopg.Connection,
-    tmp_path: Path,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    _ = db_conn
-    orphan = "20260815T000001_synthetic-orphan"
-    (tmp_path / f"{SYN}.sql").write_text("CREATE TABLE syn_squash_t (id int);")
+    (tmp_path / f"{SYN}.sql").write_text("SELECT 1;")
     init_repo(tmp_path)
-    with psycopg.connect(db_url(), autocommit=True) as c:
-        c.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (orphan,))
-    try:
-        with psycopg.connect(db_url()) as fresh:
-            assert apply_pending_migrations(
-                fresh,
+    with psycopg.connect(db_url(), autocommit=True) as conn:
+        conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (SYN_ORPHAN,))
+        with pytest.raises(CodeBehindSchema, match=SYN_ORPHAN):
+            apply_pending_migrations(
+                conn,
                 machine_name=machine_identity.name,
                 migrations_dir=tmp_path,
-                home=resolve_meiva_home(),
-            ) == [SYN]
-        with psycopg.connect(db_url(), autocommit=True) as v, v.cursor() as cur:
-            cur.execute("SELECT name FROM schema_migrations ORDER BY name")
-            assert cur.fetchall() == [(BASELINE_NAME,), (SYN,)]
-            cur.execute("SELECT to_regclass('syn_squash_t')")
-            row = cur.fetchone()
-            assert row is not None and row[0] is not None
-    finally:
-        with psycopg.connect(db_url(), autocommit=True) as c:
-            c.execute("DROP TABLE IF EXISTS syn_squash_t")
-            c.execute("DELETE FROM schema_migrations WHERE name = %s", (orphan,))
+                home=tmp_path,
+            )
+        assert applied_migration_names(conn) == {BASELINE_NAME, SYN_ORPHAN}
 
 
 def test_squash_does_not_touch_baseline_or_pending(
@@ -114,68 +75,6 @@ def test_squash_does_not_touch_baseline_or_pending(
         with psycopg.connect(db_url(), autocommit=True) as c:
             c.execute("DROP TABLE IF EXISTS syn_keep_t")
             c.execute("DELETE FROM schema_migrations WHERE name = %s", (SYN,))
-
-
-def test_squash_authority_checked_even_without_pending(
-    db_conn: psycopg.Connection,
-    tmp_path: Path,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    _ = db_conn
-    orphan = "20260815T000001_synthetic-orphan"
-    init_repo(tmp_path)
-    with psycopg.connect(db_url(), autocommit=True) as c:
-        c.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (orphan,))
-        c.execute(
-            "INSERT INTO machine_units (machine_name, home, serve_gateway) "
-            "VALUES ('real-gateway', '/real/home', true)"
-        )
-    try:
-        from base.deploy.schema.migrations import MigrationAuthorityMismatch
-
-        with psycopg.connect(db_url()) as fresh:
-            try:
-                apply_pending_migrations(
-                    fresh,
-                    machine_name=machine_identity.name,
-                    migrations_dir=tmp_path,
-                    home=tmp_path / "not-the-gateways-home",
-                )
-            except MigrationAuthorityMismatch:
-                pass
-            else:
-                raise AssertionError("squash without authority must be refused")
-    finally:
-        with psycopg.connect(db_url(), autocommit=True) as c:
-            c.execute("DELETE FROM schema_migrations WHERE name = %s", (orphan,))
-            c.execute("DELETE FROM machine_units WHERE machine_name = 'real-gateway'")
-
-
-def test_squash_logs_the_converged_names(
-    db_conn: psycopg.Connection,
-    tmp_path: Path,
-    loguru_records: list[dict[str, Any]],
-    machine_identity: MachineIdentityReader,
-) -> None:
-    _ = db_conn
-    orphan = "20260815T000001_synthetic-orphan"
-    init_repo(tmp_path)
-    with psycopg.connect(db_url(), autocommit=True) as c:
-        c.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (orphan,))
-    try:
-        with psycopg.connect(db_url()) as fresh:
-            apply_pending_migrations(
-                fresh,
-                machine_name=machine_identity.name,
-                migrations_dir=tmp_path,
-                home=resolve_meiva_home(),
-            )
-        assert any("squash" in r["message"] and orphan in r["message"] for r in loguru_records), (
-            "the squash must be loud"
-        )
-    finally:
-        with psycopg.connect(db_url(), autocommit=True) as c:
-            c.execute("DELETE FROM schema_migrations WHERE name = %s", (orphan,))
 
 
 def test_squash_refuses_partial_pre_reset_history(
@@ -212,64 +111,26 @@ def test_squash_refuses_partial_pre_reset_history(
                 c.execute("DELETE FROM schema_migrations WHERE name = %s", (name,))
 
 
-def test_squash_converges_full_pre_reset_history(
+def test_squash_requires_an_anchor_even_for_complete_frozen_history(
     db_conn: psycopg.Connection,
     tmp_path: Path,
     machine_identity: MachineIdentityReader,
 ) -> None:
-    from base.deploy.schema.migrations import V010_PRE_RESET_SET
+    from base.deploy.schema.migrations import (
+        V010_PRE_RESET_SET,
+        MigrationHistoryGap,
+        applied_migration_names,
+    )
 
-    all_names = sorted(V010_PRE_RESET_SET)
     init_repo(tmp_path)
-    with psycopg.connect(db_url(), autocommit=True) as c:
-        for name in all_names:
-            c.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (name,))
-    try:
-        with psycopg.connect(db_url()) as fresh:
-            assert (
-                apply_pending_migrations(
-                    fresh,
-                    machine_name=machine_identity.name,
-                    migrations_dir=tmp_path,
-                    home=resolve_meiva_home(),
-                )
-                == []
+    with psycopg.connect(db_url(), autocommit=True) as conn:
+        for name in V010_PRE_RESET_SET:
+            conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (name,))
+        with pytest.raises(MigrationHistoryGap, match="reset anchor"):
+            apply_pending_migrations(
+                conn, machine_name=machine_identity.name, migrations_dir=tmp_path, home=tmp_path
             )
-        with psycopg.connect(db_url(), autocommit=True) as v, v.cursor() as cur:
-            cur.execute("SELECT name FROM schema_migrations ORDER BY name")
-            assert cur.fetchall() == [(BASELINE_NAME,)]
-    finally:
-        with psycopg.connect(db_url(), autocommit=True) as c:
-            for name in all_names:
-                c.execute("DELETE FROM schema_migrations WHERE name = %s", (name,))
-
-
-def test_squash_ignores_pre_reset_names_outside_the_frozen_set(
-    db_conn: psycopg.Connection,
-    tmp_path: Path,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    _ = db_conn
-    init_repo(tmp_path)
-    with psycopg.connect(db_url(), autocommit=True) as c:
-        c.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (SYN_ORPHAN,))
-    try:
-        with psycopg.connect(db_url()) as fresh:
-            assert (
-                apply_pending_migrations(
-                    fresh,
-                    machine_name=machine_identity.name,
-                    migrations_dir=tmp_path,
-                    home=resolve_meiva_home(),
-                )
-                == []
-            )
-        with psycopg.connect(db_url(), autocommit=True) as v, v.cursor() as cur:
-            cur.execute("SELECT name FROM schema_migrations ORDER BY name")
-            assert cur.fetchall() == [(BASELINE_NAME,)]
-    finally:
-        with psycopg.connect(db_url(), autocommit=True) as c:
-            c.execute("DELETE FROM schema_migrations WHERE name = %s", (SYN_ORPHAN,))
+        assert applied_migration_names(conn) == {BASELINE_NAME, *V010_PRE_RESET_SET}
 
 
 # meiva:note

@@ -48,6 +48,16 @@ def test_unix_pong_needs_no_root_or_native_inspection() -> None:
         assert probe.ping(path).alive
 
 
+@pytest.mark.parametrize("home", ["/writer", "/other"])
+def test_unix_commit_evidence_matches_its_reported_home(home: str) -> None:
+    with unix_server(
+        b'{"id":0,"ok":true,"name":"computer-mcp","home":"/writer","sha":"boot-commit"}\n'
+    ) as path:
+        result = probe.ping(path, identity=("computer-mcp", Path(home)))
+    assert result.alive
+    assert result.source_sha == ("boot-commit" if home == "/writer" else None)
+
+
 @pytest.mark.parametrize("payload", [b'{"id":1,"ok":true}\n', b'{"id":0,"ok":false}\n', b""])
 def test_unix_invalid_or_closed_ping_is_down(payload: bytes) -> None:
     with unix_server(payload) as path:

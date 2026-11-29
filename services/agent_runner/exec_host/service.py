@@ -313,6 +313,7 @@ class ExecHostService:
         timers: Timers,
         executable: str,
         pid: int = 0,
+        source_sha: str | None = None,
     ) -> None:
         self._timers = timers
         self._home = home
@@ -321,6 +322,7 @@ class ExecHostService:
         self._default_cwd = default_cwd
         self._source_root = source_root
         self._pid = pid
+        self._source_sha = source_sha
         self.stop_event = asyncio.Event()
         self._closing = False
         self._active_runs: set[asyncio.Event] = set()
@@ -480,7 +482,12 @@ class ExecHostService:
             req_id = req.get("id")
             method = req.get("method")
             if method == "ping":
-                await _write_message(writer, protocol.ok(req_id, {"pid": self._pid}))
+                data: dict[str, object] = {"pid": self._pid}
+                if self._source_sha is not None:
+                    data.update(
+                        name="exec-host", home=str(self._home.resolve()), sha=self._source_sha
+                    )
+                await _write_message(writer, protocol.ok(req_id, data))
             elif method == "run":
                 await self._handle_run(req, reader, writer)
             else:

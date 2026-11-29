@@ -303,14 +303,19 @@ async def run(
 # SIGTERM exits within the shutdown bound even while a default-executor job is wedged.
 # meiva:link services/backup/scheduler/docs/timing-and-exit.md
 def main() -> None:
+    from base.db.code_version_gate import ProcessDbGate
     from base.deploy.schema.migrations import assert_schema_current
+    from base.host.exit_codes import hard_exit
+    from base.native_process.code_version import CodeVersion
 
     config = ConfigBoot()
     config.boot()
     machine = ConfiguredMachineIdentity(config)
     process_home = meiva_home().resolve()
     image = LoadedCommit.capture()
-    assert_schema_current(config.view.data_plane.db_url)
+    version = CodeVersion(image)
+    gate = ProcessDbGate(version=version.get, process="pg-backup-scheduler", end_process=hard_exit)
+    assert_schema_current(config.view.data_plane.db_url, gate=gate)
     pipeline = build_pipeline(
         now=Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS).now,
         otlp_enabled=lambda: config.view.observability.telemetry_otlp_enabled,

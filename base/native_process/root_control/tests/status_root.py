@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 import psutil
 
@@ -56,6 +56,7 @@ class RootFacts(TypedDict):
     launch_digest: str
     runtime: RuntimeFacts
     running: bool
+    source_sha: NotRequired[str]
 
 
 # meiva:note

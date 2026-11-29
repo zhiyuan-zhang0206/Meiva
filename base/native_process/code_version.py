@@ -44,17 +44,7 @@ def first_parent_count(repo: Path, rev: str = "HEAD") -> int:
             git is missing, or git does not answer in time.
     """
     argv = ["git", "rev-list", "--count", "--first-parent", rev]
-    try:
-        result = subprocess.run(  # noqa: S603 — git + fixed flags; `rev` is a captured sha
-            argv,
-            cwd=repo,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=_GIT_TIMEOUT_S,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise CodeVersionError(f"`{' '.join(argv)}` did not run in {repo}: {exc}") from exc
+    result = _run_git(repo, argv)
     if result.returncode != 0:
         raise CodeVersionError(
             f"`{' '.join(argv)}` failed in {repo} (exit {result.returncode}): "
@@ -66,6 +56,26 @@ def first_parent_count(repo: Path, rev: str = "HEAD") -> int:
         raise CodeVersionError(
             f"`{' '.join(argv)}` in {repo} did not print a commit count: {result.stdout!r}"
         ) from exc
+
+
+def has_release_ancestor(repo: Path, release: str, sha: str) -> bool:
+    return (
+        _run_git(repo, ["git", "merge-base", "--is-ancestor", "--", release, sha]).returncode == 0
+    )
+
+
+def _run_git(repo: Path, argv: list[str]) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(  # noqa: S603 — git + fixed flags; `rev` is a captured sha
+            argv,
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=_GIT_TIMEOUT_S,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise CodeVersionError(f"`{' '.join(argv)}` did not run in {repo}: {exc}") from exc
 
 
 class CodeVersion:

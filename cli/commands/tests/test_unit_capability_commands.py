@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -10,7 +11,7 @@ from base import config
 from base.clock import SYSTEM_TIMERS
 from base.cluster.authority.tests.unit_capability_support import MACHINE, issue, open_issued
 from base.config.service_read import ConfigAuthority, served_db_endpoint
-from base.host.db_authority import delivery, unit
+from base.host.db_authority import delivery, model, unit
 from base.host.system.tests.fake_commands import real_commands_host
 from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.config_registration import plugin_bootstrap_config
@@ -19,6 +20,7 @@ from base.paths.tests.homes import point_home
 from cli.commands.data_plane import completion
 from cli.commands.data_plane import pgbouncer as pooler
 from cli.commands.data_plane.tests.data_plane_records import data_plane_config as data_plane_config
+from cli.commands.lifecycle.start.migrations import forward_pooler_clients
 from cli.commands.tests import test_single_box as _single_box
 from cli.commands.tests.test_single_box import Born, assert_conninfo_refused
 from cli.database.runtime import CommandRuntime
@@ -109,3 +111,27 @@ def test_a_bundle_whose_login_cannot_be_proven_never_installs(
         probe=unit.probe_login,
     )
     assert again.generation == installed.generation
+
+
+def test_forward_census_still_checks_a_live_pooler_after_pooling_is_disabled(born: Born) -> None:
+    direct_config = replace(born.plane, pgbouncer_enabled=False)
+    assert pooler.converge_pgbouncer(direct_config, born.home) is None
+    with (
+        psycopg.connect(born.dsn("runner"), application_name="meiva:runner:v10", autocommit=True),
+        psycopg.connect(
+            born.dsn("runner"), application_name="meiva:runner:v11", autocommit=True
+        ) as current,
+    ):
+        labels = {label for label, _ in forward_pooler_clients(home=born.home)}
+        assert {"meiva:runner:v10", "meiva:runner:v11"} <= labels
+        admin = delivery.pooler_admin_path(born.home)
+        parked = admin.rename(admin.with_suffix(".parked"))
+        try:
+            with pytest.raises(model.LedgerRefusedError, match="no pooler admin credential"):
+                forward_pooler_clients(home=born.home)
+        finally:
+            _ = parked.rename(admin)
+        assert current.execute("SELECT 1").fetchone() == (1,)
+
+    _ = pooler.stop_pgbouncer(force=True, home=born.home, timers=SYSTEM_TIMERS)
+    assert forward_pooler_clients(home=born.home) == []

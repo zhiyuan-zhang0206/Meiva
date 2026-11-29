@@ -32,6 +32,7 @@ def build_app(
     timers: Timers,
     rng: random.Random,
     pid: int = 0,
+    source_sha: str | None = None,
 ) -> FastAPI:
     reads = SegmentReads(db, timestamps, read_checkpoint_segment)
     jobs = IndexJobs(reads.index_next)
@@ -61,6 +62,6 @@ def build_app(
         description="Identity for the supervisor's probe: which service, which home, which process.",
     )
     async def healthz() -> dict[str, object]:
-        return {"name": "insights", "pid": pid, "home": str(home)}
+        return {"name": "insights", "pid": pid, "home": str(home), "sha": source_sha}
 
     return app

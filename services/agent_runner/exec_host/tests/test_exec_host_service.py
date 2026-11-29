@@ -117,7 +117,7 @@ def _write_request_envelope(
 
 @contextlib.asynccontextmanager
 async def _running_service(
-    home: Path, timers: Timers, *, executable: str = sys.executable
+    home: Path, timers: Timers, *, executable: str = sys.executable, source_sha: str | None = None
 ) -> AsyncGenerator[Path]:
     sock_path = service_socket_path(run_dir(home))
     base_env = {
@@ -133,6 +133,7 @@ async def _running_service(
         timers=timers,
         executable=executable,
         pid=os.getpid(),
+        source_sha=source_sha,
     )
     async with asyncio.TaskGroup() as tg:
         tg.create_task(service.serve(sock_path, install_signals=False))
@@ -189,8 +190,9 @@ def test_service_takes_the_interpreter_from_its_caller() -> None:
 
 
 @pytest.mark.asyncio
-async def test_ping_returns_ok_and_pid(tmp_path: Path) -> None:
-    async with _running_service(tmp_path, SYSTEM_TIMERS) as sock_path:
+@pytest.mark.parametrize("source", [None, "a" * 40])
+async def test_ping_returns_process_identity(tmp_path: Path, source: str | None) -> None:
+    async with _running_service(tmp_path, SYSTEM_TIMERS, source_sha=source) as sock_path:
         reader, writer = await asyncio.open_unix_connection(str(sock_path))
         try:
             writer.write(protocol.encode({"id": 1, "method": "ping"}))
@@ -200,7 +202,10 @@ async def test_ping_returns_ok_and_pid(tmp_path: Path) -> None:
             assert resp["id"] == 1
             assert resp["ok"] is True
             assert resp["code"] == protocol.OK
-            assert resp["data"] == {"pid": os.getpid()}
+            expected: dict[str, object] = {"pid": os.getpid()}
+            if source is not None:
+                expected.update(name="exec-host", home=str(tmp_path.resolve()), sha=source)
+            assert resp["data"] == expected
         finally:
             writer.close()
             await writer.wait_closed()

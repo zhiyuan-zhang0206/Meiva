@@ -87,6 +87,7 @@ async def run(
     database: Callable[[], Database],
     timestamps: TimestampSource,
     rng: random.Random,
+    source_sha: str | None = None,
 ) -> None:
     pidfile = insights_pidfile(home)
     if pidfile_holds_daemon(pidfile, _MODULE) or not acquire_pidfile(
@@ -110,6 +111,7 @@ async def run(
                     timers=SYSTEM_TIMERS,
                     rng=rng,
                     pid=os.getpid(),
+                    source_sha=source_sha,
                 ),
                 log_level="warning",
                 access_log=False,
@@ -135,9 +137,9 @@ def main() -> None:
     config.boot()
     machine = ConfiguredMachineIdentity(config)
     process_home = meiva_home().resolve()
-    assert_schema_current(config.view.data_plane.db_url)
     version = CodeVersion(image)
     gate = ProcessDbGate(version=version.get, process="insights", end_process=hard_exit)
+    assert_schema_current(config.view.data_plane.db_url, gate=gate)
 
     def database() -> Database:
         return Database(
@@ -177,6 +179,7 @@ def main() -> None:
                     timestamps_enabled=config.view.general.message_timestamps,
                 ),
                 rng=_new_rng(),
+                source_sha=image.sha,
             )
         )
     except KeyboardInterrupt:

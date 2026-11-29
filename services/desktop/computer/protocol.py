@@ -44,9 +44,19 @@ class WireRequest(TypedDict, total=False):
 class OkResponse(TypedDict):
     id: int | None  # echoes the request id; None when the request never parsed
     ok: Literal[True]
+    sha: NotRequired[str]
+    name: NotRequired[str]
+    home: NotRequired[str]
     result: (
         dict[str, object] | list[dict[str, object]] | str | None
     )  # tool dicts / tool result / "pong"
+
+
+def ping_response(req_id: int, *, source_sha: str | None, home: str) -> OkResponse:
+    reply: OkResponse = {"id": req_id, "ok": True, "result": "pong"}
+    if source_sha is not None:
+        reply.update(sha=source_sha, name="computer-mcp", home=home)
+    return reply
 
 
 class ErrResponse(TypedDict):

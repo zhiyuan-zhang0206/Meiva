@@ -119,6 +119,7 @@ class Supervisor(LeftBehindMixin, StoppingMixin):
         self._health: HealthSource | None = None
         self._metrics: MetricsSource | None = None
         self._runtime_identity: LoadedRuntimeIdentity | None = None
+        self._source_sha: str | None = None
         self._home: Path | None = None
         self._watches: dict[asyncio.Task[None], Generation] = {}
         self._watch_errors: list[BaseException] = []
@@ -395,6 +396,8 @@ class Supervisor(LeftBehindMixin, StoppingMixin):
             if self._runtime_identity
             else None,
         }
+        if self._source_sha is not None:
+            root["source_sha"] = self._source_sha
         snapshot: dict[str, object] = {
             "root": root,
             "units": units,
@@ -406,7 +409,9 @@ class Supervisor(LeftBehindMixin, StoppingMixin):
             snapshot["metrics"] = self._metrics.metrics_snapshot()
         return snapshot
 
-    def bind_runtime(self, identity: LoadedRuntimeIdentity, *, home: Path) -> None:
+    def bind_runtime(
+        self, identity: LoadedRuntimeIdentity, *, home: Path, source_sha: str | None
+    ) -> None:
         """Deployment wiring binds loaded code once, before any service birth."""
         if self._running or self._runtime_identity is not None:
             raise RuntimeError("root runtime identity is already bound or running")
@@ -414,6 +419,7 @@ class Supervisor(LeftBehindMixin, StoppingMixin):
             raise RuntimeError("root runtime home is not canonical")
         self._home = home
         self._runtime_identity = identity
+        self._source_sha = source_sha
 
     def attach_health(self, source: HealthSource) -> None:
         """Embed the health runner's snapshot in `status()`; absent until wired."""

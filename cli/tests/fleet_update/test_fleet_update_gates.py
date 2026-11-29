@@ -6,20 +6,29 @@
 
 from __future__ import annotations
 
+import json
+import os
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict, cast
 
 import pytest
 
+from base.db import connect_url
+from base.db.code_version_gate import read_minimum_code_version
+from base.deploy.schema.migrations import MIGRATION_LOCK_KEY, schema_mutation_lock
 from base.host.env.agent_env import AGENT_ID_ENV
+from base.native_process.code_version import first_parent_count
+from base.paths import repo_root
 from cli.fleet_update.plan.host_commands import CLEAN
 from cli.fleet_update.plan.host_failures import PARTIAL_FAILURE_EXIT
 from cli.fleet_update.plan.release_target import (
     ReleaseCertificate,
     format_tag_message,
 )
+from cli.fleet_update.probes.schema import guard_stop
 from cli.tests.fleet_update.fleet_update_cluster import (
     Cluster,
     certify_commit,
@@ -411,3 +420,115 @@ def test_track_branch_rolls_out_unreleased_origin_branch_with_explicit_notice(
         in out
     )
     assert all(h["head"] == tip_preview for h in cluster.hosts.values())
+
+
+def test_down_refuses_when_floor_rises_after_prepare(
+    env: tuple[Cluster, Callable[..., int]],
+    db_url: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cluster, run = env
+    target = cluster.new
+    version = first_parent_count(cluster.repo, target)
+    with connect_url(db_url, autocommit=True) as conn:
+        floor = read_minimum_code_version(conn)
+    minimum = max(version, floor) + 1
+    cluster.environ.update(
+        {
+            "FLEET_STOP_GUARD_CASE": json.dumps(
+                {
+                    "db_url": db_url,
+                    "floor": floor,
+                    "minimum": minimum,
+                    "version": version,
+                    "target": target,
+                }
+            ),
+            "PYTHONPATH": str(repo_root()),
+        }
+    )
+    try:
+        assert run("down") == 2
+        assert (
+            f"target version {version} is below database minimum {minimum}"
+            in capsys.readouterr().out
+        )
+        assert not any(kind in {"stop", "switch", "silence-open"} for kind, _ in cluster.effects)
+        assert all(cluster.host_up.values())
+        assert any(
+            "-m cli.fleet_update.probes prepare " in command for _, command in cluster.commands
+        )
+    finally:
+        with connect_url(db_url, autocommit=True) as conn:
+            _ = conn.execute(
+                "UPDATE deployment_state SET min_code_version = %s WHERE id = 1", (floor,)
+            )
+
+
+def test_stop_admission_and_schema_mutation_share_one_postgres_lock(db_url: str) -> None:
+    with connect_url(db_url, autocommit=True) as applier:
+        floor = read_minimum_code_version(applier)
+
+        def expect_applier_blocked(minimum: Callable[[], int]) -> None:
+            assert minimum() == floor
+            row = applier.execute(
+                "SELECT pg_try_advisory_lock(%s)", (MIGRATION_LOCK_KEY,)
+            ).fetchone()
+            assert row == (False,)
+
+        guard_stop(db_url, version=floor, hold=expect_applier_blocked)
+        with (
+            schema_mutation_lock(applier),
+            pytest.raises(RuntimeError, match="schema mutation already holds stop admission"),
+        ):
+            guard_stop(db_url, version=floor, hold=expect_applier_blocked)
+
+
+def test_down_recovers_runners_if_stop_admission_closes_before_gateway(
+    env: tuple[Cluster, Callable[..., int]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    cluster, run = env
+    cluster.fail["stop-guard-after-runners", "gw"] = 1
+    assert run("down") == 1
+    assert {(kind, alias) for kind, alias in cluster.effects if kind == "stop"} == {
+        ("stop", "lin"),
+        ("stop", "mac"),
+    }
+    assert all(cluster.host_up.values())
+    assert not any(kind == "switch" for kind, _ in cluster.effects)
+    assert "stop admission connection closed" in capsys.readouterr().out
+
+
+class _StopGuardCase(TypedDict):
+    db_url: str
+    floor: int
+    minimum: int
+    version: int
+    target: str
+
+
+def _run_stop_guard_case(case: _StopGuardCase) -> int:
+    with connect_url(case["db_url"], autocommit=True) as conn:
+        _ = conn.execute(
+            "UPDATE deployment_state SET min_code_version = %s WHERE id = 1 AND min_code_version = %s",
+            (case["minimum"], case["floor"]),
+        )
+
+    def hold(minimum: Callable[[], int]) -> None:
+        _ = minimum()
+        print(f"FLEET_STOP_GUARD={case['target']}", flush=True)
+
+    try:
+        guard_stop(case["db_url"], version=case["version"], hold=hold)
+    except RuntimeError as exc:
+        print(exc, flush=True)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(
+        _run_stop_guard_case(
+            cast("_StopGuardCase", json.loads(os.environ["FLEET_STOP_GUARD_CASE"]))
+        )
+    )

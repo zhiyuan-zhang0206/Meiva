@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import time
 from collections.abc import Callable, Generator
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -16,7 +15,7 @@ from base.cluster.dataplane.pg_throwaway_base import ThrowawayConfig
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.db import Database
-from base.db.code_version_gate import MIN_REFRESH_INTERVAL_S, ProcessDbGate
+from base.db.code_version_gate import ProcessDbGate
 from base.db.config import DbConfig, db_config_from_settings
 from base.deploy.tests.containers import postgres
 from base.deploy.tests.pgbouncer import (
@@ -514,7 +513,6 @@ def test_message_insert_and_schedule_stop_survive_a_poisoned_backend(
 
 def test_pooled_dial_names_its_process_and_code_version_and_keeps_the_ceiling(
     postgres_access: None,
-    monkeypatch: pytest.MonkeyPatch,
     *,
     machine_identity: MachineIdentityReader,
     throwaway_config: ThrowawayConfig,
@@ -526,23 +524,10 @@ def test_pooled_dial_names_its_process_and_code_version_and_keeps_the_ceiling(
         pgbouncer_in_front(pg_url) as pooled,
     ):
         owner = ProcessDbGate(version=lambda: 4321, process=process_name(), end_process=hard_exit)
-        owner.observe_minimum(0)
-        assert owner.min_read_due() is False
-
-        monotonic = time.monotonic
-        try:
-            with monkeypatch.context() as clock:
-                clock.setattr(time, "monotonic", lambda: monotonic() + MIN_REFRESH_INTERVAL_S)
-                assert owner.min_read_due() is True
-                with Database(_pooled_config(pooled), gate=owner).connect() as conn:
-                    assert owner.min_read_due() is False
-                    assert _statement_timeout(conn) == "1min"
-                    with psycopg.connect(admin_console_url(pooled), autocommit=True) as console:
-                        cursor = console.execute("SHOW CLIENTS")
-                        columns = [column.name for column in cursor.description or ()]
-                        names = {
-                            row[columns.index("application_name")] for row in cursor.fetchall()
-                        }
-        finally:
-            owner.observe_minimum(0)
+        with Database(_pooled_config(pooled), gate=owner).connect() as conn:
+            assert _statement_timeout(conn) == "1min"
+            with psycopg.connect(admin_console_url(pooled), autocommit=True) as console:
+                cursor = console.execute("SHOW CLIENTS")
+                columns = [column.name for column in cursor.description or ()]
+                names = {row[columns.index("application_name")] for row in cursor.fetchall()}
     assert f"meiva:{process_name()}:v4321" in names

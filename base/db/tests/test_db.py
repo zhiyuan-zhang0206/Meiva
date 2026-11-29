@@ -180,7 +180,12 @@ def test_connect_unbounded_keeps_the_keepalives(database_gate: ProcessDbGate) ->
     assert dials == [
         (
             "postgresql://u:p@db:5432/x",
-            {"autocommit": False, "prepare_threshold": None, **db.PG_KEEPALIVE_KWARGS},
+            {
+                "autocommit": False,
+                "prepare_threshold": None,
+                "application_name": database_gate.application_name(),
+                **db.PG_KEEPALIVE_KWARGS,
+            },
         )
     ]
 

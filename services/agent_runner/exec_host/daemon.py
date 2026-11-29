@@ -21,6 +21,7 @@ from base.deploy.release import editable_install
 from base.log import logger
 from base.log.sinks import add_sink
 from base.native_process import child_env
+from base.native_process.loaded_commit import LoadedCommit
 from base.native_process.os_platform import LockTimeoutError, file_lock
 from base.paths import meiva_home, run_dir
 from base.sessions.exec_host.paths import fallback_dir, lock_path, service_socket_path
@@ -48,17 +49,18 @@ def _own_fallback_dir(directory: Path) -> bool:
     return True
 
 
-def run_with_home(home: Path, *, default_cwd: Path) -> int:
+def run_with_home(home: Path, *, default_cwd: Path, source_sha: str | None = None) -> int:
     run = run_dir(home)
     try:
         with file_lock(lock_path(run), timeout_s=0):
-            return _run(home, run, default_cwd=default_cwd)
+            return _run(home, run, default_cwd=default_cwd, source_sha=source_sha)
     except LockTimeoutError:
         logger.error("another exec-host service holds {lock}", lock=lock_path(run))
         return 1
 
 
 def main() -> int:
+    image = LoadedCommit.capture()
     add_sink(
         sys.stderr,
         format="{time:HH:mm:ss.SSS} <level>{level: <5}</level> {message}",
@@ -67,7 +69,7 @@ def main() -> int:
     )
     ConfigBoot().boot()
     _raise_nofile_limit()
-    return run_with_home(meiva_home(), default_cwd=Path.cwd())
+    return run_with_home(meiva_home(), default_cwd=Path.cwd(), source_sha=image.sha)
 
 
 # meiva:note
@@ -88,7 +90,7 @@ async def _serve_with_guard(service: ExecHostService, path: Path, drain_s: float
         await service.serve(path, drain_timeout_s=drain_s)
 
 
-def _run(home: Path, run: Path, *, default_cwd: Path) -> int:
+def _run(home: Path, run: Path, *, default_cwd: Path, source_sha: str | None) -> int:
     executable = sys.executable
     service = ExecHostService(
         home=home,
@@ -98,6 +100,7 @@ def _run(home: Path, run: Path, *, default_cwd: Path) -> int:
         timers=SYSTEM_TIMERS,
         executable=executable,
         pid=os.getpid(),
+        source_sha=source_sha,
     )
     path = service_socket_path(run)
     if path.parent == fallback_dir() and not _own_fallback_dir(path.parent):

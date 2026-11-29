@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 from base.cluster import assert_checkpoint_dependency_pinned
@@ -15,18 +16,20 @@ from base.cluster.dataplane.provision_plan import (
 )
 from base.cluster.provision import CHECKPOINT_SCHEMA_MEIVA_MIGRATIONS, checkpoint_schema_versions
 from base.db import connect_url
+from base.db.code_version_gate import read_minimum_code_version
 from base.deploy.schema.migrations import (
     BASELINE_NAME,
-    applied_migration_names,
-    required_migration_set,
+    MIGRATION_LOCK_KEY,
+    schema_migration_sets,
 )
+from base.host.net.url_secret import url_with_query_param
 
 
-def schema_sets(url: str, migrations: Path) -> tuple[set[str], set[str]]:
-    required = required_migration_set(migrations_dir=migrations)
-    with connect_url(url, autocommit=True) as connection:
-        applied = applied_migration_names(connection)
-    return required, applied
+def schema_snapshot(url: str, migrations: Path) -> tuple[set[str], set[str], int]:
+    with connect_url(url, autocommit=True) as connection, connection.transaction():
+        _ = connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        required, applied = schema_migration_sets(connection, migrations_dir=migrations)
+        return required, applied, read_minimum_code_version(connection)
 
 
 def schema_version(names: set[str]) -> str:
@@ -62,3 +65,19 @@ def checkpoint_status(url: str, required: set[str], *, pending: set[str]) -> str
     except CheckpointSchemaError as exc:
         return str(exc)
     return "ready"
+
+
+def guard_stop(url: str, *, version: int, hold: Callable[[Callable[[], int]], None]) -> None:
+    tagged = url_with_query_param(url, "application_name", f"meiva:fleet-stop:v{version}")
+    with connect_url(tagged, autocommit=True) as conn, conn.transaction():
+        acquired = conn.execute("SELECT pg_try_advisory_xact_lock(%s)", (MIGRATION_LOCK_KEY,))
+        if acquired.fetchone() != (True,):
+            raise RuntimeError("schema mutation already holds stop admission")
+
+        def minimum() -> int:
+            floor = read_minimum_code_version(conn)
+            if version < floor:
+                raise RuntimeError(f"target version {version} is below database minimum {floor}")
+            return floor
+
+        hold(minimum)

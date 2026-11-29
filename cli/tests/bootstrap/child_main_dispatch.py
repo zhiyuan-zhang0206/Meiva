@@ -277,7 +277,7 @@ def _help_admission() -> None:
         raise AssertionError("help and operator admission must not read a Git version")
 
     service = ProcessDbGate(version=unavailable, process="service", end_process=hard_exit)
-    assert service.min_read_due() is True
+    assert service.checks_minimum() is True
     seen: list[ProcessDbGate] = []
 
     def open_database(
@@ -285,7 +285,7 @@ def _help_admission() -> None:
     ) -> Database:
         assert direct_url.local_host == command.machine.host
         assert gate.application_name() == "meiva:cli"
-        assert gate.min_read_due() is False
+        assert gate.checks_minimum() is False
         seen.append(gate)
         return open_operator_database(config, gate, direct_url)
 
@@ -298,7 +298,7 @@ def _help_admission() -> None:
     factory()
     factory()
     assert len(seen) == 2 and seen[0] is seen[1]
-    assert service.min_read_due() is True
+    assert service.checks_minimum() is True
 
 
 # meiva:note

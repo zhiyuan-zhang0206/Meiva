@@ -524,11 +524,13 @@ def test_probe_home_alive_when_home_matches() -> None:
     assert probe.verdict is health.ProbeVerdict.ALIVE
 
 
-def test_probe_home_alive_on_a_payload_carrying_name() -> None:
-    payload = {"status": "ok", "name": "gateway", "home": str(meiva_home())}
+@pytest.mark.parametrize("name", ["gateway", "other"])
+def test_probe_home_release_evidence_requires_the_service_name(name: str) -> None:
+    payload = {"status": "ok", "name": name, "home": str(meiva_home()), "sha": "boot-commit"}
     with wire_response(json_response(payload)) as url:
-        probe = health.probe_home(url, expected_home=meiva_home())
+        probe = health.probe_home(url, expected_home=meiva_home(), source_name="gateway")
     assert probe.verdict is health.ProbeVerdict.ALIVE
+    assert probe.source_sha == ("boot-commit" if name == "gateway" else None)
 
 
 def test_probe_home_rejects_another_units_home() -> None:

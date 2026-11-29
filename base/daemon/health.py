@@ -476,7 +476,13 @@ def _health_payload(url: str, timeout_s: float) -> dict[str, object] | DaemonPro
     return parsed
 
 
-def probe_home(url: str, *, expected_home: Path, timeout_s: float = PROBE_TIMEOUT_S) -> DaemonProbe:
+def probe_home(
+    url: str,
+    *,
+    expected_home: Path,
+    timeout_s: float = PROBE_TIMEOUT_S,
+    source_name: str | None = None,
+) -> DaemonProbe:
     """Probe a health endpoint that carries ``home`` but no ``name``/``pid``,
     ALWAYS returning a verdict.
 
@@ -486,14 +492,20 @@ def probe_home(url: str, *, expected_home: Path, timeout_s: float = PROBE_TIMEOU
     polls, with ``--auto-rollback --threshold 3`` armed against it.
     """
     try:
-        return probe_unit_home(url, expected_home=expected_home, timeout_s=timeout_s)
+        return probe_unit_home(
+            url, expected_home=expected_home, timeout_s=timeout_s, source_name=source_name
+        )
     except Exception as exc:
         _log.exception("[probe_home] %s probe raised unexpectedly; treating as down", url)
         return DaemonProbe.down(f"probe raised {type(exc).__name__}: {exc}")
 
 
 def probe_unit_home(
-    url: str, *, expected_home: Path, timeout_s: float = PROBE_TIMEOUT_S
+    url: str,
+    *,
+    expected_home: Path,
+    timeout_s: float = PROBE_TIMEOUT_S,
+    source_name: str | None = None,
 ) -> DaemonProbe:
     """2xx from ``url`` AND a ``home`` matching this unit's ``$MEIVA_HOME``.
 
@@ -516,8 +528,8 @@ def probe_unit_home(
       health-probe`` polls with ``--auto-rollback --threshold 3`` armed. **Do not
       add the arm without confirming the payload has rolled out fleet-wide.**
 
-    So today ``home`` carries the check alone: it is stable across the reload fork
-    and is the property an impostor from another unit actually fails.
+    Keep liveness compatible with nameless answers. A caller can separately bind
+    the optional release evidence to the expected service name.
 
     A ``home`` mismatch is ``PORT_TAKEN`` for the same reason it is in
     ``probe_daemon_identity``: the occupant lives in another unit's session, so no
@@ -532,7 +544,8 @@ def probe_unit_home(
             f"identity mismatch on {url}: home={got_home!r} != {wanted_home!r} — "
             "another unit's daemon holds this port"
         )
-    return DaemonProbe.up(f"home {wanted_home}")
+    sha = payload.get("sha") if source_name and payload.get("name") == source_name else None
+    return DaemonProbe.up(f"home {wanted_home}", source_sha=sha if isinstance(sha, str) else None)
 
 
 def probe_daemon(

@@ -698,7 +698,7 @@ jobs:
           run_mig="false"
           while IFS= read -r path; do
             case "$path" in
-              migrations/*|db/schema.sql|scripts/ci/migration_smoke.py|scripts/ci/test_migrations_apply.sh)
+              migrations/*|db/schema.sql|base/deploy/schema/*.py|scripts/ci/migration_smoke.py|scripts/ci/test_migrations_apply.sh)
                 run_mig="true"
                 break
                 ;;

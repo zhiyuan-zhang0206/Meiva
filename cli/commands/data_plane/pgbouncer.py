@@ -254,7 +254,7 @@ def running_pid(*, home: Path) -> int | None:
     return None
 
 
-def _accepting_pooler(listen_port: int, *, home: Path) -> OwnedPooler | None:
+def accepting_pooler(listen_port: int, *, home: Path) -> OwnedPooler | None:
     owner = ownership.pooler(pooler_files.ini_path(home), pooler_files.pidfile_path(home))
     if owner is None:
         port_preflight.require_listener(None, listen_port, required=False)
@@ -414,7 +414,7 @@ def ensure_pgbouncer(spec: PoolerSpec, *, host: Host, timers: Timers) -> int:
     if not binary_installed(spec.binary):
         print(not_installed_error(spec.binary, _install_hint(macos=spec.macos)), file=sys.stderr)
         return 1
-    custodian = _accepting_pooler(shape.listen_port, home=spec.home)
+    custodian = accepting_pooler(shape.listen_port, home=spec.home)
     public = custodian is not None and pooler_files.pgbouncer_public_listener_reachable(
         shape.listen_port, POOLER_ADMIN, machine=shape.machine
     )

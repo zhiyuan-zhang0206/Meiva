@@ -45,7 +45,7 @@ def test_concurrent_processes_execute_a_slot_at_most_once(
     db_conn: psycopg.Connection,
     database_gate: ProcessDbGate,
 ) -> None:
-    assert database_gate.min_read_due(), "spawn copies a fresh admission budget"
+    assert database_gate.checks_minimum(), "spawn copies a fresh admission budget"
     schedule_id = insert_schedule(db_conn, name="catch-up-race", created_at=_CREATED)
     slot = datetime(2026, 9, 6, 10, 0, tzinfo=UTC)
     context = multiprocessing.get_context("spawn")

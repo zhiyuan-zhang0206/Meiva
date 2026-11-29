@@ -11,7 +11,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
 
-def ping(path: Path | str) -> DaemonProbe:
+def ping(path: Path | str, *, identity: tuple[str, Path] | None = None) -> DaemonProbe:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(3)
         sock.connect(str(path))
@@ -29,7 +29,19 @@ def ping(path: Path | str) -> DaemonProbe:
             raise TypeError("the ping answer is not a JSON object")
         if payload["id"] != 0 or payload["ok"] is not True:
             return DaemonProbe.down("Unix endpoint rejected ping")
-        return DaemonProbe.up("Unix endpoint answered ping")
+        data = payload.get("data") if identity and identity[0] == "exec-host" else payload
+        sha = _source_sha(data, identity)
+        return DaemonProbe.up("Unix endpoint answered ping", source_sha=sha)
+
+
+def _source_sha(payload: object, identity: tuple[str, Path] | None) -> str | None:
+    if identity is None or not is_object_dict(payload):
+        return None
+    name, home = identity
+    if payload.get("name") != name or payload.get("home") != str(home):
+        return None
+    sha = payload.get("sha")
+    return sha if isinstance(sha, str) else None
 
 
 def _observe(service: str, home: Path, *, browser_cdp_port: int) -> DaemonProbe:
@@ -50,7 +62,7 @@ def _observe(service: str, home: Path, *, browser_cdp_port: int) -> DaemonProbe:
         "pty-sessions": lambda: service_socket_path(run_dir(home)),
     }
     if service in sockets:
-        return ping(sockets[service]())
+        return ping(sockets[service](), identity=(service, home))
     if service == "insights":
         from services.supervision.healthchecks.insights import insights_probe
 

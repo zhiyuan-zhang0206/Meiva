@@ -282,7 +282,7 @@ def connect(
         **({"sslmode": sslmode} if sslmode else {}),
         # Through the pooler the connection names its process and code version,
         # so PgBouncer's SHOW CLIENTS shows who holds it.
-        **({} if direct else {"application_name": gate.application_name()}),
+        "application_name": gate.application_name(),
         **_transport_kwargs(url, unbounded=unbounded),
     }
     for attempt in range(1, _CONNECT_ATTEMPTS + 1):
@@ -388,7 +388,7 @@ def pool_with_config(
     connection_kwargs: dict[str, object] = {
         "prepare_threshold": None,
         **({"sslmode": sslmode} if sslmode else {}),
-        **({} if direct else {"application_name": gate.application_name()}),
+        "application_name": gate.application_name(),
         **statement_kwargs(url),
     }
     if autocommit:

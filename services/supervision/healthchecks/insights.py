@@ -40,4 +40,8 @@ def insights_probe(home: Path) -> DaemonProbe:
         return DaemonProbe.down(
             f"the answering pid {payload.get('pid')} is not the recorded {recorded}"
         )
-    return DaemonProbe.up("insights answered /healthz as this home's recorded process")
+    sha = payload.get("sha")
+    return DaemonProbe.up(
+        "insights answered /healthz as this home's recorded process",
+        source_sha=sha if isinstance(sha, str) else None,
+    )

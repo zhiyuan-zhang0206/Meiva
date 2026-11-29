@@ -29,6 +29,10 @@ class MigrationLayoutError(MigrationError):
     does not match the timestamp format / a duplicate name."""
 
 
+class MigrationCatalogError(MigrationLayoutError):
+    pass
+
+
 class MigrationHistoryGap(MigrationError):  # noqa: N818
     """The apply path found a DB that applied only PART of a frozen pre-reset
     migration generation, or has not reached the current reset at all.

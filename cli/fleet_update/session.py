@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import os
 import subprocess
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -24,6 +25,7 @@ from .plan.operation import OperationIdentity, shell_exports
 from .plan.redaction import redact
 
 _MAX_PARALLEL = 8
+_HELD_SSH_CLOSE_S = 10
 
 
 # meiva:note
@@ -208,20 +210,7 @@ class Session:
         self.say(f"[{alias}] {'$' if effect else 'read:'} " + script.replace("\n", "\n    "))
         if effect and self.dry_run:
             return ""
-        if alias in self.os:
-            script = login_shell(self.os[alias], script)
-        argv = ["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", alias, script]
-        try:
-            process = subprocess.Popen(
-                argv,
-                stdin=PIPE if stdin is not None else subprocess.DEVNULL,
-                stdout=PIPE,
-                stderr=STDOUT,
-                text=True,
-                env=dict(self.env),
-            )
-        except OSError as exc:
-            raise FailedError(f"{alias}: cannot run ssh: {exc}") from exc
+        process = self._ssh(alias, script, stdin=PIPE if stdin is not None else subprocess.DEVNULL)
         if stdin is not None and process.stdin is not None:
             process.stdin.write(stdin)
             process.stdin.close()
@@ -234,3 +223,60 @@ class Session:
         if rc := process.wait():
             raise FailedError(f"{alias}: exit {rc}: {lines[-1] if lines else 'no output'}")
         return "\n".join(lines)
+
+    def _ssh(self, alias: str, script: str, *, stdin: int) -> subprocess.Popen[str]:
+        if alias in self.os:
+            script = login_shell(self.os[alias], script)
+        argv = ["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", alias, script]
+        try:
+            return subprocess.Popen(
+                argv, stdin=stdin, stdout=PIPE, stderr=STDOUT, text=True, env=dict(self.env)
+            )
+        except OSError as exc:
+            raise FailedError(f"{alias}: cannot run ssh: {exc}") from exc
+
+    def _await_ready(self, stream: IO[str], alias: str, expected: str) -> None:
+        last = "no output"
+        for raw in stream:
+            last = raw.rstrip("\n")
+            self.say(f"    {alias}| {last}")
+            if last == expected:
+                return
+        raise RefusedError(f"{alias}: stop admission refused: {redact(last)}")
+
+    @contextmanager
+    def hold(
+        self, alias: str, script: str, *, ready: str, timeout: float
+    ) -> Generator[Callable[[], None]]:
+        self.say(f"[{alias}] hold: " + script.replace("\n", "\n    "))
+        with self._ssh(alias, script, stdin=PIPE) as process, ThreadPoolExecutor(1) as worker:
+            if process.stdin is None or process.stdout is None:
+                process.kill()
+                raise RefusedError(f"{alias}: stop admission pipes are unavailable")
+            stdin, stdout = process.stdin, process.stdout
+
+            def acknowledge() -> None:
+                handshake = worker.submit(self._await_ready, stdout, alias, ready)
+                try:
+                    handshake.result(timeout=timeout)
+                except TimeoutError as exc:
+                    raise RefusedError(f"{alias}: stop admission timed out") from exc
+
+            def require_live() -> None:
+                try:
+                    _ = stdin.write("check\n")
+                    stdin.flush()
+                except OSError as exc:
+                    raise RefusedError(f"{alias}: stop admission connection closed") from exc
+                acknowledge()
+
+            try:
+                acknowledge()
+                yield require_live
+            finally:
+                with suppress(BrokenPipeError):
+                    stdin.close()
+                try:
+                    _ = process.wait(timeout=_HELD_SSH_CLOSE_S)
+                except subprocess.TimeoutExpired:
+                    process.kill()
