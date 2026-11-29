@@ -161,7 +161,11 @@ span, the adapter can recover missing foreground text from that span. Foreground
 completion is independent of unmatched timer chunks. Outside a prompt,
 unkeyed text only signals that the adapter should inspect the transcript.
 A new native task notice or a callback from a child named by the parent’s
-subagent descriptors identifies a provider-started turn once its planner reply is complete. A transcript boundary captured before loading keeps
+subagent descriptors identifies a provider-started turn once its planner reply
+is complete. A child created or successfully messaged by the open foreground
+prompt can send a notice that belongs to that same prompt. The adapter proves
+the sender from the paired tool result and keeps that evidence across steers
+until the foreground boundary closes. A transcript boundary captured before loading keeps
 historical task replies outside this scan, even if old text frames arrive
 after the load response. The adapter emits a harness-origin turn, with the
 native notice and reply offsets and planner usage when available. Both buffered
@@ -195,9 +199,16 @@ supply the foreground watchdog's silence floor while a prompt is active. See
 The local, read-only `GetCascadeTrajectory` RPC remains the source of live
 background-wait state. Top-level IDLE with live background work and without a
 live planner step is reactive waiting. An idle trajectory can also corroborate
-a tracked schedule. The same RPC supplies native timing. Sub-agent output
-continues to come from descriptors and child transcript files because ACP
-1.5.14 does not stream it. See [sub-agent text](../../docs/subagent-text.md).
+a tracked schedule. When the parent is idle with no live step, the adapter uses
+`GetAllCascadeTrajectories` to follow `trajectoryMetadata.parentConversationId`
+through subagents with `killed: false`. In agy 1.5.20, a child summary can stay
+IDLE while a command or schedule is running, so the adapter checks detailed
+child trajectories for RUNNING or live steps. It rechecks parent idleness before
+accepting descendant evidence. The whole probe shares the five-second live RPC
+budget. An unconfirmed wait leaves the watchdog armed.
+
+The trajectory RPC also supplies native timing. Sub-agent output comes from
+descriptors and child transcript files. See [sub-agent text](../../docs/subagent-text.md).
 
 ## Usage
 
@@ -226,6 +237,7 @@ The CLI supplies no price.
 | `background_reply_seconds` | 30 s | Covers provider generation after a detached timer fires. In the measured trace the delay was 5.65 s. |
 | `cancel_settle_seconds` | 5 s | Bounds the wait for a cancel confirmation and the following wait for tracked tools, and bounds each close escalation interval. |
 | `max_buffered_events` | 256 | Allows dropping deltas when readers lag while retaining control events. |
+| `descendant_rpc_concurrency` | 4 | Caps concurrent child trajectory reads to bound local response decoding and memory pressure. |
 | `max_schedule_timer_seconds` | 86400 s | Caps the wait declared by any one schedule so malformed durations cannot disable stall detection indefinitely. |
 | `MAX_FRAME_BYTES` | 256 MiB | Allows multi-megabyte tool results and caps memory for an unterminated frame. |
 

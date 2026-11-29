@@ -11,6 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.tests.fake_idle import prepare_idle, replay_late_idle_echo
 from base.lm.harness.antigravity.tests.fake_replay import replay_prompt
 from base.lm.harness.antigravity.tests.fake_wire import (
@@ -36,8 +38,16 @@ class LocalRPC(BaseHTTPRequestHandler):
         ):
             self.send_error(403)
             return
-        if self.path.endswith("/GetCascadeTrajectory"):
-            fixture = Path("trajectory.json")
+        if self.path.endswith("/GetAllCascadeTrajectories"):
+            fixture = Path("trajectories.json")
+            payload = fixture.read_bytes() if fixture.exists() else b'{"trajectorySummaries":{}}'
+        elif self.path.endswith("/GetCascadeTrajectory"):
+            request = object_of(json.loads, self.rfile.read(int(self.headers["Content-Length"])))
+            target = request.get("cascadeId") if is_object_dict(request) else None
+            if not isinstance(target, str):
+                self.send_error(400)
+                return
+            fixture = Path("trajectory.json" if target == SID else f"trajectory-{target}.json")
             payload = (
                 fixture.read_bytes()
                 if fixture.exists()

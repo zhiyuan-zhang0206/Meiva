@@ -9,6 +9,7 @@ import signal
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import replace
+from itertools import batched
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -18,11 +19,17 @@ from base.lm.harness.antigravity.config import MINIMUM_ACP_VERSION, AntigravityC
 from base.lm.harness.antigravity.rpc import (
     LIVE_SUBMIT_TIMEOUT_SECONDS,
     AntigravityServer,
+    antigravity_rpc,
     discover_process_antigravity_server,
     get_cascade_trajectory,
 )
 from base.lm.harness.antigravity.timing_store import store_timings
-from base.lm.harness.antigravity.trajectory import Trajectory, parse_trajectory
+from base.lm.harness.antigravity.trajectory import (
+    RunStatus,
+    Trajectory,
+    descendant_ids,
+    parse_trajectory,
+)
 from base.lm.harness.antigravity.transcript.window import session_file
 from base.lm.harness.process import ProcessFamily, PsutilChildProbe, WaitClock, stderr_lines
 from base.log import logger
@@ -356,10 +363,7 @@ class AgyTransport:
     # and child-step statuses while stdout is silent. An unexpected shape raises `AgyInterfaceError`.
     async def trajectory(self, *, conversation_id: str | None = None) -> Trajectory:
         server, target_conversation = await self._rpc_target(conversation_id)
-        payload = await asyncio.to_thread(
-            get_cascade_trajectory, target_conversation, server=server
-        )
-        trajectory = parse_trajectory(payload)
+        trajectory = await asyncio.to_thread(_read_trajectory, server, target_conversation)
         try:
             record = self._timing_record(target_conversation)
             if record is not None:
@@ -370,6 +374,25 @@ class AgyTransport:
                 event="harness_timing_record_unavailable",
             )
         return trajectory
+
+    async def background_wait(
+        self, conversation_id: str | None, has_scheduled_wait: Callable[[], bool]
+    ) -> bool:
+        async with asyncio.timeout(LIVE_SUBMIT_TIMEOUT_SECONDS):
+            parent = await self.trajectory(conversation_id=conversation_id)
+            if parent.is_reactive_background_idle():
+                return True
+            if not parent.is_idle_without_planner():
+                return False
+            if has_scheduled_wait():
+                return True
+            server, target = await self._rpc_target(conversation_id)
+            if not await _has_live_descendants(
+                server, target, self._config.descendant_rpc_concurrency
+            ):
+                return False
+            parent = await asyncio.to_thread(_read_trajectory, server, target)
+            return parent.is_idle_without_planner()
 
     async def _rpc_target(self, conversation_id: str | None) -> tuple[AntigravityServer, str]:
         process = self._require_process()
@@ -521,3 +544,25 @@ class AgyTransport:
         if self._process is None:
             raise TransportClosedError("agy transport is not started")
         return self._process
+
+
+def _read_trajectory(server: AntigravityServer, conversation_id: str) -> Trajectory:
+    return parse_trajectory(get_cascade_trajectory(conversation_id, server=server))
+
+
+async def _has_live_descendants(server: AntigravityServer, parent: str, concurrency: int) -> bool:
+    summaries = await asyncio.to_thread(
+        antigravity_rpc, "GetAllCascadeTrajectories", {}, server=server
+    )
+    for batch in batched(descendant_ids(summaries, parent), concurrency):
+        results = await asyncio.gather(
+            *(asyncio.to_thread(_read_trajectory, server, child) for child in batch),
+            return_exceptions=True,
+        )
+        if any(
+            isinstance(snap, Trajectory)
+            and (snap.status is RunStatus.RUNNING or snap.has_live_steps())
+            for snap in results
+        ):
+            return True
+    return False

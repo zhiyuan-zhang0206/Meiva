@@ -10,8 +10,6 @@ from base.lm.harness.antigravity.mapping import (
     IdleReplies,
     NativeReply,
     OutputProjection,
-    TranscriptSnapshot,
-    transcript_rows,
 )
 from base.lm.harness.antigravity.subagents import (
     Child,
@@ -21,6 +19,7 @@ from base.lm.harness.antigravity.subagents import (
     parse_child,
     spawn_events,
 )
+from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot, transcript_rows
 from base.lm.harness.events import BridgeEvent
 from base.log import logger
 

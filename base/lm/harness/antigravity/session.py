@@ -12,7 +12,6 @@ from base.lm.harness.antigravity.mapping import (
     IdleReplies,
     NativeReply,
     OutputProjection,
-    TranscriptSnapshot,
     text_update,
 )
 from base.lm.harness.antigravity.reconciliation.queue_files import agy_home, reconcile_acp_inputs
@@ -20,6 +19,7 @@ from base.lm.harness.antigravity.schedules import Schedules
 from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.timing_refresh import TimingRefresh
 from base.lm.harness.antigravity.transcript.input_store import drop_input, log_prompt, settle_inputs
+from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from base.lm.harness.antigravity.transport import AgyTransport, TransportClosedError
 from base.lm.harness.base_session import (
     EVENT_STREAM_END,
@@ -774,19 +774,20 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         if t is None or ticket is None or set(turn_ids) != {ticket.turn_id}:
             return False
         try:
-            snap = await t.trajectory(conversation_id=self._session_id)
+            waiting = await t.background_wait(
+                self._session_id,
+                lambda: self._schedules.has_active_wait(
+                    ticket.turn_id,
+                    now=self._clock.now().timestamp(),
+                    monotonic_now=self._monotonic(),
+                ),
+            )
         except Exception:
             logger.opt(exception=True).warning(
                 "agent {agent_id}: background wait trajectory check failed", agent_id=self.agent_id
             )
             return False
-        if self._active is not ticket or self._live_transport() is not t:
-            return False
-        if snap.is_reactive_background_idle():
-            return True
-        return snap.is_idle_without_planner() and self._schedules.has_active_wait(
-            ticket.turn_id, now=self._clock.now().timestamp(), monotonic_now=self._monotonic()
-        )
+        return waiting and self._active is ticket and self._live_transport() is t
 
     def request_timing_refresh(self) -> None:
         transport = self._live_transport()

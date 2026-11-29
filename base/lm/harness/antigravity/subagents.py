@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_sequence
 from base.lm.harness.events import (
     BridgeEvent,
     SubagentText,
@@ -26,6 +28,7 @@ from base.lm.harness.events import (
 
 
 INVOKE_SUBAGENT = "invoke_subagent"
+_CREATE_RESULT = "Created the following subagent"
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +56,33 @@ def parse_child(raw: object) -> Child | None:
     return Child(conversation_id=conversation_id, label=label)
 
 
+def addressed_child(row: Mapping[str, object], call: Mapping[str, object] | None) -> str | None:
+    if call is None or row.get("source") != "MODEL" or row.get("status") != "DONE":
+        return None
+    output = _without_stamps(row.get("content"))
+    name = call.get("name")
+    if name == INVOKE_SUBAGENT and output.startswith(_CREATE_RESULT + ":"):
+        return _spawned_child(output.removeprefix(_CREATE_RESULT + ":").lstrip())
+    args = call.get("args")
+    recipient = args.get("Recipient") if is_object_dict(args) else None
+    if (
+        name == "send_message"
+        and isinstance(recipient, str)
+        and output == f'Message sent to "{recipient}".'
+    ):
+        return recipient
+    return None
+
+
+def _spawned_child(output: str) -> str | None:
+    try:
+        raw = object_sequence(json.JSONDecoder().raw_decode(output))[0]
+    except ValueError:
+        return None
+    child = parse_child(raw)
+    return child.conversation_id if child is not None else None
+
+
 # meiva:note
 # Where the parent's `invoke_subagent` call that created `child` is. Its output row is the `GENERIC` row
 # that names the child's id, and the call is `tool_calls[k]` of the nearest earlier `PLANNER_RESPONSE`
@@ -74,7 +104,7 @@ def _spawn_output(row: Mapping[str, object], child: Child) -> str | None:
     content = row.get("content")
     if row.get("type") != "GENERIC" or not isinstance(content, str):
         return None
-    named = child.conversation_id in content and "Created the following subagent" in content
+    named = child.conversation_id in content and _CREATE_RESULT in content
     return content if named else None
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import defaultdict, deque
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -78,6 +79,30 @@ class Trajectory:
 
     def is_reactive_background_idle(self) -> bool:
         return self.is_idle_without_planner() and self.has_live_background_steps()
+
+
+def descendant_ids(payload: Mapping[str, object], parent: str) -> tuple[str, ...]:
+    summaries = payload.get("trajectorySummaries", {})
+    if not is_object_dict(summaries):
+        raise AgyInterfaceError("GetAllCascadeTrajectories returned invalid trajectorySummaries")
+    children: dict[str, list[str]] = defaultdict(list)
+    for candidate, summary in summaries.items():
+        if not is_object_dict(summary) or summary.get("killed") is not False:
+            continue
+        metadata = summary.get("trajectoryMetadata")
+        owner = metadata.get("parentConversationId") if is_object_dict(metadata) else None
+        if isinstance(owner, str) and candidate:
+            children[owner].append(candidate)
+    seen = {parent}
+    queue = deque([parent])
+    descendants: list[str] = []
+    while queue:
+        for candidate in children[queue.popleft()]:
+            if candidate not in seen:
+                seen.add(candidate)
+                descendants.append(candidate)
+                queue.append(candidate)
+    return tuple(descendants)
 
 
 def parse_trajectory(payload: Mapping[str, object]) -> Trajectory:

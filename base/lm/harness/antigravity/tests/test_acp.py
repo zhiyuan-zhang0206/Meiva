@@ -14,11 +14,12 @@ from base.lm.harness.antigravity.foreground import (
     planner_usage,
     turn_usage,
 )
-from base.lm.harness.antigravity.mapping import OutputProjection, TranscriptSnapshot
+from base.lm.harness.antigravity.mapping import OutputProjection
 from base.lm.harness.antigravity.session import ActiveTurn
 from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.tests.support import input_row, release_timer, start
 from base.lm.harness.antigravity.timing_store import timing_path
+from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from base.lm.harness.delivery import HarnessInput, ImageBlock, Reconciliation, TextBlock
 from base.lm.harness.events import (
     AssistantText,

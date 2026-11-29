@@ -5,10 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from base.lm.harness.antigravity.mapping import OutputProjection, TranscriptSnapshot
+from base.lm.harness.antigravity.mapping import OutputProjection
 from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.tests.fake_replay import STREAMING
 from base.lm.harness.antigravity.tests.support import input_row, start
+from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from base.lm.harness.delivery import HarnessInput, TextBlock
 from base.lm.harness.events import AssistantText, TextDelta, TurnCompleted
 
@@ -389,3 +390,49 @@ def test_idle_detached_timer_releases_on_second_turn_after_clean_first_turn() ->
     [emitted] = list(projection.project(rows))
     assert emitted.input_key == "k2" and emitted.notice is None
     assert not projection.pending
+
+
+def _child_notice(sender: str) -> dict[str, object]:
+    return {
+        "type": "SYSTEM_MESSAGE",
+        "content": f"[Message] timestamp=2026-11-29T17:28:00Z sender={sender} priority=MESSAGE_PRIORITY_HIGH content=progress",
+    }
+
+
+def test_in_turn_subagent_replies_stream_while_acp_prompt_is_open() -> None:
+    projection = OutputProjection(0, fences_replay=True, keys=["original", "steer"])
+    rows: list[dict[str, object]] = [
+        input_row("original"),
+        {"step_index": 1, **_tool_planner("invoke_subagent", {"Prompt": "start job"})},
+        {
+            "step_index": 2,
+            "type": "GENERIC",
+            "source": "MODEL",
+            "status": "DONE",
+            "content": 'Created At: 2026-11-29T17:26:00Z\nCreated the following subagent:\n{"conversationId":"spawned"}\nThe subagent will send you a message.',
+        },
+        {"step_index": 3, **_tool_planner("send_message", {"Recipient": "contacted"})},
+        {
+            "step_index": 4,
+            "type": "GENERIC",
+            "source": "MODEL",
+            "status": "DONE",
+            "content": 'Created At: 2026-11-29T17:26:30Z\nMessage sent to "contacted".',
+        },
+        input_row("steer"),
+        _child_notice("spawned"),
+        _planner("First progress reply", 10),
+        _child_notice("contacted"),
+        _planner("Second progress reply", 10),
+        _child_notice("unrelated"),
+        _planner("Ambiguous progress reply", 10),
+    ]
+    projection.pending.extend(
+        map(_chunk, ("First progress reply", "Second progress reply", "Ambiguous progress reply"))
+    )
+    assert [f.input_key for f in projection.project(rows)] == ["steer", "steer"]
+    assert list(projection.pending) == [_chunk("Ambiguous progress reply")]
+
+    projection.close_foreground(["original", "steer"], len(rows), accounted=True)
+    rows.extend((_child_notice("spawned"), _planner("Detached progress reply", 10)))
+    assert not projection.owns(projection.steps(rows)[-1])

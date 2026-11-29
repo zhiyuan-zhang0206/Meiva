@@ -45,12 +45,15 @@ class AntigravityConfig:
     prompt_write_seconds: float = 5.0
     background_reply_seconds: float = BACKGROUND_REPLY_SECONDS
     max_buffered_events: int = 256
+    descendant_rpc_concurrency: int = 4
     # meiva:note
     # Upper bound for extending the foreground stall-watchdog silence floor for one explicit timed
     # `schedule(DurationSeconds=...)` call; defaults to `UNBOUNDED_SCHEDULE_SECONDS` (24h).
     max_schedule_timer_seconds: float = UNBOUNDED_SCHEDULE_SECONDS
 
     def __post_init__(self) -> None:
+        if self.descendant_rpc_concurrency < 1:
+            raise ValueError("descendant_rpc_concurrency must be positive")
         if (
             not math.isfinite(self.max_schedule_timer_seconds)
             or self.max_schedule_timer_seconds <= 0
