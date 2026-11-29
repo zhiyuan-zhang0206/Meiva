@@ -37,6 +37,7 @@ from base.cluster.dataplane.pg_foreground import (
 from base.cluster.dataplane.pg_plan import (
     PG_SHM_MMAP_OK_ON_MACOS,
     PG_TZ_ARGS,
+    THROWAWAY_PG_ARGS,
     build_pg_shm_args,
     build_pg_start_env,
 )
@@ -597,6 +598,21 @@ def _wrap_argv(
     return list(wrapper(argv)) if wrapper is not None else list(argv)
 
 
+def _throwaway_pg_ctl_options(*, port: int, socket_dir: Path) -> str:
+    return " ".join(
+        part
+        for part in (
+            f"-p {port}",
+            "-c listen_addresses=127.0.0.1",
+            f"-c unix_socket_directories={socket_dir}",
+            *THROWAWAY_PG_ARGS,
+            pg_tz_args(),
+            pg_shm_args(),
+        )
+        if part
+    )
+
+
 @contextmanager
 def throwaway_postgres(
     schema_sql: str | None = None,
@@ -666,12 +682,7 @@ def throwaway_postgres(
                                 "listen_addresses=127.0.0.1",
                                 "-c",
                                 f"unix_socket_directories={tmp}",
-                                "-c",
-                                "fsync=off",
-                                "-c",
-                                "full_page_writes=off",
-                                "-c",
-                                "synchronous_commit=off",
+                                *THROWAWAY_PG_ARGS,
                                 *shlex.split(f"{pg_tz_args()} {pg_shm_args()}"),
                             ],
                             command_wrapper,
@@ -701,10 +712,7 @@ def throwaway_postgres(
                                 "60",
                                 "start",
                                 "-o",
-                                f"-p {port} -c listen_addresses=127.0.0.1 "
-                                f"-c unix_socket_directories={tmp} "
-                                "-c fsync=off -c full_page_writes=off -c synchronous_commit=off "
-                                f"{pg_tz_args()} {pg_shm_args()}",
+                                _throwaway_pg_ctl_options(port=port, socket_dir=tmp),
                             ],
                             command_wrapper,
                         ),
