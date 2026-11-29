@@ -125,16 +125,19 @@ class _AttributionCursor:
     notice_carried: bool = False
 
     def on_user_input(self, index: int, row: Frame) -> BackgroundNotice | None:
+        prev_foreground = self.foreground
         prev_boundary = self.boundary
-        crossed = prev_boundary is not None and index >= prev_boundary.next_row
+        crossed = (
+            prev_boundary if prev_boundary is not None and index >= prev_boundary.next_row else None
+        )
         self.input_index = index
         self.foreground = row_input_key(row, self.keys)
         self.boundary = self.boundaries.get(self.foreground or "")
         if self.foreground is None:
             self.commands = None
-        elif self.commands is None or crossed:
+        elif self.commands is None or crossed is not None:
             self.commands = set()
-        effective = prev_boundary if crossed else self._crossed_notice_boundary(index)
+        effective = crossed if crossed is not None else self._crossed_notice_boundary(index)
         self.background = _carry_notice(
             self.background,
             effective,
@@ -146,13 +149,19 @@ class _AttributionCursor:
         if self.background is None:
             self.notice_boundary = None
             self.notice_carried = False
-        elif crossed:
-            self.notice_boundary = prev_boundary
+        elif crossed is not None:
+            self.notice_boundary = crossed if crossed.degraded else None
+            self.notice_carried = True
+        elif prev_foreground is None:
             self.notice_carried = True
         return self.background
 
     def _crossed_notice_boundary(self, index: int) -> ForegroundBoundary | None:
-        if self.notice_boundary is not None and index >= self.notice_boundary.next_row:
+        if (
+            self.notice_boundary is not None
+            and self.notice_boundary.degraded
+            and index >= self.notice_boundary.next_row
+        ):
             return self.notice_boundary
         return None
 

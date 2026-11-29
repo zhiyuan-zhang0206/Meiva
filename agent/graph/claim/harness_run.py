@@ -209,7 +209,7 @@ class ForegroundRun:
         return split_reconciled_for_halt(unsettled, plan)
 
     # meiva:note
-    # Refuse to requeue inputs whose persisted transcript already has assistant text or tool output.
+    # Refuse to requeue inputs whose persisted transcript already has assistant text or tool call.
     async def settle_halted_turn(self, *, turn_id: str | None, reason: str) -> HaltedSettlement:
         committed = pop_committed_for_halt(self._committed_by_turn, turn_id)
         taken_back = self._taken_back_for_abort
