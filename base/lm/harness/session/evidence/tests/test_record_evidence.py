@@ -85,3 +85,11 @@ def test_continuation_requires_distinct_attempt_and_a_single_final_seal() -> Non
         _ = StdinContinuation(cohort, resume, deadline, "unknown", "speculative-seal")
     with pytest.raises(ValueError, match="completed recheck"):
         _ = StdinContinuation(cohort, resume, deadline, "checked")
+
+
+def test_continuation_rejects_an_unknown_state() -> None:
+    cohort = (_queued("A"),)
+    resume = InputAttempt(cohort[0].attempt.binding, "resume", continuation_key(cohort))
+    raw = "invalid"
+    with pytest.raises(ValueError, match="continuation state"):
+        _ = StdinContinuation(cohort, resume, datetime(2026, 11, 30, tzinfo=UTC), raw)  # pyright: ignore[reportArgumentType]

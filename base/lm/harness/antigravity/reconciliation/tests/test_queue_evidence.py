@@ -42,3 +42,20 @@ def test_queue_read_failure_and_wrong_key_never_support_adoption(tmp_path: Path)
     bad_index = inspect_antigravity_queue(directory, message_id, original, max_bytes=16_384)
     assert bad_index.output == Indeterminate("unreadable")
     assert bad_index.adoption is None
+
+
+def test_duplicate_key_in_delivered_and_waiting_files_defers_adoption(tmp_path: Path) -> None:
+    session = "conversation-1"
+    directory = queue_dir(home_with_queue(tmp_path), session)
+    waiting = UUID("22222222-bbbb-4bbb-8bbb-222222222222")
+    delivered = UUID("11111111-aaaa-4aaa-8aaa-111111111111")
+    payload = (directory / f"{waiting}.json").read_bytes()
+    _ = (directory / f"{delivered}.json").write_bytes(payload)
+    original = InputAttempt(RecordBinding("binding", session, 1), "original", "k-waiting")
+    for message in (waiting, delivered):
+        evidence = inspect_antigravity_queue(directory, message, original, max_bytes=16_384)
+        assert evidence.delivery == "unknown"
+        assert evidence.adoption is None
+    partial = inspect_antigravity_queue(directory, waiting, original, max_bytes=450)
+    assert partial.output == Indeterminate("over_budget")
+    assert partial.adoption is None

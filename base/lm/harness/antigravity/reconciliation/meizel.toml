@@ -11,8 +11,8 @@ exports = ["opening.py", "output_evidence.py", "queue_evidence.py", "queue_files
 "tests" = ["queue_evidence.py", "judge.py", "payload.py", "queue_files.py"]
 
 [purity]
-"output_evidence.py" = { mode = "off", why = "reads the native transcript at an explicit path and validates a supplied transport receipt" }
-"queue_evidence.py" = { mode = "off", why = "reads the queue payload and read index at explicit paths" }
+"output_evidence.py" = { mode = "off", why = "reads the native transcript at an explicit path for heuristic input candidates" }
+"queue_evidence.py" = { mode = "off", why = "takes a bounded snapshot of the conversation queue and read index at explicit paths" }
 "." = "strict"
 "__init__.py" = "strict"
 "judge.py" = "strict"

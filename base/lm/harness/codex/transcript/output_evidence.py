@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict
@@ -40,7 +40,8 @@ def inspect_codex(
     max_bytes: int,
     receipt: CodexInputReceipt | None = None,
 ) -> ReconciledInput:
-    record = read_record(path, max_bytes=max_bytes)
+    compressed = path is not None and path.name.endswith(".jsonl.zst")
+    record = read_record(path, max_bytes=max_bytes, compressed=compressed)
     if isinstance(record, Indeterminate):
         return ReconciledInput(attempt, "unknown", record)
     rows = record.rows
@@ -106,6 +107,8 @@ class _Turn:
     seal: str | None = None
     unattributed_output: bool = False
     raw_user_seen: bool = False
+    foreign_roots: dict[str, str] = field(default_factory=dict)
+    later_root_started: bool = False
 
 
 def _segment(rows: Sequence[RecordRow], anchor: CodexInputReceipt) -> _Segment | Indeterminate:
@@ -123,18 +126,54 @@ def _segment(rows: Sequence[RecordRow], anchor: CodexInputReceipt) -> _Segment |
 def _observe(turn: _Turn, row: RecordRow, anchor: CodexInputReceipt) -> bool:
     payload = _payload(row)
     kind = row.fields.get("type")
-    if kind == "event_msg" and payload.get("turn_id") == anchor.turn_id:
-        return _turn_event(turn, row, payload, anchor)
-    if not turn.started or turn.seal:
+    if kind == "event_msg":
+        native_turn = payload.get("turn_id")
+        if native_turn == anchor.turn_id:
+            return _turn_event(turn, row, payload, anchor)
+        if isinstance(native_turn, str) and native_turn:
+            return _foreign_event(turn, payload, native_turn, anchor.turn_id)
+    if not turn.started or turn.later_root_started:
         return True
     if kind == "response_item":
         return _observe_response(turn, row, payload)
     if kind == "event_msg":
-        return isinstance(payload.get("turn_id"), str) or payload.get("type") in (
-            "token_count",
-            "thread_settings_applied",
-        )
+        return payload.get("type") in ("token_count", "thread_settings_applied")
     return kind in ("turn_context", "world_state", "token_usage_record")
+
+
+def _foreign_event(turn: _Turn, event: Mapping[str, object], native_turn: str, target: str) -> bool:
+    if event.get("type") == "task_started":
+        root = _foreign_root(turn, event, native_turn, target)
+        if root is not None and native_turn not in turn.foreign_roots:
+            turn.foreign_roots[native_turn] = root
+            if turn.seal and root == native_turn:
+                turn.later_root_started = True
+            return True
+        return not turn.started and event.get("root_turn_id") != target
+    root = turn.foreign_roots.get(native_turn)
+    if root is not None:
+        return event.get("root_turn_id", root) == root
+    return not turn.started and event.get("root_turn_id") != target
+
+
+def _foreign_root(
+    turn: _Turn, event: Mapping[str, object], native_turn: str, target: str
+) -> str | None:
+    if _is_parent_start(event, native_turn):
+        return native_turn
+    source, root = event.get("turn_attribution"), event.get("root_turn_id")
+    if not isinstance(root, str) or not is_object_dict(source):
+        return None
+    parent = source.get("parent_turn_id")
+    if (
+        isinstance(parent, str)
+        and parent != native_turn
+        and source.get("turn_id") == native_turn
+        and source.get("root_turn_id") == root
+        and (turn.foreign_roots.get(parent) == root or (turn.started and root == parent == target))
+    ):
+        return root
+    return None
 
 
 def _observe_response(turn: _Turn, row: RecordRow, payload: Mapping[str, object]) -> bool:
@@ -168,16 +207,28 @@ def _turn_event(
             return False
         turn.started = True
         return True
-    if not turn.started or turn.seal:
+    if not turn.started or event.get("root_turn_id", anchor.turn_id) != anchor.turn_id:
         return False
     if kind in ("task_complete", "turn_aborted"):
-        if not turn.input_seen or event.get("root_turn_id", anchor.turn_id) != anchor.turn_id:
-            return False
-        turn.seal = f"codex:{row.offset}"
-        return True
-    if kind != "item_completed" or event.get("root_turn_id", anchor.turn_id) != anchor.turn_id:
+        return _seal_turn(turn, row, event)
+    if kind != "item_completed":
         return False
-    return _turn_item(turn, row, _item(event), anchor)
+    item = _item(event)
+    if turn.seal and item.get("type") != "CommandExecution":
+        return False
+    return _turn_item(turn, row, item, anchor)
+
+
+def _seal_turn(turn: _Turn, row: RecordRow, event: Mapping[str, object]) -> bool:
+    if not turn.input_seen or turn.seal:
+        return False
+    summary = event.get("last_agent_message")
+    if summary is not None and not isinstance(summary, str):
+        return False
+    if summary and summary.strip():
+        turn.unattributed_output = True
+    turn.seal = f"codex:{row.offset}"
+    return True
 
 
 def _turn_item(

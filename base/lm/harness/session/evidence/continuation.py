@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from typing import Literal, get_args
 
 from base.lm.harness.session.evidence.model import InputAttempt, PersistedUndelivered
 
@@ -19,12 +19,15 @@ def continuation_key(originals: tuple[PersistedUndelivered, ...]) -> str:
     return f"reconciled-resume-{digest.hexdigest()}"
 
 
+ContinuationState = Literal["planned", "dispatching", "receipt", "unknown", "checked"]
+
+
 @dataclass(frozen=True, slots=True)
 class StdinContinuation:
     originals: tuple[PersistedUndelivered, ...]
     resume: InputAttempt
     deadline: datetime
-    state: Literal["planned", "dispatching", "receipt", "unknown", "checked"] = "planned"
+    state: ContinuationState = "planned"
     recheck_seal: str | None = None
 
     def __post_init__(self) -> None:
@@ -41,6 +44,8 @@ class StdinContinuation:
             raise ValueError("A continuation requires its own stable key and attempt")
         for item in self.originals:
             self._validate_original(item)
+        if self.state not in get_args(ContinuationState):
+            raise ValueError("Unknown continuation state")
         if (self.state == "checked") != bool(self.recheck_seal):
             raise ValueError("Only a completed recheck carries a seal")
 

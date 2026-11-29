@@ -7,9 +7,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from stat import S_ISREG
 
+from zstandard import ZstdError
+
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.harness.session.evidence.model import Indeterminate
+from base.lm.harness.session.transcript.record_file import (
+    RecordReadBudgetError,
+    decode_zstd_record,
+)
 
 # meiva:link base/lm/harness/docs/input-output-evidence.md
 
@@ -21,7 +27,7 @@ class RecordRow:
     fields: Mapping[str, object]
 
 
-def _signature(info: os.stat_result) -> tuple[int, ...]:
+def file_signature(info: os.stat_result) -> tuple[int, ...]:
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
@@ -35,12 +41,12 @@ def read_bytes(path: Path, max_bytes: int) -> bytes | Indeterminate:
         if before.st_size > max_bytes:
             return Indeterminate("over_budget")
         with path.open("rb") as handle:
-            if _signature(before) != _signature(os.fstat(handle.fileno())):
+            if file_signature(before) != file_signature(os.fstat(handle.fileno())):
                 return Indeterminate("source_changed")
             data = handle.read(before.st_size)
-            if _signature(before) != _signature(os.fstat(handle.fileno())):
+            if file_signature(before) != file_signature(os.fstat(handle.fileno())):
                 return Indeterminate("source_changed")
-        if _signature(before) != _signature(path.stat()) or len(data) != before.st_size:
+        if file_signature(before) != file_signature(path.stat()) or len(data) != before.st_size:
             return Indeterminate("source_changed")
     except OSError:
         return Indeterminate("unreadable")
@@ -71,15 +77,23 @@ def jsonl_rows(data: bytes) -> tuple[RecordRow, ...] | Indeterminate:
 
 @dataclass(frozen=True, slots=True)
 class RecordSnapshot:
-    data: bytes
     rows: tuple[RecordRow, ...]
 
 
-def read_record(path: Path | None, *, max_bytes: int) -> RecordSnapshot | Indeterminate:
+def read_record(
+    path: Path | None, *, max_bytes: int, compressed: bool = False
+) -> RecordSnapshot | Indeterminate:
     if path is None:
         return Indeterminate("unreadable")
     data = read_bytes(path, max_bytes)
     if isinstance(data, Indeterminate):
         return data
+    if compressed:
+        try:
+            data = decode_zstd_record(data, max_bytes)
+        except RecordReadBudgetError:
+            return Indeterminate("over_budget")
+        except ZstdError:
+            return Indeterminate("unreadable")
     rows = jsonl_rows(data)
-    return rows if isinstance(rows, Indeterminate) else RecordSnapshot(data, rows)
+    return rows if isinstance(rows, Indeterminate) else RecordSnapshot(rows)

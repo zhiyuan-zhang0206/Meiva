@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict
@@ -27,6 +27,7 @@ class _Input:
     position: int
     uuid: str
     joined: bool
+    prompt_id: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +48,7 @@ def inspect_claude(path: Path | None, attempt: InputAttempt, *, max_bytes: int) 
     if anchor.joined:
         return ReconciledInput(attempt, "in_context", Indeterminate("ambiguous"), attribution)
     try:
-        segment = _segment(rows[anchor.position + 1 :], anchor.uuid, attempt.binding.session)
+        segment = _segment(rows[anchor.position + 1 :], anchor, attempt.binding.session)
     except (TypeError, ValueError, OverflowError):
         return ReconciledInput(attempt, "unknown", Indeterminate("unreadable"))
     if isinstance(segment, Indeterminate):
@@ -77,46 +78,96 @@ def _input(rows: Sequence[RecordRow], attempt: InputAttempt) -> _Input | None:
             and uuid
             and any(isinstance(entry, HumanInput) and entry.wire_id == wanted for entry in entries)
         ):
-            found.append(_Input(position, uuid, fields.get("type") == "attachment"))
+            prompt = fields.get("promptId")
+            found.append(
+                _Input(
+                    position,
+                    uuid,
+                    fields.get("type") == "attachment",
+                    prompt if isinstance(prompt, str) else None,
+                )
+            )
     return found[0] if len(found) == 1 else None
 
 
 @dataclass(slots=True)
 class _ParentChain:
     ancestors: set[str]
+    message_ids: set[str] = field(default_factory=set)
     output: str | None = None
     seal: TurnEnd | None = None
     seal_uuid: str | None = None
     final_message: str | None = None
 
 
-def _segment(rows: Sequence[RecordRow], anchor: str, session: str) -> _Segment | Indeterminate:
-    chain = _ParentChain({anchor})
-    for row in rows:
+def _segment(rows: Sequence[RecordRow], anchor: _Input, session: str) -> _Segment | Indeterminate:
+    chain = _ParentChain({anchor.uuid})
+    for position, row in enumerate(rows):
         fields = row.fields
         _, entries = parse_row(ParseState(), fields, line=row.offset)
-        if any(isinstance(entry, HumanInput) for entry in entries):
-            return _close_chain(chain, fields, session)
+        successor = next((entry for entry in entries if isinstance(entry, HumanInput)), None)
+        if successor is not None:
+            if not _independent_successor(
+                chain, fields, successor, anchor, session
+            ) or _has_late_rows(chain, rows[position + 1 :], successor.wire_id, session):
+                return Indeterminate("ambiguous")
+            break
         if not _observe(chain, fields, entries, session):
             return Indeterminate("ambiguous")
-    if chain.seal is not None and chain.output is not None:
-        return _Segment(chain.output, chain.seal.key)
-    return Indeterminate("unsealed")
-
-
-def _close_chain(
-    chain: _ParentChain, next_input: Mapping[str, object], session: str
-) -> _Segment | Indeterminate:
+    else:
+        if chain.output is None:
+            return Indeterminate("unsealed")
     if chain.seal is None:
-        return Indeterminate("ambiguous")
-    if chain.output is None and (
-        next_input.get("type") != "user"
-        or next_input.get("sessionId") != session
-        or next_input.get("isSidechain") is not False
-        or next_input.get("parentUuid") != chain.seal_uuid
-    ):
-        return Indeterminate("ambiguous")
+        return Indeterminate("unsealed")
     return _Segment(chain.output, chain.seal.key)
+
+
+def _independent_successor(
+    chain: _ParentChain,
+    fields: Mapping[str, object],
+    successor: HumanInput,
+    anchor: _Input,
+    session: str,
+) -> bool:
+    return (
+        chain.seal is not None
+        and fields.get("type") == "user"
+        and not successor.joined_running_turn
+        and (anchor.prompt_id is None or successor.turn != anchor.prompt_id)
+        and successor.wire_id is not None
+        and bool(successor.wire_id)
+        and successor.wire_id == fields.get("uuid")
+        and _belongs(fields, session, chain.ancestors, successor.wire_id)
+        and fields.get("parentUuid") == chain.seal_uuid
+    )
+
+
+def _has_late_rows(
+    chain: _ParentChain, rows: Sequence[RecordRow], successor_uuid: str | None, session: str
+) -> bool:
+    for row in rows:
+        fields = row.fields
+        if fields.get("sessionId") != session:
+            continue
+        uuid, parent = fields.get("uuid"), fields.get("parentUuid")
+        message_id = _assistant_message_id(fields)
+        if (
+            uuid == successor_uuid
+            or (isinstance(uuid, str) and uuid in chain.ancestors)
+            or (isinstance(parent, str) and parent in chain.ancestors)
+            or (message_id is not None and message_id in chain.message_ids)
+        ):
+            return True
+    return False
+
+
+def _assistant_message_id(fields: Mapping[str, object]) -> str | None:
+    message = fields.get("message")
+    if fields.get("type") == "assistant" and is_object_dict(message):
+        identifier = message.get("id")
+        if isinstance(identifier, str) and identifier:
+            return identifier
+    return None
 
 
 def _observe(
@@ -130,8 +181,9 @@ def _observe(
     if any(isinstance(entry, Anomaly) for entry in entries):
         return False
     chain.ancestors.add(uuid)
-    message = fields.get("message")
-    message_id = message.get("id") if is_object_dict(message) else None
+    message_id = _assistant_message_id(fields)
+    if message_id is not None:
+        chain.message_ids.add(message_id)
     if _new_assistant_message_after_seal(chain, fields, message_id):
         return False
     chain.output = chain.output or output_key(entries)
@@ -140,7 +192,7 @@ def _observe(
 
 
 def _new_assistant_message_after_seal(
-    chain: _ParentChain, fields: Mapping[str, object], message_id: object
+    chain: _ParentChain, fields: Mapping[str, object], message_id: str | None
 ) -> bool:
     return (
         chain.seal is not None
@@ -154,9 +206,9 @@ def _observe_end(
     fields: Mapping[str, object],
     entries: Sequence[AnyEntry],
     uuid: str,
-    message_id: object,
+    message_id: str | None,
 ) -> None:
-    if fields.get("isAbortedMidStream") is True or not isinstance(message_id, str):
+    if fields.get("isAbortedMidStream") is True or message_id is None:
         return
     for entry in entries:
         if isinstance(entry, TurnEnd):
