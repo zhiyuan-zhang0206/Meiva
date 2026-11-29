@@ -15,13 +15,12 @@ import {
   captureCompactTransition,
   type CompactTransitionBuffer,
 } from "../layout/compact-transition";
-import { dropLiveOverlays, isLiveOverlayId } from "../fold";
+import { dropLiveOverlays, isLiveOverlayId, sortPreservingEphemeralMarkers } from "../fold";
 import {
   clearCodeClocks,
   freezeExecClocks,
   freezeReasoningClocks,
   mergeSnapshotWithStreaming,
-  sortByItemId,
 } from "../fold/timeline";
 import {
   type TimelineState,
@@ -200,7 +199,7 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
       const localBase = crossedCompact
         ? []
         : disjointGap
-          ? held.filter((it) => Boolean(it.partial) || it.item_id.startsWith("_marker."))
+          ? held.filter((it) => Boolean(it.partial))
           : held;
       const merged = mergeSnapshotWithStreaming(
         localBase,
@@ -293,7 +292,9 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
         announceCompactDisplayChange(s, null);
         return { hasMoreOlder: false, loadingOlder: false, compactBuffer: null };
       }
-      const merged = fresh.length ? sortByItemId([...fresh, ...s.items]) : s.items;
+      const merged = fresh.length
+        ? sortPreservingEphemeralMarkers([...fresh, ...s.items], s.items)
+        : s.items;
       const compactBuffer = s.compactBuffer &&
         (canonicalCoversBuffer(s.compactBuffer, merged) || !hasMoreOlder)
           ? null
