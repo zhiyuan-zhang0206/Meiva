@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from base.lm.harness.antigravity.mapping import OutputProjection
+from base.lm.harness.antigravity.mapping import OutputProjection, TranscriptSnapshot
+from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.tests.fake_replay import STREAMING
 from base.lm.harness.antigravity.tests.support import input_row, start
 from base.lm.harness.delivery import HarnessInput, TextBlock
@@ -182,23 +183,94 @@ def test_degraded_prior_turn_notice_does_not_poison_turns_after_a_clean_turn() -
     assert not projection.pending
 
 
-def test_terminated_detached_scheduled_wake_does_not_carry_across_steered_user_input() -> None:
+def test_closed_steered_turn_preserves_in_turn_commands_and_does_not_starve_next_turn() -> None:
+    projection = OutputProjection(0, fences_replay=True, keys=["k1", "k2", "k3"])
+    rows: list[dict[str, object]] = [
+        input_row("k1"),
+        _tool_planner("run_command", {"CommandLine": "train.sh"}),
+        _background_launch(10),
+        _planner("MEIVA_DISPLAY_TO_USER\nJob started", 10),
+        input_row("k2"),
+        {
+            "type": "SYSTEM_MESSAGE",
+            "content": (
+                "[Message] timestamp=2026-11-29T07:44:25Z sender=conv/task-10 "
+                "priority=MESSAGE_PRIORITY_HIGH "
+                "content=Background command is still running after 300s: train.sh"
+            ),
+        },
+        _tool_planner("schedule", {"DurationSeconds": 600, "Prompt": "check job"}),
+        _background_launch(14),
+        {
+            "type": "SYSTEM_MESSAGE",
+            "content": (
+                "[Message] timestamp=2026-11-29T07:54:25Z sender=conv/task-14 "
+                "priority=MESSAGE_PRIORITY_HIGH content=check job"
+            ),
+        },
+        _planner("MEIVA_DISPLAY_TO_USER\nTurn 1 done", 20),
+    ]
+    projection.close_foreground(["k1", "k2"], len(rows), accounted=True, degraded=False)
+    assert projection.pending_notices(rows) == set()
+
+    rows.extend((input_row("k3"), _planner("MEIVA_DISPLAY_TO_USER\nTurn 2 live", 30)))
+    steps = projection.steps(rows)
+    assert all(step.notice is None and projection.owns(step) for step in steps)
+    assert projection.pending_notices(rows) == set()
+
+    projection.pending.append(_chunk("MEIVA_DISPLAY_TO_USER\nTurn 2 live"))
+    [emitted] = list(projection.project(rows))
+    assert emitted.input_key == "k3" and emitted.notice is None
+    assert not projection.pending
+
+
+def test_three_steer_closed_turn_keeps_unanswered_detached_timer_for_background_reply(
+    tmp_path: Path,
+) -> None:
+    projection = OutputProjection(0, fences_replay=True, keys=["k1", "k2", "k3"])
+    rows: list[dict[str, object]] = [
+        input_row("k1"),
+        _native_notice(99),
+        _planner("K1 reply", 10),
+        input_row("k2"),
+        _planner("K2 reply", 15),
+        input_row("k3"),
+        _planner("K3 reply", 20),
+    ]
+    projection.close_foreground(["k1", "k2", "k3"], len(rows), accounted=True, degraded=False)
+    rows.append(_planner("DETACHED TIMER REPLY", 99))
+    transcript = TranscriptSnapshot(rows, tuple(range(len(rows))))
+    replies = list(projection.background_replies(transcript, "conv", SubagentReader(tmp_path)))
+    assert len(replies) == 1
+    assert replies[0].notice.sender == "conv/task-99"
+    assert replies[0].steps[-1].row["content"] == "DETACHED TIMER REPLY"
+
+
+def test_blank_reply_and_steer_do_not_drop_unanswered_detached_timer() -> None:
     projection = OutputProjection(0, fences_replay=True, keys=["k1", "k2"])
     rows: list[dict[str, object]] = [
         input_row("k1"),
-        _planner("K1 reply", 10),
+        {
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "content": "",
+            "input_tokens": 5,
+            "output_tokens": 0,
+        },
         _native_notice(99),
-        _planner("TIMER DONE", 15),
+        _planner("K1 real reply", 10),
         input_row("k2"),
-        _planner("K2 live reply", 20),
+        _planner("DETACHED TIMER ACTUAL REPLY", 20),
     ]
-    k2_step = projection.steps(rows)[-1]
-    assert k2_step.input_key == "k2" and k2_step.notice is None and projection.owns(k2_step)
+    steps = projection.steps(rows)
+    timer_step = steps[-1]
+    assert timer_step.input_key == "k2"
+    assert timer_step.notice is not None and timer_step.notice.sender == "conv/task-99"
+    assert not projection.owns(timer_step)
 
-    projection.pending.append(_chunk("K2 live reply"))
-    [emitted] = list(projection.project(rows))
-    assert emitted.input_key == "k2" and emitted.notice is None
-    assert not projection.pending
+    projection.pending.append(_chunk("DETACHED TIMER ACTUAL REPLY"))
+    assert list(projection.project(rows)) == []
+    assert len(projection.pending) == 1
 
 
 def test_repeated_identical_tool_calls_project_in_order_for_same_owner_but_block_ambiguous_owners() -> (

@@ -122,60 +122,50 @@ class _AttributionCursor:
     notice_boundary: ForegroundBoundary | None = None
     boundary: ForegroundBoundary | None = None
     commands: set[str] | None = None
-    input_had_terminal_before_notice: bool = False
-    terminals_after_notice: int = 0
-    notice_terminated: bool = False
     notice_carried: bool = False
 
     def on_user_input(self, index: int, row: Frame) -> BackgroundNotice | None:
         prev_boundary = self.boundary
+        crossed = prev_boundary is not None and index >= prev_boundary.next_row
         self.input_index = index
         self.foreground = row_input_key(row, self.keys)
         self.boundary = self.boundaries.get(self.foreground or "")
         if self.foreground is None:
             self.commands = None
-        elif self.commands is None or prev_boundary is not None:
+        elif self.commands is None or crossed:
             self.commands = set()
-        effective = prev_boundary if prev_boundary is not None else self.notice_boundary
+        effective = prev_boundary if crossed else self._crossed_notice_boundary(index)
         self.background = _carry_notice(
             self.background,
             effective,
             self.answered_at,
             index,
             carry_scheduled_notices=self.carry_scheduled_notices,
-            notice_terminated=self.notice_terminated,
             notice_carried=self.notice_carried,
         )
-        if self.background is not None and prev_boundary is not None:
+        if self.background is None:
+            self.notice_boundary = None
+            self.notice_carried = False
+        elif crossed:
             self.notice_boundary = prev_boundary
-        self.notice_carried = self.background is not None
-        self.input_had_terminal_before_notice = False
-        self.terminals_after_notice = 0
-        self.notice_terminated = False
+            self.notice_carried = True
         return self.background
+
+    def _crossed_notice_boundary(self, index: int) -> ForegroundBoundary | None:
+        if self.notice_boundary is not None and index >= self.notice_boundary.next_row:
+            return self.notice_boundary
+        return None
 
     def on_notice(self, notice: BackgroundNotice) -> BackgroundNotice | None:
         if notice.belongs_to_open_foreground(self.commands, self.boundary):
             return None
         self.background = notice
         self.notice_boundary = self.boundary
-        self.terminals_after_notice = 0
-        self.notice_terminated = False
         self.notice_carried = False
         return notice
 
     def on_planner(self, index: int, row: Frame) -> PlannerRow:
-        step = PlannerRow(index, row, self.foreground, self.background, self.input_index)
-        if step.terminal:
-            if self.background is None:
-                self.input_had_terminal_before_notice = True
-            else:
-                self.terminals_after_notice += 1
-                if self.terminals_after_notice >= (
-                    1 if self.input_had_terminal_before_notice else 2
-                ):
-                    self.notice_terminated = True
-        return step
+        return PlannerRow(index, row, self.foreground, self.background, self.input_index)
 
 
 def planner_rows(
@@ -226,15 +216,12 @@ def _carry_notice(
     marker_index: int,
     *,
     carry_scheduled_notices: bool,
-    notice_terminated: bool = False,
     notice_carried: bool = False,
 ) -> BackgroundNotice | None:
     if notice is None or answered_at.get(notice.index, marker_index) < marker_index:
         return None
     if carry_scheduled_notices and notice.cause is HarnessCause.SCHEDULED_WAKE:
-        if boundary is None:
-            return None if notice_terminated else notice
-        if not boundary.degraded and (notice_carried or notice_terminated):
+        if boundary is not None and not boundary.degraded and notice_carried:
             return None
         return notice
     return notice if boundary is not None and boundary.degraded else None

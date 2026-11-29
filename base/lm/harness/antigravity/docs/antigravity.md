@@ -135,8 +135,9 @@ and across the immediately following input marker; once a subsequent turn closes
 cleanly (non-degraded), that degraded boundary no longer carries the old notice
 into later turns. Native usage is uncertain when unresolved
 earlier steps could belong to that reply. Otherwise an unanswered detached
-scheduled-wake notice stays provisional across steer markers until it terminates
-before a later marker or a verified detached terminal precedes the marker. A new input with one terminal can confirm the unique ordered subset
+scheduled-wake notice stays provisional across steer markers within the same
+turn until a verified detached terminal precedes a later marker or a subsequent
+non-degraded foreground turn closes. A new input with one terminal can confirm the unique ordered subset
 that matches its ACP receipt when every provisional row comes from a carried
 notice. Receipt matches must identify exactly one foreground span before text
 can corroborate a carried terminal. Equal-usage candidates remain unresolved

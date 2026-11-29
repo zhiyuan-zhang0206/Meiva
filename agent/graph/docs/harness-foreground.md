@@ -178,9 +178,9 @@ rows (`requeued_inbound_ids=()`) and still finishes flushing the timeline and tr
 raising `HarnessTurnHaltedError` (never stamping `last_turn_fatal_at` for the corpse reaper). Before requeuing any
 input when `has_delivered_output` is `False`, `harness_turn` also inspects the harness's persisted transcript record
 (single source of truth) backwards up to 4 MiB: any input whose `HumanInput` row is already followed by non-empty
-`AgentText`, `ToolCall`, or `ToolResult` entries is never requeued (remaining `done`, or committed via
+`AgentText` or `ToolCall` entries is never requeued (remaining `done`, or committed via
 `commit_reconciled` if still `claimed`, with a final timeline sink flush and `after_output=True` when nothing remains
-to requeue). Only inputs with no subsequent assistant output or tool activity in the persisted transcript are safely
+to requeue). Only inputs with no subsequent assistant text or tool call in the persisted transcript are safely
 handed back to `pending`. When an adapter knows
 an open turn awaiting a reply is legitimately silent (for example, Antigravity's explicit timed
 `schedule(DurationSeconds=...)` tool called before any reply), `TurnEngine.silence_floor_monotonic()` supplies the

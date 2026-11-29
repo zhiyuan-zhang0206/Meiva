@@ -54,7 +54,7 @@ from base.lm.harness import (
 )
 from base.lm.harness.engine import HarnessTurn, TimingRefreshing
 from base.lm.harness.registry import FileSessionRegistry
-from base.lm.harness.session.transcript.entries import AgentText, HumanInput, ToolCall, ToolResult
+from base.lm.harness.session.transcript.entries import AgentText, HumanInput, ToolCall
 from base.lm.harness.session.transcript.record_file import (
     BLOCK_BYTES,
     FileRow,
@@ -713,7 +713,7 @@ class ReadTimelineSink:
         workspace = workspace_dir(self._agent_id, home=self._ctx.require_meiva_home())
 
         def _scan() -> frozenset[str]:
-            path = session_file(self._harness, environ, workspace, sid)
+            path = self._find_session_file(self._harness, environ, workspace, sid)
             if path is None:
                 return frozenset()
             return recorded_output_keys_in_file(
@@ -739,7 +739,7 @@ RECORD_OUTPUT_SCAN_BYTES = 4 * 1024 * 1024
 def _has_recorded_output(entry: object) -> bool:
     if isinstance(entry, AgentText):
         return bool(entry.text.strip())
-    return isinstance(entry, (ToolCall, ToolResult))
+    return isinstance(entry, ToolCall)
 
 
 def _scan_block_for_output(
@@ -781,12 +781,13 @@ def recorded_output_keys_in_file(
     saw_output = False
     while cursor > floor and remaining:
         block = file.rows_before(cursor, want=BLOCK_BYTES)
-        if not block.rows or block.start >= cursor:
+        if block.start >= cursor:
             break
-        entries = entry_reader(harness, unread).entries(block.rows)
-        saw_output = _scan_block_for_output(
-            entries, remaining, wire_to_key, answered, saw_output=saw_output
-        )
+        if block.rows:
+            entries = entry_reader(harness, unread).entries(block.rows)
+            saw_output = _scan_block_for_output(
+                entries, remaining, wire_to_key, answered, saw_output=saw_output
+            )
         cursor = block.start
     return frozenset(answered)
 

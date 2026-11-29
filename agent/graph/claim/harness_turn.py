@@ -193,7 +193,7 @@ async def _settle_halted_turn(
     turn_id = exc.turn_id if isinstance(exc, HarnessTurnFaultedError) else None
     settlement = await run.settle_halted_turn(turn_id=turn_id, reason=reason)
     if settlement.answered_in_record:
-        projector.post(partial(projector.sink.finish, error=str(exc)))
+        projector.post(projector.sink.finish)
         logger.warning(
             "persisted harness transcript already contains output for halted-turn input(s); "
             "refusing to requeue",

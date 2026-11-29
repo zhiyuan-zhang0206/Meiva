@@ -336,7 +336,7 @@ def test_recorded_output_keys_in_file_across_harnesses(tmp_path: Path) -> None:
         },
         {
             "type": "ERROR_MESSAGE",
-            "status": "ERROR",
+            "status": "DONE",
             "created_at": stamp,
             "step_index": 5,
             "error": "Individual quota reached.",
@@ -485,3 +485,122 @@ def test_recorded_output_keys_in_file_across_harnesses(tmp_path: Path) -> None:
         RecordFile(codex_file),
         ["inbound-20", "inbound-21"],
     ) == frozenset({"inbound-20"})
+
+
+def test_tool_result_from_earlier_input_does_not_mark_steered_input_as_answered(
+    tmp_path: Path,
+) -> None:
+    stamp = datetime.now(UTC).isoformat()
+
+    agy_file = tmp_path / "agy-steer" / "transcript_full.jsonl"
+    agy_file.parent.mkdir(parents=True)
+    agy_rows = [
+        {
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": stamp,
+            "step_index": 1,
+            "content": sent_request(agy_file, "inbound-A", "run slow command"),
+        },
+        {
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": stamp,
+            "step_index": 2,
+            "tool_calls": [{"name": "run_command", "args": {"CommandLine": "sleep 60"}}],
+        },
+        {
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": stamp,
+            "step_index": 3,
+            "content": sent_request(agy_file, "inbound-B", "steered follow-up"),
+        },
+        {
+            "type": "GENERIC",
+            "status": "DONE",
+            "created_at": stamp,
+            "step_index": 4,
+            "content": "Command exited with code 0.",
+        },
+    ]
+    _ = agy_file.write_text("".join(json.dumps(row) + "\n" for row in agy_rows), encoding="utf-8")
+    assert recorded_output_keys_in_file(
+        Harness.ANTIGRAVITY.value,
+        AntigravityRecordFile(agy_file),
+        ["inbound-A", "inbound-B"],
+    ) == frozenset({"inbound-A"})
+
+    claude_file = tmp_path / "claude-steer.jsonl"
+    claude_rows = [
+        {
+            "type": "user",
+            "uuid": key_uuid("inbound-A"),
+            "promptId": "p1",
+            "timestamp": stamp,
+            "isSidechain": False,
+            "sessionId": "s1",
+            "cwd": str(tmp_path),
+            "message": {"role": "user", "content": "run slow command"},
+        },
+        {
+            "type": "assistant",
+            "uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "timestamp": stamp,
+            "isSidechain": False,
+            "sessionId": "s1",
+            "cwd": str(tmp_path),
+            "message": {
+                "id": "msg_1",
+                "model": "claude-sonnet-5-5",
+                "role": "assistant",
+                "stop_reason": "tool_use",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_slow_1",
+                        "name": "Bash",
+                        "input": {"command": "sleep 60"},
+                    }
+                ],
+            },
+        },
+        {
+            "type": "user",
+            "uuid": key_uuid("inbound-B"),
+            "promptId": "p2",
+            "timestamp": stamp,
+            "isSidechain": False,
+            "sessionId": "s1",
+            "cwd": str(tmp_path),
+            "message": {"role": "user", "content": "steered follow-up"},
+        },
+        {
+            "type": "user",
+            "uuid": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            "promptId": "p1",
+            "timestamp": stamp,
+            "isSidechain": False,
+            "sessionId": "s1",
+            "cwd": str(tmp_path),
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "toolu_slow_1",
+                        "content": "done",
+                        "is_error": False,
+                    }
+                ],
+            },
+        },
+    ]
+    _ = claude_file.write_text(
+        "".join(json.dumps(row) + "\n" for row in claude_rows), encoding="utf-8"
+    )
+    assert recorded_output_keys_in_file(
+        Harness.CLAUDE_CODE.value,
+        RecordFile(claude_file),
+        ["inbound-A", "inbound-B"],
+    ) == frozenset({"inbound-A"})
