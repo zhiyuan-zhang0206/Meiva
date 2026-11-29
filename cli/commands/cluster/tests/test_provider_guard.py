@@ -71,8 +71,9 @@ def _quota_halt(
     streak: int,
     hours_ago: float,
     reason: str = HALT_REASON_QUOTA_EXHAUSTED,
+    status: str = "idling",
 ) -> int:
-    agent_id = live_agent(conn)
+    agent_id = live_agent(conn, status=status)
     conn.execute(
         "UPDATE agents_meta SET permanent_reject_streak = %s, last_permanent_reject_reason = %s "
         "WHERE id = %s",
@@ -87,8 +88,10 @@ def _quota_halt(
     return agent_id
 
 
-def _halt(conn: psycopg.Connection, *, streak: int, hours_ago: float) -> int:
-    agent_id = live_agent(conn)
+def _halt(
+    conn: psycopg.Connection, *, streak: int, hours_ago: float, status: str = "idling"
+) -> int:
+    agent_id = live_agent(conn, status=status)
     conn.execute(
         "UPDATE agents_meta SET permanent_reject_streak = %s, "
         "last_turn_fatal_at = now() - make_interval(secs => %s) WHERE id = %s",
@@ -189,6 +192,35 @@ def test_agents_halted_by_a_stalled_harness_turn_are_counted_apart(
 
     assert halted_agents(24.0, database_factory=operator_database) == HaltedAgents(1, 1, 1)
     assert halted_agents(48.0, database_factory=operator_database) == HaltedAgents(1, 1, 2)
+
+
+def test_terminated_agents_are_excluded_while_idling_and_running_agents_are_counted(
+    db_conn: psycopg.Connection, operator_database: Callable[[], Database]
+) -> None:
+    streak = HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS
+    _halt(db_conn, streak=streak, hours_ago=1, status="terminated")
+    _quota_halt(db_conn, streak=streak, hours_ago=1, status="terminated")
+    _quota_halt(
+        db_conn,
+        streak=streak,
+        hours_ago=1,
+        reason=HALT_REASON_TURN_STALLED,
+        status="terminated",
+    )
+    assert halted_agents(24.0, database_factory=operator_database) == HaltedAgents(0, 0, 0)
+
+    _halt(db_conn, streak=streak, hours_ago=1, status="idling")
+    _halt(db_conn, streak=streak, hours_ago=1, status="running")
+    _quota_halt(db_conn, streak=streak, hours_ago=1, status="idling")
+    _quota_halt(
+        db_conn,
+        streak=streak,
+        hours_ago=1,
+        reason=HALT_REASON_TURN_STALLED,
+        status="running",
+    )
+
+    assert halted_agents(24.0, database_factory=operator_database) == HaltedAgents(2, 1, 1)
 
 
 def test_a_database_that_cannot_be_queried_is_none_never_a_healthy_zero(
