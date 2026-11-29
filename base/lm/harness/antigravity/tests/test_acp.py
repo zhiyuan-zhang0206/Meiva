@@ -14,11 +14,12 @@ from base.lm.harness.antigravity.foreground import (
     planner_usage,
     turn_usage,
 )
-from base.lm.harness.antigravity.mapping import OutputProjection, TranscriptSnapshot
+from base.lm.harness.antigravity.mapping import OutputProjection
 from base.lm.harness.antigravity.session import ActiveTurn
 from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.tests.support import input_row, release_timer, start
 from base.lm.harness.antigravity.timing_store import timing_path
+from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from base.lm.harness.delivery import HarnessInput, ImageBlock, Reconciliation, TextBlock
 from base.lm.harness.events import (
     AssistantText,
@@ -309,7 +310,9 @@ async def test_trajectory_keeps_reactive_idle_and_persists_thinking_duration(
         assert reply.text == "Parked until the tool completes"
         assert harness.session.active_turn_id == reply.turn_id
         assert await harness.session.waiting_on_background([reply.turn_id])
-        assert timing_path(path).is_file()
+        assert not timing_path(path).is_file()
+        harness.session.request_timing_refresh()
+        await harness.wait_for_marker(str(timing_path(path)))
         assert "30265" in timing_path(path).read_text()
         assert not await harness.session.waiting_on_background(["another-turn"])
     finally:

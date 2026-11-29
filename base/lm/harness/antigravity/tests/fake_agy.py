@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -11,6 +12,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.tests.fake_idle import prepare_idle, replay_late_idle_echo
 from base.lm.harness.antigravity.tests.fake_replay import replay_prompt
 from base.lm.harness.antigravity.tests.fake_wire import (
@@ -36,8 +39,26 @@ class LocalRPC(BaseHTTPRequestHandler):
         ):
             self.send_error(403)
             return
-        if self.path.endswith("/GetCascadeTrajectory"):
-            fixture = Path("trajectory.json")
+        if self.path.endswith("/GetAllCascadeTrajectories"):
+            fixture = Path("trajectories.json")
+            payload = fixture.read_bytes() if fixture.exists() else b'{"trajectorySummaries":{}}'
+        elif self.path.endswith("/GetCascadeTrajectory"):
+            request = object_of(json.loads, self.rfile.read(int(self.headers["Content-Length"])))
+            target = request.get("cascadeId") if is_object_dict(request) else None
+            if not isinstance(target, str):
+                self.send_error(400)
+                return
+            control = Path("rpc-control")
+            if control.is_dir():
+                (control / f"seen-{target}").touch()
+                if (control / f"block-{target}").exists():
+                    gate = threading.Event()
+                    after_release(control / f"release-{target}", gate.set)
+                    _ = gate.wait(10)
+                parent = control / f"parent-after-{target}"
+                if parent.exists():
+                    _ = parent.replace("trajectory.json")
+            fixture = Path("trajectory.json" if target == SID else f"trajectory-{target}.json")
             payload = (
                 fixture.read_bytes()
                 if fixture.exists()
@@ -48,7 +69,8 @@ class LocalRPC(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        _ = self.wfile.write(payload)
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+            _ = self.wfile.write(payload)
 
     def log_message(self, format: str, *args: object) -> None:
         pass

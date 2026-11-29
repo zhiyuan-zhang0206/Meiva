@@ -1,8 +1,9 @@
-exports = ["window.py", "file.py", "input_store.py"]
+exports = ["window.py", "file.py", "input_store.py", "snapshot.py"]
 
 [uses]
 "__init__.py" = []
 "file.py" = ["input_store.py", "text.py"]
+"snapshot.py" = ["input_store.py"]
 "text.py" = []
 "input_store.py" = ["text.py"]
 "window.py" = ["input_store.py", "text.py"]
@@ -14,6 +15,8 @@ exports = ["window.py", "file.py", "input_store.py"]
 "text.py" = "strict"
 
 "window.py" = { mode = "off", why = "the Antigravity record boundary locates the file and reports unknown shapes; its entries follow file offsets and tool adjacency" }
+
+"snapshot.py" = { mode = "off", why = "projection snapshots read transcript files and bind the persisted input ledger" }
 
 "file.py" = { mode = "off", why = "bounded native record rows enriched from independently validated atomic timing facts" }
 
