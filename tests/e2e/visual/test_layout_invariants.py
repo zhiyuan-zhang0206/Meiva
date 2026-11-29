@@ -388,14 +388,18 @@ def _assert_work_header_pins_and_releases(page: Page, turn: Locator, toggle: Loc
     assert header_box is not None
     assert header_box["height"] == pytest.approx(44, abs=1)
     pin_y = header_box["y"] + header_box["height"]
-
-    assert toggle.evaluate("""el => {
-      const style = getComputedStyle(el);
+    sticky_top_gap_px = 8
+    assert toggle.evaluate(
+        """(el, gapPx) => {
+      const style = getComputedStyle(el), before = getComputedStyle(el, "::before");
       const paint = document.createElement("canvas").getContext("2d");
-      paint.fillStyle = style.backgroundColor;
-      paint.fillRect(0, 0, 1, 1);
-      return style.opacity === "1" && paint.getImageData(0, 0, 1, 1).data[3] === 255;
-    }"""), "the work header must cover scrolling content with an opaque background"
+      const opaque = bg => { paint.clearRect(0, 0, 1, 1); paint.fillStyle = bg; paint.fillRect(0, 0, 1, 1); return paint.getImageData(0, 0, 1, 1).data[3] === 255; };
+      return style.opacity === "1" && opaque(style.backgroundColor) && opaque(before.backgroundColor)
+        && before.position === "absolute" && parseFloat(before.top) === -gapPx
+        && parseFloat(before.height) === gapPx && before.pointerEvents === "none";
+    }""",
+        sticky_top_gap_px,
+    ), "work header and its 8px sticky top mask must cover scrolling content opaquely"
 
     viewport = surface.locator('[data-slot="scroll-area-viewport"]')
     for edge, target_y in (("middle", pin_y), ("bottom", pin_y - 16)):
@@ -410,7 +414,7 @@ def _assert_work_header_pins_and_releases(page: Page, turn: Locator, toggle: Loc
         assert moved_block is not None and moved_toggle is not None
         if edge == "middle":
             assert moved_block["y"] + moved_block["height"] / 2 == pytest.approx(pin_y, abs=1)
-            assert moved_toggle["y"] == pytest.approx(pin_y, abs=1)
+            assert moved_toggle["y"] == pytest.approx(pin_y + sticky_top_gap_px, abs=1)
         else:
             block_bottom = moved_block["y"] + moved_block["height"]
             assert block_bottom == pytest.approx(target_y, abs=1)
