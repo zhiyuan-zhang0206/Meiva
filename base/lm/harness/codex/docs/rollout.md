@@ -57,18 +57,18 @@ Each row is `{timestamp, ordinal, type, payload}`. The ones the timeline reads:
 | `event_msg/item_completed` `FileChange`, `ImageView`, `Extension` (`kind: web.search`) | a call and its result (`patch`, `view_image`, `web_search`); the image view names the file only |
 | `event_msg/item_completed` `McpToolCall` | a call `mcp:<server>/<tool>` with its `arguments`, and a result of the text parts of `result.content` joined (other parts by type name only, cut at 2000 characters); an error when `status` is `failed` or `result.isError` |
 | `event_msg/item_completed` `Extension` (`kind: clock.sleep`) | a call `sleep` with `durationMs` and an empty result |
-| `event_msg/item_completed` `SubAgentActivity` | `started`, `completed` and `interrupted` each a status marker naming `agent_path`; `interacted` nothing; no call is paired across turns |
 | `event_msg/item_completed` `CollabAgentToolCall` | a call (`spawn_agent`) and its result; the child thread's own file is not read |
 | `event_msg/item_completed` `ContextCompaction` | the compaction marker |
 | `event_msg/task_complete` | the end of a turn; with an `error` (`message`, `codex_error_info`) the turn failed, and the row is the error marker with the CLI's message |
 | `event_msg/turn_aborted` | the interrupt marker; `turn_id` may be null, and the interrupt is then of the turn that is open |
-| `response_item/message` role user holding `<subagent_notification>` | the sub-agent's report, shown as a marker that opens no turn (it is filed under a pseudo turn id, `auto-compact-N`) |
+| `response_item/message` with the provider's `multi_agent.subagent_notification` kind and `multi_agent_v1` tool provenance | a report delivered to the parent, keyed by its message ID and rendered as a marker without opening a turn. A successful parent spawn's `receiver_thread_ids` map the report's `agent_path` to the spawn call ID, including when the spawn row arrives later |
 | `token_usage_record` | usage, read by the parser (the usage logged for a turn still comes from the turn result) |
 
 Not read, and not reported: `session_meta`, `turn_context`, `world_state`, `compacted`, `additional_tools`,
 `inter_agent_communication_metadata`, `response_item/agent_message` (the traffic between agents' threads),
 `response_item/configuration_update`,
-`event_msg/task_started`, `token_count`, `thread_settings_applied`, and the `response_item` rows (`message`,
+`event_msg/task_started`, `token_count`, `thread_settings_applied`, lifecycle bookkeeping in `event_msg/item_completed` `SubAgentActivity`,
+and the remaining `response_item` rows (`message`,
 `reasoning`, `custom_tool_call`, `custom_tool_call_output`, `function_call`, `function_call_output`).
 Any other row type or item type is skipped and reported once, by kind, for the reader that met it
 (`harness_record_row_unread`): `plan` and other kinds with no recorded shape.
@@ -77,8 +77,9 @@ The shapes of `McpToolCall`, `SubAgentActivity`, `clock.sleep`, `agent_message`,
 `inter_agent_communication_metadata` come from a count over the rollouts of Meiva agents on five machines (174 files, CLI 0.163
 to 0.166; only row kinds, key names and value types, no content) and not from a recording of ours: the model of the one run made
 for this had no sleep tool and no MCP server or second agent was configured. The tests build those rows from the observed
-shapes (`transcript/tests/test_observed_shapes.py`). A thread may record a sub-agent as `SubAgentActivity` rows only (CLI 0.166 on
-one machine) or as `CollabAgentToolCall` (others); both are shown.
+shapes (`transcript/tests/test_observed_shapes.py`). Some CLI versions record only `SubAgentActivity` for a child.
+The timeline shows the parent's own collaboration call when its `CollabAgentToolCall` exists. A person's
+input goes through `UserMessage` even when its text matches the completion report envelope.
 
 A replay of the reader over every rollout of Meiva agents on five machines (180 files; counts only, no content) showed
 three more shapes, also built in those tests from what was counted: a `task_complete` with `error` (a failed turn; 21

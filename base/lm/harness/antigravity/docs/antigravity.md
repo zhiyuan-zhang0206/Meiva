@@ -211,13 +211,22 @@ The first live descendant cancels outstanding probes and triggers a parent
 idleness recheck. Each sample shares the five-second live RPC budget and is
 reused for up to two seconds within the same ACP prompt. A new prompt, steer,
 parent ACP activity, prompt result, cancellation, schedule change, or transport
-closure invalidates the sample and any probe in flight. Child output polled from
-transcript files preserves this cache unless it changes the schedule state.
-An unconfirmed wait leaves the watchdog armed. The wait probe only
-reads trajectories. Timing refresh updates the timing sidecar independently.
+closure invalidates the sample and any probe in flight. An unconfirmed wait
+leaves the watchdog armed. The wait probe reads trajectories. Timing refresh
+updates the timing sidecar independently.
 
-The trajectory RPC also supplies native timing. Sub-agent output comes from
-descriptors and child transcript files. See [sub-agent text](../../docs/subagent-text.md).
+The parent transcript provides the parent's `invoke_subagent` call and result
+and the actual notices delivered to the parent. The adapter uses the parent's
+child descriptors to attribute deferred replies. Trusted notices in the parent
+record advance the tracked timer state. During a prompt, the watcher retains
+unattributed notices by parent row up to `max_buffered_events`. A matching
+parent spawn result or child descriptor resolves each retained notice once
+and invalidates the wait sample. The watcher considers spawn results from
+earlier turns for attribution and emits tool events only for the current turn.
+It revisits running notice rows on transcript changes so an in-place completion
+can wake the parent. Descriptor checks continue while a notice is pending, even
+when the parent transcript is unchanged. The parent session and timeline never
+open child transcripts. See [sub-agent activity](../../docs/subagent-text.md).
 
 ## Usage
 

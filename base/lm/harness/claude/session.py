@@ -55,12 +55,10 @@ from base.lm.harness.claude.settle import RunningTurn, settle_result
 from base.lm.harness.delivery import HarnessInput, InputPhase, Reconciliation, validated_batch
 from base.lm.harness.events import (
     AckSignal,
-    BridgeEvent,
     HarnessCause,
     InterruptConfirmed,
     SessionFailed,
     SessionStarted,
-    SubagentText,
     ToolResult,
     ToolUse,
     TurnOrigin,
@@ -189,9 +187,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         self._streamed = StreamedMessage()
         self._uuid_keys: dict[str, str] = {}
         self._echo_seen = False
-        self._pending_cause: HarnessCause | None = None
         self._answering: tuple[AwaitedAnswer, ...] = ()
-        self._subagent_labels: dict[str, str] = {}
         self._auth_invalidated = False
 
     async def start(self, *, resume: str | None = None) -> None:
@@ -450,23 +446,20 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             self._emit(event)
 
     # meiva:note
-    # Everything inside a turn is attributed to the turn the echoes and results say is open. A user
+    # Parent content belongs to the turn the echoes and results say is open. A user
     # message is either a tool result (content of the open turn) or an echo of an input: an echo of
     # one of our uuids opens a turn or joins the open one, an echo that is not ours is ignored unless
     # it names why the CLI began a turn. Content with no turn open means the CLI began one itself.
     # meiva:link base/lm/harness/docs/delivery.md
     def _handle_turn_message(self, message: object) -> None:
+        if is_subagent_message(message):
+            return
         if type(message).__name__ == "UserMessage" and not is_tool_result(message):
             self._handle_echo(message)
             return
-        subagent = is_subagent_message(message)
         assistant_error = parse_assistant_error(message)
-        if subagent and assistant_error is None and not map_message(message, turn_id=""):
-            return
-        if subagent and self._open is None and self._pending_cause is None:
-            self._pending_cause = HarnessCause.BACKGROUND_TASK
         turn = self._open or self._open_harness_turn(None)
-        mapped = self._labelled(map_message(message, turn_id=turn.turn_id, streamed=self._streamed))
+        mapped = map_message(message, turn_id=turn.turn_id, streamed=self._streamed)
         self._open = turn.with_parts(
             assistant_texts(mapped),
             stepped=counts_as_step(type(message).__name__, mapped),
@@ -475,18 +468,6 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         for event in mapped:
             self._emit(event)
         self._track_scheduling(message, mapped)
-
-    # meiva:note
-    # A sub-agent's text names the call that started it; the CLI's own label for the sub-agent
-    # (`subagent_type`) arrives earlier, on the task-started message of the same call.
-    # meiva:link base/lm/harness/docs/subagent-text.md
-    def _labelled(self, events: list[BridgeEvent]) -> list[BridgeEvent]:
-        return [
-            replace(event, agent=self._subagent_labels.get(event.tool_use_id))
-            if isinstance(event, SubagentText)
-            else event
-            for event in events
-        ]
 
     def _handle_echo(self, message: object) -> None:
         key = self._uuid_keys.get(str(getattr(message, "uuid", "") or ""))
@@ -530,12 +511,11 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
 
     def _open_harness_turn(self, origin: str | None) -> OpenTurn:
         turn_id = self._mint_turn_id()
-        cause = self._pending_cause or harness_cause(origin)
+        cause = harness_cause(origin)
         if origin in (None, "task-notification") and self._answering:
             self._answering = self._answering[1:]
             self._persist_pending()
             cause = HarnessCause.BACKGROUND_TASK
-        self._pending_cause = None
         self._baseline = tool_snapshot(self._probe, self._cli_pid)
         if cause is HarnessCause.UNKNOWN:
             self._scheduled, fired = self._scheduled.fired(self._clock.now().timestamp())
@@ -617,16 +597,14 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         self._persist_pending()
         sink = self._unsolicited_sink
         if sink is not None:
-            sink(awaited.report)
+            report = awaited.report
+            if report.tool_use_id:
+                report = replace(report, text=f"{report.text}\nTool use ID: {report.tool_use_id}")
+            sink(report)
 
     def _track_task_started(self, message: object) -> None:
         claimed = self._claimed_by_background | frozenset(tool_snapshot(self._probe, self._cli_pid))
         self._claimed_by_background = frozenset(pid for pid in claimed if self._probe.is_alive(pid))
-        tool_use_id = getattr(message, "tool_use_id", None)
-        data = getattr(message, "data", None)
-        label = data.get("subagent_type") if is_object_dict(data) else None
-        if isinstance(tool_use_id, str) and tool_use_id and isinstance(label, str) and label:
-            self._subagent_labels[tool_use_id] = label
         self._background = self._background.started(
             _task_id(message),
             description=str(getattr(message, "description", "") or ""),

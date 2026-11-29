@@ -14,7 +14,11 @@ from typing import Any
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.lm.harness.antigravity.tests.fake_idle import prepare_idle, replay_late_idle_echo
+from base.lm.harness.antigravity.tests.fake_idle import (
+    delegate_prompt,
+    prepare_idle,
+    replay_late_idle_echo,
+)
 from base.lm.harness.antigravity.tests.fake_replay import replay_prompt
 from base.lm.harness.antigravity.tests.fake_wire import (
     SID,
@@ -409,6 +413,9 @@ def plain_prompt(transcript: Path, request: int, command: str) -> None:
 
 
 def followup_prompt(transcript: Path, request: int, command: str) -> None:
+    if command.startswith("delegate-"):
+        delegate_prompt(transcript, request, command.removeprefix("delegate-"))
+        return
     if command.startswith("prepare-idle-"):
         prepare_idle(transcript, request, command.removeprefix("prepare-idle-"))
         return

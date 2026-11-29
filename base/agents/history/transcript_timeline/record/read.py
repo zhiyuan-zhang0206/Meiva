@@ -278,7 +278,7 @@ def _cut(projected: Projected, limit: int) -> int:
         while cut > 0 and items[cut - 1].offset == items[cut].offset:
             cut -= 1
         first = items[cut]
-        if not first.is_call and first.call_id is not None:
+        if first.item.kind == "code_output" and first.call_id is not None:
             calls = [
                 i
                 for i, item in enumerate(items[:cut])
@@ -298,7 +298,7 @@ def _whole(projected: Projected, cut: int) -> bool:
     if cut >= len(items):
         return True
     first = items[cut]
-    if not first.is_call and first.call_id is not None:
+    if first.item.kind == "code_output" and first.call_id is not None:
         return False
     return first.turn is None or first.turn in projected.opened_turns
 

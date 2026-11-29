@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 
-from base.host.boundary.jsonl import read_jsonl_rows
 from base.host.env.harness_binaries import resolve_user_home
 from base.lm.harness.antigravity.transcript.input_store import bind_inputs
 from base.lm.harness.session.transcript.record_file import RecordFile, RecordPrefix
@@ -52,16 +51,6 @@ def transcript_path(conversation_id: str, *, home: Path | None = None) -> Path |
         if path.is_file():
             return path
     return None
-
-
-def transcript_rows(conversation_id: str, *, home: Path | None = None) -> list[dict[str, object]]:
-    path = transcript_path(conversation_id, home=home)
-    if path is None:
-        return []
-    try:
-        return read_jsonl_rows(path)
-    except (OSError, ValueError):
-        return []
 
 
 @dataclass(frozen=True, slots=True)

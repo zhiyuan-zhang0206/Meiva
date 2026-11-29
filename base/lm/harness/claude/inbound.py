@@ -48,7 +48,7 @@ def message_kind(class_name: str) -> MessageKind:
         # input) is about the session, never content of a turn: read as turn content it opened a turn
         # that no input and no CLI behaviour had begun, and the real turn then joined it.
         # meiva:link base/lm/harness/claude/docs/claude.md
-        case "RateLimitEvent" | "SystemMessage" | "HookEventMessage":
+        case "RateLimitEvent" | "SystemMessage" | "HookEventMessage" | "TaskProgressMessage":
             return MessageKind.SESSION
         case _:
             return MessageKind.TURN

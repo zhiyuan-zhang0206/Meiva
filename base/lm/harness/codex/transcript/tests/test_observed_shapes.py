@@ -9,13 +9,12 @@
 from __future__ import annotations
 
 from base.lm.harness.codex.transcript.items import RESULT_ITEM_CHARS
-from base.lm.harness.codex.transcript.parse import parse_rollout_line
+from base.lm.harness.codex.transcript.parse import parse_items_page, parse_rollout_line
 from base.lm.harness.session.transcript.entries import (
     MAIN_RECORD,
     Anomaly,
     Failure,
     Interrupt,
-    Notice,
     ToolCall,
     ToolResult,
     ToolStatus,
@@ -64,7 +63,7 @@ def test_rows_that_only_carry_the_agents_own_bookkeeping_are_skipped_without_a_r
     assert [parse_rollout_line(row, record=MAIN_RECORD) for row in quiet] == [[], [], []]
 
 
-def test_a_sub_agent_start_and_end_are_status_markers_and_a_message_to_it_is_nothing() -> None:
+def test_subagent_lifecycle_bookkeeping_yields_no_parent_marker() -> None:
     def activity(kind: str) -> list[object]:
         return list(
             parse_rollout_line(
@@ -83,18 +82,25 @@ def test_a_sub_agent_start_and_end_are_status_markers_and_a_message_to_it_is_not
             )
         )
 
-    (started,) = activity("started")
-    (completed,) = activity("completed")
-    assert isinstance(started, Notice) and isinstance(completed, Notice)
-    assert (started.text, completed.text) == (
-        "Sub-agent /root/helper started",
-        "Sub-agent /root/helper completed",
-    )
-    assert not started.opens_turn and not completed.opens_turn
-    assert activity("interacted") == []
-    (interrupted,) = activity("interrupted")
-    assert isinstance(interrupted, Notice)
-    assert interrupted.text == "Sub-agent /root/helper interrupted"
+    assert [activity(kind) for kind in ("started", "completed", "interacted", "interrupted")] == [
+        [],
+        [],
+        [],
+        [],
+    ]
+
+
+def test_protocol_history_omits_subagent_lifecycle_bookkeeping() -> None:
+    page = {
+        "data": [
+            {
+                "turnId": TURN,
+                "startedAtMs": 1000,
+                "item": {"type": "subAgentActivity", "id": "activity", "kind": "completed"},
+            }
+        ]
+    }
+    assert parse_items_page(page) == []
 
 
 # meiva:note

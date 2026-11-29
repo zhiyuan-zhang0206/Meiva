@@ -130,15 +130,15 @@ class Settlement:
 
 # meiva:note
 # One app-server connection serves one thread, and a notification naming another one belongs to work
-# this session never asked for: a fork, or a thread the CLI opened for itself. The protocol puts
-# `threadId` on every turn-scoped notification, so the check is one look-up (#5663).
+# this session never asked for: a fork, or a thread the CLI opened for itself. A turn-scoped
+# notification names the bound parent thread before it is eligible for dispatch (#5663).
 # meiva:link base/lm/harness/docs/attribution.md
 def inbound(method: str, params: RequestParams, *, session_id: str | None) -> Inbound | None:
     kind = _KINDS.get(method)
     if kind is None:
         return None
     thread_id = as_text(params.get("threadId"))
-    if thread_id is not None and session_id is not None and thread_id != session_id:
+    if thread_id is not None and thread_id != session_id:
         return None
     if kind is NotificationKind.TURN_COMPLETED:
         turn = as_object(params.get("turn"))

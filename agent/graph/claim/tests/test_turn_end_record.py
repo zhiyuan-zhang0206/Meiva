@@ -530,9 +530,13 @@ def test_unmarked_narration_that_ends_the_turn_on_a_tool_call_is_not_corrected()
     assert _verdict(protocol, (_text(_UNMARKED), use)) is False
 
 
-def test_a_tool_call_of_a_sub_agent_does_not_clear_the_unmarked_final_reply() -> None:
+def test_a_child_tool_does_not_count_as_parent_activity_or_clear_an_unmarked_reply() -> None:
     protocol = TurnProtocol(non_human_wake=False, explicit_visibility=True)
     use, result = _tool(parent="parent-call")
+    assert not protocol.observe(use)
+    assert not protocol.observe(result)
+    assert not protocol.has_activity
+    assert not protocol.has_delivered_output
     assert _verdict(protocol, (_text(_UNMARKED), use, result)) is True
 
 

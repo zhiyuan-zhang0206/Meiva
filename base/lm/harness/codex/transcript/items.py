@@ -15,7 +15,6 @@ from base.lm.harness.codex.transcript.shapes import (
     opt_strings,
     strings,
 )
-from base.lm.harness.events import HarnessCause
 from base.lm.harness.session.transcript.entries import (
     AgentText,
     Anomaly,
@@ -25,7 +24,6 @@ from base.lm.harness.session.transcript.entries import (
     Failure,
     HumanInput,
     Interrupt,
-    Notice,
     Order,
     Reasoning,
     ToolCall,
@@ -169,7 +167,10 @@ def remember_inputs(entries: list[AnyEntry], input_turns: set[str]) -> None:
 def item_entries(item: Obj, where: Where, input_turns: Collection[str]) -> list[AnyEntry]:
     subject = opt_text(item, "id") or "?"
     try:
-        handler = _handler(text(item, "type"))
+        kind = text(item, "type")
+        if kind == "subAgentActivity":
+            return []
+        handler = _handler(kind)
         place = _Place(text(item, "id"), where, where.turn in input_turns)
         return handler(item, place)
     except (MissingFieldError, UnknownValueError) as error:
@@ -394,30 +395,9 @@ def _sleep(item: Obj, place: _Place) -> list[AnyEntry]:
     )
 
 
-# meiva:note
-# The activity record of a sub-agent in the main record: its start, its end and its being interrupted are each one status
-# marker naming the agent, and a message sent to it is nothing. No call is paired across turns.
-def _sub_agent_activity(item: Obj, place: _Place) -> list[AnyEntry]:
-    kind = text(item, "kind")
-    if kind == "interacted":
-        return []
-    if kind not in ("started", "completed", "interrupted"):
-        raise UnknownValueError(f"subAgentActivity.kind={kind}")
-    who = opt_text(item, "agentPath") or opt_text(item, "agentThreadId") or "?"
-    return [
-        Notice(
-            **place.common("sub-agent"),
-            text=f"Sub-agent {who} {kind}",
-            cause=HarnessCause.BACKGROUND_TASK,
-            opens_turn=False,
-        )
-    ]
-
-
 _HANDLERS: dict[str, Callable[[Obj, _Place], list[AnyEntry]]] = {
     "mcpToolCall": _mcp_call,
     "sleep": _sleep,
-    "subAgentActivity": _sub_agent_activity,
     "fileChange": _file_change,
     "imageView": _image_view,
     "webSearch": _web_search,

@@ -153,11 +153,12 @@ at all and stays `NULL` rather than record a fake `0` (task #5616).
 its pinned field set, the registry's atomicity and refusal cases — with no
 provider dependency, which is the point of the split.
 
-## Sub-agent text
+## Parent context and sub-agents
 
-Text a CLI's own sub-agent writes on the live session stream is mapped to `SubagentText` rather than
-`AssistantText`, so it is never treated as the main agent's reply or visibility-checked, while still
-marking the live record reader dirty. See [sub-agent text](subagent-text.md).
+The timeline shows the parent session's input, thinking, top-level tools and results, replies,
+and system messages delivered to the parent. Providers use child lifecycle signals to track
+background work and discard child text and tools before they reach the parent stream. See
+[parent context and sub-agents](subagent-text.md).
 
 ## Background work and the idle cache
 

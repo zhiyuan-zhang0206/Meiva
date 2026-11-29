@@ -77,7 +77,7 @@ caller opts into it.
 | `api_key_mode` | `False` | off means the child gets no credential variables; on is the explicit choice of per-token billing |
 | `startup_timeout_seconds` | 120 | `initialize`/`thread/*` are local round trips; a wedged server is a fault |
 | `cancel_settle_seconds` | 5 | reaping is milliseconds; 5s tolerates load without hiding a leak |
-| `max_buffered_events` | 256 | text deltas are droppable past this; control events are bounded by tool-call count |
+| `max_buffered_events` | 256 | thread-scoped notification limit during session opening; during a turn launch this limit only makes text deltas droppable |
 | `MAX_FRAME_BYTES` (`transport.py`) | `256 MiB` | `thread/resume` returns a long-lived agent's entire accumulated thread JSON on a single stdout line (39.4 MiB observed on agent #6111); `StdioAppServer` reads 64 KiB chunks into a `bytearray` without `StreamReader.readline()`'s separator limit while capping one frame at 256 MiB so an unterminated stream from a wedged child cannot grow memory without bound |
 
 ## Foreground input
@@ -154,10 +154,14 @@ retried, or a `closeAgent` call of the parent; its `turn/started` or an `active`
 child is `BackgroundKind.AGENT` work, so the idle TTL does not close the app-server it lives in and the
 session record names it should the process go anyway.
 
-The hold is bounded: every frame of a known child, shown or not (an `item/completed` included), restarts the
+The hold is bounded: every frame of a known child (including `item/completed`) restarts the
 clock, and a child that sent no frame for `CHILD_SILENCE_SECONDS` (7,200 s) is taken as finished. The constant
 errs long because releasing a working child kills it, while holding a dead one costs one idle process, and a
 quiet child is only one inside a single model or tool call. Once the app-server is gone
 (`_on_transport_closed`) the session reports no background work at all, so a dead process cannot keep a
 runtime from being evicted; the record keeps what was pending for the lost-work note. See
 [background work](../../docs/background-work.md).
+
+The main timeline follows the parent thread. It retains the parent's own collaboration call and result and
+the completion reports delivered into its conversation. The live child stream updates lifecycle state,
+and timeline reads open the parent's rollout. See [rollout rows](rollout.md#rows).

@@ -12,6 +12,7 @@ from base.lm.harness.codex.transcript.tests.support import (
     CHILD_THREAD,
     LATE_COMMAND,
     arrival,
+    as_list,
     as_obj,
     kinds,
     load_json,
@@ -304,6 +305,62 @@ def test_g_the_sub_agent_report_is_a_notice_and_its_spend_stays_apart() -> None:
     assert not [
         observed for observed in projection.turns_observed if observed.origin is TurnOrigin.HARNESS
     ]
+
+
+def test_recorded_spawn_owns_its_completion_notice() -> None:
+    entries = parse_rollout(load_lines("rollout/spawn.jsonl"), record=MAIN_RECORD)
+    (call,) = [entry for entry in _of(entries, ToolCall) if entry.name == "spawnAgent"]
+    (notice,) = _of(entries, Notice)
+    assert notice.call_id == call.call_id == "exec-b37acfac-11b8-4235-a8e7-9998e12c2e53"
+
+
+def test_completion_identity_comes_from_the_parent_record_and_human_text_stays_an_input() -> None:
+    rows = load_lines("subagent/rollout.jsonl")
+    notice_id = "msg_01a1cefe-9fbc-7ea0-863f-dfabaa72d75a"
+    genuine = next(row for row in rows if as_obj(row["payload"]).get("id") == notice_id)
+    ordinal = genuine["ordinal"]
+    assert isinstance(ordinal, int)
+
+    sender = "second-child"
+    other = copy.deepcopy(genuine)
+    other["ordinal"] = ordinal + 1
+    other_payload = as_obj(other["payload"])
+    other_payload["id"] = "second-notice"
+    other_content = as_obj(as_list(other_payload["content"])[0])
+    other_content["text"] = str(other_content["text"]).replace(CHILD_THREAD, sender)
+
+    human_echo = copy.deepcopy(genuine)
+    human_echo["ordinal"] = ordinal + 2
+    human_payload = as_obj(human_echo["payload"])
+    human_payload["id"] = "human-echo"
+    human_payload["internal_chat_message_metadata_passthrough"] = {
+        "content_item_kinds": ["user.text"],
+        "content_item_metadata": [{"provenance": {"type": "user"}}],
+    }
+    human_text = str(as_obj(as_list(human_payload["content"])[0])["text"])
+    human_input = {
+        "timestamp": genuine["timestamp"],
+        "ordinal": ordinal + 3,
+        "type": "event_msg",
+        "payload": {
+            "type": "item_completed",
+            "turn_id": PARENT_TURN,
+            "started_at_ms": 1794474155964,
+            "item": {
+                "type": "UserMessage",
+                "id": "human-input",
+                "client_id": "human-echo",
+                "content": [{"type": "text", "text": human_text}],
+            },
+        },
+    }
+    entries = parse_rollout([genuine, other, human_echo, human_input, genuine], record=MAIN_RECORD)
+    _, projection = project(entries, sent("human-echo", human_text))
+    markers = [draft for draft in projection.drafts if draft.kind.value == "system_marker"]
+    assert [draft.key for draft in markers] == [f"notice:{notice_id}", "notice:second-notice"]
+    assert markers[0].payload == markers[1].payload.replace(sender, CHILD_THREAD)
+    [shown_input] = [draft for draft in projection.drafts if draft.kind.value == "inbound_chat"]
+    assert shown_input.payload == human_text
 
 
 def test_h_a_compaction_is_a_marker_in_its_own_turn_with_its_own_spend() -> None:

@@ -10,7 +10,12 @@ from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
 from base.lm.harness.claude.transcript import window as claude
 from base.lm.harness.codex.transcript import window as codex
 from base.lm.harness.session.transcript.entries import AnyEntry, InputRow
-from base.lm.harness.session.transcript.record_file import FileRow, RecordFile, UnreadRows
+from base.lm.harness.session.transcript.record_file import (
+    MAX_BLOCK_BYTES,
+    FileRow,
+    RecordFile,
+    UnreadRows,
+)
 
 # meiva:note
 # What differs between the CLIs whose timeline is read from their own record, chosen by the harness: where the record
@@ -27,12 +32,23 @@ class EntryReader(Protocol):
     def entries(self, rows: Sequence[FileRow]) -> tuple[AnyEntry, ...]: ...
 
 
-def entry_reader(harness: str, unread: UnreadRows) -> EntryReader:
+def entry_reader(
+    harness: str,
+    unread: UnreadRows,
+    *,
+    file: RecordFile | None = None,
+    start: int = 0,
+) -> EntryReader:
     match Harness(harness):
         case Harness.CLAUDE_CODE:
             return claude.EntryParser(unread)
         case Harness.CODEX:
-            return codex.EntryParser(unread)
+            prefix = (
+                file.rows_before(start, MAX_BLOCK_BYTES).rows
+                if file is not None and start > 0
+                else ()
+            )
+            return codex.EntryParser(unread, spawn_prefix=prefix)
         case Harness.ANTIGRAVITY:
             return antigravity.EntryParser(unread)
         case other:

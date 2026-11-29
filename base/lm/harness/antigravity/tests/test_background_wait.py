@@ -11,7 +11,7 @@ from base.clock.tests.manual_timers import ManualTimers
 from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.tests.support import Harness, start
 from base.lm.harness.delivery import HarnessInput
-from base.lm.harness.events import AssistantText, SubagentText, ToolUse
+from base.lm.harness.events import AssistantText, ToolResult, ToolUse
 
 
 def _trajectory(path: Path, kind: str | None = None, *, running: bool = False) -> None:
@@ -102,12 +102,25 @@ async def test_child_output_keeps_the_cached_wait_until_it_expires(tmp_path: Pat
         parent = brain / "conv-acp/.system_generated"
         descriptors = parent / "subagents"
         descriptors.mkdir()
-        with (parent / "logs/transcript_full.jsonl").open("a") as transcript:
-            _ = transcript.write(
-                '{"step_index":10,"source":"MODEL","type":"GENERIC","status":"DONE",'
-                '"content":"Created the following subagent: child"}\n'
-            )
         _ = (descriptors / "child.json").write_text('{"conversationId":"child"}')
+        rows: list[dict[str, object]] = [
+            {
+                "step_index": 9,
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "tool_calls": [{"name": "invoke_subagent", "args": {}}],
+            },
+            {
+                "step_index": 10,
+                "source": "MODEL",
+                "type": "GENERIC",
+                "status": "DONE",
+                "content": 'Created the following subagent:\n{"conversationId":"child"}',
+            },
+        ]
+        with (parent / "logs/transcript_full.jsonl").open("a") as transcript:
+            _ = transcript.write("".join(json.dumps(row) + "\n" for row in rows))
         logs = brain / "child/.system_generated/logs"
         logs.mkdir(parents=True)
         _ = (logs / "transcript_full.jsonl").write_text(
@@ -116,20 +129,57 @@ async def test_child_output_keeps_the_cached_wait_until_it_expires(tmp_path: Pat
             '"tool_calls":[{"name":"run_command","args":{}}]}\n'
         )
         _trajectory(tmp_path / "trajectory.json", running=True)
-        harness.session._show_subagents(turns[0])
-        child = await harness.wait_for_type(SubagentText)
-        assert child.turn_id == turns[0]
-        assert any(
-            isinstance(event, ToolUse) and event.parent_tool_use_id == child.tool_use_id
-            for event in harness.events
+        _ = await harness.wait_for(
+            lambda event: isinstance(event, ToolResult) and event.tool_use_id == "child"
         )
-        assert await harness.session.waiting_on_background(turns)
+        assert "Child update" not in repr(harness.events)
         for _ in range(3):
             clock.advance(0.5)
-            harness.session._show_subagents(turns[0])
             assert await harness.session.waiting_on_background(turns)
         clock.advance(0.5)
         assert not await harness.session.waiting_on_background(turns)
+    finally:
+        await harness.stop()
+
+
+async def test_conditional_timer_uses_a_real_parent_notice_as_its_wakeup(tmp_path: Path) -> None:
+    harness, turns, clock = await _start_wait(tmp_path)
+    session = harness.session
+    try:
+        turn = session._prompt_turn
+        assert turn is not None
+        rows = session._transcript().rows
+        session._observe_parent_activity(turn, rows)
+        session._track_schedule(
+            ToolUse(
+                turns[0], "timer", "schedule", {"DurationSeconds": 120, "TimerCondition": "any"}
+            )
+        )
+        session._track_schedule(
+            ToolResult(
+                turns[0],
+                "timer",
+                is_error=False,
+                content="Tool is running as a background task with task id: conv-acp/task-10",
+            )
+        )
+        floor = clock.monotonic() + 120
+        assert session.silence_floor_monotonic(turns) == floor
+
+        notice = {
+            "status": "DONE",
+            "content": (
+                "[Message] timestamp=2026-11-29T17:00:00Z sender=conv-acp/task-10 "
+                "priority=MESSAGE_PRIORITY_HIGH content=timer prompt"
+            ),
+        }
+        rows.append({**notice, "type": "USER_INPUT"})
+        session._observe_parent_activity(turn, rows)
+        assert session.silence_floor_monotonic(turns) == floor
+
+        rows.append({**notice, "type": "SYSTEM_MESSAGE"})
+        session._observe_parent_activity(turn, rows)
+        assert session.silence_floor_monotonic(turns) is None
     finally:
         await harness.stop()
 

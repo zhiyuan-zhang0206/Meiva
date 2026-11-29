@@ -115,10 +115,10 @@ and the CLI reports its end on its own:
   depends on the CLI's `--system-prompt-snapshot` (default `on`: the prompt "is
   rendered on the conversation's first request ... and recorded; every later request
   and resume sends the record as-is"), which has not been measured here.
-- **Subagent text is forwarded as its own event.** `forward_subagent_text` is on, so a
-  synchronous sub-agent's text reaches the stream like an asynchronous one's. Messages carrying
-  `parent_tool_use_id` map to `SubagentText` (text only), never to `AssistantText`; see
-  [what a CLI's own sub-agents say](../../docs/subagent-text.md).
+- The main timeline follows the parent conversation. The SDK adapter processes task lifecycle and
+  completion reports, then discards child content marked by `parent_tool_use_id` before turn
+  attribution. The parent record reader skips sidechain rows before parsing and opens only the
+  main session file. Parent tool calls, results, and task notifications retain their call identifiers.
 - **A killed host leaves the CLI behind.** If the host is SIGKILLed, the bundled
   CLI reparents to init and keeps the session; a supervisor must sweep it by the
   session id in the registry.
