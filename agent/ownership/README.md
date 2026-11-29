@@ -11,7 +11,9 @@ inbox, lifecycle or audit operation carries the admission it started under.
 breaker, and records the admission attempt ID and complete runtime token in the
 same transaction. An unknown commit is resolved against that record on a fresh
 connection. Replaying the same attempt returns its original token, even if a
-subsequent grant has already superseded it.
+subsequent grant has already superseded it. The Host retains an unresolved
+attempt across wakes until it reads the committed result or gets a definitive
+refusal.
 Returning the foreground slot sets the row to `idling`. When the same external
 session is resident and the route still matches, it can borrow the slot again
 using its existing lease. A fresh grant always generates a new UUID. Changing
@@ -66,7 +68,9 @@ next admission mints a new generation; terminate writes `terminated`, keeps the
 generation and owner as historical identity and closes every open terminate of
 the agent. The applied command holds the release receipt, keyed by command ID
 and the original lease. After an unknown commit it restores the harness switch,
-shell cutoff and ancestor notification that drive post-commit work. A
+shell cutoff and ancestor notification that drive post-commit work. The
+lifecycle wrapper carries the command ID across a failed receipt connection
+and resolves that command before running its follow-up. A
 command claimed by a host that died before applying is claimed again by the
 replacement. Resurrection closes every older open command as superseded, so a
 restart or terminate queued in the previous life cannot act on the next.

@@ -14,6 +14,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from loguru import logger
 
 from agent.checkpoint import AgentGraph, flush_checkpoint
+from agent.ownership.hosted import LifecycleApplyAttempt
 from agent.turn.runloop import PendingTurnFailure, publish_turn_failure, settle_turn_failure
 from agent.turn.trace_checkpoint import attach_trace_checkpoint_ref
 from base.agents.context import MeivaContext
@@ -64,6 +65,7 @@ class PendingWorkResult:
         self.result = result
         self.checkpoint_flushed = checkpoint_flushed
         self.trace_attached = trace_attached
+        self.lifecycle_attempt = LifecycleApplyAttempt()
 
 
 @dataclass(frozen=True)
@@ -148,6 +150,7 @@ async def finish_completed_invocation(
                     resume_turn=resume_turn,
                     home=hooks.home,
                     read_extent=hooks.read_extent,
+                    attempt=pending.lifecycle_attempt,
                 )
             logger.info(
                 "hosted lifecycle return settled",

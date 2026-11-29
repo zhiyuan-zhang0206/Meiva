@@ -20,10 +20,7 @@ from psycopg_pool import AsyncConnectionPool, PoolTimeout
 from pydantic import BaseModel
 
 from agent.graph.node_log import flush_node_exit_aggregate
-from agent.ownership.hosted import (
-    admit_hosted_runtime,
-    explain_admission_refusal,
-)
+from agent.ownership.hosted import explain_admission_refusal
 from agent.startup import consume_claimed_inbounds
 from agent.state import BaseAgentState
 from agent.turn.runloop import PendingTurnFailure, emit_error_event, graph_config
@@ -97,7 +94,7 @@ from services.agent_runner.agent_host.runtime import (
     refresh_cached_runtime,
     resident_incarnation,
 )
-from services.agent_runner.agent_host.scheduling.admission import TurnAdmission
+from services.agent_runner.agent_host.scheduling.admission import AdmissionAttempts, TurnAdmission
 from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
 from services.agent_runner.agent_host.scheduling.wake_screening import (
     is_runnable,
@@ -189,6 +186,7 @@ class AgentHost:
         # What the graph and this host share across turns: handed to every turn's context.
         self.turn_progress = TurnProgress()
         self.admission = TurnAdmission(policy.max_concurrent_turns)
+        self._admission_attempts = AdmissionAttempts(policy.rng, self._control_pool, home=home)
         self.stats = HostStats()
         self._resource_service = HostedServiceResources()
 
@@ -347,13 +345,11 @@ class AgentHost:
             if resident is None and cached is not None and cached.harness_bridge is not None:
                 self.drop_agent(agent_id)
             await self._sessions.join(agent_id)
-            incarnation = await admit_hosted_runtime(
-                self._control_pool,
+            incarnation = await self._admission_attempts.claim(
                 agent_id,
                 self._machine,
                 self._owner,
                 db=self._db,
-                home=self._home,
                 resident=resident,
             )
         except BaseException:

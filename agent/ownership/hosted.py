@@ -17,6 +17,7 @@ from agent.ownership.audit_payloads import (
     admitted_payload,
     settled_payload,
 )
+from agent.ownership.hosted_receipts import LifecycleApplyAttempt as LifecycleApplyAttempt
 from agent.ownership.hosted_receipts import (
     admission_receipt_payload,
     read_admission_receipt,
@@ -45,7 +46,7 @@ from agent.ownership.lifecycle_plan import (
 from agent.ownership.lifecycle_plan import (
     TurnSettlement as TurnSettlement,
 )
-from agent.ownership.transfer_admission import lock_launchable_placement
+from agent.ownership.transfer_admission import lock_launchable_placement, lock_local_placement
 from base.agents.epochs.model import RecordExtentReader, SwitchExtents
 from base.agents.inbox.termination_notice import (
     AncestorTerminationNotice,
@@ -55,7 +56,6 @@ from base.agents.incarnation.restart_transition import (
     RestartTransition,
     restart_transition_of,
 )
-from base.agents.incarnation.workspace_generation import lock_workspace_generation_marker
 from base.agents.incarnation.write_lease import (
     LockedOwner,
     lease_schema_applied,
@@ -113,30 +113,7 @@ class _LifecycleCommand:
                 raise TypeError("a claimed lifecycle command row has columns of unexpected types")
 
 
-# meiva:note
-# Execute the claimed restart/terminate command and mark it done, in one transaction.
-#
-#     Called after the existing single-flight continuation has safely ended. The
-#     agent row is locked and fenced by this incarnation's generation and owner;
-#     the oldest claimed command is then executed and closed in the same
-#     transaction, so no state exists in which it is half applied. Restart
-#     releases ownership, so the next admission creates a new incarnation.
-#     Terminate keeps the runtime identity and closes every open terminate of the
-#     agent, since one death serves them all. Returns what was applied, or None
-#     when the incarnation no longer owns the row or no command was claimed.
-#
-#     `resume_turn` says the restart ended a turn that was not finished (the claim
-#     that took it did not find the agent idle). The same transaction then queues
-#     the one pending note that continues that turn (`resume_note`, source
-#     the restart's own), so the restart is never done without the note that wakes
-#     the agent: the pending scan finds it on this host or the next. An idle agent
-#     gets no note, and neither does a terminate.
-#
-#     Every terminate captures the next shell ID as `shell_cutoff`. Nothing runs
-#     after the commit here: the caller executes the post-commit cleanup (the
-#     change hint, browser pages and every older shell), so the lifecycle lock is
-#     never held across it and the host reports cleanup failures without rolling
-#     back the durable death. A periodic reaper closes any race leftovers.
+# meiva:link agent/ownership/README.md
 async def _apply_terminate_command(
     conn: AsyncConnectionLike,
     incarnation: RuntimeIncarnation,
@@ -268,7 +245,10 @@ async def _apply_restart_command(
 
 
 async def _sample_switch_extents(
-    pool: AsyncPool, agent_id: int, read_extent: RecordExtentReader | None
+    pool: AsyncPool,
+    agent_id: int,
+    read_extent: RecordExtentReader | None,
+    command_id: int | None,
 ) -> tuple[_LifecycleCommand, str, SwitchExtents] | None:
     if read_extent is None:
         return None
@@ -279,8 +259,9 @@ async def _sample_switch_extents(
         row = await (
             await conn.execute(
                 "SELECT id,kind,source,content,payload FROM inbound_messages WHERE agent_id=%s "
-                "AND kind IN ('restart','terminate') AND status='claimed' ORDER BY id LIMIT 1",
-                (agent_id,),
+                "AND kind IN ('restart','terminate') AND status='claimed' "
+                "AND (%s::bigint IS NULL OR id=%s) ORDER BY id LIMIT 1",
+                (agent_id, command_id, command_id),
             )
         ).fetchone()
     if stored is None or not isinstance(stored[0], str) or row is None:
@@ -358,8 +339,11 @@ async def apply_hosted_lifecycle(
     resume_turn: bool,
     read_extent: RecordExtentReader | None = None,
     command_id: int | None = None,
+    attempt: LifecycleApplyAttempt | None = None,
 ) -> AppliedLifecycle | None:
-    sampled = await _sample_switch_extents(pool, incarnation.agent_id, read_extent)
+    attempt = attempt if attempt is not None else LifecycleApplyAttempt(command_id)
+    command_id = attempt.command_id
+    sampled = await _sample_switch_extents(pool, incarnation.agent_id, read_extent, command_id)
     prepared: tuple[int, AppliedLifecycle, Event | None] | None = None
     try:
         async with async_write_transaction(pool) as conn:
@@ -376,6 +360,8 @@ async def apply_hosted_lifecycle(
                 sampled=sampled,
                 command_id=command_id,
             )
+            if prepared is not None:
+                attempt.command_id = prepared[0]
     except OperationalError:
         if prepared is None:
             raise
@@ -403,28 +389,29 @@ async def admit_hosted_runtime(
     home: Path | None = None,
     resident: RuntimeIncarnation | None = None,
     admission_attempt_id: UUID | None = None,
+    check_receipt: bool = True,
 ) -> RuntimeIncarnation | None:
     _ = db
     prepared: tuple[UUID, RuntimeIncarnation, Event] | None = None
     with ExitStack() as local:
-        marker = None
-        if home is not None:
-            try:
-                marker = local.enter_context(
-                    lock_workspace_generation_marker(home=home, agent_id=agent_id, blocking=False)
-                )
-            except BlockingIOError:
-                return None
+        try:
+            marker = lock_local_placement(local, home, agent_id)
+        except BlockingIOError:
+            if admission_attempt_id is not None and check_receipt:
+                raise
+            return None
         try:
             async with async_write_transaction(pool) as conn:
                 if await lock_launchable_placement(conn, agent_id, machine, marker) is None:
                     return None
                 row = await lock_owner(conn, agent_id)
-                if admission_attempt_id is not None:
-                    receipt = await read_admission_receipt(conn, agent_id, owner, admission_attempt_id)
+                if admission_attempt_id is not None and check_receipt:
+                    receipt = await read_admission_receipt(
+                        conn, agent_id, owner, admission_attempt_id
+                    )
                     if receipt is not None:
                         return receipt
-                if row is None or row.machine != machine or row.status not in ("idling", "running"):
+                if row is None:
                     return None
                 prepared = await _admit_locked(
                     conn, agent_id, owner, row, resident, admission_attempt_id
@@ -520,14 +507,6 @@ async def _grant_write_lease(
     return await read_write_lease(conn, agent_id, row, updated[0], HOSTED_WRITE_ACTIVATION_VERSION)
 
 
-# meiva:note
-# Why a turn was not admitted.
-#
-# `admit_hosted_runtime` answers None for four different situations, and one log line used
-# to name two of them ("terminated or placed elsewhere"). The 2026-10-27 incident was the
-# third — a tripped recovery breaker — and the message pointed readers at placement instead
-# of at `permanent_reject_streak`, which is what had to be fixed by hand. The readings ride
-# along so the caller can print the breaker's own numbers without a second query.
 class AdmissionRefusal(StrEnum):
     TERMINATED = "terminated"
     PLACED_ELSEWHERE = "placed_elsewhere"

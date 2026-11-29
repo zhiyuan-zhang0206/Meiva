@@ -12,6 +12,11 @@ from base.db.protocols import AsyncConnectionLike
 from base.native_process.runtime_incarnation import RuntimeIncarnation, RuntimeWriteLease
 
 
+@dataclass
+class LifecycleApplyAttempt:
+    command_id: int | None = None
+
+
 def admission_receipt_payload(
     attempt_id: UUID, incarnation: RuntimeIncarnation
 ) -> dict[str, object]:

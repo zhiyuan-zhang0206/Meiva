@@ -34,12 +34,17 @@ class LostAckPool:
 
 
 class AsyncLostAckPool:
-    def __init__(self, pool: AsyncPool) -> None:
+    def __init__(self, pool: AsyncPool, *, fail_readback: bool = False) -> None:
         self._pool = pool
         self.lost = False
+        self.fail_readback = fail_readback
+        self.readback_failed = False
 
     @asynccontextmanager
     async def connection(self, timeout: float | None = None) -> AsyncGenerator[AsyncConnectionLike]:
+        if self.lost and self.fail_readback and not self.readback_failed:
+            self.readback_failed = True
+            raise psycopg.OperationalError("receipt connection temporarily unavailable")
         async with self._pool.connection(timeout=timeout) as conn:
             yield conn
         if not self.lost:
