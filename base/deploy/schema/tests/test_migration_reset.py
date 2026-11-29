@@ -349,6 +349,7 @@ def test_current_reset_converges_complete_history(
     db_url: str,
     machine_identity: MachineIdentityReader,
 ) -> None:
+    from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS
     from base.deploy.schema.migration_history import PRE_RESET_SET, RESET_ANCHOR
     from base.deploy.schema.migrations import (
         applied_migration_names,
@@ -363,7 +364,10 @@ def test_current_reset_converges_complete_history(
     )
 
     _ = db_url
-    predecessor = set(PRE_RESET_SET) | (set(schema_sql_stamped_migration_names()) - {RESET_ANCHOR})
+    forward = {marker.name for marker in FORWARD_MIGRATIONS}
+    predecessor = set(PRE_RESET_SET) | (
+        set(schema_sql_stamped_migration_names()) - {RESET_ANCHOR} - forward
+    )
     with throwaway_database("reset_complete_history") as url:
         with psycopg.connect(url, autocommit=True) as conn:
             conn.execute(cast(LiteralString, SCHEMA_SQL.read_text()))

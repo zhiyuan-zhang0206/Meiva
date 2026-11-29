@@ -28,7 +28,7 @@ from base.lm.harness.antigravity import (
     resolve_antigravity_cli_model,
 )
 from base.lm.harness.antigravity import build_handoff as antigravity_handoff
-from base.lm.harness.base_session import SessionBinding, SessionClock
+from base.lm.harness.base_session import ForkSourceUnavailableError, SessionBinding, SessionClock
 from base.lm.harness.bridge import HarnessBridge, HarnessSession
 from base.lm.harness.claude import BridgeConfig
 from base.lm.harness.claude.session import ClaudeSession
@@ -38,7 +38,9 @@ from base.lm.harness.events import UnsolicitedSink
 from base.lm.harness.handoff import ClusterFact, Handoff, HarnessContribution, refreshes_for
 from base.lm.harness.registration import HANDLE_ENV, CallerRegistry, RegistrationStore, SecureRandom
 from base.lm.harness.registry import SessionRegistry
+from base.lm.harness.session.evidence.fork import PinnedFork
 from base.log import logger
+from base.paths import workspace_dir
 
 # meiva:note
 # The document a fresh session wakes on. It states who the agent is and where it
@@ -122,6 +124,7 @@ def open_session(
     skip_permissions: bool = True,
     unsolicited: UnsolicitedSink | None = None,
     fork_source_agent_id: int | None = None,
+    pinned_fork: PinnedFork | None = None,
     otlp_endpoint: str | None = None,
     trace_enabled: bool = False,
 ) -> HarnessSession:
@@ -135,7 +138,7 @@ def open_session(
             trace_enabled = False
         else:
             environ = bypass
-    binding = SessionBinding(agent_id, registry, unsolicited, fork_source_agent_id)
+    binding = SessionBinding(agent_id, registry, unsolicited, fork_source_agent_id, pinned_fork)
     if harness is Harness.CLAUDE_CODE:
         claude_config = BridgeConfig(
             cwd=cwd,
@@ -318,6 +321,7 @@ def bridge_for(
     contributions: Iterable[HarnessContribution] = (),
     unsolicited: UnsolicitedSink | None = None,
     fork_source_agent_id: int | None = None,
+    pinned_fork: PinnedFork | None = None,
 ) -> HarnessBridge | None:
     if harness is Harness.MEIVA:
         return None
@@ -353,6 +357,7 @@ def bridge_for(
             skip_permissions=skip_permissions,
             unsolicited=unsolicited,
             fork_source_agent_id=fork_source_agent_id,
+            pinned_fork=pinned_fork,
             otlp_endpoint=telemetry.endpoint if telemetry is not None else None,
             trace_enabled=telemetry is not None and telemetry.traces,
         )
@@ -374,4 +379,56 @@ def bridge_for(
         controller_pid=root.controller_pid,
         own_turn=lambda: root.own_turn(agent_id),
         timestamp_prefix=root.timestamp_prefix,
+    )
+
+
+def harness_bridge_for(
+    agent_id: int,
+    harness: Harness,
+    *,
+    registry: SessionRegistry | None,
+    registrations: RegistrationStore | None,
+    registration_ttl_seconds: float,
+    machine: str,
+    environ: Mapping[str, str],
+    root: BridgeRootValues,
+    model: str | None = None,
+    reasoning_effort: str | None = None,
+    skip_permissions: bool = True,
+    contributions: Iterable[HarnessContribution] = (),
+    unsolicited: UnsolicitedSink | None = None,
+    home: Path,
+    fork_source: int | PinnedFork | None = None,
+) -> HarnessBridge | None:
+    if harness is Harness.MEIVA:
+        return None
+    if registry is None:
+        raise ValueError(
+            f"an agent on harness {harness.value!r} needs the session registry its resume reads"
+        )
+    pinned_fork = fork_source if isinstance(fork_source, PinnedFork) else None
+    if (
+        pinned_fork is not None
+        and pinned_fork.source_machine != machine
+        and registry.load(agent_id, harness=harness.value) is None
+    ):
+        raise ForkSourceUnavailableError("an unbound fork must start on its source machine")
+    return bridge_for(
+        harness,
+        agent_id=agent_id,
+        machine=machine,
+        workspace=workspace_dir(agent_id, home=home),
+        home=home,
+        registry=registry,
+        registrations=registrations,
+        registration_ttl_seconds=registration_ttl_seconds,
+        environ=environ,
+        root=root,
+        model=model,
+        reasoning_effort=reasoning_effort,
+        skip_permissions=skip_permissions,
+        contributions=contributions,
+        unsolicited=unsolicited,
+        fork_source_agent_id=fork_source if isinstance(fork_source, int) else None,
+        pinned_fork=pinned_fork,
     )

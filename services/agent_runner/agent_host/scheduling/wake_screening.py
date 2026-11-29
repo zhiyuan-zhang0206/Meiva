@@ -85,11 +85,24 @@ async def read_stored_config(
         row = await aquery_one(
             conn,
             StoredConfig,
+            "WITH stored AS ("
+            " SELECT m.*, CASE WHEN m.fork_source_agent_id IS NOT NULL"
+            " THEN to_jsonb(m) END AS fork FROM agents_meta m WHERE m.id = %s"
+            ") "
             "SELECT m.machine, m.status, m.harness, m.config_overlay, m.birth_config, "
-            "(SELECT s.id FROM agents_meta s "
-            "WHERE s.id = m.fork_source_agent_id AND s.harness = m.harness) "
-            "AS fork_source_agent_id "
-            "FROM agents_meta m WHERE m.id = %s",
+            "CASE WHEN m.fork->>'fork_source_kind' = 'external' THEN "
+            " CASE WHEN m.fork->>'fork_source_harness' = m.harness THEN m.fork_source_agent_id END "
+            "WHEN birth.harness IS NOT NULL THEN CASE "
+            " WHEN birth.harness = m.harness THEN m.fork_source_agent_id END "
+            "ELSE (SELECT s.id FROM agents_meta s "
+            " WHERE s.id = m.fork_source_agent_id AND s.harness = m.harness) "
+            "END AS fork_source_agent_id, "
+            "CASE WHEN m.fork->>'fork_source_harness' = m.harness "
+            " THEN (m.fork->>'fork_clone_op_id')::uuid END AS fork_clone_op_id, "
+            "m.fork->>'fork_source_locator' AS fork_source_locator, "
+            "m.fork->>'fork_source_machine' AS fork_source_machine "
+            "FROM stored m LEFT JOIN agent_harness_epochs birth "
+            " ON birth.agent_id = m.id AND birth.seq = 0",
             (agent_id,),
         )
     if row is None:

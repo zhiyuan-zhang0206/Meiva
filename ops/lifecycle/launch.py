@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 
 from psycopg_pool import ConnectionPool
 
+from base.agents.birth.fork_source import external_fork_birth_applied
 from base.agents.birth.harness import LAUNCHABLE_HARNESSES, resolve_birth_harness
 from base.agents.birth.spawn import latest_checkpoint_id
 from base.agents.inbox.wake import publish_inbound_wake
@@ -111,14 +112,13 @@ def spawn_prechecks_blocking(
             harness=effective_harness,
             probed_models=probed_models,
         )
-    fork_checkpoint: str | None = None
-    if body.fork_from is not None:
-        with db_pool.connection() as conn, conn.cursor() as cur:
-            fork_checkpoint = latest_checkpoint_id(cur, body.fork_from)
-        if fork_checkpoint is None:
-            raise ForkSourceEmpty(
-                f"agent {body.fork_from} has no checkpoint — it may not have run any LLM/exec step yet"
-            )
-    if body.prompt is not None and body.prompt_source is None:
-        raise RuntimeError("prompt_source missing despite schema validator")
+        if body.fork_from is None:
+            return None
+        if effective_harness is not Harness.MEIVA and external_fork_birth_applied(conn):
+            return None
+        fork_checkpoint = latest_checkpoint_id(cur, body.fork_from)
+    if fork_checkpoint is None:
+        raise ForkSourceEmpty(
+            f"agent {body.fork_from} has no checkpoint — it may not have run any LLM/exec step yet"
+        )
     return fork_checkpoint

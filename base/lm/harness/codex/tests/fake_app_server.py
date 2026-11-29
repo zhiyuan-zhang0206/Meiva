@@ -33,6 +33,8 @@ class FakeAppServer:
         fork_thread_id: str = "thread-fork",
         pid: int | None = CODEX_PID,
         resume_fails: bool = False,
+        fork_fails: bool = False,
+        fork_mode: str = "paginated",
         resume_cwd: str = "workspace",
         returncode: int | None = None,
     ) -> None:
@@ -45,6 +47,8 @@ class FakeAppServer:
         self._returncode = returncode
         self.probe: _Reapable | None = None
         self.resume_fails = resume_fails
+        self.fork_fails = fork_fails
+        self.fork_mode = fork_mode
         self.resume_cwd = resume_cwd
         self.started = False
         self.closed = False
@@ -94,15 +98,8 @@ class FakeAppServer:
                 "thread": {"id": self.thread_id, "cwd": params.get("cwd")},
                 "model": "gpt-fake",
             }
-        if method == "thread/fork":
-            return {"thread": {"id": self.fork_thread_id, "forkedFromId": params["threadId"]}}
-        if method == "thread/resume":
-            if self.resume_fails:
-                raise JsonRpcError(-32603, "thread not found")
-            return {
-                "thread": {"id": params["threadId"], "cwd": self.resume_cwd},
-                "model": "gpt-fake",
-            }
+        if method in ("thread/fork", "thread/turns/list", "thread/resume"):
+            return self._thread_recovery(method, params)
         if method == "turn/start":
             if self.turn_start_gate is not None:
                 await self.turn_start_gate
@@ -142,6 +139,37 @@ class FakeAppServer:
     def emit(self, method: str, params: JsonObject) -> None:
         assert self._notification_handler is not None, "session registered no notification handler"
         self._notification_handler(method, params)
+
+    def _thread_recovery(self, method: str, params: RequestParams) -> JsonObject:
+        if method == "thread/fork":
+            if self.fork_fails:
+                raise JsonRpcError(-32603, "fork response lost")
+            return {
+                "thread": {
+                    "id": self.fork_thread_id,
+                    "forkedFromId": params["threadId"],
+                    "historyMode": self.fork_mode,
+                }
+            }
+        if method == "thread/turns/list":
+            return {
+                "data": [
+                    {
+                        "id": "inherited-turn",
+                        "itemsView": "full",
+                        "items": [{"id": "inherited-item"}],
+                    }
+                ],
+                "nextCursor": None,
+            }
+        if method == "thread/resume":
+            if self.resume_fails:
+                raise JsonRpcError(-32603, "thread not found")
+            return {
+                "thread": {"id": params["threadId"], "cwd": self.resume_cwd},
+                "model": "gpt-fake",
+            }
+        raise AssertionError(f"unexpected thread request {method}")
 
     def methods(self) -> list[str]:
         return [method for method, _ in self.requests]

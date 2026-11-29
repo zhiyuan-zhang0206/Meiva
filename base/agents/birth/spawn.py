@@ -14,8 +14,8 @@ wakes its host.
   machine=<target>)** — new agent + new agents_meta row, NO launch; returns
   `(new_id, birth_config, prompt_inbound_id, launch_attempt_id)`. `spawner` string ("user" / "agent:N" / arbitrary
   external trigger name); frontend uses it to build the tree. `fork_from` +
-  `fork_checkpoint` must be passed as a pair (the caller — the gateway routing
-  layer — resolves "latest" to an explicit id first). The launch half is the
+  `fork_checkpoint` pin Native history. The Gateway pins a provider locator
+  for an External fork after expansion. The launch half is the
   runner's `launch` op: validation and a repeatable hosted wake. Every first prompt is in the
   gateway's row-creation transaction, before the launch forward.
 """
@@ -28,7 +28,8 @@ from uuid import UUID
 import psycopg
 
 from base import telemetry
-from base.agents.birth.transaction import insert_agent_birth, validate_spawn_args
+from base.agents.birth.fork_source import ExternalForkSource
+from base.agents.birth.transaction import insert_agent_birth
 from base.agents.inbox.insert import announce_spawn_prompt
 from base.config.service_read import ConfigAuthority
 from base.db import Database
@@ -117,6 +118,7 @@ def create_agent_row(
     spawner: str = "user",
     fork_from: int | None = None,
     fork_checkpoint: str | None = None,
+    external_fork: ExternalForkSource | None = None,
     machine: str,
     config: dict[str, object] | None = None,
     label: str | None = None,
@@ -141,8 +143,8 @@ def create_agent_row(
 
     Returns `(new_id, birth_config, prompt_inbound_id, launch_attempt_id)`.
 
-    A fork (fork_from set) auto-INSERTs a kind='fork' lifecycle inbound and
-    copies the source's checkpoint chain in the same transaction. Every first
+    A fork (fork_from set) inserts a kind='fork' lifecycle inbound in the
+    birth transaction. A Native fork also copies its checkpoint chain. Every first
     prompt is committed as a chat inbound with the row, before launch.
 
     Args:
@@ -156,11 +158,9 @@ def create_agent_row(
             fork; the executor stays traceable via the fork event's `source`
             and the fork prompt inbound's source (user ruling 2026-08-28,
             task #1879).
-        fork_from: source agent_id. If given, copy its state at
-            fork_checkpoint into the new agent. Must be passed together with
-            fork_checkpoint (None or both).
-        fork_checkpoint: exact checkpoint id of the source agent. LangGraph
-            (see below).
+        fork_from: source agent ID, paired with either fork_checkpoint or external_fork.
+        fork_checkpoint: exact source checkpoint for a Native fork or a legacy pair.
+        external_fork: provider locator and placement observed before the new External birth.
         preset_name: the spawn-time preset reference, stored for display next
             to the RESOLVED config_overlay (docs/decisions/2026-09-10-preset-in-
             config-overlay-fork-cache.md); None = no preset.
@@ -199,7 +199,6 @@ def create_agent_row(
         ForkCheckpointNotFound: fork_checkpoint does not exist on fork_from.
         ValueError: prompt / prompt_source not provided as a pair.
     """
-    validate_spawn_args(spawner, fork_from, fork_checkpoint, prompt, prompt_source)
     with db.connect() as conn, conn.cursor() as cur:
         conn.execute("SET TRANSACTION READ WRITE")
         birth = insert_agent_birth(
@@ -209,6 +208,7 @@ def create_agent_row(
             spawner=spawner,
             fork_from=fork_from,
             fork_checkpoint=fork_checkpoint,
+            external_fork=external_fork,
             machine=machine,
             config=config,
             label=label,

@@ -44,6 +44,7 @@ from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.factory import process_provider_keys
 from base.log import logger
 from gateway.agents.launch import fork_plan, launch_plan, launch_state
+from gateway.agents.launch.external_fork import default_spawn_target, prepare_external_fork
 from gateway.agents.launch.forward import forward_spawn_to_remote
 from gateway.http.auth.request_principal import (
     PRINCIPAL_SCOPE,
@@ -86,34 +87,6 @@ def creation_receipt(pool: ConnectionPool, key: str, request_hash: str) -> Creat
             return find_creation(conn, key, request_hash)
     except CreationConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-
-# meiva:note
-# The machine a spawn lands on. A named machine is used as is. Without one a plain spawn lands on
-# the gateway's machine, and so does a fork, except that a fork of an external harness agent lands
-# on the source's machine (its CLI session is a local file there), and a fork of a native agent
-# lands on its spawner's machine when the spawner is an agent, as the SDK's own default did. A
-# source that does not exist falls through: the birth transaction reports it.
-# meiva:link base/lm/harness/docs/fork.md
-def default_spawn_target(
-    pool: ConnectionPool, body: SpawnAgentRequest, gateway_machine: str
-) -> str:
-    if body.machine is not None:
-        return body.machine
-    if body.fork_from is None:
-        return gateway_machine
-    with pool.connection() as conn, conn.cursor() as cur:
-        cur.execute("SELECT harness, machine FROM agents_meta WHERE id = %s", (body.fork_from,))
-        source = cur.fetchone()
-        if source is not None and source[0] != Harness.MEIVA.value and isinstance(source[1], str):
-            return source[1]
-        spawner = parse_spawner_agent_id(body.spawner)
-        if spawner is not None:
-            cur.execute("SELECT machine FROM agents_meta WHERE id = %s", (spawner,))
-            row = cur.fetchone()
-            if row is not None and isinstance(row[0], str):
-                return row[0]
-    return gateway_machine
 
 
 def _check_spawn_target_blocking(db: Database, target: str) -> None:
@@ -303,7 +276,7 @@ DRAFT_AGENT_CONFIG: Mapping[str, object] = {
 
 async def create_and_launch_agent(
     body: SpawnAgentRequest,
-    target: str,
+    target: str | None,
     pool: ConnectionPool,
     db: Database,
     bus: EventBus,
@@ -314,6 +287,7 @@ async def create_and_launch_agent(
     clock: Clock,
     rpc: RpcClient,
     creation_identity: dict[str, object] | None = None,
+    gateway_machine: str | None = None,
     ensure_harnesses: EnsureHarnesses | None = None,
     environ: Mapping[str, str],
 ) -> SpawnedAgent:
@@ -353,6 +327,11 @@ async def create_and_launch_agent(
             clock=clock,
             rpc=rpc,
         )
+
+    if target is None:
+        if gateway_machine is None:
+            raise ValueError("a default spawn target needs the gateway machine")
+        target = await asyncio.to_thread(default_spawn_target, pool, body, gateway_machine)
 
     (
         effective_harness,
@@ -394,6 +373,16 @@ async def create_and_launch_agent(
         authority=authority,
         probed_models=probed_models,
     )
+    external_fork = None
+    if body.fork_from is not None and fork_checkpoint is None:
+        external_fork = await prepare_external_fork(
+            body.fork_from,
+            harness=effective_harness,
+            target=target,
+            pool=pool,
+            db=db,
+            rpc=rpc,
+        )
     try:
         new_id, birth_config, prompt_inbound_id, launch_attempt_id = await asyncio.to_thread(
             create_agent_row,
@@ -404,6 +393,7 @@ async def create_and_launch_agent(
             spawner=body.spawner,
             fork_from=body.fork_from,
             fork_checkpoint=fork_checkpoint,
+            external_fork=external_fork,
             machine=target,
             config=body.config,
             label=body.label,

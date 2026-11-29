@@ -35,6 +35,19 @@ def runner(
         "harnesses": [
             {"harness": "meiva", "status": "available", "reason": "built-in"},
             {
+                "harness": "claude_code",
+                "status": "available",
+                "reason": "signed in",
+                "models": [
+                    {
+                        "id": "claude-sonnet-5-5",
+                        "reasoning_effort_options": ["low", "high"],
+                        "reasoning_effort_default": "high",
+                    }
+                ],
+                "default_model": "claude-sonnet-5-5",
+            },
+            {
                 "harness": "codex",
                 "status": "available",
                 "reason": "signed in",
@@ -53,6 +66,7 @@ def runner(
         "spawn-launch": launched,
         "launch-reconcile": completed({"wake_published": False}),
         "harness_probe": completed(probe_reply),
+        "harness_fork_locator": completed({"locator": "source-provider-session"}),
     }
     with runner_ops(db_conn, "local-test", replies) as value:
         yield value

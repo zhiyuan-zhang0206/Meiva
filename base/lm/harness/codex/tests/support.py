@@ -151,7 +151,7 @@ async def start(
         scripted_probe.alive.add(fake.pid)
     session = CodexSession(
         config(tmp_path, **config_overrides),
-        environ={},
+        environ={"CODEX_HOME": str(tmp_path / ".codex")},
         binding=SessionBinding(agent_id, registry, unsolicited, fork_source_agent_id),
         transport=fake,
         probe=scripted_probe,
