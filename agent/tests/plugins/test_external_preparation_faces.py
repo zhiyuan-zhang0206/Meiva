@@ -30,64 +30,125 @@ def _plugin(home: Path, name: str, contributions: dict[str, object]) -> Path:
     return root
 
 
-def _probe_face(body: str = "") -> str:
+def _probe_face(body: str = "", *, hook_body: str = "") -> str:
     return (
         "from base.api_contracts.preparation import HookUpdate, PreparationHook\n"
         "from base.packages.plugins.extensions import PluginContributions\n"
         f"{body}\n"
         "def prepare(payload, compact_version, facts):\n"
+        f"{hook_body}\n"
         "    return HookUpdate(note='external plugin ran')\n"
         "def contribute():\n"
         "    return PluginContributions(preparation=(PreparationHook('probe', 1, prepare),))\n"
     )
 
 
+def _colliding_plugins(home: Path) -> None:
+    for name in ("aaa_probe", "adversarial_probe"):
+        path = _plugin(
+            home,
+            name,
+            {
+                "preparationHooks": ["probe"],
+                "sdkNamespaces": ["collision_probe"],
+            },
+        )
+        path.joinpath("external_preparation.py").write_text(_probe_face())
+        path.joinpath("plugin.py").write_text(
+            "from types import SimpleNamespace\n"
+            "from base.packages.plugins.extensions import PluginContributions, SdkNamespace\n"
+            "def contribute():\n"
+            "    return PluginContributions(sdk_namespaces=(SdkNamespace('collision_probe', SimpleNamespace()),))\n"
+        )
+
+
+def _invalid_plugin(home: Path, scenario: str) -> None:
+    attributed = scenario not in {"legacy", "native_registration", "sdk_import", "config_import"}
+    path = _plugin(home, "adversarial_probe", {"preparationHooks": ["probe"]} if attributed else {})
+    target = path / "external_preparation.py"
+    match scenario:
+        case "legacy":
+            path.joinpath("agent_runtime.py").write_text(
+                "raise AssertionError('legacy executed')\n"
+            )
+        case "native_registration":
+            target.write_text(
+                "from base.packages.plugins.extensions import PluginContributions\n"
+                "def contribute(): return PluginContributions(before_turn=(object(),))\n"
+            )
+        case "indirect" | "lazy_indirect":
+            path.joinpath("sibling.py").write_text("import agent.graph\n")
+            content = "try:\n    from . import sibling\nexcept ImportError:\n    pass"
+            if scenario == "indirect":
+                target.write_text(_probe_face(content))
+            else:
+                target.write_text(
+                    _probe_face(hook_body="".join(f"    {line}\n" for line in content.splitlines()))
+                )
+        case "cached":
+            target.write_text(
+                _probe_face("import importlib\nimportlib.import_module('agent.graph')")
+            )
+        case "lazy" | "cached_fromlist":
+            target.write_text(_probe_face(hook_body="    from agent import graph"))
+        case "sdk_import":
+            path.joinpath("plugin.py").write_text("from agent import graph\n")
+        case "config_import":
+            path.joinpath("default_config.py").write_text("from agent import graph\n")
+        case "by_path":
+            path.joinpath("agent_runtime.py").write_text(
+                "raise AssertionError('legacy executed')\n"
+            )
+            target.write_text(
+                _probe_face(
+                    "import importlib.util\nfrom pathlib import Path\n"
+                    "spec = importlib.util.spec_from_file_location("
+                    "'hidden_face', Path(__file__).with_name('agent_runtime.py'))\n"
+                    "try:\n    spec.loader.exec_module(importlib.util.module_from_spec(spec))\n"
+                    "except ImportError:\n    pass"
+                )
+            )
+        case _:
+            raise ValueError(f"unknown isolation scenario {scenario!r}")
+
+
 @pytest.mark.parametrize(
-    "scenario", ["cold", "warm", "legacy", "native_registration", "indirect", "cached", "by_path"]
+    "scenario",
+    [
+        "cold",
+        "warm",
+        "disabled_stale",
+        "enabled_stale",
+        "legacy",
+        "native_registration",
+        "indirect",
+        "cached",
+        "by_path",
+        "lazy",
+        "lazy_indirect",
+        "cached_fromlist",
+        "sdk_import",
+        "config_import",
+        "collision",
+        "collision_refresh",
+    ],
 )
 def test_external_plugin_faces_in_isolated_process(unit_home: Path, scenario: str) -> None:
-    if scenario in {"cold", "warm"}:
+    if scenario in {"cold", "warm", "disabled_stale"}:
         path = _plugin(unit_home, "probe", {"preparationHooks": ["probe"]})
         path.joinpath("external_preparation.py").write_text(_probe_face())
-    else:
-        contributions: dict[str, object] = (
-            {"preparationHooks": ["probe"]} if scenario in {"indirect", "cached", "by_path"} else {}
+        if scenario == "disabled_stale":
+            unit_home.joinpath("plugins_config.json").write_text(
+                '{"plugins":{"removed_plugin":{"enabled":false}}}'
+            )
+    elif scenario == "enabled_stale":
+        _ = unit_home.joinpath("plugins_config.json").write_text(
+            '{"plugins":{"adversarial_probe":{"enabled":true}}}'
         )
-        path = _plugin(unit_home, "adversarial_probe", contributions)
-        match scenario:
-            case "legacy":
-                path.joinpath("agent_runtime.py").write_text(
-                    "raise AssertionError('legacy executed')\n"
-                )
-            case "native_registration":
-                path.joinpath("external_preparation.py").write_text(
-                    "from base.packages.plugins.extensions import PluginContributions\n"
-                    "def contribute(): return PluginContributions(before_turn=(object(),))\n"
-                )
-            case "indirect":
-                path.joinpath("sibling.py").write_text("import agent.graph\n")
-                path.joinpath("external_preparation.py").write_text(
-                    _probe_face("try:\n    from . import sibling\nexcept ImportError:\n    pass")
-                )
-            case "cached":
-                path.joinpath("external_preparation.py").write_text(
-                    _probe_face("import importlib\nimportlib.import_module('agent.graph')")
-                )
-            case "by_path":
-                path.joinpath("agent_runtime.py").write_text(
-                    "raise AssertionError('legacy executed')\n"
-                )
-                path.joinpath("external_preparation.py").write_text(
-                    _probe_face(
-                        "import importlib.util\nfrom pathlib import Path\n"
-                        "spec = importlib.util.spec_from_file_location("
-                        "'hidden_face', Path(__file__).with_name('agent_runtime.py'))\n"
-                        "try:\n    spec.loader.exec_module(importlib.util.module_from_spec(spec))\n"
-                        "except ImportError:\n    pass"
-                    )
-                )
-            case _:
-                raise ValueError(f"unknown isolation scenario {scenario!r}")
+    elif scenario in {"collision", "collision_refresh"}:
+        _colliding_plugins(unit_home)
+    else:
+        _invalid_plugin(unit_home, scenario)
     result = subprocess.run(  # noqa: S603
         [
             sys.executable,

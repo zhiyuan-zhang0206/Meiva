@@ -98,21 +98,47 @@ def load_extensions(
     if selected is FaceMode.EXTERNAL:
         sdk_install.uninstall(retaining_sampling=carried.sampling)
 
-    admitted = sdk_install.install(
-        loaded.registry,
-        report,
-        face_mode=selected,
-        config_images=loaded.config_images,
-        catalog=options.get("catalog"),
-        provider_keys=options.get("provider_keys"),
-        authority=options.get("authority"),
-        clients=carried.clients,
-        sampling=carried.sampling,
-        clock=carried.clock,
-        external_caller=options.get("external_caller"),
-        disabled_entries=options.get("disabled_entries", ()),
-    )
+    try:
+        admitted = sdk_install.install(
+            loaded.registry,
+            report,
+            face_mode=selected,
+            config_images=loaded.config_images,
+            catalog=options.get("catalog"),
+            provider_keys=options.get("provider_keys"),
+            authority=options.get("authority"),
+            clients=carried.clients,
+            sampling=carried.sampling,
+            clock=carried.clock,
+            external_caller=options.get("external_caller"),
+            disabled_entries=options.get("disabled_entries", ()),
+        )
+    except Exception as exc:
+        if selected is FaceMode.EXTERNAL and prior is not None:
+            _restore_installation(prior, exc)
+        raise
     return replace(loaded, registry=admitted)
+
+
+def _restore_installation(prior: Installation, failure: Exception) -> None:
+    try:
+        _ = sdk_install.install(
+            prior.registry,
+            face_mode=prior.face_mode,
+            config_images=prior.config_images,
+            catalog=prior.catalog,
+            provider_keys=prior.provider_keys,
+            authority=prior.authority,
+            clients=prior.clients,
+            sampling=prior.sampling,
+            clock=prior.clock,
+            external_caller=prior.external_caller,
+            disabled_entries=tuple(sorted(prior.disabled)),
+        )
+        if prior.faces:
+            sdk_install.mark_faces_loaded()
+    except Exception as exc:
+        failure.add_note(f"could not restore the previous SDK installation: {exc}")
 
 
 def build_sdk_model_catalog(

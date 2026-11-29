@@ -41,7 +41,6 @@ class ImportGuard(importlib.abc.MetaPathFinder):
     def reject(self, name: str) -> None:
         if forbidden(name):
             self.attempts.append(name)
-            raise ImportError(name)
 
     def find_spec(self, fullname: str, *_args: object) -> None:
         self.reject(fullname)
@@ -130,7 +129,7 @@ def verify_preparation(registry: ExtensionRegistry, home: Path) -> None:
     executed = [
         prepare_hook(
             hook,
-            HookState(name, 1, 0, payloads.get(name, {})),
+            HookState(name, hook.name, 1, 0, payloads.get(name, {})),
             attempt_id="attempt",
             compact_version=2,
             observation=observations.get(name, {}),
@@ -143,38 +142,79 @@ def verify_preparation(registry: ExtensionRegistry, home: Path) -> None:
     assert executed[3].note == "external plugin ran"
 
 
+def verify_sdk_rollback(*, refresh: bool) -> None:
+    import meiva
+    from base.packages.plugins.loading import FaceMode
+    from meiva.sdk_surface.installation import installed
+
+    snapshot = installed()
+    if not refresh:
+        assert snapshot is None
+        assert not hasattr(meiva, "collision_probe")
+        return
+    assert snapshot is not None and snapshot.face_mode is FaceMode.SURFACE
+    assert "aaa_probe" in dict(snapshot.registry.plugins)
+    assert "adversarial_probe" not in dict(snapshot.registry.plugins)
+
+
+def verify_refusal(home: Path, scenario: str) -> None:
+    from agent.preparation.prepare import prepare_hook
+    from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
+    from base.api_contracts.preparation import HookState
+    from base.packages.plugins.loading import ExternalPreparationUnavailableError, FaceMode
+    from base.packages.plugins.loading.faces import import_faces
+    from meiva.sdk_surface.extensions import load_extensions
+
+    if scenario == "collision_refresh":
+        _ = load_extensions(home=home, mode=FaceMode.SURFACE, sampling=fixed_sampling_owner())
+    try:
+        if scenario in {"collision", "collision_refresh"}:
+            _ = load_extensions(home=home, mode=FaceMode.EXTERNAL, sampling=fixed_sampling_owner())
+        else:
+            loaded = import_faces(home=home, mode=FaceMode.EXTERNAL)
+            if scenario in {"lazy", "lazy_indirect", "cached_fromlist"}:
+                hook = dict(loaded.registry.preparation_hooks())["adversarial_probe"]
+                _ = prepare_hook(
+                    hook,
+                    HookState("adversarial_probe", hook.name, 1, 0, {}),
+                    attempt_id="attempt",
+                    compact_version=0,
+                    observation={},
+                )
+    except ExternalPreparationUnavailableError as exc:
+        assert "adversarial_probe" in str(exc), str(exc)
+        if scenario not in {
+            "legacy",
+            "collision",
+            "collision_refresh",
+            "native_registration",
+            "enabled_stale",
+        }:
+            assert "attempted to import" in str(exc), str(exc)
+        if scenario in {"collision", "collision_refresh"}:
+            verify_sdk_rollback(refresh=scenario == "collision_refresh")
+    else:
+        raise AssertionError(f"External accepted incompatible plugin in {scenario}")
+
+
 def exercise(home: Path, scenario: str, guard: ImportGuard) -> None:
     from base.agents.context import MeivaContext
     from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
     from base.lm.catalog import CatalogBuilder
     from base.packages.plugins.loading import FaceMode
-    from base.packages.plugins.loading.faces import (
-        ExternalPreparationUnavailableError,
-        import_faces,
-        load_agent_faces,
-    )
+    from base.packages.plugins.loading.faces import import_faces, load_agent_faces
     from meiva.sdk_surface.extensions import load_extensions
 
-    if scenario in {"legacy", "native_registration"}:
-        try:
-            _ = import_faces(home=home, mode=FaceMode.EXTERNAL)
-        except ExternalPreparationUnavailableError as exc:
-            assert "adversarial_probe" in str(exc)
-        else:
-            raise AssertionError("External accepted an incompatible face")
-        assert guard.attempts == []
+    if scenario not in {"cold", "warm", "disabled_stale"}:
+        verify_refusal(home, scenario)
         return
 
-    if scenario in {"indirect", "cached", "by_path"}:
-        _ = import_faces(home=home, mode=FaceMode.EXTERNAL)
-        assert guard.attempts, "caught imports must remain observable"
-        return
     _ = import_faces(home=home, mode=FaceMode.SURFACE)
     assert "plugins.probe.external_preparation" not in sys.modules
     load_agent_faces(home=home, mode=FaceMode.EXTERNAL)
     assert "plugins.probe.external_preparation" in sys.modules
     external = import_faces(home=home, mode=FaceMode.EXTERNAL)
-    if scenario == "cold":
+    if scenario in {"cold", "disabled_stale"}:
         assert not [name for name in sys.modules if forbidden(name)]
     sdk_external = load_extensions(
         home=home,
@@ -192,7 +232,7 @@ def exercise(home: Path, scenario: str, guard: ImportGuard) -> None:
 
 
 def probe(home: Path, scenario: str) -> None:
-    native = _warm(home) if scenario in {"warm", "cached"} else None
+    native = _warm(home) if scenario in {"warm", "cached", "cached_fromlist"} else None
     guard = ImportGuard(Path(__file__).resolve().parents[3])
     sys.meta_path.insert(0, guard)
     sys.addaudithook(guard.audit)

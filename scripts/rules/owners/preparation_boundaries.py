@@ -49,22 +49,34 @@ def _langgraph_lines(tree: ast.Module) -> set[int]:
     }
 
 
+def _plugin_face(path: str) -> bool:
+    if not path.startswith(_PLUGINS):
+        return False
+    relative = path.removeprefix(_PLUGINS).split("/")
+    return len(relative) == 2 and relative[-1] in {
+        "plugin.py",
+        "default_config.py",
+        "external_preparation.py",
+    }
+
+
 def _preparation_root(path: str) -> bool:
     return (
         path.endswith(".py")
         and not lint_common.is_test_path(path)
-        and (
-            path.startswith(_PREPARATION)
-            or (path.startswith(_PLUGINS) and path.endswith("/external_preparation.py"))
-        )
+        and (path.startswith(_PREPARATION) or _plugin_face(path))
     )
 
 
 def _preparation_imports(
-    path: str, tree: ast.Module, scan: Callable[[str, ast.Module], Iterable[Fact]]
+    path: str,
+    tree: ast.Module,
+    scan: Callable[[str, ast.Module], Iterable[Fact]],
+    *,
+    deferred: bool,
 ) -> Iterator[tuple[int, str]]:
     eager = set(_eager_lines(tree))
-    all_imports = path.startswith((_PREPARATION, _PLUGINS))
+    all_imports = path.startswith(_PREPARATION) or (deferred and path.startswith(_PLUGINS))
     for line in _langgraph_lines(tree):
         if all_imports or line in eager:
             yield line, "langgraph/"
@@ -80,18 +92,22 @@ def preparation_import_errors(
     read: Callable[[str], str],
     scan: Callable[[str, ast.Module], Iterable[Fact]],
 ) -> list[str]:
-    pending = sorted(path for path in files if _preparation_root(path))
-    scanned: set[str] = set()
+    pending = sorted(
+        (path, path.startswith(_PREPARATION) or path.endswith("/external_preparation.py"))
+        for path in files
+        if _preparation_root(path)
+    )
+    scanned: set[tuple[str, bool]] = set()
     errors: set[str] = set()
     while pending:
-        path = pending.pop()
-        if path in scanned:
+        path, deferred = pending.pop()
+        if (path, deferred) in scanned:
             continue
-        scanned.add(path)
+        scanned.add((path, deferred))
         tree = ast.parse(read(path), filename=path)
-        for line, target in _preparation_imports(path, tree, scan):
+        for line, target in _preparation_imports(path, tree, scan, deferred=deferred):
             if _native_dependency(target):
                 errors.add(f"{path}:{line}: External preparation reaches {target.rstrip('/')}.")
             elif target.endswith(".py"):
-                pending.append(target)
+                pending.append((target, deferred and path.startswith((_PREPARATION, _PLUGINS))))
     return sorted(errors)

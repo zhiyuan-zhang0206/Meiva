@@ -56,6 +56,7 @@ from base.agents.sdk.capture import SdkCaptureOwner
 from base.agents.sdk.operation_ids import OperationIds
 from base.agents.sdk.tally import SdkCallTally
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.preparation import HookPayload
 from base.api_contracts.usage import ScheduledUsageReceipt
 from base.clock import Clock, Timers
 from base.clock.ids import new_uuid
@@ -165,6 +166,10 @@ class MeivaContext:
 
     # ── handles (host-built; all Optional so the eval driver and tests can build a
     # context with just the ones their path touches) ──
+
+    preparation_state_write: Callable[[str, str, HookPayload], None] | None = field(
+        default=None, kw_only=True
+    )
 
     llm: BaseChatModel | None = None
     """LLM provider (Anthropic / DeepSeek / etc). Required by graph runtime

@@ -2,7 +2,15 @@
 
 from collections.abc import Iterable
 
-from base.api_contracts.preparation import HookDelta, HookPayload, HookState, PreparationHook
+from base.api_contracts.preparation import (
+    HookAttempt,
+    HookCallPlan,
+    HookDelta,
+    HookPayload,
+    HookSettlement,
+    HookState,
+    PreparationHook,
+)
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
 HOOK_NOTES_KEY = "hook-notes"
@@ -16,29 +24,51 @@ def prepare_hook(
     compact_version: int,
     observation: HookPayload,
 ) -> HookDelta:
+    _check_hook_state(hook, state, attempt_id)
+    return HookDelta(attempt_id, state, hook.prepare(state.payload, compact_version, observation))
+
+
+def plan_hook(
+    hook: PreparationHook,
+    state: HookState,
+    *,
+    attempt: HookAttempt,
+    compact_version: int,
+    observation: HookPayload,
+) -> tuple[HookCallPlan, ...]:
+    _check_hook_state(hook, state, attempt.attempt_id)
+    return () if hook.plan is None else hook.plan(attempt, state, compact_version, observation)
+
+
+def _check_hook_state(hook: PreparationHook, state: HookState, attempt_id: str) -> None:
+    if state.hook != hook.name:
+        raise ValueError(f"{state.plugin}: state belongs to {state.hook}, got {hook.name}")
+    _require_unsettled(state, attempt_id)
     if hook.schema_version != state.schema_version:
         raise ValueError(
             f"unsupported preparation schema for {state.plugin}: {state.schema_version}"
         )
-    return HookDelta(attempt_id, state, hook.prepare(state.payload, compact_version, observation))
+
+
+def _require_unsettled(state: HookState, attempt_id: str) -> None:
+    if state.settled is not None and state.settled.attempt_id == attempt_id:
+        raise ValueError(f"{state.plugin}.{state.hook} already settled attempt {attempt_id}")
 
 
 def hook_state_after(state: HookState, delta: HookDelta) -> HookState:
-    payload = delta.update.payload
-    next_state = (
-        delta.base
-        if payload is None
-        else HookState(
-            delta.base.plugin,
-            delta.base.schema_version,
-            delta.base.version + 1,
-            payload,
-            delta.attempt_id,
-        )
+    base = delta.base
+    _require_unsettled(base, delta.attempt_id)
+    next_state = HookState(
+        base.plugin,
+        base.hook,
+        base.schema_version,
+        base.version + 1,
+        base.payload if delta.update.payload is None else delta.update.payload,
+        HookSettlement(delta.attempt_id, delta.update),
     )
     if state == next_state:
         return state
-    if state != delta.base:
+    if state != base:
         raise ValueError("preparation delta was based on different hook state")
     return next_state
 

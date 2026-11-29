@@ -20,3 +20,7 @@ class FaceMode(StrEnum):
     SURFACE = "surface"
     NATIVE = "native"
     EXTERNAL = "external"
+
+
+class ExternalPreparationUnavailableError(RuntimeError):
+    pass

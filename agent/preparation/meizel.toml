@@ -1,4 +1,4 @@
-exports = ["attachments.py", "prepare.py"]
+exports = ["attachments.py", "prepare.py", "recall"]
 
 [purity]
 "." = "strict"

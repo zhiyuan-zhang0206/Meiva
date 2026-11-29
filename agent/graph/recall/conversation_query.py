@@ -12,13 +12,17 @@ from typing import TypeGuard
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 
+from agent.preparation.recall.query import (
+    QUERY_CHAR_CAP as QUERY_CHAR_CAP,
+)
+from agent.preparation.recall.query import (
+    QUERY_MESSAGES as QUERY_MESSAGES,
+)
+from agent.preparation.recall.query import (
+    recall_query,
+)
 from base.agents.messages.kwargs import MeivaMsgType, read_meiva_kwargs
 from base.lm.reasoning import content_blocks
-
-# How many recent conversation messages form the query.
-QUERY_MESSAGES = 6
-# Bound on the query text so a single huge paste does not become the query.
-QUERY_CHAR_CAP = 2000
 
 
 def _is_object_list(value: object) -> TypeGuard[list[object]]:
@@ -48,19 +52,12 @@ def build_conversation_query(messages: Collection[AnyMessage]) -> str:
     reflects the conversation, not our own injections -- otherwise recall would
     feed on its own output.
     """
-    picked: list[str] = []
-    for msg in reversed(list(messages)):
-        if isinstance(msg, AIMessage) or (
+    return recall_query(
+        _message_text(msg)
+        for msg in reversed(list(messages))
+        if isinstance(msg, AIMessage)
+        or (
             isinstance(msg, HumanMessage)
             and read_meiva_kwargs(msg).get("meiva_msg_type") == MeivaMsgType.INBOUND
-        ):
-            text = _message_text(msg)
-        else:
-            continue
-        text = text.strip()
-        if text:
-            picked.append(text)
-        if len(picked) >= QUERY_MESSAGES:
-            break
-    picked.reverse()
-    return "\n".join(picked)[-QUERY_CHAR_CAP:]
+        )
+    )

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 
@@ -9,13 +7,11 @@ from agent.hooks import Hook
 from agent.messages import NoteTag, system_note_message
 from agent.state import AgentState, PluginStateHandle
 from base.agents.context import MeivaContext
-from base.agents.to_user import read_document, to_user_limits_from_agent
-from base.log import logger
+from base.agents.to_user import to_user_limits_from_agent
 from base.packages.plugins.extensions import PluginContributions
-from base.packages.text_budget import count_words
-from base.paths import workspace_dir
 
 from ._state import MeivaToUserState
+from .panel_io import read_panel_words
 from .preparation import panel_update
 
 
@@ -25,20 +21,14 @@ def state_handle() -> PluginStateHandle[MeivaToUserState]:
 
 async def _panel_words(ctx: MeivaContext) -> int | None:
     agent = ctx.require_agent()
-    if agent.sandbox.eval_isolation or ctx.identity is None:
+    agent_id = None if ctx.identity is None else ctx.identity.agent_id
+    if agent.sandbox.eval_isolation or agent_id is None:
         return None
-    try:
-        document = await asyncio.to_thread(
-            read_document,
-            workspace_dir(ctx.identity.agent_id, home=ctx.require_meiva_home()),
-            limits=to_user_limits_from_agent(agent),
-        )
-    except (OSError, ValueError):
-        logger.opt(exception=True).warning(
-            "to_user soft limit: the panel could not be read; no reminder"
-        )
-        return None
-    return count_words(document.content or "")
+    return await read_panel_words(
+        agent_id,
+        home=ctx.require_meiva_home(),
+        limits=to_user_limits_from_agent(agent),
+    )
 
 
 # meiva:link meiva_builtins/plugins/meiva_to_user/docs/meiva_to_user.md

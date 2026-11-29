@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -11,6 +12,9 @@ from base.packages.plugin_config_images import DiskPluginConfigImages
 from base.packages.plugins import enable_config as plugins_cfg
 from base.packages.plugins import load_report
 from base.packages.plugins.extensions import ExtensionRegistry
+from base.packages.plugins.loading import (
+    ExternalPreparationUnavailableError as ExternalPreparationUnavailableError,
+)
 from base.packages.plugins.loading import FaceMode, StateGate
 from base.packages.plugins.loading.discovery import (
     FACE_MODULE,
@@ -21,6 +25,7 @@ from base.packages.plugins.loading.discovery import (
     pkg_of,
 )
 from base.packages.plugins.loading.plugin_loader import safe_load_plugin_module
+from base.packages.plugins.loading.preparation_guard import ExternalImportBoundary
 from base.packages.plugins.loading.registry import ALL_FACES, SURFACE_FACES, build_registry
 from base.packages.plugins.manifest import load_manifest
 
@@ -29,10 +34,6 @@ _FACES = {
     FaceMode.NATIVE: ALL_FACES,
     FaceMode.EXTERNAL: (*SURFACE_FACES, PREPARATION_MODULE),
 }
-
-
-class ExternalPreparationUnavailableError(RuntimeError):
-    """The enabled plugin set cannot run on the External preparation route."""
 
 
 def _external_report(report: load_report.Reporter | None) -> load_report.Reporter:
@@ -99,10 +100,12 @@ def import_faces(
     """
     mode = FaceMode(mode)
     faces = _FACES[mode]
-    if mode is FaceMode.EXTERNAL:
-        report = _external_report(report)
     config_images = DiskPluginConfigImages(home.resolve())
-    discovered, config = discovered_and_config(report, home=home)
+    boundary = ExternalImportBoundary() if mode is FaceMode.EXTERNAL else None
+    strict = _external_report(report) if boundary is not None else None
+    discovered, config = discovered_and_config(report, home=home, enabled_missing=strict)
+    if strict is not None:
+        report = strict
 
     enabled = [
         (name, discovered[name]) for name in sorted(config.plugins) if config.plugins[name].enabled
@@ -112,23 +115,25 @@ def import_faces(
             _require_external_face(name, plugin_dir)
 
     for name, plugin_dir in enabled:
-        pkg = pkg_of(plugin_dir)
-        if (
-            safe_load_plugin_module(
-                plugin_dir / f"{SURFACE_MODULE}.py", name=name, pkg=pkg, report=report
-            )
-            is None
-        ):
-            continue
-        for face in faces[1:]:
-            _load_face(name, plugin_dir, pkg=pkg, module=face, report=report)
+        with boundary.for_plugin(name) if boundary is not None else nullcontext():
+            pkg = pkg_of(plugin_dir)
+            if (
+                safe_load_plugin_module(
+                    plugin_dir / f"{SURFACE_MODULE}.py", name=name, pkg=pkg, report=report
+                )
+                is None
+            ):
+                continue
+            for face in faces[1:]:
+                _load_face(name, plugin_dir, pkg=pkg, module=face, report=report)
 
     registry = build_registry(
         faces,
         report,
         validate_state=validate_state,
         home=home,
-        plugin_dirs=enabled if mode is FaceMode.EXTERNAL else None,
+        plugin_dirs=enabled if boundary is not None else None,
+        external_boundary=boundary,
     )
     return LoadedExtensions(config, registry, config_images)
 
@@ -140,12 +145,12 @@ def load_agent_faces(*, home: Path, mode: FaceMode) -> None:
     if len(faces) == len(SURFACE_FACES):
         return
     face = faces[-1]
-    report = _external_report(None) if mode is FaceMode.EXTERNAL else None
-    for name, plugin_dir in enabled_plugin_dirs(report, home=home):
+    if mode is FaceMode.EXTERNAL:
+        _ = import_faces(home=home, mode=mode)
+        return
+    for name, plugin_dir in enabled_plugin_dirs(home=home):
         pkg = pkg_of(plugin_dir)
         if f"{pkg}.{name}.{SURFACE_MODULE}" not in sys.modules:
             continue
-        if mode is FaceMode.EXTERNAL:
-            _require_external_face(name, plugin_dir)
         if f"{pkg}.{name}.{face}" not in sys.modules:
-            _load_face(name, plugin_dir, pkg=pkg, module=face, report=report)
+            _load_face(name, plugin_dir, pkg=pkg, module=face)

@@ -44,6 +44,7 @@
 from __future__ import annotations
 
 import atexit
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Unpack, assert_never
@@ -53,7 +54,8 @@ from pydantic import BaseModel
 from base.packages.plugin_config_contracts import PluginConfigImages
 from base.packages.plugins.flags import validate_flag_key
 from base.packages.plugins.load_report import Reporter, reporter
-from base.packages.plugins.loading import FaceMode
+from base.packages.plugins.loading import ExternalPreparationUnavailableError, FaceMode
+from base.packages.plugins.loading.preparation_guard import ExternalImportBoundary
 from base.packages.plugins.plugin_errors import PluginFlagError
 
 from . import meiva_module, wraps
@@ -251,6 +253,7 @@ def install(
     setattr(meiva_module(), SLOT, LOADING)
     build = Build()
     admitted: list[tuple[str, PluginContributions]] = []
+    external_boundary = ExternalImportBoundary() if face_mode is FaceMode.EXTERNAL else None
     disabled = list(options.get("disabled_entries", ()))
     try:
         if disabled:
@@ -262,7 +265,13 @@ def install(
             mark = len(build.undo)
             claimed = dict(build.namespaces)
             try:
-                paths = _apply(plugin, contributions, build, claimed, config_images)
+                boundary = (
+                    external_boundary.for_plugin(plugin)
+                    if external_boundary is not None
+                    else nullcontext()
+                )
+                with boundary:
+                    paths = _apply(plugin, contributions, build, claimed, config_images)
             except (
                 _plugins.RegisterNamespaceError,
                 wraps.WrapTargetError,
@@ -273,6 +282,10 @@ def install(
                 partial = build.undo[mark:]
                 del build.undo[mark:]
                 _run(partial, build)
+                if face_mode is FaceMode.EXTERNAL:
+                    raise ExternalPreparationUnavailableError(
+                        f"{plugin}: SDK installation failed: {exc}"
+                    ) from exc
                 reporter(report)(plugin, exc)
                 continue
             build.namespaces.update(claimed)
