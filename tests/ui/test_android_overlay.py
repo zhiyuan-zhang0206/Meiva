@@ -316,3 +316,25 @@ def test_apply_copies_the_brand_launcher_icons_into_generated_resources(
         assert (mip / "ic_launcher.png").is_file()
         assert (mip / "ic_launcher_round.png").is_file()
         assert (mip / "ic_launcher_foreground.png").is_file()
+
+
+def test_android_launcher_icons_keep_enlarged_brand_mark_proportions() -> None:
+    from PIL import Image
+
+    mip = _OVERLAY.parent / "res" / "mipmap-xxxhdpi"
+
+    def orange_width_ratio(path: Path) -> float:
+        im = Image.open(path).convert("RGBA")
+        width = im.size[0]
+        raw = im.tobytes()
+        xs: list[int] = []
+        for idx in range(0, len(raw), 4):
+            r, g, b, a = raw[idx], raw[idx + 1], raw[idx + 2], raw[idx + 3]
+            if a > 30 and r > 180 and g < 180 and b < 140:
+                xs.append((idx // 4) % width)
+        assert xs, f"no brand orange pixels found in {path.name}"
+        return (max(xs) - min(xs) + 1) / width
+
+    assert 0.53 <= orange_width_ratio(mip / "ic_launcher_foreground.png") <= 0.57
+    assert 0.74 <= orange_width_ratio(mip / "ic_launcher.png") <= 0.79
+    assert 0.78 <= orange_width_ratio(mip / "ic_launcher_round.png") <= 0.83

@@ -118,6 +118,10 @@ def test_icon_composer_svg_matches_web_brand_mark() -> None:
     assert app_d is not None
     assert app_d.group(1) == web_d.group(1)
     assert 'fill="#ED8755"' in app_svg
+    scale_match = re.search(r"scale\(([0-9.]+)\)", app_svg)
+    assert scale_match is not None
+    scale = float(scale_match.group(1))
+    assert 0.94 <= scale <= 1.00, f"expected ~78% macOS M scale (~0.968), got {scale}"
 
 
 def test_tray_template_png_is_44x44_monochrome_on_transparent_and_desktop_pngs_stay_transparent() -> (
