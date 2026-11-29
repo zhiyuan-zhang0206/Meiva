@@ -41,6 +41,7 @@ from base.lm.harness import (
     HarnessSetupError,
     HarnessTurnFaultedError,
     HarnessTurnStalledError,
+    StreamEndReason,
     TurnEngine,
     fault_is_quota_exhaustion,
     sanitize_error_text,
@@ -214,6 +215,15 @@ async def _settle_halted_turn(
     )
 
 
+async def _retire_failed_session(bridge: TurnEngine, *, reason: str) -> bool:
+    try:
+        await bridge.retire(reason=reason)
+    except (OSError, RuntimeError):
+        logger.opt(exception=True).warning("could not retire the failed harness session")
+        return False
+    return True
+
+
 async def _finish_harness_abort(
     ctx: MeivaContext,
     agent_id: int,
@@ -228,7 +238,7 @@ async def _finish_harness_abort(
             if isinstance(exc, HarnessTurnFaultedError) and exc.retire_reason
             else "session unavailable"
         )
-        await bridge.retire(reason=reason)
+        _ = await _retire_failed_session(bridge, reason=reason)
     halt_reason = _halt_reason(exc)
     if halt_reason is not None and not run.protocol.has_delivered_output:
         return await _settle_halted_turn(ctx, agent_id, bridge, projector, run, exc, halt_reason)
@@ -344,6 +354,23 @@ async def run_harness_turn(
         return await _run_foreground(ctx, agent_id, state, bridge, projector, run)
 
 
+async def _retire_for_clean_exit(
+    bridge: TurnEngine,
+    run: ForegroundRun,
+    exc: HarnessTurnFaultedError | HarnessClosedError | HarnessSetupError,
+) -> bool:
+    if not isinstance(exc, HarnessClosedError) or _is_quota_exhaustion(exc):
+        return False
+    end = exc.stream_end
+    if end is not None and end.reason is not StreamEndReason.CLEAN_EOF:
+        return False
+    if not run.settled_for_background_exit(end.parked_turn_id if end else None):
+        return False
+    if not await _retire_failed_session(bridge, reason="session unavailable"):
+        return False
+    return not run.fg.turns or bridge.exit_code == 0
+
+
 async def _run_foreground(
     ctx: MeivaContext,
     agent_id: int,
@@ -364,12 +391,7 @@ async def _run_foreground(
             update={**extra_updates, **interrupt_halt(exc.reason), **_CLEARED}, goto=CLAIM
         )
     except (HarnessTurnFaultedError, HarnessClosedError, HarnessSetupError) as exc:
-        if (
-            isinstance(exc, HarnessClosedError)
-            and run.settled_for_background_exit
-            and not _is_quota_exhaustion(exc)
-        ):
-            await bridge.retire(reason="session unavailable")
+        if await _retire_for_clean_exit(bridge, run, exc):
             projector.post(projector.sink.finish)
             logger.info(
                 "harness session closed after delivering replies while waiting on background "

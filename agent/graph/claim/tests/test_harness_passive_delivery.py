@@ -629,9 +629,7 @@ async def _start_virtual_turn(
 
 
 # meiva:note
-# Answered background turns (`awaiting_reply=False`) outlive 900s indefinitely on a virtual clock,
-# exit cleanly on process EOF without llm_turn_aborted, and reset the stall clock on new steers.
-async def test_answered_background_turn_outlives_stall_threshold_indefinitely(
+async def test_answered_background_turn_outlives_stall_threshold_without_recognized_work(
     db_conn: psycopg.Connection, harness_runtime: RuntimeFixture, loguru_records: LogRecords
 ) -> None:
     agent_id = agent_row(db_conn)
@@ -644,12 +642,12 @@ async def test_answered_background_turn_outlives_stall_threshold_indefinitely(
     engine = FakeEngine(
         script=lambda inputs: turn_events(
             inputs,
-            ToolUse("t1", "t1#1", "run_command", {"CommandLine": "train.sh"}),
+            ToolUse("t1", "t1#1", "run_workflow", {"Name": "training"}),
             ToolResult("t1", "t1#1", False, "running in background"),
             AssistantText("t1", "MEIVA_DISPLAY_TO_USER\nStarted background training."),
         )
     )
-    engine.background_waiting = True
+    engine.parent_idle = True
     async with asyncio.timeout(10):
         _, _, timers, task = await _start_virtual_turn(
             db_conn, harness_runtime, engine, agent_id=agent_id

@@ -277,7 +277,7 @@ async def test_foreground_waits_for_verified_tail_after_hub_notice(tmp_path: Pat
 async def test_trajectory_keeps_reactive_idle_and_persists_thinking_duration(
     tmp_path: Path,
 ) -> None:
-    harness = await start(tmp_path)
+    harness = await start(tmp_path, extra_args=("--test-reactive-tool-boundary",))
     try:
         fixture = Path(__file__).with_name("fixtures") / "native_thinking_timing.json"
         payload = json.loads(fixture.read_text())["reply"]

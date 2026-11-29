@@ -18,6 +18,7 @@ from base.lm.harness import (
     AssistantText,
     BridgeEvent,
     HarnessInput,
+    HarnessTurnStalledError,
     ImageBlock,
     InputBlock,
     InputInContext,
@@ -115,8 +116,8 @@ Settlement = Commit | Requeue
 # - a non-empty `AssistantText` clears `awaiting_reply_turns` and marks `replied_turns` only when
 #   `turn_id` is open and no unacknowledged `handed` input is in flight (isolating old replies from
 #   concurrently steered inputs);
-# - `can_wait_on_background` is a necessary prerequisite (not sufficient on its own): `ForegroundRun`
-#   exempts silence or EOF only when the live adapter also confirms reactive background wait.
+# - `can_wait_on_background` records reply settlement. The stall and EOF paths use it together
+#   with their respective live adapter evidence.
 @dataclass(frozen=True, slots=True)
 class Foreground:
     handed: tuple[Handed, ...] = ()
@@ -141,6 +142,17 @@ class Foreground:
             and not self.awaiting_reply_turns
             and self.turns <= self.replied_turns
         )
+
+    def bound_stall_wait(self, *, timeout: float, silent: float, stall_seconds: float) -> float:
+        if silent >= stall_seconds:
+            raise HarnessTurnStalledError(
+                f"no event from the harness for {silent:.0f}s (threshold "
+                f"{stall_seconds:g}s) with {len(self.handed)} input(s) unsettled "
+                f"and {len(self.turns)} turn(s) open",
+                silent_seconds=silent,
+                stall_seconds=stall_seconds,
+            )
+        return min(timeout, stall_seconds - silent)
 
     def hand(self, batch: tuple[Handed, ...]) -> Foreground:
         return replace(self, handed=(*self.handed, *batch))

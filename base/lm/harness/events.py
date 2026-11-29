@@ -187,12 +187,25 @@ class TurnFaulted(SessionFaulted):
     error: str
 
 
+class StreamEndReason(StrEnum):
+    CLEAN_EOF = "clean_eof"
+    PROTOCOL_ERROR = "protocol_error"
+    PROCESS_ERROR = "process_error"
+
+
+@dataclass(frozen=True, slots=True)
+class StreamEnd:
+    reason: StreamEndReason
+    parked_turn_id: str | None = None
+
+
 # meiva:note
 # The session itself failed. It cannot name a turn, and no reader may infer one.
 # meiva:link base/lm/harness/docs/attribution.md
 @dataclass(frozen=True, slots=True)
 class SessionFailed(SessionFaulted):
     error: str
+    stream_end: StreamEnd | None = None
 
 
 # meiva:note

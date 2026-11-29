@@ -209,6 +209,7 @@ def test_async_timer_survives_unconditional_activity_and_clears_on_manage_task_k
         turn_id="t1",
         monotonic_now=mono,
     )
+    assert work.confirmed_wait_until("t1", now=NOW, monotonic_now=mono) is None
     work = work.tool_returned(
         "s1",
         is_error=False,
@@ -217,6 +218,10 @@ def test_async_timer_survives_unconditional_activity_and_clears_on_manage_task_k
         monotonic_now=mono + 1.0,
     )
     assert work.silence_floor_monotonic(("t1",)) == mono + 1800.0
+    steered = work.release_silence_floor("t1")
+    assert steered.silence_floor_monotonic(("t1",)) is None
+    assert steered.confirmed_wait_until("t1", now=NOW, monotonic_now=mono + 1) == mono + 1800
+    assert steered.confirmed_wait_until("t1", now=NOW, monotonic_now=mono + 1800) is None
     work = work.on_assistant_text("t1", monotonic_now=mono + 10.0)
     work = work.on_input("t1", monotonic_now=mono + 60.0)
     work = work.on_assistant_text("t1", monotonic_now=mono + 65.0)
