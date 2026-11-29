@@ -31,6 +31,19 @@ def test_row_count_matches_decoded_complete_rows(tmp_path: Path) -> None:
     assert file.row_count() == len(file.rows_after(0).rows) == 2
 
 
+def test_prefix_counts_a_row_spanning_chunks_and_excludes_the_incomplete_tail(
+    tmp_path: Path,
+) -> None:
+    valid = row("x" * 200_000)
+    file = record(tmp_path, valid + b"[]\n" + b"x" * 200_000, False)
+
+    prefix = file.count_prefix()
+    assert prefix is not None
+    assert (prefix.end, prefix.count) == (len(valid) + 3, 1)
+    block = file.rows_after(0)
+    assert (block.file_id, block.end, len(block.rows)) == (prefix.file_id, prefix.end, 1)
+
+
 @pytest.mark.parametrize("packed", [False, True])
 def test_inclusive_row_larger_than_an_old_forward_radius_is_complete(
     tmp_path: Path, packed: bool

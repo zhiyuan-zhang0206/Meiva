@@ -44,7 +44,7 @@ def rows_after(position: Position, data: bytes) -> tuple[RawRow, ...]:
     return tuple(iter_rows_after(position, data))
 
 
-def iter_rows_after(position: Position, data: bytes) -> Iterator[RawRow]:
+def iter_rows_after(position: Position, data: bytes | bytearray) -> Iterator[RawRow]:
     cursor = 0
     while (newline := data.find(b"\n", cursor)) >= 0:
         line = data[cursor:newline]
@@ -54,7 +54,7 @@ def iter_rows_after(position: Position, data: bytes) -> Iterator[RawRow]:
         cursor = newline + 1
 
 
-def _row(line: bytes, start: int, end: int) -> RawRow:
+def _row(line: bytes | bytearray, start: int, end: int) -> RawRow:
     try:
         text = line.decode("utf-8")
     except UnicodeDecodeError:

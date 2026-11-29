@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from datetime import datetime
@@ -149,6 +148,7 @@ class AgentHost:
         self._catalog = catalog
         self._usage_receipts = usage_receipts
         self._policy = policy
+        self._cache_monotonic = policy.clock_factory().timers.monotonic
         self._handoff_stamping = handoff_stamping
         # Shared clients are passed through each turn's explicit `MeivaContext`.
         self._clients = clients if clients is not None else ClientSet(database=lambda: db)
@@ -350,7 +350,13 @@ class AgentHost:
                         and not runtime_now.harness_bridge.session_active
                     ):
                         self.drop_agent(agent_id)
-                refresh_cached_runtime(self._runtimes, self._in_flight, agent_id, self._evict)
+                refresh_cached_runtime(
+                    self._runtimes,
+                    self._in_flight,
+                    agent_id,
+                    self._evict,
+                    now=self._cache_monotonic(),
+                )
                 await close_hosted_turn(
                     self._pool,
                     self._control_pool,
@@ -402,8 +408,6 @@ class AgentHost:
                 agent_id=agent_id,
             )
 
-    # meiva:note
-    # Build a cold or stale model runtime from this turn's slices, or retain its cache.
     async def _runtime_for(
         self,
         agent_id: int,
@@ -434,6 +438,8 @@ class AgentHost:
             ),
             self._evict,
             retire=self._sessions.retire,
+            policy=self._policy.cache,
+            monotonic=self._cache_monotonic,
         )
 
     # meiva:note
@@ -500,7 +506,7 @@ class AgentHost:
     def _evict(self) -> None:
         """Evict settled runtimes by idle age and least-recent use."""
         for agent_id, runtime in evict_runtimes(
-            self._runtimes, self._in_flight, policy=self._policy.cache, now=time.monotonic()
+            self._runtimes, self._in_flight, policy=self._policy.cache, now=self._cache_monotonic()
         ):
             if holds_background_work(runtime):
                 logger.warning(
@@ -527,9 +533,9 @@ class AgentHost:
         """Read the scheduler's actual LLM activity clock."""
         return await read_last_active_at(self._control_pool, agent_id)
 
-    # meiva:note
-    # Use the scheduling owner's durable work scan.
     async def pending_inbound_wakes(self) -> list[int]:
+        """Run cache maintenance on the dispatcher's periodic durable wake scan."""
+        self._evict()
         return await scan_rows(self._control_pool, self._machine)
 
     # meiva:note
@@ -570,13 +576,6 @@ class AgentHost:
         if runtime is not None:
             self._sessions.retire(agent_id, runtime)
 
-    # meiva:note
-    # Shutdown retires what the cache still holds: an external session is a child
-    # process, and leaving it to the exit path would orphan a CLI that still holds the
-    # transcript. The close runs even when a joined service reported a primary failure,
-    # because a leaked session survives the process that owns it. Sessions retired
-    # earlier (a dropped runtime) are joined here through their own owner.
-    # meiva:link agent/graph/docs/harness-turn.md
     async def _close_runtimes(self) -> None:
         runtimes = list(self._runtimes.items())
         self._runtimes.clear()

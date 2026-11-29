@@ -267,7 +267,7 @@ class AgyTransport:
         logger.info(
             "Antigravity ACP startup completed",
             event="agy_acp_startup",
-            agent_id=self._agent_id,
+            agent_id=self._agent_id if self._agent_id is not None else "-",
             harness="antigravity",
             resumed=resume is not None,
             spawn_ms=self._spawn_ms,

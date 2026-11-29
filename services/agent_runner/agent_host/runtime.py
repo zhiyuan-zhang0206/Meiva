@@ -331,21 +331,33 @@ async def cached_runtime(
     evict: Callable[[], None],
     *,
     retire: Callable[[int, AgentRuntime], None],
+    policy: HostCachePolicy,
+    monotonic: Callable[[], float],
 ) -> AgentRuntime:
     """Build and retain the existing cache entry; the host owns its lifetime."""
     cached = runtimes.get(agent_id)
+    started = monotonic()
+    reason = "cold"
+    if (
+        cached is not None
+        and idle_ttl_elapsed(cached, policy, now=started)
+        and not holds_background_work(cached)
+    ):
+        retire(agent_id, runtimes.pop(agent_id))
+        cached = None
+        reason = "idle_expired"
     if cached is not None and cached.fingerprint == fingerprint:
-        cached.last_used = time.monotonic()
+        cached.last_used = started
         runtimes.move_to_end(agent_id)
         stats.cache_hits += 1
         return cached
 
-    reason = "cold" if cached is None else "config_changed"
     if cached is not None:
-        retire(agent_id, cached)
+        reason = "config_changed"
+        retire(agent_id, runtimes.pop(agent_id))
     stats.cache_misses += 1
-    started = time.monotonic()
     runtime = await build(agent_id, fingerprint, slices)
+    runtime.last_used = monotonic()
     runtimes[agent_id] = runtime
     runtimes.move_to_end(agent_id)
     logger.info(
@@ -353,7 +365,7 @@ async def cached_runtime(
         event="host_agent_prepared",
         agent_id=agent_id,
         reason=reason,
-        duration_ms=round((time.monotonic() - started) * 1000),
+        duration_ms=round((runtime.last_used - started) * 1000),
     )
     evict()
     return runtime
@@ -368,6 +380,15 @@ async def cached_runtime(
 def holds_background_work(runtime: AgentRuntime) -> bool:
     bridge = runtime.harness_bridge
     return isinstance(bridge, BackgroundWorkReporting) and bool(bridge.background_work())
+
+
+def idle_ttl_elapsed(runtime: AgentRuntime, policy: HostCachePolicy, *, now: float) -> bool:
+    ttl = (
+        policy.external_harness_idle_ttl_seconds
+        if runtime.harness_bridge is not None
+        else policy.idle_ttl_seconds
+    )
+    return runtime.last_used < now - ttl
 
 
 # meiva:note
@@ -391,15 +412,12 @@ def evict_runtimes(
     expired: list[int] = []
     idle: list[int] = []
     busy: list[int] = []
-    native_cutoff = now - policy.idle_ttl_seconds
-    external_cutoff = now - policy.external_harness_idle_ttl_seconds
     for agent_id, runtime in runtimes.items():
         if agent_id in in_flight:
             continue
-        cutoff = external_cutoff if runtime.harness_bridge is not None else native_cutoff
         if holds_background_work(runtime):
             busy.append(agent_id)
-        elif runtime.last_used < cutoff:
+        elif idle_ttl_elapsed(runtime, policy, now=now):
             expired.append(agent_id)
         else:
             idle.append(agent_id)
@@ -566,11 +584,13 @@ def refresh_cached_runtime(
     in_flight: set[int],
     agent_id: int,
     evict: Callable[[], None],
+    *,
+    now: float,
 ) -> None:
     """Refresh the retained model's recency after the owned turn has finished."""
     cached = runtimes.get(agent_id)
     if cached is not None:
-        cached.last_used = time.monotonic()
+        cached.last_used = now
         runtimes.move_to_end(agent_id)
     in_flight.discard(agent_id)
     evict()
@@ -594,29 +614,8 @@ class HarnessCloseFenceError(RuntimeError):
 
 
 # meiva:note
-# The host's one owner of session shutdown. A runtime can be dropped from any sync
-# path — idle eviction, terminate, restart, crash — while closing an external session
-# is async and must not leak the CLI child process that holds the transcript, so the
-# close runs as a task inside this component's own TaskGroup and is retained until the
-# group joins at host shutdown. `start` runs at the top of every hosted turn, which is
-# always before a runtime can be dropped; a retirement without it is a wiring defect
-# and raises rather than silently leaving the session open.
-# meiva:link agent/graph/docs/harness-turn.md
-# meiva:note
-# The host's owner of the harness I/O a turn must not wait for. Two kinds share it
-# because they share the shape: work a session triggers that outlives the turn asking
-# for it, retained in one task group and joined at shutdown.
-#
-# Closing a session is a child-process teardown, and the same agent can be woken again
-# before it finishes: an evicted runtime is gone from the cache, so the next turn
-# builds a fresh bridge and would start a second CLI on the same resumed session id
-# while the first one is still being reaped. `retire` therefore keeps the close per
-# agent, and `join` is what the next turn waits on before building.
-#
-# A report a session makes about work that ended after its turn — a background command
-# — becomes an inbound. The session's read loop hands it here rather than writing from
-# the loop, and a failed write is logged and dropped: the report is lost, and the
-# session that made it must not die over a database error (#5663).
+# Retain per-agent session closes until join fences the next build. Unsolicited
+# reports share the task group so their writes stay off the session read loop.
 # meiva:link agent/graph/docs/harness-turn.md
 class HarnessSessions:
     def __init__(

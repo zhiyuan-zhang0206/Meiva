@@ -242,9 +242,11 @@ The CLI supplies no price.
 The `agy_acp_startup` event reports milliseconds for process spawn, ACP initialization,
 session opening (`session/new` or `session/load`), and model selection. `total_ms` sums
 those stages and `resumed` identifies a load. Timing starts at process launch and covers
-successful transport setup. Before loading a saved conversation, the session counts the
-valid, complete transcript rows off the host event loop so idle output can be distinguished
-from prior history. This local read is outside ACP startup timing.
+successful transport setup. Before loading a saved conversation, the session counts
+complete, valid rows from the open transcript in chunks. The idle replay fence uses that
+count when its snapshot has the same file identity and still contains the counted prefix.
+Appends within the same file remain visible after the fence. Session close cancels and
+joins startup, including any running prefix read. This local read is outside ACP startup timing.
 
 ## Bounds
 

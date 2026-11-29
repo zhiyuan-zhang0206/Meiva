@@ -52,8 +52,8 @@ def test_timeline_compact_history_config_contract() -> None:
     )
 
 
-@pytest.mark.parametrize("value", ["-1", "nan", "inf", "-inf"])
-def test_runtime_cache_ttl_rejects_negative_or_nonfinite_values(value: str) -> None:
+@pytest.mark.parametrize("value", ["-1", "nan", "inf", "-inf", True, False])
+def test_runtime_cache_ttl_rejects_invalid_values(value: object) -> None:
     from pydantic import ValidationError
 
     from base.config.domains.daemon.settings import DaemonSettings

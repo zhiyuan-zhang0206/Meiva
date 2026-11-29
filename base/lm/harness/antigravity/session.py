@@ -15,12 +15,13 @@ from base.lm.harness.antigravity.mapping import (
     OutputProjection,
     text_update,
 )
+from base.lm.harness.antigravity.reconciliation.opening import AgyOpening
 from base.lm.harness.antigravity.reconciliation.queue_files import agy_home, reconcile_acp_inputs
 from base.lm.harness.antigravity.schedules import Schedules
 from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.timing_refresh import TimingRefresh
 from base.lm.harness.antigravity.transcript.input_store import drop_input, log_prompt, settle_inputs
-from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
+from base.lm.harness.antigravity.transcript.snapshot import PrefixReader, TranscriptSnapshot
 from base.lm.harness.antigravity.transport import AgyTransport, TransportClosedError
 from base.lm.harness.base_session import (
     EVENT_STREAM_END,
@@ -56,6 +57,7 @@ from base.lm.harness.session import (
     SessionClosedError,
     SessionTotals,
 )
+from base.lm.harness.session.transcript.record_file import RecordPrefix
 from base.log import logger
 
 TRANSCRIPT_POLL_SECONDS = 0.5
@@ -63,10 +65,6 @@ TIMING_REFRESH_MIN_INTERVAL_SECONDS = 1.0
 STOP_REASONS = frozenset({"end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"})
 
 
-# meiva:note
-# One process serves the conversation. A foreground turn owns the initial ACP prompt and every
-# steer sent before its boundary; replacing the outstanding prompt does not end the foreground.
-# meiva:link base/lm/harness/antigravity/docs/antigravity.md
 class AgySession(BaseHarnessSession[AntigravityConfig]):
     harness = "antigravity"
 
@@ -81,6 +79,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         clock: SessionClock,
         home: Path | None = None,
         timing_refresh_interval: float = TIMING_REFRESH_MIN_INTERVAL_SECONDS,
+        count_prefix: PrefixReader = TranscriptSnapshot.count_prefix,
     ) -> None:
         super().__init__(
             config,
@@ -95,7 +94,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             if home is not None or (environ and environ.get("HOME"))
             else None
         )
-        self._factory = transport_factory
+        self._opening = AgyOpening(transport_factory, self._home, count_prefix)
         self._transport: AgyTransport | None = None
         self._transport_failed = False
         self._recycle_when_idle = False
@@ -130,7 +129,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._adopted.update(keys)
 
     async def start(self, *, resume: str | None = None) -> None:
-        if self._session_id is not None:
+        if self._session_id is not None or self._opening.active:
             raise RuntimeError("session already started")
         if self._closed:
             raise SessionClosedError("session is closed")
@@ -138,33 +137,32 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._subagents.adopt(resume)
         await self._enter_tasks()
         try:
-            await self._open_transport(resume)
+            _ = await self._open_transport(resume)
         except BaseException:
-            await self._close_tasks()
+            if not self._closed:
+                await self._close_tasks()
             raise
 
-    # meiva:note
-    # agy can replay history after setup, so every loaded generation projects its first prompt.
     async def _open_transport(self, resume: str | None) -> AgyTransport:
-        generation = self._begin_generation()
-        transport = self._factory()
-        self._resume_projection = resume is not None
-        count_rows = partial(TranscriptSnapshot.row_count, home=self._home)
-        try:
-            offset = await asyncio.to_thread(count_rows, resume) if resume else 0
-            await transport.start(agent_id=self.agent_id)
-            session_id = await transport.open_session(resume=resume)
-            offset = offset or await asyncio.to_thread(count_rows, session_id)
-        except BaseException:
-            await self._close_transport(transport, broken=True)
-            raise
         if self._closed:
-            await transport.close()
             raise SessionClosedError("session is closed")
+        generation = self._begin_generation()
+        self._resume_projection = resume is not None
+        return await self._opening.run(
+            resume,
+            agent_id=self.agent_id,
+            current=lambda: not self._closed and generation == self.generation,
+            install=partial(self._install_transport, generation),
+            retire=partial(self._close_transport, broken=True),
+        )
+
+    def _install_transport(
+        self, generation: int, transport: AgyTransport, session_id: str, prefix: RecordPrefix | None
+    ) -> None:
         self._transport_failed = False
         self._retirement = None
         self._session_id = session_id
-        self._idle_replies = IdleReplies(offset, self.config.max_buffered_events)
+        self._idle_replies = IdleReplies(0, self.config.max_buffered_events, startup_prefix=prefix)
         self._model = self.config.model
         self._transport = transport
         self._emit(SessionStarted(session_id, self._model, str(self.config.cwd)))
@@ -173,7 +171,6 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             self._handle(transport, frame)
         self._reader = self._spawn(self._read_loop(transport, generation))
         _ = self._spawn(self._watch(transport, generation))
-        return transport
 
     async def close(self, *, reason: str = "closed") -> None:
         if self._closed:
@@ -190,6 +187,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._active = self._prompt_turn = None
         transport, self._transport = self._transport, None
         try:
+            await self._opening.close()
             await self._await_retirement()
             if transport is not None and self._retirement is None:
                 await self._close_transport(transport)

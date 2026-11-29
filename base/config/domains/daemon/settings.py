@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from pydantic import Field
+from pydantic import Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from base.config.base import EnvSettings
 from base.config.domains.daemon.delivery_watchdog_fields import DeliveryWatchdogFields
@@ -138,6 +139,15 @@ class DaemonSettings(
             "scope": "cluster-pinned",
         },
     )
+
+    @field_validator(
+        "host_agent_idle_ttl_seconds", "host_external_harness_idle_ttl_seconds", mode="before"
+    )
+    @classmethod
+    def _ttl_seconds_not_bool(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise PydanticCustomError("float_type", "Runtime cache TTL must be a number of seconds")
+        return value
 
     host_turn_no_progress_timeout_seconds: float = Field(
         title="Agent turn stall timeout (seconds)",

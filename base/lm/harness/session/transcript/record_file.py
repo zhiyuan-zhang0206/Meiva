@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from io import BufferedReader, RawIOBase
+from os import fstat
 from pathlib import Path
 from typing import override
 
@@ -46,6 +47,14 @@ class Block:
     start: int
     end: int
     rows: tuple[FileRow, ...]
+    file_id: tuple[int, int] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RecordPrefix:
+    file_id: tuple[int, int]
+    end: int
+    count: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,10 +142,15 @@ class RecordFile:
     # meiva:note
     # The end of the last complete line: a row the CLI is still writing is not read.
     def complete_end(self) -> int:
-        position = self.size()
-        while position > 0:
+        with self._path.open("rb") as handle:
+            return self._complete_end(handle, fstat(handle.fileno()).st_size)
+
+    def _complete_end(
+        self, handle: BufferedReader, position: int, cancelled: threading.Event | None = None
+    ) -> int:
+        while position > 0 and (cancelled is None or not cancelled.is_set()):
             low = max(0, position - _CHUNK_BYTES)
-            data = self._read(low, position)
+            data = self._read_from(handle, low, position)
             cut = data.rfind(b"\n")
             if cut >= 0:
                 return low + cut + 1
@@ -168,11 +182,14 @@ class RecordFile:
         return Block(start, end, _file_rows(start, data))
 
     def _read(self, low: int, end: int) -> bytes:
+        with self._path.open("rb") as handle:
+            return self._read_from(handle, low, end)
+
+    def _read_from(self, handle: BufferedReader, low: int, end: int) -> bytes:
         if self._read_budget is not None and self.bytes_read + end - low > self._read_budget:
             raise RecordReadBudgetError("The record reading window exceeds its byte budget")
-        with self._path.open("rb") as handle:
-            _ = handle.seek(low)
-            data = handle.read(end - low)
+        _ = handle.seek(low)
+        data = handle.read(end - low)
         self.bytes_read += len(data)
         return data
 
@@ -191,16 +208,46 @@ class RecordFile:
         data = data[: cut + 1]
         return Block(start, start + len(data), _file_rows(start, data))
 
-    def row_count(self) -> int:
-        data = self._read(0, self.complete_end())
-        start = Position(start=0, offset=0, lines=0, sha256="")
-        return sum(raw.row is not None for raw in iter_rows_after(start, data))
+    def row_count(self, *, cancelled: threading.Event | None = None) -> int:
+        prefix = self.count_prefix(cancelled=cancelled)
+        return prefix.count if prefix is not None else 0
+
+    def count_prefix(self, *, cancelled: threading.Event | None = None) -> RecordPrefix | None:
+        with self._path.open("rb") as handle:
+            stat = fstat(handle.fileno())
+            complete = self._complete_end(handle, stat.st_size, cancelled)
+            _ = handle.seek(0)
+            end, count = _count_complete_rows(handle.readline, complete, cancelled)
+            self.bytes_read += handle.tell()
+        if cancelled is not None and cancelled.is_set():
+            return None
+        return RecordPrefix((stat.st_dev, stat.st_ino), end, count)
 
     def rows_after(self, start: int) -> Block:
-        end = self.complete_end()
-        if end <= start:
-            return Block(start, start, ())
-        return Block(start, end, _file_rows(start, self._read(start, end)))
+        with self._path.open("rb") as handle:
+            stat = fstat(handle.fileno())
+            end = max(start, self._complete_end(handle, stat.st_size))
+            data = self._read_from(handle, start, end) if end > start else b""
+        return Block(start, end, _file_rows(start, data), (stat.st_dev, stat.st_ino))
+
+
+def _count_complete_rows(
+    read_line: Callable[[int], bytes], size: int, cancelled: threading.Event | None
+) -> tuple[int, int]:
+    position = end = count = 0
+    line = bytearray()
+    while position < size and (cancelled is None or not cancelled.is_set()):
+        data = read_line(min(size - position, _CHUNK_BYTES))
+        if not data or (cancelled is not None and cancelled.is_set()):
+            break
+        position += len(data)
+        line.extend(data)
+        if data.endswith(b"\n"):
+            start = Position(start=0, offset=end, lines=0, sha256="")
+            count += sum(raw.row is not None for raw in iter_rows_after(start, line))
+            end = position
+            line.clear()
+    return end, count
 
 
 def _file_rows(start: int, data: bytes) -> tuple[FileRow, ...]:

@@ -24,7 +24,7 @@ from base.lm.harness.events import (
     TurnStarted,
     Usage,
 )
-from base.lm.harness.session.transcript.record_file import RecordFile
+from base.lm.harness.session.transcript.record_file import RecordFile, RecordPrefix
 
 Frame = dict[str, object]
 _MISSING_STEP = object()
@@ -726,6 +726,7 @@ class IdleReplies:
     offset: int
     max_buffered_events: int
     pending: bool = False
+    startup_prefix: RecordPrefix | None = None
     _signature: tuple[int, ...] | None = None
     _frames: deque[Frame] = field(init=False)
     _unregistered: tuple[BackgroundNotice, ...] = ()
@@ -751,6 +752,10 @@ class IdleReplies:
         transcript = self.changed(session_id, home=home, projecting=projection is not None)
         if transcript is None:
             return None
+        if self.startup_prefix is not None:
+            prefix, self.startup_prefix = self.startup_prefix, None
+            if prefix.file_id == transcript.file_id and prefix.end <= transcript.complete_end:
+                self.offset = prefix.count
         projection = projection or OutputProjection(self.offset)
         projection.pending.extend(self._frames)
         self._frames.clear()
@@ -775,5 +780,8 @@ class IdleReplies:
         signature = RecordFile(path).watch_signature()
         if signature is None or signature == self._signature:
             return None
+        transcript = TranscriptSnapshot.read(path)
+        if transcript.file_id is None:
+            return None
         self._signature = signature
-        return TranscriptSnapshot.read(path)
+        return transcript

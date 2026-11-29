@@ -18,7 +18,7 @@ of a turn does not touch background work, but it does end the foreground command
 
 | Cause | Code |
 |---|---|
-| Idle TTL (`MEIVA_HOST_EXTERNAL_HARNESS_IDLE_TTL_SECONDS`, 14,400 s) | `evict_runtimes` in `services/agent_runner/agent_host/runtime.py`, called by `AgentHost._evict` after a turn settles |
+| Idle TTL (`MEIVA_HOST_EXTERNAL_HARNESS_IDLE_TTL_SECONDS`, 14,400 s) | `evict_runtimes` in `services/agent_runner/agent_host/runtime.py`, checked on the dispatcher’s periodic scan and before a cached runtime is reused |
 | LRU bound (`MEIVA_HOST_AGENT_CACHE_SIZE`, 32) | same function |
 | Config change rebuilds the runtime | `cached_runtime` retires the old one |
 | Terminate, restart, crash, cancelled turn | `AgentHost.drop_agent` |
@@ -56,6 +56,10 @@ through `holds_background_work(runtime)`:
 
 Both TTLs accept finite, nonnegative seconds. A zero TTL makes a runtime eligible for age
 eviction once its idle age is positive.
+
+Deployments that previously set `MEIVA_HOST_AGENT_IDLE_TTL_SECONDS` for external
+harnesses should explicitly set `MEIVA_HOST_EXTERNAL_HARNESS_IDLE_TTL_SECONDS`
+if those harnesses need a value other than the default four hours.
 
 ## What each adapter can see
 
