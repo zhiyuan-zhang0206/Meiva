@@ -3,6 +3,7 @@
 import { Maximize2, Minimize2, PanelLeft, PanelRight, ScanSearch, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 
+import { attachNativeTitlebar } from "@/components/app/bridge";
 import { isOngoingTab, machineOf, ongoingTab, sameFile, useWorkspaceFileStore, type WorkspaceFileTarget } from "@/lib/context/workspace-file-store";
 import { cn } from "@/lib/format/utils";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -49,7 +50,12 @@ export function PanelBar({ agentId, mobile, inspecting, hasOngoing = false, onIn
   const ongoing = ongoingTab(agentId);
   const showingOngoing = isOngoingTab(shownFile, agentId);
   return (
-    <div data-testid="panel-bar" className={cn("shrink-0 items-center gap-1 px-2", COLUMN_TITLE_BAR_CLASS, FLEX)}>
+    <div
+      ref={mobile ? undefined : attachNativeTitlebar}
+      data-testid="panel-bar"
+      data-window-leading-header={onOpenSidebar ? "" : undefined}
+      className={cn("shrink-0 items-center gap-1 px-2", COLUMN_TITLE_BAR_CLASS, FLEX)}
+    >
       {onOpenSidebar ? (
         <button type="button" aria-label={tNav("openSidebar")} onClick={onOpenSidebar} className={iconButton}>
           <PanelLeft aria-hidden className="size-3.5" />

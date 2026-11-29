@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
@@ -61,6 +61,33 @@ describe("panel bar", () => {
     fireEvent.click(screen.getByTestId("open-inspector"));
     fireEvent.click(screen.getByTestId("context-panel-collapse"));
     expect(inspected).toEqual(["inspect", "collapse"]);
+  });
+
+  it("attaches desktop panel bar to the native title bar and reserves leading space only when maximized without sidebar", () => {
+    const hostWindow = window as unknown as { __MEIVA_APP__?: { attachTitlebar?: (header: HTMLElement) => () => void } };
+    const detach = vi.fn();
+    const attachTitlebar = vi.fn(() => detach);
+    hostWindow.__MEIVA_APP__ = { attachTitlebar };
+    try {
+      const { rerender, unmount } = renderWithBrowser(
+        <PanelBar agentId={7} mobile={false} inspecting={false} />,
+        { wrapper: Wrapper },
+      );
+      const bar = screen.getByTestId("panel-bar");
+      expect(attachTitlebar).toHaveBeenCalledWith(bar);
+      expect(bar.hasAttribute("data-window-leading-header")).toBe(false);
+
+      rerender(<PanelBar agentId={7} mobile={false} inspecting={false} onOpenSidebar={vi.fn()} />);
+      expect(bar.hasAttribute("data-window-leading-header")).toBe(true);
+      unmount();
+      expect(detach).toHaveBeenCalledTimes(1);
+
+      attachTitlebar.mockClear();
+      renderWithBrowser(<PanelBar agentId={7} mobile inspecting={false} />, { wrapper: Wrapper });
+      expect(attachTitlebar).not.toHaveBeenCalled();
+    } finally {
+      delete hostWindow.__MEIVA_APP__;
+    }
   });
 });
 

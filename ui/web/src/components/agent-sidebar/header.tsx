@@ -1,5 +1,6 @@
 "use client";
 
+import { attachNativeTitlebar } from "@/components/app/bridge";
 import { BAR_DIVIDER_CLASS, BAR_HEIGHT_CLASS, FLEX, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
@@ -20,6 +21,8 @@ export function SidebarHeader({
 }) {
   return (
     <header
+      ref={attachNativeTitlebar}
+      data-window-sidebar-header
       className={cn(
         "relative items-center justify-between gap-1.5 px-2.5 py-2",
         BAR_DIVIDER_CLASS,

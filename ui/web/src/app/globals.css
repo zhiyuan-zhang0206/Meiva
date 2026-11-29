@@ -667,3 +667,31 @@
   84% { background-position: 0% 0; }
   100% { background-position: 0% 0; }
 }
+
+
+/* meiva:note
+   A windowed Mac has three native buttons over the leading edge of the console.
+   Keep their space with whichever pane owns that edge when the sidebar changes.
+   meiva:link ui/app/docs/entry-and-trust.md */
+[data-mac-titlebar] [data-window-sidebar-header] {
+  padding-inline-start: 76px;
+  padding-inline-end: 8px;
+  gap: 4px;
+}
+[data-mac-titlebar] [data-window-sidebar-header] h1 svg {
+  max-width: 100%;
+  height: auto;
+  width: 5.5rem;
+}
+[data-mac-titlebar] [data-window-sidebar-header] > div {
+  gap: 2px;
+}
+[data-mac-titlebar] [data-window-sidebar-header] > div button {
+  padding: 4px;
+}
+[data-mac-titlebar] [data-window-leading-header] {
+  padding-inline-start: 78px;
+}
+[data-mac-titlebar] [data-window-sidebar-restore] {
+  left: 76px;
+}
