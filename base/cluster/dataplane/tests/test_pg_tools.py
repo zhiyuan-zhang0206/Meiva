@@ -34,6 +34,7 @@ from typing import Any
 
 import psycopg
 import pytest
+from psycopg import sql as pgsql
 from psycopg.conninfo import conninfo_to_dict
 
 from base.clock import SYSTEM_TIMERS
@@ -112,6 +113,39 @@ def test_throwaway_pg_session_timezone_is_utc(db_conn: psycopg.Connection) -> No
         row = cur.fetchone()
     assert row is not None
     assert row[0] == "UTC"
+
+
+@pytest.mark.parametrize("foreground", [False, True])
+def test_throwaway_postgres_applies_zero_durability_low_write_amp_settings(
+    scratch_pg_root: Path, foreground: bool
+) -> None:
+    config = ThrowawayConfig(
+        scratch_pg_root,
+        default_root=scratch_pg_root,
+        home=meiva_home(),
+        environ=os.environ,
+        timers=SYSTEM_TIMERS,
+    )
+    expected = {
+        "fsync": "off",
+        "synchronous_commit": "off",
+        "full_page_writes": "off",
+        "autovacuum": "off",
+        "wal_level": "minimal",
+        "max_wal_senders": "0",
+        "checkpoint_timeout": "1h",
+        "max_wal_size": "8GB",
+    }
+    with (
+        pg_tools.throwaway_postgres(
+            config=config, base=scratch_pg_root, foreground=foreground
+        ) as url,
+        psycopg.connect(url) as conn,
+    ):
+        for setting, want in expected.items():
+            row = conn.execute(pgsql.SQL("SHOW {}").format(pgsql.Identifier(setting))).fetchone()
+            assert row is not None
+            assert row[0] == want, f"{setting} (foreground={foreground})"
 
 
 @pytest.fixture

@@ -59,6 +59,7 @@ def pg_restore_argv(pg_restore: str, db_url: str, raw_dump: Path | None = None) 
         "--format=custom",
         "--clean",
         "--if-exists",
+        "--single-transaction",
         "--dbname",
         db_url,
     ]

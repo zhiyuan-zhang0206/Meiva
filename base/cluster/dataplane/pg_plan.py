@@ -13,6 +13,21 @@ PG_TZ_ARGS = "-c timezone=UTC"
 MACOS_PG_LOCALE = "en_US.UTF-8"
 POSTMASTER_SHUTDOWN_S = 10.0
 
+THROWAWAY_PG_SETTINGS: tuple[tuple[str, str], ...] = (
+    ("fsync", "off"),
+    ("synchronous_commit", "off"),
+    ("full_page_writes", "off"),
+    ("autovacuum", "off"),
+    ("wal_level", "minimal"),
+    ("max_wal_senders", "0"),
+    ("checkpoint_timeout", "1h"),
+    ("max_wal_size", "8GB"),
+)
+THROWAWAY_PG_ARGS: tuple[str, ...] = tuple(
+    part for key, value in THROWAWAY_PG_SETTINGS for part in ("-c", f"{key}={value}")
+)
+
+
 DAEMON_ENV_PASS_THROUGH: tuple[str, ...] = (
     "PATH",
     "HOME",

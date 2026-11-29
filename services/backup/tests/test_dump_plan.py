@@ -141,6 +141,7 @@ def test_pg_restore_argv_streams_custom_format_from_stdin_without_jobs_flag() ->
         "--format=custom",
         "--clean",
         "--if-exists",
+        "--single-transaction",
         "--dbname",
         "postgresql://meiva@127.0.0.1:5433/db",
     ]

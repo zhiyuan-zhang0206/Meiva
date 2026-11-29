@@ -32,3 +32,24 @@ def test_a_symlinked_spelling_of_the_same_directory_is_accepted(tmp_path: Path) 
     (tmp_path / "link").symlink_to(tmp_path / "data")
 
     pg_plan.verify_foreground_data_dir((tmp_path / "link").resolve(), (tmp_path / "data").resolve())
+
+
+def test_throwaway_pg_args_enable_zero_durability_and_low_write_amplification() -> None:
+    assert pg_plan.THROWAWAY_PG_ARGS == (
+        "-c",
+        "fsync=off",
+        "-c",
+        "synchronous_commit=off",
+        "-c",
+        "full_page_writes=off",
+        "-c",
+        "autovacuum=off",
+        "-c",
+        "wal_level=minimal",
+        "-c",
+        "max_wal_senders=0",
+        "-c",
+        "checkpoint_timeout=1h",
+        "-c",
+        "max_wal_size=8GB",
+    )
