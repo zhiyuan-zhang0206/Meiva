@@ -6,10 +6,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
-from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.jsonl import read_jsonl_rows
 from base.host.env.harness_binaries import resolve_user_home
 from base.lm.harness.antigravity.acp import (
+    PlannerRowCodec,
     UnrecognisedError,
     classify_system_message,
     content_text,
@@ -25,9 +25,10 @@ from base.lm.harness.events import (
 )
 from base.lm.harness.session.transcript.record_file import RecordFile
 
-
-def text_update(text: str) -> dict[str, object]:
-    return {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}
+text_update = PlannerRowCodec.text_update
+has_planner_tokens = PlannerRowCodec.has_tokens
+planner_tokens = PlannerRowCodec.tokens
+planner_step_usage = PlannerRowCodec.step_usage
 
 
 def transcript_path(conversation_id: str, *, home: Path | None = None) -> Path | None:
@@ -109,24 +110,72 @@ class PlannerRow:
         return self.final or (self.blank_reply and type(tokens) is int and tokens == 0)
 
 
-def _launched_command(row: Frame) -> str | None:
-    content, step = row.get("content"), row.get("step_index")
-    if row.get("source") != "MODEL" or row.get("status") != "RUNNING":
-        return None
-    if not isinstance(content, str) or type(step) is not int:
-        return None
-    header, _, body = content.partition("\n")
-    line = body.partition("\n")[0]
-    prefix = "Tool is running as a background task with task id: "
-    task = line.removeprefix(prefix)
-    if (
-        header.startswith("Created At: ")
-        and line.startswith(prefix)
-        and task.endswith(f"/task-{step}")
-        and len(task.split()) == 1
-    ):
-        return task
-    return None
+@dataclass(slots=True)
+class _AttributionCursor:
+    keys: Sequence[str]
+    boundaries: Mapping[str, ForegroundBoundary]
+    answered_at: Mapping[int, int]
+    carry_scheduled_notices: bool
+    foreground: str | None = None
+    input_index: int = -1
+    background: BackgroundNotice | None = None
+    notice_boundary: ForegroundBoundary | None = None
+    boundary: ForegroundBoundary | None = None
+    commands: set[str] | None = None
+    input_had_terminal_before_notice: bool = False
+    terminals_after_notice: int = 0
+    notice_terminated: bool = False
+    notice_carried: bool = False
+
+    def on_user_input(self, index: int, row: Frame) -> BackgroundNotice | None:
+        prev_boundary = self.boundary
+        self.input_index = index
+        self.foreground = row_input_key(row, self.keys)
+        self.boundary = self.boundaries.get(self.foreground or "")
+        if self.foreground is None:
+            self.commands = None
+        elif self.commands is None or prev_boundary is not None:
+            self.commands = set()
+        effective = prev_boundary if prev_boundary is not None else self.notice_boundary
+        self.background = _carry_notice(
+            self.background,
+            effective,
+            self.answered_at,
+            index,
+            carry_scheduled_notices=self.carry_scheduled_notices,
+            notice_terminated=self.notice_terminated,
+            notice_carried=self.notice_carried,
+        )
+        if self.background is not None and prev_boundary is not None:
+            self.notice_boundary = prev_boundary
+        self.notice_carried = self.background is not None
+        self.input_had_terminal_before_notice = False
+        self.terminals_after_notice = 0
+        self.notice_terminated = False
+        return self.background
+
+    def on_notice(self, notice: BackgroundNotice) -> BackgroundNotice | None:
+        if notice.belongs_to_open_foreground(self.commands, self.boundary):
+            return None
+        self.background = notice
+        self.notice_boundary = self.boundary
+        self.terminals_after_notice = 0
+        self.notice_terminated = False
+        self.notice_carried = False
+        return notice
+
+    def on_planner(self, index: int, row: Frame) -> PlannerRow:
+        step = PlannerRow(index, row, self.foreground, self.background, self.input_index)
+        if step.terminal:
+            if self.background is None:
+                self.input_had_terminal_before_notice = True
+            else:
+                self.terminals_after_notice += 1
+                if self.terminals_after_notice >= (
+                    1 if self.input_had_terminal_before_notice else 2
+                ):
+                    self.notice_terminated = True
+        return step
 
 
 def planner_rows(
@@ -156,39 +205,18 @@ def _attribution_events(
     *,
     carry_scheduled_notices: bool,
 ) -> Iterator[PlannerRow | BackgroundNotice | None]:
-    foreground: str | None = None
-    input_index = -1
-    background: BackgroundNotice | None = None
-    notice_boundary: ForegroundBoundary | None = None
-    boundary: ForegroundBoundary | None = None
-    commands: set[str] | None = None
+    cursor = _AttributionCursor(keys, boundaries, answered_at, carry_scheduled_notices)
     for index, row in enumerate(rows):
         kind = row.get("type")
         if kind == "USER_INPUT":
-            input_index = index
-            foreground = row_input_key(row, keys)
-            boundary = boundaries.get(foreground or "")
-            commands = set() if foreground is not None else None
-            background = _carry_notice(
-                background,
-                notice_boundary,
-                answered_at,
-                index,
-                carry_scheduled_notices=carry_scheduled_notices,
-            )
-            yield background
+            yield cursor.on_user_input(index, row)
         elif kind == "GENERIC":
-            _remember_launched_command(row, commands)
+            _remember_launched_command(row, cursor.commands)
         elif kind == "SYSTEM_MESSAGE" and (notice := _background_notice(row, index)) is not None:
-            if not notice.completes_command(commands, boundary):
-                background = notice
-                notice_boundary = boundary
-                yield notice
+            if (emitted := cursor.on_notice(notice)) is not None:
+                yield emitted
         elif kind == "PLANNER_RESPONSE" and row.get("status") == "DONE":
-            step = PlannerRow(index, row, foreground, background, input_index)
-            if step.terminal:
-                commands = None
-            yield step
+            yield cursor.on_planner(index, row)
 
 
 def _carry_notice(
@@ -198,16 +226,22 @@ def _carry_notice(
     marker_index: int,
     *,
     carry_scheduled_notices: bool,
+    notice_terminated: bool = False,
+    notice_carried: bool = False,
 ) -> BackgroundNotice | None:
     if notice is None or answered_at.get(notice.index, marker_index) < marker_index:
         return None
     if carry_scheduled_notices and notice.cause is HarnessCause.SCHEDULED_WAKE:
+        if boundary is None:
+            return None if notice_terminated else notice
+        if not boundary.degraded and (notice_carried or notice_terminated):
+            return None
         return notice
     return notice if boundary is not None and boundary.degraded else None
 
 
 def _remember_launched_command(row: Frame, commands: set[str] | None) -> None:
-    if commands is not None and (task := _launched_command(row)) is not None:
+    if commands is not None and (task := PlannerRowCodec.launched_command(row)) is not None:
         commands.add(task)
 
 
@@ -222,14 +256,13 @@ class BackgroundNotice:
     index: int
     cause: HarnessCause
 
-    def completes_command(
+    def belongs_to_open_foreground(
         self, commands: set[str] | None, boundary: ForegroundBoundary | None
     ) -> bool:
         return (
             commands is not None
             and self.sender in commands
             and (boundary is None or self.index < boundary.next_row)
-            and self.prompt.startswith(f'Task id "{self.sender}" finished with result:')
         )
 
     def belongs_to(self, session_id: str | None, subagents: ChildLookup | None = None) -> bool:
@@ -501,13 +534,18 @@ class OutputProjection:
         matches = [
             (step, evidence)
             for step in steps
-            for index, call in enumerate(_calls(step.row))
+            for index, call in enumerate(PlannerRowCodec.tool_calls(step.row))
             if (evidence := (step.index, "tool", index)) not in self.seen
-            and _matches_call(frame, call)
+            and PlannerRowCodec.matches_call(frame, call)
         ]
-        if len(matches) != 1:
+        if not matches:
             return None
         step, evidence = matches[0]
+        route = self._route(step)
+        if len(matches) > 1 and (
+            route is None or any(self._route(other) != route for other, _ in matches[1:])
+        ):
+            return None
         owner = self._owner(step, frame)
         if owner is not None:
             self.seen.add(evidence)
@@ -640,41 +678,6 @@ def _find_text_chunks(
     return ()
 
 
-def _calls(row: dict[str, object]) -> Iterator[dict[str, object]]:
-    calls = row.get("tool_calls")
-    if is_object_list(calls):
-        yield from (call for call in calls if is_object_dict(call))
-
-
-def _matches_call(frame: dict[str, object], call: dict[str, object]) -> bool:
-    return (frame.get("name") or frame.get("title")) == call.get("name") and (
-        frame.get("rawInput", frame.get("args")) or {}
-    ) == (call.get("args") or {})
-
-
-def _nonnegative_tokens(value: object) -> int:
-    return value if type(value) is int and value >= 0 else 0
-
-
-def planner_step_usage(rows: Sequence[dict[str, object]]) -> tuple[Usage, ...]:
-    if not all(has_planner_tokens(row) for row in rows):
-        return ()
-    return tuple(planner_tokens(row) for row in rows)
-
-
-def has_planner_tokens(row: dict[str, object]) -> bool:
-    return type(row.get("input_tokens")) is int and type(row.get("output_tokens")) is int
-
-
-def planner_tokens(row: dict[str, object]) -> Usage:
-    cached = _nonnegative_tokens(row.get("cache_read_tokens"))
-    return Usage(
-        _nonnegative_tokens(row.get("input_tokens")) + cached,
-        _nonnegative_tokens(row.get("output_tokens")),
-        cache_read_input_tokens=cached,
-    )
-
-
 @dataclass(frozen=True, slots=True)
 class NativeReply:
     notice: BackgroundNotice
@@ -692,7 +695,7 @@ class NativeReply:
             for name in ("content", "thinking"):
                 if isinstance(value := step.row.get(name), str) and value.strip():
                     yield step.index, name, 0
-            for index, _ in enumerate(_calls(step.row)):
+            for index, _ in enumerate(PlannerRowCodec.tool_calls(step.row)):
                 yield step.index, "tool", index
 
     def events(

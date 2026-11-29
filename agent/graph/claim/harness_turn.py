@@ -185,13 +185,33 @@ async def _settle_halted_turn(
     ctx: MeivaContext,
     agent_id: int,
     bridge: TurnEngine,
+    projector: TimelineNotifications,
     run: ForegroundRun,
     exc: HarnessTurnFaultedError | HarnessClosedError | HarnessSetupError,
     reason: str,
 ) -> HarnessTurnHaltedError:
     turn_id = exc.turn_id if isinstance(exc, HarnessTurnFaultedError) else None
-    requeued = await run.settle_halted_turn(turn_id=turn_id, reason=reason)
-    return _build_halted_error(ctx, agent_id, bridge, exc, reason, requeued=requeued)
+    settlement = await run.settle_halted_turn(turn_id=turn_id, reason=reason)
+    if settlement.answered_in_record:
+        projector.post(partial(projector.sink.finish, error=str(exc)))
+        logger.warning(
+            "persisted harness transcript already contains output for halted-turn input(s); "
+            "refusing to requeue",
+            agent_id=agent_id,
+            harness=ctx.harness.value,
+            suppressed_keys=list(settlement.answered_in_record),
+            requeued_inbound_ids=list(settlement.requeued),
+        )
+    after_output = bool(settlement.answered_in_record) and not settlement.requeued
+    return _build_halted_error(
+        ctx,
+        agent_id,
+        bridge,
+        exc,
+        reason,
+        requeued=settlement.requeued,
+        after_output=after_output,
+    )
 
 
 async def _finish_harness_abort(
@@ -211,7 +231,7 @@ async def _finish_harness_abort(
         await bridge.retire(reason=reason)
     halt_reason = _halt_reason(exc)
     if halt_reason is not None and not run.protocol.has_delivered_output:
-        return await _settle_halted_turn(ctx, agent_id, bridge, run, exc, halt_reason)
+        return await _settle_halted_turn(ctx, agent_id, bridge, projector, run, exc, halt_reason)
 
     produced_output = run.protocol.has_activity
     marked = await run.retire_unconfirmed()
@@ -294,17 +314,19 @@ async def run_harness_turn(
     bridge = ctx.require_harness_bridge()
     ctx.turn_progress.mark(agent_id)
     session_id = _session_of(ctx, agent_id, ctx.harness.value)
-    sink = (
-        timeline
-        if timeline is not None
-        else ReadTimelineSink(
+    if timeline is not None:
+        sink: HarnessTimeline = timeline
+        recorded_output = None
+    else:
+        read_sink = ReadTimelineSink(
             ctx,
             agent_id,
             event_publisher,
             non_human_wake=state.non_human_wake,
             session_id=session_id,
         )
-    )
+        sink = read_sink
+        recorded_output = read_sink.keys_with_recorded_output
     projector = TimelineNotifications(agent_id, sink)
     run = ForegroundRun(
         ctx,
@@ -315,6 +337,7 @@ async def run_harness_turn(
         event_publisher,
         check_completed_record=partial(_completed_record_error, ctx, agent_id, session_id),
         stall_seconds=ctx.require_agent().read("agent", "harness_turn_stall_seconds"),
+        keys_with_recorded_output=recorded_output,
     )
     await settle_stale_interrupts(ctx, agent_id)
     async with projector.running():
@@ -411,13 +434,17 @@ async def _run_foreground(
 
 def _session_of(ctx: MeivaContext, agent_id: int, harness: str) -> Callable[[], str | None]:
     registry = FileSessionRegistry(harness_sessions_dir(home=ctx.require_meiva_home()))
+    last_live: list[str | None] = [None]
 
     def current() -> str | None:
         live = getattr(ctx.harness_bridge, "session_id", None)
         if isinstance(live, str):
+            last_live[0] = live
             return live
         record = registry.load(agent_id, harness=harness)
-        return None if record is None else record.session_id
+        if record is not None:
+            return record.session_id
+        return last_live[0]
 
     return current
 

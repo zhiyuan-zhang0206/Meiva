@@ -54,8 +54,9 @@ from base.lm.harness import (
 )
 from base.lm.harness.engine import HarnessTurn, TimingRefreshing
 from base.lm.harness.registry import FileSessionRegistry
-from base.lm.harness.session.transcript.entries import AgentText, HumanInput
+from base.lm.harness.session.transcript.entries import AgentText, HumanInput, ToolCall, ToolResult
 from base.lm.harness.session.transcript.record_file import (
+    BLOCK_BYTES,
     FileRow,
     RecordFile,
     UnreadRows,
@@ -702,5 +703,92 @@ class ReadTimelineSink:
         self._parent_uuids = frozenset(fork_floor.read_row_uuids(parent_path))
         return self._parent_uuids
 
+    async def keys_with_recorded_output(self, keys: Sequence[str]) -> frozenset[str]:
+        if not keys:
+            return frozenset()
+        sid = self._session_id()
+        if sid is None:
+            return frozenset()
+        environ = self._ctx.require_environ()
+        workspace = workspace_dir(self._agent_id, home=self._ctx.require_meiva_home())
 
-__all__ = ["ReadTimelineSink"]
+        def _scan() -> frozenset[str]:
+            path = session_file(self._harness, environ, workspace, sid)
+            if path is None:
+                return frozenset()
+            return recorded_output_keys_in_file(
+                self._harness, record_file(self._harness, path), keys
+            )
+
+        try:
+            return await asyncio.to_thread(_scan)
+        except Exception:
+            logger.opt(exception=True).warning(
+                "could not inspect persisted harness transcript before requeuing halted-turn inputs",
+                agent_id=self._agent_id,
+                harness=self._harness,
+                session_id=sid,
+                keys=list(keys),
+            )
+            return frozenset()
+
+
+RECORD_OUTPUT_SCAN_BYTES = 4 * 1024 * 1024
+
+
+def _has_recorded_output(entry: object) -> bool:
+    if isinstance(entry, AgentText):
+        return bool(entry.text.strip())
+    return isinstance(entry, (ToolCall, ToolResult))
+
+
+def _scan_block_for_output(
+    entries: Sequence[object],
+    remaining: set[str],
+    wire_to_key: Mapping[str, str],
+    answered: set[str],
+    *,
+    saw_output: bool,
+) -> bool:
+    for entry in reversed(entries):
+        if _has_recorded_output(entry):
+            saw_output = True
+        elif isinstance(entry, HumanInput) and entry.wire_id in remaining:
+            if saw_output:
+                answered.add(wire_to_key[entry.wire_id])
+            remaining.remove(entry.wire_id)
+            if not remaining:
+                break
+    return saw_output
+
+
+def recorded_output_keys_in_file(
+    harness: str,
+    file: RecordFile,
+    keys: Sequence[str],
+    *,
+    max_scan_bytes: int = RECORD_OUTPUT_SCAN_BYTES,
+) -> frozenset[str]:
+    if not keys:
+        return frozenset()
+    wire_to_key = {wire_id(harness, key): key for key in keys}
+    remaining = set(wire_to_key)
+    answered: set[str] = set()
+    unread = UnreadRows()
+    end = file.complete_end()
+    floor = max(0, end - max_scan_bytes)
+    cursor = end
+    saw_output = False
+    while cursor > floor and remaining:
+        block = file.rows_before(cursor, want=BLOCK_BYTES)
+        if not block.rows or block.start >= cursor:
+            break
+        entries = entry_reader(harness, unread).entries(block.rows)
+        saw_output = _scan_block_for_output(
+            entries, remaining, wire_to_key, answered, saw_output=saw_output
+        )
+        cursor = block.start
+    return frozenset(answered)
+
+
+__all__ = ["ReadTimelineSink", "recorded_output_keys_in_file"]
