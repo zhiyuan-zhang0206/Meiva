@@ -29,6 +29,7 @@ from pathlib import Path
 
 import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.pq import TransactionStatus
 from psycopg.rows import RowFactory, tuple_row
 
 from base.cluster.derive import db_identity, home_slug
@@ -162,6 +163,31 @@ class OwnerAuthority:
     database: str
     owner: str
     data_dir: Path
+
+    def require_forward_session(self, conn: psycopg.Connection) -> None:
+        if not conn.autocommit or conn.info.transaction_status != TransactionStatus.IDLE:
+            raise RuntimeError("Forward apply requires an idle autocommit owner session")
+        params = conninfo_to_dict(self.admin_url)
+        socket = params.get("host")
+        if not isinstance(socket, str) or not socket.startswith("/") or conn.info.host != socket:
+            raise RuntimeError("Forward apply requires the native PostgreSQL owner socket")
+        require_postgres_connection(conn, self.data_dir, Path(socket))
+        with conn.cursor(row_factory=tuple_row) as cur:
+            row = cur.execute(
+                "SELECT current_database(), current_user, owner.rolcanlogin, owner.rolsuper, "
+                "session_role.rolname = %s AND session_role.rolsuper, "
+                "NOT EXISTS (SELECT FROM pg_roles AS legacy "
+                "WHERE legacy.rolcanlogin AND legacy.oid <> session_role.oid "
+                "AND pg_has_role(legacy.oid, owner.oid, 'MEMBER')) "
+                "FROM pg_database AS db JOIN pg_roles AS owner ON owner.oid = db.datdba "
+                "JOIN pg_roles AS session_role ON session_role.rolname = session_user "
+                "WHERE db.datname = current_database() AND owner.rolname = current_user",
+                (params.get("user"),),
+            ).fetchone()
+        if row != (self.database, self.owner, False, False, True, True):
+            raise RuntimeError(
+                "Forward apply requires the native administrator and a NOLOGIN schema owner without login members"
+            )
 
     @property
     def conninfo(self) -> str:

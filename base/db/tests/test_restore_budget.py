@@ -29,7 +29,7 @@ class _Gate:
     def application_name(self) -> str:
         return "tests:restore"
 
-    def min_read_due(self) -> bool:
+    def checks_minimum(self) -> bool:
         return self._read_due
 
     def observe_minimum(self, value: int) -> None:

@@ -27,6 +27,7 @@ from base.host.env.config_lite_table import BUILTIN_CLUSTER_CONFIG_FIELDS
 from base.host.env.registry import PLUGIN_CLUSTER_CONFIG_ENV
 from base.host.net.tests.local_http import closed_port_url, serve_asgi, serve_json
 from base.host.private_storage import write_private_bytes
+from base.native_process.code_version import first_parent_count
 from base.native_process.root_control.tests.status_root import serve
 from base.paths import repo_root
 from cli.fleet_update.plan.host_failures import PARTIAL_FAILURE_EXIT
@@ -161,6 +162,8 @@ def test_down_waits_for_every_target_receipt_before_first_stop(
     [
         ("expired", "expired mirror"),
         ("legacy", "domain receipt version"),
+        ("floor-missing", "omitted database minimum evidence"),
+        ("floor", "target version 10 below minimum 11"),
         ("checkpoint", "checkpoint schema is not current"),
         ("config", "runner config generation"),
         ("schema", "schema version"),
@@ -174,6 +177,7 @@ def test_invalid_compatibility_evidence_refuses_the_entire_stop_wave(
     detail: str,
 ) -> None:
     cluster, run = env
+    floor = {"code-floor": "target version 10 below minimum 11" if fault == "floor" else "ready"}
     receipt = _domain_line(
         cluster.new,
         config=("b" if fault == "config" else "c") * 64,
@@ -183,6 +187,7 @@ def test_invalid_compatibility_evidence_refuses_the_entire_stop_wave(
             "schema": "migration-pending" if fault == "schema" else "ready",
             "checkpoint": "checkpoint schema is not current" if fault == "checkpoint" else "ready",
             "harness/codex": "version is incompatible" if fault == "harness" else "ready",
+            **({} if fault == "floor-missing" else floor),
         },
     )
     cluster.probe_replies[("prepare", "lin")] = {
@@ -283,12 +288,36 @@ def test_target_probe_reads_real_applied_schema_and_persists_only_receipt_metada
     receipt = receipt_from_output(result.stdout, target=target)
     assert receipt.applied == receipt.schema
     assert receipt.components["schema"] == "ready"
+    assert receipt.components["code-floor"] == "ready"
     assert receipt.components["schedule-manager"] == "selected"
     path = home / "updates" / "fleet-domain-receipt.json"
     assert path.stat().st_mode & 0o777 == 0o600
     assert receipt.components["checkpoint"] == "ready"
     assert path.read_text() == receipt.encode()
     assert db_url not in result.stdout and db_url not in path.read_text()
+
+
+@pytest.mark.parametrize("phase", ["prepare", "stop-guard"])
+def test_prepare_and_stop_guard_refuse_a_target_below_the_live_db_floor(
+    tmp_path: Path, db_url: str, redis_url: str, phase: str
+) -> None:
+    home = _probe_home(tmp_path, db_url, redis_url)
+    target = git(repo_root(), "rev-parse", "HEAD")
+    version = first_parent_count(repo_root(), target)
+    floor = version + 1
+    with connect_url(db_url) as conn:
+        _ = conn.execute("UPDATE deployment_state SET min_code_version = %s WHERE id = 1", (floor,))
+    try:
+        result = _target_probe(home, phase, target, "--all-services")
+    finally:
+        with connect_url(db_url) as conn:
+            _ = conn.execute("UPDATE deployment_state SET min_code_version = 0 WHERE id = 1")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"target version {version}" in result.stdout
+    assert f"database minimum {floor}" in result.stdout
+    assert not (home / "updates" / "fleet-domain-receipt.json").exists()
+    assert not (home / "updates" / "fleet-supervision-expectation.json").exists()
 
 
 @pytest.mark.parametrize("phase", ["prepare", "ready"])
@@ -476,7 +505,12 @@ def test_pending_schema_migration_recovers_stopped_runners_when_one_stop_fails(
             "c" * 64,
             "e" * 64,
             "d" * 64,
-            {"config": "ready", "schema": "migration-pending", "checkpoint": "ready"},
+            {
+                "config": "ready",
+                "schema": "migration-pending",
+                "checkpoint": "ready",
+                "code-floor": "ready",
+            },
         )
         cluster.probe_replies[("prepare", alias)] = (0, receipt.line())
     cluster.stop_fails["lin"] = 1

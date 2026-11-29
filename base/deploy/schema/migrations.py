@@ -73,19 +73,29 @@ from pathlib import Path
 
 import psycopg
 
+from base.cluster.dataplane.pg_admin import OwnerAuthority
 from base.cluster.machine import MachineNameMissing
 from base.db import connect_url
+from base.db.code_version_gate import ProcessDbGate, read_minimum_code_version
 from base.db.rows import query_all
+from base.deploy.schema.forward_apply import (
+    apply_forward_sql,
+    require_dependencies,
+    verify_forward_contract,
+)
+from base.deploy.schema.forward_fence import raise_minimum, require_drained_writers
+from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS, ForwardMigration, forward_by_name
 from base.deploy.schema.migration_errors import CodeBehindSchema as CodeBehindSchema
 from base.deploy.schema.migration_errors import (
     MigrationAuthorityMismatch as MigrationAuthorityMismatch,
 )
+from base.deploy.schema.migration_errors import MigrationCatalogError
 from base.deploy.schema.migration_errors import MigrationError as MigrationError
 from base.deploy.schema.migration_errors import MigrationFailed as MigrationFailed
 from base.deploy.schema.migration_errors import MigrationHistoryGap as MigrationHistoryGap
 from base.deploy.schema.migration_errors import MigrationLayoutError as MigrationLayoutError
 from base.deploy.schema.migration_errors import SchemaVersionMismatch as SchemaVersionMismatch
-from base.deploy.schema.migration_history import RESET_ANCHOR, assert_reset_history
+from base.deploy.schema.migration_history import RESET_ANCHOR, reset_history_names
 from base.deploy.schema.migration_history import V010_PRE_RESET_SET as V010_PRE_RESET_SET
 from base.deploy.schema.migration_layout import BASELINE_NAME as BASELINE_NAME
 from base.deploy.schema.migration_layout import FILENAME_RE as FILENAME_RE
@@ -132,7 +142,7 @@ def _schema_migrations_shape(conn: psycopg.Connection) -> str:
         return "absent"
     if "name" in cols:
         return "set"
-    raise MigrationLayoutError(
+    raise MigrationCatalogError(
         f"schema_migrations has an unrecognized shape (columns: {sorted(cols)}); "
         "expected a `name` (applied-set) column. Restore older databases with "
         "their matching release and upgrade through the pre-reset release first."
@@ -159,32 +169,30 @@ def applied_migration_names(conn: psycopg.Connection) -> set[str]:
     return _applied_migration_set(conn)
 
 
-def check_schema_version(conn: psycopg.Connection, *, migrations_dir: Path) -> None:
-    """Pre-startup sanity: the DB's applied set **must equal** the code's
-    required set (baseline + migration files). Both directions are errors:
-
-    - required minus applied non-empty (DB missing migrations the code carries):
-      the schema has not reached the code's required set. Raises
-      `SchemaVersionMismatch`.
-    - applied minus required non-empty (DB has migrations this code lacks):
-      raises `CodeBehindSchema`. No automatic updater repairs the mismatch;
-      selecting a compatible image/schema is an explicit lifecycle operation.
-
-    A DB that is simultaneously ahead AND behind (both diffs non-empty) is a true
-    divergence; it raises `CodeBehindSchema` (a set the code cannot have produced
-    is the more urgent, less recoverable signal) with both diffs listed.
-
-    Set equality rather than a high-water compare, because code newer than DB is
-    also a bug (dev-time staged migration run but not committed; cross-machine
-    inconsistency).
-
-    Exceptions:
-        SchemaVersionMismatch: DB behind code.
-        CodeBehindSchema: DB ahead of code (or divergent).
-        MigrationLayoutError: migrations/ layout itself is broken.
-    """
-    required = required_migration_set(migrations_dir=migrations_dir)
+def schema_migration_sets(
+    conn: psycopg.Connection,
+    *,
+    migrations_dir: Path,
+    manifest: tuple[ForwardMigration, ...] = FORWARD_MIGRATIONS,
+) -> tuple[set[str], set[str]]:
+    """Return required/applied names, including validated forward markers already present."""
+    markers = forward_by_name(manifest)
+    required = required_migration_set(migrations_dir=migrations_dir) - markers.keys()
     applied = _applied_migration_set(conn)
+    _verify_applied_forward(conn, applied, markers)
+    return required | (applied & markers.keys()), applied
+
+
+def check_schema_version(
+    conn: psycopg.Connection,
+    *,
+    migrations_dir: Path,
+    manifest: tuple[ForwardMigration, ...] = FORWARD_MIGRATIONS,
+) -> None:
+    """Require the ordinary baseline and accept only verified forward markers."""
+    required, applied = schema_migration_sets(
+        conn, migrations_dir=migrations_dir, manifest=manifest
+    )
     missing = required - applied  # DB behind code
     extra = applied - required  # DB ahead of code
     if extra:
@@ -203,7 +211,7 @@ def check_schema_version(conn: psycopg.Connection, *, migrations_dir: Path) -> N
         )
 
 
-def assert_schema_current(db_url: str) -> None:
+def assert_schema_current(db_url: str, *, gate: ProcessDbGate | None = None) -> None:
     """Convenience function — for long-running daemon startup
     entries: open a short-lived connection and run
     check_schema_version.
@@ -229,8 +237,11 @@ def assert_schema_current(db_url: str) -> None:
     `respawn_and_verify` reports it down and respawns another one that wedges
     identically. Bounded at 5s, boot raises the socket error instead.
     """
-    with connect_url(db_url, autocommit=True) as conn:
+    with connect_url(db_url, autocommit=True) as conn, conn.transaction():
+        _ = conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         check_schema_version(conn, migrations_dir=MIGRATIONS_DIR)
+        if gate is not None:
+            gate.observe_minimum(read_minimum_code_version(conn))
 
 
 @contextlib.contextmanager
@@ -328,7 +339,7 @@ def _assert_migration_authority(
     )
 
 
-def squash_history(conn: psycopg.Connection, names: set[str]) -> None:
+def _squash_reset_history(conn: psycopg.Connection, names: set[str]) -> None:
     """Delete folded tracking rows inside the caller's mutation transaction."""
     logger.info(
         "[migration] squashing {n} applied name(s) into the baseline: {names}",
@@ -345,6 +356,8 @@ def apply_pending_migrations(
     machine_name: Callable[[], str],
     migrations_dir: Path,
     home: Path,
+    manifest: tuple[ForwardMigration, ...] = FORWARD_MIGRATIONS,
+    gate: ProcessDbGate | None = None,
 ) -> list[str]:
     """Apply every git-tracked migration file whose name is not yet in the DB's
     applied set, in name (≈ chronological) order; return the list of names
@@ -359,10 +372,9 @@ def apply_pending_migrations(
     lock on this connection) so concurrent mutators serialize on the schema rather
     than the loser failing on the schema_migrations primary key.
 
-    Requires conn to be **non-autocommit** — `conn.transaction()` ctx needs it to
-    manage the transaction. `meiva.DB` defaults to autocommit=True; this function's
-    caller should pass an independent psycopg.connect() conn (autocommit=False,
-    default).
+    The production entry uses a dedicated autocommit connection so each migration
+    commits before the session lock is released. A caller already in a transaction
+    owns its outer commit or rollback.
 
     Before applying anything (and only then — see the comment at the call site)
     `_assert_migration_authority` requires this checkout to be the cluster's
@@ -375,15 +387,17 @@ def apply_pending_migrations(
         MigrationAuthorityMismatch: this checkout does not own the cluster.
     """
     with schema_mutation_lock(conn):
-        files = list_migration_files(migrations_dir=migrations_dir)
+        markers = forward_by_name(manifest)
+        files = [
+            (name, path)
+            for name, path in list_migration_files(migrations_dir=migrations_dir)
+            if name not in markers
+        ]
         applied = _applied_migration_set(conn)
         required = {BASELINE_NAME} | {name for name, _ in files}
-
-        # Frozen inventories certify that every folded schema effect ran before
-        # deleting its tracking rows. The current anchor distinguishes a fresh
-        # baseline from an older restore with none of this generation applied.
-        assert_reset_history(applied, required)
-        squash = applied - required
+        if gate is not None:
+            gate.observe_minimum(read_minimum_code_version(conn))
+        squash = _reset_candidates(conn, applied, required, markers)
 
         # Authority is checked only when there is something to mutate, so an
         # agent-runner's `meiva start` — which legitimately calls this on the
@@ -402,39 +416,99 @@ def apply_pending_migrations(
         resetting = RESET_ANCHOR in required - applied
         if squash and not resetting:
             with conn.transaction():
-                squash_history(conn, squash)
+                _squash_reset_history(conn, squash)
 
-        applied_now: list[str] = []
         for name, path in pending:
-            body = path.read_text()
-            # Bracket each migration: a hang or kill mid-apply must leave the
-            # log naming WHICH migration was in flight (the applying line with
-            # no matching applied line), not just whatever the caller prints
-            # after the whole loop.
-            logger.info("[migration] {name} applying...", name=name)
-            try:
-                with conn.transaction(), conn.cursor() as cur:
-                    # prepare=False: a migration body is arbitrary, possibly
-                    # MULTI-statement SQL, which cannot go through the extended
-                    # (prepared-statement) protocol — Postgres rejects "cannot
-                    # insert multiple commands into a prepared statement". A
-                    # caller's connection may carry a prepare posture aggressive
-                    # enough to prepare on the first execute (the migration tests'
-                    # conn sets prepare_threshold=0), which would break every
-                    # multi-statement migration. Forcing the simple protocol here
-                    # keeps the applier independent of the conn's prepare posture.
-                    cur.execute(body, prepare=False)  # type: ignore[arg-type]
-                    cur.execute(
-                        "INSERT INTO schema_migrations (name) VALUES (%s)",
-                        (name,),
-                    )
-                    if name == RESET_ANCHOR and squash:
-                        # The anchor and deletion must commit together. A crash
-                        # cannot leave baseline-only tracking that the new guard
-                        # would correctly refuse as an incomplete old restore.
-                        squash_history(conn, squash)
-            except psycopg.Error as exc:
-                raise MigrationFailed(f"apply migration {name} failed: {exc}") from exc
-            logger.info("[migration] {name} applied", name=name)
-            applied_now.append(name)
-        return applied_now
+            _apply_migration(conn, name, path, squash if name == RESET_ANCHOR else set())
+        return [name for name, _ in pending]
+
+
+def _reset_candidates(
+    conn: psycopg.Connection,
+    applied: set[str],
+    required: set[str],
+    markers: dict[str, ForwardMigration],
+) -> set[str]:
+    _verify_applied_forward(conn, applied, markers)
+    squash = reset_history_names(applied - markers.keys(), required)
+    dependencies = {dep for name in applied & markers.keys() for dep in markers[name].dependencies}
+    if blocked := dependencies & squash:
+        raise MigrationHistoryGap(f"Reset would delete forward dependencies {sorted(blocked)}")
+    return squash
+
+
+def _apply_migration(conn: psycopg.Connection, name: str, path: Path, squash: set[str]) -> None:
+    body = path.read_text()
+    logger.info("[migration] {name} applying...", name=name)
+    try:
+        with conn.transaction(), conn.cursor() as cur:
+            # A tracked SQL file may carry multiple statements. Use the simple
+            # protocol even on connections configured to prepare the first call.
+            cur.execute(body, prepare=False)  # type: ignore[arg-type]
+            cur.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (name,))
+            if squash:
+                # The anchor and deletion must commit together.
+                _squash_reset_history(conn, squash)
+    except psycopg.Error as exc:
+        raise MigrationFailed(f"apply migration {name} failed: {exc}") from exc
+    logger.info("[migration] {name} applied", name=name)
+
+
+def _verify_applied_forward(
+    conn: psycopg.Connection, applied: set[str], markers: dict[str, ForwardMigration]
+) -> None:
+    for name in sorted(applied & markers.keys()):
+        marker = markers[name]
+        require_dependencies(marker, applied)
+        verify_forward_contract(conn, marker)
+
+
+def check_forward_schema(
+    conn: psycopg.Connection,
+    marker: ForwardMigration,
+    *,
+    migrations_dir: Path,
+    manifest: tuple[ForwardMigration, ...] = FORWARD_MIGRATIONS,
+) -> set[str]:
+    check_schema_version(conn, migrations_dir=migrations_dir, manifest=manifest)
+    applied = _applied_migration_set(conn)
+    require_dependencies(marker, applied)
+    return applied
+
+
+def apply_forward_migration(
+    conn: psycopg.Connection,
+    *,
+    name: str,
+    machine_name: Callable[[], str],
+    migrations_dir: Path,
+    home: Path,
+    authority: OwnerAuthority,
+    require_fleet: Callable[[ForwardMigration], tuple[int, int]],
+    pooler_clients: Callable[[], Iterable[tuple[str, str]]],
+    manifest: tuple[ForwardMigration, ...] = FORWARD_MIGRATIONS,
+) -> None:
+    """Run one explicit expand step on the direct, idle owner connection."""
+    authority.require_forward_session(conn)
+    markers = forward_by_name(manifest)
+    marker = markers.get(name)
+    if marker is None:
+        raise MigrationLayoutError(f"No reviewed forward migration named {name}")
+    if marker.compatible_release is None:
+        raise MigrationLayoutError(f"No compatible release pinned for {name}")
+    with schema_mutation_lock(conn):
+        _assert_migration_authority(
+            conn, machine_name=machine_name, migrations_dir=migrations_dir, home=home
+        )
+        applied = check_forward_schema(
+            conn, marker, migrations_dir=migrations_dir, manifest=manifest
+        )
+        if name in applied:
+            return
+        path = dict(list_migration_files(migrations_dir=migrations_dir)).get(name)
+        if path is None:
+            raise MigrationLayoutError(f"No tracked SQL for forward migration {name}")
+        observed, target = require_fleet(marker)
+        minimum = raise_minimum(conn, observed=observed, minimum=target)
+        require_drained_writers(conn, minimum=minimum, pooler_clients=pooler_clients())
+        apply_forward_sql(conn, marker, path)

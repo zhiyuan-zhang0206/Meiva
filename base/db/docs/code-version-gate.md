@@ -25,20 +25,29 @@ caller's thread. PgBouncer's `SHOW CLIENTS` lists these names.
 pool-backend creation and borrow (`_restore_pooled_session` and its async twin).
 Its statements re-apply the statement ceiling and the connection's
 `application_name` that `RESET ALL` cleared; on a borrow where
-the retained `ProcessDbGate.min_read_due()` (the process's first, then at most every
-`MIN_REFRESH_INTERVAL_S`), `observe_minimum` updates the last read timestamp.
+the process is subject to the gate, the same restore statement reads the current
+minimum on every checkout. A version below the minimum logs both versions and
+exits with code 78 before handing out the connection.
+
+Daemon schema startup also checks the minimum using the same process gate.
+The ordinary migration applier checks it before changing schema or tracking
+history. Starts and ordinary releases leave the minimum unchanged. Before the
+first forward migration, the authorized apply publishes the lower bound for the
+reviewed compatible release after verifying the fleet as described in the
+[forward migration procedure](../../deploy/schema/docs/migrations.md#forward-migrations-during-a-mixed-version-rollout).
 
 ## Exemptions
 
 - Direct connections (`direct=True`: administrator, migration applier, `pg_dump`) and
-  `connect_url` targets. They carry no name.
+  `connect_url` targets. Application dials still carry the loaded process identity and version.
+  Startup and migrations explicitly check compatibility at their entry points.
 - The `meiva` CLI: one `cli.database.OperatorDatabaseFactory` retains an explicitly
   exempt gate for its command, because `meiva stop` must still drain agents on a
   stale host. Its ordinary and scratch-URL builders share that owner and dial as
   `meiva:cli` without resolving Git. Service entries retain their own nonexempt gates.
 
 Tests: `base/native_process/tests/test_loaded_commit.py` (the count, on real repositories),
-`base/db/tests/test_connect_helpers.py` (the read schedule, the restore against a fake and a real Postgres),
+`base/db/tests/test_connect_helpers.py` (per-checkout restore against a fake and real Postgres),
 `tests/components/cli/test_pgbouncer_wire.py` (the name in a real PgBouncer's client list).
 
 Parent: [infrastructure utilities](../../docs/infrastructure-utilities.md).
@@ -47,9 +56,7 @@ Parent: [infrastructure utilities](../../docs/infrastructure-utilities.md).
 
 `ProcessDbGate` is the gate owner supplied by an executable entry point. The
 entry retains one instance across its independent `Database` handles, lazy
-handle factories and sync/async pools. A handle binds that owner; creating or
-refreshing a handle does not restart its 30-second budget. Pool configure and
-check callbacks retain the same owner and keep the restore statement schedule.
+handle factories and sync/async pools. Pool configure and check callbacks retain the same identity and always check the floor.
 
 The entry supplies the version reader of its captured loaded image, the existing
 process label and the CLI exemption posture. Version resolution remains lazy;

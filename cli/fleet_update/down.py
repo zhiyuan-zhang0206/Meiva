@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 
 from .choices import DownChoices, FleetArgs, forwarded_flags, message_flag, start_flags
@@ -39,7 +40,7 @@ from .plan.stop_wave import StopChoices, StopStep, stop_steps
 from .plan.stored_schedules import schedule_check
 from .plan.wave_order import start_order
 from .prestage import prestage_command
-from .probes.collect import prepare_receipts
+from .probes.collect import prepare_receipts, stop_admission
 from .programs import (
     CHECK_ROWS_SCRIPT,
     VERIFY_SCRIPTS,
@@ -342,7 +343,14 @@ def _stop_one(s: Session, step: StopStep) -> None:
         raise FailedError(f"{step.alias}: stop exited 0 but its journal records no completed stop")
 
 
-def _stop_wave(s: Session, args: FleetArgs, pre: _Preflight) -> None:
+def _stop_wave(
+    s: Session,
+    args: FleetArgs,
+    pre: _Preflight,
+    *,
+    require_admission: Callable[[], None],
+    release_admission: Callable[[], None],
+) -> None:
     chosen = _chosen(args)
     choices = StopChoices(
         forwarded=(
@@ -366,6 +374,7 @@ def _stop_wave(s: Session, args: FleetArgs, pre: _Preflight) -> None:
     runner_steps, gateway_step = steps[:-1], steps[-1]
     stopped: list[str] = []
     failed: list[HostFailure] = []
+    require_admission()
     for step, outcome in zip(
         runner_steps, s.gather(runner_steps, lambda step: _stop_one(s, step)), strict=True
     ):
@@ -374,6 +383,7 @@ def _stop_wave(s: Session, args: FleetArgs, pre: _Preflight) -> None:
         else:
             stopped.append(step.alias)
     if failed and pre.schema_changes:
+        release_admission()
         _recover_after_failed_stop(
             s, args, pre.serving, frozenset(stopped), frozenset(item.alias for item in failed)
         )
@@ -384,8 +394,10 @@ def _stop_wave(s: Session, args: FleetArgs, pre: _Preflight) -> None:
     for failure in failed:
         s.defer(failure)
     try:
+        require_admission()
         _stop_one(s, gateway_step)
     except FailedError as exc:
+        release_admission()
         if not s.dry_run:
             _recover_after_failed_stop(
                 s, args, pre.serving, frozenset(stopped), frozenset({gateway_step.alias})
@@ -475,19 +487,23 @@ def down(
     if before_stop is not None:
         before_stop()
     silence_note = f" ({args.message_text})" if args.message_text else ""
-    with s.timed("silence open"):
-        run_silence(
-            s,
-            args.gateway,
-            "open",
-            hours=_chosen(args).silence_hours,
-            comment=(
-                f"fleet update to {new[:12]}: planned outage{silence_note}; "
-                "`up` expires this silence"
-            ),
-        )
-    with s.timed("stop wave"):
-        _stop_wave(s, args, pre)
+    with ExitStack() as guard:
+        require_admission = guard.enter_context(stop_admission(s, args, new))
+        with s.timed("silence open"):
+            run_silence(
+                s,
+                args.gateway,
+                "open",
+                hours=_chosen(args).silence_hours,
+                comment=(
+                    f"fleet update to {new[:12]}: planned outage{silence_note}; "
+                    "`up` expires this silence"
+                ),
+            )
+        with s.timed("stop wave"):
+            _stop_wave(
+                s, args, pre, require_admission=require_admission, release_admission=guard.close
+            )
     with s.timed("switch wave"):
         _switch_wave(s, args, pre, new)
     next_step = "continuing with `up`" if args.half == "run" else "run `up` when ready"

@@ -38,12 +38,14 @@ class SnapshotError(ValueError): ...
 
 
 # meiva:note
-# The root daemon's own native birth and the digest of the launch it serves.
+# The root daemon's native birth, launch digest, and optional source evidence.
 class RootBlock(TypedDict):
     pid: int
     create_time: float
     starttime: int | None
     launch_digest: str | None
+    home: NotRequired[str]
+    source_sha: NotRequired[str]
 
 
 # meiva:note
@@ -123,12 +125,19 @@ def _root_block(value: object) -> RootBlock:
         or (digest is not None and not isinstance(digest, str))
     ):
         raise SnapshotError("root status lacks the root's native identity")
-    return {
+    parsed: RootBlock = {
         "pid": pid,
         "create_time": float(birth),
         "starttime": starttime,
         "launch_digest": digest,
     }
+
+    home, source_sha = row.get("home"), row.get("source_sha")
+    if isinstance(home, str):
+        parsed["home"] = home
+    if isinstance(source_sha, str):
+        parsed["source_sha"] = source_sha
+    return parsed
 
 
 def _optional_unit_text(row: dict[str, object], unit_id: str, field: str) -> str | None:

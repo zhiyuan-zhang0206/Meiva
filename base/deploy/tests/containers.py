@@ -36,13 +36,18 @@ import redis
 from base.cluster.dataplane.pg_throwaway_base import ThrowawayConfig
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR
 from base.host.env import port_lease
+from base.native_process.os_platform import Platform
 from base.paths.home import resolve_meiva_home
 
 _SCHEMA_SQL = Path(__file__).resolve().parents[3] / "db" / "schema.sql"
 
-# tmpfs base for the throwaway redis data dir: /dev/shm on Linux (RAM), else the
-# OS temp dir (mac has no /dev/shm; its SSD-backed $TMPDIR is fast enough).
 _TMPFS_BASE = "/dev/shm" if Path("/dev/shm").is_dir() else None  # noqa: S108 — deliberate tmpfs for throwaway server data
+
+
+def native_test_system() -> str:
+    # meiva:note
+    # host-ok: base/cluster/postgres.py read_receipt verifies that a real postmaster's receipt names this host.
+    return Platform.current().system
 
 
 # meiva:note

@@ -107,3 +107,31 @@ still start a legacy checkout and reports the unavailable proofs explicitly. A d
 run prints the plan to the console and reports which checks it skipped. It
 leaves the update log, Git targets and worktrees, schedule verdict, and other
 durable update state untouched.
+
+## Forward migration preflight
+
+Run `.venv/bin/python -m cli.fleet_update.probes.forward check NAME` on the
+Gateway checkout carrying the reviewed manifest. Add `--ssh-unit MACHINE HOME
+SSH_ALIAS` for each other registered home. Both homes on a co-located Gateway and
+runner supply distinct proofs, even when they use the same SSH alias. Each probe
+runs from the home’s source checkout and reports its configured machine and
+home, the checkout’s commit for the next migration applier, and the immutable
+commits of the supervisor and database-capable services found in the unit’s
+launch roster or supervised service tree.
+Missing registrations, offline services, mismatched capabilities, and unknown
+or stale commits block the check. Every commit must descend from the manifest’s
+compatible release and meet the stored minimum.
+
+Run `.venv/bin/python -m cli.fleet_update.probes.forward apply NAME` with the
+same SSH unit bindings after the cutover is approved. Apply repeats the checks
+under the schema mutation lock on the native direct owner connection. It raises
+the version floor, then checks the database and pooler for older or unclassified
+writers before applying the migration. See the
+[code version gate](../../../base/db/docs/code-version-gate.md). The ordinary
+fleet window checks the staged target's immutable code version against the
+database minimum in prepare and again before it opens the outage. The Gateway
+keeps a transaction lock on the same PostgreSQL advisory key throughout the
+stop wave, which prevents forward apply from observing and changing the floor
+during the decision or the stops. An occupied lock, a low version, or a lost
+admission connection refuses further stops. Recovery releases the lock before
+any restart. Both prepare and ready recognize valid forward markers.

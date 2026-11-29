@@ -105,7 +105,7 @@ from .config import (
     loop_is_silent,
 )
 from .execute import TOOLS, DesktopHelper, mcp_result, priority
-from .protocol import Response, WireRequest
+from .protocol import Response, WireRequest, ping_response
 from .screen import snapshot_stamp
 from .task_sessions import TaskSessionTracker
 
@@ -292,7 +292,9 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
         remote_helper_factory: Callable[[RemoteHostConfig, int | None], DesktopHelper]
         | None = None,
         cluster_tool_caller: ClusterToolCaller | None = None,
+        source_sha: str | None = None,
     ) -> None:
+        self._source_sha = source_sha
         self._db, self._helper, self._clock, self._home, self._sock = db, helper, clock, home, sock
         self._router: RemoteTransportRouter[DesktopHelper] = RemoteTransportRouter(
             db=db,
@@ -354,7 +356,7 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
             return {"id": None, "ok": False, "error": "request id must be an integer"}
         method = req.get("method")
         if method == "ping":
-            return {"id": req_id, "ok": True, "result": "pong"}
+            return ping_response(req_id, source_sha=self._source_sha, home=str(self._home))
         if method == "status":
             return {
                 "id": req_id,
@@ -662,6 +664,7 @@ async def run(
     local_machine: str | None = None,
     gateway_access: GatewayAccess | None = None,
     user_home: Path | None = None,
+    source_sha: str | None = None,
 ) -> None:
     config = computer_use_config()
     daemon = ComputerMcpDaemon(
@@ -674,6 +677,7 @@ async def run(
         local_machine=local_machine,
         gateway_access=gateway_access,
         user_home=user_home,
+        source_sha=source_sha,
     )
     path = Path(daemon._sock)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -780,6 +784,7 @@ def main() -> None:
             local_machine=entry.machine.name(),
             gateway_access=gateway_access_from_boot(machine_config),
             user_home=Path.home(),
+            source_sha=entry.image.sha,
         )
     )
 

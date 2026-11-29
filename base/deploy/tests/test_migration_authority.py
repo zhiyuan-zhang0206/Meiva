@@ -29,7 +29,7 @@ import pytest
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config import settings
-from base.deploy.schema.migration_layout import MIGRATIONS_DIR
+from base.deploy.schema.migration_layout import BASELINE_NAME, MIGRATIONS_DIR
 from base.deploy.schema.migrations import MigrationAuthorityMismatch, apply_pending_migrations
 
 # This host is the gateway of the DB under test in the "matching" cases.
@@ -49,13 +49,8 @@ def _clean_units_and_synthetic(db_conn: None) -> Iterator[None]:
     topology, not business data), so this module clears it before and after
     rather than inheriting whatever another module registered.
 
-    schema_migrations needs the same ownership. Tests supplying a tmp directory
-    holding only the synthetic migration make every
-    REAL migration name a squash candidate, and a squash DELETEs those rows from
-    the suite's shared database for the rest of the session. Left unrestored,
-    what the next test sees depends on which sibling ran first — an ordering
-    xdist is free to change, and did: CI shard 7 failed while the same test
-    passed locally.
+    Tests with a synthetic checkout seed its baseline and leave the real
+    checkout's migration history for the no-op test.
     """
     from base.deploy.schema.migrations import required_migration_set
 
@@ -117,21 +112,10 @@ def _as_git_worktree(tmp_path: Path) -> None:
 
 
 def _pending_migration(tmp_path: Path) -> Path:
-    # meiva:note
-    # Every caller of this helper migrates from a directory that holds one
-    # synthetic file, so the 2026-11-01 folded names have no file there and the
-    # guard reads them as a generation that can never run again -- while this
-    # fixture has just put the database in the crossed state. Drop them from the
-    # applied set so the shape these tests mean to exercise (a home whose checkout
-    # carries only its own migration) is the shape the guard sees. The fixture
-    # re-inserts the file-backed names before the next test.
-    from base.deploy.schema.migration_history import PRE_RESET_SET
-
-    with psycopg.connect(settings.data_plane.db_url, autocommit=True) as conn:
-        for name in PRE_RESET_SET:
-            conn.execute("DELETE FROM schema_migrations WHERE name = %s", (name,))
     (tmp_path / f"{_SYN}.sql").write_text("CREATE TABLE syn_authority_t (id int);")
     _as_git_worktree(tmp_path)
+    with psycopg.connect(settings.data_plane.db_url, autocommit=True) as conn:
+        conn.execute("DELETE FROM schema_migrations WHERE name <> %s", (BASELINE_NAME,))
     return tmp_path
 
 
@@ -215,10 +199,7 @@ def test_allows_the_gateway_unit(
 # a hard failure.
 #
 # Runs against the checkout's REAL migrations dir, which is what makes this a
-# genuine no-op: the suite provisions its database with exactly those
-# migrations applied, so nothing is pending and nothing is squashed. Pointing
-# the migration reader at an empty dir instead would make every applied migration a
-# squash candidate — a mutation, which the guard is supposed to refuse.
+# genuine no-op: the suite provisions its database with exactly those migrations applied.
 def test_allows_a_non_gateway_host_with_nothing_to_apply(
     machine_identity: ConfiguredMachineIdentity,
 ) -> None:

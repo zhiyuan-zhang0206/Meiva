@@ -329,9 +329,9 @@ def main() -> None:
     machine = ConfiguredMachineIdentity(machine_config)
     process_home = meiva_home().resolve()
     # Pre-startup sanity: schema version must match code; raises SchemaVersionMismatch if not.
-    assert_schema_current(machine_config.view.data_plane.db_url)
     version = CodeVersion(image)
     gate = ProcessDbGate(version=version.get, process="events_maintenance", end_process=hard_exit)
+    assert_schema_current(machine_config.view.data_plane.db_url, gate=gate)
 
     def database() -> Database:
         return Database(

@@ -16,7 +16,7 @@ from base import db
 from base.config import settings
 from base.db import Database, connections, pooled_session
 from base.db import code_version_gate as gate
-from base.host.exit_codes import hard_exit
+from base.host.exit_codes import CODE_BEHIND_MINIMUM_EXIT_CODE, hard_exit
 
 
 def _session_direct_url(_config: object = None, **_kwargs: object) -> connections.DirectResolution:
@@ -115,18 +115,6 @@ def process_gate(_gated_process: list[int]) -> gate.ProcessDbGate:
 # ── the read schedule ────────────────────────────────────────────────────────
 
 
-def test_the_first_borrow_reads_and_the_next_thirty_seconds_do_not(
-    process_gate: gate.ProcessDbGate,
-) -> None:
-    assert process_gate.min_read_due() is True
-    process_gate.observe_minimum(0)
-    assert process_gate.min_read_due() is False
-    process_gate.age_last_read(gate.MIN_REFRESH_INTERVAL_S - 5.0)
-    assert process_gate.min_read_due() is False
-    process_gate.age_last_read(5.0)
-    assert process_gate.min_read_due() is True
-
-
 def test_an_exempt_process_never_reads_the_minimum(monkeypatch: pytest.MonkeyPatch) -> None:
     process_gate = gate.ProcessDbGate(
         process="cli",
@@ -134,18 +122,27 @@ def test_an_exempt_process_never_reads_the_minimum(monkeypatch: pytest.MonkeyPat
         exempt=True,
         end_process=hard_exit,
     )
-    assert process_gate.min_read_due() is False
+    assert process_gate.checks_minimum() is False
 
 
 # ── the verdict ──────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("minimum", [0, _VERSION - 1, _VERSION, _VERSION + 10])
-def test_a_process_observes_minimum_without_exiting(
+@pytest.mark.parametrize("minimum", [0, _VERSION - 1, _VERSION])
+def test_a_compatible_process_accepts_the_minimum(
     process_gate: gate.ProcessDbGate, minimum: int, _gated_process: list[int]
 ) -> None:
     process_gate.observe_minimum(minimum)
     assert _gated_process == []
+
+
+def test_a_stale_process_exits_before_accepting_the_minimum(
+    process_gate: gate.ProcessDbGate, _gated_process: list[int]
+) -> None:
+    with pytest.raises(_Exited):
+        process_gate.observe_minimum(_VERSION + 10)
+    assert _gated_process == [CODE_BEHIND_MINIMUM_EXIT_CODE]
+    assert process_gate.checks_minimum()
 
 
 # ── the restore statement schedule (fake connection) ─────────────────────────
@@ -188,28 +185,25 @@ class _FakeConn:
         self.commits += 1
 
 
-def test_the_restore_reads_the_minimum_at_most_every_interval(
+def test_the_restore_reads_the_minimum_on_every_borrow(
     process_gate: gate.ProcessDbGate,
 ) -> None:
-    """Two statements per borrow, always; the second is the plain statement ceiling
-    except on the borrow that also reads the minimum."""
+    """The floor read uses the existing two-statement restore."""
     conn = _FakeConn(minimum=0)
     restore: Any = pooled_session.restore_pooled_session
 
     restore(conn, gate=process_gate)
     restore(conn, gate=process_gate)
-    process_gate.age_last_read(gate.MIN_REFRESH_INTERVAL_S)
     restore(conn, gate=process_gate)
 
     name = (process_gate.application_name(),)
     budget, _ms = pooled_session.restore_budget_statement()
-    _reset, plain = pooled_session.PG_POOLED_BASELINE_RESTORE_SQL
     combined = pooled_session.PG_POOLED_RESTORE_WITH_MIN_SQL
     assert conn.executed == [
         (budget, ()),
         (combined, name),
         (budget, ()),
-        (plain, name),
+        (combined, name),
         (budget, ()),
         (combined, name),
     ]
@@ -250,18 +244,16 @@ async def test_the_async_restore_follows_the_same_schedule(
 
     await restore(conn, gate=process_gate)
     await restore(conn, gate=process_gate)
-    process_gate.age_last_read(gate.MIN_REFRESH_INTERVAL_S)
     await restore(conn, gate=process_gate)
 
     name = (process_gate.application_name(),)
     budget, _ms = pooled_session.restore_budget_statement()
-    _reset, plain = pooled_session.PG_POOLED_BASELINE_RESTORE_SQL
     combined = pooled_session.PG_POOLED_RESTORE_WITH_MIN_SQL
     assert conn.executed == [
         (budget, ()),
         (combined, name),
         (budget, ()),
-        (plain, name),
+        (combined, name),
         (budget, ()),
         (combined, name),
     ]
@@ -319,6 +311,28 @@ def test_a_pooled_dial_at_the_stored_minimum_works_and_keeps_the_ceiling(
     assert _gated_process == []
 
 
+def test_a_stale_pooled_dial_never_returns_a_connection(
+    process_gate: gate.ProcessDbGate, stored_minimum: int, _gated_process: list[int]
+) -> None:
+    _set_minimum(_VERSION + 1)
+    with pytest.raises(_Exited), db.connect(gate=process_gate):
+        pytest.fail("a stale process obtained a database connection")
+    assert _gated_process == [CODE_BEHIND_MINIMUM_EXIT_CODE]
+
+
+async def test_async_restore_refuses_a_stale_borrow_immediately(
+    process_gate: gate.ProcessDbGate, _gated_process: list[int]
+) -> None:
+    conn = _FakeAsyncConn(minimum=_VERSION)
+    restore: Any = pooled_session.restore_pooled_session_async
+    await restore(conn, gate=process_gate)
+    conn.minimum += 1
+    with pytest.raises(_Exited):
+        await restore(conn, gate=process_gate)
+    assert conn.commits == 1
+    assert _gated_process == [CODE_BEHIND_MINIMUM_EXIT_CODE]
+
+
 def test_a_dict_row_pool_borrows_through_the_gate(
     process_gate: gate.ProcessDbGate, stored_minimum: int, _gated_process: list[int]
 ) -> None:
@@ -352,7 +366,7 @@ async def test_the_async_restore_reads_the_stored_minimum(
     assert _gated_process == []
 
 
-def test_direct_dials_are_not_gated_and_carry_no_process_name(
+def test_direct_application_dials_report_the_process_version(
     process_gate: gate.ProcessDbGate,
     monkeypatch: pytest.MonkeyPatch,
     stored_minimum: int,
@@ -361,7 +375,7 @@ def test_direct_dials_are_not_gated_and_carry_no_process_name(
     _set_minimum(_VERSION + 1)
     with db.connect(direct=True, gate=process_gate, direct_url=_session_direct_url) as conn:
         params = conn.info.get_parameters()
-        assert not params.get("application_name", "").startswith("meiva:")
+        assert params.get("application_name") == f"meiva:{_PROCESS}:v{_VERSION}"
     assert _gated_process == []
 
 
@@ -382,7 +396,7 @@ def test_an_exempt_process_dials_as_the_cli_without_a_version(
     assert _gated_process == []
 
 
-def test_independent_handles_share_one_process_budget(
+def test_independent_handles_share_one_process_gate(
     stored_minimum: int,
     _gated_process: list[int],
 ) -> None:
@@ -437,7 +451,7 @@ async def test_sync_and_async_pool_callbacks_retain_the_same_gate(
     other = gate.ProcessDbGate(
         version=lambda: _VERSION, process="other-process", end_process=hard_exit
     )
-    assert other.min_read_due() is True
+    assert other.checks_minimum() is True
 
 
 def test_exempt_process_owner_never_needs_a_loaded_code_version() -> None:
@@ -448,4 +462,4 @@ def test_exempt_process_owner_never_needs_a_loaded_code_version() -> None:
         version=no_version, process="cli", exempt=True, end_process=hard_exit
     )
     assert owner.application_name() == "meiva:cli"
-    assert owner.min_read_due() is False
+    assert owner.checks_minimum() is False

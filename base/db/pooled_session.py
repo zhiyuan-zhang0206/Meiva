@@ -21,7 +21,7 @@ from typing import LiteralString
 import psycopg
 from psycopg.rows import tuple_row
 
-from base.db.code_version_gate import ProcessDbGate
+from base.db.code_version_gate import MINIMUM_CODE_VERSION_SQL, ProcessDbGate
 from base.db.protocols import RestoreAbandonedError as RestoreAbandonedError
 
 # meiva:note
@@ -143,8 +143,7 @@ def restore_budget_statement(budget_seconds: float | None = None) -> tuple[Liter
 # cluster with no `deployment_state` row has recorded no minimum: 0, never a refusal.
 # The S608 suppression above is the format's: module constants only, no caller input.
 PG_POOLED_RESTORE_WITH_MIN_SQL: LiteralString = (
-    f"SELECT {_PG_POOLED_SESSION_SQL}, "  # noqa: S608
-    "COALESCE((SELECT min_code_version FROM public.deployment_state WHERE id = 1), 0)"
+    f"SELECT {_PG_POOLED_SESSION_SQL}, {MINIMUM_CODE_VERSION_SQL}"
 )
 
 
@@ -292,8 +291,7 @@ def restore_pooled_session(
     # a pool backend's creation (`configure`), and on every borrow (`check`).
     # Each restore also heals the shared backend it lands on, so a polluted
     # backend stops hurting the next borrower. The same statement re-names the
-    # connection and, at most every `MIN_REFRESH_INTERVAL_S`, reads the cluster's
-    # minimum code version: a process below it exits here
+    # connection and reads the cluster's minimum code version on each restore: a process below it exits here
     # (`base.db.code_version_gate`).
     #
     # Used as the psycopg_pool `configure`/`check` hook and on pooled dials:
@@ -325,8 +323,7 @@ def restore_pooled_session(
     try:
         conn.execute(statement, prepare=False)
         name = (gate.application_name(),)
-        read_due = gate.min_read_due()
-        if read_due:
+        if gate.checks_minimum():
             # meiva:note
             # tuple_row: a pool built with a dict row_factory must not change the shape read.
             with conn.cursor(row_factory=tuple_row) as cur:
@@ -420,8 +417,7 @@ async def restore_pooled_session_async(
         async with guard:
             await conn.execute(statement, prepare=False)
             name = (gate.application_name(),)
-            read_due = gate.min_read_due()
-            if read_due:
+            if gate.checks_minimum():
                 async with conn.cursor(row_factory=tuple_row) as cur:
                     await cur.execute(PG_POOLED_RESTORE_WITH_MIN_SQL, name)
                     row = await cur.fetchone()

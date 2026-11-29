@@ -13,9 +13,9 @@
 # cascade_close_agent_pages() written as NEW.agent_id while the trigger fires on
 # agents_meta (column is `id`), causing every UPDATE status='terminated' to 5xx.
 #
-# Usage:
-#   MEIVA_DB_URL=postgresql://meiva@host:5432/ scripts/ci/test_migrations_apply.sh
-#   (or directly PGHOST=postgres PGUSER=meiva scripts/ci/test_migrations_apply.sh)
+# Usage: uv run python scripts/ci/migration_smoke.py (starts a throwaway PG).
+# With activated development environment and dedicated test PG:
+#   PGHOST=postgres PGUSER=meiva scripts/ci/test_migrations_apply.sh
 # Default: connect to postgres:5432 (CI container service sidecar default name).
 set -euo pipefail
 
@@ -266,20 +266,7 @@ SQL
 echo "-> convergence: db/schema.sql alone vs baseline-pending migrations (pg_dump --schema-only)"
 psql -d "$ADMIN_DB" -v ON_ERROR_STOP=1 -c "CREATE DATABASE $FULL_DB"
 psql -d "$FULL_DB" -v ON_ERROR_STOP=1 -q -f db/schema.sql
-while IFS= read -r f; do
-    migration_name="${f##*/}"
-    migration_name="${migration_name%.sql}"
-    # A current baseline can fold a non-idempotent migration and stamp its name
-    # in schema_migrations. Match the runtime applier: fresh DBs skip that
-    # already-represented delta; existing DBs without the marker execute it.
-    if psql -d "$FULL_DB" -v ON_ERROR_STOP=1 -v migration_name="$migration_name" -Atq <<'SQL' | grep -qx 't'
-SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE name = :'migration_name');
-SQL
-    then
-        continue
-    fi
-    psql -d "$FULL_DB" -v ON_ERROR_STOP=1 -q -f "$f"
-done < <(find migrations -type f -name '*.sql' | awk -F / '{print $NF "\t" $0}' | LC_ALL=C sort | cut -f 2-)
+"${MEIVA_MIGRATION_SMOKE_PYTHON:-python}" scripts/ci/migration_smoke.py --compatible "$FULL_DB"
 
 BASELINE_DUMP=$(mktemp)
 FULL_DUMP=$(mktemp)
@@ -298,6 +285,9 @@ if ! diff -u "$BASELINE_DUMP" "$FULL_DUMP"; then
     exit 1
 fi
 rm -f "$BASELINE_DUMP" "$FULL_DUMP"
-echo "ok convergence: schema.sql == baseline + migrations net schema"
+echo "ok convergence: schema.sql == baseline + ordinary migrations net schema"
+
+echo "-> explicit forward apply on the compatible schema"
+"${MEIVA_MIGRATION_SMOKE_PYTHON:-python}" scripts/ci/migration_smoke.py --expanded "$FULL_DB"
 
 echo "ok migrations apply + trigger smoke passed ($TEST_DB)"

@@ -43,7 +43,7 @@ def test_operator_handles_share_the_command_gate_without_git(
         assert callable(direct_url.local_host)
         seen.append(gate)
         assert gate.application_name() == "meiva:cli"
-        assert not gate.min_read_due()
+        assert not gate.checks_minimum()
         return MagicMock(spec=Database)
 
     factory = _factory(command_runtime, open_database)
@@ -53,7 +53,7 @@ def test_operator_handles_share_the_command_gate_without_git(
     assert len(seen) == 2
     assert seen[0] is seen[1]
     service = ProcessDbGate(version=lambda: 12, process="service", end_process=hard_exit)
-    assert service.min_read_due()
+    assert service.checks_minimum()
     assert service.application_name() == "meiva:service:v12"
 
 
@@ -133,7 +133,7 @@ def test_operator_handle_preserves_the_original_constructor_error(
     def open_database(
         config: DbConfig, gate: ProcessDbGate, direct_url: ClusterDirectUrl
     ) -> Database:
-        assert not gate.min_read_due()
+        assert not gate.checks_minimum()
         raise error
 
     with pytest.raises(RuntimeError) as caught:
@@ -174,7 +174,7 @@ def test_recovery_url_handle_keeps_the_operator_gate_and_live_slice(
     def open_database(
         config: DbConfig, gate: ProcessDbGate, direct_url: ClusterDirectUrl
     ) -> Database:
-        assert not gate.min_read_due()
+        assert not gate.checks_minimum()
         seen.append((config, gate))
         return open_operator_database(config, gate, direct_url)
 
@@ -233,4 +233,4 @@ def test_borrowed_cli_context_keeps_the_original_operator_factory(
     operator_database()
     assert len(seen) == 2
     assert seen[0] is seen[1]
-    assert not seen[0].min_read_due()
+    assert not seen[0].checks_minimum()

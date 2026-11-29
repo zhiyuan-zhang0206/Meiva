@@ -34,7 +34,7 @@ def test_gate_is_lazy_and_shared_by_native_builders(
             calls.append(frame.f_code.co_name)
 
     owner: ProcessDbGate = request.getfixturevalue("database_gate")
-    assert owner.min_read_due()
+    assert owner.checks_minimum()
     handles = [Database.from_settings(gate=owner), request.getfixturevalue("database")]
     previous = sys.getprofile()
     sys.setprofile(profile)
@@ -49,23 +49,23 @@ def test_gate_is_lazy_and_shared_by_native_builders(
     finally:
         sys.setprofile(previous)
     assert calls == []
-    assert not owner.min_read_due()
+    assert owner.checks_minimum()
     assert database_version.loaded is original
 
 
-def test_gate_keeps_a_fresh_budget_for_each_test(
+def test_gate_checks_the_floor_for_native_builders(
     request: pytest.FixtureRequest,
     database_version: code_version.CodeVersion,
 ) -> None:
     owner: ProcessDbGate = request.getfixturevalue("database_gate")
-    assert owner.min_read_due()
+    assert owner.checks_minimum()
     assert owner.application_name() == f"meiva:pytest:v{database_version.get()}"
 
 
 def test_gate_preserves_an_unknown_nonexempt_session_image(tmp_path: Path) -> None:
     version = code_version.CodeVersion(LoadedCommit(tmp_path, None))
     owner = ProcessDbGate(version=version.get, process=process_name(), end_process=hard_exit)
-    assert owner.min_read_due()
+    assert owner.checks_minimum()
     with pytest.raises(code_version.CodeVersionError, match="loaded commit"):
         owner.application_name()
-    assert owner.min_read_due()
+    assert owner.checks_minimum()
