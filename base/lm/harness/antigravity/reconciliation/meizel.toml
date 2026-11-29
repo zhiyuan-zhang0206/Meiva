@@ -1,8 +1,9 @@
-exports = ["queue_files.py"]
+exports = ["opening.py", "queue_files.py"]
 
 [uses]
 "__init__.py" = []
 "judge.py" = []
+"opening.py" = []
 "payload.py" = []
 "queue_files.py" = ["judge.py", "payload.py"]
 "tests" = ["judge.py", "payload.py", "queue_files.py"]
@@ -13,3 +14,5 @@ exports = ["queue_files.py"]
 "judge.py" = "strict"
 "payload.py" = "strict"
 "queue_files.py" = { mode = "off", why = "the read half of Antigravity reconciliation: it lists the conversation's message queue under the injected home and parses each message file; what the files mean is decided in judge.py and payload.py" }
+
+"opening.py" = { mode = "off", why = "owns the cancellable transcript scan and ACP process opening until the session adopts the process" }

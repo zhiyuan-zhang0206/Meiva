@@ -86,7 +86,9 @@ def host_policy(
         user_home=user_home,
         python=python,
         cache=HostCachePolicy(
-            idle_ttl_seconds=daemon.host_agent_idle_ttl_seconds, size=daemon.host_agent_cache_size
+            idle_ttl_seconds=daemon.host_agent_idle_ttl_seconds,
+            external_harness_idle_ttl_seconds=daemon.host_external_harness_idle_ttl_seconds,
+            size=daemon.host_agent_cache_size,
         ),
         default_model=config.view.lm.llm_model,
         llm_override=config.view.lm.llm_override,

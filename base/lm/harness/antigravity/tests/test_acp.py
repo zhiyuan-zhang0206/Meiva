@@ -305,11 +305,10 @@ async def test_trajectory_keeps_reactive_idle_and_persists_thinking_duration(
             )
             + "\n"
         )
-        await harness.session.deliver([HarnessInput.of("wait", "reactive")])
-        reply = await harness.wait_for(lambda e: isinstance(e, AssistantText))
-        assert reply.text == "Parked until the tool completes"
-        assert harness.session.active_turn_id == reply.turn_id
-        assert await harness.session.waiting_on_background([reply.turn_id])
+        await harness.session.deliver([HarnessInput.of("wait", "hold")])
+        tool = await harness.wait_for_type(ToolUse)
+        assert harness.session.active_turn_id == tool.turn_id
+        assert await harness.session.waiting_on_background([tool.turn_id])
         assert not timing_path(path).is_file()
         harness.session.request_timing_refresh()
         await harness.wait_for_marker(str(timing_path(path)))

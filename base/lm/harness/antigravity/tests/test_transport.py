@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
+import loguru
 import pytest
 
 from base.clock import SYSTEM_TIMERS
@@ -30,8 +31,10 @@ from base.lm.harness.events import (
     Usage,
 )
 from base.lm.harness.process import PsutilChildProbe
+from base.log import add_sink, logger
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
+from base.telemetry.process_logging import message_to_params
 
 FAKE_CLI = Path(__file__).with_name("fake_agy.py")
 
@@ -58,6 +61,58 @@ def test_argv_selects_acp_and_preserves_permission_policy(tmp_path: Path) -> Non
         extra_args=("--stdio",),
     )
     assert config.command() == ("fake", "acp", "--dangerously-skip-permissions", "--stdio")
+
+
+@pytest.mark.parametrize("resume", [None, "conv-acp"])
+@pytest.mark.parametrize("agent_id", [None, 456])
+async def test_startup_logs_each_stage(
+    tmp_path: Path, loguru_records: LogRecords, resume: str | None, agent_id: int | None
+) -> None:
+    class StartupClock:
+        stamps = iter((1.0, 1.125, 2.0, 2.25, 2.75, 2.875))
+
+        def monotonic(self) -> float:
+            return next(self.stamps, 3.0)
+
+        asleep = staticmethod(SYSTEM_TIMERS.asleep)
+
+    transport = AgyTransport(
+        AntigravityConfig(cwd=tmp_path, executable=(sys.executable, str(FAKE_CLI))),
+        environ={"HOME": str(tmp_path)},
+        owner_uid=os.getuid(),
+        generation_id=uuid4().hex,
+        clock=StartupClock(),
+    )
+    event_agents: list[int | None] = []
+
+    def capture(message: loguru.Message) -> None:
+        event_agents.append(message_to_params(message)[1])
+
+    def is_startup(record: loguru.Record) -> bool:
+        return record["extra"].get("event") == "agy_acp_startup"
+
+    sink = add_sink(capture, filter=is_startup, catch=False)
+    try:
+        await transport.start(agent_id=agent_id)
+        assert await transport.open_session(resume=resume) == "conv-acp"
+    finally:
+        logger.remove(sink)
+        await transport.close()
+
+    assert event_agents == [agent_id]
+    assert loguru_records.extras(event="agy_acp_startup", level="INFO") == [
+        {
+            "event": "agy_acp_startup",
+            "agent_id": agent_id if agent_id is not None else "-",
+            "harness": "antigravity",
+            "resumed": resume is not None,
+            "spawn_ms": 125.0,
+            "initialize_ms": 250.0,
+            "open_session_ms": 500.0,
+            "set_model_ms": 125.0,
+            "total_ms": 1000.0,
+        }
+    ]
 
 
 async def test_startup_rejects_earlier_cli_that_preempts_steer(tmp_path: Path) -> None:

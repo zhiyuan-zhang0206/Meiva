@@ -312,12 +312,40 @@ def test_eviction_returns_what_it_removed() -> None:
     evicted = evict_runtimes(
         runtimes,
         in_flight=set(),
-        policy=HostCachePolicy(idle_ttl_seconds=10.0, size=8),
+        policy=HostCachePolicy(
+            idle_ttl_seconds=10.0, external_harness_idle_ttl_seconds=10.0, size=8
+        ),
         now=time.monotonic(),
     )
 
     assert evicted == [(1, retained)]
     assert not runtimes
+
+
+def test_external_runtime_uses_its_own_idle_ttl() -> None:
+    native = runtime(1, last_used=0.0)
+    external = runtime(2, engine=FakeEngine(), last_used=0.0)
+    runtimes = OrderedDict({1: native, 2: external})
+    policy = configured_policy().cache
+    assert policy.idle_ttl_seconds == 900.0
+    assert policy.external_harness_idle_ttl_seconds == 14400.0
+
+    assert evict_runtimes(runtimes, set(), policy=policy, now=900.0) == []
+    assert evict_runtimes(runtimes, set(), policy=policy, now=1200.0) == [(1, native)]
+    assert evict_runtimes(runtimes, set(), policy=policy, now=14400.0) == []
+    assert evict_runtimes(runtimes, set(), policy=policy, now=14400.1) == [(2, external)]
+
+
+def test_cache_size_evicts_a_younger_than_ttl_external_runtime_by_lru() -> None:
+    external = runtime(1, engine=FakeEngine(), last_used=0.0)
+    native = runtime(2, last_used=1.0)
+    runtimes = OrderedDict({1: external, 2: native})
+    policy = HostCachePolicy(
+        idle_ttl_seconds=900.0, size=1, external_harness_idle_ttl_seconds=14400.0
+    )
+
+    assert evict_runtimes(runtimes, set(), policy=policy, now=50.0) == [(1, external)]
+    assert list(runtimes) == [2]
 
 
 def test_eviction_keeps_an_in_flight_runtime() -> None:
@@ -326,7 +354,7 @@ def test_eviction_keeps_an_in_flight_runtime() -> None:
     evicted = evict_runtimes(
         runtimes,
         in_flight={1},
-        policy=HostCachePolicy(idle_ttl_seconds=0.0, size=0),
+        policy=HostCachePolicy(idle_ttl_seconds=0.0, external_harness_idle_ttl_seconds=0.0, size=0),
         now=time.monotonic(),
     )
 
@@ -362,7 +390,7 @@ def test_a_runtime_holding_background_work_survives_the_idle_ttl() -> None:
     evicted = evict_runtimes(
         runtimes,
         in_flight=set(),
-        policy=HostCachePolicy(idle_ttl_seconds=1.0, size=8),
+        policy=HostCachePolicy(idle_ttl_seconds=1.0, external_harness_idle_ttl_seconds=1.0, size=8),
         now=time.monotonic() + 3600,
     )
 
@@ -384,7 +412,9 @@ def test_the_size_bound_takes_idle_runtimes_before_one_holding_background_work()
     evicted = evict_runtimes(
         runtimes,
         in_flight=set(),
-        policy=HostCachePolicy(idle_ttl_seconds=10**9, size=1),
+        policy=HostCachePolicy(
+            idle_ttl_seconds=10**9, external_harness_idle_ttl_seconds=10**9, size=1
+        ),
         now=time.monotonic(),
     )
 
@@ -401,7 +431,9 @@ def test_over_the_bound_with_nothing_idle_left_the_least_recent_busy_runtime_goe
     evicted = evict_runtimes(
         runtimes,
         in_flight=set(),
-        policy=HostCachePolicy(idle_ttl_seconds=10**9, size=1),
+        policy=HostCachePolicy(
+            idle_ttl_seconds=10**9, external_harness_idle_ttl_seconds=10**9, size=1
+        ),
         now=time.monotonic(),
     )
 

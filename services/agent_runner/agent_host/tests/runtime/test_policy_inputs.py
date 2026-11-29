@@ -54,8 +54,18 @@ async def test_each_host_runs_its_own_model_default_and_an_explicit_pin_outranks
 
 
 async def test_each_host_keeps_runtimes_by_its_own_cache_bounds(wired: Build) -> None:
-    first_policy = configured_policy(max_concurrent_turns=0, cache=HostCachePolicy(60.0, 4))
-    second_policy = replace(first_policy, cache=HostCachePolicy(60.0, 1))
+    first_policy = configured_policy(
+        max_concurrent_turns=0,
+        cache=HostCachePolicy(
+            idle_ttl_seconds=60.0, external_harness_idle_ttl_seconds=60.0, size=4
+        ),
+    )
+    second_policy = replace(
+        first_policy,
+        cache=HostCachePolicy(
+            idle_ttl_seconds=60.0, external_harness_idle_ttl_seconds=60.0, size=1
+        ),
+    )
     first, _, _ = wired({1: Row(), 2: Row(), 3: Row()}, policy=first_policy)
     second, _, _ = wired({4: Row(), 5: Row(), 6: Row()}, policy=second_policy)
     for agent_id in (1, 2, 3):

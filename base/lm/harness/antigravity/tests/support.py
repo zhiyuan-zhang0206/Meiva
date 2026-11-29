@@ -17,6 +17,7 @@ from base.lm.harness.antigravity.transcript.input_store import (
     record_sent_input,
     text_sha256,
 )
+from base.lm.harness.antigravity.transcript.snapshot import PrefixReader, TranscriptSnapshot
 from base.lm.harness.antigravity.transport import AgyTransport
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.events import BridgeEvent, ToolResult, UnsolicitedSink
@@ -110,6 +111,7 @@ def make_session(
     reply_seconds: float = 30.0,
     clock: SessionClock | None = None,
     registry: SessionRegistry | None = None,
+    count_prefix: PrefixReader = TranscriptSnapshot.count_prefix,
 ) -> AgySession:
     env = {"HOME": str(tmp_path / "home")}
     clock = clock if clock is not None else system_clock()
@@ -134,6 +136,7 @@ def make_session(
         clock=clock,
         home=tmp_path / "home",
         timing_refresh_interval=0,
+        count_prefix=count_prefix,
     )
 
 

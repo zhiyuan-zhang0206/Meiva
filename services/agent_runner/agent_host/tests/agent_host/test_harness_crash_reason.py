@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
+import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from agent.graph import build_graph
@@ -16,7 +17,8 @@ from agent.graph.exec.tests.process_inputs import live_parent_facts
 from base.agents.inbox.insert import insert_inbound_message
 from base.agents.observation.snapshot import select_one
 from base.api_contracts.agent_contract import Harness
-from base.clock.tests.fakes import system_clock
+from base.clock.tests.fakes import clock_over, system_clock
+from base.clock.tests.manual_timers import ManualTimers
 from base.clock.tests.seeded_rng import seeded_rng
 from base.db import Database
 from base.events.live.bus import EventBus
@@ -33,14 +35,22 @@ from base.lm.harness import (
     Usage,
 )
 from base.lm.harness.registration import SecureRandom
+from base.lm.harness.session import BackgroundItem, BackgroundKind, BackgroundWork
 from base.packages.plugins.extensions import ExtensionRegistry
 from base.paths import workspace_dir
+from base.sessions.tests.poll_until import poll_until_async
 from ops.agents.wake import transition_terminated_to_unclaimed_idling
 from services.agent_runner.agent_host.daemon import build_checkpointer
+from services.agent_runner.agent_host.dispatcher import InboundWakeDispatcher, TurnScheduler
 from services.agent_runner.agent_host.runtime import AgentRuntime
 from services.agent_runner.agent_host.scheduling.wake_screening import read_stored_config
 from services.agent_runner.agent_host.tests.host_policy import configured_policy
-from services.agent_runner.agent_host.tests.runtime.host_support import Rig, Row
+from services.agent_runner.agent_host.tests.runtime.host_support import (
+    BuildWith,
+    GatedGraph,
+    Rig,
+    Row,
+)
 
 
 class _ScriptedHarnessSession:
@@ -58,6 +68,10 @@ class _ScriptedHarnessSession:
         self._on_deliver = on_deliver
         self._queue: asyncio.Queue[BridgeEvent | None] = asyncio.Queue()
         self.closed = False
+        self.background = BackgroundWork()
+
+    def background_work(self) -> BackgroundWork:
+        return self.background
 
     async def start(self, *, resume: str | None = None) -> None:
         del resume
@@ -391,4 +405,64 @@ async def test_stream_crash_records_exit_code_immediately_without_waiting_for_re
         assert snap.last_turn_fatal_reason is not None
         assert "EOF from proxy" in snap.last_turn_fatal_reason
     finally:
+        await host.aclose()
+
+
+@pytest.mark.parametrize("trigger", ["maintenance", "wake"])
+async def test_host_retires_a_single_expired_bridge(
+    wired_with: BuildWith, event_bus: EventBus, aops_pool: AsyncConnectionPool[Any], trigger: str
+) -> None:
+    agent_id = 1
+    timers = ManualTimers()
+    policy = configured_policy(clock_factory=lambda: clock_over(timers))
+    graph = GatedGraph()
+    graph.release.set()
+    host, _, _ = wired_with(
+        {agent_id: Row(status="idling", harness="claude_code")}, graph, policy=policy
+    )
+    session = _ScriptedHarnessSession()
+    bridge = _bridge_for(session, agent_id)
+    session.background = BackgroundWork((BackgroundItem(BackgroundKind.CRON, "fixture job"),))
+    _ = await bridge.ensure()
+    await _pin_cached_bridge(host, aops_pool, agent_id, bridge)
+    scheduler = TurnScheduler(host.run_turn, timers=timers)
+    expire = policy.cache.external_harness_idle_ttl_seconds + 1
+    try:
+        await host.run_turn(agent_id)
+        original = host._runtimes[agent_id]
+        timers.advance(expire)
+        if trigger == "maintenance":
+            scanned = asyncio.Event()
+
+            async def scan() -> list[int]:
+                wakes = await host.pending_inbound_wakes()
+                scanned.set()
+                return wakes
+
+            dispatcher = InboundWakeDispatcher(
+                event_bus, scheduler, pending_scan=scan, timers=timers, scan_interval_s=0.01
+            )
+            async with asyncio.TaskGroup() as tasks:
+                listener = tasks.create_task(dispatcher.run())
+                try:
+                    await asyncio.wait_for(scanned.wait(), 5)
+                    assert host._runtimes[agent_id] is original
+                    session.background = BackgroundWork()
+                    timers.advance(1)
+                    await poll_until_async(lambda: session.closed, timeout=5)
+                    assert host._runtimes == {}
+                    assert host.stats.turns_started == 1
+                finally:
+                    _ = listener.cancel()
+        else:
+            await host.run_turn(agent_id)
+            assert host._runtimes[agent_id] is original
+            session.background = BackgroundWork()
+            timers.advance(expire)
+            await host.run_turn(agent_id)
+            assert host._runtimes[agent_id] is not original
+            assert session.closed
+            assert (host.stats.cache_hits, host.stats.cache_misses) == (2, 1)
+    finally:
+        await scheduler.aclose()
         await host.aclose()

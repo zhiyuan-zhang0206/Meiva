@@ -236,7 +236,12 @@ class TestBounds:
         agents = range(1, 65)
         host, graph, _ = wired(
             {agent_id: Row() for agent_id in agents},
-            policy=configured_policy(max_concurrent_turns=64, cache=HostCachePolicy(3600.0, 32)),
+            policy=configured_policy(
+                max_concurrent_turns=64,
+                cache=HostCachePolicy(
+                    idle_ttl_seconds=3600.0, external_harness_idle_ttl_seconds=3600.0, size=32
+                ),
+            ),
         )
         for agent_id in agents:
             graph.gate(agent_id)
@@ -258,7 +263,11 @@ class TestBounds:
 
     async def test_long_running_completion_refreshes_cache_recency(self, wired: Build) -> None:
         """Active time is not idle time; the last completion becomes most recent."""
-        policy = configured_policy(cache=HostCachePolicy(3600.0, 2))
+        policy = configured_policy(
+            cache=HostCachePolicy(
+                idle_ttl_seconds=3600.0, external_harness_idle_ttl_seconds=3600.0, size=2
+            )
+        )
         host, graph, _ = wired({agent_id: Row() for agent_id in (1, 2, 3)}, policy=policy)
         graph.gate(1)
         task = asyncio.create_task(host.run_turn(1))
@@ -333,7 +342,11 @@ class TestBounds:
     async def test_the_lru_cap_evicts_the_least_recently_used(self, wired: Build) -> None:
         host, _, _ = wired(
             {i: Row() for i in (1, 2, 3)},
-            policy=configured_policy(cache=HostCachePolicy(3600.0, 2)),
+            policy=configured_policy(
+                cache=HostCachePolicy(
+                    idle_ttl_seconds=3600.0, external_harness_idle_ttl_seconds=3600.0, size=2
+                )
+            ),
         )
         for i in (1, 2):
             await asyncio.wait_for(host.run_turn(i), TURN_TIMEOUT_S)

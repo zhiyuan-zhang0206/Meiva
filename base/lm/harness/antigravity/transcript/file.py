@@ -25,6 +25,7 @@ from base.lm.harness.session.transcript.record_file import (
     FileRow,
     QuoteRow,
     RecordFile,
+    RecordPrefix,
     RecordReadBudgetError,
 )
 
@@ -180,8 +181,8 @@ class AntigravityRecordFile(RecordFile):
     def rows_before(self, end: int, want: int = BLOCK_BYTES) -> Block:
         return self._enrich(super().rows_before(end, want))
 
-    def rows_after(self, start: int) -> Block:
-        return self._enrich(super().rows_after(start))
+    def rows_after(self, start: int, *, prefix: RecordPrefix | None = None) -> Block:
+        return self._enrich(super().rows_after(start, prefix=prefix))
 
     def rows_forward(self, start: int, want: int = BLOCK_BYTES) -> Block:
         return self._enrich(super().rows_forward(start, want))
@@ -206,4 +207,4 @@ class AntigravityRecordFile(RecordFile):
                     file.offset, file.end, enriched if key is None else {**enriched, ROW_KEY: key}
                 )
             )
-        return Block(block.start, block.end, tuple(rows))
+        return Block(block.start, block.end, tuple(rows), block.file_id, block.matches_prefix)
