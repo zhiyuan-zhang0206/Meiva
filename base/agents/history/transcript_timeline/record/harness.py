@@ -38,16 +38,14 @@ def entry_reader(
     *,
     file: RecordFile | None = None,
     start: int = 0,
-    floor: int | None = None,
 ) -> EntryReader:
     match Harness(harness):
         case Harness.CLAUDE_CODE:
             return claude.EntryParser(unread)
         case Harness.CODEX:
-            floor = floor or 0
             prefix = (
-                file.rows_before(start, min(MAX_BLOCK_BYTES, start - floor)).rows
-                if file is not None and start > floor
+                file.rows_before(start, MAX_BLOCK_BYTES).rows
+                if file is not None and start > 0
                 else ()
             )
             return codex.EntryParser(unread, spawn_prefix=prefix)
