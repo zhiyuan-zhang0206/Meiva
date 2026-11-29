@@ -15,11 +15,16 @@ import pytest
 
 from base.db import connect_url
 from base.host.db_authority.unit import GenerationRef, UnitApi, UnitCapability, UnitIdentity
-from base.host.env.boot_policy import MIRROR_HOST_PARAM, MirrorRejectedError, issue_config_mirror
-from base.host.env.bootstrap import read_config_mirror
+from base.host.env.boot_policy import (
+    MIRROR_HOST_PARAM,
+    BootstrapFetch,
+    MirrorRejectedError,
+    issue_config_mirror,
+)
+from base.host.env.bootstrap import read_config_mirror, resolve_bootstrap_config
 from base.host.env.config_lite_table import BUILTIN_CLUSTER_CONFIG_FIELDS
 from base.host.env.registry import PLUGIN_CLUSTER_CONFIG_ENV
-from base.host.net.tests.local_http import serve_json
+from base.host.net.tests.local_http import closed_port_url, serve_asgi, serve_json
 from base.host.private_storage import write_private_bytes
 from base.native_process.root_control.tests.status_root import serve
 from base.paths import repo_root
@@ -601,3 +606,168 @@ def test_roster_agreement_on_old_sha_cannot_certify_a_run(
     assert f"roster is serving {cluster.old}, expected target {cluster.new}" in (
         capsys.readouterr().out
     )
+
+
+def _command_indices(commands: list[tuple[str, str]], alias: str, needle: str) -> list[int]:
+    return [i for i, (host, cmd) in enumerate(commands) if host == alias and needle in cmd]
+
+
+def test_up_refreshes_runner_mirrors_after_gateway_bootstrap(
+    env: tuple[Cluster, Callable[..., int]],
+) -> None:
+    cluster, run = env
+    assert run("run") == 0
+    gw_boot = _command_indices(cluster.commands, "gw", " - bootstrap")[0]
+    for runner, start_marker in (("mac", "launchctl bootstrap"), ("lin", 'meiva" start')):
+        refreshed = _command_indices(cluster.commands, runner, "probes refresh-mirror")
+        started = _command_indices(cluster.commands, runner, start_marker)
+        assert len(refreshed) == 1 and len(started) == 1 and gw_boot < refreshed[0] < started[0]
+    assert not _command_indices(cluster.commands, "gw", "probes refresh-mirror")
+
+
+def test_up_isolates_runner_mirror_refresh_failure_and_legacy_checkout(
+    env: tuple[Cluster, Callable[..., int]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    cluster, run = env
+    assert run("down") == 0
+    cluster.probe_replies[("refresh-mirror", "lin")] = (
+        1,
+        "domain config: invalid mirror (rejected)",
+    )
+    assert run("up") == PARTIAL_FAILURE_EXIT
+    out = capsys.readouterr().out
+    assert "matrix: gw serving" in out and "matrix: mac serving" in out
+    assert "matrix: lin failed at 'mirror refresh'" in out
+    assert ("start", "lin") not in cluster.effects[cluster.run_started_at :]
+
+    assert run("down") == 0
+    cluster.probe_replies[("refresh-mirror", "lin")] = (0, "FLEET_PROBE_UNSUPPORTED")
+    assert run("up") == 0
+    assert "lin: mirror refresh unavailable on this legacy checkout" in capsys.readouterr().out
+
+
+def _rotated_envelopes(
+    db_url: str, redis_url: str, *, bearer: str, instant: float
+) -> tuple[dict[str, object], dict[str, object]]:
+    parsed = urlsplit(db_url)
+    endpoint = urlunsplit(parsed._replace(netloc=parsed.netloc.rsplit("@", 1)[-1]))
+    plugin_json = json.dumps(
+        {plugin: dict.fromkeys(fields) for plugin, fields in BUILTIN_CLUSTER_CONFIG_FIELDS.items()}
+    )
+    old_values = {
+        "MEIVA_DB_URL": endpoint,
+        "MEIVA_REDIS_URL": redis_url,
+        PLUGIN_CLUSTER_CONFIG_ENV: plugin_json,
+    }
+    new_values = {**old_values, "LIQUID_API_KEY": "liquid-key-after-gateway-rollout"}
+    old_env = issue_config_mirror(
+        old_values, bearer=bearer, machine_host="lin.fixture", now=instant
+    )
+    new_env = issue_config_mirror(
+        new_values, bearer=bearer, machine_host="lin.fixture", now=instant + 1
+    )
+    assert old_env["generation"] != new_env["generation"]
+    return cast(dict[str, object], old_env), cast(dict[str, object], new_env)
+
+
+def test_refresh_mirror_adopts_new_gateway_generation_within_freshness_window(
+    db_url: str, redis_url: str
+) -> None:
+    from starlette.applications import Starlette
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
+
+    target = git(repo_root(), "rev-parse", "HEAD")
+    selection = ("--only-service", "schedule-manager")
+    bearer = "fixture-bearer-meiva-fleet-mirror-rotate"
+    instant = time.time()
+    old_env, new_env = _rotated_envelopes(db_url, redis_url, bearer=bearer, instant=instant)
+    served = [old_env]
+
+    async def bootstrap_route(_request: Request) -> JSONResponse:
+        return JSONResponse(served[0])
+
+    app = Starlette(routes=[Route("/api/bootstrap", bootstrap_route)])
+    with TemporaryDirectory(prefix="fleet-mirror-") as scratch:
+        home = Path(scratch).resolve() / ".meiva"
+        with serve_asgi(app) as gateway_url:
+            _runner_probe_home(home, db_url, gateway_url, bearer)
+            pidfile = home / "run" / "schedule_manager.pid"
+            pidfile.parent.mkdir(parents=True)
+            _ = pidfile.write_text("1234")
+            with serve_json(
+                {"name": "schedule_manager", "home": str(home), "pid": 1234, "sha": target}
+            ) as health:
+                with (home / ".env").open("a") as env_file:
+                    _ = env_file.write(
+                        f"MEIVA_SCHEDULE_MANAGER_HEALTH_PORT={health.url.rsplit(':', 1)[1]}\n"
+                    )
+                prepared = _target_probe(home, "prepare", target, *selection)
+                assert prepared.returncode == 0, prepared.stdout + prepared.stderr
+                assert (
+                    read_config_mirror(
+                        home=home, bearer=bearer, machine_host="lin.fixture", now=time.time()
+                    )
+                    == old_env
+                )
+
+                served[0] = new_env
+                boot_env = {
+                    "MEIVA_GATEWAY_URL": gateway_url,
+                    "MEIVA_MACHINE_HOST": "lin.fixture",
+                    "MEIVA_API_TOKEN": bearer,
+                }
+                stale_boot = resolve_bootstrap_config(
+                    boot_env, home=home, now=instant + 120, tuning=BootstrapFetch(attempts=1)
+                )
+                assert stale_boot.source == "authorized_mirror" and (
+                    stale_boot.generation == old_env["generation"]
+                )
+                drifted = _target_probe(home, "ready", target, "--require-preflight", *selection)
+                assert (
+                    drifted.returncode == 1
+                    and "differs from installed generation" in drifted.stdout
+                )
+
+                refreshed = _target_probe(
+                    home, "refresh-mirror", target, "--start-budget", "60", *selection
+                )
+                assert refreshed.returncode == 0 and "refreshed config" in refreshed.stdout
+
+                fresh_boot = resolve_bootstrap_config(
+                    boot_env, home=home, now=instant + 120, tuning=BootstrapFetch(attempts=1)
+                )
+                assert (
+                    fresh_boot.source == "authorized_mirror"
+                    and fresh_boot.generation == new_env["generation"]
+                    and fresh_boot.values["LIQUID_API_KEY"] == "liquid-key-after-gateway-rollout"
+                )
+
+                ready = _target_probe(home, "ready", target, "--require-preflight", *selection)
+                assert ready.returncode == 0, ready.stdout + ready.stderr
+                receipt = receipt_from_output(ready.stdout, target=target)
+                assert (
+                    receipt.config == new_env["generation"]
+                    and receipt.components["config"] == "ready"
+                    and receipt.components["schedule-manager"] == "ready"
+                )
+
+                receipt_path = home / "updates" / "fleet-domain-receipt.json"
+                receipt_path.unlink()
+                standalone = _target_probe(
+                    home, "refresh-mirror", target, "--start-budget", "60", *selection
+                )
+                assert standalone.returncode == 0 and not receipt_path.exists()
+
+        offline = resolve_bootstrap_config(
+            {
+                "MEIVA_GATEWAY_URL": closed_port_url(),
+                "MEIVA_MACHINE_HOST": "lin.fixture",
+                "MEIVA_API_TOKEN": bearer,
+            },
+            home=home,
+            now=instant + 120,
+            tuning=BootstrapFetch(attempts=1),
+        )
+        assert offline.source == "authorized_mirror" and offline.generation == new_env["generation"]

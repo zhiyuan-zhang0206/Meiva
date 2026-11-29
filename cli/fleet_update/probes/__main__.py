@@ -136,6 +136,51 @@ def _domain(args: ProbeArgs, command: CommandRuntime, target: str) -> int:
     return 0
 
 
+def _refresh_mirror(args: ProbeArgs, command: CommandRuntime, target: str) -> int:
+    roles = command.machine.role()
+    pure_runner = "agent-runner" in roles and "gateway" not in roles
+    if not pure_runner:
+        print(f"domain mirror: target {target}, local config scope")
+        return 0
+    env = command.config.process_environment()
+    generation = config_generation(
+        command.config,
+        env,
+        home=command.home,
+        runner=True,
+        stage=True,
+        now=time.time,
+        minimum_lifetime=args.start_budget,
+        verify_live=False,
+    )
+    expected_path = command.home / "updates" / "fleet-domain-receipt.json"
+    try:
+        prior = decode_receipt(expected_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        print(f"domain mirror: target {target}, config {generation}")
+        return 0
+    if prior.target == target and prior.scope == "runner" and prior.config != generation:
+        roster = _roster(args, command)
+        _stage_launch(args, command, target, roster)
+        components = {
+            component: state for component, state in prior.components.items() if state != "selected"
+        }
+        components.update({spec.session: "selected" for spec in roster if spec.identity_probe})
+        updated = DomainReceipt(
+            prior.target,
+            prior.scope,
+            generation,
+            prior.schema,
+            prior.applied,
+            components,
+        )
+        write_bytes_atomic(expected_path, updated.encode().encode(), mode=0o600)
+        print(f"domain mirror: target {target}, refreshed config {prior.config} -> {generation}")
+    else:
+        print(f"domain mirror: target {target}, config {generation}")
+    return 0
+
+
 def _compare_preflight(
     receipt: DomainReceipt, expected_path: Path, *, require_preflight: bool
 ) -> None:
@@ -165,7 +210,7 @@ def _compare_preflight(
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser()
-    _ = parser.add_argument("phase", choices=("prepare", "ready", "supervision"))
+    _ = parser.add_argument("phase", choices=("prepare", "refresh-mirror", "ready", "supervision"))
     _ = parser.add_argument("target")
     _ = parser.add_argument("--start-budget", type=int, default=0)
     _ = parser.add_argument("--launch-repo", type=Path)
@@ -188,6 +233,8 @@ def main(argv: list[str]) -> int:
                 require_preflight=args.require_preflight,
             )
         _ = get_field("machine_host")
+        if args.phase == "refresh-mirror":
+            return _refresh_mirror(args, command, actual)
         return _domain(args, command, actual)
     except MirrorRejectedError as exc:
         print(f"domain config: target {args.target}: {exc.state} mirror ({exc})")
