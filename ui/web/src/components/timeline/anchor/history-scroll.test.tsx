@@ -1312,4 +1312,92 @@ describe("virtualized restore", () => {
       expect(viewport().scrollTop).toBe(nextTop);
     }
   });
+
+  it("does not persist a send-anchor reload bookmark or auto-load older pages after reload", () => {
+    const browser = fakeBrowser({ session: {} });
+    const reloadRestore = { state: "enabled" as const, session: browser.session, now: () => 6000 };
+    saveReloadBookmark(browser.session, "99", { itemId: "0.0", rank: 0, viewportTop: 0, scrollTop: 0, savedAt: 5000 }, 5000);
+
+    const history: BackendTimelineItem[] = Array.from({ length: 12 }, (_, idx) => ({
+      item_id: `${idx + 1}.0`,
+      kind: "agent_chat" as const,
+      source: null,
+      inbound_id: null,
+      payload: `earlier-${idx + 1}`,
+      show_timestamp: false,
+      created_at: `2026-11-29T00:00:${String(idx).padStart(2, "0")}Z`,
+    }));
+    const sendId = "send-no-bookmark";
+    const prompt: BackendTimelineItem = {
+      item_id: "13.0",
+      kind: "inbound_chat" as const,
+      source: "user" as const,
+      inbound_id: 1,
+      payload: "Run all steps",
+      show_timestamp: false,
+      browser_send_id: sendId,
+      created_at: "2026-11-29T00:01:00Z",
+    };
+    const replies: BackendTimelineItem[] = Array.from({ length: 60 }, (_, idx) => ({
+      item_id: `${idx + 14}.0`,
+      kind: "agent_chat" as const,
+      source: null,
+      inbound_id: null,
+      payload: `step-${idx + 1}`,
+      show_timestamp: false,
+      created_at: `2026-11-29T00:02:${String(idx % 60).padStart(2, "0")}Z`,
+    }));
+
+    const view = renderWithBrowser(host(
+      <TimelineView
+        items={[...history, prompt]}
+        threadKey="99"
+        scrollMemoryKey="send-reload-1:agent:99"
+        reloadRestore={reloadRestore}
+        localSendTarget={{ itemId: sendId, rowItemId: prompt.item_id, token: 1 }}
+      />,
+    ), { browser });
+    view.rerender(host(
+      <TimelineView
+        items={[...history, prompt, ...replies]}
+        threadKey="99"
+        scrollMemoryKey="send-reload-1:agent:99"
+        reloadRestore={reloadRestore}
+        localSendTarget={{ itemId: sendId, rowItemId: prompt.item_id, token: 1 }}
+      />,
+    ));
+    view.unmount();
+    expect(readReloadBookmark(browser.session, "99", 6000)).toBeNull();
+
+    const onLoadOlder = vi.fn();
+    const reloaded = renderWithBrowser(host(
+      <TimelineView
+        items={replies.slice(10)}
+        threadKey="99"
+        scrollMemoryKey="send-reload-2:agent:99"
+        reloadRestore={reloadRestore}
+        hasMoreOlder
+        onLoadOlder={onLoadOlder}
+      />,
+    ), { browser });
+    expect(onLoadOlder).not.toHaveBeenCalled();
+    reloaded.unmount();
+
+    const manual = renderWithBrowser(host(
+      <TimelineView
+        items={[...history, prompt, ...replies]}
+        threadKey="99"
+        scrollMemoryKey="send-manual-1:agent:99"
+        reloadRestore={reloadRestore}
+        localSendTarget={{ itemId: sendId, rowItemId: prompt.item_id, token: 2 }}
+      />,
+    ), { browser });
+    act(() => {
+      fireEvent.wheel(viewport(), { deltaY: -120 });
+      viewport().scrollTop = 240;
+      fireEvent.scroll(viewport());
+    });
+    manual.unmount();
+    expect(readReloadBookmark(browser.session, "99", 6000)).not.toBeNull();
+  });
 });
