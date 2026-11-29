@@ -65,6 +65,26 @@ import {
 const COMPOSER_BAND_CLASS = "border-t border-border pt-3 pb-6";
 const COMPOSER_BAND_ROW_CLASS = "min-h-9";
 
+import type { BrowserStorage } from "@/lib/browser/browser";
+
+export function clearPersistedSend(
+  session: BrowserStorage,
+  agentId: number,
+  clientMessageId: string,
+  content: string,
+  quote?: Quote,
+): void {
+  if (readSendAttempt(session, agentId)?.clientMessageId === clientMessageId) {
+    removeSession(session, sendAttemptKey(agentId));
+  }
+  if (content && readSession(session, draftKey(agentId))?.trim() === content) {
+    removeSession(session, draftKey(agentId));
+  }
+  if (quote && JSON.stringify(readQuote(session, agentId)) === JSON.stringify(quote)) {
+    removeSession(session, quoteKey(agentId));
+  }
+}
+
 export type ComposerMode = "disabled" | "idle" | "busy";
 export type { StageQueueBatch } from "@/components/conversation/composer-uploads";
 
@@ -242,6 +262,7 @@ export function Composer({
     ta.setSelectionRange(pos, pos);
   }, [value, caret]);
 
+  const retainedDraftsRef = useRef(new Map<number, string>());
   const valueRef = useRef(value);
   useEffect(() => {
     valueRef.current = value;
@@ -253,7 +274,7 @@ export function Composer({
       const trimmed = snapshot.trim();
       if (trimmed) {
         writeSession(session, draftKey(prevId), snapshot);
-      } else {
+      } else if (!retainedDraftsRef.current.has(prevId)) {
         removeSession(session, draftKey(prevId));
       }
     }
@@ -268,14 +289,13 @@ export function Composer({
     prevAgentIdRef.current = agentId;
   }, [agentId, session]);
 
-  const inFlightDraftRef = useRef<{ agentId: number; content: string; clientMessageId: string } | null>(null);
-
   useEffect(() => {
     if (agentId == null) return;
     const trimmed = value.trim();
     if (trimmed) {
+      retainedDraftsRef.current.delete(agentId);
       writeSession(session, draftKey(agentId), value);
-    } else if (inFlightDraftRef.current?.agentId !== agentId) {
+    } else if (!retainedDraftsRef.current.has(agentId)) {
       removeSession(session, draftKey(agentId));
     }
   }, [value, agentId, session]);
@@ -311,11 +331,12 @@ export function Composer({
           const files = attachments.filter((entry) => entry.fileId !== null && fileIds.includes(entry.fileId));
           writeSession(session, sendAttemptKey(sendingAgentId), JSON.stringify(attempt));
           if (content) writeSession(session, draftKey(sendingAgentId), content);
-          inFlightDraftRef.current = { agentId: sendingAgentId, content, clientMessageId: attempt.clientMessageId };
+          if (sendingQuote) writeSession(session, quoteKey(sendingAgentId), JSON.stringify(sendingQuote));
+          retainedDraftsRef.current.set(sendingAgentId, attempt.clientMessageId);
           localDelivery = onLocalSend({ ...attempt, agentId: sendingAgentId, sentAt, files });
           sendAttemptRef.current = null;
           setValue("");
-          clearQuote();
+          setQuote(null);
           setCaret(0);
           clearSubmittedAttachments();
         } else {
@@ -370,13 +391,13 @@ export function Composer({
           }
         }
         if (sendingAgentId != null) {
-          if (inFlightDraftRef.current?.clientMessageId === attempt.clientMessageId) {
-            inFlightDraftRef.current = null;
+          if (retainedDraftsRef.current.get(sendingAgentId) === attempt.clientMessageId) {
+            retainedDraftsRef.current.delete(sendingAgentId);
           }
           if (!optimistic || readSession(session, draftKey(sendingAgentId))?.trim() === content) {
             removeSession(session, draftKey(sendingAgentId));
           }
-          if (!optimistic && JSON.stringify(readQuote(session, sendingAgentId)) === JSON.stringify(sendingQuote)) {
+          if (sendingQuote && JSON.stringify(readQuote(session, sendingAgentId)) === JSON.stringify(sendingQuote)) {
             removeSession(session, quoteKey(sendingAgentId));
           }
           const persisted = readSendAttempt(session, sendingAgentId);
@@ -388,12 +409,12 @@ export function Composer({
           sendAttemptRef.current = null;
         }
       } else if (sendingAgentId != null) {
-        if (inFlightDraftRef.current?.clientMessageId === attempt.clientMessageId) {
-          inFlightDraftRef.current = null;
-        }
         if (optimistic) {
           if (content && !readSession(session, draftKey(sendingAgentId))) {
             writeSession(session, draftKey(sendingAgentId), content);
+          }
+          if (sendingQuote && !readQuote(session, sendingAgentId)) {
+            writeSession(session, quoteKey(sendingAgentId), JSON.stringify(sendingQuote));
           }
         } else {
           clearMessageSent(sendingAgentId);

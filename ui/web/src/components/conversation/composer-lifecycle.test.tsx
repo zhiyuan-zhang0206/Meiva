@@ -93,6 +93,38 @@ describe("Composer input lifecycle", () => {
     expect(window.sessionStorage.getItem("composer-send-attempt-59")).toBeNull();
   });
 
+  it("keeps quote and draft in sessionStorage across thread switch while an optimistic send is in flight or failed", async () => {
+    const delivery = Promise.withResolvers<boolean>();
+    const onLocalSend = vi.fn<NonNullable<React.ComponentProps<typeof Composer>["onLocalSend"]>>()
+      .mockReturnValueOnce(delivery.promise);
+    vi.spyOn(transport, "newOperationKey").mockReturnValueOnce("quote-1");
+    const quote = {
+      source_agent_id: 60,
+      source_item_id: "5.0",
+      author: "Meiva",
+      text: "quoted snippet",
+    };
+    const { rerender } = renderComposerTree(
+      <Composer {...baseProps} mode="idle" agentId={60} quoteSelection={{ quote, revision: 1 }} onLocalSend={onLocalSend} />,
+      { wallNow: () => 185_000 },
+    );
+    const input = screen.getByTestId<HTMLTextAreaElement>("composer-input");
+    fireEvent.change(input, { target: { value: "replying to quote" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("");
+    expect(window.sessionStorage.getItem("composer-draft-60")).toBe("replying to quote");
+    expect(window.sessionStorage.getItem("composer-quote-60")).toContain("quoted snippet");
+    expect(window.sessionStorage.getItem("composer-send-attempt-60")).toContain("web-send:quote-1");
+
+    rerender(<Composer {...baseProps} mode="idle" agentId={61} onLocalSend={onLocalSend} />);
+    expect(window.sessionStorage.getItem("composer-draft-60")).toBe("replying to quote");
+    expect(window.sessionStorage.getItem("composer-quote-60")).toContain("quoted snippet");
+
+    await act(async () => { delivery.resolve(false); await delivery.promise; });
+    expect(window.sessionStorage.getItem("composer-draft-60")).toBe("replying to quote");
+    expect(window.sessionStorage.getItem("composer-quote-60")).toContain("quoted snippet");
+  });
+
   it("send succeeds (returns true) → input cleared", async () => {
     const onSend = vi.fn<(content: string) => Promise<boolean>>(() => Promise.resolve(true));
     renderComposerTree(<Composer {...baseProps} mode="idle" onSend={onSend} />);

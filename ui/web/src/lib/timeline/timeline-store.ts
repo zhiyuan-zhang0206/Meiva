@@ -85,6 +85,7 @@ function settleTimelineItems(items: BackendTimelineItem[], nowMs: number): Backe
 export const useTimelineStore = create<TimelineState>()((set, get) => ({
   items: [],
   snapshotReady: false,
+  appliedRevisions: new Map<number, number>(),
   compactBuffer: null,
   compactEpoch: 0,
   streamingCode: false,
@@ -207,7 +208,7 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
     }
   },
 
-  reloadSnapshot: (snapshot, msg_count, hasMoreOlder, currentEpoch = null, settleNowMs) => {
+  reloadSnapshot: (snapshot, msg_count, hasMoreOlder, currentEpoch = null, settleNowMs, appliedSeq) => {
     let applied = false;
     set((s) => {
       // A compact changes item coordinates. During the reset window only
@@ -246,6 +247,11 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
           ? null
           : pendingBuffer;
       announceCompactDisplayChange(s, compactBuffer, crossedCompact ? 1 : 0);
+      const prevRev = s.activeThreadId === null ? 0 : (s.appliedRevisions.get(s.activeThreadId) ?? 0);
+      const nextRev = appliedSeq !== undefined ? Math.max(prevRev, appliedSeq) : prevRev + 1;
+      const appliedRevisions = s.activeThreadId === null
+        ? s.appliedRevisions
+        : new Map(s.appliedRevisions).set(s.activeThreadId, nextRev);
       return {
         // committed ids drop out of streamingIds; still-streaming ones stay
         streamingIds: settling
@@ -253,6 +259,7 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
           : new Set([...s.streamingIds].filter((id) => !snapshotIds.has(id))),
         items,
         snapshotReady: true,
+        appliedRevisions,
         compactEpoch: epoch,
         compactBuffer,
         hasMoreOlder,

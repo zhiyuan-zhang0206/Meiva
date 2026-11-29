@@ -11,7 +11,7 @@ import type { ComponentProps, ComponentType } from "react";
 import type { AgentSidebar as AgentSidebarComponent } from "@/components/agent-sidebar";
 import { ErrorBoundary } from "@/components/connection/error-boundary";
 import { CodeHighlighterPreloader } from "@/components/content/code-highlighter-preloader";
-import type { Composer as ComposerComponent, StageQueueBatch } from "@/components/conversation/composer";
+import { clearPersistedSend, type Composer as ComposerComponent, type StageQueueBatch } from "@/components/conversation/composer";
 import { PendingQuestions } from "@/components/conversation/pending-questions";
 import { PendingStrip } from "@/components/conversation/pending-strip";
 import type { UploadButton as UploadButtonComponent } from "@/components/conversation/upload-button";
@@ -22,7 +22,7 @@ import { HomeLayout } from "@/components/shell/home-layout";
 import { hasSavedTimelinePlace, hasTailDeparture, type ReloadRestoreConfig, type TimelineView as TimelineViewComponent } from "@/components/timeline";
 import { InlineError } from "@/components/ui/inline-error";
 import { useBrowser } from "@/lib/browser/browser-provider";
-import { usePendingMessages, withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
+import { usePendingMessagesState, withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
 import type { useAgents } from "@/lib/agents/use-agents";
 import type { useSidebarCollapsed } from "@/lib/agents/sidebar";
 import { useReplySuggestion } from "@/lib/composer/use-reply-suggestion";
@@ -46,7 +46,7 @@ import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import type { UseTimelineResult } from "@/lib/timeline/use-timeline";
 import { ApiError, MessageDeliveryUnknownError } from "@/lib/transport/api";
 import { useApi, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
-import { LocalSendActions, projectLocalSends, useLocalSends, type LocalSendRequest } from "@/lib/composer/use-local-sends";
+import { LocalSendActions, projectLocalSends, reconcileLocalSends, useLocalSends, type LocalSendRequest } from "@/lib/composer/use-local-sends";
 
 // meiva:note
 // The home route splits in two: `page.tsx` is the composition root that reads every hook and
@@ -110,7 +110,7 @@ type TimelineViewState = Pick<
   | "error"
   | "isFetching"
   | "retryTimeline"
-> & Partial<Pick<UseTimelineResult, "cancelBackgroundOlderLoad" | "settlingIdle">>;
+> & Partial<Pick<UseTimelineResult, "cancelBackgroundOlderLoad" | "settlingIdle" | "snapshotRevision" | "readSnapshotRevision">>;
 
 // meiva:note
 // Every field is one source's value, read once by the route: a hook's result narrowed to what the
@@ -409,6 +409,8 @@ function HomeContent({
     turnActive,
     awaitingPickup,
     settlingIdle = false,
+    snapshotRevision = 0,
+    readSnapshotRevision,
     hasMoreOlder,
     loadingOlder,
     readerLoadingOlder,
@@ -421,9 +423,15 @@ function HomeContent({
     isFetching,
     retryTimeline,
   } = timeline;
-  const pendingMessages = usePendingMessages(activeId, showError);
+  const pendingState = usePendingMessagesState(activeId, showError);
+  const pendingMessages = pendingState.items;
   const local = useLocalSends(activeId, browser.objectUrls);
-  const { update: updateSend, start: startSend, retire: retireSends, dismiss: dismissSend, markClockSettled, stopClock } = local;
+  const { update: updateSend, start: startSend, retire: retireSends, dismiss: dismissLocalSend, markClockSettled, stopClock } = local;
+  const readTimelineRev = useCallback(
+    (id: number) => readSnapshotRevision?.(id) ?? (id === activeId ? snapshotRevision : 0),
+    [readSnapshotRevision, activeId, snapshotRevision],
+  );
+  const readPendingRev = pendingState.readUpdateCount;
   const retrying = useRef(new Set<string>());
   const uploadWatches = useRef(new Set<AbortController>());
   useEffect(() => {
@@ -445,7 +453,12 @@ function HomeContent({
       const receipt = await (reconcileFirst
         ? client.sendMessage(agentId, content, clientMessageId, quote, { reconcileFirst })
         : client.sendMessage(agentId, content, clientMessageId, quote));
-      updateSend(clientMessageId, { state: "accepted", inboundId: receipt.inbound_id });
+      updateSend(clientMessageId, {
+        state: "accepted",
+        inboundId: receipt.inbound_id,
+        timelineRev: readTimelineRev(agentId),
+        pendingRev: readPendingRev(agentId),
+      });
       return true;
     } catch (e: unknown) {
       if (e instanceof MessageDeliveryUnknownError) {
@@ -457,7 +470,7 @@ function HomeContent({
       }
       return false;
     }
-  }, [client, showError, t, updateSend]);
+  }, [client, readPendingRev, readTimelineRev, showError, t, updateSend]);
 
   const handleSend = useCallback((content: string, _fileIds: string[], id: string, quote?: Quote) =>
     activeId === null ? Promise.resolve(false) : sendText(activeId, content, id, quote),
@@ -490,7 +503,12 @@ function HomeContent({
           if (stopped()) return;
           if (status.state !== "pending") {
             updateSend(id, status.state === "accepted"
-              ? { state: "accepted", inboundId: status.inbound_id }
+              ? {
+                  state: "accepted",
+                  inboundId: status.inbound_id,
+                  timelineRev: readTimelineRev(agentId),
+                  pendingRev: readPendingRev(agentId),
+                }
               : { state: "held" });
             return;
           }
@@ -502,7 +520,7 @@ function HomeContent({
         uploadWatches.current.delete(controller);
       }
     }
-  }, [client, showError, updateSend]);
+  }, [client, readPendingRev, readTimelineRev, showError, updateSend]);
 
   const handleLocalSend = useCallback((request: LocalSendRequest) => {
     const startsWork = !agentBusy && local.clock === undefined;
@@ -524,12 +542,33 @@ function HomeContent({
     const { agentId, content, fileIds, quote } = send.request;
     const operationKey = send.delivery.state === "held" ? `${id}:${client.newOperationKey()}` : send.operationKey;
     const retriedAt = wallNow();
-    updateSend(id, { state: "sending" }, operationKey, retriedAt);
+    const startsWork = !agentBusy && local.clock === undefined;
+    updateSend(
+      id,
+      { state: "sending" },
+      operationKey,
+      retriedAt,
+      startsWork ? { agentId, startedAt: retriedAt } : undefined,
+    );
+    if (startsWork) markMessageSent(agentId, retriedAt);
     const delivery = fileIds.length === 0
       ? sendText(agentId, content, id, quote, send.delivery.state === "unknown")
       : sendUpload({ ...send.request, sentAt: retriedAt }, operationKey);
-    void delivery.finally(() => retrying.current.delete(id));
-  }, [client, local.sends, sendText, sendUpload, updateSend, wallNow]);
+    void delivery.then((ok) => {
+      if (ok) {
+        clearPersistedSend(browser.session, agentId, id, content, quote);
+      } else if (startsWork) {
+        clearMessageSent(agentId, retriedAt);
+      }
+    }).finally(() => retrying.current.delete(id));
+  }, [agentBusy, browser.session, client, local.clock, local.sends, sendText, sendUpload, updateSend, wallNow]);
+  const dismissSend = useCallback((id: string) => {
+    const send = local.sends.find((entry) => entry.request.clientMessageId === id);
+    if (send) {
+      clearPersistedSend(browser.session, send.request.agentId, id, send.request.content, send.request.quote);
+    }
+    dismissLocalSend(id);
+  }, [browser.session, dismissLocalSend, local.sends]);
   const localSendActions = useMemo(
     () => ({ retry: retrySend, dismiss: dismissSend }),
     [retrySend, dismissSend],
@@ -540,53 +579,23 @@ function HomeContent({
     () => local.sends.filter((send) => send.request.agentId === activeId),
     [local.sends, activeId],
   );
-  const idleAuthoritative = sourceReady && !isFetching && !agentBusy && !awaitingPickup && !settlingIdle;
-  const latestCanonicalAt = useMemo(() => {
-    let latest = Number.NEGATIVE_INFINITY;
-    for (const item of items) {
-      if (item.localSend || !item.created_at) continue;
-      const parsed = Date.parse(item.created_at);
-      if (Number.isFinite(parsed) && parsed > latest) latest = parsed;
-    }
-    return latest;
-  }, [items]);
-  const staleAcceptedIds = useMemo(() => {
-    const stale = new Set<string>();
-    if (!idleAuthoritative) return stale;
-    for (const send of agentSends) {
-      if (send.delivery.state !== "accepted") continue;
-      const id = send.request.clientMessageId;
-      const inboundId = send.delivery.inboundId;
-      const inPending = pendingMessages.some(
-        (p) => p.browser_send_id === id || (inboundId != null && p.id === inboundId),
-      );
-      if (!inPending && latestCanonicalAt > send.request.sentAt) stale.add(id);
-    }
-    return stale;
-  }, [idleAuthoritative, agentSends, pendingMessages, latestCanonicalAt]);
+  const idleAuthoritative =
+    sourceReady && !isFetching && !pendingState.isFetching && !agentBusy && !awaitingPickup && !settlingIdle;
+  const { staleAcceptedIds, clockSettled: localClockSettled } = useMemo(
+    () => reconcileLocalSends({
+      agentSends,
+      clock: local.clock,
+      items,
+      pendingMessages,
+      idleAuthoritative,
+      snapshotRevision,
+      pendingUpdateCount: pendingState.updateCount,
+    }),
+    [agentSends, local.clock, items, pendingMessages, idleAuthoritative, snapshotRevision, pendingState.updateCount],
+  );
   const activeAgentSends = useMemo(
     () => (staleAcceptedIds.size === 0 ? agentSends : agentSends.filter((s) => !staleAcceptedIds.has(s.request.clientMessageId))),
     [agentSends, staleAcceptedIds],
-  );
-  const clockHasUnacceptedSend = clockId !== undefined && activeAgentSends.some(
-    (s) => s.request.clientMessageId === clockId && s.delivery.state !== "accepted",
-  );
-  const clockInPending = clockId !== undefined && pendingMessages.some((p) => p.browser_send_id === clockId);
-  const clockAdvancedPast = local.clock !== undefined &&
-    idleAuthoritative &&
-    !clockHasUnacceptedSend &&
-    !clockInPending &&
-    latestCanonicalAt > local.clock.startedAt;
-  const localClockSettled = clockId !== undefined && (
-    Boolean(local.clock?.settled) ||
-    staleAcceptedIds.has(clockId) ||
-    clockAdvancedPast ||
-    items.some((item) => item.kind === "inbound_chat" && item.browser_send_id === clockId) ||
-    agentSends.some((send) => {
-      if (send.request.clientMessageId !== clockId || send.delivery.state !== "accepted" || send.delivery.inboundId == null) return false;
-      const inboundId = send.delivery.inboundId;
-      return items.some((item) => item.kind === "inbound_chat" && (item.source_inbound_id ?? item.inbound_id) === inboundId);
-    })
   );
   const localClockDone = localClockSettled && !agentBusy && !awaitingPickup && !settlingIdle;
   const activeClockId = localClockDone ? undefined : clockId;
@@ -609,7 +618,7 @@ function HomeContent({
     }
   }, [clockId, localClockSettled, local.clock?.settled, markClockSettled]);
   useEffect(() => {
-    if (localClockDone) stopClock(clockId);
+    if (localClockDone && clockId !== undefined) stopClock(clockId);
   }, [localClockDone, clockId, stopClock]);
 
   const handleUploadError = useCallback(

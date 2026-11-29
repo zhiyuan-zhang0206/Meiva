@@ -65,6 +65,7 @@ export function groupTimelineSegments(
 
   const groups: RankedTimelineGroup[] = [];
   let run: RankedTimelineItem[] = [];
+  let runStartIndex = 0;
   let prompt: RankedTimelineItem | null = null;
   let workIndex = 0;
 
@@ -72,7 +73,7 @@ export function groupTimelineSegments(
     const owner = prompt;
     prompt = null;
     const realDetails = run.some((member) => !member.item.llmWaiting);
-    if (!realDetails && !showLocalWork) {
+    if (!realDetails && (!showLocalWork || answer !== undefined)) {
       run = [];
       return answer !== undefined ? (owner ?? undefined) : undefined;
     }
@@ -88,8 +89,7 @@ export function groupTimelineSegments(
     const duration = owner && answer ? measuredWorkDuration([...details, answer]) : null;
     if (duration !== null) summary = { ...summary, settledActiveMs: duration };
     const group: RankedTimelineGroup = { kind: "turn", members: run, summary, prompt: owner };
-    if (owner) groups.splice(workIndex, 0, group);
-    else groups.push(group);
+    groups.splice(owner ? workIndex : runStartIndex, 0, group);
     run = [];
     return undefined;
   };
@@ -98,6 +98,7 @@ export function groupTimelineSegments(
     const { item } = member;
     if (isSilentTimelineItem(item)) continue;
     if (classifyItem(item) === "secondary") {
+      if (run.length === 0) runStartIndex = groups.length;
       run.push(member);
       continue;
     }

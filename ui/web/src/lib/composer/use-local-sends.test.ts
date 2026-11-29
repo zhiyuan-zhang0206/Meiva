@@ -128,5 +128,28 @@ describe("local send projection", () => {
     });
     expect(result.current.sends).toHaveLength(0);
     expect(revoke).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      result.current.start({
+        agentId: 5,
+        clientMessageId: "m3",
+        content: "retry me",
+        fileIds: [],
+        sentAt: 4000,
+        files: [],
+      }, true);
+      result.current.update("m3", { state: "failed" });
+    });
+    expect(result.current.clock).toBeUndefined();
+    act(() => {
+      result.current.update("m3", { state: "sending" }, "m3", 5500, { agentId: 5, startedAt: 5500 });
+    });
+    expect(result.current.clock).toEqual({ id: "m3", startedAt: 5500, settled: false });
+    act(() => {
+      result.current.update("m3", { state: "accepted", inboundId: 77, timelineRev: 3, pendingRev: 2 });
+    });
+    expect(result.current.clock).toEqual({
+      id: "m3", startedAt: 5500, settled: false, timelineRev: 3, pendingRev: 2,
+    });
   });
 });

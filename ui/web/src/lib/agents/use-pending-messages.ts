@@ -21,8 +21,8 @@
 
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { useCallback, useRef } from "react";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 
 import { useApi } from "../transport/transport-context";
 import { useAgentReconcile } from "./agent-reconcile";
@@ -70,20 +70,66 @@ export function withoutTimelineDuplicates(
   return pending.filter((p) => !inTimeline.has(p.id));
 }
 
-export function usePendingMessages(
+export interface PendingMessagesState {
+  items: PendingInbound[];
+  updateCount: number;
+  isFetching: boolean;
+  readUpdateCount: (agentId: number) => number;
+}
+
+interface PendingRevState {
+  nextSeq: number;
+  completed: Map<number, number>;
+  lastDataCount: Map<number, number>;
+  expectedDataCount: Map<number, number>;
+}
+
+const pendingRevByClient = new WeakMap<QueryClient, PendingRevState>();
+
+function pendingRevState(client: QueryClient): PendingRevState {
+  let state = pendingRevByClient.get(client);
+  if (!state) {
+    state = { nextSeq: 0, completed: new Map(), lastDataCount: new Map(), expectedDataCount: new Map() };
+    pendingRevByClient.set(client, state);
+  }
+  return state;
+}
+
+function syncPendingDataCount(client: QueryClient, agentId: number): number {
+  const tracker = pendingRevState(client);
+  const count = client.getQueryState(["pending", agentId])?.dataUpdateCount ?? 0;
+  const prevCount = tracker.lastDataCount.get(agentId) ?? 0;
+  if (count > prevCount) {
+    tracker.lastDataCount.set(agentId, count);
+    if (count !== tracker.expectedDataCount.get(agentId)) {
+      const seq = ++tracker.nextSeq;
+      tracker.completed.set(agentId, Math.max(tracker.completed.get(agentId) ?? 0, seq));
+    }
+  }
+  return tracker.completed.get(agentId) ?? 0;
+}
+
+export function usePendingMessagesState(
   agentId: number | null,
   showError: (msg: string) => void,
-): PendingInbound[] {
+): PendingMessagesState {
   const api = useApi();
+  const queryClient = useQueryClient();
   const { isVisible, requestRepair } = useAgentReadRepair("pending", agentId);
   const { requestReconcile } = useAgentReconcile(agentId);
   const seenParseErrors = useRef<Set<string>>(new Set());
 
   const query = useQuery({
     queryKey: ["pending", agentId] as const,
-    queryFn: ({ signal }) => {
+    queryFn: async ({ signal }) => {
       if (agentId === null) throw new Error("A pending read requires an agent");
-      return api.getPendingMessages(agentId, signal);
+      const tracker = pendingRevState(queryClient);
+      const seq = ++tracker.nextSeq;
+      const data = await api.getPendingMessages(agentId, signal);
+      tracker.completed.set(agentId, Math.max(tracker.completed.get(agentId) ?? 0, seq));
+      const nextCount = (queryClient.getQueryState(["pending", agentId])?.dataUpdateCount ?? 0) + 1;
+      tracker.expectedDataCount.set(agentId, nextCount);
+      return data;
     },
     enabled: agentId !== null && isVisible,
     // A retained queue is also fresh (task #3900 batch 2): a switch back
@@ -140,5 +186,41 @@ export function usePendingMessages(
 
   useAgentEventStream(onEvent, onConnectionEvent);
 
-  return query.data ?? [];
+  const subscribePending = useCallback(
+    (onStoreChange: () => void) =>
+      queryClient.getQueryCache().subscribe((event) => {
+        const key: unknown = event.query.queryKey;
+        if (!Array.isArray(key) || key[0] !== "pending" || typeof key[1] !== "number") return;
+        syncPendingDataCount(queryClient, key[1]);
+        if (key[1] === agentId) onStoreChange();
+      }),
+    [agentId, queryClient],
+  );
+  const updateCount = useSyncExternalStore(
+    subscribePending,
+    () => (agentId === null ? 0 : (pendingRevState(queryClient).completed.get(agentId) ?? 0)),
+    () => 0,
+  );
+  const readUpdateCount = useCallback(
+    (id: number) => {
+      syncPendingDataCount(queryClient, id);
+      const tracker = pendingRevState(queryClient);
+      return Math.max(tracker.nextSeq, tracker.completed.get(id) ?? 0);
+    },
+    [queryClient],
+  );
+
+  return {
+    items: query.data ?? [],
+    updateCount,
+    isFetching: query.isFetching,
+    readUpdateCount,
+  };
+}
+
+export function usePendingMessages(
+  agentId: number | null,
+  showError: (msg: string) => void,
+): PendingInbound[] {
+  return usePendingMessagesState(agentId, showError).items;
 }

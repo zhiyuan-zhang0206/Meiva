@@ -84,6 +84,8 @@ export interface UseTimelineResult {
   turnActive: boolean;
   awaitingPickup: boolean;
   settlingIdle: boolean;
+  snapshotRevision: number;
+  readSnapshotRevision: (agentId: number) => number;
   // meiva:note
   // Cached rows can paint immediately. Initial loading and restoration await
   // this selection's accepted authoritative read, including an empty response.
@@ -186,10 +188,21 @@ export function useTimeline(
     queryFn: async ({ signal }) => {
       if (agentId === null) throw new Error("A timeline read requires an agent");
       const epoch = useTimelineStore.getState().compactEpoch;
-      const seq = ++fetchSeqRef.current;
+      const prevApplied = useTimelineStore.getState().appliedRevisions.get(agentId) ?? 0;
+      const seq = Math.max(fetchSeqRef.current, prevApplied) + 1;
+      fetchSeqRef.current = seq;
       try {
         const data = await api.getTimeline(agentId, { signal });
-        if (!signal.aborted && owner.current === selection) setHeadReceipt({ selection, data, epoch, seq });
+        if (signal.aborted) {
+          if (fetchSeqRef.current === seq && owner.current === selection && pendingIdleSettle.current?.selection === selection) {
+            const at = pendingIdleSettle.current.at;
+            pendingIdleSettle.current = null;
+            useTimelineStore.getState().settleTurn(at);
+            setIdleSettle((cur) => (cur.waiting ? { ...cur, waiting: false } : cur));
+          }
+          return data;
+        }
+        if (owner.current === selection) setHeadReceipt({ selection, data, epoch, seq });
         return data;
       } catch (error) {
         const noReplacementFetch = !signal.aborted || fetchSeqRef.current === seq;
@@ -230,6 +243,7 @@ export function useTimeline(
   const activeThreadId = useTimelineStore((s) => s.activeThreadId);
   const items = useTimelineStore((s) => s.items);
   const snapshotReady = useTimelineStore((s) => s.snapshotReady);
+  const appliedRevisions = useTimelineStore((s) => s.appliedRevisions);
   const compactBuffer = useTimelineStore((s) => s.compactBuffer);
   const compactEpoch = useTimelineStore((s) => s.compactEpoch);
   const streamingCode = useTimelineStore((s) => s.streamingCode);
@@ -303,7 +317,7 @@ export function useTimeline(
     const completion = receipt !== null || (readRevision > selection.baseline && qualified !== selection);
     let settled = false;
     if (completion || data !== lastAppliedDataRef.current) {
-      const applied = reloadSnapshot(data.items, data.msg_count, data.has_more, data.current_epoch ?? null, settle?.at);
+      const applied = reloadSnapshot(data.items, data.msg_count, data.has_more, data.current_epoch ?? null, settle?.at, receipt?.seq);
       if (applied) {
         lastAppliedDataRef.current = data;
         if (receipt) appliedReceipt.current = receipt;
@@ -605,6 +619,10 @@ export function useTimeline(
     }
   }, [agentId, agentStatus, immediateToken, queryClient, refetch, selection, settlingIdle, wallNow]);
 
+  const readSnapshotRevision = useCallback(
+    (id: number) => Math.max(useTimelineStore.getState().appliedRevisions.get(id) ?? 0, fetchSeqRef.current),
+    [],
+  );
   const selected = activeThreadId === agentId;
   const retained = selected || agentId === null ? undefined : queryClient.getQueryData<ReadingWindow>(["timeline-reading-window", agentId]);
   return {
@@ -615,6 +633,8 @@ export function useTimeline(
     turnActive: selected && turnActive,
     awaitingPickup: selected && awaitingPickup(turnRunning, arrivedInboundIds, items),
     settlingIdle: selected && settlingIdle,
+    snapshotRevision: selected && agentId !== null ? (appliedRevisions.get(agentId) ?? 0) : 0,
+    readSnapshotRevision,
     sourceReady: selected && qualified === selection && snapshotReady,
     isLoading: timelineQuery.isLoading || (agentId !== null && !timelineQuery.error && (qualified !== selection || !snapshotReady)),
     isRefetching: timelineQuery.isRefetching || isReconciling,

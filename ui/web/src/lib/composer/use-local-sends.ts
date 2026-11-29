@@ -22,7 +22,7 @@ export const LocalSendActions = createContext<LocalSendHandlers | null>(null);
 
 export type SendDelivery =
   | { state: "sending" }
-  | { state: "accepted"; inboundId?: number | null }
+  | { state: "accepted"; inboundId?: number | null; timelineRev?: number; pendingRev?: number }
   | { state: "held" | "failed" | "unknown" };
 
 export interface LocalSend {
@@ -96,6 +96,71 @@ export interface LocalClock {
   id: string;
   startedAt: number;
   settled: boolean;
+  timelineRev?: number;
+  pendingRev?: number;
+}
+
+export function reconcileLocalSends({
+  agentSends,
+  clock,
+  items,
+  pendingMessages,
+  idleAuthoritative,
+  snapshotRevision,
+  pendingUpdateCount,
+}: {
+  agentSends: readonly LocalSend[];
+  clock: LocalClock | undefined;
+  items: readonly BackendTimelineItem[];
+  pendingMessages: readonly PendingInbound[];
+  idleAuthoritative: boolean;
+  snapshotRevision: number;
+  pendingUpdateCount: number;
+}): { staleAcceptedIds: Set<string>; clockSettled: boolean } {
+  const staleAcceptedIds = new Set<string>();
+  if (idleAuthoritative) {
+    for (const send of agentSends) {
+      if (send.delivery.state !== "accepted") continue;
+      const { inboundId, timelineRev, pendingRev } = send.delivery;
+      if (timelineRev === undefined || pendingRev === undefined) continue;
+      if (snapshotRevision <= timelineRev || pendingUpdateCount <= pendingRev) continue;
+      const id = send.request.clientMessageId;
+      const inItems = items.some(
+        (item) =>
+          item.kind === "inbound_chat" &&
+          (item.browser_send_id === id || (inboundId != null && (item.source_inbound_id ?? item.inbound_id) === inboundId)),
+      );
+      const inPending = pendingMessages.some(
+        (p) => p.browser_send_id === id || (inboundId != null && p.id === inboundId),
+      );
+      if (!inItems && !inPending) staleAcceptedIds.add(id);
+    }
+  }
+  const clockId = clock?.id;
+  if (clockId === undefined) return { staleAcceptedIds, clockSettled: false };
+  const hasUnaccepted = agentSends.some(
+    (s) => !staleAcceptedIds.has(s.request.clientMessageId) && s.request.clientMessageId === clockId && s.delivery.state !== "accepted",
+  );
+  const inPending = pendingMessages.some((p) => p.browser_send_id === clockId);
+  const advancedPast =
+    idleAuthoritative &&
+    !hasUnaccepted &&
+    !inPending &&
+    clock?.timelineRev !== undefined &&
+    clock.pendingRev !== undefined &&
+    snapshotRevision > clock.timelineRev &&
+    pendingUpdateCount > clock.pendingRev;
+  const clockSettled =
+    Boolean(clock?.settled) ||
+    staleAcceptedIds.has(clockId) ||
+    advancedPast ||
+    items.some((item) => item.kind === "inbound_chat" && item.browser_send_id === clockId) ||
+    agentSends.some((send) => {
+      if (send.request.clientMessageId !== clockId || send.delivery.state !== "accepted" || send.delivery.inboundId == null) return false;
+      const inboundId = send.delivery.inboundId;
+      return items.some((item) => item.kind === "inbound_chat" && (item.source_inbound_id ?? item.inbound_id) === inboundId);
+    });
+  return { staleAcceptedIds, clockSettled };
 }
 
 export function useLocalSends(agentId: number | null, objectUrls: BrowserObjectUrls) {
@@ -131,8 +196,12 @@ export function useLocalSends(agentId: number | null, objectUrls: BrowserObjectU
       rowItemId: localItemId(request.clientMessageId),
       token: ++sequence.current,
     });
-    if (startClock) setClocks((prev) => prev.has(request.agentId)
-      ? prev : new Map(prev).set(request.agentId, { id: request.clientMessageId, startedAt: request.sentAt, settled: false }));
+    if (startClock) setClocks((prev) => {
+      const existing = prev.get(request.agentId);
+      return existing && !existing.settled
+        ? prev
+        : new Map(prev).set(request.agentId, { id: request.clientMessageId, startedAt: request.sentAt, settled: false });
+    });
   }, [objectUrls]);
 
   const markClockSettled = useCallback((id: string) => {
@@ -155,7 +224,13 @@ export function useLocalSends(agentId: number | null, objectUrls: BrowserObjectU
     });
   }, []);
 
-  const update = useCallback((id: string, delivery: SendDelivery, operationKey?: string, sentAt?: number) => {
+  const update = useCallback((
+    id: string,
+    delivery: SendDelivery,
+    operationKey?: string,
+    sentAt?: number,
+    restartClock?: { agentId: number; startedAt: number },
+  ) => {
     setSends((prev) => prev.map((send) => send.request.clientMessageId === id
       ? {
           ...send,
@@ -164,7 +239,24 @@ export function useLocalSends(agentId: number | null, objectUrls: BrowserObjectU
           request: sentAt === undefined ? send.request : { ...send.request, sentAt },
         }
       : send));
-    if (delivery.state === "failed" || delivery.state === "unknown" || delivery.state === "held") stopClock(id);
+    if (restartClock) {
+      setClocks((prev) => {
+        const existing = prev.get(restartClock.agentId);
+        return existing && !existing.settled
+          ? prev
+          : new Map(prev).set(restartClock.agentId, { id, startedAt: restartClock.startedAt, settled: false });
+      });
+    } else if (delivery.state === "accepted" && delivery.timelineRev !== undefined && delivery.pendingRev !== undefined) {
+      setClocks((prev) => {
+        const entry = Array.from(prev).find(([, clock]) => clock.id === id);
+        if (entry === undefined) return prev;
+        const next = new Map(prev);
+        next.set(entry[0], { ...entry[1], timelineRev: delivery.timelineRev, pendingRev: delivery.pendingRev });
+        return next;
+      });
+    } else if (delivery.state === "failed" || delivery.state === "unknown" || delivery.state === "held") {
+      stopClock(id);
+    }
   }, [stopClock]);
 
   const retire = useCallback((ids: ReadonlySet<string>) => {

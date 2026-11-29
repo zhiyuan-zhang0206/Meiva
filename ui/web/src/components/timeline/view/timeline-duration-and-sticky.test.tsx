@@ -161,6 +161,21 @@ describe("detail-block duration display", () => {
     const toggle = screen.getByTestId("turn-toggle");
     expect(toggle.textContent).toContain("Working for 3s");
     expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+
+    const remotePrompt = makeItem({ kind: "inbound_chat", source: "user", item_id: "20.0", payload: "from other tab" });
+    const remoteReasoning = makeItem({ kind: "agent_reasoning", item_id: "21.0", payload: "working on remote", reasoningStartedAt: sentAt + 1_000 });
+    rerender(<TimelineView items={[remotePrompt, remoteReasoning, busyLocal]} turnActive />);
+    const groups = [...document.querySelectorAll("[data-virtual-group]")];
+    const turnIdx = groups.findIndex((g) => g.querySelector('[data-testid="turn-toggle"]'));
+    const busyIdx = groups.findIndex((g) => g.querySelector('[data-item-id="_local.t2"]'));
+    expect(turnIdx).toBeGreaterThan(-1);
+    expect(busyIdx).toBeGreaterThan(turnIdx);
+
+    const directReply = makeItem({ kind: "agent_chat", item_id: "11.1", payload: "Direct!" });
+    rerender(<TimelineView items={[first, waiting, directReply]} turnActive workingStartedAt={sentAt} />);
+    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+    expect(screen.queryByTestId("turn-toggle")).toBeNull();
+    expect(screen.getByText("Direct!")).toBeTruthy();
   });
 
   it("does not let a historical unanswered browser send hijack a new send or heartbeat Working clock", () => {
