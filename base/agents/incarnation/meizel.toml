@@ -1,4 +1,4 @@
-exports = ["lifecycle_commands.py", "restart_transition.py", "tests", "workspace_generation.py"]
+exports = ["lifecycle_commands.py", "restart_transition.py", "tests", "workspace_generation.py", "write_lease.py"]
 
 [uses]
 "tests" = ["restart_transition.py"]

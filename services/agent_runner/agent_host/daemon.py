@@ -306,7 +306,9 @@ async def build_checkpointer(
         blob_cache_max_bytes=blob_cache_max_bytes,
     )
     wrap_saver_writes_with_loud_failure(checkpointer)
-    wrap_saver_writes_with_nstep_interval(checkpointer, checkpoint_interval)
+    wrap_saver_writes_with_nstep_interval(
+        checkpointer, checkpoint_interval, verify_coalesced_write=checkpointer.verify_incarnation
+    )
     # Transition layer (tasks #3180/#3181): vanilla-era readers must see
     # delta-written threads' messages. Inert on vanilla-written data.
     wrap_saver_reads_with_delta_reconstruction(checkpointer)

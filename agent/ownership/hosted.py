@@ -49,6 +49,14 @@ from base.agents.incarnation.restart_transition import (
     restart_transition_of,
 )
 from base.agents.incarnation.workspace_generation import lock_workspace_generation_marker
+from base.agents.incarnation.write_lease import (
+    LockedOwner,
+    lease_schema_applied,
+    lock_owner,
+    lock_runtime_writer,
+    matches_runtime_writer,
+    read_write_lease,
+)
 from base.agents.messages.lifecycle_text import fast_acknowledgement_note
 from base.agents.messages.termination_notice import termination_message_of
 from base.db.protocols import AsyncConnectionLike, AsyncPool, DatabaseLike
@@ -57,33 +65,14 @@ from base.db.transaction import async_write_transaction
 from base.events.live.announce import publish_agent_updated
 from base.events.live.bus import EventBus
 from base.lm.harness import sanitize_error_text
-from base.native_process.runtime_incarnation import RuntimeIncarnation
+from base.native_process.runtime_incarnation import (
+    HOSTED_WRITE_ACTIVATION_VERSION,
+    RuntimeIncarnation,
+    RuntimeWriteLease,
+    StaleIncarnationError,
+)
 from base.telemetry import Event, emit_prepared
 from base.telemetry.audit_events import prepare_event_log, record_audit_async
-
-
-# meiva:note
-# The `session_index` of the row this incarnation just locked. The column is BIGINT NOT NULL, so a
-# row of another shape means the query and this reader disagree, and the cutoff below would be
-# computed from an unchecked value.
-def _session_index(row: tuple[object, ...]) -> int:
-    match row:
-        case (int() as index, _):
-            return index
-        case _:
-            raise TypeError("a locked agents_meta row carried no integer session index")
-
-
-# meiva:note
-# The harness stored on the row this incarnation just locked: its second column, a string. A row
-# of another shape means the query and this reader disagree, and the switch would be judged on an
-# unchecked value.
-def _stored_harness(row: tuple[object, ...]) -> str:
-    match row:
-        case (_, str() as harness):
-            return harness
-        case _:
-            raise TypeError("a locked agents_meta row carried no harness name")
 
 
 # meiva:note
@@ -209,7 +198,7 @@ async def _apply_restart_command(
     *,
     resume_turn: bool,
     stored_harness: str,
-    read_extent: RecordExtentReader | None,
+    extents: SwitchExtents,
 ) -> HarnessSwitch | None:
     from base.agents.recovery.breaker import (
         clear_permanent_reject_halt,
@@ -225,7 +214,7 @@ async def _apply_restart_command(
             transition=command.transition,
         ),
         stored_harness=stored_harness,
-        extents=_switch_extents(command, incarnation.agent_id, stored_harness, read_extent),
+        extents=extents,
     )
     if command.transition is None and plan.note is not None and command.fast_ack_note is not None:
         plan = replace(
@@ -271,6 +260,28 @@ async def _apply_restart_command(
     return None
 
 
+async def _sample_switch_extents(
+    pool: AsyncPool, agent_id: int, read_extent: RecordExtentReader | None
+) -> tuple[_LifecycleCommand, str, SwitchExtents] | None:
+    if read_extent is None:
+        return None
+    async with pool.connection() as conn:
+        stored = await (
+            await conn.execute("SELECT harness FROM agents_meta WHERE id=%s", (agent_id,))
+        ).fetchone()
+        row = await (
+            await conn.execute(
+                "SELECT id,kind,source,content,payload FROM inbound_messages WHERE agent_id=%s "
+                "AND kind IN ('restart','terminate') AND status='claimed' ORDER BY id LIMIT 1",
+                (agent_id,),
+            )
+        ).fetchone()
+    if stored is None or not isinstance(stored[0], str) or row is None:
+        return None
+    command = _LifecycleCommand.from_row(row)
+    return command, stored[0], _switch_extents(command, agent_id, stored[0], read_extent)
+
+
 async def apply_hosted_lifecycle(
     pool: AsyncPool,
     incarnation: RuntimeIncarnation,
@@ -282,18 +293,12 @@ async def apply_hosted_lifecycle(
     switch: HarnessSwitch | None = None
     ancestor_notification: AncestorTerminationNotice | None = None
     terminate_event: Event | None = None
+    sampled = await _sample_switch_extents(pool, incarnation.agent_id, read_extent)
     async with async_write_transaction(pool) as conn:
-        cursor = await conn.execute(
-            "SELECT session_index, harness FROM agents_meta WHERE id=%s "
-            "AND runtime_generation=%s AND runtime_owner=%s "
-            "AND status IN ('running','idling') FOR UPDATE",
-            (incarnation.agent_id, incarnation.generation, incarnation.owner),
-        )
-        row = await cursor.fetchone()
-        if row is None:
+        try:
+            row = await lock_runtime_writer(conn, incarnation)
+        except StaleIncarnationError:
             return None
-        session_index = _session_index(row)
-        stored_harness = _stored_harness(row)
         cursor = await conn.execute(
             "SELECT id,kind,source,content,payload FROM inbound_messages WHERE agent_id=%s "
             "AND kind IN ('restart','terminate') AND status='claimed' "
@@ -305,6 +310,11 @@ async def apply_hosted_lifecycle(
             return None
         command = _LifecycleCommand.from_row(claimed)
         kind = lifecycle_kind(command.kind)
+        extents = SwitchExtents()
+        if kind == "restart" and read_extent is not None:
+            if sampled is None or sampled[:2] != (command, row.harness):
+                return None
+            extents = sampled[2]
         match kind:
             case "restart":
                 switch = await _apply_restart_command(
@@ -312,15 +322,21 @@ async def apply_hosted_lifecycle(
                     incarnation,
                     command,
                     resume_turn=resume_turn,
-                    stored_harness=stored_harness,
-                    read_extent=read_extent,
+                    stored_harness=row.harness,
+                    extents=extents,
                 )
             case "terminate":
                 cutoff, ancestor_notification, terminate_event = await _apply_terminate_command(
-                    conn, incarnation, command, session_index
+                    conn, incarnation, command, row.session_index
                 )
             case _:
                 assert_never(kind)
+        if incarnation.write_lease is not None:
+            _ = await conn.execute(
+                "UPDATE inbound_messages SET payload=COALESCE(payload,'{}'::jsonb)"
+                "||jsonb_build_object('released_write_lease_id', %s::text) WHERE id=%s",
+                (str(incarnation.write_lease.id), command.id),
+            )
     if terminate_event is not None:
         emit_prepared(terminate_event)
     return AppliedLifecycle(
@@ -332,26 +348,6 @@ async def apply_hosted_lifecycle(
     )
 
 
-# meiva:note
-# The admission UPDATE's own row: the generation the claim wrote. The
-# statement mints the generation when the owner changed (`CASE ... ELSE gen_random_uuid()`), so a
-# row whose generation is not a UUID is one this reader cannot name an incarnation for.
-def _admission_generation(row: tuple[object, ...] | None) -> UUID:
-    match row:
-        case (UUID() as generation,):
-            return generation
-        case _:
-            raise TypeError("an admitted agents_meta row has no runtime generation")
-
-
-# meiva:note
-# Admit one turn under the circuit breaker and the placement fences.
-#
-#     Only this machine's running or idling row is claimed; a terminated or foreign
-#     row yields None. The generation survives while the same host boot keeps the
-#     row and is minted fresh when the owner differs, so a new boot, or a restart
-#     that cleared the identity, starts a new incarnation. A host that is exiting
-#     refuses new turns in process (`stop_admission`), not here.
 async def admit_hosted_runtime(
     pool: AsyncPool,
     agent_id: int,
@@ -360,12 +356,12 @@ async def admit_hosted_runtime(
     *,
     db: DatabaseLike,
     home: Path | None = None,
+    resident: RuntimeIncarnation | None = None,
 ) -> RuntimeIncarnation | None:
-    from base.agents.recovery.breaker import admit_pending_wake
+    from base.agents.recovery.breaker import admit_pending_wake_locked
 
     _ = db
-    if not await admit_pending_wake(pool, agent_id):
-        return None
+    recorded: list[Event] = []
     with ExitStack() as local:
         marker = None
         if home is not None:
@@ -376,34 +372,78 @@ async def admit_hosted_runtime(
             except BlockingIOError:
                 return None
         async with async_write_transaction(pool) as conn:
-            previous_status = await lock_launchable_placement(conn, agent_id, machine, marker)
-            if previous_status is None:
+            if await lock_launchable_placement(conn, agent_id, machine, marker) is None:
+                return None
+            row = await lock_owner(conn, agent_id)
+            if row is None or row.machine != machine or row.status not in ("idling", "running"):
+                return None
+            if not await admit_pending_wake_locked(conn, agent_id):
                 return None
             claimed = await (
                 await conn.execute(
-                    "UPDATE agents_meta SET status='running', runtime_owner=%s, "
-                    "runtime_generation = CASE WHEN runtime_owner = %s "
-                    "AND runtime_generation IS NOT NULL "
-                    "THEN runtime_generation ELSE gen_random_uuid() END, "
+                    "UPDATE agents_meta m SET status='running', runtime_owner=%s, "
+                    "runtime_generation = CASE WHEN m.runtime_owner = %s "
+                    "AND m.runtime_generation IS NOT NULL "
+                    "THEN m.runtime_generation ELSE gen_random_uuid() END, "
                     "last_admission_at = clock_timestamp(), "
                     "last_launch_failure_reason = NULL, last_launch_failure_at = NULL, "
                     "harness_exit_code = NULL, harness_exit_at = NULL "
-                    "WHERE id = %s RETURNING runtime_generation",
+                    "WHERE m.id = %s RETURNING m.runtime_generation",
                     (owner, owner, agent_id),
                 )
             ).fetchone()
-            generation = _admission_generation(claimed)
-            incarnation = RuntimeIncarnation(agent_id, generation, owner)
+            if claimed is None or not isinstance(claimed[0], UUID):
+                raise TypeError("runtime admission did not return a generation")
+            lease = await _grant_write_lease(conn, agent_id, owner, row, resident)
+            incarnation = RuntimeIncarnation(agent_id, claimed[0], owner, lease)
             admitted_event = prepare_event_log(
                 event_type="status_change",
                 agent_id=agent_id,
                 source="system",
-                payload=admitted_payload(previous_status),
+                payload={
+                    **admitted_payload(row.status),
+                    **({"write_lease_id": str(lease.id)} if lease is not None else {}),
+                },
             )
-            recorded = await record_audit_async(conn, admitted_event)
-    emit_prepared(recorded)
-    logger.info("hosted runtime admitted", agent_id=agent_id, generation=str(generation))
+            recorded.append(await record_audit_async(conn, admitted_event))
+    for event in recorded:
+        emit_prepared(event)
+    logger.info(
+        "hosted runtime admitted", agent_id=agent_id, generation=str(incarnation.generation)
+    )
     return incarnation
+
+
+async def _grant_write_lease(
+    conn: AsyncConnectionLike,
+    agent_id: int,
+    owner: UUID,
+    row: LockedOwner,
+    resident: RuntimeIncarnation | None,
+) -> RuntimeWriteLease | None:
+    if not await lease_schema_applied(conn):
+        return None
+    if row.activation_version not in (None, HOSTED_WRITE_ACTIVATION_VERSION):
+        raise StaleIncarnationError(f"unsupported write activation for agent {agent_id}")
+    if (
+        resident is not None
+        and resident.require_agent(agent_id).owner == owner
+        and resident.write_lease is not None
+        and row.status == "idling"
+        and await matches_runtime_writer(conn, resident, row)
+    ):
+        return resident.write_lease
+
+    updated = await (
+        await conn.execute(
+            "UPDATE agents_meta SET write_lease_id=gen_random_uuid(), runtime_activation_version=%s "
+            "WHERE id=%s RETURNING write_lease_id",
+            (HOSTED_WRITE_ACTIVATION_VERSION, agent_id),
+        )
+    ).fetchone()
+    if updated is None or not isinstance(updated[0], UUID):
+        raise TypeError("write lease grant did not return a UUID")
+    return await read_write_lease(conn, agent_id, row, updated[0], HOSTED_WRITE_ACTIVATION_VERSION)
 
 
 # meiva:note
@@ -539,6 +579,10 @@ async def settle_hosted_runtime(
     bus: EventBus,
 ) -> bool:
     async with async_write_transaction(pool) as conn:
+        try:
+            _ = await lock_runtime_writer(conn, incarnation)
+        except StaleIncarnationError:
+            return False
         cur = await conn.execute(
             "UPDATE agents_meta SET status = 'idling' "
             "WHERE id = %s AND status = 'running' "
@@ -591,6 +635,10 @@ async def stamp_turn_fatal(
 ) -> TurnFatalStamp:
     sanitized = (sanitize_error_text(reason) or None) if reason else None
     async with async_write_transaction(pool) as conn:
+        try:
+            _ = await lock_runtime_writer(conn, incarnation)
+        except StaleIncarnationError:
+            return TurnFatalStamp(applied=False)
         cur = await conn.execute(
             "UPDATE agents_meta SET last_turn_fatal_at = "
             "COALESCE(last_turn_fatal_at, clock_timestamp()), "

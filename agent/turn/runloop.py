@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
@@ -29,10 +30,13 @@ from agent.turn.failure_decision import (
     provider_recovery,
 )
 from base.agents.context import MeivaContext
+from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
+from base.agents.incarnation.write_lease import runtime_write_is_current
 from base.events.live.bus import EventBus
 from base.events.live.projection import Error
 from base.lm.errors import is_retryable_provider_error
 from base.log import logger
+from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.telemetry.audit_events import prepare_event_log, record_audit_reported_async
 
 # LangGraph recursion_limit defaults to 25 — far too low for this graph even
@@ -146,7 +150,9 @@ async def _record_permanent_reject_outcome(
 
     assert ctx.ops_pool is not None  # noqa: S101
     try:
-        streak = await record_permanent_reject_turn(ctx.ops_pool, agent_id, reason)
+        streak = await record_permanent_reject_turn(
+            ctx.ops_pool, agent_id, reason, incarnation=ctx.original_incarnation
+        )
     except Exception:
         logger.opt(exception=True).warning(
             "failed to record a permanent-rejection streak for agent {agent_id}; "
@@ -182,6 +188,7 @@ async def _record_permanent_reject_outcome(
                     "streak": streak,
                 },
             ),
+            authorize=partial(runtime_write_is_current, agent_id, ctx.original_incarnation),
         )
     try:
         from agent.db import enqueue_fatal_provider_report_to_nearest_alive_ancestor
@@ -259,6 +266,7 @@ async def _open_breaker(
                     "error_class": exc.error_class,
                 },
             ),
+            authorize=partial(runtime_write_is_current, agent_id, ctx.original_incarnation),
         )
     return state
 
@@ -371,17 +379,23 @@ async def handle_fatal_llm_error(
 
 
 def graph_config(
-    agent_id: int, tags: list[str], metadata: dict[str, object], checkpoint_interval: int
+    agent_id: int,
+    tags: list[str],
+    metadata: dict[str, object],
+    checkpoint_interval: int,
+    *,
+    incarnation: RuntimeIncarnation | None = None,
 ) -> RunnableConfig:
     """LangGraph invoke config: thread_id + the turn's checkpoint interval + infinite recursion
     limit + the trace fields (run_name / metadata / tags) for backend filtering."""
-    return {
+    config: RunnableConfig = {
         "configurable": {"thread_id": str(agent_id), CHECKPOINT_INTERVAL_KEY: checkpoint_interval},
         "recursion_limit": _RECURSION_LIMIT_INF,
         "run_name": f"meiva-agent-{agent_id}",
         "metadata": metadata,
         "tags": tags,
     }
+    return bind_checkpoint_incarnation(config, incarnation)
 
 
 # meiva:note
@@ -498,7 +512,7 @@ async def settle_turn_failure(
     await graph.aupdate_state(config, {**pending.prepared_update, **_NO_TURN_END})
     from agent.checkpoint import flush_checkpoint
 
-    await flush_checkpoint(checkpointer, agent_id)
+    await flush_checkpoint(checkpointer, agent_id, incarnation=ctx.original_incarnation)
 
 
 async def publish_turn_failure(pending: PendingTurnFailure, bus: EventBus) -> None:

@@ -57,6 +57,7 @@ from base.agents.history.closing_request import (
     single_segment_history,
 )
 from base.agents.history.delta_read_compat import as_messages, reconstruct_delta_messages
+from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.api_contracts.reading import (
     NativeReadingSource,
     ReadingDirection,
@@ -69,6 +70,7 @@ from base.db import Database
 from base.db.rows import query_all, query_one
 from base.db.transaction import async_write_transaction
 from base.host.boundary.untyped import object_mapping
+from base.native_process.runtime_incarnation import RuntimeIncarnation
 
 _log = logging.getLogger(__name__)
 
@@ -738,6 +740,8 @@ async def attach_trace_to_checkpoint(
     thread_id: str,
     checkpoint_id: str,
     trace_id: str,
+    *,
+    incarnation: RuntimeIncarnation | None = None,
 ) -> None:
     """Stamp `trace_id` into one checkpoint row's metadata (idempotent).
 
@@ -750,6 +754,8 @@ async def attach_trace_to_checkpoint(
         return
     try:
         async with async_write_transaction(pool) as conn, conn.cursor() as cur:
+            if incarnation is not None:
+                _ = await lock_runtime_writer(conn, incarnation.require_agent(int(thread_id)))
             await cur.execute(
                 "UPDATE checkpoints SET metadata = metadata || jsonb_build_object('trace_id', %s::text)"
                 " WHERE thread_id = %s AND checkpoint_id = %s",

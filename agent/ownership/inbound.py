@@ -7,27 +7,27 @@ from agent.ownership.lifecycle_plan import (
 from agent.ownership.lifecycle_plan import (
     owns_inbound_row,
 )
+from base.agents.incarnation.write_lease import lock_owner, lock_runtime_writer
 from base.db.protocols import AsyncConnectionLike
-from base.native_process.runtime_incarnation import RuntimeIncarnation
+from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 
 
-# meiva:note
-# Lock agents_meta before inbound rows in the caller's write transaction.
-#
-# An unowned row (no generation and no owner) accepts the missing token, and an
-# owned row never does: the caller must hold the row's exact generation and
-# owner. The lock serializes admission with claiming.
 async def lock_inbound_owner(
     conn: AsyncConnectionLike, agent_id: int, *, incarnation: RuntimeIncarnation | None
 ) -> None:
     if incarnation is not None:
-        incarnation.require_agent(agent_id)
-    cursor = await conn.execute(
-        "SELECT runtime_generation, runtime_owner, status FROM agents_meta "
-        "WHERE id = %s FOR UPDATE",
-        (agent_id,),
-    )
-    row = await cursor.fetchone()
-    if owns_inbound_row(row, incarnation=incarnation):
+        try:
+            _ = await lock_runtime_writer(conn, incarnation.require_agent(agent_id))
+        except StaleIncarnationError as exc:
+            raise RuntimeOwnershipLostError(
+                f"agent {agent_id} no longer owns its runtime row"
+            ) from exc
+        return
+    row = await lock_owner(conn, agent_id)
+    if (
+        row is not None
+        and not row.requires_lease
+        and owns_inbound_row((row.generation, row.owner, row.status), incarnation=None)
+    ):
         return
     raise RuntimeOwnershipLostError(f"agent {agent_id} no longer owns its runtime row")

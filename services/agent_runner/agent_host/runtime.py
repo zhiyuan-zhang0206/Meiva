@@ -19,10 +19,12 @@ from pydantic import BaseModel
 from agent.process_boot import boot_agent_scope
 from base.agents.context.browser_identity import BrowserAuthority
 from base.agents.inbox.harness_notice import insert_harness_notice
+from base.agents.incarnation.write_lease import runtime_write_is_current
 from base.agents.model.birth_config import uses_harness_model_selection
 from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.db import Database
+from base.db.transaction import async_write_transaction
 from base.events.live.bus import EventBus
 from base.host.env.agent_slices import AgentBrain, AgentSlices
 from base.lm.catalog import ModelCatalog
@@ -38,6 +40,7 @@ from base.lm.harness.registry import SessionRegistry
 from base.lm.harness.wiring import BridgeRootValues, HarnessOtlp, bridge_for
 from base.lm.registry import resolve_available_model
 from base.log import logger
+from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.paths import workspace_dir
 from services.agent_runner.agent_host import TurnOutcome as TurnOutcome
 from services.agent_runner.agent_host.scheduling import stored_config
@@ -165,25 +168,11 @@ class HostPolicy:
 
 @dataclass
 class AgentRuntime:
-    """The per-agent half of a turn, cached across turns.
-
-    `fingerprint` is what makes the cache honest: it records the config this
-    runtime was built FROM, so a turn whose freshly-read config disagrees
-    rebuilds instead of running the old model.
-    """
-
     fingerprint: str
     llm: BaseChatModel | None
-    # meiva:note
-    # The turn engine this runtime was built for, and the external session it drives.
-    # Both belong to the cached runtime because an external session is expensive to
-    # start and resumes by id: the cache's idle TTL and LRU bound is what closes it,
-    # together with the explicit drops (terminate, restart, crash) and host shutdown.
-    # A built-in runtime carries no bridge and never asks for one; a harness switch
-    # drops the cached runtime first, so a rebuilt runtime is built for the harness now stored.
-    # meiva:link agent/graph/docs/harness-turn.md
     harness: Harness = Harness.MEIVA
     harness_bridge: TurnEngine | None = None
+    incarnation: RuntimeIncarnation | None = None
     last_used: float = field(default_factory=time.monotonic)
     last_reconstruction: tuple[str, list[BaseMessage]] | None = None
 
@@ -321,6 +310,19 @@ def admit_stored_model(
     return True
 
 
+def resident_incarnation(
+    runtime: AgentRuntime | None, fingerprint: str
+) -> RuntimeIncarnation | None:
+    if (
+        runtime is not None
+        and runtime.fingerprint == fingerprint
+        and isinstance(runtime.harness_bridge, HarnessBridge)
+        and runtime.harness_bridge.session_active
+    ):
+        return runtime.incarnation
+    return None
+
+
 async def cached_runtime(
     runtimes: OrderedDict[int, AgentRuntime],
     stats: HostStats,
@@ -333,20 +335,34 @@ async def cached_runtime(
     retire: Callable[[int, AgentRuntime], None],
     policy: HostCachePolicy,
     monotonic: Callable[[], float],
+    incarnation: RuntimeIncarnation | None = None,
 ) -> AgentRuntime:
     """Build and retain the existing cache entry; the host owns its lifetime."""
     cached = runtimes.get(agent_id)
     started = monotonic()
     reason = "cold"
+    retains_writer = (
+        cached is not None and incarnation is not None and cached.incarnation == incarnation
+    )
     if (
         cached is not None
+        and not retains_writer
         and idle_ttl_elapsed(cached, policy, now=started)
         and not holds_background_work(cached)
     ):
         retire(agent_id, runtimes.pop(agent_id))
         cached = None
         reason = "idle_expired"
-    if cached is not None and cached.fingerprint == fingerprint:
+    if (
+        cached is not None
+        and cached.fingerprint == fingerprint
+        and (
+            cached.harness_bridge is None
+            or incarnation is None
+            or incarnation.write_lease is None
+            or retains_writer
+        )
+    ):
         cached.last_used = started
         runtimes.move_to_end(agent_id)
         stats.cache_hits += 1
@@ -357,6 +373,7 @@ async def cached_runtime(
         retire(agent_id, runtimes.pop(agent_id))
     stats.cache_misses += 1
     runtime = await build(agent_id, fingerprint, slices)
+    runtime.incarnation = incarnation
     runtime.last_used = monotonic()
     runtimes[agent_id] = runtime
     runtimes.move_to_end(agent_id)
@@ -428,19 +445,6 @@ def evict_runtimes(
 
 
 async def read_last_active_at(pool: AsyncConnectionPool, agent_id: int) -> datetime | None:
-    """This agent's real activity clock — `agents_meta.last_active_at`.
-
-    Handed to `TurnScheduler` so an uncancellable-turn report can say how
-    long the agent has actually been silent. Deliberately THIS column and not
-    the `/api/agents` field of the same name: that one is
-    `MAX(inbound_messages.created_at)` (`base/agents/observation/snapshot.py`) and goes
-    stale during exactly the long turns where "is it wedged?" is a real
-    question — issue #183. This column is written on every completed LLM step
-    (`agent/graph/llm/node.py:persist_last_active`).
-
-    Returns None when the row is gone; raising is left to the caller's
-    best-effort wrapper, which runs on the shutdown path.
-    """
     async with pool.connection() as conn:
         row = await (
             await conn.execute("SELECT last_active_at FROM agents_meta WHERE id = %s", (agent_id,))
@@ -448,26 +452,19 @@ async def read_last_active_at(pool: AsyncConnectionPool, agent_id: int) -> datet
     return None if row is None else row[0]
 
 
-# meiva:note
-# How a retired session's exit status is recorded: (agent id, three-state code).
-# A callable rather than the pool itself so the host can keep owning its connection
-# policy and the retirement path stays testable without a database.
-ExitRecorder = Callable[[int, "int | None"], Awaitable[None]]
+ExitRecorder = Callable[[int, int | None, RuntimeIncarnation | None], Awaitable[None]]
 
 
-# meiva:note
-# Write how an agent's external harness session ended (task #5616): the code and the
-# moment it was read, in one statement so the pair cannot disagree. `exit_code` is one
-# of three states and the column comment is their only owner: None (still running /
-# never recorded — the built-in meiva loop has no child), 0 (the CLI exited normally),
-# non-zero (it exited abnormally). Only the host's session retirement calls this, and
-# only for a session that closed. Raising is the caller's problem: it logs and
-# continues, because a missing diagnostic must never cost the agent its teardown.
 async def record_harness_exit(
-    pool: AsyncConnectionPool, agent_id: int, exit_code: int | None
+    pool: AsyncConnectionPool,
+    agent_id: int,
+    exit_code: int | None,
+    incarnation: RuntimeIncarnation | None,
 ) -> None:
-    async with pool.connection() as conn:
-        await conn.execute(
+    async with async_write_transaction(pool) as conn:
+        if not await runtime_write_is_current(agent_id, incarnation, conn):
+            return
+        _ = await conn.execute(
             "UPDATE agents_meta SET harness_exit_code = %s, harness_exit_at = now() WHERE id = %s",
             (exit_code, agent_id),
         )
@@ -623,10 +620,6 @@ class HarnessSessions:
     ) -> None:
         self._registrations = registrations
         self._clock = clock
-        # meiva:note
-        # How a retired session's exit status reaches the agent row. Required rather
-        # than optional: a host that forgets to wire it would silently stop recording
-        # instead of failing at wiring time (task #5616).
         self._store_exit = record_exit
         self._tasks = asyncio.TaskGroup()
         self._started = False
@@ -654,7 +647,7 @@ class HarnessSessions:
         if agent_id in self._retiring:
             raise RuntimeError(f"agent {agent_id} already has a retiring harness session")
         task = self._tasks.create_task(
-            self._close(agent_id, bridge, reason),
+            self._close(agent_id, bridge, reason, runtime.incarnation),
             name=f"harness-close-{runtime.harness.value}-{agent_id}",
         )
         self._pending.add(task)
@@ -757,15 +750,13 @@ class HarnessSessions:
         agent_id: int,
         bridge: TurnEngine,
         reason: str,
+        incarnation: RuntimeIncarnation | None,
     ) -> BaseException | None:
         try:
             await bridge.close(reason=reason)
         except BaseException as error:
             return error
-        # meiva:note
-        # Only a close that succeeded reports an exit status: a failed teardown keeps
-        # the previous value (or NULL) rather than recording a code nobody observed.
-        await self._record_exit(agent_id, bridge.exit_code)
+        await self._record_exit(agent_id, bridge.exit_code, incarnation)
         return None
 
     # meiva:note
@@ -773,9 +764,11 @@ class HarnessSessions:
     # raises must not turn a successful close into a retained admission fence (this
     # task's return value is what the next `join` raises on), so it is logged and
     # dropped instead of propagated.
-    async def _record_exit(self, agent_id: int, exit_code: int | None) -> None:
+    async def _record_exit(
+        self, agent_id: int, exit_code: int | None, incarnation: RuntimeIncarnation | None
+    ) -> None:
         try:
-            await self._store_exit(agent_id, exit_code)
+            await self._store_exit(agent_id, exit_code, incarnation)
         except BaseException as error:
             logger.opt(exception=error).warning(
                 "[{label}] {body}",

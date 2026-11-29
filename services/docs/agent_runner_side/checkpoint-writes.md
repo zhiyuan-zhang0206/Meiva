@@ -4,25 +4,19 @@
 owns the hosted checkpoint persistence boundary. Each `aput`, `aput_writes`, and
 `adelete_thread` borrows one exclusive pool connection and enters a PostgreSQL transaction.
 
-In `aput` and `aput_writes`, the transaction streams checkpoint, blob, and intermediate
-write rows first and verifies the runner's ownership against `agents_meta` immediately
-before commit (`adelete_thread` verifies ownership before deleting thread rows):
-```sql
-SELECT machine, runtime_owner, status FROM agents_meta WHERE id = %s FOR SHARE
-```
-Acquiring `FOR SHARE` at the pre-commit boundary rather than before payload upload avoids
-holding a shared row lock on `agents_meta` across multi-second WAN writes while LangGraph
-runs background saves (`durability="async"`) concurrently with the foreground turn's
-`FOR UPDATE` inbound claims and status updates. Once acquired, `FOR SHARE` blocks any
-concurrent takeover or status transition until `COMMIT` completes. When configured with
-`expected_owner`, the saver verifies that the row's `runtime_owner` matches
-`expected_owner` under PostgreSQL `READ COMMITTED` visibility. If another host daemon
-took over the agent row before or during the upload, or if the agent was reassigned to
-another machine, `_verify_owner` raises `StaleIncarnationError` and rolls back the entire
-uncommitted transaction atomically, persisting zero rows to `checkpoints`,
-`checkpoint_blobs`, or `checkpoint_writes`. Writes to terminated agents are rejected
-(`adelete_thread` remains permitted). Unbound savers (`expected_owner=None`), idle agents
-on this machine before first turn, and non-agent threads pass through cleanly.
+The hosted graph carries the original admission in its in-memory checkpoint
+configuration, including in deferred saver tasks. The saver locks
+`agents_meta` with `FOR UPDATE` before locking a parent or writing checkpoint
+rows. With a lease, it checks the host, generation, lease and current route on
+the same connection. Another admission, placement or route change rejects the
+stale operation before any checkpoint, blob or pending-write row is written.
+
+Before the [write-lease forward migration](../../../agent/ownership/README.md)
+is applied, admissions retain the legacy generation and owner check. A leased
+thread requires the original admission even if the caller uses an unbound
+saver. Non-agent threads use the ordinary saver path. Fork checkpoint copies
+are written by the birth transaction through its separate checkpoint-copy
+entry point. A terminated thread can be removed through the delete entry point.
 
 Within the same transaction, a config naming a parent must find that exact
 `(thread_id, checkpoint_ns, checkpoint_id)` row. The `FOR KEY SHARE` lock remains
@@ -37,10 +31,11 @@ are written. The guard does not pick the latest checkpoint, reconnect a branch
 or convert the parent to an empty value.
 
 The production N-step wrapper runs outside this boundary. It corrects a
-coalesced save's parent to the last persisted config before the guard runs;
-normal first writes, append, full snapshots and final flush keep their existing
-behavior. Delta-bearing threads retire that throttle and preserve every exact
-parent. Their cold reads still replay stored writes using the existing reader.
+coalesced save's parent to the last persisted config and isolates buffered
+saves by original admission. The final flush uses the admission that produced
+the buffered checkpoint. Coalesced callbacks check authority before accepting
+the in-memory change. Delta-bearing threads retire that throttle and
+preserve every exact parent. Their cold reads still replay stored writes using the existing reader.
 
 The pinned graph runtime can attempt a successor save after a previous save
 fails or is cancelled. The guard rejects a successor whose parent never

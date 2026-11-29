@@ -95,6 +95,7 @@ from services.agent_runner.agent_host.runtime import (
     read_last_active_at,
     record_harness_exit,
     refresh_cached_runtime,
+    resident_incarnation,
 )
 from services.agent_runner.agent_host.scheduling.admission import TurnAdmission
 from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
@@ -239,12 +240,6 @@ class AgentHost:
         async with self.admission.admit(agent_id):
             pins = resolve_agent_config_pins(stored.config_overlay, stored.birth_config)
             plugin_pins = resolve_agent_plugin_pins(stored.config_overlay, self._plugin_configs)
-            # The stored model configuration is admitted before ANY turn work,
-            # the status flip included: a wake whose model cannot build is
-            # consumed without a turn (#2344), and a pin the registry has
-            # withdrawn is normalized in place so this turn — and the usage
-            # attribution and exec children it feeds — runs the model that
-            # serves.
             if not admit_stored_model(
                 pins,
                 agent_id=agent_id,
@@ -258,14 +253,7 @@ class AgentHost:
                 default_model=self._policy.default_model,
             ):
                 return
-            incarnation = await admit_hosted_runtime(
-                self._control_pool,
-                agent_id,
-                self._machine,
-                self._owner,
-                db=self._db,
-                home=self._home,
-            )
+            incarnation = await self._claim_runtime(agent_id, stored.fingerprint)
             if incarnation is None:
                 refused = await explain_admission_refusal(
                     self._control_pool, agent_id, self._machine
@@ -278,14 +266,7 @@ class AgentHost:
                 return
             self.stats.turns_started += 1
             outcome = TurnOutcome(exited=False, crashed=False)
-            # Admission is durable before its optional live announce; every await
-            # after that commit stays inside the settlement boundary so a
-            # cancelled/half-open publish cannot strand a false `running` row.
-            self._in_flight.add(agent_id)
             try:
-                # The identity and the recovery scope wrap the whole turn; the agent's
-                # configuration travels as its slices (the exec child gets it via the
-                # re-emitted overlay env — see the module docstring).
                 with recovery_reconstruction_scope(
                     self._checkpointer, str(agent_id)
                 ) as reconstruction:
@@ -312,15 +293,7 @@ class AgentHost:
                         resources=resources,
                         checkpoints=checkpoints,
                     )
-                    # meiva:note
-                    # A finished turn is a log line, not a notification: it asks the
-                    # user nothing, and at the measured 16k-34k turns a day
-                    # fleet-wide the ping was noise. The durable record is telemetry
-                    # plus the settled agent row; this DEBUG line (the file sink
-                    # records DEBUG) keeps it greppable without flooding INFO.
-                    # meiva:link base/events/notifications/README.md
-                    if not outcome.crashed:
-                        logger.debug("hosted turn finished for agent {agent_id}", agent_id=agent_id)
+                    logger.debug("hosted turn finished for agent {agent_id}", agent_id=agent_id)
             except asyncio.CancelledError:
                 # meiva:note
                 # A cancelled turn (stale-turn scan, cancel route, force terminate, shutdown)
@@ -364,6 +337,31 @@ class AgentHost:
                     outcome,
                 )
             await self._run_post_turn_checks(agent_id, outcome)
+
+    async def _claim_runtime(self, agent_id: int, fingerprint: str) -> RuntimeIncarnation | None:
+        self._evict()
+        cached = self._runtimes.get(agent_id)
+        resident = resident_incarnation(cached, fingerprint)
+        self._in_flight.add(agent_id)
+        try:
+            if resident is None and cached is not None and cached.harness_bridge is not None:
+                self.drop_agent(agent_id)
+            await self._sessions.join(agent_id)
+            incarnation = await admit_hosted_runtime(
+                self._control_pool,
+                agent_id,
+                self._machine,
+                self._owner,
+                db=self._db,
+                home=self._home,
+                resident=resident,
+            )
+        except BaseException:
+            self._in_flight.discard(agent_id)
+            raise
+        if incarnation is None:
+            self._in_flight.discard(agent_id)
+        return incarnation
 
     async def _run_post_turn_checks(self, agent_id: int, outcome: TurnOutcome) -> None:
         if not outcome.completed_idle or outcome.crashed or outcome.aborted or outcome.exited:
@@ -439,6 +437,7 @@ class AgentHost:
             retire=self._sessions.retire,
             policy=self._policy.cache,
             monotonic=self._cache_monotonic,
+            incarnation=incarnation,
         )
 
     # meiva:note
@@ -693,6 +692,7 @@ class AgentHost:
             ["meiva", f"agent-{agent_id}", "hosted"],
             {"agent_id": agent_id, "hosted": True},
             ctx.require_agent().kernel.checkpoint_interval,
+            incarnation=ctx.original_incarnation,
         )
         turn = 0
         while True:
@@ -723,6 +723,7 @@ class AgentHost:
                             wake_resumed=self._wake_resumed,
                             home=self._home,
                             read_extent=extent_reader_at(self._home, self._policy.environ),
+                            join_session=self._sessions.join,
                         ),
                     )
                     if outcome is not None:

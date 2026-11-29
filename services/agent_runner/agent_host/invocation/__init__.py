@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -73,6 +73,7 @@ class InvocationHooks:
     home: Path
     bus: EventBus | None = None
     read_extent: RecordExtentReader | None = None
+    join_session: Callable[[int], Awaitable[None]] | None = None
 
 
 # meiva:note
@@ -124,7 +125,9 @@ async def finish_completed_invocation(
     )
     async with database_phase():
         if plan.flush_checkpoint:
-            await flush_checkpoint(checkpoints.saver, agent_id)
+            await flush_checkpoint(
+                checkpoints.saver, agent_id, incarnation=ctx.original_incarnation
+            )
             pending.checkpoint_flushed = True
         seed_latest_checkpoint_messages(checkpoints.reconstruction, pending.result.get("messages"))
         if plan.attach_trace:
@@ -134,6 +137,8 @@ async def finish_completed_invocation(
         case ApplyLifecycle(resume_turn=resume_turn):
             incarnation = ctx.require_original_incarnation(agent_id)
             hooks.drop_agent(agent_id)
+            if hooks.join_session is not None:
+                await hooks.join_session(agent_id)
             bus = hooks.bus or ctx.require_bus()
             async with database_phase():
                 kind = await apply_lifecycle_command(

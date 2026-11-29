@@ -4,6 +4,7 @@ __description__ = "Auto-compact history when token count exceeds threshold"
 import asyncio
 from collections.abc import Callable, Sequence
 from datetime import datetime
+from functools import partial
 from typing import NotRequired, TypedDict
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -40,6 +41,7 @@ from agent.state import AgentState, CompactState, ContextReset
 from base.agents.context import MeivaContext, agent_id_from_config
 from base.agents.history.closing_request import ClosingRequest
 from base.agents.history.compact_boundary import mark_compact_boundary
+from base.agents.incarnation.write_lease import runtime_write_is_current
 from base.agents.messages.kwargs import MeivaMsgType, read_meiva_kwargs
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.questions.model import OpenQuestion
@@ -452,6 +454,9 @@ async def auto_compact_for_llm(
                 agent_id=agent_id,
                 source="system",
                 payload={"compact_kind": "auto", "length": len(summary)},
+            ),
+            authorize=partial(
+                runtime_write_is_current, agent_id, runtime.context.original_incarnation
             ),
         )
 
