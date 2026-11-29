@@ -12,7 +12,7 @@ exports = ["__init__.py", "inputs.py", "scheduled_worker.py", "down.py", "sessio
 "prestage.py" = ["plan"]
 "programs.py" = ["plan", "session.py"]
 "session.py" = ["plan"]
-"up.py" = ["choices.py", "fleet_verify.py", "oneshot.py", "plan", "programs.py", "session.py"]
+"up.py" = ["choices.py", "fleet_verify.py", "oneshot.py", "plan", "probes", "programs.py", "session.py"]
 
 "inputs.py" = ["session.py"]
 "scheduling" = ["choices.py", "down.py", "inputs.py", "plan", "session.py"]

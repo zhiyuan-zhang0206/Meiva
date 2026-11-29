@@ -6,12 +6,19 @@
 
 from __future__ import annotations
 
+import json
+import sys
 from collections.abc import Callable
+from pathlib import Path
+from typing import cast
 
 import pytest
 
+from base.paths.tests.fake_scratch import FakeScratch
+from cli.fleet_update.choices import parse
+from cli.fleet_update.fleet_verify import roster
 from cli.fleet_update.plan.host_failures import PARTIAL_FAILURE_EXIT
-from cli.fleet_update.session import Pacing
+from cli.fleet_update.session import FailedError, Pacing, Session
 from cli.tests.fleet_update.fleet_update_cluster import Cluster
 
 
@@ -135,4 +142,108 @@ def test_a_listed_host_with_no_roster_row_is_an_error(
             ]
         )
         == 3
+    )
+
+
+_UNSETTLED_ROSTER = json.dumps(
+    [
+        {
+            "name": "mac-mini",
+            "online": True,
+            "identity_mismatch": False,
+            "head_sha": "a" * 40,
+            "running_sha": "b" * 40,
+            "serve_agent_runner": True,
+        }
+    ]
+)
+
+
+class _Timers:
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+class _Gateway:
+    def __init__(self, reply: str, pacing: Pacing, timers: _Timers, *, most_reads: int) -> None:
+        self.reply = reply
+        self.pacing = pacing
+        self.timers = timers
+        self.most_reads = most_reads
+        self.reads = 0
+        self.said: list[str] = []
+
+    def run(
+        self, alias: str, command: str, *, effect: bool = True, stdin: str | None = None
+    ) -> str:
+        self.reads += 1
+        if self.reads > self.most_reads:
+            raise AssertionError("the roster wait never bounded its polls")
+        return self.reply
+
+    def say(self, line: str) -> None:
+        self.said.append(line)
+
+
+def test_the_roster_wait_is_spent_on_the_sessions_clock(tmp_path: Path) -> None:
+    timers = _Timers()
+    session = cast(
+        Session,
+        _Gateway(_UNSETTLED_ROSTER, Pacing(roster_poll_s=0.5), timers, most_reads=5),
+    )
+    args = parse(
+        [
+            "up",
+            "--gateway",
+            "gw",
+            "--no-runners",
+            "--log-dir",
+            "logs",
+            "--execute",
+            "--all-services",
+            "--start-timeout",
+            "60",
+            "--roster-timeout",
+            "2",
+        ],
+        {},
+        python=sys.executable,
+        scratch=FakeScratch(tmp_path / "scratch"),
+    )
+    with pytest.raises(FailedError):
+        _ = roster(session, args, {"mac": "mac-mini"}, "stdin", expect_offline=frozenset())
+
+    assert timers.sleeps == [0.5, 0.5, 0.5, 0.5]
+    assert timers.now == 2.0
+
+
+def test_roster_agreement_on_old_sha_cannot_certify_a_run(
+    env: tuple[Cluster, Callable[..., int]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    cluster, run = env
+    cluster.roster_reply = json.dumps(
+        [
+            {
+                "name": name,
+                "online": True,
+                "identity_mismatch": False,
+                "head_sha": cluster.old,
+                "running_sha": cluster.old,
+                "serve_agent_runner": alias != "gw",
+            }
+            for alias, name in cluster.names.items()
+        ]
+    )
+
+    assert run("run") == PARTIAL_FAILURE_EXIT
+    assert f"roster is serving {cluster.old}, expected target {cluster.new}" in (
+        capsys.readouterr().out
     )

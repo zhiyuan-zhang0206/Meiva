@@ -25,6 +25,7 @@ from .plan.host_failures import (
     start_failure,
 )
 from .plan.wave_order import start_order
+from .probes.collect import refresh_runner_mirror
 from .programs import VERIFY_SCRIPTS, program_text, run_silence
 from .session import FailedError, Session
 
@@ -63,6 +64,19 @@ def _start_one(
     except FailedError as exc:
         return _host_failure(s, alias, exc, window)
     return None
+
+
+def _start_runner(
+    s: Session,
+    args: FleetArgs,
+    alias: str,
+    window: tuple[datetime, datetime],
+    *,
+    target: str | None,
+) -> HostFailure | None:
+    if failure := refresh_runner_mirror(s, args, alias, target):
+        return failure
+    return _start_one(s, args, alias, window)
 
 
 def _check_gateway_bootstrap(s: Session, gateway: str) -> HostFailure | None:
@@ -106,7 +120,9 @@ def up(s: Session, args: FleetArgs, *, target: str | None) -> list[HostFailure]:
         runner_outcomes = [HostFailure(alias, "start", reason) for alias in runners]
     else:
         with s.timed("runner starts"):
-            runner_outcomes = s.run_all(runners, lambda alias: _start_one(s, args, alias, window))
+            runner_outcomes = s.run_all(
+                runners, lambda alias: _start_runner(s, args, alias, window, target=target)
+            )
     for alias, failure in zip(runners, runner_outcomes, strict=True):
         if failure is not None:
             failures.append(failure)

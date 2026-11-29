@@ -257,6 +257,9 @@ class Sim:
         target = self.s["new"] if phase == "prepare" else host["head"]
         if phase == "supervision":
             emit.append(f"FLEET_SUPERVISION={target} {'d' * 64} 2 running units")
+        elif phase == "refresh-mirror":
+            assert self.s["hosts"]["gw"]["up"], "refreshed runner mirror before gateway started"
+            emit.append(f"domain mirror: target {target}, config {'c' * 64}")
         else:
             emit.append(
                 "FLEET_DOMAIN="
