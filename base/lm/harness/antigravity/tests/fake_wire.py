@@ -115,14 +115,16 @@ def exit_reactive_prompt(mode: str) -> None:
     os._exit(17 if mode == "nonzero" else 0)
 
 
-def mark_rpc(control: Path, target: str) -> None:
-    (control / f"seen-{target}").touch()
-    if (control / "count-requests").exists():
-        with (control / f"requests-{target}").open("a") as requests:
-            _ = requests.write("started\n")
+def reactive_reply() -> None:
+    message("Parked until the tool completes")
+    if "--test-reactive-tool-boundary" in sys.argv:
+        update("tool_call", toolCallId="reactive-work", name="run_command", status="pending")
+    else:
+        update("usage_update", used=50, size=1000)
+    _release_reactive_exit()
 
 
-def release_reactive_exit() -> None:
+def _release_reactive_exit() -> None:
     for flag in sys.argv:
         if flag.startswith("--test-reactive-exit="):
             mode = flag.split("=", 1)[1]

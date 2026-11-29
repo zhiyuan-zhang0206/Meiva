@@ -28,12 +28,11 @@ from base.lm.harness.antigravity.tests.fake_wire import (
     background_notice,
     declare_child,
     frame,
-    mark_rpc,
     message,
     planner_row,
     reactive_exit,
+    reactive_reply,
     record,
-    release_reactive_exit,
     result,
     update,
 )
@@ -57,7 +56,7 @@ class LocalRPC(BaseHTTPRequestHandler):
                 return
             control = Path("rpc-control")
             if control.is_dir():
-                mark_rpc(control, target)
+                (control / f"seen-{target}").touch()
                 if (control / f"block-{target}").exists():
                     gate = threading.Event()
                     after_release(control / f"release-{target}", gate.set)
@@ -568,12 +567,7 @@ def hold_prompt(transcript: Path, command: str, request: int) -> None:
             lambda: frame({"id": request, "error": {"code": -32603, "message": "provider fault"}}),
         )
     if command == "reactive":
-        message("Parked until the tool completes")
-        if "--test-reactive-tool-boundary" in sys.argv:
-            update("tool_call", toolCallId="reactive-work", name="run_command", status="pending")
-        else:
-            update("usage_update", used=50, size=1000)
-        release_reactive_exit()
+        reactive_reply()
     if command == "hold-no-stdin":
         threading.Event().wait()
 
