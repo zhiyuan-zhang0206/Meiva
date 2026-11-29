@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupHomePageTest, gatewayWrapper, HomePageView, homePageProps, HomePageBound as HomePage, hooksState, makeAgent, resetHomePageTestState, wrap } from "./page-test-mock";
 
 import { resetTransport, transport } from "@/test-support/fake-api";
+import { Composer } from "@/components/conversation/composer";
 import { hasSavedTimelinePlace, TimelineView } from "@/components/timeline";
 import { fakeBrowser } from "@/lib/browser/testing";
 import { USER_SETTING_DEFAULTS, type BackendTimelineItem, type TimelineResponse, type ConversationSnapshotResponse, type UserMessageFeed } from "@/lib/contracts/types";
@@ -1013,5 +1014,152 @@ describe("feature.reloadReadingRestore on HomePageView", () => {
     frames.stop();
     expect(localViewport().scrollTop).toBe(700);
     expect(new Set(frames.tops)).toEqual(new Set([700]));
+  });
+});
+
+describe("home optimistic send lifecycle and monotonic stale reclamation", () => {
+  it.each([-36_000_000, 36_000_000])("reclaims stale accepted send and clock via monotonic revisions under %ims clock skew", async (skewMs) => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    queryClient.setQueryData(["user-settings"], { ...USER_SETTING_DEFAULTS, "behavior.replySuggestions": false });
+    queryClient.setQueryData(["config", null], { fields: [] });
+    queryClient.setQueryData(["pending", 88], []);
+    transport.getConfig.mockResolvedValue({ fields: [] });
+    transport.getPendingMessages.mockResolvedValue([]);
+    transport.getAgentQuestions.mockResolvedValue([]);
+    transport.getCommands.mockResolvedValue([]);
+    transport.sendMessage.mockResolvedValue({ inbound_id: 99, status: "running", duplicate: false });
+    vi.spyOn(transport, "newOperationKey").mockReturnValueOnce("skew-key");
+
+    const baseTime = Date.parse("2026-11-29T10:00:00Z");
+    const browserNow = baseTime + skewMs;
+    const serverReply: BackendTimelineItem = {
+      item_id: "55.0",
+      kind: "agent_chat",
+      source: null,
+      payload: "Compacted later reply",
+      created_at: new Date(baseTime).toISOString(),
+      inbound_id: null,
+      show_timestamp: true,
+    };
+
+    const { hub } = fakeStreamHub();
+    const agent = makeAgent({ agent_id: 88, status: "idling" });
+    const renderView = (items: BackendTimelineItem[], snapshotRevision: number) => {
+      const props = homePageProps();
+      return (
+        <QueryClientProvider client={queryClient}>
+          <ApiProvider api={transport}>
+            <StreamHubProvider hub={hub}>
+              <WallClockProvider wallNow={() => browserNow}>
+                <TestStreamProvider>
+                  <HomePageView
+                    {...props}
+                    agents={{ ...props.agents, activeId: 88, activeAgent: agent, agents: [agent] }}
+                    timeline={{
+                      ...props.timeline,
+                      items,
+                      turnActive: false,
+                      sourceReady: true,
+                      isFetching: false,
+                      snapshotRevision,
+                      readSnapshotRevision: () => snapshotRevision,
+                    }}
+                    TimelineView={TimelineView}
+                    Composer={Composer}
+                  />
+                </TestStreamProvider>
+              </WallClockProvider>
+            </StreamHubProvider>
+          </ApiProvider>
+        </QueryClientProvider>
+      );
+    };
+
+    const view = renderWithBrowser(renderView([], 1), { browser: fakeBrowser() });
+    const input = screen.getByTestId<HTMLTextAreaElement>("composer-input");
+    fireEvent.change(input, { target: { value: "evicted later" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => expect(transport.sendMessage).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("evicted later")).toBeTruthy();
+    expect(screen.getByTestId("pending-live-activity-window")).toBeTruthy();
+
+    view.rerender(renderView([serverReply], 2));
+    expect(screen.getByText("evicted later")).toBeTruthy();
+
+    act(() => {
+      queryClient.setQueryData(["pending", 88], []);
+    });
+    await waitFor(() => expect(screen.queryByText("evicted later")).toBeNull());
+    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+    view.unmount();
+    queryClient.clear();
+  });
+
+  it("restarts local clock on Retry and clears persisted draft on Retry success and Remove", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    queryClient.setQueryData(["user-settings"], { ...USER_SETTING_DEFAULTS, "behavior.replySuggestions": false });
+    queryClient.setQueryData(["config", null], { fields: [] });
+    queryClient.setQueryData(["pending", 89], []);
+    transport.getConfig.mockResolvedValue({ fields: [] });
+    transport.getPendingMessages.mockResolvedValue([]);
+    transport.getAgentQuestions.mockResolvedValue([]);
+    transport.getCommands.mockResolvedValue([]);
+    transport.sendMessage
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce({ inbound_id: 101, status: "running", duplicate: false })
+      .mockRejectedValueOnce(new Error("boom2"));
+    vi.spyOn(transport, "newOperationKey")
+      .mockReturnValueOnce("retry-key-1")
+      .mockReturnValueOnce("remove-key-2");
+
+    const { hub } = fakeStreamHub();
+    const browser = fakeBrowser();
+    const agent = makeAgent({ agent_id: 89, status: "idling" });
+    const props = homePageProps();
+    const view = renderWithBrowser(
+      <QueryClientProvider client={queryClient}>
+        <ApiProvider api={transport}>
+          <StreamHubProvider hub={hub}>
+            <WallClockProvider wallNow={() => 200_000}>
+              <TestStreamProvider>
+                <HomePageView
+                  {...props}
+                  agents={{ ...props.agents, activeId: 89, activeAgent: agent, agents: [agent] }}
+                  timeline={{ ...props.timeline, items: [], turnActive: false, sourceReady: true, snapshotRevision: 1 }}
+                  TimelineView={TimelineView}
+                  Composer={Composer}
+                />
+              </TestStreamProvider>
+            </WallClockProvider>
+          </StreamHubProvider>
+        </ApiProvider>
+      </QueryClientProvider>,
+      { browser },
+    );
+
+    const input = screen.getByTestId<HTMLTextAreaElement>("composer-input");
+    fireEvent.change(input, { target: { value: "retry draft" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy());
+    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+    expect(browser.session.read("composer-draft-89")).toEqual({ state: "found", value: "retry draft" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByTestId("pending-live-activity-window")).toBeTruthy();
+    await waitFor(() => expect(browser.session.read("composer-draft-89")).toEqual({ state: "absent" }));
+    expect(browser.session.read("composer-send-attempt-89")).toEqual({ state: "absent" });
+
+    fireEvent.change(input, { target: { value: "remove draft" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy());
+    expect(browser.session.read("composer-draft-89")).toEqual({ state: "found", value: "remove draft" });
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(screen.queryByText("remove draft")).toBeNull();
+    expect(browser.session.read("composer-draft-89")).toEqual({ state: "absent" });
+    expect(browser.session.read("composer-send-attempt-89")).toEqual({ state: "absent" });
+
+    view.unmount();
+    queryClient.clear();
   });
 });

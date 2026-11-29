@@ -10,7 +10,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useApi, useWallNow } from "../transport/transport-context";
-import { useAgentReconcile } from "../agents/agent-reconcile";
+import {
+  beginSnapshotRead,
+  completeExternalSnapshotRead,
+  completeSnapshotRead,
+  readSnapshotWatermark,
+  useAgentReconcile,
+  useSnapshotReadRevision,
+} from "../agents/agent-reconcile";
 import { useDisplayLimit } from "../format/display-limits";
 import { useAgentReadRepair } from "../agents/use-agent-read-repair";
 import { errMsg } from "../contracts/errors";
@@ -83,6 +90,9 @@ export interface UseTimelineResult {
    *  renders as a single envelope-wrap" cleanness. */
   turnActive: boolean;
   awaitingPickup: boolean;
+  settlingIdle: boolean;
+  snapshotRevision: number;
+  readSnapshotRevision: (agentId: number) => number;
   // meiva:note
   // Cached rows can paint immediately. Initial loading and restoration await
   // this selection's accepted authoritative read, including an empty response.
@@ -129,7 +139,7 @@ export function useTimeline(
   const queryClient = useQueryClient();
 
   const { isVisible } = useAgentReadRepair("timeline", agentId);
-  const { requestReconcile, abortReconcile, isReconciling, readRevision } = useAgentReconcile(agentId);
+  const { requestReconcile, abortReconcile, isReconciling, readRevision, reconcileTimelineSeq } = useAgentReconcile(agentId);
   // meiva:note
   // A retained layout has no authority for a new selection. Each visit owns
   // its head request and the accepted composed-read handoff independently.
@@ -137,9 +147,41 @@ export function useTimeline(
   const [selection, setSelection] = useState(() => ({ agentId, baseline: readRevision }));
   if (selection.agentId !== agentId) setSelection({ agentId, baseline: readRevision });
   const owner = useRef<typeof selection | null>(selection);
-  const [headReceipt, setHeadReceipt] = useState<{ selection: typeof selection; data: TimelineResponse; epoch: number } | null>(null);
+  const [headReceipt, setHeadReceipt] = useState<{ selection: typeof selection; data: TimelineResponse; epoch: number; seq: number; readSeq: number } | null>(null);
   const [qualified, setQualified] = useState<typeof selection | null>(null);
   const appliedReceipt = useRef<typeof headReceipt>(null);
+  const lastAppliedReadRevisionRef = useRef<{ selection: typeof selection; rev: number }>({
+    selection,
+    rev: selection.baseline,
+  });
+  const fetchSeqRef = useRef(0);
+  const [idleSettle, setIdleSettle] = useState<{
+    agentId: number | null;
+    status: string | undefined;
+    waiting: boolean;
+    immediateToken: number;
+  }>({
+    agentId,
+    status: agentStatus,
+    waiting: false,
+    immediateToken: 0,
+  });
+  let settlingIdle = idleSettle.waiting;
+  let immediateToken = idleSettle.immediateToken;
+  if (idleSettle.agentId !== agentId) {
+    settlingIdle = false;
+    setIdleSettle({ agentId, status: agentStatus, waiting: false, immediateToken });
+  } else if (idleSettle.status !== agentStatus) {
+    const leftRunning = idleSettle.status === "running" && agentStatus !== undefined && agentStatus !== "running";
+    settlingIdle = leftRunning && isVisible;
+    if (leftRunning && !isVisible) immediateToken += 1;
+    setIdleSettle({ agentId, status: agentStatus, waiting: settlingIdle, immediateToken });
+  } else if (idleSettle.waiting && !isVisible) {
+    settlingIdle = false;
+    setIdleSettle({ agentId, status: agentStatus, waiting: false, immediateToken });
+  }
+  const pendingIdleSettle = useRef<{ selection: typeof selection; minSeq: number; at: number } | null>(null);
+  const handledImmediateToken = useRef(0);
   useLayoutEffect(() => { owner.current = selection; return () => { owner.current = null; }; }, [selection]);
   const olderRequest = useRef<{ controller: AbortController; origin: OlderLoadOrigin } | null>(null);
   // meiva:note
@@ -157,9 +199,31 @@ export function useTimeline(
     queryFn: async ({ signal }) => {
       if (agentId === null) throw new Error("A timeline read requires an agent");
       const epoch = useTimelineStore.getState().compactEpoch;
-      const data = await api.getTimeline(agentId, { signal });
-      if (!signal.aborted && owner.current === selection) setHeadReceipt({ selection, data, epoch });
-      return data;
+      const seq = ++fetchSeqRef.current;
+      const readSeq = beginSnapshotRead(queryClient, "timeline", agentId);
+      try {
+        const data = await api.getTimeline(agentId, { signal });
+        if (signal.aborted) {
+          if (fetchSeqRef.current === seq && owner.current === selection && pendingIdleSettle.current?.selection === selection) {
+            const at = pendingIdleSettle.current.at;
+            pendingIdleSettle.current = null;
+            useTimelineStore.getState().settleTurn(at);
+            setIdleSettle((cur) => (cur.waiting ? { ...cur, waiting: false } : cur));
+          }
+          return data;
+        }
+        if (owner.current === selection) setHeadReceipt({ selection, data, epoch, seq, readSeq });
+        return data;
+      } catch (error) {
+        const noReplacementFetch = !signal.aborted || fetchSeqRef.current === seq;
+        if (noReplacementFetch && owner.current === selection && pendingIdleSettle.current?.selection === selection) {
+          const at = pendingIdleSettle.current.at;
+          pendingIdleSettle.current = null;
+          useTimelineStore.getState().settleTurn(at);
+          setIdleSettle((cur) => (cur.waiting ? { ...cur, waiting: false } : cur));
+        }
+        throw error;
+      }
     },
     enabled: agentId !== null && isVisible,
     // A retained window is also fresh (task #3900 batch 2): switching back
@@ -189,6 +253,7 @@ export function useTimeline(
   const activeThreadId = useTimelineStore((s) => s.activeThreadId);
   const items = useTimelineStore((s) => s.items);
   const snapshotReady = useTimelineStore((s) => s.snapshotReady);
+  const timelineReadRevision = useSnapshotReadRevision("timeline", agentId);
   const compactBuffer = useTimelineStore((s) => s.compactBuffer);
   const compactEpoch = useTimelineStore((s) => s.compactEpoch);
   const streamingCode = useTimelineStore((s) => s.streamingCode);
@@ -251,19 +316,52 @@ export function useTimeline(
   // Apply each distinct authoritative response once.
   useEffect(() => {
     if (!timelineQuery.data || agentId == null) return;
-    const receipt = headReceipt?.selection === selection && headReceipt !== appliedReceipt.current &&
-      headReceipt.epoch === useTimelineStore.getState().compactEpoch ? headReceipt : null;
+    const rawReceipt = headReceipt?.selection === selection && headReceipt !== appliedReceipt.current ? headReceipt : null;
+    const receipt = rawReceipt !== null && rawReceipt.epoch === useTimelineStore.getState().compactEpoch ? rawReceipt : null;
     const data = receipt?.data ?? timelineQuery.data;
+    const matchedPending = pendingIdleSettle.current?.selection === selection &&
+      rawReceipt !== null && rawReceipt.seq >= pendingIdleSettle.current.minSeq
+      ? pendingIdleSettle.current
+      : null;
+    const settle = receipt !== null ? matchedPending : null;
+    const prevReadRev = lastAppliedReadRevisionRef.current.selection === selection
+      ? lastAppliedReadRevisionRef.current.rev
+      : selection.baseline;
+    const reconcileCompleted = readRevision > prevReadRev;
     const completion = receipt !== null || (readRevision > selection.baseline && qualified !== selection);
-    if (completion || data !== lastAppliedDataRef.current) {
-      const applied = reloadSnapshot(data.items, data.msg_count, data.has_more, data.current_epoch ?? null);
+    let settled = false;
+    if (completion || reconcileCompleted || data !== lastAppliedDataRef.current) {
+      const applied = reloadSnapshot(data.items, data.msg_count, data.has_more, data.current_epoch ?? null, settle?.at);
       if (applied) {
         lastAppliedDataRef.current = data;
         if (receipt) appliedReceipt.current = receipt;
+        if (reconcileCompleted) lastAppliedReadRevisionRef.current = { selection, rev: readRevision };
+        const appliedSeq = receipt !== null && reconcileCompleted && reconcileTimelineSeq > 0
+          ? Math.max(receipt.readSeq, reconcileTimelineSeq)
+          : receipt !== null
+            ? receipt.readSeq
+            : reconcileCompleted && reconcileTimelineSeq > 0
+              ? reconcileTimelineSeq
+              : undefined;
+        if (appliedSeq !== undefined) {
+          completeSnapshotRead(queryClient, "timeline", agentId, appliedSeq, false);
+        } else {
+          completeExternalSnapshotRead(queryClient, "timeline", agentId);
+        }
         if (completion) setQualified(selection);
+        if (settle !== null) {
+          settled = true;
+          pendingIdleSettle.current = null;
+          setIdleSettle((cur) => (cur.waiting ? { ...cur, waiting: false } : cur));
+        }
       }
     }
-  }, [timelineQuery.data, agentId, reloadSnapshot, headReceipt, readRevision, selection, qualified]);
+    if (matchedPending !== null && !settled) {
+      pendingIdleSettle.current = null;
+      useTimelineStore.getState().settleTurn(matchedPending.at);
+      setIdleSettle((cur) => (cur.waiting ? { ...cur, waiting: false } : cur));
+    }
+  }, [timelineQuery.data, agentId, queryClient, reloadSnapshot, headReceipt, readRevision, reconcileTimelineSeq, selection, qualified]);
 
   // -- React Query error → toast + clear partial flags --
   useEffect(() => {
@@ -288,6 +386,12 @@ export function useTimeline(
         compactPending.current = true;
         olderRequest.current?.controller.abort();
         olderRequest.current = null;
+        if (pendingIdleSettle.current !== null) {
+          const at = pendingIdleSettle.current.at;
+          pendingIdleSettle.current = null;
+          useTimelineStore.getState().settleTurn(at);
+          setIdleSettle((cur) => (cur.waiting ? { ...cur, waiting: false } : cur));
+        }
         void queryClient.cancelQueries({ queryKey: ["timeline", agentId], exact: true });
         // meiva:note
         // Same reason the timeline query's own fetch is cancelled above: a
@@ -512,24 +616,40 @@ export function useTimeline(
     requestReconcile();
   }, [agentId, agentHarness, switchThread, requestReconcile]);
 
-  const prevAgentRef = useRef<{ id: number | null; status: string | undefined }>({
-    id: agentId,
-    status: agentStatus,
-  });
   useEffect(function settleOnAgentIdle() {
-    const prev = prevAgentRef.current;
-    prevAgentRef.current = { id: agentId, status: agentStatus };
-    if (agentId === null || agentStatus === undefined || agentStatus === "running") return;
-    const st = useTimelineStore.getState();
-    const transitionedFromRunning = prev.id === agentId && prev.status === "running";
-    if (transitionedFromRunning || (!st.turnActive && hasUnsettledClock(st.items))) {
-      st.settleTurn(wallNow());
-      if (transitionedFromRunning) {
-        void queryClient.invalidateQueries({ queryKey: ["timeline", agentId] });
-      }
+    if (agentId === null || agentStatus === undefined || agentStatus === "running") {
+      pendingIdleSettle.current = null;
+      return;
     }
-  }, [agentId, agentStatus, queryClient, wallNow]);
+    const st = useTimelineStore.getState();
+    if (immediateToken !== handledImmediateToken.current) {
+      handledImmediateToken.current = immediateToken;
+      pendingIdleSettle.current = null;
+      st.settleTurn(wallNow());
+      void queryClient.invalidateQueries({ queryKey: ["timeline", agentId] });
+      return;
+    }
+    if (settlingIdle) {
+      if (pendingIdleSettle.current?.selection === selection) return;
+      pendingIdleSettle.current = { selection, minSeq: fetchSeqRef.current + 1, at: wallNow() };
+      void refetch({ cancelRefetch: true });
+      return;
+    }
+    if (pendingIdleSettle.current !== null) {
+      const at = pendingIdleSettle.current.at;
+      pendingIdleSettle.current = null;
+      st.settleTurn(at);
+      return;
+    }
+    if (!st.turnActive && hasUnsettledClock(st.items)) {
+      st.settleTurn(wallNow());
+    }
+  }, [agentId, agentStatus, immediateToken, queryClient, refetch, selection, settlingIdle, wallNow]);
 
+  const readSnapshotRevision = useCallback(
+    (id: number) => readSnapshotWatermark(queryClient, "timeline", id),
+    [queryClient],
+  );
   const selected = activeThreadId === agentId;
   const retained = selected || agentId === null ? undefined : queryClient.getQueryData<ReadingWindow>(["timeline-reading-window", agentId]);
   return {
@@ -539,6 +659,9 @@ export function useTimeline(
     connectionState,
     turnActive: selected && turnActive,
     awaitingPickup: selected && awaitingPickup(turnRunning, arrivedInboundIds, items),
+    settlingIdle: selected && settlingIdle,
+    snapshotRevision: selected && agentId !== null ? timelineReadRevision : 0,
+    readSnapshotRevision,
     sourceReady: selected && qualified === selection && snapshotReady,
     isLoading: timelineQuery.isLoading || (agentId !== null && !timelineQuery.error && (qualified !== selection || !snapshotReady)),
     isRefetching: timelineQuery.isRefetching || isReconciling,

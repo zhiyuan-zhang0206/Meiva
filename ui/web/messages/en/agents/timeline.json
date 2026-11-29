@@ -10,6 +10,7 @@
   "runningFor": "Running for {duration}",
   "output": "Output",
   "workingFor": "Working for {duration}",
+  "workingElapsedSinceSend": "Elapsed since send",
   "workActivity": "Context",
   "worked": "Worked",
   "workedFor": "Worked for {duration}",

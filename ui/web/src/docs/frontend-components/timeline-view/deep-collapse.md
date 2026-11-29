@@ -139,3 +139,38 @@ disclosure chevron, and expanded summary remain unshimmered.
 ## Relationship to Other Nodes
 
 - [Timeline View](timeline-view.md) — the renderer whose turn grouping and expansion this node owns.
+
+
+### Work around a browser send
+
+The work slot is keyed to the submitted human row from its first paint and sits
+after the latest human row of its stretch, so a message sent while the agent is
+busy lands above the Working row. Before details arrive the slot displays one
+noninteractive Working row whose live clock reads elapsed time since Send. An
+unclaimed busy follow-up stays at the tail after any earlier reply rather than
+splicing above it, and once the first turn's reply lands, the follow-up owns a
+continuous Working slot until its own reply swaps into that slot.
+
+A reply mounts once its repaired Markdown holds a character that draws as text.
+An empty start, whitespace, a pending visibility prefix, or bare syntax such as
+`**` or a fence opener leaves the Working row in place. When a reply arrives with
+no detail before it, the reply takes over the slot's key and position, so the
+Working row and the reply's first text swap in one commit at one vertical
+position. A settled direct reply leaves no Worked row, live, after idle, and
+after reload. An external harness's live overlay reply and the transcript row
+that retires it render in the same slot.
+
+Observable reasoning, tools, and system notes keep the slot as the expandable
+Work group, and the reply follows it. The group leaves live Working and settles
+to Context or Worked in the same commit as the first drawable reply text, rather
+than waiting for idle. When roster status leaves running before the final reply
+lands over SSE, idle settlement waits for the post-idle timeline fetch so the
+reply and turn settlement apply in one store update with no blank gap or empty
+Context flash. Once the reply settles, Worked uses the union of recorded
+provider and tool execution intervals when the native runner supplies them.
+This excludes queue time, gaps, and duplicates where one provider call produced
+several rows. Other detail blocks, including every external harness, retain the
+existing active-segment calculation. Detail that first appears after the reply
+is already shown inserts the Worked row above it, which moves the reply down by
+one header row; live reasoning overlays normally arrive before the reply, so
+this happens only when a harness records reasoning it did not stream.

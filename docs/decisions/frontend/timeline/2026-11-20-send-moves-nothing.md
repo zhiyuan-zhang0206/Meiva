@@ -1,5 +1,8 @@
 # A send moves nothing; the pending strip floats in the bottom gap
 
+The send placement in this decision was superseded on 2026-11-28. See the
+[current sending and bottom edge behavior](../../../../ui/web/src/docs/frontend-components/timeline-view/send-anchor.md).
+
 ## Context
 
 From 2026-11-16 a send parked the reader's message at the reading offset. A

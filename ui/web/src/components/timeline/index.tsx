@@ -46,6 +46,9 @@ interface Props {
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
   footer?: ReactNode;
   bottomOverlayHeight?: number;
+  measureBottomOverlayHeight?: () => number;
+  localSendTarget?: { itemId: string; rowItemId?: string; token: number };
+  workingStartedAt?: number;
   items: BackendTimelineItem[];
   compactBuffer?: CompactTransitionBuffer | null;
   threadKey?: string;
@@ -113,6 +116,9 @@ export const TimelineView = memo(function TimelineView({
   onQuote,
   footer,
   bottomOverlayHeight = 0,
+  measureBottomOverlayHeight,
+  localSendTarget,
+  workingStartedAt,
 }: Props) {
   const t = useTranslations("timeline");
   const [quoteRequest, setQuoteRequest] = useState<{ quote: Quote; pages: number } | null>(null);
@@ -134,8 +140,8 @@ export const TimelineView = memo(function TimelineView({
   );
 
   // meiva:note
-  // Load-bearing although this ref is never read: the `<div>` it is attached to
-  // below is what the log's bottom padding applies above. Without that element
+  // The `<div>` at the end of the log also marks the last content box. It
+  // keeps the log's bottom padding inside the scroll range. Without that element
   // the last row overflows the log by exactly that padding and the gap above the
   // composer's rule silently falls to the composer's share alone (measured
   // 10px → 4px at 1440x900 with it removed). Delete it only together with a
@@ -146,6 +152,8 @@ export const TimelineView = memo(function TimelineView({
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const overlaySlackRef = useRef<HTMLDivElement>(null);
+  const sendReserveRef = useRef<HTMLDivElement>(null);
+  const [placedSendToken, setPlacedSendToken] = useState<number | null>(null);
 
   const { turnOverrides, toggleTurn, overrides, toggleExpanded } = useTimelineExpansion({ scrollMemoryKey, threadKey });
   const thresholds = useStickyThresholds();
@@ -167,8 +175,13 @@ export const TimelineView = memo(function TimelineView({
   const pinnedHeadRef = useRef(pinnedHeadIds);
   useLayoutEffect(() => { pinnedHeadRef.current = pinnedHeadIds; });
   const pinnedHead = useCallback((id: string) => pinnedHeadRef.current.has(id), []);
+  const footerRef = useRef<HTMLDivElement>(null);
+  const measureSendOverlayHeight = measureBottomOverlayHeight
+    ? () => measureBottomOverlayHeight() + (footerRef.current?.offsetHeight ?? 0)
+    : undefined;
   const { controls, atEnd } = useViewportAnchor({
-    wrapperRef, viewportRef, contentRef, overlaySlackRef, thresholds,
+    wrapperRef, viewportRef, contentRef, endRef, overlaySlackRef, sendReserveRef, thresholds,
+    measureBottomOverlayHeight: measureSendOverlayHeight,
     onChange: onAnchorChange, onUnresolved, pinnedHead, onFree, onRideEnd, viewportObserverFactory,
   });
 
@@ -176,7 +189,6 @@ export const TimelineView = memo(function TimelineView({
   // The floating bottom overlay's height (optional footer plus grown composer/pending dock above the
   // resting band) drives the arrow's offset and the manual scroll slack below the log without
   // resizing the log itself, so growing overlays cover rows instead of pushing them up.
-  const footerRef = useRef<HTMLDivElement>(null);
   const hasFooter = footer !== undefined;
   const normalizedOverlayHeight = Math.max(0, Math.ceil(bottomOverlayHeight));
   useLayoutEffect(() => {
@@ -189,10 +201,10 @@ export const TimelineView = memo(function TimelineView({
       const slack = overlaySlackRef.current;
       const slackChanged = slack !== null && slack.style.height !== next;
       const varChanged = wrapper.style.getPropertyValue(FOOTER_HEIGHT_VAR) !== next;
-      if (!slackChanged && !varChanged) return;
+      if (!slackChanged && !varChanged) return false;
       wrapper.style.setProperty(FOOTER_HEIGHT_VAR, next);
       if (slack) slack.style.height = next;
-      controls.apply();
+      return true;
     };
     sync();
     const node = footerRef.current;
@@ -201,7 +213,9 @@ export const TimelineView = memo(function TimelineView({
         if (!hasFooter && normalizedOverlayHeight === 0) wrapper.style.removeProperty(FOOTER_HEIGHT_VAR);
       };
     }
-    const observer = new ResizeObserver(sync);
+    const observer = new ResizeObserver(() => {
+      if (sync()) controls.apply();
+    });
     observer.observe(node);
     return () => {
       observer.disconnect();
@@ -219,7 +233,7 @@ export const TimelineView = memo(function TimelineView({
     const fill = coldFill.current;
     const viewport = controls.viewport();
     if (!fill.open || loading || !viewport || viewport.clientHeight <= 0 || !hasMoreOlder || !onLoadOlder) return false;
-    if (viewport.scrollHeight - controls.overlaySlackHeight() > viewport.clientHeight) return false;
+    if (viewport.scrollHeight - controls.overlaySlackHeight() - controls.sendReserveHeight() > viewport.clientHeight) return false;
     const inFlight = loadingOlder || (fill.requested !== null && fill.requested === (findOldestTimelineCursor(canonicalItems)?.item_id ?? null));
     return fill.pages < COLD_FILL_MAX_PAGES || inFlight;
   }, [canonicalItems, controls, hasMoreOlder, loading, loadingOlder, onLoadOlder]);
@@ -255,7 +269,16 @@ export const TimelineView = memo(function TimelineView({
     store.trimOldestWhileFollowing(retainedItemsMax);
   }, [controls, retainedItemsMax, threadKey]);
   handlers.current = { onChange: placement.onAnchorChange, onUnresolved: placement.onUnresolved, onFree: placement.onFree, onRideEnd: trimWhileFollowing };
-  const { visible, scopeValue: imageScope } = useTimelineInitialImageGate(threadKey, placement.visible);
+  const hasLocalPlacement = placedSendToken !== null;
+  const { visible, scopeValue: imageScope } = useTimelineInitialImageGate(threadKey, placement.visible, hasLocalPlacement);
+  const pendingSend = localSendTarget?.token !== placedSendToken ? localSendTarget : undefined;
+  const settleLocalSend = placement.settleLocalSend;
+  useLayoutEffect(() => {
+    if (!pendingSend || !controls.placeLocalSend(pendingSend.itemId)) return;
+    coldFill.current.open = false;
+    settleLocalSend();
+    setPlacedSendToken(pendingSend.token);
+  }, [controls, items, pendingSend, settleLocalSend]);
   // meiva:note
   // The writer applies after placement has seen this commit's rows and before the window measures it.
   useLayoutEffect(() => {
@@ -268,6 +291,11 @@ export const TimelineView = memo(function TimelineView({
     onOpeningShown?.();
   });
 
+  const localItemId = localSendTarget?.rowItemId ?? localSendTarget?.itemId;
+  const localRow = localSendTarget && (pendingSend || placement.pin?.itemId === localItemId)
+    ? items.find((item) => item.kind === "inbound_chat" && item.browser_send_id === localSendTarget.itemId)
+    : undefined;
+  const pin = localRow ? { itemId: localRow.item_id, rank: rankOf(localRow, compactBuffer) } : placement.pin;
   const isFollowing = useCallback(() => controls.current()?.kind === "tail", [controls]);
   const { groups, groupEntries, virtualEnabled, virtualRange, rowRange } = useTimelineGroupWindow({
     canonicalItems,
@@ -280,7 +308,7 @@ export const TimelineView = memo(function TimelineView({
     viewportRef,
     contentRef,
     isFollowing,
-    pin: placement.pin,
+    pin,
   });
 
   useLayoutEffect(() => {
@@ -339,7 +367,7 @@ export const TimelineView = memo(function TimelineView({
       return;
     }
     fill.sawLoading = false;
-    if (viewport.scrollHeight - controls.overlaySlackHeight() > viewport.clientHeight || fill.pages >= COLD_FILL_MAX_PAGES || !hasMoreOlder || !onLoadOlder) {
+    if (viewport.scrollHeight - controls.overlaySlackHeight() - controls.sendReserveHeight() > viewport.clientHeight || fill.pages >= COLD_FILL_MAX_PAGES || !hasMoreOlder || !onLoadOlder) {
       fill.open = false;
       return;
     }
@@ -370,10 +398,6 @@ export const TimelineView = memo(function TimelineView({
   // The arrow rides to the tail and follows it.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
   const handleScrollToBottom = useCallback(() => {
-    const viewport = controls.viewport();
-    if (!viewport) return;
-    const end = viewport.scrollHeight - viewport.clientHeight;
-    if (end - viewport.scrollTop <= 1) return;
     controls.place(TAIL, { smooth: true });
   }, [controls]);
 
@@ -416,7 +440,7 @@ export const TimelineView = memo(function TimelineView({
     setTurnAnnouncement(turnActive ? t("agentResponding") : t("agentResponseComplete"));
   }
 
-  const showRing = loading || !visible;
+  const showRing = !visible || (loading && !hasLocalPlacement);
   return (
     <TimelineImageScope value={imageScope}>
     <QuoteNavigation.Provider value={navigateQuote}>
@@ -471,6 +495,7 @@ export const TimelineView = memo(function TimelineView({
               turnActive={turnActive}
               loading={showRing || readerLoadingOlder}
               lastEventAt={lastEventAt}
+              workingStartedAt={workingStartedAt}
               overrides={overrides}
               toggleExpanded={toggleExpanded}
               toggleTurn={handleToggleTurn}
@@ -484,6 +509,7 @@ export const TimelineView = memo(function TimelineView({
             <div ref={endRef} />
           </div>
           <div ref={overlaySlackRef} data-timeline-overlay-slack aria-hidden="true" />
+          <div ref={sendReserveRef} data-timeline-spacer="send" aria-hidden="true" />
         </div>
       </ScrollArea>
       {footer === undefined ? null : (

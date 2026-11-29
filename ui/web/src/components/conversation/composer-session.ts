@@ -129,10 +129,11 @@ export function resolveSendAttempt(
   fileIds: string[],
   mintClientMessageId: () => string,
   quote?: Quote,
+  fresh = false,
 ): SendAttempt {
   const signature = JSON.stringify(quote ? [sendingAgentId, content, fileIds, quote] : [sendingAgentId, content, fileIds]);
   let candidate = current;
-  if (candidate?.signature !== signature && sendingAgentId != null) {
+  if (!fresh && candidate?.signature !== signature && sendingAgentId != null) {
     const persisted = readSendAttempt(session, sendingAgentId);
     candidate = persisted?.signature === signature ? persisted : null;
   }

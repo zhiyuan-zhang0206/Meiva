@@ -10,6 +10,7 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { isEphemeralMarkerId, isLiveOverlayId } from "@/lib/fold";
 import { EXTERNAL_AGENT_PREFIX } from "@/lib/format/inbound-source";
 import { orderSdkCalls, type SdkCall } from "@/lib/format/item-summary";
+import { repairStreamingMarkdown } from "@/lib/markdown/streaming-repair";
 import enMessages from "../../../../messages/en";
 
 import { classifyMarker, HARNESS_SWITCH_SOURCE, isSilentMarker } from "./marker-classify";
@@ -77,11 +78,23 @@ export function isRenderedKind(kind: string): boolean {
 // mounting empty vertical padding gaps. NoteTag markers are NOT here - every
 // note the agent read now renders (user ruling 2026-11-09).
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
+const MARKDOWN_SYNTAX_OR_SPACE = /^[\s#*_~`>|+=-]*$/u;
+const FENCE_OPEN_ONLY = /^\s*(?:`{3,}|~{3,})[^\n]*\n?\s*$/u;
+
+export function hasDrawableReplyText(item: BackendTimelineItem): boolean {
+  const streaming = Boolean(item.partial) || item.rawChatPayload !== undefined;
+  if (!streaming) return item.payload.trim().length > 0;
+  if (MARKDOWN_SYNTAX_OR_SPACE.test(item.payload) || FENCE_OPEN_ONLY.test(item.payload)) return false;
+  const repaired = repairStreamingMarkdown(item.payload);
+  return !MARKDOWN_SYNTAX_OR_SPACE.test(repaired) && !FENCE_OPEN_ONLY.test(repaired);
+}
+
 export function isSilentTimelineItem(item: BackendTimelineItem): boolean {
   if (!isRenderedKind(item.kind)) return true;
   if (item.kind === "system_marker" && isSilentMarker(item.source, item.payload)) {
     return true;
   }
+  if (item.kind === "agent_chat" && !hasDrawableReplyText(item)) return true;
   if (
     item.kind === "inbound_chat" &&
     item.source === "user" &&
@@ -454,6 +467,26 @@ function summarizeActiveTiming(items: readonly BackendTimelineItem[]): {
     priorActiveMs: sumMeasuredActiveMs(segments),
     liveSegmentStartMs: null,
   };
+}
+
+export function measuredWorkDuration(items: readonly BackendTimelineItem[]): number | null {
+  const recorded = items.filter((item) => !item.partial && !isLiveOverlayId(item.item_id));
+  if (!recorded.some((item) => item.model_call_ms != null)) return null;
+  const intervals = recorded.flatMap((item) => {
+    const duration = item.model_call_ms ?? (item.kind === "code_output" ? item.exec_ms : null);
+    const end = parseTimestampMs(item.created_at);
+    return duration != null && Number.isFinite(duration) && duration >= 0 && end !== null
+      ? [{ start: end - duration, end }]
+      : [];
+  }).sort((left, right) => left.start - right.start);
+  if (intervals.length === 0) return null;
+  let duration = 0;
+  let latestEnd = Number.NEGATIVE_INFINITY;
+  for (const interval of intervals) {
+    duration += Math.max(0, interval.end - Math.max(latestEnd, interval.start));
+    latestEnd = Math.max(latestEnd, interval.end);
+  }
+  return duration;
 }
 
 export function summarizeTurn(items: readonly BackendTimelineItem[]): TurnSummary {

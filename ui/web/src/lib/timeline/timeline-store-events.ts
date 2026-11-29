@@ -90,6 +90,7 @@ export interface TimelineState {
     msg_count: number,
     hasMoreOlder: boolean,
     currentEpoch?: number | null,
+    settleNowMs?: number,
   ) => boolean;
 
   switchThread: (

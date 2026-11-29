@@ -1,5 +1,6 @@
 "use client";
 
+import type { LocalSendRequest } from "@/lib/composer/use-local-sends";
 import type { Quote } from "@/lib/contracts/types";
 
 import { useQuery } from "@tanstack/react-query";
@@ -64,6 +65,26 @@ import {
 const COMPOSER_BAND_CLASS = "border-t border-border pt-3 pb-6";
 const COMPOSER_BAND_ROW_CLASS = "min-h-9";
 
+import type { BrowserStorage } from "@/lib/browser/browser";
+
+export function clearPersistedSend(
+  session: BrowserStorage,
+  agentId: number,
+  clientMessageId: string,
+  content: string,
+  quote?: Quote,
+): void {
+  if (readSendAttempt(session, agentId)?.clientMessageId === clientMessageId) {
+    removeSession(session, sendAttemptKey(agentId));
+  }
+  if (content && readSession(session, draftKey(agentId))?.trim() === content) {
+    removeSession(session, draftKey(agentId));
+  }
+  if (quote && JSON.stringify(readQuote(session, agentId)) === JSON.stringify(quote)) {
+    removeSession(session, quoteKey(agentId));
+  }
+}
+
 export type ComposerMode = "disabled" | "idle" | "busy";
 export type { StageQueueBatch } from "@/components/conversation/composer-uploads";
 
@@ -76,6 +97,7 @@ interface Props {
   mode: ComposerMode;
   children?: React.ReactNode;
   onSend: (content: string, fileIds: string[], clientMessageId: string, quote?: Quote) => Promise<boolean>;
+  onLocalSend?: (request: LocalSendRequest) => Promise<boolean>;
   quoteSelection?: { quote: Quote; revision: number } | null;
   onStop: () => void;
   onUploadFiles?: (files: File[]) => void;
@@ -95,6 +117,7 @@ export function Composer({
   diagnostics,
   mode,
   onSend,
+  onLocalSend,
   onStop,
   quoteSelection,
   onUploadFiles,
@@ -150,7 +173,7 @@ export function Composer({
   // readOnly/disabled state: on Android that tears down the IME connection and
   // the next voice/paste commit is lost silently.
   // meiva:link ui/web/src/docs/frontend-components/frontend-components.md
-  const composerLocked = sending;
+  const composerLocked = sending && !onLocalSend;
 
   const {
     attachments,
@@ -239,6 +262,7 @@ export function Composer({
     ta.setSelectionRange(pos, pos);
   }, [value, caret]);
 
+  const retainedDraftsRef = useRef(new Map<number, string>());
   const valueRef = useRef(value);
   useEffect(() => {
     valueRef.current = value;
@@ -250,7 +274,7 @@ export function Composer({
       const trimmed = snapshot.trim();
       if (trimmed) {
         writeSession(session, draftKey(prevId), snapshot);
-      } else {
+      } else if (!retainedDraftsRef.current.has(prevId)) {
         removeSession(session, draftKey(prevId));
       }
     }
@@ -269,17 +293,21 @@ export function Composer({
     if (agentId == null) return;
     const trimmed = value.trim();
     if (trimmed) {
+      retainedDraftsRef.current.delete(agentId);
       writeSession(session, draftKey(agentId), value);
-    } else {
+    } else if (!retainedDraftsRef.current.has(agentId)) {
       removeSession(session, draftKey(agentId));
     }
   }, [value, agentId, session]);
 
   const send = async (content: string, fileIds: string[]) => {
-    if (sendingRef.current) return;
-    sendingRef.current = true;
-    setSending(true);
     const sendingAgentId = agentId;
+    const optimistic = onLocalSend !== undefined && sendingAgentId !== null;
+    if (!optimistic && sendingRef.current) return;
+    if (!optimistic) {
+      sendingRef.current = true;
+      setSending(true);
+    }
     const sendingQuote = quote;
     const accepted = acceptedCandidate.current;
     let activeAttempt: SendAttempt | null = null;
@@ -290,17 +318,36 @@ export function Composer({
         sendingAgentId,
         content,
         fileIds,
-        client.newOperationKey,
+        optimistic ? () => `web-send:${client.newOperationKey()}` : client.newOperationKey,
         sendingQuote ?? undefined,
+        optimistic && sendAttemptRef.current === null,
       );
       activeAttempt = attempt;
       sendAttemptRef.current = attempt;
+      let localDelivery: Promise<boolean> | undefined;
       if (sendingAgentId != null) {
-        writeSession(session, sendAttemptKey(sendingAgentId), JSON.stringify(attempt));
-        markMessageSent(sendingAgentId, wallNow());
+        const sentAt = wallNow();
+        if (optimistic) {
+          const files = attachments.filter((entry) => entry.fileId !== null && fileIds.includes(entry.fileId));
+          writeSession(session, sendAttemptKey(sendingAgentId), JSON.stringify(attempt));
+          if (content) writeSession(session, draftKey(sendingAgentId), content);
+          if (sendingQuote) writeSession(session, quoteKey(sendingAgentId), JSON.stringify(sendingQuote));
+          retainedDraftsRef.current.set(sendingAgentId, attempt.clientMessageId);
+          localDelivery = onLocalSend({ ...attempt, agentId: sendingAgentId, sentAt, files });
+          sendAttemptRef.current = null;
+          setValue("");
+          setQuote(null);
+          setCaret(0);
+          clearSubmittedAttachments();
+        } else {
+          writeSession(session, sendAttemptKey(sendingAgentId), JSON.stringify(attempt));
+          markMessageSent(sendingAgentId, sentAt);
+        }
       }
       let ok = false;
-      if (fileIds.length > 0 && sendingAgentId != null) {
+      if (localDelivery) {
+        ok = await localDelivery;
+      } else if (fileIds.length > 0 && sendingAgentId != null) {
         try {
           const accepted = await client.submitUploadedFiles(
             sendingAgentId,
@@ -336,23 +383,42 @@ export function Composer({
               consumed: true,
             });
           }
-          setValue((current) => (current.trim() === content ? "" : current));
-          if (quoteRef.current === sendingQuote) setQuote(null);
-          setCaret(0);
-          clearSubmittedAttachments();
+          if (!optimistic) {
+            setValue((current) => (current.trim() === content ? "" : current));
+            if (quoteRef.current === sendingQuote) setQuote(null);
+            setCaret(0);
+            clearSubmittedAttachments();
+          }
         }
         if (sendingAgentId != null) {
-          removeSession(session, draftKey(sendingAgentId));
-          if (JSON.stringify(readQuote(session, sendingAgentId)) === JSON.stringify(sendingQuote)) {
+          if (retainedDraftsRef.current.get(sendingAgentId) === attempt.clientMessageId) {
+            retainedDraftsRef.current.delete(sendingAgentId);
+          }
+          if (!optimistic || readSession(session, draftKey(sendingAgentId))?.trim() === content) {
+            removeSession(session, draftKey(sendingAgentId));
+          }
+          if (sendingQuote && JSON.stringify(readQuote(session, sendingAgentId)) === JSON.stringify(sendingQuote)) {
             removeSession(session, quoteKey(sendingAgentId));
           }
-          removeSession(session, sendAttemptKey(sendingAgentId));
+          const persisted = readSendAttempt(session, sendingAgentId);
+          if (!optimistic || persisted?.clientMessageId === attempt.clientMessageId) {
+            removeSession(session, sendAttemptKey(sendingAgentId));
+          }
         }
         if (isAttempt(sendAttemptRef.current, attempt.clientMessageId)) {
           sendAttemptRef.current = null;
         }
       } else if (sendingAgentId != null) {
-        clearMessageSent(sendingAgentId);
+        if (optimistic) {
+          if (content && !readSession(session, draftKey(sendingAgentId))) {
+            writeSession(session, draftKey(sendingAgentId), content);
+          }
+          if (sendingQuote && !readQuote(session, sendingAgentId)) {
+            writeSession(session, quoteKey(sendingAgentId), JSON.stringify(sendingQuote));
+          }
+        } else {
+          clearMessageSent(sendingAgentId);
+        }
       }
     } catch (error: unknown) {
       if (!(error instanceof MessageDeliveryUnknownError)) {
@@ -360,8 +426,10 @@ export function Composer({
         throw error;
       }
     } finally {
-      sendingRef.current = false;
-      setSending(false);
+      if (!optimistic) {
+        sendingRef.current = false;
+        setSending(false);
+      }
     }
   };
 

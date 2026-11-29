@@ -20,7 +20,7 @@ function item(
     item_id: id,
     kind,
     source,
-    payload: "",
+    payload: kind === "agent_chat" ? "reply" : "",
     created_at: "2026-07-21T00:00:00Z",
     inbound_id: null,
     show_timestamp: true,

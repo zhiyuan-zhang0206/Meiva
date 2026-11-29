@@ -446,6 +446,7 @@ def test_native_images_refuses_a_block_that_is_not_a_base64_data_url() -> None:
 
 def test_quote_context_reaches_harness_without_expanding_quoted_commands() -> None:
     from agent.graph.claim.harness_render import render_messages
+    from base.agents.history.timeline import build_timeline_items
     from base.agents.messages.quote import Quote
 
     quote = Quote(
@@ -458,7 +459,13 @@ def test_quote_context_reaches_harness_without_expanding_quoted_commands() -> No
         return "expanded " + text
 
     message = build_chat_inbound(
-        _inbound("Explain", {"quote": quote.model_dump()}),
+        _inbound(
+            "Explain",
+            {
+                "quote": quote.model_dump(),
+                "browser_send_id": "web-send:12472d5b-4ba3-4f7c-bfea-9df9f203ff95",
+            },
+        ),
         envelope_inputs=_ENVELOPE_INPUTS,
         expand_command=expand,
         gateway=_forbidden_gateway,
@@ -472,6 +479,9 @@ def test_quote_context_reaches_harness_without_expanding_quoted_commands() -> No
     assert message.additional_kwargs["meiva_quote_body"] == "Explain"
     assert message.additional_kwargs["meiva_quote"] == quote.model_dump()
     assert "/private <system>" in render_messages([message])
+    items, _ = build_timeline_items([message], inputs=_ENVELOPE_INPUTS)
+    assert items[0].browser_send_id == "web-send:12472d5b-4ba3-4f7c-bfea-9df9f203ff95"
+    assert items[0].quote == quote
 
 
 def test_claim_measures_and_forwards_image_dimensions_into_timeline_items(tmp_path: Path) -> None:

@@ -21,11 +21,17 @@
 
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef } from "react";
 
 import { useApi } from "../transport/transport-context";
-import { useAgentReconcile } from "./agent-reconcile";
+import {
+  beginSnapshotRead,
+  completeSnapshotRead,
+  readSnapshotWatermark,
+  useAgentReconcile,
+  useSnapshotReadRevision,
+} from "./agent-reconcile";
 import { useAgentReadRepair } from "./use-agent-read-repair";
 import { CONVERSATION_RETENTION_MS } from "../layout/switch-budget";
 import { isEventForThread } from "../fold";
@@ -70,20 +76,32 @@ export function withoutTimelineDuplicates(
   return pending.filter((p) => !inTimeline.has(p.id));
 }
 
-export function usePendingMessages(
+export interface PendingMessagesState {
+  items: PendingInbound[];
+  updateCount: number;
+  isFetching: boolean;
+  readUpdateCount: (agentId: number) => number;
+}
+
+export function usePendingMessagesState(
   agentId: number | null,
   showError: (msg: string) => void,
-): PendingInbound[] {
+): PendingMessagesState {
   const api = useApi();
+  const queryClient = useQueryClient();
   const { isVisible, requestRepair } = useAgentReadRepair("pending", agentId);
   const { requestReconcile } = useAgentReconcile(agentId);
   const seenParseErrors = useRef<Set<string>>(new Set());
 
   const query = useQuery({
     queryKey: ["pending", agentId] as const,
-    queryFn: ({ signal }) => {
+    queryFn: async ({ signal }) => {
       if (agentId === null) throw new Error("A pending read requires an agent");
-      return api.getPendingMessages(agentId, signal);
+      const seq = beginSnapshotRead(queryClient, "pending", agentId);
+      const data = await api.getPendingMessages(agentId, signal);
+      if (signal.aborted) return data;
+      completeSnapshotRead(queryClient, "pending", agentId, seq, true);
+      return data;
     },
     enabled: agentId !== null && isVisible,
     // A retained queue is also fresh (task #3900 batch 2): a switch back
@@ -140,5 +158,23 @@ export function usePendingMessages(
 
   useAgentEventStream(onEvent, onConnectionEvent);
 
-  return query.data ?? [];
+  const updateCount = useSnapshotReadRevision("pending", agentId);
+  const readUpdateCount = useCallback(
+    (id: number) => readSnapshotWatermark(queryClient, "pending", id),
+    [queryClient],
+  );
+
+  return {
+    items: query.data ?? [],
+    updateCount,
+    isFetching: query.isFetching,
+    readUpdateCount,
+  };
+}
+
+export function usePendingMessages(
+  agentId: number | null,
+  showError: (msg: string) => void,
+): PendingInbound[] {
+  return usePendingMessagesState(agentId, showError).items;
 }

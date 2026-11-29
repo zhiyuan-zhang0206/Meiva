@@ -25,6 +25,8 @@ export type BackendTimelineItem = Omit<
 
   readonly execStartedAt?: number;
   readonly execElapsedMs?: number;
+  readonly startsLocalWork?: boolean;
+  readonly localSend?: { readonly state: "sending" | "accepted" | "failed" | "unknown" };
   readonly rawChatPayload?: string;
   readonly nonHumanWake?: boolean;
   readonly explicitVisibility?: boolean;
