@@ -383,6 +383,14 @@ BEGIN
         RAISE EXCEPTION 'runner failed to register the transfer wake for its committed placement';
     END IF;
 END $$;
+
+TRUNCATE agents_meta CASCADE;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM runtime_transfer_results) THEN
+        RAISE EXCEPTION 'test isolation did not clear forward transfer results';
+    END IF;
+END $$;
 SQL
 
 echo "ok migrations apply + trigger smoke passed ($TEST_DB)"
