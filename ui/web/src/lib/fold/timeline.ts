@@ -59,8 +59,8 @@
 
 import { DISPLAY_TO_USER, HIDE_FROM_USER, USER_REPLY_HEADER } from "../contracts/constants-generated";
 import type { BackendTimelineItem, ChatStartEvent, SystemEvent } from "../contracts/types";
-import { parseItemId, sortByItemId } from "./item-id";
-import { isLiveOverlayId } from "./overlay-id";
+import { parseItemId } from "./item-id";
+import { isLiveOverlayId, sortPreservingEphemeralMarkers } from "./overlay-id";
 
 export { parseItemId, parseItemIdParts, sortByItemId, type ItemIdParts } from "./item-id";
 
@@ -693,9 +693,10 @@ export function mergeSnapshotWithStreaming(
     if (it.llmWaiting === true) return parsed[0] >= msg_count;
     return parsed[0] === msg_count;
   });
-  // Sort by item_id's msg_idx.block_idx — ephemeral markers go through the
-  // parseItemId null path and land at the end, preserving event ordering.
-  const merged = sortByItemId([...committedById.values(), ...clientExtras]);
+  // Sort committed and streaming items by canonical item_id while keeping
+  // ephemeral `_marker.*` items anchored at their original inline position in
+  // `prev` instead of floating them past newer messages to the tail.
+  const merged = sortPreservingEphemeralMarkers([...committedById.values(), ...clientExtras], prev);
   // Shallow compare: if merged and prev have the same length and matching
   // references at each position, return prev so Zustand setState sees the
   // same reference and short-circuits, skipping a React re-render.

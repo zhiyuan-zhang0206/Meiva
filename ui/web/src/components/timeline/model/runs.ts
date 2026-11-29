@@ -7,7 +7,7 @@
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
-import { isLiveOverlayId } from "@/lib/fold";
+import { isEphemeralMarkerId, isLiveOverlayId } from "@/lib/fold";
 import { EXTERNAL_AGENT_PREFIX } from "@/lib/format/inbound-source";
 import { orderSdkCalls, type SdkCall } from "@/lib/format/item-summary";
 import enMessages from "../../../../messages/en";
@@ -351,10 +351,15 @@ function hasMeasuredDuration(items: readonly BackendTimelineItem[]): boolean {
   );
 }
 
+function isTimingExcludedMarker(it: BackendTimelineItem): boolean {
+  return isNonWakeMarker(it) || isEphemeralMarkerId(it.item_id);
+}
+
 // meiva:link ui/web/src/docs/frontend-state/timeline-cache.md
 function timedBasis(items: readonly BackendTimelineItem[]): readonly BackendTimelineItem[] {
-  const recorded = items.filter((it) => !isLiveOverlayId(it.item_id));
-  return recorded.some((it) => itemStartMs(it) !== null) ? recorded : items;
+  const work = items.filter((it) => !isTimingExcludedMarker(it));
+  const recorded = work.filter((it) => !isLiveOverlayId(it.item_id));
+  return recorded.some((it) => itemStartMs(it) !== null) ? recorded : work;
 }
 
 function computeSegment(seg: ActiveSegment): ComputedSegment {
@@ -371,7 +376,11 @@ function computeSegment(seg: ActiveSegment): ComputedSegment {
     }
   }
 
-  const settledItems = items.filter((it) => !it.llmWaiting);
+  const endBasis = items.filter((it) => !it.llmWaiting);
+  const closingMarkers = seg.items.filter(
+    (it) => isTurnClosingMarker(it) && !isEphemeralMarkerId(it.item_id),
+  );
+  const settledItems = closingMarkers.length > 0 ? [...endBasis, ...closingMarkers] : endBasis;
   let endMs: number | null = null;
   if (settledItems.length > 0) {
     const lastEnd = itemEndMs(settledItems[settledItems.length - 1]);
