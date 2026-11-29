@@ -30,7 +30,7 @@ describe("detail-block duration display", () => {
     expect(header.textContent).toContain("Working for 2s");
     expect(screen.queryByTestId("turn-toggle")).toBeNull();
 
-    for (const pending of ["", "  \n", "**", "```", "![alt](https://exa"]) {
+    for (const pending of ["", "  \n", "**", "```", "```py\n", "![alt](https://exa"]) {
       rerender(<TimelineView items={[accepted, reply(pending)]} turnActive workingStartedAt={sentAt} />);
       expect(screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]")).toBe(slot);
       expect(document.querySelector('[data-item-id="2.0"]')).toBeNull();
@@ -50,6 +50,9 @@ describe("detail-block duration display", () => {
     render(<TimelineView items={settled} />);
     expect(screen.queryByTestId("worked-activity-window")).toBeNull();
     expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+
+    render(<TimelineView items={[accepted, makeItem({ kind: "agent_chat", item_id: "3.0", payload: "---" })]} />);
+    expect(document.querySelector('[data-item-id="3.0"]')).not.toBeNull();
   });
 
   it("hands an external harness's live reply to its transcript row inside the same slot", () => {
@@ -134,6 +137,50 @@ describe("detail-block duration display", () => {
     const failedSecond = { ...secondLocal, localSend: { state: "failed" as const } };
     rerender(<TimelineView items={[first, reply1, failedSecond]} turnActive workingStartedAt={sentAt1} />);
     expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+  });
+
+  it("does not prematurely settle Turn 1 or flash Context when a busy local send arrives during llmWaiting or reasoning", () => {
+    const sentAt = Date.now() - 3_000;
+    const first = {
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "10.0", payload: "first", created_at: new Date(sentAt).toISOString() }),
+      browser_send_id: "web-send:t1", startsLocalWork: true,
+    };
+    const waiting = { ...makeItem({ kind: "agent_reasoning", item_id: "11.0", payload: "" }), llmWaiting: true, partial: true };
+    const busyLocal = {
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "_local.t2", payload: "second", created_at: new Date(sentAt + 500).toISOString() }),
+      browser_send_id: "web-send:t2", localSend: { state: "accepted" as const },
+    };
+
+    const { rerender } = render(<TimelineView items={[first, waiting, busyLocal]} turnActive workingStartedAt={sentAt} />);
+    expect(screen.getAllByTestId("pending-live-activity-window")).toHaveLength(1);
+    expect(screen.getByTestId("pending-live-activity-window").textContent).toContain("Working for 3s");
+    expect(screen.queryByText("Context")).toBeNull();
+
+    const reasoning = makeItem({ kind: "agent_reasoning", item_id: "11.0", payload: "thinking deeply", reasoningStartedAt: sentAt + 1_000 });
+    rerender(<TimelineView items={[first, reasoning, busyLocal]} turnActive workingStartedAt={sentAt} />);
+    const toggle = screen.getByTestId("turn-toggle");
+    expect(toggle.textContent).toContain("Working for 3s");
+    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+  });
+
+  it("does not let a historical unanswered browser send hijack a new send or heartbeat Working clock", () => {
+    const oldAt = Date.now() - 600_000;
+    const newAt = Date.now() - 2_000;
+    const historical = {
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "5.0", payload: "cancelled earlier", created_at: new Date(oldAt).toISOString() }),
+      browser_send_id: "web-send:old",
+    };
+    const fresh = {
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "6.0", payload: "new prompt", created_at: new Date(newAt).toISOString() }),
+      browser_send_id: "web-send:new", startsLocalWork: true,
+    };
+
+    const { rerender } = render(<TimelineView items={[historical, fresh]} turnActive workingStartedAt={newAt} />);
+    expect(screen.getByTestId("pending-live-activity-window").textContent).toContain("Working for 2s");
+
+    const hb = makeItem({ kind: "agent_reasoning", item_id: "7.0", payload: "heartbeat step", reasoningStartedAt: newAt });
+    rerender(<TimelineView items={[historical, hb]} turnActive lastEventAt={newAt} />);
+    expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 2s");
   });
 
   it("keeps an expandable Worked row when observable detail precedes the reply, live or committed together", () => {

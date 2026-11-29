@@ -268,12 +268,14 @@ export function Composer({
     prevAgentIdRef.current = agentId;
   }, [agentId, session]);
 
+  const inFlightDraftRef = useRef<{ agentId: number; content: string; clientMessageId: string } | null>(null);
+
   useEffect(() => {
     if (agentId == null) return;
     const trimmed = value.trim();
     if (trimmed) {
       writeSession(session, draftKey(agentId), value);
-    } else {
+    } else if (inFlightDraftRef.current?.agentId !== agentId) {
       removeSession(session, draftKey(agentId));
     }
   }, [value, agentId, session]);
@@ -298,6 +300,7 @@ export function Composer({
         fileIds,
         optimistic ? () => `web-send:${client.newOperationKey()}` : client.newOperationKey,
         sendingQuote ?? undefined,
+        optimistic && sendAttemptRef.current === null,
       );
       activeAttempt = attempt;
       sendAttemptRef.current = attempt;
@@ -306,14 +309,15 @@ export function Composer({
         const sentAt = wallNow();
         if (optimistic) {
           const files = attachments.filter((entry) => entry.fileId !== null && fileIds.includes(entry.fileId));
+          writeSession(session, sendAttemptKey(sendingAgentId), JSON.stringify(attempt));
+          if (content) writeSession(session, draftKey(sendingAgentId), content);
+          inFlightDraftRef.current = { agentId: sendingAgentId, content, clientMessageId: attempt.clientMessageId };
           localDelivery = onLocalSend({ ...attempt, agentId: sendingAgentId, sentAt, files });
           sendAttemptRef.current = null;
           setValue("");
           clearQuote();
           setCaret(0);
           clearSubmittedAttachments();
-          removeSession(session, draftKey(sendingAgentId));
-          removeSession(session, sendAttemptKey(sendingAgentId));
         } else {
           writeSession(session, sendAttemptKey(sendingAgentId), JSON.stringify(attempt));
           markMessageSent(sendingAgentId, sentAt);
@@ -365,18 +369,35 @@ export function Composer({
             clearSubmittedAttachments();
           }
         }
-        if (!optimistic && sendingAgentId != null) {
-          removeSession(session, draftKey(sendingAgentId));
-          if (JSON.stringify(readQuote(session, sendingAgentId)) === JSON.stringify(sendingQuote)) {
+        if (sendingAgentId != null) {
+          if (inFlightDraftRef.current?.clientMessageId === attempt.clientMessageId) {
+            inFlightDraftRef.current = null;
+          }
+          if (!optimistic || readSession(session, draftKey(sendingAgentId))?.trim() === content) {
+            removeSession(session, draftKey(sendingAgentId));
+          }
+          if (!optimistic && JSON.stringify(readQuote(session, sendingAgentId)) === JSON.stringify(sendingQuote)) {
             removeSession(session, quoteKey(sendingAgentId));
           }
-          removeSession(session, sendAttemptKey(sendingAgentId));
+          const persisted = readSendAttempt(session, sendingAgentId);
+          if (!optimistic || persisted?.clientMessageId === attempt.clientMessageId) {
+            removeSession(session, sendAttemptKey(sendingAgentId));
+          }
         }
         if (isAttempt(sendAttemptRef.current, attempt.clientMessageId)) {
           sendAttemptRef.current = null;
         }
-      } else if (!optimistic && sendingAgentId != null) {
-        clearMessageSent(sendingAgentId);
+      } else if (sendingAgentId != null) {
+        if (inFlightDraftRef.current?.clientMessageId === attempt.clientMessageId) {
+          inFlightDraftRef.current = null;
+        }
+        if (optimistic) {
+          if (content && !readSession(session, draftKey(sendingAgentId))) {
+            writeSession(session, draftKey(sendingAgentId), content);
+          }
+        } else {
+          clearMessageSent(sendingAgentId);
+        }
       }
     } catch (error: unknown) {
       if (!(error instanceof MessageDeliveryUnknownError)) {

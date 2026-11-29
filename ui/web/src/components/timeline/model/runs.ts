@@ -79,10 +79,14 @@ export function isRenderedKind(kind: string): boolean {
 // note the agent read now renders (user ruling 2026-11-09).
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
 const MARKDOWN_SYNTAX_OR_SPACE = /^[\s#*_~`>|+=-]*$/u;
+const FENCE_OPEN_ONLY = /^\s*(?:`{3,}|~{3,})[^\n]*\n?\s*$/u;
 
 export function hasDrawableReplyText(item: BackendTimelineItem): boolean {
-  return !MARKDOWN_SYNTAX_OR_SPACE.test(item.payload) &&
-    !MARKDOWN_SYNTAX_OR_SPACE.test(repairStreamingMarkdown(item.payload));
+  const streaming = Boolean(item.partial) || item.rawChatPayload !== undefined;
+  if (!streaming) return item.payload.trim().length > 0;
+  if (MARKDOWN_SYNTAX_OR_SPACE.test(item.payload) || FENCE_OPEN_ONLY.test(item.payload)) return false;
+  const repaired = repairStreamingMarkdown(item.payload);
+  return !MARKDOWN_SYNTAX_OR_SPACE.test(repaired) && !FENCE_OPEN_ONLY.test(repaired);
 }
 
 export function isSilentTimelineItem(item: BackendTimelineItem): boolean {

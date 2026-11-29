@@ -364,12 +364,12 @@ export function TimelineGroupList({
             if (!anchor) return null;
             const turnId = first ? first.item.item_id : `_work.${anchor.item.browser_send_id ?? anchor.item.item_id}`;
             const promptStartedAt = group.prompt?.item.created_at ? Date.parse(group.prompt.item.created_at) : Number.NaN;
-            const liveStartedAt = isLiveTurn
+            const liveStartedAt = isLiveTurn && workingStartedAt !== undefined
               ? (group.prompt?.item.startsLocalWork
                   ? workingStartedAt
-                  : Number.isFinite(promptStartedAt) && promptStartedAt > 0
+                  : Number.isFinite(promptStartedAt) && promptStartedAt >= workingStartedAt
                     ? promptStartedAt
-                    : workingStartedAt)
+                    : undefined)
               : undefined;
             const rows = rowRange(virtualRange.start + offset);
             return (

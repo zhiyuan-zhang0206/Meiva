@@ -142,24 +142,33 @@ export function useTimeline(
   const [qualified, setQualified] = useState<typeof selection | null>(null);
   const appliedReceipt = useRef<typeof headReceipt>(null);
   const fetchSeqRef = useRef(0);
-  const [idleSettle, setIdleSettle] = useState<{ agentId: number | null; status: string | undefined; waiting: boolean }>({
+  const [idleSettle, setIdleSettle] = useState<{
+    agentId: number | null;
+    status: string | undefined;
+    waiting: boolean;
+    immediateToken: number;
+  }>({
     agentId,
     status: agentStatus,
     waiting: false,
+    immediateToken: 0,
   });
   let settlingIdle = idleSettle.waiting;
+  let immediateToken = idleSettle.immediateToken;
   if (idleSettle.agentId !== agentId) {
     settlingIdle = false;
-    setIdleSettle({ agentId, status: agentStatus, waiting: false });
+    setIdleSettle({ agentId, status: agentStatus, waiting: false, immediateToken });
   } else if (idleSettle.status !== agentStatus) {
     const leftRunning = idleSettle.status === "running" && agentStatus !== undefined && agentStatus !== "running";
     settlingIdle = leftRunning && isVisible;
-    setIdleSettle({ agentId, status: agentStatus, waiting: settlingIdle });
+    if (leftRunning && !isVisible) immediateToken += 1;
+    setIdleSettle({ agentId, status: agentStatus, waiting: settlingIdle, immediateToken });
   } else if (idleSettle.waiting && !isVisible) {
     settlingIdle = false;
-    setIdleSettle({ agentId, status: agentStatus, waiting: false });
+    setIdleSettle({ agentId, status: agentStatus, waiting: false, immediateToken });
   }
   const pendingIdleSettle = useRef<{ selection: typeof selection; minSeq: number; at: number } | null>(null);
+  const handledImmediateToken = useRef(0);
   useLayoutEffect(() => { owner.current = selection; return () => { owner.current = null; }; }, [selection]);
   const olderRequest = useRef<{ controller: AbortController; origin: OlderLoadOrigin } | null>(null);
   // meiva:note
@@ -183,7 +192,8 @@ export function useTimeline(
         if (!signal.aborted && owner.current === selection) setHeadReceipt({ selection, data, epoch, seq });
         return data;
       } catch (error) {
-        if (!signal.aborted && owner.current === selection && pendingIdleSettle.current?.selection === selection) {
+        const noReplacementFetch = !signal.aborted || fetchSeqRef.current === seq;
+        if (noReplacementFetch && owner.current === selection && pendingIdleSettle.current?.selection === selection) {
           const at = pendingIdleSettle.current.at;
           pendingIdleSettle.current = null;
           useTimelineStore.getState().settleTurn(at);
@@ -282,13 +292,16 @@ export function useTimeline(
   // Apply each distinct authoritative response once.
   useEffect(() => {
     if (!timelineQuery.data || agentId == null) return;
-    const receipt = headReceipt?.selection === selection && headReceipt !== appliedReceipt.current &&
-      headReceipt.epoch === useTimelineStore.getState().compactEpoch ? headReceipt : null;
+    const rawReceipt = headReceipt?.selection === selection && headReceipt !== appliedReceipt.current ? headReceipt : null;
+    const receipt = rawReceipt !== null && rawReceipt.epoch === useTimelineStore.getState().compactEpoch ? rawReceipt : null;
     const data = receipt?.data ?? timelineQuery.data;
-    const settle = pendingIdleSettle.current?.selection === selection && receipt !== null && receipt.seq >= pendingIdleSettle.current.minSeq
+    const matchedPending = pendingIdleSettle.current?.selection === selection &&
+      rawReceipt !== null && rawReceipt.seq >= pendingIdleSettle.current.minSeq
       ? pendingIdleSettle.current
       : null;
+    const settle = receipt !== null ? matchedPending : null;
     const completion = receipt !== null || (readRevision > selection.baseline && qualified !== selection);
+    let settled = false;
     if (completion || data !== lastAppliedDataRef.current) {
       const applied = reloadSnapshot(data.items, data.msg_count, data.has_more, data.current_epoch ?? null, settle?.at);
       if (applied) {
@@ -296,10 +309,16 @@ export function useTimeline(
         if (receipt) appliedReceipt.current = receipt;
         if (completion) setQualified(selection);
         if (settle !== null) {
+          settled = true;
           pendingIdleSettle.current = null;
           setIdleSettle((cur) => (cur.waiting ? { ...cur, waiting: false } : cur));
         }
       }
+    }
+    if (matchedPending !== null && !settled) {
+      pendingIdleSettle.current = null;
+      useTimelineStore.getState().settleTurn(matchedPending.at);
+      setIdleSettle((cur) => (cur.waiting ? { ...cur, waiting: false } : cur));
     }
   }, [timelineQuery.data, agentId, reloadSnapshot, headReceipt, readRevision, selection, qualified]);
 
@@ -326,6 +345,12 @@ export function useTimeline(
         compactPending.current = true;
         olderRequest.current?.controller.abort();
         olderRequest.current = null;
+        if (pendingIdleSettle.current !== null) {
+          const at = pendingIdleSettle.current.at;
+          pendingIdleSettle.current = null;
+          useTimelineStore.getState().settleTurn(at);
+          setIdleSettle((cur) => (cur.waiting ? { ...cur, waiting: false } : cur));
+        }
         void queryClient.cancelQueries({ queryKey: ["timeline", agentId], exact: true });
         // meiva:note
         // Same reason the timeline query's own fetch is cancelled above: a
@@ -556,6 +581,13 @@ export function useTimeline(
       return;
     }
     const st = useTimelineStore.getState();
+    if (immediateToken !== handledImmediateToken.current) {
+      handledImmediateToken.current = immediateToken;
+      pendingIdleSettle.current = null;
+      st.settleTurn(wallNow());
+      void queryClient.invalidateQueries({ queryKey: ["timeline", agentId] });
+      return;
+    }
     if (settlingIdle) {
       if (pendingIdleSettle.current?.selection === selection) return;
       pendingIdleSettle.current = { selection, minSeq: fetchSeqRef.current + 1, at: wallNow() };
@@ -571,7 +603,7 @@ export function useTimeline(
     if (!st.turnActive && hasUnsettledClock(st.items)) {
       st.settleTurn(wallNow());
     }
-  }, [agentId, agentStatus, refetch, selection, settlingIdle, wallNow]);
+  }, [agentId, agentStatus, immediateToken, queryClient, refetch, selection, settlingIdle, wallNow]);
 
   const selected = activeThreadId === agentId;
   const retained = selected || agentId === null ? undefined : queryClient.getQueryData<ReadingWindow>(["timeline-reading-window", agentId]);

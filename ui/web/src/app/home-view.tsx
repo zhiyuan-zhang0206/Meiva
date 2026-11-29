@@ -44,9 +44,9 @@ import type { Store } from "@/lib/state/store";
 import type { useUserSettings } from "@/lib/state/use-user-settings";
 import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import type { UseTimelineResult } from "@/lib/timeline/use-timeline";
-import { MessageDeliveryUnknownError } from "@/lib/transport/api";
+import { ApiError, MessageDeliveryUnknownError } from "@/lib/transport/api";
 import { useApi, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
-import { projectLocalSends, RetryLocalSend, useLocalSends, type LocalSendRequest } from "@/lib/composer/use-local-sends";
+import { LocalSendActions, projectLocalSends, useLocalSends, type LocalSendRequest } from "@/lib/composer/use-local-sends";
 
 // meiva:note
 // The home route splits in two: `page.tsx` is the composition root that reads every hook and
@@ -423,7 +423,7 @@ function HomeContent({
   } = timeline;
   const pendingMessages = usePendingMessages(activeId, showError);
   const local = useLocalSends(activeId, browser.objectUrls);
-  const { update: updateSend, start: startSend, retire: retireSends, stopClock } = local;
+  const { update: updateSend, start: startSend, retire: retireSends, dismiss: dismissSend, markClockSettled, stopClock } = local;
   const retrying = useRef(new Set<string>());
   const uploadWatches = useRef(new Set<AbortController>());
   useEffect(() => {
@@ -477,7 +477,8 @@ function HomeContent({
     } catch (error) {
       uploadWatches.current.delete(controller);
       if (stopped()) return false;
-      updateSend(id, { state: "unknown" });
+      const permanentFailure = error instanceof ApiError && !error.retryable;
+      updateSend(id, { state: permanentFailure ? "failed" : "unknown" });
       showError(`Upload failed: ${errMsg(error)}`);
       return false;
     }
@@ -522,19 +523,64 @@ function HomeContent({
     retrying.current.add(id);
     const { agentId, content, fileIds, quote } = send.request;
     const operationKey = send.delivery.state === "held" ? `${id}:${client.newOperationKey()}` : send.operationKey;
-    updateSend(id, { state: "sending" }, operationKey);
+    const retriedAt = wallNow();
+    updateSend(id, { state: "sending" }, operationKey, retriedAt);
     const delivery = fileIds.length === 0
       ? sendText(agentId, content, id, quote, send.delivery.state === "unknown")
-      : sendUpload(send.request, operationKey);
+      : sendUpload({ ...send.request, sentAt: retriedAt }, operationKey);
     void delivery.finally(() => retrying.current.delete(id));
-  }, [client, local.sends, sendText, sendUpload, updateSend]);
+  }, [client, local.sends, sendText, sendUpload, updateSend, wallNow]);
+  const localSendActions = useMemo(
+    () => ({ retry: retrySend, dismiss: dismissSend }),
+    [retrySend, dismissSend],
+  );
 
   const clockId = local.clock?.id;
   const agentSends = useMemo(
     () => local.sends.filter((send) => send.request.agentId === activeId),
     [local.sends, activeId],
   );
+  const idleAuthoritative = sourceReady && !isFetching && !agentBusy && !awaitingPickup && !settlingIdle;
+  const latestCanonicalAt = useMemo(() => {
+    let latest = Number.NEGATIVE_INFINITY;
+    for (const item of items) {
+      if (item.localSend || !item.created_at) continue;
+      const parsed = Date.parse(item.created_at);
+      if (Number.isFinite(parsed) && parsed > latest) latest = parsed;
+    }
+    return latest;
+  }, [items]);
+  const staleAcceptedIds = useMemo(() => {
+    const stale = new Set<string>();
+    if (!idleAuthoritative) return stale;
+    for (const send of agentSends) {
+      if (send.delivery.state !== "accepted") continue;
+      const id = send.request.clientMessageId;
+      const inboundId = send.delivery.inboundId;
+      const inPending = pendingMessages.some(
+        (p) => p.browser_send_id === id || (inboundId != null && p.id === inboundId),
+      );
+      if (!inPending && latestCanonicalAt > send.request.sentAt) stale.add(id);
+    }
+    return stale;
+  }, [idleAuthoritative, agentSends, pendingMessages, latestCanonicalAt]);
+  const activeAgentSends = useMemo(
+    () => (staleAcceptedIds.size === 0 ? agentSends : agentSends.filter((s) => !staleAcceptedIds.has(s.request.clientMessageId))),
+    [agentSends, staleAcceptedIds],
+  );
+  const clockHasUnacceptedSend = clockId !== undefined && activeAgentSends.some(
+    (s) => s.request.clientMessageId === clockId && s.delivery.state !== "accepted",
+  );
+  const clockInPending = clockId !== undefined && pendingMessages.some((p) => p.browser_send_id === clockId);
+  const clockAdvancedPast = local.clock !== undefined &&
+    idleAuthoritative &&
+    !clockHasUnacceptedSend &&
+    !clockInPending &&
+    latestCanonicalAt > local.clock.startedAt;
   const localClockSettled = clockId !== undefined && (
+    Boolean(local.clock?.settled) ||
+    staleAcceptedIds.has(clockId) ||
+    clockAdvancedPast ||
     items.some((item) => item.kind === "inbound_chat" && item.browser_send_id === clockId) ||
     agentSends.some((send) => {
       if (send.request.clientMessageId !== clockId || send.delivery.state !== "accepted" || send.delivery.inboundId == null) return false;
@@ -545,16 +591,23 @@ function HomeContent({
   const localClockDone = localClockSettled && !agentBusy && !awaitingPickup && !settlingIdle;
   const activeClockId = localClockDone ? undefined : clockId;
   const projection = useMemo(() => projectLocalSends(
-    items, pendingMessages, agentSends, activeClockId,
-  ), [items, pendingMessages, agentSends, activeClockId]);
+    items, pendingMessages, activeAgentSends, activeClockId,
+  ), [items, pendingMessages, activeAgentSends, activeClockId]);
   const visiblePendingMessages = useMemo(
     () => withoutTimelineDuplicates(projection.pending, items),
     [projection.pending, items],
   );
   const workingStartedAt = localClockDone ? undefined : local.clock?.startedAt;
   useEffect(() => {
-    if (projection.canonical.size > 0) retireSends(projection.canonical);
-  }, [projection.canonical, retireSends]);
+    if (projection.canonical.size === 0 && staleAcceptedIds.size === 0) return;
+    const toRetire = new Set([...projection.canonical, ...staleAcceptedIds]);
+    retireSends(toRetire);
+  }, [projection.canonical, staleAcceptedIds, retireSends]);
+  useEffect(() => {
+    if (clockId !== undefined && localClockSettled && !local.clock?.settled) {
+      markClockSettled(clockId);
+    }
+  }, [clockId, localClockSettled, local.clock?.settled, markClockSettled]);
   useEffect(() => {
     if (localClockDone) stopClock(clockId);
   }, [localClockDone, clockId, stopClock]);
@@ -585,7 +638,7 @@ function HomeContent({
   const activeLabel = activeAgent
     ? `Agent #${activeAgent.agent_id}${activeAgent.label ? ` \u00b7 ${activeAgent.label}` : ""}`
     : "\u2026";
-  const hasInFlightSend = agentSends.some(
+  const hasInFlightSend = activeAgentSends.some(
     (send) => !projection.canonical.has(send.request.clientMessageId) &&
       (send.delivery.state === "sending" || send.delivery.state === "accepted"),
   );
@@ -685,7 +738,7 @@ function HomeContent({
               </InlineError>
             </div>
           )}
-          <RetryLocalSend.Provider value={retrySend}>
+          <LocalSendActions.Provider value={localSendActions}>
           <TimelineView
             key={activeId ?? "unselected"}
             items={renderedItems}
@@ -712,7 +765,7 @@ function HomeContent({
             bottomOverlayHeight={bottomOverlayHeight}
             measureBottomOverlayHeight={measureBottomOverlayHeight}
           />
-          </RetryLocalSend.Provider>
+          </LocalSendActions.Provider>
           <HeaderBar
             label={activeLabel}
             onOpenSidebar={() => store.setMobileSidebarOpen(true)}

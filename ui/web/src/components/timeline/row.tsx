@@ -8,7 +8,7 @@ import { memo, useContext, useCallback, useEffect, useRef, useState, type Pointe
 import { cn } from "@/lib/format/utils";
 import { FLEX, MIN_W_0 } from "@/lib/layout/layout";
 
-import { RetryLocalSend } from "@/lib/composer/use-local-sends";
+import { LocalSendActions } from "@/lib/composer/use-local-sends";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 
 import { useBrowser } from "@/lib/browser/browser-provider";
@@ -78,7 +78,7 @@ export const TimelineRow = memo(function TimelineRow({
   displayRank?: number;
 }) {
   const t = useTranslations("common");
-  const retryLocalSend = useContext(RetryLocalSend);
+  const localSendActions = useContext(LocalSendActions);
   const browser = useBrowser();
   const quoteTarget = useContext(QuoteTarget);
   const rowRef = useRef<HTMLDivElement>(null);
@@ -180,9 +180,14 @@ export const TimelineRow = memo(function TimelineRow({
               {item.localSend?.state === "unknown" || item.localSend?.state === "failed" ? (
                 <div role="status" className="mt-2 text-xs text-destructive">
                   {t(item.localSend.state === "unknown" ? "sendUnconfirmed" : "sendFailed")}
-                  <button type="button" onClick={() => retryLocalSend?.(item.browser_send_id ?? item.item_id)} className="ml-2 underline">
+                  <button type="button" onClick={() => localSendActions?.retry(item.browser_send_id ?? item.item_id)} className="ml-2 underline">
                     {t("retry")}
                   </button>
+                  {localSendActions?.dismiss ? (
+                    <button type="button" onClick={() => localSendActions.dismiss(item.browser_send_id ?? item.item_id)} className="ml-2 underline">
+                      {t("remove")}
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
             </div>

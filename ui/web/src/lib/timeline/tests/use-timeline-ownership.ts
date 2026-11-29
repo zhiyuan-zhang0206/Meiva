@@ -380,5 +380,41 @@ describe("latest-message refresh lifecycle", () => {
     await waitFor(() => expect(result.current.turnActive).toBe(false));
     expect(result.current.settlingIdle).toBe(false);
   });
+
+  it("settles turnActive immediately when agentStatus leaves running while tab is hidden", async () => {
+    ctx.getQueryClient().setQueryData(["timeline", 7], tlResp([]));
+    setVisibility("hidden");
+    const { result, rerender } = renderHook(
+      ({ status }: { status?: string }) => useTimeline(7, vi.fn(), status),
+      { wrapper, initialProps: { status: "running" } },
+    );
+    act(() => {
+      pushEvent({ role: "chat_start", agent_id: 7, item_id: "2.0" });
+    });
+    expect(result.current.turnActive).toBe(true);
+    rerender({ status: "idling" });
+    await waitFor(() => expect(result.current.turnActive).toBe(false));
+    expect(result.current.settlingIdle).toBe(false);
+  });
+
+  it("clears settlingIdle without deadlock when compact_done cancels the post-idle fetch", async () => {
+    ctx.getQueryClient().setQueryData(["timeline", 7], tlResp([]));
+    timeline.always(new Promise<TimelineResponse>(() => undefined).then(resolves));
+    const { result, rerender } = renderHook(
+      ({ status }: { status?: string }) => useTimeline(7, vi.fn(), status),
+      { wrapper, initialProps: { status: "running" } },
+    );
+    act(() => {
+      pushEvent({ role: "chat_start", agent_id: 7, item_id: "2.0" });
+    });
+    rerender({ status: "idling" });
+    expect(result.current.settlingIdle).toBe(true);
+
+    act(() => {
+      pushEvent({ role: "compact_done", agent_id: 7 });
+    });
+    await waitFor(() => expect(result.current.settlingIdle).toBe(false));
+    expect(result.current.turnActive).toBe(false);
+  });
 });
 }

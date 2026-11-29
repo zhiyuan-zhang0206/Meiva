@@ -71,6 +71,11 @@ export function groupTimelineSegments(
   const flush = (answer?: BackendTimelineItem): RankedTimelineItem | undefined => {
     const owner = prompt;
     prompt = null;
+    const realDetails = run.some((member) => !member.item.llmWaiting);
+    if (!realDetails && !showLocalWork) {
+      run = [];
+      return answer !== undefined ? (owner ?? undefined) : undefined;
+    }
     if (run.length === 0) {
       if (answer !== undefined) return owner ?? undefined;
       if (showLocalWork && owner !== null) {
@@ -102,16 +107,23 @@ export function groupTimelineSegments(
       groups.push(slot ? { kind: "single", member, slot } : { kind: "single", member });
       continue;
     }
+    if (item.localSend && run.length > 0) {
+      groups.push({ kind: "single", member });
+      continue;
+    }
     if (run.length > 0) flush();
     groups.push({ kind: "single", member });
-    if (prompt !== null) {
-      workIndex = groups.length;
-    } else if (
+    const isLiveHumanPrompt =
       item.kind === "inbound_chat" &&
       item.source === "user" &&
-      item.browser_send_id &&
-      (!item.localSend || item.localSend.state === "sending" || item.localSend.state === "accepted")
-    ) {
+      Boolean(item.browser_send_id) &&
+      (!item.localSend || item.localSend.state === "sending" || item.localSend.state === "accepted");
+    if (item.startsLocalWork && isLiveHumanPrompt) {
+      prompt = member;
+      workIndex = groups.length;
+    } else if (prompt !== null) {
+      workIndex = groups.length;
+    } else if (isLiveHumanPrompt) {
       prompt = member;
       workIndex = groups.length;
     }

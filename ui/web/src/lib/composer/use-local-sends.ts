@@ -13,7 +13,12 @@ export interface LocalSendRequest {
   files: readonly { file: File | null; name: string; size: number; contentType: string }[];
 }
 
-export const RetryLocalSend = createContext<((id: string) => void) | null>(null);
+export interface LocalSendHandlers {
+  retry: (id: string) => void;
+  dismiss: (id: string) => void;
+}
+
+export const LocalSendActions = createContext<LocalSendHandlers | null>(null);
 
 export type SendDelivery =
   | { state: "sending" }
@@ -77,15 +82,7 @@ export function projectLocalSends(
       startsLocalWork: id === workingSendId,
       localSend: { state: state === "held" ? "failed" : state },
     };
-    const lastNonHuman = merged.findLastIndex(
-      (item) => !(item.kind === "inbound_chat" && item.source === "user"),
-    );
-    const searchFrom = lastNonHuman + 1;
-    const next = merged.findIndex(
-      (item, idx) => idx >= searchFrom && item.created_at !== null && Date.parse(item.created_at) > sentAt,
-    );
-    if (next === -1) merged.push(row);
-    else merged.splice(next, 0, row);
+    merged.push(row);
   }
 
   return {
@@ -95,11 +92,17 @@ export function projectLocalSends(
   };
 }
 
+export interface LocalClock {
+  id: string;
+  startedAt: number;
+  settled: boolean;
+}
+
 export function useLocalSends(agentId: number | null, objectUrls: BrowserObjectUrls) {
   const [sends, setSends] = useState<LocalSend[]>([]);
   const [target, setTarget] = useState<{ agentId: number; itemId: string; rowItemId: string; token: number }>();
   const [selected, setSelected] = useState(agentId);
-  const [clocks, setClocks] = useState(() => new Map<number, { id: string; startedAt: number }>());
+  const [clocks, setClocks] = useState(() => new Map<number, LocalClock>());
   const sequence = useRef(0);
   const previews = useRef(new Map<string, string[]>());
 
@@ -129,8 +132,18 @@ export function useLocalSends(agentId: number | null, objectUrls: BrowserObjectU
       token: ++sequence.current,
     });
     if (startClock) setClocks((prev) => prev.has(request.agentId)
-      ? prev : new Map(prev).set(request.agentId, { id: request.clientMessageId, startedAt: request.sentAt }));
+      ? prev : new Map(prev).set(request.agentId, { id: request.clientMessageId, startedAt: request.sentAt, settled: false }));
   }, [objectUrls]);
+
+  const markClockSettled = useCallback((id: string) => {
+    setClocks((prev) => {
+      const entry = Array.from(prev).find(([, clock]) => clock.id === id && !clock.settled);
+      if (entry === undefined) return prev;
+      const next = new Map(prev);
+      next.set(entry[0], { ...entry[1], settled: true });
+      return next;
+    });
+  }, []);
 
   const stopClock = useCallback((id: string) => {
     setClocks((prev) => {
@@ -142,9 +155,14 @@ export function useLocalSends(agentId: number | null, objectUrls: BrowserObjectU
     });
   }, []);
 
-  const update = useCallback((id: string, delivery: SendDelivery, operationKey?: string) => {
+  const update = useCallback((id: string, delivery: SendDelivery, operationKey?: string, sentAt?: number) => {
     setSends((prev) => prev.map((send) => send.request.clientMessageId === id
-      ? { ...send, delivery, operationKey: operationKey ?? send.operationKey }
+      ? {
+          ...send,
+          delivery,
+          operationKey: operationKey ?? send.operationKey,
+          request: sentAt === undefined ? send.request : { ...send.request, sentAt },
+        }
       : send));
     if (delivery.state === "failed" || delivery.state === "unknown" || delivery.state === "held") stopClock(id);
   }, [stopClock]);
@@ -155,8 +173,26 @@ export function useLocalSends(agentId: number | null, objectUrls: BrowserObjectU
       previews.current.delete(id);
     }
     setSends((prev) => prev.filter(({ request }) => !ids.has(request.clientMessageId)));
+    setClocks((prev) => {
+      let changed = false;
+      const next = new Map(prev);
+      for (const [key, clock] of prev) {
+        if (ids.has(clock.id) && !clock.settled) {
+          next.set(key, { ...clock, settled: true });
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
   }, [objectUrls]);
 
-  return { start, update, retire, stopClock, sends, target,
+  const dismiss = useCallback((id: string) => {
+    previews.current.get(id)?.forEach((url) => objectUrls.revoke(url));
+    previews.current.delete(id);
+    setSends((prev) => prev.filter(({ request }) => request.clientMessageId !== id));
+    stopClock(id);
+  }, [objectUrls, stopClock]);
+
+  return { start, update, retire, dismiss, markClockSettled, stopClock, sends, target,
     clock: agentId === null ? undefined : clocks.get(agentId) };
 }

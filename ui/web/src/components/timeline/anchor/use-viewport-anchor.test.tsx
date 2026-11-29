@@ -464,4 +464,23 @@ describe("a local send", () => {
     view.rows(ids(1, 28));
     expect(view.top()).toBeCloseTo(parked - 50, 0);
   });
+
+  it("shrinks sendReserve when scrolling up in a non-virtualized thread and restores TAIL when scrolling back down", () => {
+    const view = harness(ids(1, 21), {}, { sendId: "21" });
+    view.place(TAIL);
+    view.send("21");
+    const natural = view.naturalEnd();
+    expect(view.max()).toBeGreaterThan(natural);
+
+    act(() => {
+      view.viewport().dispatchEvent(new WheelEvent("wheel", { deltaY: -40 }));
+    });
+    view.scrollTo(Math.max(0, natural - 300));
+    expect(view.max()).toBe(natural);
+    expect(view.atEnd()).toBe(false);
+
+    view.scrollTo(natural);
+    expect(view.current()).toEqual(TAIL);
+    expect(view.atEnd()).toBe(true);
+  });
 });

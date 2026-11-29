@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
 import type { BackendTimelineItem, PendingInbound } from "@/lib/contracts/types";
-import { projectLocalSends, type LocalSend } from "./use-local-sends";
+import { projectLocalSends, useLocalSends, type LocalSend } from "./use-local-sends";
 
 const sentAt = Date.parse("2026-11-28T14:00:00Z");
 const canonical = (id: number, key?: string): BackendTimelineItem => ({
@@ -24,16 +25,16 @@ const send = (id: string): LocalSend => ({
 });
 
 describe("local send projection", () => {
-  it("replaces only the exact sending row when the second confirmation arrives first", () => {
+  it("replaces only the exact sending row and keeps unclaimed sends at the tail even under clock skew", () => {
     const first = send("first");
     const second = send("second");
     const remote = canonical(6, "different-browser");
     const result = projectLocalSends([remote, canonical(9, "second")], [
       queued(8, "first"), queued(9, "second"), queued(10, "another-browser"),
     ], [first, second], "first");
-    expect(result.items.map((i) => i.item_id)).toEqual(["_local.first", "6.0", "9.0"]);
-    expect(result.items[0].startsLocalWork).toBe(true);
-    expect(result.items[1]).toBe(remote);
+    expect(result.items.map((i) => i.item_id)).toEqual(["6.0", "9.0", "_local.first"]);
+    expect(result.items[2].startsLocalWork).toBe(true);
+    expect(result.items[0]).toBe(remote);
     expect([...result.canonical]).toEqual(["second"]);
     expect(result.pending.map((p) => p.id)).toEqual([10]);
   });
@@ -78,5 +79,54 @@ describe("local send projection", () => {
     const committedSecond = { ...canonical(65, "second"), created_at: new Date(sentAt + 5_100).toISOString() };
     const afterCommit = projectLocalSends([first, reply1, committedSecond], [], [busyFollowUp], "first");
     expect(afterCommit.items.map((i) => i.item_id)).toEqual(["63.0", "64.1", "65.0"]);
+  });
+
+  it("latches clock.settled on retire, updates sentAt on retry, and revokes preview URLs on dismiss", () => {
+    const create = vi.fn(() => "blob:preview-1");
+    const revoke = vi.fn();
+    const { result } = renderHook(() => useLocalSends(5, { create, revoke }));
+    const file = new File(["x"], "a.txt", { type: "text/plain" });
+
+    act(() => {
+      result.current.start({
+        agentId: 5,
+        clientMessageId: "m1",
+        content: "hi",
+        fileIds: ["f1"],
+        sentAt: 1000,
+        files: [{ file, name: "a.txt", size: 1, contentType: "text/plain" }],
+      }, true);
+    });
+    expect(result.current.clock).toEqual({ id: "m1", startedAt: 1000, settled: false });
+
+    act(() => {
+      result.current.update("m1", { state: "sending" }, "m1", 2500);
+    });
+    expect(result.current.sends[0].request.sentAt).toBe(2500);
+
+    act(() => {
+      result.current.retire(new Set(["m1"]));
+    });
+    expect(result.current.sends).toHaveLength(0);
+    expect(result.current.clock).toEqual({ id: "m1", startedAt: 1000, settled: true });
+    expect(revoke).toHaveBeenCalledWith("blob:preview-1");
+
+    act(() => {
+      result.current.start({
+        agentId: 5,
+        clientMessageId: "m2",
+        content: "fail",
+        fileIds: ["f2"],
+        sentAt: 3000,
+        files: [{ file, name: "b.txt", size: 1, contentType: "text/plain" }],
+      }, false);
+      result.current.update("m2", { state: "failed" });
+    });
+    expect(result.current.sends).toHaveLength(1);
+    act(() => {
+      result.current.dismiss("m2");
+    });
+    expect(result.current.sends).toHaveLength(0);
+    expect(revoke).toHaveBeenCalledTimes(2);
   });
 });

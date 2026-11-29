@@ -175,7 +175,7 @@ export function useViewportAnchor({
     anchorRef.current = anchor;
     const same = previous?.kind === anchor.kind && (anchor.kind === "tail" ||
       (previous.kind !== "tail" && previous.row === anchor.row &&
-        (anchor.kind === "bounded-tail" || (previous.kind === "row" && previous.offset === anchor.offset && previous.clearTurnHeader === anchor.clearTurnHeader && previous.send === anchor.send))));
+        (anchor.kind === "bounded-tail" || (previous.kind === "row" && Math.abs(previous.offset - anchor.offset) < 0.5 && previous.clearTurnHeader === anchor.clearTurnHeader && previous.send === anchor.send))));
     if (!same) latest.current.onChange(anchor, cause);
   }, []);
 
@@ -461,6 +461,9 @@ export function useViewportAnchor({
         return;
       }
       derive(vp);
+      if (!(anchorRef.current?.kind === "row" && anchorRef.current.send)) {
+        fitSendReserve(vp, vp.scrollTop);
+      }
       lastWrittenRef.current = vp.scrollTop;
       refreshEnd(vp);
     };
@@ -531,6 +534,9 @@ export function useViewportAnchor({
         return;
       }
       derive(vp);
+      if (!(anchorRef.current?.kind === "row" && anchorRef.current.send)) {
+        fitSendReserve(vp, vp.scrollTop);
+      }
       lastWrittenRef.current = vp.scrollTop;
       refreshEnd(vp);
     };
@@ -566,7 +572,7 @@ export function useViewportAnchor({
       observer.disconnect();
       cancelRide();
     };
-  }, [apply, cancelRide, contentRef, derive, naturalEnd, refreshEnd, releaseSend, releaseTailAt, viewport, viewportObserverFactory, wrapperRef]);
+  }, [apply, cancelRide, contentRef, derive, fitSendReserve, naturalEnd, refreshEnd, releaseSend, releaseTailAt, viewport, viewportObserverFactory, wrapperRef]);
 
   const current = useCallback(() => anchorRef.current, []);
   const riding = useCallback(() => rideRef.current !== null, []);

@@ -75,6 +75,24 @@ describe("Composer input lifecycle", () => {
     expect(input.value).toBe("next draft");
   });
 
+  it("keeps optimistic draft and idempotency key in sessionStorage until accepted, then clears them", async () => {
+    const delivery = Promise.withResolvers<boolean>();
+    const onLocalSend = vi.fn<NonNullable<React.ComponentProps<typeof Composer>["onLocalSend"]>>()
+      .mockReturnValueOnce(delivery.promise);
+    vi.spyOn(transport, "newOperationKey").mockReturnValueOnce("keep-1");
+    renderComposerTree(<Composer {...baseProps} mode="idle" agentId={59} onLocalSend={onLocalSend} />, { wallNow: () => 180_000 });
+    const input = screen.getByTestId<HTMLTextAreaElement>("composer-input");
+    fireEvent.change(input, { target: { value: "persist me" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("");
+    expect(window.sessionStorage.getItem("composer-draft-59")).toBe("persist me");
+    expect(window.sessionStorage.getItem("composer-send-attempt-59")).toContain("web-send:keep-1");
+
+    await act(async () => { delivery.resolve(true); await delivery.promise; });
+    expect(window.sessionStorage.getItem("composer-draft-59")).toBeNull();
+    expect(window.sessionStorage.getItem("composer-send-attempt-59")).toBeNull();
+  });
+
   it("send succeeds (returns true) → input cleared", async () => {
     const onSend = vi.fn<(content: string) => Promise<boolean>>(() => Promise.resolve(true));
     renderComposerTree(<Composer {...baseProps} mode="idle" onSend={onSend} />);

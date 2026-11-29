@@ -220,7 +220,9 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
       const settling = settleNowMs !== undefined;
       const snapshotIds = new Set(snapshot.map((it) => it.item_id));
       const disjointGap = !crossedCompact && hasDisjointSnapshotGap(s.items, snapshot, hasMoreOlder);
-      const held = s.turnActive || s.turnRunning ? s.items : dropLiveOverlays(s.items);
+      const held = settling
+        ? settleTimelineItems(s.items, settleNowMs)
+        : (s.turnActive || s.turnRunning ? s.items : dropLiveOverlays(s.items));
       const localBase = crossedCompact
         ? []
         : disjointGap
@@ -230,7 +232,7 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
         localBase,
         snapshot,
         msg_count,
-        s.streamingIds,
+        settling ? new Set<string>() : s.streamingIds,
       );
       const items = settling ? settleTimelineItems(merged, settleNowMs) : merged;
       const epoch = crossedCompact ? s.compactEpoch + 1 : s.compactEpoch;
