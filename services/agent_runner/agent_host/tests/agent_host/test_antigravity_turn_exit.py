@@ -189,6 +189,7 @@ async def test_empty_wakes_cannot_extend_stall_or_duplicate_a_blocked_parent_rpc
     async with (
         asyncio.timeout(15),
         trajectory_http_stub() as rpc,
+        asyncio.TaskGroup() as callers,
         _reactive_turn(
             tmp_path,
             harness_runtime,
@@ -199,13 +200,14 @@ async def test_empty_wakes_cannot_extend_stall_or_duplicate_a_blocked_parent_rpc
         ) as (session, bridge, _, turn),
     ):
         await wait_until(lambda: row_status(db_conn, inbound) == "done", "input in context")
-        while not rpc.started.is_set():
-            bridge.notify_inbound()
-            await asyncio.sleep(0.02)
-        transport = session._transport
-        assert transport is not None
+        transport, turn_id = session._transport, session.active_turn_id
+        assert transport is not None and turn_id is not None
+        first = callers.create_task(bridge.foreground_idle([turn_id]))
+        await wait_until(lambda: transport._wait_probe is not None, "watchdog admitted")
+        _ = await rpc.started.wait()
         probe = transport._wait_probe
         assert probe is not None and not probe.done()
+        second = callers.create_task(bridge.foreground_idle([turn_id]))
         timers.advance(897.5)
         for _ in range(4):
             await asyncio.sleep(0.5)
@@ -223,5 +225,6 @@ async def test_empty_wakes_cannot_extend_stall_or_duplicate_a_blocked_parent_rpc
                 _ = await turn
             _ = await rpc.disconnected.wait()
         assert probe.cancelled()
+        assert not (await first) and not (await second)
         cause = halted.value.__cause__
         assert isinstance(cause, HarnessTurnStalledError) and cause.silent_seconds == 900
