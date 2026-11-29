@@ -1,6 +1,7 @@
-exports = ["transcript"]
+exports = ["evidence", "transcript"]
 
 [uses]
+"evidence" = ["transcript"]
 "__init__.py" = ["background.py", "turn.py", "vocabulary.py"]
 "background.py" = []
 "turn.py" = []

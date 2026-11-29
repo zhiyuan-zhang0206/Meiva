@@ -1,4 +1,4 @@
-exports = ["mapping.py", "rpc.py", "session.py", "tests", "timing_store.py", "trajectory.py", "transcript", "transport.py"]
+exports = ["mapping.py", "reconciliation", "rpc.py", "session.py", "tests", "timing_store.py", "trajectory.py", "transcript", "transport.py"]
 
 [uses]
 "acp.py" = []

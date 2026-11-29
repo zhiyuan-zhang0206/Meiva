@@ -70,6 +70,15 @@ class RecordReadBudgetError(ValueError):
     pass
 
 
+def decode_zstd_record(data: bytes, max_bytes: int) -> bytes:
+    size = zstandard.frame_content_size(data)
+    if size < 0:
+        raise zstandard.ZstdError("The cold rollout lacks a pledged decoded size")
+    if size > max_bytes:
+        raise RecordReadBudgetError("The decoded record exceeds the read budget")
+    return zstandard.ZstdDecompressor().decompress(data, allow_extra_data=False)
+
+
 class RecordFile:
     def __init__(self, path: Path) -> None:
         self._path = path

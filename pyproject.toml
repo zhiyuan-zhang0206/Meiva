@@ -781,6 +781,9 @@ root = "base/lm/harness/codex/transcript/tests"
 root = "base/lm/harness/delivery/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "base/lm/harness/session/evidence/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "base/lm/harness/session/transcript/tests"
 
 [[tool.pyright.executionEnvironments]]
