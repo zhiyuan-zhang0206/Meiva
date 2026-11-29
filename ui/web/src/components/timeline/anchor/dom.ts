@@ -144,5 +144,6 @@ export function readTurnAnchor(viewport: HTMLElement, button: HTMLElement): Extr
   const turn = button.closest<HTMLElement>("[data-turn-id][data-item-id]");
   const id = turn?.dataset.itemId;
   if (!turn || !id) return null;
-  return { kind: "row", row: { itemId: id, rank: Number(turn.dataset.displayRank ?? 0), turn: true }, offset: offsetOf(viewport, button) };
+  const header = button.closest<HTMLElement>("[data-turn-header]") ?? button;
+  return { kind: "row", row: { itemId: id, rank: Number(turn.dataset.displayRank ?? 0), turn: true }, offset: offsetOf(viewport, header) };
 }

@@ -31,12 +31,15 @@ The shared ScrollArea track stays hit-testable at opacity 0 and reveals on hover
 With the on-screen keyboard up the composer stays inside the visible band: the viewport meta asks Chrome to resize content (interactive-widget=resizes-content, the Android half, which Safari ignores) and the shell pins <html> to the shrunken visualViewport height (the iOS half). A shortfall below the 150px keyboard threshold and a pinch-zoom leave the shell unpinned, and closing the keyboard restores the layout height.
 
 `test_expanded_work_block_header_sticks_until_block_end` checks the expanded
-work header at 390 px and 1280 px in both themes. The opaque header pins 8 px
-below the 44 px HeaderBar (52 px) with an opaque 8 px `::before` mask flush
-against the bottom of the HeaderBar while the outer timeline scrolls through
-the middle of the block. It then leaves with the block's bottom edge. Expanded
-work blocks keep their natural height in the outer timeline without an inner
-scrollport, and child detail headers (`card-toggle`) stay in normal flow.
+work header at 390 px and 1280 px in both themes. The opaque header container
+(`[data-turn-header]`) pins 8 px below the 44 px HeaderBar (52 px) with an
+opaque 8 px `::before` mask flush against the bottom of the HeaderBar while the
+outer timeline scrolls through the middle of the block, and leaves with the
+block's bottom edge; its clickable toggle button (`[data-testid="turn-toggle"]`)
+stays narrow (`w-fit`) around the title text so clicks on empty header space do
+not collapse the block. Expanded work blocks keep their natural height in the
+outer timeline without an inner scrollport, and child detail headers
+(`card-toggle`) stay in normal flow.
 
 One more suite drives the same stubbed page for a chrome measurement rather than a
 shell invariant: `test_work_block_chrome.py` opens `stubbed_home.work_block_items()`
@@ -48,7 +51,11 @@ nor copy buttons. A primary `.timeline-item` pads its bottom by 1rem (16px) and
 hands that height back with a negative margin, so its hover chrome band sits
 unclipped inside row containment. The same file re-asserts the Copy scope —
 thinking, tool calls and tool output carry no copy control in the real DOM, a human
-message does — since the jsdom suite can only see the component tree. Both tests
+message does — verifies that hovering empty row space beside or below a human
+bubble keeps its chrome band hidden while entering the bubble reveals it and moving
+straight down onto Copy keeps it open, and checks that a work block's clickable
+toggle button (`turn-toggle`) stays narrow around its title text so clicking empty
+space on `[data-turn-header]` does not toggle the block. Both tests
 stub `/api/**` and the event stream even when `MEIVA_MOBILE_TEST_BASE_URL` points
 the suite at a deployed bundle: they measure that fixture, not the deployment's own
 data.

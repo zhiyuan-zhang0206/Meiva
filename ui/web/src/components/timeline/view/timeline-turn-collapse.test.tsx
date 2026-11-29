@@ -209,10 +209,12 @@ describe("work block expansion", () => {
         ]}
       />,
     );
-    const runHeader = runToggle();
+    const runButton = runToggle();
+    const runHeader = runButton.closest("[data-turn-header]")!;
     expect(runHeader.textContent).not.toContain("1 agent message");
-    fireEvent.click(runHeader);
+    fireEvent.click(runButton);
     expect(runHeader.textContent).toContain("1 agent message");
+    expect(runButton.textContent).not.toContain("1 agent message");
     const message = screen.getByRole("button", { name: "Agent 7" });
     expect(message.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("ping")).toBeNull();

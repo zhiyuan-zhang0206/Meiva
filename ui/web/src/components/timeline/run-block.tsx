@@ -168,7 +168,23 @@ export const TurnBlock = memo(function TurnBlock({
   ) : null;
 
 
-  const Header = hasDetails ? "button" : "div";
+  const titleContent = (
+    <>
+      <Layers className="size-3.5 shrink-0 opacity-70" />
+      <span
+        ref={titleRef}
+        className={cn(
+          DISCLOSURE_TITLE_CLS,
+          "whitespace-nowrap tabular-nums",
+          turnActive && "timeline-title-working",
+        )}
+      >
+        {workedLabel}
+      </span>
+      {hasDetails ? <DisclosureChevron expanded={expanded} /> : null}
+    </>
+  );
+
   return (
     <div
       data-item-id={id}
@@ -183,48 +199,47 @@ export const TurnBlock = memo(function TurnBlock({
       aria-live="off"
       className="relative isolate"
     >
-      <Header
-        type={hasDetails ? "button" : undefined}
-        onClick={hasDetails ? (event: React.MouseEvent<HTMLElement>) => {
-          if (event.currentTarget instanceof HTMLButtonElement) {
-            onToggle(toggleKey ?? id, expanded, event.currentTarget);
-          }
-        } : undefined}
+      <div
         className={cn(
-          "group/disclosure w-[calc(100%+0.5rem)] -ml-2 px-2 pt-0.5 items-start gap-1.5 bg-background text-left text-muted-foreground select-none",
+          "w-[calc(100%+0.5rem)] -ml-2 px-2 pt-0.5 items-start bg-background text-left text-muted-foreground select-none",
+          expanded ? "gap-1" : "gap-0.5",
           FLEX,
+          FLEX_COL,
           expanded
             ? cn("sticky z-20 pb-2.5 rounded-none", BAR_STICKY_TOP_CLASS, BAR_STICKY_TOP_MASK_CLASS)
             : "pb-0.5 rounded-md",
         )}
-        aria-expanded={hasDetails ? expanded : undefined}
         role={!hasDetails && liveWindow ? "status" : undefined}
-        data-testid={hasDetails ? "turn-toggle" : liveWindow ? "pending-live-activity-window" : "worked-activity-window"}
+        data-testid={!hasDetails ? (liveWindow ? "pending-live-activity-window" : "worked-activity-window") : undefined}
         data-turn-header
         data-expanded={expanded}
         title={liveWindow && workingStartedAt !== undefined ? t("workingElapsedSinceSend") : undefined}
       >
-        <span className={cn(expanded ? "gap-1" : "gap-0.5", FLEX, FLEX_COL, MIN_W_0, FLEX_1)}>
-          <span className={cn("items-center gap-1.5 text-[13px] leading-snug", FLEX, MIN_W_0)}>
-            <Layers className="size-3.5 shrink-0 opacity-70" />
-            <span
-              ref={titleRef}
-              className={cn(
-                DISCLOSURE_TITLE_CLS,
-                "whitespace-nowrap tabular-nums",
-                turnActive && "timeline-title-working",
-              )}
-            >
-              {workedLabel}
-            </span>
-            {hasDetails ? <DisclosureChevron expanded={expanded} /> : null}
+        {hasDetails ? (
+          <button
+            type="button"
+            onClick={(event) => onToggle(toggleKey ?? id, expanded, event.currentTarget)}
+            aria-expanded={expanded}
+            data-testid="turn-toggle"
+            data-expanded={expanded}
+            className={cn(
+              "group/disclosure w-fit max-w-full cursor-pointer items-center gap-1.5 text-[13px] leading-snug text-left",
+              FLEX,
+              MIN_W_0,
+            )}
+          >
+            {titleContent}
+          </button>
+        ) : (
+          <span className={cn("w-fit max-w-full items-center gap-1.5 text-[13px] leading-snug", FLEX, MIN_W_0)}>
+            {titleContent}
           </span>
-          {actionSummary && (
-            <span className="pl-5 text-xs leading-snug">{actionSummary}</span>
-          )}
-          {sdkChips}
-        </span>
-      </Header>
+        )}
+        {actionSummary && (
+          <span className="pl-5 text-xs leading-snug">{actionSummary}</span>
+        )}
+        {sdkChips}
+      </div>
       {hasDetails ? <div
         className={cn(
           "grid",

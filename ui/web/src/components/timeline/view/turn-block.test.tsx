@@ -44,7 +44,8 @@ describe("TurnBlock component", () => {
         <div>detail rows</div>
       </TurnBlock>,
     );
-    expect(screen.getByTestId("turn-toggle").querySelectorAll('span[class="text-foreground/80"]').length).toBe(0);
+    const collapsedHeader = screen.getByTestId("turn-toggle").closest("[data-turn-header]")!;
+    expect(collapsedHeader.querySelectorAll('span[class="text-foreground/80"]').length).toBe(0);
 
     render(
       <TurnBlock id="turn-1" memberIds={["1.0", "1.1"]} summary={summary} expanded onToggle={vi.fn()}>
@@ -52,7 +53,10 @@ describe("TurnBlock component", () => {
       </TurnBlock>,
     );
     const toggles = screen.getAllByTestId("turn-toggle");
-    const methods = Array.from(toggles[toggles.length - 1]
+    const expandedToggle = toggles[toggles.length - 1];
+    const expandedHeader = expandedToggle.closest("[data-turn-header]")!;
+    expect(expandedToggle.querySelectorAll('span[class="text-foreground/80"]').length).toBe(0);
+    const methods = Array.from(expandedHeader
       .querySelectorAll('span[class="text-foreground/80"]'))
       .map((chip) => chip.textContent);
     expect(methods).toEqual(["agents.spawn", "files.read", "files.write", "shell.run"]);
@@ -72,13 +76,20 @@ describe("TurnBlock component", () => {
     );
 
     const toggle = screen.getByTestId("turn-toggle");
+    const header = toggle.closest<HTMLElement>("[data-turn-header]")!;
     expect(toggle.getAttribute("data-expanded")).toBe("false");
+    expect(toggle.classList).toContain("w-fit");
+    expect(toggle.classList).toContain("max-w-full");
+    expect(toggle.classList).toContain("cursor-pointer");
+    expect(toggle.className).not.toContain("w-[calc(100%+0.5rem)]");
     expect(toggle.className).not.toContain("sticky");
-    expect(toggle.classList).toContain("pt-0.5");
-    expect(toggle.classList).toContain("pb-0.5");
-    expect(toggle.classList).toContain("rounded-md");
-    expect(toggle.firstElementChild?.classList).toContain("gap-0.5");
-    expect(toggle.className).toContain("w-[calc(100%+0.5rem)]");
+    expect(header.getAttribute("data-expanded")).toBe("false");
+    expect(header.className).not.toContain("sticky");
+    expect(header.classList).toContain("pt-0.5");
+    expect(header.classList).toContain("pb-0.5");
+    expect(header.classList).toContain("rounded-md");
+    expect(header.classList).toContain("gap-0.5");
+    expect(header.className).toContain("w-[calc(100%+0.5rem)]");
     expect(container.querySelector('[data-turn-scroll="true"]')).toBeNull();
   });
 
@@ -101,20 +112,27 @@ describe("TurnBlock component", () => {
     expect(root.classList).toContain("isolate");
 
     const toggle = screen.getByTestId("turn-toggle");
+    const header = toggle.closest<HTMLElement>("[data-turn-header]")!;
     expect(toggle.getAttribute("data-expanded")).toBe("true");
-    expect(toggle.classList).toContain("sticky");
-    expect(toggle.classList).toContain("top-[52px]");
-    expect(toggle.classList).toContain("pt-0.5");
-    expect(toggle.classList).toContain("pb-2.5");
-    expect(toggle.classList).not.toContain("py-2.5");
-    expect(toggle.classList).toContain("before:-top-2");
-    expect(toggle.classList).toContain("before:h-2");
-    expect(toggle.classList).toContain("before:bg-background");
-    expect(toggle.classList).toContain("before:pointer-events-none");
-    expect(toggle.classList).toContain("rounded-none");
-    expect(toggle.firstElementChild?.classList).toContain("gap-1");
-    expect(toggle.classList).toContain("bg-background");
-    expect(toggle.className).toContain("w-[calc(100%+0.5rem)]");
+    expect(toggle.classList).toContain("w-fit");
+    expect(toggle.classList).toContain("max-w-full");
+    expect(toggle.classList).toContain("cursor-pointer");
+    expect(toggle.classList).not.toContain("sticky");
+    expect(toggle.className).not.toContain("w-[calc(100%+0.5rem)]");
+    expect(header.getAttribute("data-expanded")).toBe("true");
+    expect(header.classList).toContain("sticky");
+    expect(header.classList).toContain("top-[52px]");
+    expect(header.classList).toContain("pt-0.5");
+    expect(header.classList).toContain("pb-2.5");
+    expect(header.classList).not.toContain("py-2.5");
+    expect(header.classList).toContain("before:-top-2");
+    expect(header.classList).toContain("before:h-2");
+    expect(header.classList).toContain("before:bg-background");
+    expect(header.classList).toContain("before:pointer-events-none");
+    expect(header.classList).toContain("rounded-none");
+    expect(header.classList).toContain("gap-1");
+    expect(header.classList).toContain("bg-background");
+    expect(header.className).toContain("w-[calc(100%+0.5rem)]");
 
     // meiva:note
     // No inner scrollport and no height cap: the body is part of the timeline's
@@ -143,9 +161,11 @@ describe("TurnBlock component", () => {
       </TurnBlock>,
     );
     const collapsedToggle = screen.getByTestId("turn-toggle");
+    const collapsedHeader = collapsedToggle.closest<HTMLElement>("[data-turn-header]")!;
     const topClasses = (el: HTMLElement) =>
       Array.from(el.classList).filter((cls) => /^(pt-|py-|-?mt-|-?my-)/.test(cls));
-    expect(topClasses(collapsedToggle)).toEqual(["pt-0.5"]);
+    expect(topClasses(collapsedHeader)).toEqual(["pt-0.5"]);
+    expect(topClasses(collapsedToggle)).toEqual([]);
 
     rerender(
       <TurnBlock
@@ -159,7 +179,9 @@ describe("TurnBlock component", () => {
       </TurnBlock>,
     );
     const expandedToggle = screen.getByTestId("turn-toggle");
-    expect(topClasses(expandedToggle)).toEqual(["pt-0.5"]);
+    const expandedHeader = expandedToggle.closest<HTMLElement>("[data-turn-header]")!;
+    expect(topClasses(expandedHeader)).toEqual(["pt-0.5"]);
+    expect(topClasses(expandedToggle)).toEqual([]);
   });
 
   it("shares the identical unboxed chrome when liveWindow is true", () => {
@@ -363,6 +385,23 @@ describe("TurnBlock component", () => {
     const button = screen.getByTestId("turn-toggle");
     fireEvent.click(button);
     expect(onToggle).toHaveBeenCalledWith("turn-7", false, button);
+  });
+
+  it("scopes clicks to the narrow title button rather than the full sticky header bar, summary, or SDK chips", () => {
+    const onToggle = vi.fn();
+    render(
+      <TurnBlock id="turn-8" memberIds={["8.0"]} summary={sampleSummary} expanded={true} onToggle={onToggle} />,
+    );
+    const button = screen.getByTestId("turn-toggle");
+    const header = button.closest<HTMLElement>("[data-turn-header]")!;
+    fireEvent.click(header);
+    fireEvent.click(screen.getByText(/1 turn/));
+    fireEvent.click(screen.getByText("files.read"));
+    expect(onToggle).not.toHaveBeenCalled();
+
+    fireEvent.click(button);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(onToggle).toHaveBeenCalledWith("turn-8", true, button);
   });
 
   it("locks the collapse wrapper shrinkable on the inline axis (#3305)", () => {

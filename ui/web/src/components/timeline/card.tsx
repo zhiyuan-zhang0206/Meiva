@@ -241,7 +241,7 @@ export function messageCardConfig(item: BackendTimelineItem): CardConfig | null 
 // stays invisible/click-through until hovered, focused, or touch-revealed.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
 export const CARD_FOOTER_CLS = cn(
-  "absolute bottom-0 right-1 z-10 h-3 items-center justify-end gap-1.5 sm:right-1.5",
+  "absolute bottom-0 right-1 z-10 h-4 pt-1 items-center justify-end gap-1.5 whitespace-nowrap sm:right-1.5",
   "pointer-events-none opacity-0 transition-opacity duration-150 motion-reduce:transition-none",
   "group-hover/msgcard:pointer-events-auto group-hover/msgcard:opacity-100",
   "group-focus-within/msgcard:pointer-events-auto group-focus-within/msgcard:opacity-100",
@@ -293,7 +293,7 @@ export const CardHeader = memo(function CardHeader({
       onClick={onToggle}
       onPointerEnter={() => void highlighter.preload()}
       onFocus={() => void highlighter.preload()}
-      className={cn("group/disclosure w-full flex-wrap items-center gap-1.5 rounded-md px-1 py-1 text-left font-mono text-[11px] text-muted-foreground select-none", FLEX)}
+      className={cn("group/disclosure w-fit max-w-full cursor-pointer flex-wrap items-center gap-1.5 rounded-md px-1 py-1 text-left font-mono text-[11px] text-muted-foreground select-none", FLEX)}
       aria-expanded={expanded}
       data-testid="card-toggle"
       data-expanded={expanded}

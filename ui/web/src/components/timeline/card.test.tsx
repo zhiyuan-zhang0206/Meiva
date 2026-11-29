@@ -319,7 +319,12 @@ describe("CardHeader", () => {
       <CardHeader item={event} config={messageCardConfig(event)!} expanded={false} onToggle={noop} />,
     );
     expect(container.textContent).not.toContain(formatItemTime(event.created_at!, { showWeekday: true }));
-    expect(getByTestId("card-toggle").classList.contains("flex-wrap")).toBe(true);
+    const toggle = getByTestId("card-toggle");
+    expect(toggle.classList.contains("flex-wrap")).toBe(true);
+    expect(toggle.classList.contains("w-fit")).toBe(true);
+    expect(toggle.classList.contains("max-w-full")).toBe(true);
+    expect(toggle.classList.contains("cursor-pointer")).toBe(true);
+    expect(toggle.classList.contains("w-full")).toBe(false);
   });
 
   it("a row of a kind this build does not know renders nothing, not an empty row", () => {
