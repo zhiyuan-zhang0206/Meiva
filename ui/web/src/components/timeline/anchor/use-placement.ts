@@ -146,6 +146,14 @@ export function usePlacement({
     return vp ? readRowAnchor(vp) : null;
   }, []);
 
+  const isTailLikeAnchor = useCallback(
+    (now: ViewAnchor | null) =>
+      now?.kind === "tail"
+      || (now?.kind === "bounded-tail" && anchor.atTail())
+      || (now?.kind === "row" && Boolean(now.send)),
+    [anchor],
+  );
+
   const saveFrame = useRef(0);
   const onAnchorChange = useCallback((next: ViewAnchor, cause: AnchorChangeCause) => {
     const { items: rows, compactBuffer: buffer } = live.current.inputs;
@@ -157,7 +165,7 @@ export function usePlacement({
       const config = live.current.inputs.reloadRestore;
       const now = anchor.current();
       const vp = anchor.viewport();
-      if (now?.kind === "tail" || (now?.kind === "bounded-tail" && anchor.atTail())) {
+      if (isTailLikeAnchor(now)) {
         writeSessionPlace(threadKey, config, null, 0);
         return;
       }
@@ -169,7 +177,7 @@ export function usePlacement({
       writeMemoryPlace(entryKey, threadKey, place);
       writeSessionPlace(threadKey, config, place, vp?.scrollTop ?? 0);
     });
-  }, [anchor, bookmarkRow, current, entryKey, machine, openingShown, placeOf, threadKey]);
+  }, [anchor, bookmarkRow, current, entryKey, isTailLikeAnchor, machine, openingShown, placeOf, threadKey]);
 
   const onUnresolved = useCallback((row: RowRef) => {
     const now = anchor.current();
@@ -185,7 +193,7 @@ export function usePlacement({
     const vp = anchor.viewport();
     const now = anchor.current();
     const { items: rows, compactBuffer: buffer, reloadRestore: config } = live.current.inputs;
-    if (now?.kind === "tail" || (now?.kind === "bounded-tail" && anchor.atTail())) {
+    if (isTailLikeAnchor(now)) {
       writeMemoryPlace(entryKey, threadKey, tailDeparture(rows, buffer));
       writeSessionPlace(threadKey, config, null, 0);
       return;
@@ -198,7 +206,7 @@ export function usePlacement({
     const place = placeOf(row, identity);
     writeMemoryPlace(entryKey, threadKey, place);
     writeSessionPlace(threadKey, config, place, vp?.scrollTop ?? 0);
-  }, [anchor, bookmarkRow, entryKey, machine, openingShown, placeOf, threadKey]);
+  }, [anchor, bookmarkRow, entryKey, isTailLikeAnchor, machine, openingShown, placeOf, threadKey]);
 
   const onFree = useCallback(() => machine.readerMoved(current(), null), [current, machine]);
 
