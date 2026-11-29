@@ -2,7 +2,7 @@ exports = ["clock_lattice.py", "clock_lattice_cli.py", "decisions.py", "timing_j
 
 [uses]
 "clock_lattice_cli.py" = ["clock_lattice.py"]
-"decisions.py" = ["runtime_boundaries.py"]
+"decisions.py" = ["preparation_boundaries.py", "runtime_boundaries.py"]
 "timing_judgement_cli.py" = ["timing_judgement.py"]
 "tests" = ["clock_lattice.py", "clock_lattice_cli.py", "decisions.py", "runtime_boundaries.py", "timing_judgement.py", "timing_judgement_cli.py"]
 

@@ -28,6 +28,16 @@ def _surface_list(container: object) -> list[object] | None:
     return declared if is_object_list(declared) else None
 
 
+def _framework_claims_name(pkg: ModuleType, name: str, surface: list[object]) -> bool:
+    forwards = object_of(pkg.__dict__.get, "_SDK_SETTING_FORWARDS")
+    return (
+        name in surface
+        or name in pkg.__dict__
+        or (isinstance(forwards, tuple) and name in forwards)
+        or any(name in vars(cls) for cls in type(pkg).__mro__)
+    )
+
+
 def is_host_process() -> bool:
     return meiva_module().__dict__.get(CONTEXT_KEY) is SdkProcessPurpose.SHARED_HOST
 
@@ -168,7 +178,7 @@ def install_namespace(
             f"meiva.{name} already installed by plugin {taken[name]!r} — same-name override not allowed; "
             f"plugin {plugin!r} must rename."
         )
-    if hasattr(pkg, name):
+    if _framework_claims_name(pkg, name, surface):
         raise FrameworkNamespaceConflictError(
             f"meiva.{name} already exists (framework-builtin submodule or top-level attribute); "
             f"plugin {plugin!r} cannot override."
@@ -209,17 +219,12 @@ def install_namespace(
 # keeps it, so a later install of the same object starts clean).
 def uninstall(added: NamespaceAdded) -> None:
     pkg = meiva_module()
-    _remove_attr(pkg, added.name)
+    if added.name in pkg.__dict__:
+        delattr(pkg, added.name)
     if added.on_surface:
         _remove_from_surface(object_of(getattr, pkg, "__all_for_meiva__", None), added.name)
     _sys.modules.pop(f"meiva.{added.name}", None)
     added.module.__dict__.pop("_qualname", None)
-
-
-def _remove_attr(obj: object, name: str) -> None:
-    """Delete `name` from `obj` when present."""
-    if hasattr(obj, name):
-        delattr(obj, name)
 
 
 def _remove_from_surface(surface: object, name: str) -> None:

@@ -44,6 +44,7 @@
 from __future__ import annotations
 
 import atexit
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Unpack, assert_never
@@ -53,6 +54,8 @@ from pydantic import BaseModel
 from base.packages.plugin_config_contracts import PluginConfigImages
 from base.packages.plugins.flags import validate_flag_key
 from base.packages.plugins.load_report import Reporter, reporter
+from base.packages.plugins.loading import ExternalPreparationUnavailableError, FaceMode
+from base.packages.plugins.loading.preparation_guard import ExternalImportBoundary
 from base.packages.plugins.plugin_errors import PluginFlagError
 
 from . import meiva_module, wraps
@@ -65,11 +68,13 @@ from .installation import (
     Installation,
     InstallOptions,
     Loading,
+    MeteringAdded,
     NamespaceAdded,
     PluginContributions,
     ProviderAdded,
     Reversal,
     SamplingPolicyOwner,
+    SDKDisabled,
     SkillProvider,
     WrapAdded,
     WrapLayer,
@@ -204,6 +209,12 @@ class Build:
                 self.providers.remove(record.provider)
             case ConfigBound():
                 record.release()
+            case SDKDisabled():
+                record.restore()
+            case MeteringAdded():
+                from . import metering
+
+                metering.uninstall(record.targets)
             case _:
                 assert_never(record)
 
@@ -232,6 +243,7 @@ def install(
     registry: ExtensionRegistry,
     report: Reporter | None = None,
     *,
+    face_mode: FaceMode = FaceMode.SURFACE,
     config_images: PluginConfigImages,
     sampling: SamplingPolicyOwner,
     **options: Unpack[InstallOptions],
@@ -249,18 +261,25 @@ def install(
     setattr(meiva_module(), SLOT, LOADING)
     build = Build()
     admitted: list[tuple[str, PluginContributions]] = []
+    external_boundary = ExternalImportBoundary() if face_mode is FaceMode.EXTERNAL else None
     disabled = list(options.get("disabled_entries", ()))
     try:
         if disabled:
             # meiva:note
             # Apply the supplied entries before any plugin: a disabled plugin namespace is
             # refused by install_namespace (same as when the env was applied at import).
-            sdk_disable.apply_entries(disabled)
+            sdk_disable.apply_entries(disabled, undo=build.undo)
         for plugin, contributions in registry.plugins:
             mark = len(build.undo)
             claimed = dict(build.namespaces)
             try:
-                paths = _apply(plugin, contributions, build, claimed, config_images)
+                boundary = (
+                    external_boundary.for_plugin(plugin)
+                    if external_boundary is not None
+                    else nullcontext()
+                )
+                with boundary:
+                    paths = _apply(plugin, contributions, build, claimed, config_images)
             except (
                 _plugins.RegisterNamespaceError,
                 wraps.WrapTargetError,
@@ -271,14 +290,23 @@ def install(
                 partial = build.undo[mark:]
                 del build.undo[mark:]
                 _run(partial, build)
+                if face_mode is FaceMode.EXTERNAL:
+                    raise ExternalPreparationUnavailableError(
+                        f"{plugin}: SDK installation failed: {exc}"
+                    ) from exc
                 reporter(report)(plugin, exc)
                 continue
             build.namespaces.update(claimed)
             build.expansions.extend(paths)
             admitted.append((plugin, contributions))
         metered = metering.install(
-            sampling, clients=clients, surface=metering.read_surface(meiva_module())
+            sampling,
+            clients=clients,
+            surface=metering.read_surface(
+                meiva_module(), resolve_properties=face_mode is not FaceMode.EXTERNAL
+            ),
         )
+        build.undo.append(MeteringAdded(metered))
     except BaseException as exc:
         _run(build.undo, build, exc)
         setattr(meiva_module(), SLOT, prior)
@@ -294,7 +322,9 @@ def install(
         metered=metered,
         sampling=sampling,
         disabled=frozenset(disabled),
-        faces=False,
+        disable_batches=(tuple(disabled),),
+        faces=face_mode is FaceMode.EXTERNAL,
+        face_mode=face_mode,
         undo=tuple(build.undo),
         configs=MappingProxyType(dict(build.configs)),
         catalog=options.get("catalog"),
@@ -328,11 +358,7 @@ def apply_config_overlay(overlay: dict[str, object]) -> None:
 # retains so that root keeps its existing exit cleanup even if loading the replacement fails.
 # An ordinary uninstall removes the installed owner's registration.
 def uninstall(*, retaining_sampling: SamplingPolicyOwner | None = None) -> Installation | None:
-    from . import metering
-
     installation = installed()
-    # The recorder sits outermost over plugin wraps, so it comes off first.
-    metering.uninstall(() if installation is None else installation.metered)
     if installation is None:
         # A `LOADING` marker is not an installation: leave it in place (a load may be
         # in flight; a failed attempt stays un-retried), a fresh install overwrites it.

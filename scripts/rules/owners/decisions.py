@@ -13,6 +13,9 @@ from dataclasses import dataclass, field
 from meizel.api import allowances
 
 from scripts.rules.owners import runtime_boundaries
+from scripts.rules.owners.preparation_boundaries import (
+    preparation_import_errors as preparation_import_errors,
+)
 from scripts.rules.owners.runtime_boundaries import access_errors as access_errors
 from scripts.rules.owners.runtime_boundaries import import_errors as import_errors
 
@@ -25,6 +28,7 @@ __all__ = [
     "import_errors",
     "missing_allowlist_errors",
     "owner_bypasses",
+    "preparation_import_errors",
     "site_message",
 ]
 

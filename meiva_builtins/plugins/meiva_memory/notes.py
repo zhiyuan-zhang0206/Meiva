@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 
 from langchain_core.messages import HumanMessage
@@ -8,43 +7,14 @@ from langchain_core.messages import HumanMessage
 from agent.messages import NoteTag, system_note_message
 from base.agents.context import MeivaContext
 from base.log import logger
-from base.packages.text_budget import LengthBudget, Level, Unit, evaluate, measure
 from base.paths import memory_dir, workspace_dir
 
-_MEMORY_INDEX_FILE = "MEMORY.md"
-
-# meiva:link meiva_builtins/plugins/meiva_memory/docs/memory-index-notes.md
-_PER_AGENT_MEMORY_DIRNAME = "memory"
-
-
-def personal_memory_dir(workspace: Path) -> Path:
-    return workspace / _PER_AGENT_MEMORY_DIRNAME
-
-
-# meiva:link meiva_builtins/plugins/meiva_memory/docs/memory-index-notes.md
-_NO_CONTENT = "(no content)"
-DEFAULT_PERSONAL_INDEX_MAX_LINES = 200
-
-
-@dataclass(frozen=True, slots=True)
-class PersonalMemoryIndex:
-    body: str
-    raw_text: str
-    lines: int
-    maintenance_suffix: str
-    over_cap: bool
-
-
-def read_shared_memory_index(shared: Path) -> str | None:
-    path = shared / _MEMORY_INDEX_FILE
-    if not path.is_file():
-        return None
-    try:
-        text = path.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        logger.warning("[shared-memory] unreadable index {}: {}", path, exc)
-        return None
-    return text or None
+from .preparation.indexes import (
+    MEMORY_INDEX_FILE,
+    personal_memory_dir,
+    read_personal_memory_index,
+    read_shared_memory_index,
+)
 
 
 # meiva:note
@@ -110,56 +80,6 @@ def personal_index_framing(personal: Path, shared: Path) -> str:
 
 
 # meiva:link meiva_builtins/plugins/meiva_memory/docs/memory-index-notes.md
-_OVER_CAP_NOTE = (
-    "\n\n---\n[maintenance] This index is {lines} lines, over the "
-    "{cap}-line soft cap — move detail into entry files and prune stale "
-    "pointers to keep it lean."
-)
-
-
-# meiva:link meiva_builtins/plugins/meiva_memory/docs/memory-index-notes.md
-def _per_agent_maintenance_suffix(text: str, *, cap: int) -> str:
-    verdict = evaluate(text, LengthBudget(Unit.LINES, soft=max(cap, 0)))
-    if verdict.level is Level.OK:
-        return ""
-    return _OVER_CAP_NOTE.format(lines=verdict.measured, cap=cap)
-
-
-def read_personal_memory_index(
-    mem_dir: Path,
-    *,
-    max_lines: int = DEFAULT_PERSONAL_INDEX_MAX_LINES,
-    agent_id: int | None = None,
-) -> PersonalMemoryIndex:
-    path = mem_dir / _MEMORY_INDEX_FILE
-    try:
-        mem_dir.mkdir(parents=True, exist_ok=True)
-        if not path.is_file():
-            logger.info(
-                "[per-agent-memory] agent={} path={} — creating empty index", agent_id, path
-            )
-            path.write_text("", encoding="utf-8")
-    except OSError as exc:
-        logger.warning("[per-agent-memory] unable to initialize {}: {}", path, exc)
-    text = ""
-    if path.is_file():
-        try:
-            text = path.read_text(encoding="utf-8").strip()
-        except OSError as exc:
-            logger.warning("[per-agent-memory] unreadable index {}: {}", path, exc)
-    body = text if text else _NO_CONTENT
-    lines = measure(text, Unit.LINES)
-    suffix = _per_agent_maintenance_suffix(text, cap=max_lines)
-    return PersonalMemoryIndex(
-        body=body,
-        raw_text=text,
-        lines=lines,
-        maintenance_suffix=suffix,
-        over_cap=bool(suffix),
-    )
-
-
-# meiva:link meiva_builtins/plugins/meiva_memory/docs/memory-index-notes.md
 def per_agent_memory_note(ctx: MeivaContext) -> HumanMessage | None:
     if not ctx.require_agent().read("agent", "memory_per_agent_inject_enabled"):
         logger.debug("[per-agent-memory] disabled by settings")
@@ -180,7 +100,7 @@ def per_agent_memory_note(ctx: MeivaContext) -> HumanMessage | None:
     logger.info(
         "[per-agent-memory] agent={} path={} lines={} {} over_cap={}",
         aid,
-        mem_dir / _MEMORY_INDEX_FILE,
+        mem_dir / MEMORY_INDEX_FILE,
         index.lines,
         "injected" if index.raw_text else "empty",
         index.over_cap,

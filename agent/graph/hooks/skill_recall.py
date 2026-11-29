@@ -14,6 +14,7 @@ from agent.graph.prompt.live import skill_view
 from agent.graph.recall.skill_recall import SkillRecall, peer_gate_passes, recall_skills
 from agent.hooks import Hook
 from agent.messages import last_agent_inbound_text, tail_has_skill_recall_inbound
+from agent.preparation.recall.skills import peer_gate_needed, retained_candidates
 from agent.state import SkillRecallState
 from base.agents.context import MeivaContext, agent_id_from_config
 from base.api_contracts.agent_contract import Harness
@@ -75,17 +76,16 @@ class SkillRecallHook(Hook):
         config: RunnableConfig,
         excluded: set[str],
     ) -> list[RecallCandidate]:
-        candidates = [
-            c
-            for c in recall_candidates(
+        candidates = retained_candidates(
+            recall_candidates(
                 skill_view(
                     agent.prompt,
                     home=runtime.context.require_meiva_home(),
                     environ=runtime.context.require_environ(),
                 )
-            )
-            if c.identifier not in excluded
-        ]
+            ),
+            excluded,
+        )
         if not candidates:
             return []
         catalog = runtime.context.require_catalog()
@@ -106,12 +106,10 @@ class SkillRecallHook(Hook):
         peer_text = last_agent_inbound_text(state.messages)
         if peer_text is None:
             return []
-        is_first_turn = (
-            not state.skill_recall.prompted
-            and not state.skill_reads
-            and not any(isinstance(m, AIMessage) for m in state.messages)
-        )
-        if is_first_turn:
+        if not peer_gate_needed(
+            has_recorded_skills=bool(state.skill_recall.prompted or state.skill_reads),
+            has_assistant_reply=any(isinstance(m, AIMessage) for m in state.messages),
+        ):
             return candidates
         passed = await peer_gate_passes(
             peer_text,

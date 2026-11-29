@@ -34,9 +34,36 @@ from typing import NamedTuple
 
 from langchain_core.messages import AnyMessage, HumanMessage
 
-from agent.graph.prompt.capabilities import RecallCandidate, index_entry
 from agent.graph.recall.conversation_query import build_conversation_query
 from agent.messages import NoteTag, system_note_message
+from agent.preparation.recall.skill_questions import (
+    FALSE_IF as FALSE_IF,
+)
+from agent.preparation.recall.skill_questions import (
+    PEER_GATE_PREAMBLE as PEER_GATE_PREAMBLE,
+)
+from agent.preparation.recall.skill_questions import (
+    PEER_GATE_WORK,
+    RecallCandidate,
+    candidate_batches,
+    peer_gate_state,
+    skill_note_text,
+)
+from agent.preparation.recall.skill_questions import (
+    QUESTION_TEMPLATE as QUESTION_TEMPLATE,
+)
+from agent.preparation.recall.skill_questions import (
+    STATE_PREAMBLE as STATE_PREAMBLE,
+)
+from agent.preparation.recall.skill_questions import (
+    TRUE_IF as TRUE_IF,
+)
+from agent.preparation.recall.skill_questions import (
+    pick_skills as pick_skills,
+)
+from agent.preparation.recall.skill_questions import (
+    skill_questions as skill_questions,
+)
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
@@ -52,41 +79,6 @@ from base.log import logger
 
 _LABEL = "skill-recall"
 
-# What the decision model is shown as the state: this preamble, then the recent conversation
-# (`build_conversation_query`). The model reads the last message as the request to judge.
-STATE_PREAMBLE = (
-    "Recent conversation of an AI agent (oldest first; the last message is the latest "
-    "request or trigger):\n\n"
-)
-
-# meiva:note
-# The recall-first question, asked once per skill. `{identifier}` and `{description}` are the
-# skill's display identifier and its index-line description; the note the agent reads spells the
-# loadable path and `SKILL.md` file path instead (`render_note`).
-QUESTION_TEMPLATE = (
-    "Skill `meiva.skills.{identifier}` -- {description}\n\n"
-    "Could loading this skill help the agent handle, scope, execute, or verify the "
-    "latest request in the conversation?"
-)
-TRUE_IF = (
-    "Yes: the skill's domain playbook, workflow, goal-contract guidance, or verification "
-    "method is plausibly relevant to scoping, executing, or checking this request (prefer "
-    "recalling a potentially helpful skill over missing it)."
-)
-FALSE_IF = (
-    "No: the skill is clearly unrelated to the request's domain and work shape (for example "
-    "a pure status acknowledgement, casual chat, or an unrelated integration)."
-)
-
-# Agent-visible framing. Observational, no implementation detail (obeys the SDK docstring
-# discipline since the agent reads this text). It stays close to the drift note's framing
-# because the lines below it are the same index lines.
-_FRAMING = (
-    "Skills that match the current conversation, offered automatically. The descriptions "
-    "are summaries; read a skill's `SKILL.md` file at the path shown (or inspect sub-skills "
-    "with `meiva.help(meiva.skills.<path>)`) before using the skill."
-)
-
 
 class SkillRecall(NamedTuple):
     """Result of a skill recall pass.
@@ -100,28 +92,6 @@ class SkillRecall(NamedTuple):
     identifiers: set[str]
 
 
-def skill_questions(candidates: Sequence[RecallCandidate]) -> dict[str, YesNo]:
-    """One calibrated yes/no question per candidate, keyed by the skill's display identifier."""
-    return {
-        c.identifier: YesNo(
-            question=QUESTION_TEMPLATE.format(identifier=c.identifier, description=c.description),
-            true_if=TRUE_IF,
-            false_if=FALSE_IF,
-        )
-        for c in candidates
-    }
-
-
-def pick_skills(scores: Mapping[str, float], *, threshold: float, limit: int) -> list[str]:
-    """The identifiers scoring at least `threshold`, best first, at most `limit`.
-
-    The model's probabilities are coarse, so equal scores are common; they are ordered by
-    identifier, which makes the choice deterministic."""
-    qualified = [identifier for identifier, score in scores.items() if score >= threshold]
-    qualified.sort(key=lambda identifier: (-scores[identifier], identifier))
-    return qualified[:limit]
-
-
 def render_note(
     candidates: Sequence[RecallCandidate],
     *,
@@ -129,25 +99,13 @@ def render_note(
     created_at: datetime,
 ) -> HumanMessage:
     """The system-styled note naming `candidates`, one index line each."""
-    lines = [index_entry(c.target, c.description, skill_md=c.skill_md or None) for c in candidates]
     return system_note_message(
-        content=f"{_FRAMING}\n\n" + "\n".join(lines),
+        content=skill_note_text(candidates),
         tag=NoteTag.SKILL_RECALL,
         picked_up_at=created_at,
         created_at=created_at,
         inputs=inputs,
     )
-
-
-def _candidate_batches(
-    candidates: Sequence[RecallCandidate], max_questions: int | None
-) -> list[Sequence[RecallCandidate]]:
-    if max_questions is None or len(candidates) <= max_questions:
-        return [candidates]
-    return [
-        candidates[start : start + max_questions]
-        for start in range(0, len(candidates), max_questions)
-    ]
 
 
 def _first_decision_error(group: ExceptionGroup[DecisionError]) -> DecisionError:
@@ -230,7 +188,7 @@ async def recall_skills(
         return None
     by_identifier = {c.identifier: c for c in candidates}
     spec = catalog.decision_models.get(settings.skill_recall_model)
-    batches = _candidate_batches(candidates, spec.max_questions if spec is not None else None)
+    batches = candidate_batches(candidates, spec.max_questions if spec is not None else None)
     try:
         decisions = await _score_batches(
             batches,
@@ -290,26 +248,6 @@ async def recall_skills(
 
 
 # meiva:note
-# A peer-woken turn is scored only when this single-question gate passes: the message must ask
-# for work rather than merely reporting status or acknowledging receipt. Uncertain answers pass,
-# because a missed offer costs a redo while an extra offer costs one line. Delegated briefs that
-# include steps or acceptance criteria still pass so workers receive workflow and verification
-# skills (the former second question `method_given` cut recall from 96% to 78.3% on the 999-message
-# benchmark and was removed). The gate reads one message, never the conversation.
-# meiva:link agent/graph/docs/skill-recall.md
-PEER_GATE_PREAMBLE = "One message another agent sent to this agent:\n\n"
-
-PEER_GATE_WORK = YesNo(
-    question=(
-        "Does this message ask the recipient to do a concrete piece of work -- a new task, "
-        "a fix, a review, an investigation, a delivery or a decision?"
-    ),
-    true_if="Yes: the message asks the recipient to act or decide.",
-    false_if="No: the message only reports status, acknowledges, confirms, notifies or chats.",
-)
-
-
-# meiva:note
 # `True` when the message may ask for work or when the gate call fails/times out (fail-open under
 # recall-first policy: prefer scoring the skill catalog over silently missing a skill due to a
 # transient gate error or timeout); `False` only for an empty message or a clear
@@ -338,7 +276,7 @@ async def peer_gate_passes(
         decisions = await asyncio.wait_for(
             decide(
                 settings.skill_recall_model,
-                PEER_GATE_PREAMBLE + stripped[: settings.skill_recall_peer_gate_max_chars],
+                peer_gate_state(stripped, settings.skill_recall_peer_gate_max_chars),
                 {"work": PEER_GATE_WORK},
                 catalog=catalog,
                 keys=keys,

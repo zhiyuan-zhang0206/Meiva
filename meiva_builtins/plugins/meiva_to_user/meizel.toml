@@ -1,9 +1,12 @@
 [uses]
-"agent_runtime.py" = ["_state.py"]
+"preparation.py" = ["_state.py"]
+"external_preparation.py" = ["_state.py", "preparation.py"]
+"agent_runtime.py" = ["_state.py", "panel_io.py", "preparation.py"]
 "plugin.py" = ["written.py"]
-"tests" = ["_state.py", "agent_runtime.py", "plugin.py", "written.py"]
+"tests" = ["_state.py", "agent_runtime.py", "panel_io.py", "plugin.py", "written.py"]
 "written.py" = ["agent_runtime.py"]
 
 [purity]
+"preparation.py" = "strict"
 "__init__.py" = "strict"
 "_state.py" = "strict"

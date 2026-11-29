@@ -22,7 +22,7 @@ from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
 
 from . import meiva_module
-from .installation import SLOT, installed, slot
+from .installation import SLOT, Reversal, SDKDisabled, installed, slot
 from .pure.plans.installation.attempt_plan import load_failure
 
 
@@ -79,7 +79,7 @@ class DisabledSDKModule(_types.ModuleType):
         )
 
 
-def apply_entries(entries: list[str]) -> None:
+def apply_entries(entries: list[str], *, undo: list[Reversal] | None = None) -> None:
     """Apply SDK-disable entries to the `meiva` surface — the mechanics, no bookkeeping.
 
     Raises:
@@ -92,8 +92,9 @@ def apply_entries(entries: list[str]) -> None:
     # with the sentinel so `import meiva.<mod>` returns it — its __getattr__
     # raises legibly on first use. Also remove from __all_for_meiva__ so
     # help(meiva) does not list it.
-    for _mod in {e for e in entries if "." not in e}:
-        _disable_top_level_module(_mod)
+    ledger: list[Reversal] = [] if undo is None else undo
+    for _mod in dict.fromkeys(e for e in entries if "." not in e):
+        _disable_top_level_module(_mod, ledger)
 
     # Dotted entries: resolve the leaf. A nested submodule is disabled as a
     # module (delete from parent + swap its sys.modules entry for the sentinel,
@@ -101,7 +102,7 @@ def apply_entries(entries: list[str]) -> None:
     # module); a plain attribute / function is just deleted (`meiva.a.b` then
     # raises AttributeError).
     for _entry in [e for e in entries if "." in e]:
-        _disable_dotted_entry(_entry)
+        _disable_dotted_entry(_entry, ledger)
 
 
 def apply_sdk_disable(entries: list[str]) -> None:
@@ -126,11 +127,17 @@ def apply_sdk_disable(entries: list[str]) -> None:
     new_entries = [e for e in entries if e not in installation.disabled]
     if not new_entries:
         return
-    apply_entries(new_entries)
+    undo: list[Reversal] = []
+    apply_entries(new_entries, undo=undo)
     setattr(
         meiva_module(),
         SLOT,
-        replace(installation, disabled=installation.disabled | set(new_entries)),
+        replace(
+            installation,
+            disabled=installation.disabled | set(new_entries),
+            disable_batches=(*installation.disable_batches, tuple(new_entries)),
+            undo=(*installation.undo, *undo),
+        ),
     )
 
 
@@ -154,7 +161,7 @@ def _refuse_framework_module(entry: str) -> None:
     surface: list[str] = getattr(meiva_module(), "__all_for_meiva__", None) or []
     if name in surface or isinstance(_sys.modules.get(f"meiva.{name}"), DisabledSDKModule):
         return  # agent-facing, or already disabled by an earlier entry
-    bound = getattr(meiva_module(), name, None)
+    bound = meiva_module().__dict__.get(name)
     owner = bound.__name__ if inspect.ismodule(bound) else f"meiva.{name}"
     if importlib.util.find_spec(owner) is not None:
         raise ValueError(
@@ -164,26 +171,44 @@ def _refuse_framework_module(entry: str) -> None:
         )
 
 
-def _disable_top_level_module(name: str) -> None:
+def _disable_top_level_module(name: str, undo: list[Reversal]) -> None:
     """Remove a top-level SDK module: drop the package attribute, swap the
     ``sys.modules`` entry for the sentinel, and hide it from ``help(meiva)``."""
     pkg = meiva_module()
-    if hasattr(pkg, name):
-        delattr(pkg, name)
-    _sys.modules[f"meiva.{name}"] = DisabledSDKModule(f"meiva.{name}")
+    if name in pkg.__dict__:
+        _remove_attribute(pkg, name, object_of(getattr, pkg, name), undo)
+    _replace_module(f"meiva.{name}", undo)
     surface = object_of(getattr, pkg, "__all_for_meiva__", None)
     if is_object_list(surface) and name in surface:
-        surface.remove(name)
+        index = surface.index(name)
+        undo.append(SDKDisabled(lambda: surface.insert(index, name)))
+        _ = surface.pop(index)
 
 
-def _disable_dotted_entry(entry: str) -> None:
+def _remove_attribute(parent: object, name: str, value: object, undo: list[Reversal]) -> None:
+    undo.append(SDKDisabled(lambda: setattr(parent, name, value)))
+    delattr(parent, name)
+
+
+def _replace_module(name: str, undo: list[Reversal]) -> None:
+    previous = {name: _sys.modules[name]} if name in _sys.modules else {}
+
+    def restore() -> None:
+        _ = _sys.modules.pop(name, None)
+        _sys.modules.update(previous)
+
+    undo.append(SDKDisabled(restore))
+    _sys.modules[name] = DisabledSDKModule(name)
+
+
+def _disable_dotted_entry(entry: str, undo: list[Reversal]) -> None:
     """Disable one dotted ``MEIVA_SDK_DISABLE`` entry by resolving its leaf.
 
     A nested submodule is disabled as a module (delete from parent + swap its
     ``sys.modules`` entry for the sentinel); a plain attribute / function is
     just deleted. Missing parents or leaves are skipped."""
     parts = entry.split(".")
-    parent = object_of(getattr, meiva_module(), parts[0], None)
+    parent = object_of(meiva_module().__dict__.get, parts[0])
     for p in parts[1:-1]:
         parent = object_of(getattr, parent, p, None)
     if parent is None:
@@ -192,6 +217,6 @@ def _disable_dotted_entry(entry: str) -> None:
     target = object_of(getattr, parent, leaf, None)
     if target is None:
         return
-    delattr(parent, leaf)
+    _remove_attribute(parent, leaf, target, undo)
     if inspect.ismodule(target):
-        _sys.modules[f"meiva.{entry}"] = DisabledSDKModule(f"meiva.{entry}")
+        _replace_module(f"meiva.{entry}", undo)

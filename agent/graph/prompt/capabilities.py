@@ -4,8 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import NamedTuple
 
+from agent.preparation.recall.skill_questions import (
+    RecallCandidate as RecallCandidate,
+)
+from agent.preparation.recall.skill_questions import (
+    index_entry as index_entry,
+)
 from base.packages.skills.names import match_key, skill_md_path
 from base.packages.skills.tree import Skill, identifier, target
 
@@ -28,21 +33,9 @@ class McpServer:
     description: str | None
 
 
-class RecallCandidate(NamedTuple):
-    identifier: str
-    description: str
-    target: str
-    skill_md: str = ""
-
-
 def _one_line(description: str, *, max_chars: int = _DESC_MAX_CHARS) -> str:
     flat = " ".join(description.split())
     return flat if len(flat) <= max_chars else flat[: max_chars - 1] + "…"
-
-
-def index_entry(path: str, description: str, *, skill_md: str | None = None) -> str:
-    loc = f" (`{skill_md}`)" if skill_md else ""
-    return f"- `meiva.skills.{path}` — {description}{loc}"
 
 
 def _index_line(skill: Skill) -> str:

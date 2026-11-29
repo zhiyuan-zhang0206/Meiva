@@ -1,0 +1,8 @@
+exports = ["handoff.py", "indexes.py", "recall.py"]
+
+[uses]
+"handoff.py" = ["indexes.py"]
+
+[purity]
+"__init__.py" = "strict"
+"recall.py" = "strict"

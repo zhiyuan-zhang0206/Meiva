@@ -1,2 +1,5 @@
+[uses]
+"test_external_preparation_faces.py" = ["external_face_probe.py"]
+
 [external]
 "test_register_namespace.py" = "imports SDK namespaces that plugins install at run time; they have no module file"

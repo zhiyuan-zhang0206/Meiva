@@ -18,6 +18,7 @@ import pytest
 from base import paths
 from base.packages.plugins.enable_config import write_local
 from base.packages.plugins.gate import ContributionMismatch
+from base.packages.plugins.loading import FaceMode
 from base.packages.plugins.loading.discovery import SURFACE_MODULE
 from base.packages.plugins.loading.faces import import_faces
 from base.packages.plugins.loading.registry import build_registry, declarations
@@ -118,7 +119,7 @@ def test_a_face_this_process_did_not_import_does_not_gate_its_keys(unit_home: Pa
 
     failures: list[tuple[str, BaseException]] = []
     import_faces(
-        surface=True, report=lambda name, exc: failures.append((name, exc)), home=unit_home
+        mode=FaceMode.SURFACE, report=lambda name, exc: failures.append((name, exc)), home=unit_home
     )
     assert failures == []
 

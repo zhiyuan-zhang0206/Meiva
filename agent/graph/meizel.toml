@@ -14,7 +14,6 @@ exports = ["claim", "exec", "hooks", "interrupt", "llm", "llm_errors.py", "llm_s
 "interrupt" = ["node_log"]
 "llm" = ["_callbacks.py", "claim", "hooks", "interrupt", "llm_errors.py", "llm_stream", "node_log", "tool_calls.py"]
 "llm_stream" = ["llm_errors.py"]
-"recall" = ["prompt"]
 "tests" = ["__init__.py", "_attach_drain.py", "_attach_merge.py", "_callbacks.py", "_init_context.py", "_shared.py", "claim", "exec", "hooks", "interrupt", "llm", "llm_errors.py", "prompt", "recall"]
 
 [debt.restricted-python]

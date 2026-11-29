@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.metric_spec import MetricSpec
+from base.api_contracts.preparation import PreparationHook
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_contract import DecisionProviderContribution, ProviderContribution
@@ -92,6 +93,7 @@ class PluginContributions:
     harness_contributions: tuple[HarnessContribution, ...] = ()
     config: type[BaseModel] | None = None
     flags: tuple[str, ...] = ()
+    preparation: tuple[PreparationHook, ...] = ()
 
     def merged(self, other: PluginContributions) -> PluginContributions:
         if self.config is not None and other.config is not None:
@@ -102,6 +104,7 @@ class PluginContributions:
             + other.compact_reminder_sections,
             context_notes=self.context_notes + other.context_notes,
             before_turn=self.before_turn + other.before_turn,
+            preparation=self.preparation + other.preparation,
             state=self.state + other.state,
             metrics=self.metrics + other.metrics,
             providers=self.providers + other.providers,
@@ -147,6 +150,10 @@ class PluginContributions:
             for point in HOOK_POINTS
             for h in self.hooks(point)
         )
+        preparation = (
+            Contribution("preparationHooks", hook.name, plugin, f"schema={hook.schema_version}")
+            for hook in self.preparation
+        )
         state = (
             Contribution(
                 "state",
@@ -157,7 +164,7 @@ class PluginContributions:
             for cls in self.state
             for name in cls.model_fields
         )
-        return (*sections, *reminders, *notes, *hooks, *state)
+        return (*sections, *reminders, *notes, *hooks, *preparation, *state)
 
     def _data_records(self, plugin: str) -> tuple[Contribution, ...]:
         metrics = (Contribution("metrics", spec.name, plugin, spec.title) for spec in self.metrics)
@@ -231,6 +238,11 @@ class ExtensionRegistry:
     def hooks(self, point: HookPoint) -> Iterator[tuple[str, GraphHook]]:
         for plugin, contributions in self.plugins:
             for hook in contributions.hooks(point):
+                yield plugin, hook
+
+    def preparation_hooks(self) -> Iterator[tuple[str, PreparationHook]]:
+        for plugin, contributions in self.plugins:
+            for hook in contributions.preparation:
                 yield plugin, hook
 
     def state_classes(self) -> Iterator[tuple[str, type[BaseModel]]]:

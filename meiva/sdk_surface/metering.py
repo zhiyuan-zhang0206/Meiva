@@ -200,7 +200,7 @@ def make_mcp_recorder(
 # ``understand``) — the key space the metric reports. Recurses into sub-namespaces (modules /
 # SimpleNamespace); targets routines; skips classes, constants, and dynamic namespaces served by
 # ``__getattr__``.
-def _instrument_targets(root: object) -> list[tuple[object, str, str]]:
+def _instrument_targets(root: object, *, resolve_properties: bool) -> list[tuple[object, str, str]]:
     targets: list[tuple[object, str, str]] = []
     seen: set[int] = set()
 
@@ -212,7 +212,7 @@ def _instrument_targets(root: object) -> list[tuple[object, str, str]]:
         # agent_visible_names is the single source of truth for the agent surface (help / SDK-
         # expand / doc-lint share it). It reads __all_for_meiva__ statically so a dynamic proxy
         # surface is never force-evaluated, and raises for a container that declares none.
-        for name in agent_visible_names(container):
+        for name in agent_visible_names(container, resolve_properties=resolve_properties):
             # meiva:note
             # getattr_static, never getattr: a dynamically-served member (e.g.
             # meiva.self.MACHINE_SPEC, computed via module __getattr__) must not be force-
@@ -249,9 +249,13 @@ class MeterSurface:
     funnel_module: object | None
 
 
-def read_surface(root: ModuleType) -> MeterSurface:
-    funnel_module = getattr(getattr(root, "mcps", None), "call_funnel", None)
-    return MeterSurface(routines=tuple(_instrument_targets(root)), funnel_module=funnel_module)
+def read_surface(root: ModuleType, *, resolve_properties: bool = True) -> MeterSurface:
+    mcps = object_of(inspect.getattr_static, root, "mcps", None)
+    funnel_module = object_of(inspect.getattr_static, mcps, "call_funnel", None)
+    return MeterSurface(
+        routines=tuple(_instrument_targets(root, resolve_properties=resolve_properties)),
+        funnel_module=funnel_module,
+    )
 
 
 # meiva:note

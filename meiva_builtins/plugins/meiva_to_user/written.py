@@ -8,6 +8,7 @@ from typing import Protocol
 import base.paths
 import meiva
 import meiva.files as _meiva_files
+from base.agents.context import MeivaContext
 from base.agents.to_user.models import DOCUMENT_FILENAME
 from base.host.boundary.untyped import object_of
 from base.log import logger
@@ -50,8 +51,20 @@ def _state_handle() -> _StateHandle:
     return state_handle()
 
 
+def _record_external(ctx: MeivaContext, path: str | Path) -> bool:
+    write = ctx.preparation_state_write
+    if write is None:
+        return False
+    if panel_path(path, agent_id=require_agent_id(), home=ctx.require_meiva_home()) is not None:
+        write("meiva_to_user", "panel_limit", {"panel_written": True})
+    return True
+
+
 def record_panel_write(path: str | Path) -> None:
     try:
+        ctx = process_context.bound_context()
+        if ctx is not None and _record_external(ctx, path):
+            return
         if not process_context.in_exec_turn():
             return
         home = process_context.current_context().require_meiva_home()

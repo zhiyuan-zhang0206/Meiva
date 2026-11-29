@@ -1,18 +1,22 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from agent.state import build_agent_state
+from base.agents.to_user.limits import ToUserLimits
 from base.agents.to_user.models import DOCUMENT_FILENAME
+from base.api_contracts.preparation import HookPayload
 from base.packages.plugins.extensions import ExtensionRegistry
 from base.paths import meiva_home, workspace_dir
 from meiva.sdk_surface import process_context
 from meiva.tests.fixtures.pin_agent import pin_agent
 from meiva_builtins.plugins.meiva_to_user import agent_runtime, plugin
+from meiva_builtins.plugins.meiva_to_user.panel_io import read_panel_words
 from meiva_builtins.plugins.meiva_to_user.written import panel_path, record_panel_write
 
 _AGENT = 17
@@ -132,3 +136,27 @@ def test_the_append_wrap_lets_its_exception_through_untouched(state: Any, agent:
     with pytest.raises(RuntimeError, match="disk full"):
         plugin.wrapped_append(inner, _panel(agent), "more")
     assert getattr(state, _PANEL_KEY) is False
+
+
+async def test_external_write_and_read_ports_need_no_exec_state(agent: int) -> None:
+    receipts: list[tuple[str, str, HookPayload]] = []
+
+    def record(plugin_name: str, hook: str, payload: HookPayload) -> None:
+        receipts.append((plugin_name, hook, payload))
+
+    context = process_context.current_context()
+    process_context.bind_context(replace(context, preparation_state_write=record))
+    try:
+        assert not process_context.in_exec_turn()
+        panel = _panel(agent)
+
+        def write(path: str | Path, body: str) -> None:
+            _ = Path(path).write_text(body, encoding="utf-8")
+
+        plugin.wrapped_write(write, panel, "one two")
+        plugin.wrapped_write(write, panel.with_name("report.md"), "other")
+        assert receipts == [("meiva_to_user", "panel_limit", {"panel_written": True})]
+        limits = ToUserLimits(4096, 10, 1, 4096, 512)
+        assert await read_panel_words(agent, home=context.require_meiva_home(), limits=limits) == 2
+    finally:
+        process_context.bind_context(context)

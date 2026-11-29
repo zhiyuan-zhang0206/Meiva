@@ -427,3 +427,26 @@ def test_quoted_ledger_target_and_alias_require_the_owner() -> None:
     assert decisions.owner_bypasses(ast.parse(f"conn.execute({query!r})"), path, (), _TABLE) == {
         f"{path}::usage-ledger-reprice": [1]
     }
+
+
+def test_external_preparation_cannot_reach_native_through_a_sibling() -> None:
+    face = "meiva_builtins/plugins/example/external_preparation.py"
+    sibling = "meiva_builtins/plugins/example/decisions.py"
+    shared = "base/preparation/contract.py"
+    native = "agent/graph/__init__.py"
+    bodies = {
+        face: "from .decisions import prepare",
+        sibling: "def prepare():\n    from base.preparation import contract",
+        shared: "from agent.graph import build_graph\nimport langgraph",
+    }
+    facts = {
+        face: (Fact(face, sibling, 1, FactKind.IMPORT),),
+        sibling: (Fact(sibling, shared, 2, FactKind.IMPORT),),
+        shared: (Fact(shared, native, 1, FactKind.IMPORT),),
+    }
+    assert decisions.preparation_import_errors(
+        bodies, read=bodies.__getitem__, scan=lambda path, _tree: facts[path]
+    ) == [
+        f"{shared}:1: External preparation reaches {native}.",
+        f"{shared}:2: External preparation reaches langgraph.",
+    ]

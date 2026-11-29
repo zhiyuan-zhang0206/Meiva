@@ -1,8 +1,9 @@
-exports = ["discovery.py", "faces.py", "plugin_loader.py", "registry.py", "scaffold.py", "schedule_face.py", "ui_declarations.py"]
+exports = ["__init__.py", "discovery.py", "faces.py", "plugin_loader.py", "preparation_guard.py", "registry.py", "scaffold.py", "schedule_face.py", "ui_declarations.py"]
 
 [uses]
-"faces.py" = ["__init__.py", "discovery.py", "plugin_loader.py", "registry.py"]
-"registry.py" = ["__init__.py", "discovery.py"]
+"faces.py" = ["__init__.py", "discovery.py", "plugin_loader.py", "preparation_guard.py", "registry.py"]
+"registry.py" = ["__init__.py", "discovery.py", "preparation_guard.py"]
+"preparation_guard.py" = ["__init__.py"]
 "ui_declarations.py" = ["schedule_face.py"]
 
 [external]
