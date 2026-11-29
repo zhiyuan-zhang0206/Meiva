@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import pytest
-from playwright.sync_api import Browser
+from playwright.sync_api import Browser, expect
 
 from tests.e2e._ports import FRONTEND_URL
 from tests.e2e.visual.stubbed_home import (
@@ -169,5 +169,74 @@ def test_copy_belongs_to_message_text_only(
         labels = measured["copyLabels"]
         assert [label for label in labels if label and "copy" in label.lower()] == [], labels
         assert measured["humanCopyLabel"] == "Copy message", measured
+    finally:
+        ctx.close()
+
+
+def test_human_message_hover_scope_is_bubble_only(
+    playwright_browser: Browser, frontend_target: str
+) -> None:
+    # meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
+    ctx, page = _open_work_block(playwright_browser, frontend_target)
+    try:
+        row = page.locator('.timeline-item[data-item-id="1.1"]')
+        bubble = row.locator('[data-testid="user-message-bubble"]')
+        band = row.locator('[data-testid="card-chrome"]')
+        copy_btn = band.locator('button[aria-label="Copy message"]')
+
+        row_box = row.bounding_box()
+        bubble_box = bubble.bounding_box()
+        copy_box = copy_btn.bounding_box()
+        assert row_box is not None and bubble_box is not None and copy_box is not None
+        assert bubble_box["x"] - row_box["x"] > 40, (row_box, bubble_box)
+
+        bubble_mid_y = bubble_box["y"] + bubble_box["height"] / 2
+        left_empty_x = row_box["x"] + 12
+
+        page.mouse.move(left_empty_x, bubble_mid_y)
+        page.wait_for_timeout(220)
+        expect(band).to_have_css("opacity", "0")
+        expect(band).to_have_css("pointer-events", "none")
+
+        page.mouse.move(
+            copy_box["x"] + copy_box["width"] / 2, bubble_box["y"] + bubble_box["height"] + 8
+        )
+        page.wait_for_timeout(220)
+        expect(band).to_have_css("opacity", "0")
+        expect(band).to_have_css("pointer-events", "none")
+
+        copy_mid_x = copy_box["x"] + copy_box["width"] / 2
+        page.mouse.move(copy_mid_x, bubble_mid_y)
+        expect(band).to_have_css("opacity", "1")
+        expect(band).to_have_css("pointer-events", "auto")
+
+        page.mouse.move(copy_mid_x, bubble_box["y"] + bubble_box["height"] + 1)
+        page.mouse.move(copy_mid_x, copy_box["y"] + copy_box["height"] / 2)
+        page.wait_for_timeout(220)
+        expect(band).to_have_css("opacity", "1")
+        expect(band).to_have_css("pointer-events", "auto")
+
+        page.mouse.move(left_empty_x, bubble_mid_y)
+        expect(band).to_have_css("opacity", "0")
+        expect(band).to_have_css("pointer-events", "none")
+
+        turn = page.locator("[data-turn-id]").first
+        turn_header = turn.locator("[data-turn-header]")
+        turn_toggle = turn.locator('[data-testid="turn-toggle"]')
+        turn_header.scroll_into_view_if_needed()
+        turn_header_box = turn_header.bounding_box()
+        turn_toggle_box = turn_toggle.bounding_box()
+        assert turn_header_box is not None and turn_toggle_box is not None
+        assert turn_toggle_box["width"] < turn_header_box["width"] - 40, (
+            turn_toggle_box,
+            turn_header_box,
+        )
+        page.mouse.click(
+            turn_header_box["x"] + turn_header_box["width"] - 10,
+            turn_toggle_box["y"] + turn_toggle_box["height"] / 2,
+        )
+        expect(turn_toggle).to_have_attribute("aria-expanded", "true")
+        turn_toggle.click()
+        expect(turn_toggle).to_have_attribute("aria-expanded", "false")
     finally:
         ctx.close()

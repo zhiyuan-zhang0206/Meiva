@@ -311,7 +311,7 @@ export function timelineLayout(options: TimelineLayoutOptions = {}) {
       const row = typeof options.rowHeight === "function" ? options.rowHeight(el) : options.rowHeight;
       return row ?? 80;
     }
-    if (el.dataset.testid === "turn-toggle") return 40;
+    if (el.hasAttribute("data-turn-header")) return 40;
     return undefined;
   };
 

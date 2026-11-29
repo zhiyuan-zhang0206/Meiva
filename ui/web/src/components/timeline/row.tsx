@@ -161,22 +161,31 @@ export const TimelineRow = memo(function TimelineRow({
         data-message-role="user"
         data-local-send-id={item.browser_send_id ?? undefined}
         aria-live="off"
-        className={cn("timeline-item", primaryFooter ? "group/msgcard" : null)}
-        onPointerDown={primaryFooter ? revealForTouch : undefined}
+        className="timeline-item"
       >
-        <ItemErrorBoundary resetKey={item.payload}>
-          <div className={cn("justify-end", FLEX, MIN_W_0)}>
+        <div className={cn("justify-end", FLEX, MIN_W_0)}>
+          <div
+            data-testid="user-message-hover-scope"
+            className={cn(
+              "relative w-fit max-w-[85%] sm:max-w-[min(70%,34rem)]",
+              MIN_W_0,
+              primaryFooter ? "group/msgcard pointer-events-none pb-4 -mb-4" : null,
+            )}
+            onPointerDown={primaryFooter ? revealForTouch : undefined}
+          >
             <div
               data-testid="user-message-bubble"
               className={cn(
-                "max-w-[85%] sm:max-w-[min(70%,34rem)] rounded-[20px] rounded-br-md px-4 py-2.5 text-[15px] leading-[24px]",
+                "pointer-events-auto rounded-[20px] rounded-br-md px-4 py-2.5 text-[15px] leading-[24px]",
                 "bg-secondary text-foreground/92 border border-border/60 shadow-2xs",
                 "dark:bg-[#2c2a27] dark:text-[#e5e2dc] dark:border-white/[0.065]",
                 MIN_W_0,
               )}
             >
-              {quote ? <QuoteCard quote={quote} /> : null}
-              <div data-quote-body={!item.localSend && !item.partial && !streaming ? "" : undefined}><ItemView item={item} streaming={streaming} /></div>
+              <ItemErrorBoundary resetKey={item.payload}>
+                {quote ? <QuoteCard quote={quote} /> : null}
+                <div data-quote-body={!item.localSend && !item.partial && !streaming ? "" : undefined}><ItemView item={item} streaming={streaming} /></div>
+              </ItemErrorBoundary>
               {item.localSend?.state === "unknown" || item.localSend?.state === "failed" ? (
                 <div role="status" className="mt-2 text-xs text-destructive">
                   {t(item.localSend.state === "unknown" ? "sendUnconfirmed" : "sendFailed")}
@@ -191,16 +200,16 @@ export const TimelineRow = memo(function TimelineRow({
                 </div>
               ) : null}
             </div>
+            {primaryFooter ? (
+              <div
+                data-testid="card-chrome"
+                className={cn(CARD_FOOTER_CLS, touchRevealed && "pointer-events-auto opacity-100")}
+              >
+                {primaryFooter}
+              </div>
+            ) : null}
           </div>
-        </ItemErrorBoundary>
-        {primaryFooter ? (
-          <div
-            data-testid="card-chrome"
-            className={cn(CARD_FOOTER_CLS, touchRevealed && "pointer-events-auto opacity-100")}
-          >
-            {primaryFooter}
-          </div>
-        ) : null}
+        </div>
       </div>
     );
   }
