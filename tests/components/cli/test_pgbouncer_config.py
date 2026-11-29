@@ -223,7 +223,7 @@ def test_base_db_connect_and_pool_dial_one_url_with_direct_escape(
         row = conn.execute(
             "SELECT current_setting('statement_timeout'), current_setting('application_name')"
         ).fetchone()
-        assert row == ("1min", "" if direct else database_gate.application_name())
+        assert row == ("1min", database_gate.application_name())
 
     db_pool = base.db.pool(config=config, gate=database_gate, direct=direct, direct_url=resolver)
     db_pool.open()
@@ -234,7 +234,7 @@ def test_base_db_connect_and_pool_dial_one_url_with_direct_escape(
             row = conn.execute(
                 "SELECT current_setting('statement_timeout'), current_setting('application_name')"
             ).fetchone()
-            assert row == ("1min", "" if direct else database_gate.application_name())
+            assert row == ("1min", database_gate.application_name())
     finally:
         db_pool.close()
 

@@ -38,7 +38,7 @@ from base.deploy.schema.tests.migration_support import (
     reset_schema_migrations_state as reset_schema_migrations_state,
 )
 from base.deploy.tests.containers import free_port, native_test_system
-from base.deploy.tests.pgbouncer import SECRET, pgbouncer_available, pgbouncer_in_front
+from base.deploy.tests.pgbouncer import SECRET, pgbouncer_in_front
 from base.host.exit_codes import CODE_BEHIND_MINIMUM_EXIT_CODE
 
 _NAME = "20261130T120000_forward-test"
@@ -304,8 +304,6 @@ def test_direct_owner_lock_is_exclusive_and_pooler_clients_are_refused(
                 "SELECT pg_try_advisory_lock(%s)", (MIGRATION_LOCK_KEY,)
             ).fetchone() == (False,)
 
-    if not pgbouncer_available():
-        pytest.skip("PgBouncer binary is unavailable")
     native = conninfo_to_dict(authority.admin_url)
     url = make_conninfo(
         "", user="meiva", host="127.0.0.1", dbname=authority.database, port=native["port"]
