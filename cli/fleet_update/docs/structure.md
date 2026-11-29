@@ -67,6 +67,19 @@ and recovers the runners that already stopped. Stored-script verification retain
 its advisory policy and logs its verdict alongside the gateway's target, config,
 and schema. The schedule-manager protocol is checked independently after startup.
 
+After the gateway starts on the target checkout and passes its authenticated
+bootstrap check, `up` refreshes each pure runner's signed mirror from the live
+gateway before starting that runner. If the new gateway serves a different
+configuration generation than the pre-stop preparation observed on the previous
+gateway, the refresh validates target settings under the new generation; only
+when the staged launch expectation matches the preflight `(target, selection,
+launch_digest)` baseline does it refresh the expectation's unit manifests and
+the preflight receipt (`config` and selected services) before `meiva start`
+runs. A missing or different-selection expectation leaves both files untouched
+for post-start probes to report, while a corrupt expectation or drifted
+`launch_digest` fails the refresh outright. Standalone `up` without a preflight
+receipt still refreshes the mirror without fabricating a receipt.
+
 After start, two probes run separately. The supervision probe uses the root's
 authenticated status and compares it with the launch digest and unit manifest
 digests computed from the target in preflight. That expectation is bound to the

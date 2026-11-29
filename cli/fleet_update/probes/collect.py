@@ -35,6 +35,30 @@ def _prepare_command(args: FleetArgs, target: str) -> str:
     )
 
 
+def _refresh_mirror_command(args: FleetArgs, target: str | None) -> str:
+    expected = shlex.quote(target) if target is not None else '"$(git rev-parse HEAD)"'
+    return (
+        f"{HOME}\n"
+        "grep -q '\"refresh-mirror\"' cli/fleet_update/probes/__main__.py 2>/dev/null || "
+        '{ echo "FLEET_PROBE_UNSUPPORTED"; exit 0; }\n'
+        'MEIVA_HOME="$H" MEIVA_CONFIG_FETCH=skip "$S/.venv/bin/python" -m cli.fleet_update.probes '
+        f'refresh-mirror {expected} --start-budget {args.start_timeout} --launch-repo "$S" '
+        f"{start_flags(args)}"
+    )
+
+
+def refresh_runner_mirror(
+    s: Session, args: FleetArgs, alias: str, target: str | None
+) -> HostFailure | None:
+    try:
+        output = s.run(alias, _refresh_mirror_command(args, target))
+    except FailedError as exc:
+        return HostFailure(alias, "mirror refresh", str(exc))
+    if not args.dry_run and "FLEET_PROBE_UNSUPPORTED" in output.splitlines():
+        s.say(f"WARNING: {alias}: mirror refresh unavailable on this legacy checkout")
+    return None
+
+
 def _observe_command(args: FleetArgs, phase: str, target: str | None) -> str:
     expected = shlex.quote(target) if target is not None else '"$(git rev-parse HEAD)"'
     required = "--require-preflight " if args.half == "run" else ""
