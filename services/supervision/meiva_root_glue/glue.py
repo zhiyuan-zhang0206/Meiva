@@ -404,8 +404,8 @@ def build_wiring(
     identity = capture_loaded_runtime()
     if Path.cwd().resolve() != Path(identity.cwd):
         raise RuntimeError("root cwd differs from its loaded runtime")
-    context.supervisor.bind_runtime(identity, home=home)
     image = LoadedCommit.capture(Path(identity.code_root))
+    context.supervisor.bind_runtime(identity, home=home, source_sha=image.sha)
     if config is None:
         config = ConfigBoot()
         config.boot()

@@ -72,8 +72,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import psycopg
-from psycopg.pq import TransactionStatus
 
+from base.cluster.dataplane.pg_admin import OwnerAuthority
 from base.cluster.machine import MachineNameMissing
 from base.db import connect_url
 from base.db.code_version_gate import ProcessDbGate, read_minimum_code_version
@@ -83,6 +83,7 @@ from base.deploy.schema.forward_apply import (
     require_dependencies,
     verify_forward_contract,
 )
+from base.deploy.schema.forward_fence import raise_minimum, require_drained_writers
 from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS, ForwardMigration, forward_by_name
 from base.deploy.schema.migration_errors import CodeBehindSchema as CodeBehindSchema
 from base.deploy.schema.migration_errors import (
@@ -482,12 +483,13 @@ def apply_forward_migration(
     machine_name: Callable[[], str],
     migrations_dir: Path,
     home: Path,
-    require_fleet: Callable[[ForwardMigration], None],
+    authority: OwnerAuthority,
+    require_fleet: Callable[[ForwardMigration], tuple[int, int]],
+    pooler_clients: Callable[[], Iterable[tuple[str, str]]],
     manifest: tuple[ForwardMigration, ...] = FORWARD_MIGRATIONS,
 ) -> None:
     """Run one explicit expand step on the direct, idle owner connection."""
-    if not conn.autocommit or conn.info.transaction_status != TransactionStatus.IDLE:
-        raise MigrationLayoutError("Forward apply requires a direct autocommit connection")
+    authority.require_forward_session(conn)
     markers = forward_by_name(manifest)
     marker = markers.get(name)
     if marker is None:
@@ -506,5 +508,7 @@ def apply_forward_migration(
         path = dict(list_migration_files(migrations_dir=migrations_dir)).get(name)
         if path is None:
             raise MigrationLayoutError(f"No tracked SQL for forward migration {name}")
-        require_fleet(marker)
+        observed, target = require_fleet(marker)
+        minimum = raise_minimum(conn, observed=observed, minimum=target)
+        require_drained_writers(conn, minimum=minimum, pooler_clients=pooler_clients())
         apply_forward_sql(conn, marker, path)

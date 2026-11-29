@@ -17,11 +17,13 @@ def require_dependencies(marker: ForwardMigration, applied: set[str]) -> None:
 
 
 def verify_forward_contract(conn: psycopg.Connection, marker: ForwardMigration) -> None:
-    with conn.cursor(row_factory=tuple_row) as cur:
-        row = cur.execute(marker.verify).fetchone()
-        contract_valid = row is not None and len(row) == 1 and row[0] is True
-        if not contract_valid or (marker.index and not _index_valid(cur, marker.index)):
-            raise MigrationFailed(f"Schema contract failed for forward marker {marker.name}")
+    with conn.transaction(), conn.cursor("meiva_forward_verify", row_factory=tuple_row) as probe:
+        _ = probe.execute(marker.verify)
+        rows = probe.fetchmany(2)
+        contract_valid = len(rows) == 1 and len(rows[0]) == 1 and rows[0][0] is True
+        with conn.cursor(row_factory=tuple_row) as cur:
+            if not contract_valid or (marker.index and not _index_valid(cur, marker.index)):
+                raise MigrationFailed(f"Schema contract failed for forward marker {marker.name}")
 
 
 def _index_valid(
@@ -44,8 +46,32 @@ def _index_valid(
     return valid is True
 
 
+def _require_declared_index(
+    cur: psycopg.Cursor[tuple[object, ...]], index: ConcurrentIndex, statement: bytes
+) -> None:
+    names = cur.execute(
+        "SELECT quote_ident(%s), quote_ident(%s)", (index.name, index.schema)
+    ).fetchone()
+    if names is None:
+        raise MigrationFailed("Cannot quote the declared concurrent index identifiers")
+    name, schema = names
+    kind = (
+        "CREATE UNIQUE INDEX"
+        if index.definition.startswith("CREATE UNIQUE INDEX ")
+        else "CREATE INDEX"
+    )
+    target = index.definition.removeprefix(f"{kind} {name} ON ")
+    expected = f"{kind} CONCURRENTLY {name} ON {target}"
+    if (
+        not target.removeprefix("ONLY ").startswith(f"{schema}.")
+        or statement.strip().removesuffix(b";") != expected.encode()
+    ):
+        raise MigrationFailed("Forward index SQL must be one declared CREATE INDEX CONCURRENTLY")
+
+
 def _apply_index(conn: psycopg.Connection, index: ConcurrentIndex, statement: bytes) -> None:
     with conn.cursor(row_factory=tuple_row) as cur:
+        _require_declared_index(cur, index, statement)
         old_timeout = cur.execute("SHOW lock_timeout").fetchone()
         if old_timeout is None:
             raise MigrationFailed("Cannot read the current index lock timeout")
@@ -54,7 +80,7 @@ def _apply_index(conn: psycopg.Connection, index: ConcurrentIndex, statement: by
         )
         try:
             if not _index_valid(cur, index, repair=True):
-                _ = cur.execute(statement, prepare=False)
+                _ = cur.execute(statement, prepare=False, binary=True)
         finally:
             _ = cur.execute("SELECT set_config('lock_timeout', %s, false)", (old_timeout[0],))
 
@@ -68,8 +94,11 @@ def apply_forward_sql(conn: psycopg.Connection, marker: ForwardMigration, path: 
             _apply_index(conn, marker.index, body)
         with conn.transaction(), conn.cursor() as cur:
             if marker.index is None:
-                _ = cur.execute(body, prepare=False)
+                block = sql.SQL("BEGIN EXECUTE {}; END").format(sql.Literal(body.decode("utf-8")))
+                _ = cur.execute(
+                    sql.SQL("DO {} LANGUAGE plpgsql").format(sql.Literal(block.as_string(cur)))
+                )
             verify_forward_contract(conn, marker)
             _ = cur.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (marker.name,))
-    except psycopg.Error as exc:
+    except (psycopg.Error, UnicodeDecodeError) as exc:
         raise MigrationFailed(f"Apply forward migration {marker.name} failed: {exc}") from exc

@@ -15,16 +15,18 @@ from base.cluster.dataplane.provision_plan import (
 )
 from base.cluster.provision import CHECKPOINT_SCHEMA_MEIVA_MIGRATIONS, checkpoint_schema_versions
 from base.db import connect_url
+from base.db.code_version_gate import read_minimum_code_version
 from base.deploy.schema.migrations import (
     BASELINE_NAME,
     schema_migration_sets,
 )
 
 
-def schema_sets(url: str, migrations: Path) -> tuple[set[str], set[str]]:
+def schema_snapshot(url: str, migrations: Path) -> tuple[set[str], set[str], int]:
     with connect_url(url, autocommit=True) as connection, connection.transaction():
         _ = connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        return schema_migration_sets(connection, migrations_dir=migrations)
+        required, applied = schema_migration_sets(connection, migrations_dir=migrations)
+        return required, applied, read_minimum_code_version(connection)
 
 
 def schema_version(names: set[str]) -> str:

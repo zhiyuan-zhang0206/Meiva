@@ -72,7 +72,16 @@ the drift gate refuses unmirrored dependency changes before DB mutation.
 ## Forward migrations
 
 Use the [forward manifest and explicit applier](../../base/deploy/schema/docs/migrations.md#forward-migrations-during-a-mixed-version-rollout)
-for additive schema changes that must support a mixed-version rollout window.
+for additive schema changes that must support a mixed-version rollout window. Carry
+the SQL alongside its declaration. Each manifest entry declares the name and
+digest as literal strings. CI reads those identities from the base revision and
+the proposed checkout, locks both values, and checks the digest against the SQL.
+The forward file can move directories while retaining its name and bytes. Reset
+inventories cannot absorb a registered forward marker.
+
+During mixed-version rollout, keep the ordinary baseline compatible with the
+pending expansion. When folding the expansion into a later baseline, stamp its
+marker and retain its forward SQL and manifest entry.
 
 ## Pre-commit lint
 
@@ -141,11 +150,13 @@ repository-root `migrations/`.
 
 ## Baseline-schema smoke test
 
-`scripts/ci/test_migrations_apply.sh` (matching ci.yml step) builds a fresh empty DB, applies the
-baseline `db/schema.sql`, INSERTs a fixture agent + page + UPDATEs
-`agents_meta SET status='terminated'`, and verifies the cascade trigger
-actually fires (DO block asserts `agent_pages.closed_at` was
-propagated). **Adding any migration that changes a trigger / function
+`scripts/ci/test_migrations_apply.sh` builds a fresh empty DB, applies
+`db/schema.sql`, and exercises the termination, resurrection, and lineage
+triggers. Its convergence database uses the runtime's ordinary migration
+classification and startup admission. The smoke compares that compatible schema
+against the baseline, then explicitly applies pending forward SQL with each
+manifest predicate and marker write. It checks startup admission again on the
+expanded schema. **Adding any migration that changes a trigger / function
 body must add an exercise line to `test_migrations_apply.sh`** —
 `CREATE OR REPLACE FUNCTION` at apply time does NOT validate PL/pgSQL
 column references; body bugs surface only when the trigger actually

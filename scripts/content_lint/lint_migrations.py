@@ -25,6 +25,7 @@ from base.deploy.schema.migration_history import (
 )
 from base.deploy.schema.migrations import BASELINE_NAME, FILENAME_RE
 from base.deploy.schema.rollback_snapshot import is_rollback_snapshot_table
+from scripts.content_lint.forward_history import check_forward_history
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 MIGRATIONS_DIR = REPO_ROOT / "migrations"
@@ -724,6 +725,7 @@ def main(
     errors.extend(
         _check_merged_migrations_immutable(base, repo_root=repo_root, migrations_dir=migrations_dir)
     )
+    errors.extend(check_forward_history(repo_root, migrations_dir, base))
     errors.extend(_check_schema_seed(schema_sql))
     errors.extend(_check_backfill_snapshot_drop_plans(migrations_dir))
     errors.extend(_check_folded_strict_without_seed(schema_sql, migrations_dir))

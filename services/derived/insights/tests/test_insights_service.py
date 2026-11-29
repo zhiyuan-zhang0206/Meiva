@@ -58,6 +58,7 @@ def _app(
     timestamps: TimestampSource,
     world: World | None = None,
     seed: int = 0,
+    source_sha: str | None = None,
 ) -> Any:
     return build_app(
         world.db if world else cast(Database, object()),
@@ -68,6 +69,7 @@ def _app(
         timestamps=timestamps,
         timers=SYSTEM_TIMERS,
         rng=seeded_rng(seed),
+        source_sha=source_sha,
     )
 
 
@@ -86,17 +88,26 @@ def test_the_app_serves_the_run_timeline_routes_at_their_public_paths(
     } <= paths
 
 
-def test_healthz_names_the_service_home_and_process(
+def test_healthz_names_the_service_home_process_and_loaded_commit(
     tmp_path: Path, *, model_catalog: ModelCatalog
 ) -> None:
+    sha = "a" * 40
     body = (
-        TestClient(_app(home=tmp_path, model_catalog=model_catalog, timestamps=_TIMELINE_SOURCE))
+        TestClient(
+            _app(
+                home=tmp_path,
+                model_catalog=model_catalog,
+                timestamps=_TIMELINE_SOURCE,
+                source_sha=sha,
+            )
+        )
         .get("/healthz")
         .json()
     )
     assert body["name"] == "insights"
     assert isinstance(body["pid"], int)
     assert body["home"] == str(tmp_path)
+    assert body["sha"] == sha
 
 
 def test_a_route_validates_before_it_reads_anything(

@@ -62,12 +62,12 @@ def _assert_image_gate(gate: ProcessDbGate, image: LoadedCommit) -> None:
     finally:
         parked.rename(git_dir)
     assert gate.application_name() == "meiva:preview:v1"
-    assert gate.min_read_due()
+    assert gate.checks_minimum()
     git_dir.rename(parked)
     try:
         assert gate.application_name() == "meiva:preview:v1"
         gate.observe_minimum(1)
-        assert not gate.min_read_due()
+        assert gate.checks_minimum()
     finally:
         parked.rename(git_dir)
 

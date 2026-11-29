@@ -75,7 +75,7 @@ def _issues(receipt: DomainReceipt, *, prepare: bool) -> list[str]:
     def allowed(component: str, state: str) -> bool:
         if state == "ready" or (state == "not-installed" and component.startswith("harness/")):
             return True
-        if prepare:
+        if prepare and component != "code-floor":
             return state == "selected" or (
                 component in ("schema", "checkpoint") and state == "migration-pending"
             )
@@ -85,7 +85,12 @@ def _issues(receipt: DomainReceipt, *, prepare: bool) -> list[str]:
         f"target {receipt.target}, config {receipt.config}, "
         f"schema {receipt.applied} (expected {receipt.schema})"
     )
-    return [
+    missing = (
+        ["code-floor: staged target omitted database minimum evidence"]
+        if (prepare and "code-floor" not in receipt.components)
+        else []
+    )
+    return missing + [
         f"{component}: {state} [{context}]"
         for component, state in receipt.components.items()
         if not allowed(component, state)

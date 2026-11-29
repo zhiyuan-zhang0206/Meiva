@@ -111,26 +111,23 @@ durable update state untouched.
 ## Forward migration preflight
 
 Run `.venv/bin/python -m cli.fleet_update.probes.forward check NAME` on the
-Gateway checkout carrying the reviewed manifest. The probe checks the shared
-schema and queries the Gateway's fresh machine roster. It requires every
-registered unit, including paused units, to be reachable and report compatible
-running and checkout SHAs. A missing, offline, stale, or identity-mismatched
-machine blocks. Both SHAs must descend from the manifest's compatible release
-and satisfy the stored minimum. A SHA absent from the Gateway's Git history
-cannot prove compatibility.
+Gateway checkout carrying the reviewed manifest. Add `--ssh-unit MACHINE HOME
+SSH_ALIAS` for each other registered home. Both homes on a co-located Gateway and
+runner supply distinct proofs, even when they use the same SSH alias. Each probe
+runs from the home’s source checkout and reports its configured machine and
+home, the checkout’s commit for the next migration applier, and the immutable
+commits of the supervisor and database-capable services found in the unit’s
+launch roster or supervised service tree.
+Missing registrations, offline services, mismatched capabilities, and unknown
+or stale commits block the check. Every commit must descend from the manifest’s
+compatible release and meet the stored minimum.
 
-Before the first forward apply, verify auxiliary daemons, authorized operator
-and job entry points, retained processes and database credentials separately.
-The roster proves each unit's reported primary process and checkout. Upgrade
-lagging processes or revoke their write capability and close their existing
-sessions before proceeding. Update returning offline units before admitting them.
-Use the compatible release's version as the database minimum, following the
-[code version gate](../../../base/db/docs/code-version-gate.md). Its lower bound
-allows compatible releases to coexist.
-
-Run `.venv/bin/python -m cli.fleet_update.probes.forward apply NAME` on the
-authorized Gateway when the cutover is approved. It checks the roster again
-while holding the schema mutation lock, and requires the stored minimum to
-reach the compatible release. Serialize the cutover with fleet topology,
-credential, and deployment changes. The ordinary fleet window continues to
-recognize valid forward markers in both its prepare and ready receipts.
+Run `.venv/bin/python -m cli.fleet_update.probes.forward apply NAME` with the
+same SSH unit bindings after the cutover is approved. Apply repeats the checks
+under the schema mutation lock on the native direct owner connection. It raises
+the version floor, then checks the database and pooler for older or unclassified
+writers before applying the migration. See the
+[code version gate](../../../base/db/docs/code-version-gate.md). The ordinary
+fleet window checks the staged target’s immutable code version against the
+database minimum before issuing a stop and recognizes valid forward markers in
+both its prepare and ready receipts.

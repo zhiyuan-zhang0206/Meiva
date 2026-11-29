@@ -1,11 +1,15 @@
-exports = ["__main__.py", "collect.py", "config.py", "forward_readiness.py", "receipt.py"]
+exports = ["__main__.py", "collect.py", "config.py", "forward_readiness.py", "forward_unit.py", "receipt.py"]
 [uses]
 "collect.py" = ["receipt.py"]
 "__main__.py" = ["config.py", "readiness.py", "receipt.py", "schema.py", "supervision.py"]
 
-"forward.py" = ["forward_readiness.py"]
+"forward.py" = ["forward_hosts.py", "forward_readiness.py"]
+"forward_hosts.py" = ["forward_readiness.py", "forward_unit.py"]
+"forward_unit.py" = ["forward_readiness.py"]
 "supervision.py" = ["receipt.py"]
 
 [roots]
 "forward.py" = { kinds = ["home", "argv"], why = "Explicit forward migration entry resolves the operator home and reads its command line." }
 "__main__.py" = { kinds = ["home", "argv", "clock", "settings"], why = "Target-checkout SSH entry reads its home, args, configuration and authorization clock." }
+
+"forward_unit.py" = { kinds = ["home", "settings"], why = "The per-unit forward evidence command resolves its own registered home and reads local launch settings before probing declared writers." }

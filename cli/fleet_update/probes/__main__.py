@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import subprocess
 import sys
 import time
 from collections.abc import Mapping
@@ -12,6 +11,8 @@ from pathlib import Path
 from base.config import get_field
 from base.host.atomic_io import write_bytes_atomic
 from base.host.env.boot_policy import MirrorRejectedError
+from base.native_process.code_version import CodeVersion, CodeVersionError
+from base.native_process.loaded_commit import LoadedCommit
 from base.paths.home import resolve_meiva_home
 from base.sessions.env_forwarding import managed_service_env
 from cli.commands.lifecycle import root_driver
@@ -23,7 +24,7 @@ from services.supervision.roster.service_spec import ServiceSpec
 from .config import config_generation
 from .readiness import harness_readiness, service_readiness
 from .receipt import DomainReceipt, decode_receipt
-from .schema import checkpoint_status, schema_sets, schema_status, schema_version
+from .schema import checkpoint_status, schema_snapshot, schema_status, schema_version
 from .supervision import process_proof, refresh_expected_launch, stage_expected_launch
 
 
@@ -36,12 +37,6 @@ class ProbeArgs(argparse.Namespace):
     all_services: bool
     only_service: list[str]
     disable_service: list[str]
-
-
-def _target(repo: Path) -> str:
-    return subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=repo, text=True, check=True, capture_output=True
-    ).stdout.strip()
 
 
 def _selection(parser: argparse.ArgumentParser) -> None:
@@ -93,7 +88,7 @@ def _stage_launch(
     )
 
 
-def _domain(args: ProbeArgs, command: CommandRuntime, target: str) -> int:
+def _domain(args: ProbeArgs, command: CommandRuntime, target: str, version: int) -> int:
     roles = command.machine.role()
     env = command.config.process_environment()
     stage = args.phase == "prepare"
@@ -111,11 +106,17 @@ def _domain(args: ProbeArgs, command: CommandRuntime, target: str) -> int:
     )
     print(f"domain schema: target {target}, config {generation}", flush=True)
     db_url = command.config.view.data_plane.db_url
-    required, applied = schema_sets(db_url, command.checkout / "migrations")
+    required, applied, floor = schema_snapshot(db_url, command.checkout / "migrations")
+    print(f"domain code floor: target version {version}, database minimum {floor}", flush=True)
+    if stage and version < floor:
+        return 1
     schema = schema_status(required, applied, allow_pending=stage)
     pending = required - applied if schema == "migration-pending" else set[str]()
     checks = {
         "config": "ready",
+        "code-floor": "ready"
+        if version >= floor
+        else f"target version {version} below minimum {floor}",
         "schema": schema,
         "checkpoint": checkpoint_status(db_url, required, pending=pending),
     }
@@ -240,8 +241,9 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv, namespace=ProbeArgs())
     try:
         command = CommandRuntime.create(resolve_meiva_home().resolve())
-        actual = _target(command.checkout)
-        if actual != args.target:
+        image = LoadedCommit.capture(command.checkout)
+        actual = image.sha
+        if actual is None or actual != args.target:
             print(f"fleet {args.phase}: checkout SHA {actual} differs from target {args.target}")
             return 1
         if args.phase == "supervision":
@@ -256,7 +258,9 @@ def main(argv: list[str]) -> int:
         _ = get_field("machine_host")
         if args.phase == "refresh-mirror":
             return _refresh_mirror(args, command, actual)
-        return _domain(args, command, actual)
+        return _domain(args, command, actual, CodeVersion(image).get())
+    except CodeVersionError as exc:
+        print(f"domain code floor: target {args.target}: {exc}")
     except MirrorRejectedError as exc:
         print(f"domain config: target {args.target}: {exc.state} mirror ({exc})")
     except root_driver.RootDriverError as exc:

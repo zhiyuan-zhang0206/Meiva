@@ -349,7 +349,7 @@ def _run_until_killed(
 def test_run_loop_claims_a_due_slot_in_its_own_process(
     db_conn: psycopg.Connection, database_gate: ProcessDbGate, tmp_path: Path
 ) -> None:
-    assert database_gate.min_read_due(), "spawn copies a fresh admission budget"
+    assert database_gate.checks_minimum(), "spawn copies a fresh admission budget"
     schedule_id = _schedule_row(db_conn)
     context = multiprocessing.get_context("spawn")
     outcomes = context.Queue()

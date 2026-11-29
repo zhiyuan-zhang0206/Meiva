@@ -1,12 +1,13 @@
-exports = ["forward_markers.py", "migration_errors.py", "migration_history.py", "migration_layout.py", "migrations.py", "rollback_snapshot.py", "tests"]
+exports = ["forward_apply.py", "forward_markers.py", "migration_errors.py", "migration_history.py", "migration_layout.py", "migrations.py", "rollback_snapshot.py", "tests"]
 
 [uses]
 "forward_apply.py" = ["forward_markers.py", "migration_errors.py"]
+"forward_fence.py" = ["migration_errors.py"]
 "forward_markers.py" = ["migration_errors.py", "migration_history.py", "migration_layout.py"]
 "migration_history.py" = ["migration_errors.py"]
 "migration_layout.py" = ["migration_errors.py"]
-"migrations.py" = ["forward_apply.py", "forward_markers.py", "migration_errors.py", "migration_history.py", "migration_layout.py"]
-"tests" = ["__init__.py", "forward_markers.py", "migration_history.py", "migration_layout.py", "migrations.py"]
+"migrations.py" = ["forward_apply.py", "forward_fence.py", "forward_markers.py", "migration_errors.py", "migration_history.py", "migration_layout.py"]
+"tests" = ["__init__.py", "forward_apply.py", "forward_markers.py", "migration_errors.py", "migration_history.py", "migration_layout.py", "migrations.py"]
 
 [purity]
 "__init__.py" = "strict"

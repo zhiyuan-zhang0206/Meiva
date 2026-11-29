@@ -15,10 +15,12 @@ import psycopg
 from psycopg.rows import TupleRow
 
 from base.cluster.checkpoint_schema import CheckpointSchema, PostgresCheckpointSchema
-from base.cluster.dataplane import pg_admin
+from base.cluster.dataplane import pg_admin, pooler
 from base.cluster.machine import MachineIdentityReader
+from base.cluster.record import get_record
 from base.db.code_version_gate import ProcessDbGate
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR
+from base.host.db_authority.delivery import read_pooler_admin
 from base.host.exit_codes import hard_exit
 from base.native_process.code_version import CodeVersion
 from base.native_process.loaded_commit import LoadedCommit
@@ -78,6 +80,9 @@ def cmd_migrations_apply(
         conn,
         authority,
     ):
+        _ = conn.execute(
+            "SELECT set_config('application_name', %s, false)", (gate.application_name(),)
+        )
         done = _apply(conn, machine=machine, home=home, gate=gate)
     if authority is None:
         cluster.assert_checkpoint_schema_current(database_factory.db_url())
@@ -100,6 +105,22 @@ def migration_connection(
         authority = pg_admin.local_owner_authority(config.db_url, remote_plane=False, home=home)
         with authority.session(autocommit=True) as conn:
             yield conn, authority
+
+
+def forward_migration_authority(*, config: DataPlaneConfig, home: Path) -> pg_admin.OwnerAuthority:
+    if config.is_remote:
+        raise RuntimeError("Forward apply requires the native direct PostgreSQL owner connection")
+    return pg_admin.local_owner_authority(config.db_url, remote_plane=False, home=home)
+
+
+def forward_pooler_clients(*, config: DataPlaneConfig, home: Path) -> list[tuple[str, str]]:
+    if not config.pgbouncer_enabled:
+        return []
+    record = get_record(home)
+    if record is None:
+        raise RuntimeError("Cannot verify forward apply pooler without the native record")
+    clients = pooler.clients(record.ports["pgbouncer"], read_pooler_admin(home).password)
+    return [(client.application, client.describe()) for client in clients]
 
 
 def _apply(

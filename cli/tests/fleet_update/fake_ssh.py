@@ -271,7 +271,12 @@ class Sim:
                         "config": "c" * 64,
                         "schema": "e" * 64,
                         "applied": "e" * 64,
-                        "components": {"config": "ready", "schema": "ready", "checkpoint": "ready"},
+                        "components": {
+                            "config": "ready",
+                            "schema": "ready",
+                            "checkpoint": "ready",
+                            "code-floor": "ready",
+                        },
                     }
                 )
             )

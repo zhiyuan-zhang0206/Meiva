@@ -78,7 +78,7 @@ def test_gateway_owner_construction_is_cold(*, machine_identity: MachineIdentity
         host=fake_host(),
     )
     with process.lifetime():
-        assert process.gate.min_read_due()
+        assert process.gate.checks_minimum()
         assert process.clients.sync_events().status is DrainStatus.COMPLETED
     assert config.boot_state() == _NEVER_READ
 
