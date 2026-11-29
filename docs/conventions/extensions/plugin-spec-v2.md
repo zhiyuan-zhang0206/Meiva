@@ -134,6 +134,11 @@ Example (the shape `meiva_code` would declare):
 
 ### Field semantics
 
+`preparationHooks` declares the names provided by the optional
+`external_preparation.py` face. Each hook declares its payload schema version
+and prepares data from a plugin snapshot and observations. Native graph hooks
+continue to use `hooks`. See the [runtime modes and preparation contracts](../../../base/packages/plugins/docs/runtime-contributions.md#runtime-modes).
+
 `compactReminderSections` declares function names contributed through
 `PluginContributions.compact_reminder_sections` in `agent_runtime.py`.
 Each function has the same signature as a system prompt section:

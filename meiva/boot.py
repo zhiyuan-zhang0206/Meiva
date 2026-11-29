@@ -50,7 +50,7 @@ from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.log import guard_default_logging
 from base.native_process.runtime_incarnation import RuntimeIncarnation
-from base.packages.plugins.loading import StateGate
+from base.packages.plugins.loading import FaceMode, StateGate
 from base.telemetry.delivery.pipeline import EventPipeline
 from base.telemetry.delivery.state import SDK_PROCESS
 from meiva.mcps import McpClients
@@ -612,7 +612,7 @@ def upgrade_faces(*, home: Path) -> None:
     from meiva.sdk_surface import install as _sdk_install
 
     try:
-        load_agent_faces(home=home)
+        load_agent_faces(home=home, mode=FaceMode.NATIVE)
         _sdk_install.mark_faces_loaded()
     except BaseException as exc:
         _sdk_install.mark_load_failed(exc)

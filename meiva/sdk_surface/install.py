@@ -53,6 +53,7 @@ from pydantic import BaseModel
 from base.packages.plugin_config_contracts import PluginConfigImages
 from base.packages.plugins.flags import validate_flag_key
 from base.packages.plugins.load_report import Reporter, reporter
+from base.packages.plugins.loading import FaceMode
 from base.packages.plugins.plugin_errors import PluginFlagError
 
 from . import meiva_module, wraps
@@ -232,6 +233,7 @@ def install(
     registry: ExtensionRegistry,
     report: Reporter | None = None,
     *,
+    face_mode: FaceMode = FaceMode.SURFACE,
     config_images: PluginConfigImages,
     sampling: SamplingPolicyOwner,
     **options: Unpack[InstallOptions],
@@ -294,7 +296,8 @@ def install(
         metered=metered,
         sampling=sampling,
         disabled=frozenset(disabled),
-        faces=False,
+        faces=face_mode is FaceMode.EXTERNAL,
+        face_mode=face_mode,
         undo=tuple(build.undo),
         configs=MappingProxyType(dict(build.configs)),
         catalog=options.get("catalog"),

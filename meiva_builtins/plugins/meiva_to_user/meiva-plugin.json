@@ -13,6 +13,9 @@
       "files.write",
       "files.append",
       "files.edit"
+    ],
+    "preparationHooks": [
+      "panel_limit"
     ]
   },
   "category": "builtin"

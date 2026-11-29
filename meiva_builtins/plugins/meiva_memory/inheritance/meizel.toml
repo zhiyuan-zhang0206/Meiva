@@ -1,7 +1,8 @@
-exports = ["inherit.py", "inherited_blocks.py"]
+exports = ["workspace.py", "inherit.py", "inherited_blocks.py"]
 
 [uses]
-"inherit.py" = ["inherited_blocks.py"]
+"workspace.py" = ["inherited_blocks.py"]
+"inherit.py" = ["inherited_blocks.py", "workspace.py"]
 
 [purity]
 "inherited_blocks.py" = "strict"

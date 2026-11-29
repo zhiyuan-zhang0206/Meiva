@@ -11,6 +11,9 @@
     ],
     "compactReminderSections": [
       "self_evolution_compact_reminder"
+    ],
+    "preparationHooks": [
+      "seed_to_do_better"
     ]
   },
   "category": "builtin"

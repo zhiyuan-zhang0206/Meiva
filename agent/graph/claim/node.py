@@ -55,6 +55,7 @@ from agent.graph.node_log import StallConfig, flush_node_exit_aggregate, node_li
 from agent.messages import has_conversation
 from agent.nodes import BEFORE_TURN, CLAIM, END
 from agent.ownership.inbound import RuntimeOwnershipLostError
+from agent.preparation.prepare import synthetic_input
 from base.agents.context import MeivaContext, agent_id_from_config
 from base.api_contracts.agent_contract import Harness
 from base.telemetry.tracing import link_inbox_input
@@ -219,10 +220,7 @@ def _settle_external_harness_batch(
     prompt = render_messages(pending)
     if enters_harness_turn and prompt.strip():
         update["harness_inputs"] = [
-            {
-                "key": f"control-{max(item.id for item in batch)}",
-                "prompt": prompt,
-            }
+            synthetic_input("control", prompt, max(item.id for item in batch))
         ]
         update["harness_view"] = pending
 

@@ -15,40 +15,18 @@ from agent import state as _state
 from agent.graph.node_log import StallConfig, node_lifecycle
 from agent.hooks import HookName, make_hook_runner
 from agent.nodes import NodeName
+from agent.preparation.prepare import HOOK_NOTES_KEY as HOOK_NOTES_KEY
+from agent.preparation.prepare import hook_notes
 from base.agents.context import MeivaContext, agent_id_from_config
 from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.packages.plugins.extensions import GraphHook
 
 
-def _render_message(msg: BaseMessage) -> str:
-    content: object = msg.content
-    if isinstance(content, str):
-        return content.strip()
-    if not is_object_list(content):
-        return ""
-    parts: list[str] = []
-    for block in content:
-        if isinstance(block, str):
-            parts.append(block)
-        elif is_object_dict(block):
-            text = block.get("text")
-            if isinstance(text, str):
-                parts.append(text)
-    return "\n".join(parts).strip()
-
-
-def _render_messages(messages: Sequence[BaseMessage]) -> str:
-    return "\n\n".join(part for msg in messages if (part := _render_message(msg)))
-
-
 def _hook_input_state(state: _state.AgentState, *, is_external: bool) -> _state.AgentState:
     if not is_external or state.messages or not state.harness_view:
         return state
     return state.model_copy(update={"messages": list(state.harness_view)})
-
-
-HOOK_NOTES_KEY = "hook-notes"
 
 
 # meiva:note
@@ -66,22 +44,12 @@ def _fold_external_hook_messages(
         if is_object_list(emitted)
         else []
     )
-    pre_text = _render_messages(pre_messages)
-    if not pre_text.strip():
-        return
-    first = next(
-        (
-            iid
-            for m in state.harness_view
-            if isinstance(iid := m.additional_kwargs.get("meiva_inbound_id"), int)
-        ),
-        None,
+    note = hook_notes(
+        (m.content for m in pre_messages),
+        (m.additional_kwargs.get("meiva_inbound_id") for m in state.harness_view),
     )
-    note: dict[str, object] = {
-        "key": f"{HOOK_NOTES_KEY}-{first}" if first is not None else HOOK_NOTES_KEY,
-        "prompt": pre_text,
-    }
-    cmd_update["harness_inputs"] = [note, *state.harness_inputs]
+    if note is not None:
+        cmd_update["harness_inputs"] = [note, *state.harness_inputs]
 
 
 def hook_node(

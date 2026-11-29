@@ -37,6 +37,7 @@ from base.packages.plugins.extensions import (
     ExtensionRegistry,
     PluginContributions,
 )
+from base.packages.plugins.loading import FaceMode
 
 from . import meiva_module
 
@@ -137,6 +138,7 @@ class Installation:
     faces: bool
     undo: tuple[Reversal, ...]
     sampling: SamplingPolicyOwner
+    face_mode: FaceMode = FaceMode.SURFACE
     configs: Mapping[str, BaseModel] = field(default_factory=dict[str, BaseModel])
     catalog: ModelCatalog | None = None
     provider_keys: ProviderKeys | None = None

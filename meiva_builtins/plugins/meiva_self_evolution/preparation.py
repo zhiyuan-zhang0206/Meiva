@@ -1,0 +1,19 @@
+from base.host.env.agent_slices import AgentSlices
+from base.lm.catalog import ModelCatalog
+
+TO_DO_BETTER_FILENAME = "to_do_better.md"
+
+REMINDER = (
+    "If this context window produced a lesson worth keeping — a mistake you made, a wrong "
+    "assumption, or a correction from the user — append it to your workspace's "
+    f"`{TO_DO_BETTER_FILENAME}`: what went wrong and the specific change to make next time. "
+    "Skip it when nothing qualifies; do not restate status, results, or the summary."
+)
+
+
+# meiva:link meiva_builtins/plugins/meiva_self_evolution/README.md
+def self_evolution_compact_reminder(slices: AgentSlices, *, catalog: ModelCatalog) -> str:
+    del catalog
+    if not slices.read("agent", "workspace_in_system_prompt"):
+        return ""
+    return REMINDER

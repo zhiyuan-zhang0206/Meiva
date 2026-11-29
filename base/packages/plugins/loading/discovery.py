@@ -15,6 +15,7 @@ from base.packages.plugins import load_report
 
 SURFACE_MODULE = "plugin"
 FACE_MODULE = "agent_runtime"
+PREPARATION_MODULE = "external_preparation"
 
 
 def pkg_of(plugin_dir: Path) -> str:

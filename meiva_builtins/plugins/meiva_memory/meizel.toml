@@ -1,7 +1,10 @@
 exports = ["metrics.py"]
 
 [uses]
-"agent_runtime.py" = ["inheritance", "notes.py"]
+"notes.py" = ["preparation"]
+"preparation" = ["inheritance"]
+"external_preparation.py" = ["preparation"]
+"agent_runtime.py" = ["inheritance", "notes.py", "preparation"]
 "plugin.py" = ["sdk.py"]
 "service_declaration" = ["default_config.py"]
 "services.py" = ["service_declaration"]

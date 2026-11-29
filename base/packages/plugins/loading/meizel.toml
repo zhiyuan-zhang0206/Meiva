@@ -1,4 +1,4 @@
-exports = ["discovery.py", "faces.py", "plugin_loader.py", "registry.py", "scaffold.py", "schedule_face.py", "ui_declarations.py"]
+exports = ["__init__.py", "discovery.py", "faces.py", "plugin_loader.py", "registry.py", "scaffold.py", "schedule_face.py", "ui_declarations.py"]
 
 [uses]
 "faces.py" = ["__init__.py", "discovery.py", "plugin_loader.py", "registry.py"]

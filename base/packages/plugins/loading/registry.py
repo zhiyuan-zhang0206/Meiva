@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -15,6 +15,7 @@ from base.packages.plugins.gate import check_manifest
 from base.packages.plugins.loading import StateGate
 from base.packages.plugins.loading.discovery import (
     FACE_MODULE,
+    PREPARATION_MODULE,
     SURFACE_MODULE,
     enabled_plugin_dirs,
     pkg_of,
@@ -29,6 +30,7 @@ ALL_FACES: tuple[str, ...] = (*SURFACE_FACES, FACE_MODULE)
 FACE_KEYS: dict[str, tuple[str, ...]] = {
     SURFACE_MODULE: ("sdkNamespaces", "sdkWraps"),
     CONFIG_FACE: ("config",),
+    PREPARATION_MODULE: ("preparationHooks", "compactReminderSections"),
     FACE_MODULE: ("hooks", "systemPromptSections", "compactReminderSections"),
 }
 
@@ -58,7 +60,43 @@ def _declared(plugin: str, face: str, contribute: object) -> PluginContributions
             f"{plugin}.{face}.contribute() returned {type(contributions).__name__}, "
             "not PluginContributions"
         )
+    if face == PREPARATION_MODULE:
+        names = {hook.name for hook in contributions.preparation}
+        if len(names) != len(contributions.preparation):
+            raise ValueError(f"{plugin}.{face}: duplicate preparation hook name")
+        remainder = replace(
+            contributions, preparation=(), compact_reminder_sections=(), harness_contributions=()
+        )
+        if remainder != PluginContributions():
+            raise ValueError(
+                f"{plugin}.{face}: only preparation and harness contributions are allowed"
+            )
+    elif contributions.preparation:
+        raise ValueError(f"{plugin}.{face}: preparation hooks require an External face")
     return contributions
+
+
+def _selected_declaration(
+    name: str, plugin_dir: Path, face: str, *, external: bool
+) -> PluginContributions | None:
+    external_face = face == PREPARATION_MODULE
+    if external_face and not (plugin_dir / f"{face}.py").is_file():
+        return None
+    module = sys.modules.get(f"{pkg_of(plugin_dir)}.{name}.{face}")
+    contribute = object_of(getattr, module, "contribute", None)
+    if contribute is None:
+        if external_face:
+            raise ValueError(f"{name}.{face}: missing contribute()")
+        return None
+    declared = _declared(name, face, contribute)
+    if external and (
+        declared.before_turn
+        or declared.state
+        or declared.context_notes
+        or declared.system_prompt_sections
+    ):
+        raise ValueError(f"{name}.{face}: Native contributions are unavailable in External mode")
+    return declared
 
 
 # meiva:link base/packages/plugins/docs/runtime-contributions.md
@@ -67,20 +105,24 @@ def _declared(plugin: str, face: str, contribute: object) -> PluginContributions
 # listed only when its module is present and its `contribute()` ran, so the answer is what this process
 # can actually see, not what the caller asked for.
 def declarations(
-    faces: Sequence[str] = ALL_FACES, report: load_report.Reporter | None = None, *, home: Path
+    faces: Sequence[str] = ALL_FACES,
+    report: load_report.Reporter | None = None,
+    *,
+    home: Path,
+    plugin_dirs: Sequence[tuple[str, Path]] | None = None,
 ) -> list[PluginDeclaration]:
+    external = PREPARATION_MODULE in faces
     found: list[PluginDeclaration] = []
-    for name, plugin_dir in enabled_plugin_dirs(report, home=home):
+    enabled = enabled_plugin_dirs(report, home=home) if plugin_dirs is None else plugin_dirs
+    for name, plugin_dir in enabled:
         merged: PluginContributions | None = None
         loaded: list[str] = []
         try:
             load_manifest(plugin_dir)
             for face in faces:
-                module = sys.modules.get(f"{pkg_of(plugin_dir)}.{name}.{face}")
-                contribute = object_of(getattr, module, "contribute", None)
-                if contribute is None:
+                declared = _selected_declaration(name, plugin_dir, face, external=external)
+                if declared is None:
                     continue
-                declared = _declared(name, face, contribute)
                 merged = declared if merged is None else merged.merged(declared)
                 loaded.append(face)
         except Exception as exc:
@@ -122,9 +164,10 @@ def build_registry(
     *,
     validate_state: StateGate | None = None,
     home: Path,
+    plugin_dirs: Sequence[tuple[str, Path]] | None = None,
 ) -> ExtensionRegistry:
     admitted: list[tuple[str, PluginContributions]] = []
-    for declaration in declarations(faces, report, home=home):
+    for declaration in declarations(faces, report, home=home, plugin_dirs=plugin_dirs):
         name, plugin_dir, contributions = (
             declaration.name,
             declaration.plugin_dir,

@@ -98,6 +98,7 @@ HookPoint = Literal["before_turn"]
 HOOK_POINTS: tuple[HookPoint, ...] = ("before_turn",)
 CONTRIBUTION_KEYS = {
     "hooks",
+    "preparationHooks",
     "sdkNamespaces",
     "sdkWraps",
     "systemPromptSections",

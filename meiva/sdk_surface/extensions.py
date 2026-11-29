@@ -21,11 +21,11 @@ from base.api_contracts.usage import UsageLedger
 from base.cluster.machine import MachineIdentityReader
 from base.config import ConfigBoot
 from base.lm.catalog import ModelCatalog
-from base.packages.plugins.loading import StateGate
+from base.packages.plugins.loading import FaceMode, StateGate
 from base.packages.plugins.loading.faces import LoadedExtensions, import_faces
 
 from . import install as sdk_install
-from .installation import InstallOptions, SamplingPolicyOwner, installed
+from .installation import Installation, InstallOptions, SamplingPolicyOwner, installed
 from .pure.plans.installation.lifecycle_plan import carry_over
 
 
@@ -35,6 +35,16 @@ class LoadExtensionsOptions(InstallOptions, total=False):
     report: sdk_install.Reporter | None
     sampling: SamplingPolicyOwner | None
     validate_state: StateGate | None
+
+
+def _face_mode(mode: FaceMode | None, *, surface: bool, prior: Installation | None) -> FaceMode:
+    if mode is not None:
+        return FaceMode(mode)
+    if surface:
+        return FaceMode.SURFACE
+    if prior is not None and prior.face_mode is FaceMode.EXTERNAL:
+        return FaceMode.EXTERNAL
+    return FaceMode.NATIVE
 
 
 # meiva:note
@@ -62,26 +72,36 @@ class LoadExtensionsOptions(InstallOptions, total=False):
 def load_extensions(
     *,
     surface: bool = False,
+    mode: FaceMode | None = None,
     home: Path,
     **options: Unpack[LoadExtensionsOptions],
 ) -> LoadedExtensions:
+    if surface and mode is not None:
+        raise ValueError("select plugin faces by mode or by surface")
+    prior = installed()
+    selected = _face_mode(mode, surface=surface, prior=prior)
+    surface = selected is FaceMode.SURFACE
     report = options.get("report")
     carried = carry_over(
-        installed() if not surface else None,
+        prior if not surface else None,
         sampling=options.get("sampling"),
         clients=options.get("clients"),
         clock=options.get("clock"),
     )
 
-    if not surface:
+    if selected is FaceMode.NATIVE:
         sdk_install.uninstall(retaining_sampling=carried.sampling)
 
     loaded = import_faces(
-        surface=surface, report=report, validate_state=options.get("validate_state"), home=home
+        mode=selected, report=report, validate_state=options.get("validate_state"), home=home
     )
+    if selected is FaceMode.EXTERNAL:
+        sdk_install.uninstall(retaining_sampling=carried.sampling)
+
     admitted = sdk_install.install(
         loaded.registry,
         report,
+        face_mode=selected,
         config_images=loaded.config_images,
         catalog=options.get("catalog"),
         provider_keys=options.get("provider_keys"),

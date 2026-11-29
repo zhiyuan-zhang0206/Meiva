@@ -1,0 +1,206 @@
+# meiva:link base/packages/plugins/docs/runtime-contributions.md
+
+from __future__ import annotations
+
+import dis
+import importlib.abc
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from types import CodeType, FrameType
+
+from base.packages.plugins.extensions import ExtensionRegistry
+
+type Trace = Callable[[FrameType, str, object], Trace | None]
+
+_NATIVE = (
+    "agent.graph",
+    "agent.runtime.native",
+    "agent.checkpoint",
+    "agent.state",
+    "agent.hooks",
+    "base.agents.context.external_attachment.plugin_state_codec",
+    "base.agents.context.external_attachment.state_schema",
+    "langgraph",
+)
+
+
+def forbidden(name: str) -> bool:
+    native_face = name.startswith(("plugins.", "meiva_builtins.plugins.")) and name.endswith(
+        ".agent_runtime"
+    )
+    return native_face or any(name == prefix or name.startswith(prefix + ".") for prefix in _NATIVE)
+
+
+class ImportGuard(importlib.abc.MetaPathFinder):
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.attempts: list[str] = []
+        self.imports: dict[CodeType, dict[int, str]] = {}
+
+    def reject(self, name: str) -> None:
+        if forbidden(name):
+            self.attempts.append(name)
+            raise ImportError(name)
+
+    def find_spec(self, fullname: str, *_args: object) -> None:
+        self.reject(fullname)
+
+    def profile(self, frame: FrameType, event: str, _arg: object) -> None:
+        if event == "call" and frame.f_code.co_name in {"_gcd_import", "_find_and_load"}:
+            name = frame.f_locals.get("name")
+            if isinstance(name, str) and forbidden(name):
+                self.attempts.append(name)
+
+    def trace(self, frame: FrameType, event: str, _arg: object) -> Trace | None:
+        if event == "call":
+            code = frame.f_code
+            if code not in self.imports:
+                self.imports[code] = (
+                    {
+                        instruction.offset: instruction.argrepr
+                        for instruction in dis.get_instructions(code)
+                        if instruction.opname in {"IMPORT_NAME", "IMPORT_FROM"}
+                    }
+                    if any(forbidden(name) or name in {"agent", "graph"} for name in code.co_names)
+                    else {}
+                )
+            if not self.imports[code]:
+                return None
+            frame.f_trace_opcodes = True
+            return self.trace
+        if event == "opcode":
+            name = self.imports[frame.f_code].get(frame.f_lasti, "")
+            if forbidden(name) or name == "graph":
+                self.attempts.append(name)
+        return self.trace
+
+    def audit(self, event: str, args: tuple[object, ...]) -> None:
+        if event != "exec" or not args or not isinstance(code := args[0], CodeType):
+            return
+        path = Path(code.co_filename)
+        if path.is_relative_to(self.root):
+            path = path.relative_to(self.root)
+        self.reject(".".join(path.with_suffix("").parts))
+        if path.name == "agent_runtime.py" and "plugins" in path.parts:
+            self.reject("plugins.hidden.agent_runtime")
+
+
+def _warm(home: Path) -> Callable[[], int]:
+    from agent.state import plugin_state_schema
+    from base.packages.plugins.loading import FaceMode
+    from base.packages.plugins.loading.faces import import_faces
+
+    native = import_faces(home=home, mode=FaceMode.NATIVE, validate_state=plugin_state_schema)
+    assert "agent.graph" in sys.modules
+    assert {name for name, _ in native.registry.hooks("before_turn")} == {
+        "meiva_memory",
+        "meiva_self_evolution",
+        "meiva_to_user",
+    }
+    assert tuple(native.registry.preparation_hooks()) == ()
+    return lambda: len(tuple(native.registry.hooks("before_turn")))
+
+
+def verify_preparation(registry: ExtensionRegistry, home: Path) -> None:
+    from agent.preparation.prepare import prepare_hook
+    from base.api_contracts.preparation import HookPayload, HookState
+    from base.lm.harness.handoff import RefreshContext
+
+    assert tuple(registry.hooks("before_turn")) == ()
+    assert tuple(registry.state_classes()) == ()
+    hooks = tuple(registry.preparation_hooks())
+    assert tuple(name for name, _ in hooks) == (
+        "meiva_memory",
+        "meiva_self_evolution",
+        "meiva_to_user",
+        "probe",
+    )
+    handoffs = dict(registry.harness_contributions())
+    assert set(handoffs) == {"meiva_memory", "meiva_fleet"}
+    (refresh,) = handoffs["meiva_memory"].refreshes
+    assert [item.key for item in refresh(RefreshContext(home, home / "workspaces/20", 20))] == [
+        "meiva_memory.personal",
+    ]
+    observations: dict[str, HookPayload] = {
+        "meiva_memory": {"enabled": True},
+        "meiva_to_user": {"words": 20, "limit": 10, "cadence": "once_per_compaction"},
+    }
+    payloads: dict[str, HookPayload] = {"meiva_to_user": {"panel_written": True}}
+    executed = [
+        prepare_hook(
+            hook,
+            HookState(name, 1, 0, payloads.get(name, {})),
+            attempt_id="attempt",
+            compact_version=2,
+            observation=observations.get(name, {}),
+        ).update
+        for name, hook in hooks
+    ]
+    assert executed[0].payload == {"window": 2, "injected_paths": []}
+    assert executed[1].effects == ("ensure_to_do_better",)
+    assert executed[2].note is not None and "20 words" in executed[2].note
+    assert executed[3].note == "external plugin ran"
+
+
+def exercise(home: Path, scenario: str, guard: ImportGuard) -> None:
+    from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
+    from base.packages.plugins.loading import FaceMode
+    from base.packages.plugins.loading.faces import (
+        ExternalPreparationUnavailableError,
+        import_faces,
+        load_agent_faces,
+    )
+    from meiva.sdk_surface.extensions import load_extensions
+
+    if scenario in {"legacy", "native_registration"}:
+        try:
+            _ = import_faces(home=home, mode=FaceMode.EXTERNAL)
+        except ExternalPreparationUnavailableError as exc:
+            assert "adversarial_probe" in str(exc)
+        else:
+            raise AssertionError("External accepted an incompatible face")
+        assert guard.attempts == []
+        return
+
+    if scenario in {"indirect", "cached", "by_path"}:
+        _ = import_faces(home=home, mode=FaceMode.EXTERNAL)
+        assert guard.attempts, "caught imports must remain observable"
+        return
+    _ = import_faces(home=home, mode=FaceMode.SURFACE)
+    assert "plugins.probe.external_preparation" not in sys.modules
+    load_agent_faces(home=home, mode=FaceMode.EXTERNAL)
+    assert "plugins.probe.external_preparation" in sys.modules
+    external = import_faces(home=home, mode=FaceMode.EXTERNAL)
+    if scenario == "cold":
+        assert not [name for name in sys.modules if forbidden(name)]
+    sdk_external = load_extensions(
+        home=home, mode=FaceMode.EXTERNAL, sampling=fixed_sampling_owner()
+    )
+    import meiva
+
+    meiva.ensure_plugins_loaded(surface=False)
+    refreshed = load_extensions(home=home)
+    for loaded in (external, sdk_external, refreshed):
+        verify_preparation(loaded.registry, home)
+    assert guard.attempts == []
+
+
+def probe(home: Path, scenario: str) -> None:
+    native = _warm(home) if scenario in {"warm", "cached"} else None
+    guard = ImportGuard(Path(__file__).resolve().parents[3])
+    sys.meta_path.insert(0, guard)
+    sys.addaudithook(guard.audit)
+    sys.setprofile(guard.profile)
+    sys.settrace(guard.trace)
+    try:
+        exercise(home, scenario, guard)
+    finally:
+        sys.settrace(None)
+        sys.setprofile(None)
+    if native is not None:
+        assert native() == 3
+
+
+if __name__ == "__main__":
+    probe(Path(sys.argv[1]), sys.argv[2])
