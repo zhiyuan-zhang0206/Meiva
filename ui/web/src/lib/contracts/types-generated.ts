@@ -3768,6 +3768,7 @@ export interface components {
             to_machine: string;
             source: string;
             message?: string | null;
+            operation_key?: string | null;
         };
         TransferAgentResponse: {
             agent_id: number;
@@ -3779,6 +3780,7 @@ export interface components {
             bytes_transferred: number;
             killed_shell_sessions?: number[];
             harnesses_not_transferred?: string[];
+            transfer_id?: string | null;
         };
         TriggerKind: "at" | "cron" | "every";
         UiContributionsResponse: {

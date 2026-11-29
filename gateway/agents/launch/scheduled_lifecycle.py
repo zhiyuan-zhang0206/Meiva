@@ -130,16 +130,23 @@ async def single_attempt(
     source: str,
     execute: Callable[[], Awaitable[object]],
 ) -> object:
-    status = await asyncio.to_thread(target_status_blocking, request, agent_id)
     # meiva:note
-    # A scheduled native restart must also preserve a still-running turn.
+    # Transfer execution recovers keyed receipts before it checks the current agent state.
+    status = (
+        await asyncio.to_thread(target_status_blocking, request, agent_id)
+        if action == "restart"
+        else None
+    )
     try:
-        if status not in ("idling", "terminated"):
+        if status is not None and status not in ("idling", "terminated"):
             raise HTTPException(409, f"Scheduled {action} refused: agent {agent_id} is {status}")  # noqa: TRY301
         result = await execute()
     except Exception as exc:
         detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
-        status = await asyncio.to_thread(target_status_blocking, request, agent_id)
+        try:
+            status = await asyncio.to_thread(target_status_blocking, request, agent_id)
+        except HTTPException:
+            raise exc from None
         for recipient in outcome_recipients(
             agent_id, source, failed=True, running=status == "running"
         ):

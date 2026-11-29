@@ -1,7 +1,7 @@
 exports = ["agent_transfer", "agents", "cluster", "cluster_status", "harness_timeline.py", "host_config.py", "inventory", "lifecycle", "pty_close_notices", "rpc_schemas", "tests", "to_user.py", "upload_delivery"]
 
 [uses]
-"agent_transfer" = ["cluster_status", "rpc_schemas"]
+"agent_transfer" = ["agents", "cluster_status", "lifecycle", "rpc_schemas"]
 "agents" = ["rpc_schemas"]
 "cluster" = ["cluster_status", "rpc_schemas"]
 "cluster_status" = ["rpc_schemas"]

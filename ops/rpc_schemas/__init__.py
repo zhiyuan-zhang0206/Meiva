@@ -432,8 +432,12 @@ OpKind = Literal[
     "to_user_read",
     "ongoing_read",
     "harness_timeline_read",
+    "workspace_transfer_seal",
     "workspace_transfer_prepare",
     "workspace_transfer_import",
+    "workspace_transfer_promote",
+    "workspace_transfer_ready",
+    "workspace_transfer_launch",
     "workspace_transfer_finalize",
     "workspace_transfer_abort",
 ]

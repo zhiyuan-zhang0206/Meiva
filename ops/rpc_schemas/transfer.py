@@ -26,6 +26,7 @@ class TransferAgentRequest(BaseModel):
     to_machine: str = Field(min_length=1, max_length=64)
     source: str = Field(default="user", min_length=1, max_length=64)
     message: str | None = Field(default=None, min_length=1, max_length=4096)
+    operation_key: str | None = Field(default=None, min_length=1, max_length=128)
 
     @field_validator("to_machine")
     @classmethod
@@ -68,6 +69,7 @@ class TransferAgentResponse(BaseModel):
     bytes_transferred: int
     killed_shell_sessions: list[int] = Field(default_factory=list[int])
     harnesses_not_transferred: list[str] = Field(default_factory=list[str])
+    transfer_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
 
 # meiva:note
@@ -161,7 +163,7 @@ class WorkspaceTransferImportPayload(BaseModel):
 
     agent_id: int = Field(gt=0)
     transfer_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    bundle_path: str = Field(min_length=1)
+    bundle_path: str | None = Field(default=None, min_length=1)
     bundle_bytes: int = Field(ge=0)
     bundle_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
@@ -203,3 +205,12 @@ class WorkspaceTransferAbortResult(BaseModel):
 
     machine: str
     restored_previous: bool
+
+
+class WorkspaceTransferSealPayload(WorkspaceTransferPreparePayload):
+    source: str
+
+
+class WorkspaceTransferLaunchPayload(WorkspaceTransferPreparePayload):
+    source: str
+    prompt: str

@@ -159,9 +159,7 @@ class AgentHost:
         self._control_pool = control_pool if control_pool is not None else pool
         self._checkpointer = checkpointer
         self._graph = graph
-        self._peek_lock = (
-            asyncio.Lock()
-        )  # one optional interrupt peek on the control pool at a time
+        self._peek_lock = asyncio.Lock()  # one optional interrupt peek at a time
         self._machine_identity = machine
         self._machine = machine.name()
         self._wake: Callable[[int], object] | None = None
@@ -569,12 +567,14 @@ class AgentHost:
             self._wake(agent_id)
 
     def drop_agent(self, agent_id: int) -> None:
-        """Forget an agent's cached runtime — the hosted equivalent of the
-        fresh-process half of `meiva.self.restart()`. The checkpointer thread, the
-        real state, is untouched, exactly as a process restart leaves it."""
+        """Retire the cached runtime while preserving the checkpoint."""
         runtime = self._runtimes.pop(agent_id, None)
         if runtime is not None:
             self._sessions.retire(agent_id, runtime)
+
+    async def retire_transfer_runtime(self, agent_id: int) -> None:
+        self.drop_agent(agent_id)
+        await self._sessions.join(agent_id)
 
     async def _close_runtimes(self) -> None:
         runtimes = list(self._runtimes.items())

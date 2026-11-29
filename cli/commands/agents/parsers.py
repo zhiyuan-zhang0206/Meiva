@@ -41,9 +41,9 @@ def _validated_config_json(value: str) -> str:
 
 
 # meiva:note
-# Argparse type for `--client-message-id`: reject a key the wire contract cannot carry
+# Argparse type for client operation keys: reject a key the wire contract cannot carry
 # before anything is sent.
-def _validated_client_message_id(value: str) -> str:
+def _validated_operation_key(value: str) -> str:
     from base.api_contracts.idempotency import validate_idempotency_key
 
     try:
@@ -147,6 +147,7 @@ class _EndOptions:
 class _TransferOptions:
     agent_id: int
     to_machine: str
+    operation_key: str | None
     source: str | None
     message: str | None
     at: str | None
@@ -367,11 +368,15 @@ def _h_agents_transfer(args: argparse.Namespace) -> int:
     from cli.database.runtime import runtime_of
 
     opts = options(args, _TransferOptions)
+    runtime = runtime_of(args)
     try:
         return cmd_agents_transfer(
-            gateway_access_from_boot(runtime_of(args).config),
+            gateway_access_from_boot(runtime.config),
             opts.agent_id,
             to_machine=opts.to_machine,
+            operation_key=opts.operation_key
+            if opts.operation_key is not None
+            else runtime.new_id(),
             source=opts.source,
             message=opts.message,
             at=opts.at,
@@ -520,7 +525,7 @@ def _add_send_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
     agents_send_p.add_argument(
         "--client-message-id",
         default=None,
-        type=_validated_client_message_id,
+        type=_validated_operation_key,
         help="caller-owned key naming one message: repeating it with the same --source, "
         "target and text reports the original delivery instead of sending twice "
         "(another sender reusing it is another message)",
@@ -675,6 +680,12 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     )
     agents_transfer_p.add_argument(
         "--at", help="one-shot future attempt: +60s, +10m or ISO timestamp"
+    )
+    _ = agents_transfer_p.add_argument(
+        "--operation-key",
+        type=_validated_operation_key,
+        metavar="KEY",
+        help="reuse the key printed by a previous attempt",
     )
     agents_transfer_p.add_argument(
         "--scheduled-attempt", action="store_true", help=argparse.SUPPRESS

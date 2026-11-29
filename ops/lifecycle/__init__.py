@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import assert_never
 
@@ -129,13 +129,17 @@ async def terminate_agent_op(
     db_pool: ConnectionPool,
     *,
     host: LocalAgentHost,
+    cancel_running_turn: Callable[[int], Awaitable[None]] | None = None,
 ) -> TerminateAgentResponse:
     attached = await asyncio.to_thread(termination.harness_attachment, agent_id, home=host.home)
     if body.force:
         _old_status, _command_id, cutoff = await asyncio.to_thread(
             terminate_force_blocking, db, bus, agent_id, body, db_pool
         )
-        await cancel_hosted_turn_best_effort(agent_id, host=host)
+        if cancel_running_turn is None:
+            await cancel_hosted_turn_best_effort(agent_id, host=host)
+        else:
+            await cancel_running_turn(agent_id)
         await release_browser_pages(agent_id, home=host.home)
         _log.info(
             "[gateway] agent %s force requested by %s",

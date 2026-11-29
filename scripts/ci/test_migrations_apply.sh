@@ -268,6 +268,17 @@ psql -d "$ADMIN_DB" -v ON_ERROR_STOP=1 -c "CREATE DATABASE $FULL_DB"
 psql -d "$FULL_DB" -v ON_ERROR_STOP=1 -q -f db/schema.sql
 "${MEIVA_MIGRATION_SMOKE_PYTHON:-python}" scripts/ci/migration_smoke.py --compatible "$FULL_DB"
 
+psql -d "$FULL_DB" -v ON_ERROR_STOP=1 <<'SQL'
+DO $$
+BEGIN
+    IF to_regclass('public.runtime_transfer_results') IS NOT NULL
+       OR EXISTS (SELECT 1 FROM schema_migrations
+                  WHERE name = '20261129T221252_runtime-transfer-fence') THEN
+        RAISE EXCEPTION 'ordinary startup applied the forward transfer migration';
+    END IF;
+END $$;
+SQL
+
 BASELINE_DUMP=$(mktemp)
 FULL_DUMP=$(mktemp)
 pg_dump -d "$TEST_DB" --schema-only -O -x > "$BASELINE_DUMP"
@@ -289,5 +300,89 @@ echo "ok convergence: schema.sql == baseline + ordinary migrations net schema"
 
 echo "-> explicit forward apply on the compatible schema"
 "${MEIVA_MIGRATION_SMOKE_PYTHON:-python}" scripts/ci/migration_smoke.py --expanded "$FULL_DB"
+
+echo "-> transfer trigger smoke: claim, committed placement and runner admission"
+psql -d "$FULL_DB" -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO agents (id, label) VALUES (993005, 'transfer-smoke');
+INSERT INTO agents_meta (id, status, machine, termination_source)
+    VALUES (993005, 'terminated', 'transfer-source', 'user');
+INSERT INTO runtime_transfer_results (
+    transfer_id, principal, operation_key, request_digest, agent_id, from_machine, to_machine,
+    source_harness, source_revision, needs_seal, action
+) VALUES (
+    '12345678901234567890123456789012', 'smoke', 'op', repeat('a', 64), 993005,
+    'transfer-source', 'transfer-target', 'meiva', 0, false, 'stage'
+);
+DO $$
+BEGIN
+    BEGIN
+        UPDATE agents_meta SET status = 'idling', termination_source = NULL WHERE id = 993005;
+        RAISE EXCEPTION 'the prepared source admitted a runtime';
+    EXCEPTION WHEN check_violation THEN
+        IF SQLERRM NOT LIKE '%transfer has not released runtime admission' THEN
+            RAISE;
+        END IF;
+    END;
+END $$;
+
+UPDATE runtime_transfer_results SET state = 'COMMITTED' WHERE agent_id = 993005;
+DO $$
+BEGIN
+    BEGIN
+        UPDATE agents_meta SET machine = 'transfer-target', transfer_revision = 1,
+            workspace_generation = '12345678901234567890123456789012' WHERE id = 993005;
+        RAISE EXCEPTION 'placement advanced during an action claim';
+    EXCEPTION WHEN check_violation THEN
+        IF SQLERRM NOT LIKE '%placement requires an unclaimed committed transfer' THEN
+            RAISE;
+        END IF;
+    END;
+END $$;
+
+SET ROLE meiva_runner;
+DO $$
+BEGIN
+    BEGIN
+        UPDATE runtime_transfer_results SET state = 'ABORTED' WHERE agent_id = 993005;
+        RAISE EXCEPTION 'runner rewrote the authoritative transfer outcome';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+END $$;
+UPDATE runtime_transfer_results SET action = NULL WHERE agent_id = 993005;
+RESET ROLE;
+UPDATE agents_meta SET machine = 'transfer-target', transfer_revision = 1,
+    workspace_generation = '12345678901234567890123456789012' WHERE id = 993005;
+DO $$
+BEGIN
+    BEGIN
+        UPDATE agents_meta SET status = 'idling', termination_source = NULL WHERE id = 993005;
+        RAISE EXCEPTION 'the committed target admitted a runtime before launch';
+    EXCEPTION WHEN check_violation THEN
+        IF SQLERRM NOT LIKE '%transfer has not released runtime admission' THEN
+            RAISE;
+        END IF;
+    END;
+END $$;
+
+GRANT SELECT, UPDATE ON agents_meta TO meiva_runner;
+SET ROLE meiva_runner;
+BEGIN;
+UPDATE runtime_transfer_results SET ready = true, launched = true WHERE agent_id = 993005;
+UPDATE agents_meta SET status = 'idling', termination_source = NULL WHERE id = 993005;
+COMMIT;
+RESET ROLE;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM agents_meta AS a JOIN runtime_transfer_results AS r ON r.agent_id = a.id
+        WHERE a.id = 993005 AND a.machine = 'transfer-target' AND a.status = 'idling'
+          AND a.transfer_revision = 1 AND a.workspace_generation = r.transfer_id
+          AND r.state = 'COMMITTED' AND r.ready AND r.launched AND r.action IS NULL
+    ) THEN
+        RAISE EXCEPTION 'runner failed to register the transfer wake for its committed placement';
+    END IF;
+END $$;
+SQL
 
 echo "ok migrations apply + trigger smoke passed ($TEST_DB)"

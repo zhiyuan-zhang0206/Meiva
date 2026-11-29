@@ -9,15 +9,24 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
-from collections.abc import Generator
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Generator
+from contextlib import asynccontextmanager, contextmanager
+from weakref import WeakValueDictionary
 
 
 class TransferBundleStore:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._bundles: dict[str, bytes] = {}
+        self._operations: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
+
+    @asynccontextmanager
+    async def operation(self, principal: str, key: str) -> AsyncGenerator[None]:
+        lock = self._operations.setdefault((principal, key), asyncio.Lock())
+        async with lock:
+            yield
 
     @contextmanager
     def stage(self, transfer_id: str, bundle_bytes: bytes) -> Generator[None]:

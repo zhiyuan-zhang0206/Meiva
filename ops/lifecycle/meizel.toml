@@ -1,4 +1,4 @@
-exports = ["delivery.py", "events.py", "launch.py", "launch_reconcile.py", "termination.py"]
+exports = ["delivery.py", "events.py", "hosted_turn.py", "launch.py", "launch_reconcile.py", "termination.py"]
 
 [uses]
 "__init__.py" = ["deferred_restart.py", "events.py", "hosted_turn.py", "launch.py", "restart_row.py", "resurrect_gates.py", "resurrect_plan.py", "termination.py"]

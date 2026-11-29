@@ -12,27 +12,34 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
+import psycopg
+from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from base import paths
 from base.agents.lifecycle import release_browser_pages
 from base.cluster.machine import GatewayAccess, gateway_api_base, gateway_auth_headers
+from base.db import Database
 from base.db.rows import query_one
+from base.db.transaction import write_transaction
+from base.events.live.bus import EventBus
 from base.host.net.http_dial import get as http_get
 from base.lm.harness.registry import FileSessionRegistry
 from ops.agent_transfer.archive_io import (
-    abort_target_workspace,
-    finalize_workspace,
     pack_workspace,
     preflight_workspace_budget,
     prepare_target_workspace,
-    stage_and_activate_workspace,
+    retire_source_workspace,
 )
 from ops.agent_transfer.budget import WorkspaceTransferLimits, check_bundle_stream_size
+from ops.agent_transfer.claims import TransferAction, action_claim
 from ops.agent_transfer.errors import (
     WorkspaceTransferConflictError,
     WorkspaceTransferCorruptError,
@@ -40,9 +47,21 @@ from ops.agent_transfer.errors import (
 from ops.agent_transfer.harness_transfer import (
     apply_harness_transfer,
     collect_harness_transfers,
+    verify_target_harness_storage,
 )
+from ops.agent_transfer.local_generation import LockedWorkspaceGeneration, lock_workspace_generation
+from ops.agent_transfer.results import TransferResult, lock_placement
+from ops.agents.wake import resurrect_agent
 from ops.cluster_status import agent_shell_sessions, kill_agent_shells, kill_shell
+from ops.lifecycle import terminate_agent_op
+from ops.lifecycle.hosted_turn import (
+    LocalAgentHost,
+    TransferSourceDrainError,
+    drain_transfer_source,
+)
+from ops.rpc_schemas import TerminateAgentRequest
 from ops.rpc_schemas.transfer import (
+    TransferAgentResponse,
     WorkspaceExportRequest,
     WorkspaceTransferAbortPayload,
     WorkspaceTransferAbortResult,
@@ -50,8 +69,10 @@ from ops.rpc_schemas.transfer import (
     WorkspaceTransferFinalizeResult,
     WorkspaceTransferImportPayload,
     WorkspaceTransferImportResult,
+    WorkspaceTransferLaunchPayload,
     WorkspaceTransferPreparePayload,
     WorkspaceTransferPrepareResult,
+    WorkspaceTransferSealPayload,
 )
 
 _log = logging.getLogger(__name__)
@@ -113,7 +134,7 @@ def _verify_export_fence(
 # source exactly as it was. Export requires an acknowledged atomic allocation fence. A legacy
 # daemon can accept delayed allocations after enumeration; retained TTL rows support eventual
 # cleanup, so neither enumeration nor TTL retention proves the workspace is safe to copy.
-def export_workspace_bundle(
+def _pack_source_export(
     pool: ConnectionPool,
     request: WorkspaceExportRequest,
     *,
@@ -146,43 +167,170 @@ def export_workspace_bundle(
         harness_transfers=harness_transfers,
         harnesses_not_transferred=not_transferred,
     )
-    _verify_export_fence(pool, request, local_machine=local_machine)
+    if _verify_export_fence(pool, request, local_machine=local_machine) != session_index:
+        raise WorkspaceTransferConflictError("Source shell cut changed during export")
     return stream
+
+
+@dataclass(frozen=True)
+class TransferRunner:
+    pool: ConnectionPool
+    machine: str
+    home: Path
+
+    @contextmanager
+    def claim(
+        self,
+        payload: WorkspaceTransferPreparePayload
+        | WorkspaceExportRequest
+        | WorkspaceTransferImportPayload
+        | WorkspaceTransferAbortPayload
+        | WorkspaceTransferFinalizePayload,
+        action: TransferAction,
+    ) -> Generator[tuple[LockedWorkspaceGeneration, TransferResult]]:
+        with (
+            lock_workspace_generation(home=self.home, agent_id=payload.agent_id) as local,
+            action_claim(
+                self.pool,
+                agent_id=payload.agent_id,
+                transfer_id=payload.transfer_id,
+                action=action,
+                machine=self.machine,
+                generation=local.generation(),
+            ) as ticket,
+        ):
+            yield local, ticket
+
+
+def seal_source_op(
+    payload: WorkspaceTransferSealPayload,
+    *,
+    runner: TransferRunner,
+    db: Database,
+    bus: EventBus,
+    host: LocalAgentHost,
+    host_pidfile: Path,
+) -> None:
+    with runner.claim(payload, "seal") as (_, ticket):
+        if ticket.sealed:
+            return
+        killed: list[int] = []
+        drain = partial(
+            drain_transfer_source, transfer_id=payload.transfer_id, host=host, pidfile=host_pidfile
+        )
+        try:
+            if ticket.needs_seal:
+                result = asyncio.run(
+                    terminate_agent_op(
+                        db,
+                        bus,
+                        payload.agent_id,
+                        TerminateAgentRequest(
+                            source=payload.source, force=True, kill_all_shell_sessions=True
+                        ),
+                        runner.pool,
+                        host=host,
+                        cancel_running_turn=drain,
+                    )
+                )
+                killed = result.shell_sessions.killed if result.shell_sessions else []
+            else:
+                asyncio.run(drain(payload.agent_id))
+        except TransferSourceDrainError as exc:
+            raise WorkspaceTransferConflictError(str(exc)) from exc
+        with write_transaction(runner.pool) as conn:
+            placement = lock_placement(conn, payload.agent_id)
+            if placement.status != "terminated":
+                raise WorkspaceTransferConflictError("source is not terminated after writer drain")
+            conn.execute(
+                "UPDATE runtime_transfer_results SET sealed = true, killed_shells = %s "
+                "WHERE transfer_id = %s",
+                (killed, payload.transfer_id),
+            )
+
+
+def export_workspace_bundle(
+    pool: ConnectionPool,
+    request: WorkspaceExportRequest,
+    *,
+    local_machine: str,
+    home: Path,
+    limits: WorkspaceTransferLimits,
+) -> bytes:
+    runner = TransferRunner(pool, local_machine, home)
+    with runner.claim(request, "export") as (local, ticket):
+        if not ticket.sealed:
+            raise WorkspaceTransferConflictError("Source writer drain has not been acknowledged")
+        source_cut = _verify_export_fence(pool, request, local_machine=local_machine)
+        stream = local.read_export(ticket.transfer_id, limits=limits)
+        if stream is None:
+            if ticket.source_digest is not None:
+                raise WorkspaceTransferConflictError("Immutable source export is missing")
+            stream = _pack_source_export(
+                pool,
+                request,
+                local_machine=local_machine,
+                home=home,
+                limits=limits,
+            )
+            local.save_export(ticket.transfer_id, stream)
+        digest = hashlib.sha256(stream).hexdigest()
+        if ticket.source_digest is not None and (
+            ticket.source_digest != digest or ticket.source_cut != source_cut
+        ):
+            raise WorkspaceTransferConflictError("Immutable source export has changed")
+        with write_transaction(pool) as conn:
+            placement = lock_placement(conn, request.agent_id)
+            if placement.status != "terminated" or placement.session_index != source_cut:
+                raise WorkspaceTransferConflictError("Source cut changed during export")
+            conn.execute(
+                "UPDATE runtime_transfer_results SET source_cut = %s, source_digest = %s "
+                "WHERE transfer_id = %s",
+                (source_cut, digest, ticket.transfer_id),
+            )
+        return stream
 
 
 def prepare_target_op(
     payload: WorkspaceTransferPreparePayload,
     *,
-    local_machine: str,
-    home: Path,
+    runner: TransferRunner,
 ) -> WorkspaceTransferPrepareResult:
-    ws_dir, had_existing = prepare_target_workspace(
-        home=home,
-        agent_id=payload.agent_id,
-        transfer_id=payload.transfer_id,
-    )
-    return WorkspaceTransferPrepareResult(
-        machine=local_machine,
-        workspace_dir=str(ws_dir),
-        had_existing_workspace=had_existing,
-    )
+    with runner.claim(payload, "prepare") as (local, ticket):
+        ws_dir, had_existing = prepare_target_workspace(
+            home=runner.home,
+            agent_id=payload.agent_id,
+            transfer_id=payload.transfer_id,
+        )
+        if ticket.target_prepared and had_existing != ticket.target_has_workspace:
+            raise WorkspaceTransferConflictError("Target workspace presence changed after prepare")
+        with write_transaction(runner.pool) as conn:
+            lock_placement(conn, payload.agent_id)
+            conn.execute(
+                "UPDATE runtime_transfer_results SET target_prepared = true, "
+                "expected_target_generation = %s, target_has_workspace = %s WHERE transfer_id = %s",
+                (local.generation(), had_existing, ticket.transfer_id),
+            )
+        return WorkspaceTransferPrepareResult(
+            machine=runner.machine,
+            workspace_dir=str(ws_dir),
+            had_existing_workspace=had_existing,
+        )
 
 
-# meiva:note
-# Pull the staged `MEIVA_WS_V1` bundle from the gateway over authenticated HTTP, verify outer stream
-# length and sha256, then extract, rescan on disk, and activate `<home>/workspaces/<agent_id>`.
-def import_workspace_op(
+def _fetch_bundle(
     payload: WorkspaceTransferImportPayload,
-    *,
-    local_machine: str,
-    home: Path,
     access: GatewayAccess,
     limits: WorkspaceTransferLimits,
-) -> WorkspaceTransferImportResult:
+) -> bytes:
+    if payload.bundle_path is None:
+        raise WorkspaceTransferConflictError("No durable target staging receipt")
     check_bundle_stream_size(payload.bundle_bytes, limits=limits)
-    url = gateway_api_base(access.gateway_url) + payload.bundle_path
+    expected_path = f"/api/internal/agent-transfers/{payload.transfer_id}/bundle"
+    if payload.bundle_path != expected_path:
+        raise WorkspaceTransferCorruptError("Bundle path does not match the transfer ticket")
     response = http_get(
-        url,
+        gateway_api_base(access.gateway_url) + expected_path,
         headers=gateway_auth_headers(access),
         timeout=_FETCH_TIMEOUT_S,
     )
@@ -190,32 +338,142 @@ def import_workspace_op(
     bundle_bytes = response.content
     if len(bundle_bytes) != payload.bundle_bytes:
         raise WorkspaceTransferCorruptError(
-            f"fetched bundle length {len(bundle_bytes)} does not match expected {payload.bundle_bytes}"
+            "Fetched bundle length does not match the source receipt"
         )
-    actual_sha = hashlib.sha256(bundle_bytes).hexdigest()
-    if actual_sha != payload.bundle_sha256:
-        raise WorkspaceTransferCorruptError("fetched bundle sha256 mismatch")
+    return bundle_bytes
 
-    manifest = stage_and_activate_workspace(
-        home=home,
-        agent_id=payload.agent_id,
-        transfer_id=payload.transfer_id,
-        bundle_bytes=bundle_bytes,
-        limits=limits,
-    )
-    for harness_transfer in manifest.harness_transfers:
-        apply_harness_transfer(
-            home=home,
-            payload=harness_transfer,
-            to_machine=local_machine,
-            agent_id=payload.agent_id,
+
+def import_workspace_op(
+    payload: WorkspaceTransferImportPayload,
+    *,
+    runner: TransferRunner,
+    access: GatewayAccess,
+    limits: WorkspaceTransferLimits,
+) -> WorkspaceTransferImportResult:
+    with runner.claim(payload, "stage") as (local, ticket):
+        digest = payload.bundle_sha256
+        if ticket.source_digest != digest or ticket.source_cut is None:
+            raise WorkspaceTransferConflictError(
+                "Bundle digest does not match the sealed source cut"
+            )
+        manifest = local.staged_manifest(ticket.transfer_id, digest=digest, limits=limits)
+        if manifest is None:
+            manifest = local.stage(
+                ticket.transfer_id,
+                _fetch_bundle(payload, access, limits),
+                digest=digest,
+                limits=limits,
+            )
+        for record in manifest.harness_transfers:
+            verify_target_harness_storage(runner.home, record)
+        if manifest.source_machine != ticket.from_machine:
+            raise WorkspaceTransferCorruptError("Bundle has the wrong source machine")
+        receipt = TransferAgentResponse(
+            agent_id=ticket.agent_id,
+            transfer_id=ticket.transfer_id,
+            from_machine=ticket.from_machine,
+            to_machine=ticket.to_machine,
+            agent_status="idling",
+            files_transferred=manifest.files_count,
+            bytes_transferred=manifest.total_file_bytes,
+            killed_shell_sessions=sorted(
+                set(ticket.killed_shells + manifest.killed_shell_sessions)
+            ),
+            harnesses_not_transferred=manifest.harnesses_not_transferred,
         )
-    return WorkspaceTransferImportResult(
-        machine=local_machine,
-        workspace_dir=str(paths.workspace_path(home, payload.agent_id)),
-        files_transferred=manifest.files_count,
-        bytes_transferred=manifest.total_file_bytes,
-    )
+        with write_transaction(runner.pool) as conn:
+            lock_placement(conn, payload.agent_id)
+            conn.execute(
+                "UPDATE runtime_transfer_results SET staging_digest = %s, receipt = %s, "
+                "harnesses = %s WHERE transfer_id = %s",
+                (
+                    ticket.bound_staging_digest(),
+                    Jsonb(receipt.model_dump(mode="json")),
+                    [record.harness for record in manifest.harness_transfers],
+                    ticket.transfer_id,
+                ),
+            )
+        return WorkspaceTransferImportResult(
+            machine=runner.machine,
+            workspace_dir=str(local.workspace),
+            files_transferred=receipt.files_transferred,
+            bytes_transferred=receipt.bytes_transferred,
+        )
+
+
+def promote_workspace_op(
+    payload: WorkspaceTransferPreparePayload,
+    *,
+    runner: TransferRunner,
+    limits: WorkspaceTransferLimits,
+) -> None:
+    with runner.claim(payload, "promote") as (local, ticket):
+        if local.is_ready(ticket.transfer_id, harnesses=ticket.harnesses):
+            return
+        if ticket.source_digest is None or ticket.staging_digest != ticket.bound_staging_digest():
+            raise WorkspaceTransferConflictError("Committed transfer has no staging digest")
+        if (
+            local.generation() != ticket.transfer_id
+            and (local.workspace.exists() or local.workspace.is_symlink())
+            != ticket.target_has_workspace
+        ):
+            raise WorkspaceTransferConflictError("Target workspace presence changed after prepare")
+        local.begin_promotion(
+            ticket.transfer_id, expected_generation=ticket.expected_target_generation
+        )
+        manifest = local.promote(ticket.transfer_id, digest=ticket.source_digest, limits=limits)
+        restored = local.restored_harnesses(ticket.transfer_id)
+        for harness_transfer in manifest.harness_transfers:
+            if harness_transfer.harness not in restored:
+                apply_harness_transfer(
+                    home=runner.home,
+                    payload=harness_transfer,
+                    to_machine=runner.machine,
+                    agent_id=payload.agent_id,
+                )
+                local.record_harness(ticket.transfer_id, harness_transfer.harness)
+        local.mark_ready(ticket.transfer_id)
+
+
+def ready_workspace_op(payload: WorkspaceTransferPreparePayload, *, runner: TransferRunner) -> None:
+    with runner.claim(payload, "ready") as (local, ticket):
+        if not local.is_ready(ticket.transfer_id, harnesses=ticket.harnesses):
+            raise WorkspaceTransferConflictError("Target workspace is not locally ready")
+        with write_transaction(runner.pool) as conn:
+            lock_placement(conn, payload.agent_id)
+            conn.execute(
+                "UPDATE runtime_transfer_results SET ready = true WHERE transfer_id = %s",
+                (ticket.transfer_id,),
+            )
+
+
+def launch_transfer_op(
+    payload: WorkspaceTransferLaunchPayload,
+    *,
+    runner: TransferRunner,
+    db: Database,
+    bus: EventBus,
+) -> None:
+    with runner.claim(payload, "launch") as (local, ticket):
+        if not local.is_ready(ticket.transfer_id, harnesses=ticket.harnesses):
+            raise WorkspaceTransferConflictError("Target workspace is not locally ready")
+        if ticket.launched:
+            return
+
+        def record_launch(conn: psycopg.Connection) -> None:
+            conn.execute(
+                "UPDATE runtime_transfer_results SET launched = true WHERE transfer_id = %s",
+                (ticket.transfer_id,),
+            )
+
+        resurrect_agent(
+            db,
+            bus,
+            payload.agent_id,
+            resurrected_by=payload.source,
+            prompt=payload.prompt,
+            admit=record_launch,
+        )
 
 
 def _cleanup_source_sessions_best_effort(
@@ -247,39 +505,37 @@ def _cleanup_source_sessions_best_effort(
 def finalize_transfer_op(
     payload: WorkspaceTransferFinalizePayload,
     *,
-    local_machine: str,
-    home: Path,
+    runner: TransferRunner,
 ) -> WorkspaceTransferFinalizeResult:
-    cleaned = finalize_workspace(
-        home=home,
-        agent_id=payload.agent_id,
-        transfer_id=payload.transfer_id,
-        role=payload.role,
-    )
-    if payload.role == "source":
-        _cleanup_source_sessions_best_effort(
-            payload.agent_id, home=home, carried_harnesses=payload.harnesses
-        )
-    return WorkspaceTransferFinalizeResult(machine=local_machine, cleaned=cleaned)
+    action = "finalize_source" if payload.role == "source" else "finalize_target"
+    with runner.claim(payload, action) as (local, ticket):
+        if payload.role == "target":
+            cleaned = local.finish_target(ticket.transfer_id)
+        else:
+            cleaned = retire_source_workspace(
+                home=runner.home,
+                agent_id=payload.agent_id,
+                transfer_id=ticket.transfer_id,
+            )
+            _cleanup_source_sessions_best_effort(
+                payload.agent_id,
+                home=runner.home,
+                carried_harnesses=ticket.harnesses,
+            )
+            local.finish_source(ticket.transfer_id)
+        return WorkspaceTransferFinalizeResult(machine=runner.machine, cleaned=cleaned)
 
 
 def abort_transfer_op(
     payload: WorkspaceTransferAbortPayload,
     *,
-    local_machine: str,
-    home: Path,
+    runner: TransferRunner,
+    limits: WorkspaceTransferLimits,
 ) -> WorkspaceTransferAbortResult:
-    restored = abort_target_workspace(
-        home=home,
-        agent_id=payload.agent_id,
-        transfer_id=payload.transfer_id,
-    )
-    try:
-        FileSessionRegistry(paths.harness_sessions_dir(home=home)).delete(payload.agent_id)
-    except Exception:
-        _log.warning(
-            "abort-transfer harness session cleanup failed for agent %d",
-            payload.agent_id,
-            exc_info=True,
-        )
-    return WorkspaceTransferAbortResult(machine=local_machine, restored_previous=restored)
+    with runner.claim(payload, "abort") as (local, ticket):
+        if ticket.source_digest is not None:
+            _ = local.staged_manifest(
+                ticket.transfer_id, digest=ticket.source_digest, limits=limits
+            )
+        local.abort(ticket.transfer_id)
+    return WorkspaceTransferAbortResult(machine=runner.machine, restored_previous=False)

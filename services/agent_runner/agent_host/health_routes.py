@@ -1,5 +1,7 @@
 """Loopback health routes expose the actual hosted owner and cancellation boundary."""
 
+import re
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from base.daemon.health import RouteHandler
@@ -7,6 +9,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.dispatcher import TurnScheduler
 from services.agent_runner.agent_host.host import AgentHost
+from services.agent_runner.agent_host.runtime import HarnessCloseFenceError
 
 
 def _json_object(body: bytes) -> dict[str, object] | None:
@@ -59,6 +62,47 @@ def prepare_harness_switch_route(host: AgentHost) -> RouteHandler:
             return 400, b'{"error":"positive agent_id required"}', "application/json"
         host.drop_agent(agent_id)
         return 200, b'{"ok":true}', "application/json"
+
+    return handler
+
+
+def drain_transfer_source_route(
+    scheduler: TurnScheduler,
+    *,
+    retire_runtime: Callable[[int], Awaitable[None]],
+    pid: int,
+    home: Path,
+) -> RouteHandler:
+    # meiva:link gateway/agents/docs/agent-transfer.md
+    import json
+
+    drained_tickets: set[tuple[int, str]] = set()
+
+    async def handler(body: bytes) -> tuple[int, bytes, str]:
+        request = _json_object(body)
+        agent_id = None if request is None else request.get("agent_id")
+        if request is None or type(agent_id) is not int or agent_id <= 0:
+            return 400, b'{"error":"positive agent_id required"}', "application/json"
+        expected_pid = request.get("pid")
+        if type(expected_pid) is not int or expected_pid != pid or request.get("home") != str(home):
+            return 409, b'{"error":"agent host identity mismatch"}', "application/json"
+        transfer_id = request.get("transfer_id")
+        if not isinstance(transfer_id, str) or re.fullmatch(r"[0-9a-f]{32}", transfer_id) is None:
+            return 400, b'{"error":"valid transfer_id required"}', "application/json"
+
+        ticket = agent_id, transfer_id
+        if ticket not in drained_tickets:
+            try:
+                drained = await scheduler.drain_transfer_source(
+                    agent_id, retire_runtime=retire_runtime
+                )
+            except (TimeoutError, HarnessCloseFenceError):
+                drained = False
+            if not drained:
+                return 409, b'{"error":"source writer did not drain"}', "application/json"
+            drained_tickets.add(ticket)
+        result = {"drained": True, "pid": pid, "home": str(home), "transfer_id": transfer_id}
+        return 200, json.dumps(result).encode(), "application/json"
 
     return handler
 

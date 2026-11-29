@@ -21,15 +21,17 @@ import psycopg
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, Response
 from psycopg_pool import ConnectionPool
+from pydantic import BaseModel
 
 from base import telemetry
 from base.api_contracts.agent_contract import Harness
 from base.clock.ids import new_uuid
 from base.cluster.machine import gateway_auth_headers
 from base.db.rows import query_one
-from base.db.transaction import write_transaction
+from base.db.transaction import ConnectionSource, write_transaction
 from base.events.live.announce import publish_agent_updated
 from base.telemetry.audit_events import prepare_event_log, record_audit
+from gateway.agents.transfer.authority import Operation, reserve_operation
 from gateway.agents.transfer.dependencies import TransferDeps, transfer_deps
 from gateway.agents.transfer.harness_precheck import validate_agent_transfer_harness
 from gateway.agents.transfer.rows import (
@@ -54,18 +56,26 @@ from gateway.agents.transfer.transfer_plan import (
     evaluate_precheck,
     verify_cutover_cas,
 )
+from gateway.http.auth.request_principal import AuthPrincipal
 from ops.agent_transfer import (
+    WorkspaceTransferConflictError,
     WorkspaceTransferCorruptError,
     WorkspaceTransferLimits,
     WorkspaceTransferTooLargeError,
     check_bundle_stream_size,
     decode_bundle,
 )
+from ops.agent_transfer.results import (
+    TransferResult,
+    TransferSchemaUnavailableError,
+    abort_or_read,
+    lock_placement,
+    require_no_claim,
+    require_result,
+)
 from ops.cluster.rpc import ClusterOpFailed, ClusterOpUnreachable
 from ops.rpc_schemas import (
-    ResurrectAgentRequest,
-    TerminateAgentRequest,
-    TerminateAgentResponse,
+    OpKind,
     TransferAgentRequest,
     TransferAgentResponse,
     WorkspaceBundleManifest,
@@ -76,25 +86,23 @@ from ops.rpc_schemas import (
     WorkspaceTransferImportResult,
     WorkspaceTransferPreparePayload,
 )
+from ops.rpc_schemas.transfer import WorkspaceTransferLaunchPayload, WorkspaceTransferSealPayload
 
 router = APIRouter()
 _log = logging.getLogger(__name__)
 
 _PREPARE_TIMEOUT_S = 15.0
-_FINALIZE_TIMEOUT_S = 15.0
 _EXPORT_TIMEOUT_S = 90.0
 _IMPORT_TIMEOUT_S = 90.0
 
 
-def _query_agent_facts(
-    conn: psycopg.Connection, agent_id: int, *, for_update: bool
-) -> AgentRowFacts | None:
-    query = (
-        "SELECT machine, status, harness FROM agents_meta WHERE id = %s FOR UPDATE"
-        if for_update
-        else "SELECT machine, status, harness FROM agents_meta WHERE id = %s"
+def _query_agent_facts(conn: psycopg.Connection, agent_id: int) -> AgentRowFacts | None:
+    row = query_one(
+        conn,
+        AgentMetaRow,
+        "SELECT machine, status, harness FROM agents_meta WHERE id = %s",
+        (agent_id,),
     )
-    row = query_one(conn, AgentMetaRow, query, (agent_id,))
     if row is None:
         return None
     return AgentRowFacts(
@@ -149,7 +157,7 @@ def _precheck_blocking(
     pool: ConnectionPool, agent_id: int, to_machine: str, *, allow_running: bool = False
 ) -> TransferPlan | TransferRefusal:
     with pool.connection() as conn:
-        agent = _query_agent_facts(conn, agent_id, for_update=False)
+        agent = _query_agent_facts(conn, agent_id)
         if agent is None:
             return evaluate_precheck(
                 TransferPrecheckFacts(agent=None, agent_id=agent_id, to_machine=to_machine)
@@ -170,11 +178,17 @@ def _precheck_blocking(
         )
 
 
-def _guard_idling_pre_termination_blocking(
-    pool: ConnectionPool, agent_id: int, from_machine: str
-) -> None:
+def _guard_idling_pre_termination_blocking(pool: ConnectionSource, ticket: TransferResult) -> None:
     with write_transaction(pool) as conn:
-        agent = _query_agent_facts(conn, agent_id, for_update=True)
+        agent_id = ticket.agent_id
+        placement = lock_placement(conn, agent_id)
+        current = require_result(conn, ticket.transfer_id, agent_id)
+        if current.state != "PREPARED" or not current.on_source(placement):
+            raise WorkspaceTransferConflictError("Source transfer reservation is no longer current")
+        if placement.status == "terminated":
+            return
+        from_machine = ticket.from_machine
+        agent = _query_agent_facts(conn, agent_id)
         if agent is None:
             raise HTTPException(404, f"agent {agent_id} does not exist")
         if agent.machine != from_machine:
@@ -203,14 +217,6 @@ def _guard_idling_pre_termination_blocking(
             "UPDATE agents_meta SET status = 'terminated', termination_source = 'user', "
             "heartbeat_paused_until = NULL WHERE id = %s",
             (agent_id,),
-        )
-
-
-def _drop_killed_shell_ttls(pool: ConnectionPool, agent_id: int, killed: list[int]) -> None:
-    with write_transaction(pool) as conn:
-        conn.execute(
-            "DELETE FROM agent_shell_ttls WHERE agent_id = %s AND session_id = ANY(%s)",
-            (agent_id, killed),
         )
 
 
@@ -267,38 +273,61 @@ class CutoverConflictError(Exception):
     pass
 
 
+def _require_cutover_target(conn: psycopg.Connection, machine: str) -> None:
+    target_row = query_one(
+        conn,
+        TargetGateRow,
+        "SELECT paused_at IS NOT NULL AS paused, stopped_at IS NOT NULL AS stopped, "
+        "'agent-runner' = ANY(role) AS runs_agents "
+        "FROM machines WHERE name = %s FOR SHARE",
+        (machine,),
+    )
+    if target_row is None or not target_row.runs_agents:
+        raise CutoverConflictError(
+            f"target machine {machine!r} is no longer an active agent-runner"
+        )
+    if target_row.paused or target_row.stopped:
+        raise CutoverConflictError(
+            f"target machine {machine!r} became paused or stopped during transfer"
+        )
+
+
 # meiva:note
 # Atomically commit the cross-machine ownership cutover under `SELECT ... FOR UPDATE` on
 # `agents_meta`, failing closed with `CutoverConflictError` if any fenced attribute or blocking
 # relation changed while the workspace bundle was transferred.
 def commit_cutover_blocking(
-    pool: ConnectionPool,
+    pool: ConnectionSource,
     *,
-    snapshot: AgentTransferSnapshot,
+    ticket: TransferResult,
     body: TransferAgentRequest,
-    manifest: WorkspaceBundleManifest,
-    step1_killed_shells: list[int] | None = None,
-) -> tuple[list[int], telemetry.Event]:
-    s1_shells = step1_killed_shells or []
+) -> tuple[TransferResult, telemetry.Event | None]:
     with write_transaction(pool) as conn:
-        target_row = query_one(
-            conn,
-            TargetGateRow,
-            "SELECT paused_at IS NOT NULL AS paused, stopped_at IS NOT NULL AS stopped, "
-            "'agent-runner' = ANY(role) AS runs_agents "
-            "FROM machines WHERE name = %s FOR SHARE",
-            (body.to_machine,),
+        agent_id = ticket.agent_id
+        placement = lock_placement(conn, agent_id)
+        ticket = require_result(conn, ticket.transfer_id, agent_id)
+        if ticket.state == "COMMITTED":
+            return ticket, None
+        if ticket.state != "PREPARED" or not ticket.on_source(placement):
+            raise CutoverConflictError("Original source placement no longer holds")
+        require_no_claim(conn, agent_id)
+        if (
+            not ticket.sealed
+            or not ticket.target_prepared
+            or ticket.staging_digest is None
+            or ticket.staging_digest != ticket.bound_staging_digest()
+            or ticket.source_cut != placement.session_index
+        ):
+            raise CutoverConflictError("Sealed source cut and verified target staging do not match")
+        snapshot = AgentTransferSnapshot(
+            agent_id=agent_id,
+            from_machine=ticket.from_machine,
+            status="terminated",
+            harness=ticket.source_harness,
         )
-        if target_row is None or not target_row.runs_agents:
-            raise CutoverConflictError(
-                f"target machine {body.to_machine!r} is no longer an active agent-runner"
-            )
-        if target_row.paused or target_row.stopped:
-            raise CutoverConflictError(
-                f"target machine {body.to_machine!r} became paused or stopped during transfer"
-            )
+        _require_cutover_target(conn, ticket.to_machine)
 
-        current = _query_agent_facts(conn, snapshot.agent_id, for_update=True)
+        current = _query_agent_facts(conn, snapshot.agent_id)
         cas_error = verify_cutover_cas(snapshot, current)
         if cas_error is not None:
             raise CutoverConflictError(cas_error)
@@ -313,14 +342,17 @@ def commit_cutover_blocking(
                 f"agent {snapshot.agent_id} started an upload delivery batch during transfer"
             )
 
-        killed_shell_sessions = sorted(set(s1_shells + manifest.killed_shell_sessions))
-
+        receipt = ticket.response()
+        conn.execute(
+            "UPDATE runtime_transfer_results SET state = 'COMMITTED' WHERE transfer_id = %s",
+            (ticket.transfer_id,),
+        )
         conn.execute("DELETE FROM agent_shell_ttls WHERE agent_id = %s", (snapshot.agent_id,))
         conn.execute(
             "UPDATE agents_meta SET machine = %s, runtime_owner = NULL, "
-            "runtime_generation = NULL, liveness_state = 'unknown', last_probe_at = NULL "
-            "WHERE id = %s",
-            (body.to_machine, snapshot.agent_id),
+            "runtime_generation = NULL, liveness_state = 'unknown', last_probe_at = NULL, "
+            "transfer_revision = transfer_revision + 1, workspace_generation = %s WHERE id = %s",
+            (ticket.to_machine, ticket.transfer_id, snapshot.agent_id),
         )
 
         prepared_event = record_audit(
@@ -331,172 +363,270 @@ def commit_cutover_blocking(
                 source=body.source,
                 payload={
                     "from_machine": snapshot.from_machine,
-                    "to_machine": body.to_machine,
-                    "files_transferred": manifest.files_count,
-                    "bytes_transferred": manifest.total_file_bytes,
-                    "killed_shell_sessions": killed_shell_sessions,
+                    "to_machine": ticket.to_machine,
+                    "transfer_id": ticket.transfer_id,
+                    "staging_digest": ticket.staging_digest,
+                    "files_transferred": receipt.files_transferred,
+                    "bytes_transferred": receipt.bytes_transferred,
+                    "killed_shell_sessions": receipt.killed_shell_sessions,
                 },
             ),
         )
-    return killed_shell_sessions, prepared_event
+        committed = require_result(conn, ticket.transfer_id, agent_id)
+    return committed, prepared_event
 
 
-async def _abort_target_best_effort(
-    deps: TransferDeps, *, to_machine: str, agent_id: int, transfer_id: str
-) -> None:
-    try:
-        await deps.rpc.dispatch_to_machine(
-            deps.db,
-            target_machine=to_machine,
-            kind="workspace_transfer_abort",
-            payload=WorkspaceTransferAbortPayload(
-                agent_id=agent_id, transfer_id=transfer_id
-            ).model_dump(mode="json"),
-            timeout_s=_FINALIZE_TIMEOUT_S,
-            retries=0,
-        )
-    except Exception:
-        _log.warning(
-            "best-effort workspace_transfer_abort failed on %s for agent %d",
-            to_machine,
-            agent_id,
-            exc_info=True,
-        )
-
-
-async def _finalize_best_effort(
+async def _dispatch_transfer(
     deps: TransferDeps,
-    *,
+    kind: OpKind,
     machine: str,
-    role: Literal["source", "target"],
-    agent_id: int,
-    transfer_id: str,
-    harnesses: list[str],
-) -> None:
+    payload: BaseModel,
+    *,
+    timeout_s: float = _PREPARE_TIMEOUT_S,
+) -> dict[str, object]:
     try:
-        await deps.rpc.dispatch_to_machine(
+        return await deps.rpc.dispatch_to_machine(
             deps.db,
             target_machine=machine,
-            kind="workspace_transfer_finalize",
-            payload=WorkspaceTransferFinalizePayload(
-                agent_id=agent_id, transfer_id=transfer_id, role=role, harnesses=harnesses
-            ).model_dump(mode="json"),
-            timeout_s=_FINALIZE_TIMEOUT_S,
-            retries=0,
-        )
-    except Exception:
-        _log.warning(
-            "best-effort workspace_transfer_finalize (%s) failed on %s for agent %d",
-            role,
-            machine,
-            agent_id,
-            exc_info=True,
-        )
-
-
-async def _stage_and_import_bundle(
-    deps: TransferDeps,
-    *,
-    agent_id: int,
-    to_machine: str,
-    transfer_id: str,
-    bundle_bytes: bytes,
-    bundle_sha256: str,
-    manifest: WorkspaceBundleManifest,
-) -> None:
-    bundle_path = f"/api/internal/agent-transfers/{transfer_id}/bundle"
-    with deps.bundles.stage(transfer_id, bundle_bytes):
-        try:
-            payload = WorkspaceTransferImportPayload(
-                agent_id=agent_id,
-                transfer_id=transfer_id,
-                bundle_path=bundle_path,
-                bundle_bytes=len(bundle_bytes),
-                bundle_sha256=bundle_sha256,
-            ).model_dump(mode="json")
-            raw_import = await deps.rpc.dispatch_to_machine(
-                deps.db,
-                target_machine=to_machine,
-                kind="workspace_transfer_import",
-                payload=payload,
-                timeout_s=_IMPORT_TIMEOUT_S,
-                retries=0,
-            )
-            import_result = WorkspaceTransferImportResult.model_validate(raw_import)
-        except ClusterOpUnreachable as exc:
-            await _abort_target_best_effort(
-                deps, to_machine=to_machine, agent_id=agent_id, transfer_id=transfer_id
-            )
-            raise HTTPException(
-                503, f"target machine {to_machine!r} failed during workspace import: {exc}"
-            ) from exc
-        except ClusterOpFailed as exc:
-            await _abort_target_best_effort(
-                deps, to_machine=to_machine, agent_id=agent_id, transfer_id=transfer_id
-            )
-            reason = exc.result.get("reason")
-            err_msg = str(exc.result.get("error") or "workspace import failed")
-            raise HTTPException(413 if reason == "transfer_too_large" else 502, err_msg) from exc
-
-    if (
-        import_result.files_transferred != manifest.files_count
-        or import_result.bytes_transferred != manifest.total_file_bytes
-    ):
-        await _abort_target_best_effort(
-            deps, to_machine=to_machine, agent_id=agent_id, transfer_id=transfer_id
-        )
-        raise HTTPException(
-            502, "target workspace import counters did not match the verified manifest"
-        )
-
-
-async def _terminate_source_if_idling(
-    deps: TransferDeps,
-    *,
-    agent_id: int,
-    snapshot: AgentTransferSnapshot,
-    source: str,
-) -> list[int]:
-    if snapshot.status != "idling":
-        return []
-    await asyncio.to_thread(
-        _guard_idling_pre_termination_blocking,
-        deps.db_pool,
-        agent_id,
-        snapshot.from_machine,
-    )
-    try:
-        raw_term = await deps.rpc.dispatch_to_machine(
-            deps.db,
-            target_machine=snapshot.from_machine,
-            kind="lifecycle",
-            payload={
-                "path": f"/api/agents/{agent_id}/terminate",
-                "body": TerminateAgentRequest(
-                    source=source, force=True, kill_all_shell_sessions=True
-                ).model_dump(mode="json"),
-            },
-            timeout_s=_PREPARE_TIMEOUT_S,
+            kind=kind,
+            payload=payload.model_dump(mode="json"),
+            timeout_s=timeout_s,
             retries=0,
         )
     except ClusterOpUnreachable as exc:
-        raise HTTPException(
-            503, f"source machine {snapshot.from_machine!r} is unreachable: {exc}"
-        ) from exc
+        raise HTTPException(503, f"Transfer {kind} on {machine!r} is unreachable: {exc}") from exc
     except ClusterOpFailed as exc:
-        raise HTTPException(
-            502,
-            f"source machine {snapshot.from_machine!r} failed to terminate agent: {exc.result.get('error')}",
-        ) from exc
+        reason = exc.result.get("reason")
+        detail = str(exc.result.get("error") or f"Transfer {kind} failed on {machine!r}")
+        status = {"transfer_too_large": 413, "transfer_conflict": 409}.get(str(reason), 502)
+        raise HTTPException(status, detail) from exc
 
-    term_response = TerminateAgentResponse.model_validate(raw_term)
-    step1_killed_shells: list[int] = []
-    if term_response.shell_sessions is not None and term_response.shell_sessions.killed:
-        step1_killed_shells = term_response.shell_sessions.killed
-        await asyncio.to_thread(
-            _drop_killed_shell_ttls, deps.db_pool, agent_id, step1_killed_shells
+
+async def _cleanup_best_effort(
+    deps: TransferDeps,
+    ticket: TransferResult,
+    role: Literal["source", "target"],
+) -> bool:
+    try:
+        if ticket.state == "ABORTED":
+            await _dispatch_transfer(
+                deps,
+                "workspace_transfer_abort",
+                ticket.to_machine,
+                WorkspaceTransferAbortPayload(
+                    agent_id=ticket.agent_id, transfer_id=ticket.transfer_id
+                ),
+            )
+        else:
+            await _dispatch_transfer(
+                deps,
+                "workspace_transfer_finalize",
+                ticket.from_machine if role == "source" else ticket.to_machine,
+                WorkspaceTransferFinalizePayload(
+                    agent_id=ticket.agent_id,
+                    transfer_id=ticket.transfer_id,
+                    role=role,
+                ),
+            )
+    except Exception:
+        _log.warning("Transfer %s %s cleanup is pending", ticket.transfer_id, role, exc_info=True)
+        return False
+    return True
+
+
+def _source_url(pool: ConnectionSource, machine: str) -> str:
+    with pool.connection() as conn:
+        facts = _query_machine_facts(conn, machine)
+    if facts is None or facts.stopped or not facts.gateway_url:
+        raise HTTPException(503, f"Source machine {machine!r} has no reachable ops URL")
+    return facts.gateway_url
+
+
+async def _prepare_cutover(
+    deps: TransferDeps,
+    ticket: TransferResult,
+    body: TransferAgentRequest,
+) -> None:
+    agent_id, transfer_id = ticket.agent_id, ticket.transfer_id
+    if ticket.action == "stage":
+        if ticket.source_digest is None:
+            raise CutoverConflictError("Staging claim has no sealed source digest")
+        await _dispatch_transfer(
+            deps,
+            "workspace_transfer_import",
+            ticket.to_machine,
+            WorkspaceTransferImportPayload(
+                agent_id=agent_id,
+                transfer_id=transfer_id,
+                bundle_bytes=0,
+                bundle_sha256=ticket.source_digest,
+            ),
+            timeout_s=_IMPORT_TIMEOUT_S,
         )
-    return step1_killed_shells
+        return
+    if ticket.staging_digest is not None:
+        return
+    if not ticket.sealed or ticket.action == "seal":
+        await asyncio.to_thread(_guard_idling_pre_termination_blocking, deps.db_pool, ticket)
+        await _dispatch_transfer(
+            deps,
+            "workspace_transfer_seal",
+            ticket.from_machine,
+            WorkspaceTransferSealPayload(
+                agent_id=agent_id, transfer_id=transfer_id, source=body.source
+            ),
+        )
+    if not ticket.target_prepared or ticket.action == "prepare":
+        await _dispatch_transfer(
+            deps,
+            "workspace_transfer_prepare",
+            ticket.to_machine,
+            WorkspaceTransferPreparePayload(agent_id=agent_id, transfer_id=transfer_id),
+        )
+    source_url = await asyncio.to_thread(_source_url, deps.db_pool, ticket.from_machine)
+    bundle = await _fetch_source_export(
+        source_url,
+        WorkspaceExportRequest(agent_id=agent_id, transfer_id=transfer_id),
+        gateway_auth_headers(deps.access),
+        limits=deps.limits,
+    )
+    manifest, digest = await asyncio.to_thread(
+        _decode_and_digest_bundle,
+        bundle,
+        agent_id=agent_id,
+        transfer_id=transfer_id,
+        limits=deps.limits,
+    )
+    with deps.bundles.stage(transfer_id, bundle):
+        raw = await _dispatch_transfer(
+            deps,
+            "workspace_transfer_import",
+            ticket.to_machine,
+            WorkspaceTransferImportPayload(
+                agent_id=agent_id,
+                transfer_id=transfer_id,
+                bundle_path=f"/api/internal/agent-transfers/{transfer_id}/bundle",
+                bundle_bytes=len(bundle),
+                bundle_sha256=digest,
+            ),
+            timeout_s=_IMPORT_TIMEOUT_S,
+        )
+    imported = WorkspaceTransferImportResult.model_validate(raw)
+    if (imported.files_transferred, imported.bytes_transferred) != (
+        manifest.files_count,
+        manifest.total_file_bytes,
+    ):
+        raise CutoverConflictError("Target staging counters disagree with the sealed source export")
+
+
+def _read_current(
+    pool: ConnectionSource,
+    ticket: TransferResult,
+) -> tuple[TransferResult, bool]:
+    with write_transaction(pool) as conn:
+        placement = lock_placement(conn, ticket.agent_id)
+        result = require_result(conn, ticket.transfer_id, ticket.agent_id)
+        return result, result.on_target(placement)
+
+
+async def _complete_committed(
+    deps: TransferDeps,
+    ticket: TransferResult,
+    body: TransferAgentRequest,
+) -> TransferAgentResponse:
+    ticket, current = await asyncio.to_thread(_read_current, deps.db_pool, ticket)
+    receipt = ticket.response()
+    if not current:
+        return receipt
+    payload = WorkspaceTransferPreparePayload(
+        agent_id=ticket.agent_id, transfer_id=ticket.transfer_id
+    )
+    try:
+        if not ticket.ready or ticket.action == "ready":
+            if ticket.action != "ready":
+                await _dispatch_transfer(
+                    deps,
+                    "workspace_transfer_promote",
+                    ticket.to_machine,
+                    payload,
+                    timeout_s=_IMPORT_TIMEOUT_S,
+                )
+            await _dispatch_transfer(deps, "workspace_transfer_ready", ticket.to_machine, payload)
+        if not ticket.launched or ticket.action == "launch":
+            await _dispatch_transfer(
+                deps,
+                "workspace_transfer_launch",
+                ticket.to_machine,
+                WorkspaceTransferLaunchPayload(
+                    agent_id=ticket.agent_id,
+                    transfer_id=ticket.transfer_id,
+                    source=body.source,
+                    prompt=compose_transfer_wake_message(
+                        from_machine=ticket.from_machine,
+                        to_machine=ticket.to_machine,
+                        source=body.source,
+                        message=body.message,
+                        killed_shell_sessions=receipt.killed_shell_sessions,
+                    ),
+                ),
+            )
+    except HTTPException:
+        _, current = await asyncio.to_thread(_read_current, deps.db_pool, ticket)
+        if current:
+            raise
+        return receipt
+    if ticket.action == "finalize_source" or await _cleanup_best_effort(deps, ticket, "target"):
+        await _cleanup_best_effort(deps, ticket, "source")
+    return receipt
+
+
+def recover_cutover_result(pool: ConnectionSource, ticket: TransferResult) -> TransferResult:
+    """Serialize the abort decision against any in-flight placement commit on the primary."""
+    return abort_or_read(pool, agent_id=ticket.agent_id, transfer_id=ticket.transfer_id)
+
+
+async def _resolve_prepared(
+    deps: TransferDeps,
+    ticket: TransferResult,
+    body: TransferAgentRequest,
+    *,
+    cutover_pool: ConnectionSource,
+) -> TransferResult:
+    try:
+        await _prepare_cutover(deps, ticket, body)
+        committed, event = await asyncio.to_thread(
+            commit_cutover_blocking,
+            cutover_pool,
+            ticket=ticket,
+            body=body,
+        )
+    except Exception as exc:
+        try:
+            result = await asyncio.to_thread(recover_cutover_result, deps.db_pool, ticket)
+        except Exception as read_error:
+            raise HTTPException(
+                503,
+                f"Transfer {ticket.transfer_id} is unresolved. Retry with the same operation key.",
+            ) from read_error
+        if result.state == "COMMITTED":
+            return result
+        if result.state == "ABORTED" and result.target_prepared:
+            await _cleanup_best_effort(deps, result, "target")
+        if isinstance(exc, WorkspaceTransferTooLargeError):
+            raise HTTPException(413, str(exc)) from exc
+        if isinstance(exc, (CutoverConflictError, WorkspaceTransferConflictError)):
+            raise HTTPException(409, str(exc)) from exc
+        if isinstance(exc, WorkspaceTransferCorruptError):
+            raise HTTPException(502, str(exc)) from exc
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(
+            503, f"Transfer {ticket.transfer_id} aborted before placement committed"
+        ) from exc
+    if event is not None:
+        telemetry.emit_prepared(event)
+        await publish_agent_updated(deps.bus, ticket.agent_id)
+    return committed
 
 
 # meiva:note
@@ -527,167 +657,57 @@ async def precheck_agent_transfer(
     return decision
 
 
-# meiva:note
-# Run the complete cross-machine agent transfer over explicit typed `TransferDeps` collaborators.
 async def execute_agent_transfer(
     deps: TransferDeps,
     *,
     agent_id: int,
     body: TransferAgentRequest,
+    principal: str,
+    cutover_pool: ConnectionSource | None = None,
 ) -> TransferAgentResponse:
-    decision = await precheck_agent_transfer(deps, agent_id=agent_id, body=body)
-
-    snapshot = decision.snapshot
-    transfer_id = new_uuid(deps.rng).hex
-
-    step1_killed_shells = await _terminate_source_if_idling(
-        deps,
-        agent_id=agent_id,
-        snapshot=snapshot,
-        source=body.source,
-    )
-
-    try:
-        await deps.rpc.dispatch_to_machine(
-            deps.db,
-            target_machine=decision.to_machine,
-            kind="workspace_transfer_prepare",
-            payload=WorkspaceTransferPreparePayload(
-                agent_id=agent_id, transfer_id=transfer_id
-            ).model_dump(mode="json"),
-            timeout_s=_PREPARE_TIMEOUT_S,
-            retries=0,
-        )
-    except ClusterOpUnreachable as exc:
-        raise HTTPException(
-            503, f"target machine {decision.to_machine!r} is unreachable: {exc}"
-        ) from exc
-    except ClusterOpFailed as exc:
-        raise HTTPException(
-            502,
-            f"target machine {decision.to_machine!r} refused workspace prepare: {exc.result.get('error')}",
-        ) from exc
-
-    export_req = WorkspaceExportRequest(agent_id=agent_id, transfer_id=transfer_id)
-    try:
-        bundle_bytes = await _fetch_source_export(
-            decision.source_ops_url,
-            export_req,
-            gateway_auth_headers(deps.access),
-            limits=deps.limits,
-        )
-    except WorkspaceTransferTooLargeError as exc:
-        raise HTTPException(413, str(exc)) from exc
-
-    try:
-        manifest, bundle_sha256 = await asyncio.to_thread(
-            _decode_and_digest_bundle,
-            bundle_bytes,
-            agent_id=agent_id,
-            transfer_id=transfer_id,
-            limits=deps.limits,
-        )
-    except WorkspaceTransferTooLargeError as exc:
-        raise HTTPException(413, str(exc)) from exc
-    except WorkspaceTransferCorruptError as exc:
-        raise HTTPException(502, f"source workspace bundle failed verification: {exc}") from exc
-
-    await _stage_and_import_bundle(
-        deps,
-        agent_id=agent_id,
-        to_machine=decision.to_machine,
-        transfer_id=transfer_id,
-        bundle_bytes=bundle_bytes,
-        bundle_sha256=bundle_sha256,
-        manifest=manifest,
-    )
-
-    try:
-        killed_shell_sessions, prepared_event = await asyncio.to_thread(
-            commit_cutover_blocking,
-            deps.db_pool,
-            snapshot=snapshot,
-            body=body,
-            manifest=manifest,
-            step1_killed_shells=step1_killed_shells,
-        )
-    except CutoverConflictError as exc:
-        await _abort_target_best_effort(
-            deps, to_machine=decision.to_machine, agent_id=agent_id, transfer_id=transfer_id
-        )
-        raise HTTPException(409, str(exc)) from exc
-    except Exception:
-        await _abort_target_best_effort(
-            deps, to_machine=decision.to_machine, agent_id=agent_id, transfer_id=transfer_id
-        )
-        raise
-
-    telemetry.emit_prepared(prepared_event)
-    await publish_agent_updated(deps.bus, agent_id)
-
-    carried = [carried_session.harness for carried_session in manifest.harness_transfers]
-    wake_message = compose_transfer_wake_message(
-        from_machine=snapshot.from_machine,
-        to_machine=decision.to_machine,
-        source=body.source,
-        message=body.message,
-        killed_shell_sessions=killed_shell_sessions,
-    )
-
-    try:
+    key = body.operation_key or new_uuid(deps.rng).hex
+    operation = Operation.of(principal, key, agent_id, body)
+    async with deps.bundles.operation(principal, key):
         try:
-            await deps.rpc.dispatch_to_machine(
-                deps.db,
-                target_machine=decision.to_machine,
-                kind="lifecycle",
-                payload={
-                    "path": f"/api/agents/{agent_id}/resurrect-explicit",
-                    "body": ResurrectAgentRequest(
-                        resurrected_by=body.source,
-                        prompt=wake_message,
-                    ).model_dump(mode="json"),
-                },
+            ticket = await asyncio.to_thread(operation.lookup, deps.db_pool)
+            if ticket is None:
+                try:
+                    decision = await precheck_agent_transfer(deps, agent_id=agent_id, body=body)
+                except HTTPException:
+                    ticket = await asyncio.to_thread(operation.lookup, deps.db_pool)
+                    if ticket is None:
+                        raise
+                else:
+                    ticket = await asyncio.to_thread(
+                        reserve_operation,
+                        deps.db_pool,
+                        operation,
+                        agent_id=agent_id,
+                        transfer_id=new_uuid(deps.rng).hex,
+                        from_machine=decision.snapshot.from_machine,
+                        to_machine=body.to_machine,
+                        source_harness=decision.snapshot.harness,
+                    )
+        except TransferSchemaUnavailableError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except WorkspaceTransferConflictError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if ticket.state == "PREPARED":
+            ticket = await _resolve_prepared(
+                deps, ticket, body, cutover_pool=cutover_pool or deps.db_pool
             )
-        except ClusterOpUnreachable as exc:
-            raise HTTPException(
-                503,
-                f"target machine {decision.to_machine!r} is unreachable for resurrection: {exc}",
-            ) from exc
-        except ClusterOpFailed as exc:
-            raise HTTPException(
-                502,
-                f"target machine {decision.to_machine!r} failed to resurrect agent: {exc.result.get('error')}",
-            ) from exc
-    finally:
-        await asyncio.gather(
-            _finalize_best_effort(
-                deps,
-                machine=decision.to_machine,
-                role="target",
-                agent_id=agent_id,
-                transfer_id=transfer_id,
-                harnesses=carried,
-            ),
-            _finalize_best_effort(
-                deps,
-                machine=snapshot.from_machine,
-                role="source",
-                agent_id=agent_id,
-                transfer_id=transfer_id,
-                harnesses=carried,
-            ),
-        )
+        if ticket.state == "ABORTED":
+            if ticket.target_prepared:
+                await _cleanup_best_effort(deps, ticket, "target")
+            raise HTTPException(409, f"Transfer {ticket.transfer_id} was aborted")
+        return await _complete_committed(deps, ticket, body)
 
-    return TransferAgentResponse(
-        agent_id=agent_id,
-        from_machine=snapshot.from_machine,
-        to_machine=decision.to_machine,
-        agent_status="idling",
-        files_transferred=manifest.files_count,
-        bytes_transferred=manifest.total_file_bytes,
-        killed_shell_sessions=killed_shell_sessions,
-        harnesses_not_transferred=manifest.harnesses_not_transferred,
-    )
+
+def _principal(request: Request) -> str:
+    principal = getattr(request.state, "auth_principal", None)
+    if not isinstance(principal, AuthPrincipal):
+        raise HTTPException(403, "Transfer requires an authenticated principal")
+    return f"{principal.kind}:{principal.subject}"
 
 
 @router.get("/api/internal/agent-transfers/{transfer_id}/bundle", include_in_schema=False)
@@ -735,6 +755,7 @@ async def post_agent_transfer(
             "--source",
             body.source,
             "--scheduled-attempt",
+            f"--operation-key={body.operation_key or new_uuid(deps.rng).hex}",
         ]
         if body.message is not None:
             command.extend(["--message", body.message])
@@ -748,7 +769,9 @@ async def post_agent_transfer(
             command=command,
         )
         return JSONResponse(receipt)
-    return await execute_agent_transfer(deps, agent_id=agent_id, body=body)
+    return await execute_agent_transfer(
+        deps, agent_id=agent_id, body=body, principal=_principal(request)
+    )
 
 
 @router.post("/api/agents/{agent_id}/transfer/scheduled-attempt", include_in_schema=False)
@@ -758,7 +781,9 @@ async def scheduled_transfer_attempt(
     from gateway.agents.launch.scheduled_lifecycle import single_attempt
 
     async def execute() -> object:
-        return await execute_agent_transfer(transfer_deps(request), agent_id=agent_id, body=body)
+        return await execute_agent_transfer(
+            transfer_deps(request), agent_id=agent_id, body=body, principal=_principal(request)
+        )
 
     return await single_attempt(
         request, agent_id, action="transfer", source=body.source, execute=execute

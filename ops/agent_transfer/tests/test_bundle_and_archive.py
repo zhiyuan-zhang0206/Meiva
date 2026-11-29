@@ -1,6 +1,6 @@
 # meiva:note
 # Unit and filesystem tests for deterministic `MEIVA_WS_V1` workspace packing, safe extraction
-# without `extractall`, symlink ancestor escape protection, quota enforcement, and atomic rollback.
+# without `extractall`, symlink ancestor escape protection, quota enforcement, and generation-bound promotion.
 # meiva:link gateway/agents/docs/agent-transfer.md
 
 from __future__ import annotations
@@ -15,12 +15,11 @@ import pytest
 
 from base import paths
 from ops.agent_transfer.archive_io import (
-    abort_target_workspace,
-    finalize_workspace,
+    extract_verified_workspace,
     pack_workspace,
     preflight_workspace_budget,
     prepare_target_workspace,
-    stage_and_activate_workspace,
+    retire_source_workspace,
 )
 from ops.agent_transfer.budget import (
     BUNDLE_STREAM_SLACK_BYTES,
@@ -33,7 +32,6 @@ from ops.agent_transfer.budget import (
 from ops.agent_transfer.bundle_plan import (
     SYMLINK_NORMALIZED_MODE,
     decode_bundle,
-    encode_bundle,
     validate_relpath,
     verify_disk_snapshot,
 )
@@ -41,6 +39,7 @@ from ops.agent_transfer.errors import (
     WorkspaceTransferCorruptError,
     WorkspaceTransferTooLargeError,
 )
+from ops.agent_transfer.local_generation import lock_workspace_generation
 from ops.rpc_schemas.transfer import WorkspaceBundleManifest, WorkspaceManifestEntry
 
 # meiva:note
@@ -90,24 +89,20 @@ def test_pack_and_activate_round_trip_preserves_files_modes_and_symlinks(tmp_pat
     )
     assert (manifest.files_count, manifest.killed_shell_sessions) == (3, [0, 2])
 
-    imported = stage_and_activate_workspace(
-        home=target_home,
-        agent_id=2697,
-        transfer_id="ab" * 16,
-        bundle_bytes=bundle,
-        limits=_ROOMY_LIMITS,
-    )
-    assert (imported.files_count, imported.total_file_bytes) == (3, manifest.total_file_bytes)
+    digest = hashlib.sha256(bundle).hexdigest()
+    with lock_workspace_generation(home=target_home, agent_id=2697) as local:
+        _ = local.stage("ab" * 16, bundle, digest=digest, limits=_ROOMY_LIMITS)
+        local.begin_promotion("ab" * 16, expected_generation=None)
+        imported = local.promote("ab" * 16, digest=digest, limits=_ROOMY_LIMITS)
+        assert (imported.files_count, imported.total_file_bytes) == (3, manifest.total_file_bytes)
+        local.mark_ready("ab" * 16)
+        assert local.finish_target("ab" * 16)
+        _assert_sample_workspace(local.workspace)
 
-    ws_dst = paths.workspace_path(target_home, 2697)
-    _assert_sample_workspace(ws_dst)
-
-    assert finalize_workspace(home=source_home, agent_id=2697, transfer_id="ab" * 16, role="source")
+    with lock_workspace_generation(home=source_home, agent_id=2697):
+        assert retire_source_workspace(home=source_home, agent_id=2697, transfer_id="ab" * 16)
+        assert not retire_source_workspace(home=source_home, agent_id=2697, transfer_id="ab" * 16)
     assert not ws_src.exists()
-    assert not finalize_workspace(
-        home=target_home, agent_id=2697, transfer_id="ab" * 16, role="target"
-    )
-    assert ws_dst.is_dir()
 
 
 def test_nonexistent_workspace_exports_zero_entries_and_creates_empty_dir(tmp_path: Path) -> None:
@@ -127,51 +122,13 @@ def test_nonexistent_workspace_exports_zero_entries_and_creates_empty_dir(tmp_pa
     assert manifest.files_count == 0
     assert manifest.total_file_bytes == 0
 
-    stage_and_activate_workspace(
-        home=target_home,
-        agent_id=42,
-        transfer_id="cd" * 16,
-        bundle_bytes=bundle,
-        limits=_ROOMY_LIMITS,
-    )
-    ws_dst = paths.workspace_path(target_home, 42)
-    assert ws_dst.is_dir()
-    assert list(ws_dst.iterdir()) == []
-
-
-def test_abort_target_workspace_restores_previous_directory(tmp_path: Path) -> None:
-    source_home = tmp_path / "src"
-    target_home = tmp_path / "dst"
-    ws_src = paths.workspace_path(source_home, 7)
-    ws_src.mkdir(parents=True)
-    (ws_src / "fresh.txt").write_text("new-version", encoding="utf-8")
-
-    ws_dst = paths.workspace_path(target_home, 7)
-    ws_dst.mkdir(parents=True)
-    (ws_dst / "prior.txt").write_text("prior-version", encoding="utf-8")
-
-    _manifest, bundle = pack_workspace(
-        home=source_home,
-        agent_id=7,
-        transfer_id="ef" * 16,
-        source_machine="runner-a",
-        killed_shell_sessions=[],
-        limits=_ROOMY_LIMITS,
-    )
-    stage_and_activate_workspace(
-        home=target_home,
-        agent_id=7,
-        transfer_id="ef" * 16,
-        bundle_bytes=bundle,
-        limits=_ROOMY_LIMITS,
-    )
-    assert (ws_dst / "fresh.txt").read_text(encoding="utf-8") == "new-version"
-    assert not (ws_dst / "prior.txt").exists()
-
-    restored = abort_target_workspace(home=target_home, agent_id=7, transfer_id="ef" * 16)
-    assert restored is True
-    assert (ws_dst / "prior.txt").read_text(encoding="utf-8") == "prior-version"
-    assert not (ws_dst / "fresh.txt").exists()
+    digest = hashlib.sha256(bundle).hexdigest()
+    with lock_workspace_generation(home=target_home, agent_id=42) as local:
+        _ = local.stage("cd" * 16, bundle, digest=digest, limits=_ROOMY_LIMITS)
+        local.begin_promotion("cd" * 16, expected_generation=None)
+        _ = local.promote("cd" * 16, digest=digest, limits=_ROOMY_LIMITS)
+        assert local.workspace.is_dir()
+        assert list(local.workspace.iterdir()) == []
 
 
 @pytest.mark.parametrize(
@@ -229,7 +186,8 @@ def test_corrupted_bundle_and_identity_mismatch_fail_closed(tmp_path: Path) -> N
 def test_symlink_ancestor_escape_in_tar_is_rejected_without_writing_outside(tmp_path: Path) -> None:
     outside = tmp_path / "outside-victim"
     outside.mkdir()
-    target_home = tmp_path / "dst"
+    stage = tmp_path / "staging"
+    stage.mkdir()
 
     payload = b"pwned"
     tar_buf = io.BytesIO()
@@ -272,18 +230,9 @@ def test_symlink_ancestor_escape_in_tar_is_rejected_without_writing_outside(tmp_
         tar_bytes=len(tar_bytes),
         tar_sha256=hashlib.sha256(tar_bytes).hexdigest(),
     )
-    bundle = encode_bundle(manifest, tar_bytes, limits=_ROOMY_LIMITS)
-
     with pytest.raises(WorkspaceTransferCorruptError, match="symlink ancestor"):
-        stage_and_activate_workspace(
-            home=target_home,
-            agent_id=15,
-            transfer_id="22" * 16,
-            bundle_bytes=bundle,
-            limits=_ROOMY_LIMITS,
-        )
+        extract_verified_workspace(tar_bytes, manifest, stage, limits=_ROOMY_LIMITS)
     assert not (outside / "evil.txt").exists()
-    assert not paths.workspace_path(target_home, 15).exists()
 
 
 def test_quota_limits_and_special_files_fail_closed(tmp_path: Path) -> None:

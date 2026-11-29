@@ -1,4 +1,4 @@
-exports = ["__init__.py", "archive_io.py", "budget.py", "harness_transfer.py", "limits.py", "operations.py"]
+exports = ["__init__.py", "archive_io.py", "budget.py", "claims.py", "harness_transfer.py", "limits.py", "local_generation.py", "operations.py", "results.py"]
 
 [uses]
 "__init__.py" = ["budget.py", "bundle_plan.py", "errors.py"]
@@ -7,10 +7,13 @@ exports = ["__init__.py", "archive_io.py", "budget.py", "harness_transfer.py", "
 "archive_io.py" = ["budget.py", "bundle_plan.py", "errors.py"]
 "budget.py" = ["errors.py"]
 "bundle_plan.py" = ["budget.py", "errors.py"]
-"harness_transfer.py" = ["agy_transfer.py"]
+"claims.py" = ["errors.py", "results.py"]
+"harness_transfer.py" = ["agy_transfer.py", "errors.py"]
 "limits.py" = ["budget.py"]
-"operations.py" = ["archive_io.py", "budget.py", "errors.py", "harness_transfer.py"]
-"tests" = ["agy_protobuf.py", "archive_io.py", "budget.py", "bundle_plan.py", "errors.py", "harness_transfer.py", "operations.py"]
+"local_generation.py" = ["archive_io.py", "budget.py", "bundle_plan.py", "errors.py"]
+"operations.py" = ["archive_io.py", "budget.py", "claims.py", "errors.py", "harness_transfer.py", "local_generation.py", "results.py"]
+"results.py" = ["errors.py"]
+"tests" = ["agy_protobuf.py", "archive_io.py", "budget.py", "bundle_plan.py", "errors.py", "harness_transfer.py", "local_generation.py"]
 
 [purity]
 "__init__.py" = "strict"
