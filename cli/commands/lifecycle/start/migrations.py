@@ -25,6 +25,7 @@ from base.host.exit_codes import hard_exit
 from base.native_process.code_version import CodeVersion
 from base.native_process.loaded_commit import LoadedCommit
 from cli.commands.data_plane.config import DataPlaneConfig
+from cli.commands.data_plane.pgbouncer import accepting_pooler
 from cli.commands.lifecycle.start.cold_start_plan import (
     MigrationAuthority,
     migration_authority,
@@ -113,13 +114,14 @@ def forward_migration_authority(*, config: DataPlaneConfig, home: Path) -> pg_ad
     return pg_admin.local_owner_authority(config.db_url, remote_plane=False, home=home)
 
 
-def forward_pooler_clients(*, config: DataPlaneConfig, home: Path) -> list[tuple[str, str]]:
-    if not config.pgbouncer_enabled:
-        return []
+def forward_pooler_clients(*, home: Path) -> list[tuple[str, str]]:
     record = get_record(home)
     if record is None:
         raise RuntimeError("Cannot verify forward apply pooler without the native record")
-    clients = pooler.clients(record.ports["pgbouncer"], read_pooler_admin(home).password)
+    port = record.ports["pgbouncer"]
+    if accepting_pooler(port, home=home) is None:
+        return []
+    clients = pooler.clients(port, read_pooler_admin(home).password)
     return [(client.application, client.describe()) for client in clients]
 
 

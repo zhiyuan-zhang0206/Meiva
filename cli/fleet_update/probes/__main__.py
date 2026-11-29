@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from base.config import get_field
@@ -24,7 +24,7 @@ from services.supervision.roster.service_spec import ServiceSpec
 from .config import config_generation
 from .readiness import harness_readiness, service_readiness
 from .receipt import DomainReceipt, decode_receipt
-from .schema import checkpoint_status, schema_snapshot, schema_status, schema_version
+from .schema import checkpoint_status, guard_stop, schema_snapshot, schema_status, schema_version
 from .supervision import process_proof, refresh_expected_launch, stage_expected_launch
 
 
@@ -230,9 +230,34 @@ def _compare_preflight(
                 receipt.components[component] = "was installed during preflight; now absent"
 
 
-def main(argv: list[str]) -> int:
+def _stop_guard(command: CommandRuntime, target: str, version: int, read: Callable[[], str]) -> int:
+    def hold(minimum: Callable[[], int]) -> None:
+        def acknowledge() -> None:
+            print(
+                f"stop admission: target version {version}, database minimum {minimum()}",
+                flush=True,
+            )
+            print(f"FLEET_STOP_GUARD={target}", flush=True)
+
+        acknowledge()
+        for request in iter(read, ""):
+            if request != "check\n":
+                raise RuntimeError("invalid stop admission request")
+            acknowledge()
+
+    try:
+        guard_stop(command.config.view.data_plane.db_url, version=version, hold=hold)
+    except RuntimeError as exc:
+        print(f"stop admission: {exc}", flush=True)
+        return 1
+    return 0
+
+
+def main(argv: list[str], *, read: Callable[[], str]) -> int:
     parser = argparse.ArgumentParser()
-    _ = parser.add_argument("phase", choices=("prepare", "refresh-mirror", "ready", "supervision"))
+    _ = parser.add_argument(
+        "phase", choices=("prepare", "refresh-mirror", "ready", "stop-guard", "supervision")
+    )
     _ = parser.add_argument("target")
     _ = parser.add_argument("--start-budget", type=int, default=0)
     _ = parser.add_argument("--launch-repo", type=Path)
@@ -258,7 +283,10 @@ def main(argv: list[str]) -> int:
         _ = get_field("machine_host")
         if args.phase == "refresh-mirror":
             return _refresh_mirror(args, command, actual)
-        return _domain(args, command, actual, CodeVersion(image).get())
+        version = CodeVersion(image).get()
+        if args.phase == "stop-guard":
+            return _stop_guard(command, actual, version, read)
+        return _domain(args, command, actual, version)
     except CodeVersionError as exc:
         print(f"domain code floor: target {args.target}: {exc}")
     except MirrorRejectedError as exc:
@@ -271,4 +299,4 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main(sys.argv[1:], read=sys.stdin.readline))

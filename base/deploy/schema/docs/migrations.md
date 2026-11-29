@@ -153,10 +153,12 @@ native owner must be `NOLOGIN` with no other login capable of assuming it.
 
 While holding the schema lock, apply verifies every registered unit then
 atomically raises the database floor. It refuses to advance the schema if
-PostgreSQL or the configured PgBouncer still reports a writer below that floor
+PostgreSQL or a live native PgBouncer reports a writer below that floor
 or without a version, or if the database holds a prepared transaction. This
 includes checked-out PostgreSQL sessions and idle PgBouncer clients without an
-assigned backend. The native read-only monitoring role can stay connected.
+assigned backend. Apply checks native custody and listeners even when the
+configuration has switched to direct access. An active pooler must supply its
+client census. The native read-only monitoring role can stay connected.
 Compatible writers can keep working. A refusal leaves the new floor in force
 so old pooled clients fail their next checkout. Drain the reported sessions,
 resolve prepared transactions, and retry. Coordinate the operation with fleet

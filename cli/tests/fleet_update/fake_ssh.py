@@ -449,9 +449,34 @@ def _wait_barrier(path: Path, alias: str, command: str) -> str | None:
     return f"{wave} wave did not run concurrently; {participant} waited on {missing}"
 
 
+def _stop_guard(path: Path, alias: str, command: str) -> int:
+    with path.with_suffix(".lock").open("a+", encoding="utf-8") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        with path.open(encoding="utf-8") as handle:
+            state: State = json.load(handle)
+        state["commands"].append([alias, command])
+        with path.open("w", encoding="utf-8") as handle:
+            json.dump(state, handle)
+    if "FLEET_STOP_GUARD_CASE" in os.environ:
+        os.execv(  # noqa: S606 — fixed repository test entry
+            sys.executable, [sys.executable, "cli/tests/fleet_update/test_fleet_update_gates.py"]
+        )
+    ready = f"FLEET_STOP_GUARD={state['new']}"
+    print(ready, flush=True)
+    for check, request in enumerate(sys.stdin, start=1):
+        assert request == "check\n", "unknown stop admission request"
+        if check == 2 and (rc := state["fail"].get(f"stop-guard-after-runners|{alias}")):
+            print("stop admission connection closed", flush=True)
+            return int(rc)
+        print(ready, flush=True)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     alias, command = argv[-2], argv[-1]
     path = Path(os.environ["FLEET_CLUSTER_STATE"])
+    if "-m cli.fleet_update.probes stop-guard " in command:
+        return _stop_guard(path, alias, command)
     stdin = sys.stdin.buffer.read().decode("utf-8")
     barrier_violation = _wait_barrier(path, alias, command)
     emitted: list[str] = []

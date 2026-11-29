@@ -132,7 +132,7 @@ def _run(args: ForwardArgs, command: CommandRuntime, marker: ForwardMigration) -
             require_fleet=lambda entry: _require_fleet(
                 conn, command, entry, loaded_sha=loaded_sha, hosts=hosts
             ),
-            pooler_clients=lambda: forward_pooler_clients(config=config, home=command.home),
+            pooler_clients=lambda: forward_pooler_clients(home=command.home),
         )
     print(f"{marker.name}: applied marker and schema contract verified")
 

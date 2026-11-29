@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 from base.cluster import assert_checkpoint_dependency_pinned
@@ -18,8 +19,10 @@ from base.db import connect_url
 from base.db.code_version_gate import read_minimum_code_version
 from base.deploy.schema.migrations import (
     BASELINE_NAME,
+    MIGRATION_LOCK_KEY,
     schema_migration_sets,
 )
+from base.host.net.url_secret import url_with_query_param
 
 
 def schema_snapshot(url: str, migrations: Path) -> tuple[set[str], set[str], int]:
@@ -62,3 +65,19 @@ def checkpoint_status(url: str, required: set[str], *, pending: set[str]) -> str
     except CheckpointSchemaError as exc:
         return str(exc)
     return "ready"
+
+
+def guard_stop(url: str, *, version: int, hold: Callable[[Callable[[], int]], None]) -> None:
+    tagged = url_with_query_param(url, "application_name", f"meiva:fleet-stop:v{version}")
+    with connect_url(tagged, autocommit=True) as conn, conn.transaction():
+        acquired = conn.execute("SELECT pg_try_advisory_xact_lock(%s)", (MIGRATION_LOCK_KEY,))
+        if acquired.fetchone() != (True,):
+            raise RuntimeError("schema mutation already holds stop admission")
+
+        def minimum() -> int:
+            floor = read_minimum_code_version(conn)
+            if version < floor:
+                raise RuntimeError(f"target version {version} is below database minimum {floor}")
+            return floor
+
+        hold(minimum)

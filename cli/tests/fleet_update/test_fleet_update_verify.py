@@ -297,8 +297,9 @@ def test_target_probe_reads_real_applied_schema_and_persists_only_receipt_metada
     assert db_url not in result.stdout and db_url not in path.read_text()
 
 
-def test_prepare_refuses_a_target_below_the_live_db_floor_before_staging(
-    tmp_path: Path, db_url: str, redis_url: str
+@pytest.mark.parametrize("phase", ["prepare", "stop-guard"])
+def test_prepare_and_stop_guard_refuse_a_target_below_the_live_db_floor(
+    tmp_path: Path, db_url: str, redis_url: str, phase: str
 ) -> None:
     home = _probe_home(tmp_path, db_url, redis_url)
     target = git(repo_root(), "rev-parse", "HEAD")
@@ -307,13 +308,14 @@ def test_prepare_refuses_a_target_below_the_live_db_floor_before_staging(
     with connect_url(db_url) as conn:
         _ = conn.execute("UPDATE deployment_state SET min_code_version = %s WHERE id = 1", (floor,))
     try:
-        result = _target_probe(home, "prepare", target, "--all-services")
+        result = _target_probe(home, phase, target, "--all-services")
     finally:
         with connect_url(db_url) as conn:
             _ = conn.execute("UPDATE deployment_state SET min_code_version = 0 WHERE id = 1")
 
     assert result.returncode == 1, result.stdout + result.stderr
-    assert f"target version {version}, database minimum {floor}" in result.stdout
+    assert f"target version {version}" in result.stdout
+    assert f"database minimum {floor}" in result.stdout
     assert not (home / "updates" / "fleet-domain-receipt.json").exists()
     assert not (home / "updates" / "fleet-supervision-expectation.json").exists()
 

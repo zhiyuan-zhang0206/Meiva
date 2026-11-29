@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import shlex
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 
 from ..choices import FleetArgs, start_flags
 from ..plan.host_commands import HOME
@@ -11,9 +13,7 @@ from ..session import FailedError, RefusedError, Session
 from .receipt import SUPERVISION_UNBOUND, DomainReceipt, receipt_from_output, require_process_proof
 
 
-def _prepare_command(args: FleetArgs, target: str) -> str:
-    stop_budget = args.down.stop_timeout if args.down is not None else 0
-    budget = 2 * (args.start_timeout + stop_budget)
+def _staged_probe(target: str) -> str:
     quoted_target = shlex.quote(target)
     return (
         f"{HOME}\n"
@@ -30,8 +30,34 @@ def _prepare_command(args: FleetArgs, target: str) -> str:
         '  py="$W/.venv/bin/python"\n'
         "fi\n"
         'MEIVA_HOME="$H" MEIVA_CONFIG_FETCH=skip env -u PYTHONPATH "$py" '
-        f"-m cli.fleet_update.probes prepare {quoted_target} "
+        "-m cli.fleet_update.probes "
+    )
+
+
+def _prepare_command(args: FleetArgs, target: str) -> str:
+    stop_budget = args.down.stop_timeout if args.down is not None else 0
+    budget = 2 * (args.start_timeout + stop_budget)
+    return (
+        f"{_staged_probe(target)}prepare {shlex.quote(target)} "
         f'--start-budget {budget} --launch-repo "$S" {start_flags(args)}'
+    )
+
+
+def _dry_run_guard() -> None:
+    pass
+
+
+def stop_admission(
+    s: Session, args: FleetArgs, target: str
+) -> AbstractContextManager[Callable[[], None]]:
+    if s.dry_run:
+        s.say("stop admission: not checked (dry run does not stop services)")
+        return nullcontext(_dry_run_guard)
+    return s.hold(
+        args.gateway,
+        f"{_staged_probe(target)}stop-guard {shlex.quote(target)} {start_flags(args)}",
+        ready=f"FLEET_STOP_GUARD={target}",
+        timeout=args.start_timeout,
     )
 
 

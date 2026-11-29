@@ -128,6 +128,10 @@ under the schema mutation lock on the native direct owner connection. It raises
 the version floor, then checks the database and pooler for older or unclassified
 writers before applying the migration. See the
 [code version gate](../../../base/db/docs/code-version-gate.md). The ordinary
-fleet window checks the staged target’s immutable code version against the
-database minimum before issuing a stop and recognizes valid forward markers in
-both its prepare and ready receipts.
+fleet window checks the staged target's immutable code version against the
+database minimum in prepare and again before it opens the outage. The Gateway
+keeps a transaction lock on the same PostgreSQL advisory key throughout the
+stop wave, which prevents forward apply from observing and changing the floor
+during the decision or the stops. An occupied lock, a low version, or a lost
+admission connection refuses further stops. Recovery releases the lock before
+any restart. Both prepare and ready recognize valid forward markers.
