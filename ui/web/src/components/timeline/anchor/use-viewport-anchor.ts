@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 
-import { BAR_HEIGHT_PX } from "@/lib/layout/layout";
+import { BAR_HEIGHT_PX, BAR_STICKY_TOP_GAP_PX } from "@/lib/layout/layout";
 import { bottomZone, type StickyThresholds } from "@/lib/layout/sticky";
 
 import { expandedTurnHeader, findRowNode, offsetOf, READING_TOP_PX, readRowAnchor, rowOf, TAIL, type RowRef, type ViewAnchor } from "./dom";
@@ -21,7 +21,7 @@ export type AnchorChangeCause = "reader" | "placement";
 
 // meiva:note
 // A row inside a collapsed turn is shown through the block: keep the block below the header bar.
-const COLLAPSED_MIN_OFFSET_PX = BAR_HEIGHT_PX + 8;
+const COLLAPSED_MIN_OFFSET_PX = BAR_HEIGHT_PX + BAR_STICKY_TOP_GAP_PX;
 const TAIL_ROUNDING_PX = 1;
 const TOUCH_UPWARD_INTENT_PX = 2;
 
@@ -237,7 +237,8 @@ export function useViewportAnchor({
       // anchor takes the identity the row has now, so the next re-key can still trace it.
       const current = rowOf(hit.node, anchor.row, hit.collapsed);
       const clearTurn = anchor.kind === "bounded-tail" || anchor.clearTurnHeader;
-      const headerHeight = clearTurn ? expandedTurnHeader(hit.node)?.getBoundingClientRect().height ?? 0 : 0;
+      const headerRect = clearTurn ? expandedTurnHeader(hit.node)?.getBoundingClientRect() : null;
+      const headerHeight = headerRect && headerRect.height > 0 ? headerRect.height + BAR_STICKY_TOP_GAP_PX : 0;
       const preferredOffset = (anchor.kind === "bounded-tail" ? READING_TOP_PX : anchor.offset) + headerHeight;
       const offset = hit.collapsed ? Math.max(COLLAPSED_MIN_OFFSET_PX, preferredOffset) : preferredOffset;
       const rowTop = vp.scrollTop + offsetOf(vp, hit.node) - offset;
