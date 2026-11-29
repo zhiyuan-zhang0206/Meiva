@@ -335,3 +335,21 @@ it("sizes the mobile full-screen sheet to --visual-viewport-height so an open ke
   expect(sheet.className).toContain("h-[var(--visual-viewport-height,100dvh)]");
   expect(sheet.className).not.toContain("inset-0");
 });
+
+it("attaches the overlay sheet header to the native title bar and reserves leading space for traffic lights", () => {
+  const hostWindow = window as unknown as { __MEIVA_APP__?: { attachTitlebar?: (header: HTMLElement) => () => void } };
+  const detach = vi.fn();
+  const attachTitlebar = vi.fn(() => detach);
+  hostWindow.__MEIVA_APP__ = { attachTitlebar };
+  try {
+    const { container, unmount } = renderPanelView({ mobile: true, onClose: vi.fn() });
+    const header = container.querySelector("header")!;
+    expect(header).toBeTruthy();
+    expect(attachTitlebar).toHaveBeenCalledWith(header);
+    expect(header.hasAttribute("data-window-leading-header")).toBe(true);
+    unmount();
+    expect(detach).toHaveBeenCalledTimes(1);
+  } finally {
+    delete hostWindow.__MEIVA_APP__;
+  }
+});

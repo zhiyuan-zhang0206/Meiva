@@ -45,7 +45,7 @@
     }
   }
 
-  function onResize() {
+  function onBreakpointChange() {
     void update(false);
   }
 
@@ -54,15 +54,21 @@
     void update(Boolean(event && event.detail && event.detail.force));
   });
 
+  window.addEventListener("pageshow", function (event) {
+    if (event && event.persisted && (headers.size > 0 || overlay || everEnabled)) {
+      void update(true);
+    }
+  });
+
   app.attachTitlebar = function (header) {
     if (!header) return function () {};
     headers.add(header);
-    if (headers.size === 1) window.addEventListener("resize", onResize);
+    if (headers.size === 1) desktop.addEventListener("change", onBreakpointChange);
     void update(false);
     return function () {
       headers.delete(header);
       header.removeAttribute("data-tauri-drag-region");
-      if (headers.size === 0) window.removeEventListener("resize", onResize);
+      if (headers.size === 0) desktop.removeEventListener("change", onBreakpointChange);
       void update(false);
     };
   };
