@@ -40,17 +40,15 @@ class NoticeLinks:
     def _link_row(self, row: list[AnyEntry]) -> Iterable[AnyEntry]:
         for entry in row:
             yield self._link_notice(entry) if isinstance(entry, Notice) else entry
-        match row:
-            case [ToolCall(name="spawnAgent") as call, ToolResult(status=ToolStatus.OK)]:
-                receivers = call.tool_input.get("receivers")
-                if is_object_list(receivers):
-                    for child in receivers:
-                        if isinstance(child, str) and child:
-                            owner = self._calls.setdefault(child, call.call_id)
-                            for notice in self._pending.pop(child, {}).values():
-                                yield replace(notice, call_id=owner)
-            case _:
-                pass
+        for child, call_id in _spawn_receivers(row):
+            owner = self._calls.setdefault(child, call_id)
+            for notice in self._pending.pop(child, {}).values():
+                yield replace(notice, call_id=owner)
+
+    def seed_spawns(self, rows: Iterable[list[AnyEntry]]) -> None:
+        for row in rows:
+            for child, call_id in _spawn_receivers(row):
+                _ = self._calls.setdefault(child, call_id)
 
     def _link_notice(self, notice: Notice) -> Notice:
         child = _sender(notice.text)
@@ -59,6 +57,18 @@ class NoticeLinks:
         if (call := self._calls.get(child)) is not None:
             return replace(notice, call_id=call)
         return self._pending.setdefault(child, {}).setdefault(notice.key, notice)
+
+
+def _spawn_receivers(row: list[AnyEntry]) -> Iterable[tuple[str, str]]:
+    match row:
+        case [ToolCall(name="spawnAgent") as call, ToolResult(status=ToolStatus.OK)]:
+            receivers = call.tool_input.get("receivers")
+            if is_object_list(receivers):
+                for child in receivers:
+                    if isinstance(child, str) and child:
+                        yield child, call.call_id
+        case _:
+            pass
 
 
 def _sender(body: str) -> str | None:

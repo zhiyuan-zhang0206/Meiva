@@ -54,6 +54,9 @@ An external agent's timeline is not written to a database table: it is read from
   settling events and steering while that consumer waits. After the outcome is chosen, the
   entire queue has two seconds to drain. A timeout or cancellation stops the consumer and
   logs unfinished work. Queued terminal events are sent once the consumer stops. The sink's state is in memory only.
+  When a Codex sink joins a later turn, it reads up to a record block (16 MiB)
+  of the preceding parent rollout for successful spawn links. That evidence
+  gives new notices their call IDs while projection starts at the joined turn.
   A readable start can retry the last turn from the latest exact canonical publication key
   in the record block before startup. A start with a size but no readable contents keeps that
   initial size as a boundary. A miss for a known Codex session counts as an empty start only

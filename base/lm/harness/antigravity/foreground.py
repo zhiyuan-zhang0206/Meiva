@@ -321,6 +321,7 @@ class PromptTurn:
     transcript_offset: int
     parent_signature: tuple[int, ...] | None = None
     parent_rows_seen: int = 0
+    unfinished_parent_notices: set[int] = field(default_factory=set)
     pending_parent_notices: dict[int, BackgroundNotice] = field(default_factory=dict)
     announced_spawns: set[str] = field(default_factory=set[str])
     stop_reason: str | None = None

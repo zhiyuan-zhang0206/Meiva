@@ -176,7 +176,6 @@ class ReadTimelineSink:
         self._file: RecordFile | None = None
         self._from: int | None = None
         self._unread = UnreadRows()
-        self._parser = entry_reader(self._harness, self._unread)
         self._last: ProjectedItem | None = None
         self._announced: set[int] = set()
         self._dirty = asyncio.Event()
@@ -371,9 +370,11 @@ class ReadTimelineSink:
             self._seen_stat = seen
             return None, file.complete_end()
         start = self._from if self._from is not None else self._turn_start(file)
-        if self._fork_floor is not None and start < self._fork_floor:
-            start = self._fork_floor
+        start = max(start, self._fork_floor or 0)
         if self._timing_start is None:
+            self._parser = entry_reader(
+                self._harness, self._unread, file=file, start=start, floor=self._fork_floor
+            )
             self._timing_start = start
         if self._timing_revision is None:
             self._timing_revision = file.revision()

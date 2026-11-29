@@ -425,3 +425,13 @@ def test_compressed_anchor_tracks_complete_record_end_past_its_buffer(tmp_path: 
     assert file.complete_record_end() == len(complete)
     assert file.held_bytes == len(first)
     assert file.bytes_read == file.size() == len(complete) + len(b'{"partial":')
+
+
+def test_cross_turn_spawn_notice_keeps_its_call_id_on_a_one_item_page(tmp_path: Path) -> None:
+    file = _read(tmp_path, _text("spawn"))
+    page = window(file, harness=CODEX, limit=1)
+
+    [notice] = page.items
+    assert notice.item.kind == "system_marker"
+    assert notice.call_id == "exec-b37acfac-11b8-4235-a8e7-9998e12c2e53"
+    assert page.has_more

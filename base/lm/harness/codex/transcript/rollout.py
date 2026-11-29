@@ -89,6 +89,9 @@ class RolloutReader:
     def entries(self, lines: Iterable[object]) -> list[AnyEntry]:
         return self._links.entries(self._read(line) for line in lines)
 
+    def seed_spawns(self, lines: Iterable[object]) -> None:
+        self._links.seed_spawns(parse_rollout_line(line, record=self._record) for line in lines)
+
     def _read(self, line: object) -> list[AnyEntry]:
         read = parse_rollout_line(line, record=self._record, input_turns=self._opened)
         remember_inputs(read, self._opened)

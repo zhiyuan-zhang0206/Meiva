@@ -82,6 +82,10 @@ class SubagentReader:
         children = turn.announced_spawns | {
             child.conversation_id for child in self._children(session_id)
         }
+        if rows is not None:
+            children.update(
+                call.tool_use_id for call, _ in parent_spawns(rows, turn_id=turn.ticket.turn_id)
+            )
         verified = [
             index
             for index, notice in pending.items()
@@ -100,16 +104,21 @@ class SubagentReader:
         emit: Callable[[BridgeEvent], None],
     ) -> None:
         start = turn.parent_rows_seen
-        fresh = parent_rows[start:]
-        if not fresh and not turn.pending_parent_notices:
-            return
         turn.parent_rows_seen = max(start, len(parent_rows))
         for call, result in parent_spawns(parent_rows, turn_id=turn.ticket.turn_id):
             if call.tool_use_id not in turn.announced_spawns:
                 turn.announced_spawns.add(call.tool_use_id)
                 emit(call)
                 emit(result)
-        for index, row in enumerate(fresh, start=start):
+        unfinished = turn.unfinished_parent_notices
+        for index in (*sorted(unfinished), *range(start, len(parent_rows))):
+            if index >= len(parent_rows):
+                continue
+            row = parent_rows[index]
+            if row.get("type") == "SYSTEM_MESSAGE" and row.get("status") == "RUNNING":
+                unfinished.add(index)
+                continue
+            unfinished.discard(index)
             if (notice := BackgroundNotice.from_record(row, index)) is not None:
                 turn.pending_parent_notices[index] = notice
 

@@ -5,10 +5,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import psycopg
+import zstandard
 
 from agent.graph.claim.harness_read_sink import ReadTimelineSink
 from agent.ownership.tests.ownership_support import agent_row
 from base.agents.context import MeivaContext
+from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
+from base.agents.history.transcript_timeline.record.read import read_window
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.config.tests.configuration import defaults
@@ -22,6 +25,7 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import AgentSlices
 from base.lm.harness import BridgeEvent, TextDelta
+from base.lm.harness.session.transcript.record_file import RecordFile, UnreadRows, ZstdRecordFile
 
 FIXTURES = Path(__file__).parents[3] / "base/lm/harness/codex/tests/fixtures/streaming"
 THREAD = "thread-1"
@@ -157,3 +161,70 @@ async def test_an_interrupted_codex_reply_is_retired_by_the_turn_end_and_never_c
     assert seen.text[live_id]
     assert seen.retired == [live_id]
     assert seen.committed == []
+
+
+def test_codex_resume_links_a_notice_to_a_spawn_from_an_earlier_turn(
+    tmp_path: Path,
+    live_events: LiveEvents,
+    database_gate: ProcessDbGate,
+    db_conn: psycopg.Connection,
+    event_bus: EventBus,
+) -> None:
+    agent_id = agent_row(db_conn)
+    continuous, record = _sink(tmp_path, live_events, database_gate, event_bus, agent_id)
+    fixture = FIXTURES.parents[2] / "transcript/tests/fixtures/rollout/spawn.jsonl"
+    *history, notice = fixture.read_text().splitlines(keepends=True)
+    _, initial_end = continuous._project_new()
+    assert initial_end == 0
+    _ = record.write_text("".join(history))
+    _, earlier_end = continuous._project_new()
+    assert earlier_end == record.stat().st_size
+
+    file = RecordFile(record)
+    resumed = ReadTimelineSink(
+        continuous._ctx,
+        agent_id,
+        live_events.publisher,
+        non_human_wake=False,
+        session_id=lambda: THREAD,
+    )
+    later = "".join(history[index] for index in (1, 10, 32, 36))
+    later = later.replace(
+        "01a1d14d-606d-7f51-9f76-f932434a215c", "11a1d14d-606d-7f51-9f76-f932434a215c"
+    )
+    later = later.replace("cid-a2-3", "cid-later").replace("msg_", "msg_later_")
+    with record.open("a") as handle:
+        _ = handle.write(later)
+    start_of_notice = earlier_end + len(later.encode())
+    assert earlier_end <= resumed._turn_start(file) < start_of_notice
+    with record.open("a") as handle:
+        _ = handle.write(notice)
+
+    live, end = continuous._project_new()
+    resumed_live, resumed_end = resumed._project_new()
+    assert live is not None and resumed_live is not None
+    assert end == resumed_end == record.stat().st_size
+    archive = record.with_suffix(".jsonl.zst")
+    _ = archive.write_bytes(zstandard.ZstdCompressor().compress(record.read_bytes()))
+    cold, archived = [
+        read_window(
+            source,
+            harness="codex",
+            limit=100,
+            before=None,
+            policy=ReplyPolicy(explicit_visibility=False, delivery_mode=None),
+            render_tool=format_tool_use,
+            load_sent=lambda _until, _wanted: {},
+            unread=UnreadRows(),
+        ).items
+        for source in (file, ZstdRecordFile(archive))
+    ]
+    expected_call = "exec-b37acfac-11b8-4235-a8e7-9998e12c2e53"
+    seen: set[tuple[str, str | None, int]] = set()
+    for items in (live.items, resumed_live.items, cold, archived):
+        [marker] = [item for item in items if item.item.kind == "system_marker"]
+        seen.add((marker.item.item_id, marker.call_id, marker.offset))
+    assert len(seen) == 1
+    [(_, owner, offset)] = seen
+    assert owner == expected_call and offset == start_of_notice
+    assert all(item.offset >= earlier_end for item in resumed_live.items)

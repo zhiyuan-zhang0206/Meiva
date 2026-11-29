@@ -73,8 +73,9 @@ def unreadable_file(
 class EntryParser:
     pending_calls = True
 
-    def __init__(self, unread: UnreadRows) -> None:
+    def __init__(self, unread: UnreadRows, *, spawn_prefix: Sequence[FileRow] = ()) -> None:
         self._reader = RolloutReader(MAIN_RECORD)
+        self._reader.seed_spawns({**row.row, "ordinal": row.offset} for row in spawn_prefix)
         self._unread = unread
 
     def entries(self, rows: Sequence[FileRow]) -> tuple[AnyEntry, ...]:

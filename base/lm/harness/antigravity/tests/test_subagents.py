@@ -207,7 +207,9 @@ async def test_loading_parent_does_not_open_old_child_record_or_announce_its_spa
         assert opened == []
 
 
-@pytest.mark.parametrize("evidence", ["descriptor", "parent_result"])
+@pytest.mark.parametrize(
+    "evidence", ["descriptor", "parent_result", "prior_turn_result", "notice_completion"]
+)
 async def test_watcher_retries_a_parent_notice_when_its_attribution_arrives_late(
     tmp_path: Path,
     evidence: str,
@@ -216,6 +218,15 @@ async def test_watcher_retries_a_parent_notice_when_its_attribution_arrives_late
     session = harness.session
     child = _record(harness.home, CHILD)
     _write_record(child, RECORDED["child_rows"])
+    parent = _record(harness.home, "conv-acp")
+    planner, result = RECORDED["parent_rows"][1:3]
+    notice = RECORDED["parent_rows"][4]
+    unfinished = {**result, "status": "RUNNING"}
+    running_notice = {**notice, "status": "RUNNING"}
+    if evidence == "prior_turn_result":
+        _write_record(parent, [planner, unfinished])
+    elif evidence == "notice_completion":
+        _write_record(parent, [planner, result])
     try:
         await session.deliver([HarnessInput.of("wait", "reactive")])
         reply = await harness.wait_for_type(AssistantText)
@@ -237,12 +248,9 @@ async def test_watcher_retries_a_parent_notice_when_its_attribution_arrives_late
         )
         floor = session.silence_floor_monotonic(turns)
         assert floor is not None
-        parent = _record(harness.home, "conv-acp")
-        planner, result = RECORDED["parent_rows"][1:3]
-        unfinished = json.dumps({**result, "status": "RUNNING"})
-        added = [json.dumps(RECORDED["parent_rows"][4])]
+        added = [json.dumps(running_notice if evidence == "notice_completion" else notice)]
         if evidence == "parent_result":
-            added[:0] = [json.dumps(planner), unfinished]
+            added[:0] = [json.dumps(planner), json.dumps(unfinished)]
         expected = len(session._transcript().rows) - turn.transcript_offset + len(added)
         with _open_spy(child) as opened:
             with parent.open("a") as handle:
@@ -251,15 +259,7 @@ async def test_watcher_retries_a_parent_notice_when_its_attribution_arrives_late
             assert session.silence_floor_monotonic(turns) == floor
             epoch = transport._background_epoch
 
-            if evidence == "descriptor":
-                descriptors = parent.parent.parent / "subagents"
-                descriptors.mkdir()
-                _ = (descriptors / f"{CHILD}.json").write_text(
-                    json.dumps(RECORDED["parent_descriptor"])
-                )
-            else:
-                updated = parent.read_text().replace(unfinished, json.dumps(result), 1)
-                _ = parent.write_text(updated)
+            _finish_attribution(parent, evidence, (running_notice, notice), (unfinished, result))
             _ = await harness.wait_for(lambda _: session.silence_floor_monotonic(turns) is None)
             assert transport._background_epoch == epoch + 1
 
@@ -268,5 +268,24 @@ async def test_watcher_retries_a_parent_notice_when_its_attribution_arrives_late
             _ = await harness.wait_for(lambda _: turn.parent_rows_seen >= expected + 1)
             assert transport._background_epoch == epoch + 1
             assert opened == []
+            if evidence in {"prior_turn_result", "notice_completion"}:
+                assert turn.transcript_offset >= 2
+                assert CHILD not in turn.announced_spawns
     finally:
         await harness.stop()
+
+
+def _finish_attribution(
+    parent: Path,
+    evidence: str,
+    notice_update: tuple[object, object],
+    result_update: tuple[object, object],
+) -> None:
+    if evidence == "descriptor":
+        descriptors = parent.parent.parent / "subagents"
+        descriptors.mkdir()
+        _ = (descriptors / f"{CHILD}.json").write_text(json.dumps(RECORDED["parent_descriptor"]))
+    else:
+        old, new = notice_update if evidence == "notice_completion" else result_update
+        updated = parent.read_text().replace(json.dumps(old), json.dumps(new), 1)
+        _ = parent.write_text(updated)

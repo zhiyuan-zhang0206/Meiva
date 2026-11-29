@@ -221,8 +221,11 @@ child descriptors to attribute deferred replies. Trusted notices in the parent
 record advance the tracked timer state. During a prompt, the watcher retains
 unattributed notices by parent row up to `max_buffered_events`. A matching
 parent spawn result or child descriptor resolves each retained notice once
-and invalidates the wait sample. Descriptor checks continue while a notice
-is pending, including on polls where the parent transcript has stayed the same. The parent session and timeline never
+and invalidates the wait sample. The watcher considers spawn results from
+earlier turns for attribution and emits tool events only for the current turn.
+It revisits running notice rows on transcript changes so an in-place completion
+can wake the parent. Descriptor checks continue while a notice is pending, even
+when the parent transcript is unchanged. The parent session and timeline never
 open child transcripts. See [sub-agent activity](../../docs/subagent-text.md).
 
 ## Usage
