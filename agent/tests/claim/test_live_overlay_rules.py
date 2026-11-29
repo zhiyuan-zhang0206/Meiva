@@ -64,6 +64,18 @@ async def test_a_tool_call_ends_the_open_block_of_a_stream_without_block_ids() -
     assert overlay.live_ids == ["live.t1.n0", "live.t1.n1"]
 
 
+async def test_a_child_tool_cannot_split_the_parent_stream() -> None:
+    overlay, _ = _overlay()
+    overlay.on_event(TextDelta(turn_id="t1", text="Looking"))
+    overlay.on_event(
+        ToolUse(
+            turn_id="t1", tool_use_id="c1", name="Read", tool_input={}, parent_tool_use_id="spawn"
+        )
+    )
+    overlay.on_event(TextDelta(turn_id="t1", text=" again"))
+    assert overlay.live_ids == ["live.t1.n0"]
+
+
 async def test_a_committed_text_that_does_not_extend_the_streamed_one_retires_nothing() -> None:
     overlay, _ = _overlay()
     overlay.on_event(TextDelta(turn_id="t1", text="Hello"))

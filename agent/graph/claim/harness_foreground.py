@@ -28,7 +28,6 @@ from base.lm.harness import (
     ReasoningDelta,
     ReasoningText,
     Reconciliation,
-    SubagentText,
     TextBlock,
     TextDelta,
     ToolResult,
@@ -421,11 +420,10 @@ class TurnProtocol:
             case AssistantText(text=text):
                 self._check_reply(text)
                 self.has_delivered_output = True
-            case ToolUse(parent_tool_use_id=parent):
-                if parent is None:
-                    self._unmarked_tail = False
+            case ToolUse(parent_tool_use_id=None):
+                self._unmarked_tail = False
                 self.has_delivered_output = True
-            case TextDelta() | SubagentText() | ToolResult():
+            case TextDelta() | ToolResult(parent_tool_use_id=None):
                 self.has_delivered_output = True
             case ReasoningDelta() | ReasoningText():
                 pass

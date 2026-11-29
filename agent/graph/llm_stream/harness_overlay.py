@@ -82,7 +82,7 @@ class LiveOverlay:
             _ = self._open_unkeyed.pop("chat", None)
         elif isinstance(event, ReasoningText):
             _ = self._open_unkeyed.pop("reasoning", None)
-        elif isinstance(event, ToolUse):
+        elif isinstance(event, ToolUse) and event.parent_tool_use_id is None:
             self._open_unkeyed.clear()
 
     def _delta(self, turn_id: str, kind: Kind, key: str | None, text: str) -> None:

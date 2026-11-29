@@ -11,7 +11,6 @@ from base.lm.harness.events import (
     ReasoningDelta,
     ReasoningText,
     SessionStarted,
-    SubagentText,
     TextDelta,
     ToolResult,
     ToolUse,
@@ -77,9 +76,12 @@ class StreamedMessage:
 def map_message(
     message: object, *, turn_id: str | None, streamed: StreamedMessage | None = None
 ) -> list[BridgeEvent]:
-    if type(message).__name__ == "StreamEvent":
+    kind = type(message).__name__
+    if kind != "TaskNotificationMessage" and is_subagent_message(message):
+        return []
+    if kind == "StreamEvent":
         return _stream(message, turn_id, streamed)
-    handler = _HANDLERS.get(type(message).__name__)
+    handler = _HANDLERS.get(kind)
     if handler is None:
         return []
     return handler(message, turn_id)
@@ -194,8 +196,6 @@ def _system(message: object, turn_id: str | None) -> list[BridgeEvent]:
 def _stream(
     message: object, turn_id: str | None, streamed: StreamedMessage | None
 ) -> list[BridgeEvent]:
-    if _parent_tool_use_id(message) is not None:
-        return []
     event = _as_dict(getattr(message, "event", None))
     if event.get("type") == "message_start":
         if streamed is not None:
@@ -228,20 +228,15 @@ def _assistant(message: object, turn_id: str | None) -> list[BridgeEvent]:
     if _text(getattr(message, "model", None)) == _SYNTHETIC_MODEL:
         return []
     events: list[BridgeEvent] = []
-    parent = _parent_tool_use_id(message)
     for block in _as_list(getattr(message, "content", None)):
         kind = type(block).__name__
         if kind == "ThinkingBlock":
             thinking = _text(getattr(block, "thinking", None))
-            if thinking and parent is None:
+            if thinking:
                 events.append(ReasoningText(turn_id=turn_id, text=thinking))
         elif kind == "TextBlock":
             text = _text(getattr(block, "text", None))
-            if text and parent is not None:
-                events.append(
-                    SubagentText(turn_id=turn_id, tool_use_id=parent, agent=None, text=text)
-                )
-            elif text:
+            if text:
                 events.append(AssistantText(turn_id=turn_id, text=text))
         elif kind == "ToolUseBlock":
             events.append(
@@ -250,31 +245,24 @@ def _assistant(message: object, turn_id: str | None) -> list[BridgeEvent]:
                     tool_use_id=str(getattr(block, "id", "")),
                     name=str(getattr(block, "name", "")),
                     tool_input=_dict(getattr(block, "input", None)),
-                    parent_tool_use_id=parent,
                 )
             )
     return events
 
 
 # meiva:note
-# A message a sub-agent produced carries the id of the tool call that started it in
-# `parent_tool_use_id`; the main agent's own messages carry none. The sub-agent's text is not the main
-# agent's reply, so it maps to `SubagentText`, and its thinking and token stream are dropped.
-# meiva:link base/lm/harness/docs/subagent-text.md
+# A child content frame names the parent call that launched it. The parent session projects
+# only its own conversation, including separately dispatched task notifications.
+# meiva:link base/lm/harness/claude/docs/claude.md
 def is_subagent_message(message: object) -> bool:
-    return _parent_tool_use_id(message) is not None
-
-
-def _parent_tool_use_id(message: object) -> str | None:
     value = getattr(message, "parent_tool_use_id", None)
-    return value if isinstance(value, str) and value else None
+    return isinstance(value, str) and bool(value)
 
 
 def _user(message: object, turn_id: str | None) -> list[BridgeEvent]:
     if turn_id is None:
         return []
     events: list[BridgeEvent] = []
-    parent = _parent_tool_use_id(message)
     for block in _as_list(getattr(message, "content", None)):
         if type(block).__name__ != "ToolResultBlock":
             continue
@@ -284,7 +272,6 @@ def _user(message: object, turn_id: str | None) -> list[BridgeEvent]:
                 tool_use_id=str(getattr(block, "tool_use_id", "")),
                 is_error=bool(getattr(block, "is_error", False)),
                 content=_render(getattr(block, "content", None)),
-                parent_tool_use_id=parent,
             )
         )
     return events
@@ -325,7 +312,13 @@ def _task_notification(message: object, turn_id: str | None) -> list[BridgeEvent
     output_file = _text(getattr(message, "output_file", None))
     if output_file:
         lines.append(f"Output file: {output_file}")
-    return [UnsolicitedOutput(source="task-notification", text="\n".join(lines))]
+    return [
+        UnsolicitedOutput(
+            source="task-notification",
+            text="\n".join(lines),
+            tool_use_id=_text(getattr(message, "tool_use_id", None)),
+        )
+    ]
 
 
 # meiva:note

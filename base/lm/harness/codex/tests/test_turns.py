@@ -66,9 +66,16 @@ def test_a_notification_from_another_thread_is_not_ours() -> None:
         )
         is None
     )
+
+
+def test_a_thread_frame_cannot_open_a_turn_before_the_parent_thread_is_bound() -> None:
     assert (
-        inbound("item/agentMessage/delta", {"threadId": "thread-elsewhere"}, session_id=None)
-        is not None
+        inbound(
+            "turn/started",
+            {"threadId": "thread-elsewhere", "turn": {"id": "child-turn"}},
+            session_id=None,
+        )
+        is None
     )
 
 

@@ -17,8 +17,16 @@ from base.lm.harness.codex.transcript.items import (
     remember_inputs,
     turn_end_entry,
 )
+from base.lm.harness.codex.transcript.notice_links import NoticeLinks
 from base.lm.harness.codex.transcript.scalars import opt_int, opt_text, req_int, text
-from base.lm.harness.codex.transcript.shapes import Obj, obj, objects, opt_objects, strings
+from base.lm.harness.codex.transcript.shapes import (
+    Obj,
+    obj,
+    objects,
+    opt_objects,
+    opt_strings,
+    strings,
+)
 from base.lm.harness.events import HarnessCause, Usage
 from base.lm.harness.session.transcript.entries import (
     AnyEntry,
@@ -69,13 +77,25 @@ _NOTIFICATION_END = "</subagent_notification>"
 def parse_rollout(
     lines: Iterable[object], *, record: str, input_turns: Collection[str] = ()
 ) -> list[AnyEntry]:
-    opened = set(input_turns)
-    entries: list[AnyEntry] = []
-    for line in lines:
-        read = parse_rollout_line(line, record=record, input_turns=opened)
-        remember_inputs(read, opened)
-        entries.extend(read)
-    return entries
+    return RolloutReader(record, input_turns).entries(lines)
+
+
+class RolloutReader:
+    def __init__(self, record: str, input_turns: Collection[str] = ()) -> None:
+        self._record = record
+        self._opened = set(input_turns)
+        self._links = NoticeLinks()
+
+    def entries(self, lines: Iterable[object]) -> list[AnyEntry]:
+        return self._links.entries(self._read(line) for line in lines)
+
+    def seed_spawns(self, lines: Iterable[object]) -> None:
+        self._links.seed_spawns(parse_rollout_line(line, record=self._record) for line in lines)
+
+    def _read(self, line: object) -> list[AnyEntry]:
+        read = parse_rollout_line(line, record=self._record, input_turns=self._opened)
+        remember_inputs(read, self._opened)
+        return read
 
 
 def parse_rollout_line(
@@ -142,6 +162,8 @@ def _item_completed(
     payload: Obj, at: Stamp, record: str, input_turns: Collection[str]
 ) -> list[AnyEntry]:
     item = obj(payload.get("item"), "item")
+    if item.get("type") == "SubAgentActivity":
+        return []
     where = Where(
         turn=text(payload, "turn_id"),
         record=record,
@@ -164,24 +186,40 @@ def _response(
 
 
 def _message(payload: Obj, at: Stamp, record: str) -> list[AnyEntry]:
-    role = text(payload, "role")
-    if role != "user":
+    if text(payload, "role") != "user" or not _is_subagent_notification(payload):
         return []
     body = "".join(text(part, "text") for part in opt_objects(payload, "content") if "text" in part)
-    if role == "user" and body.lstrip().startswith(_NOTIFICATION):
-        report = body.strip().removeprefix(_NOTIFICATION).removesuffix(_NOTIFICATION_END).strip()
-        return [
-            Notice(
-                key=f"notice:{text(payload, 'id')}",
-                order=Order(at.seq, 0),
-                record=record,
-                at=iso_at(at.ms),
-                text=report,
-                cause=HarnessCause.BACKGROUND_TASK,
-                opens_turn=False,
-            )
-        ]
-    return []
+    body = body.strip()
+    if not body.startswith(_NOTIFICATION) or not body.endswith(_NOTIFICATION_END):
+        return []
+    return [
+        Notice(
+            key=f"notice:{text(payload, 'id')}",
+            order=Order(at.seq, 0),
+            record=record,
+            at=iso_at(at.ms),
+            text=body.removeprefix(_NOTIFICATION).removesuffix(_NOTIFICATION_END).strip(),
+            cause=HarnessCause.BACKGROUND_TASK,
+            opens_turn=False,
+        )
+    ]
+
+
+def _is_subagent_notification(payload: Obj) -> bool:
+    metadata = payload.get("internal_chat_message_metadata_passthrough")
+    if not is_object_dict(metadata) or opt_strings(metadata, "content_item_kinds") != [
+        "multi_agent.subagent_notification"
+    ]:
+        return False
+    items = opt_objects(metadata, "content_item_metadata")
+    if len(items) != 1:
+        return False
+    provenance = items[0].get("provenance")
+    return (
+        is_object_dict(provenance)
+        and provenance.get("type") == "tool"
+        and provenance.get("namespace") == "multi_agent_v1"
+    )
 
 
 def _usage(payload: Obj, at: Stamp, record: str, _input_turns: Collection[str]) -> list[AnyEntry]:
@@ -342,19 +380,6 @@ def _extension_item(item: Obj) -> Obj:
     }
 
 
-# meiva:note
-# The rollout's sub-agent activity and MCP call are spelled as the protocol's, except for the camel case of a few names
-# and the duration (a seconds and nanoseconds pair, not read).
-def _sub_agent_item(item: Obj) -> Obj:
-    return {
-        "type": "subAgentActivity",
-        "id": text(item, "id"),
-        "kind": item.get("kind"),
-        "agentPath": item.get("agent_path"),
-        "agentThreadId": item.get("agent_thread_id"),
-    }
-
-
 def _mcp_item(item: Obj) -> Obj:
     return {
         "type": "mcpToolCall",
@@ -368,7 +393,6 @@ def _mcp_item(item: Obj) -> Obj:
 
 
 _CONVERT: dict[str, Callable[[Obj], Obj]] = {
-    "SubAgentActivity": _sub_agent_item,
     "McpToolCall": _mcp_item,
     "FileChange": _file_change_item,
     "ImageView": _image_view_item,

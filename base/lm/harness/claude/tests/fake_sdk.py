@@ -83,6 +83,7 @@ class TaskNotificationMessage(SystemMessage):
     status: str = "completed"
     output_file: str = ""
     summary: str = ""
+    tool_use_id: str | None = None
 
 
 @dataclass

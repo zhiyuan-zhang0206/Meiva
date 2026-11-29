@@ -164,6 +164,7 @@ class Projector:
         self._turns_seen: RecentSet[str] = RecentSet(TURNS_LIMIT)
         self._current: str | None = None
         self._calls: RecentMap[str, _Call] = RecentMap(CALLS_LIMIT)
+        self._unlinked_notices: RecentMap[str, TimelineDraft] = RecentMap(CALLS_LIMIT)
         self._inferred: RecentSet[str] = RecentSet(TURNS_LIMIT)
         self._closed: RecentSet[str] = RecentSet(TURNS_LIMIT)
         self._orphans: dict[str, _Orphaned] = {}
@@ -186,6 +187,8 @@ class Projector:
         self._out = _Out()
         for entry in entries:
             if entry.key in self._seen:
+                if isinstance(entry, Notice) and entry.call_id is not None:
+                    self._link_notice(entry.key, entry.call_id)
                 continue
             self._seen.add(entry.key)
             self._fed += 1
@@ -504,6 +507,19 @@ class Projector:
             entry.text,
             _Extra(source=entry.cause.value, tool_use_id=entry.call_id),
         )
+        if not entry.opens_turn and entry.call_id is None:
+            self._unlinked_notices[entry.key] = self._out.drafts[-1]
+
+    def _link_notice(self, key: str, call_id: str) -> None:
+        previous = self._unlinked_notices.pop(key)
+        if previous is None:
+            return
+        linked = replace(previous, tool_use_id=call_id)
+        for index, draft in enumerate(self._out.drafts):
+            if draft is previous:
+                self._out.drafts[index] = linked
+                return
+        self._emit(linked)
 
     def _on_marker(self, entry: Interrupt | Compaction | Failure | TurnEnd) -> None:
         turn = self._turn(entry)

@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import subprocess
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict
@@ -28,6 +28,7 @@ from base.lm.harness.codex.frames import (
     RequestParams,
     TransportClosedError,
     as_object,
+    as_text,
 )
 from base.lm.harness.codex.mapping import (
     item_event,
@@ -133,6 +134,24 @@ async def list_models(
         await server.close()
 
 
+@dataclass(slots=True)
+class _OpeningNotifications:
+    limit: int
+    _frames: list[tuple[str, JsonObject]] = field(default_factory=list)
+    _overflow: bool = False
+
+    def append(self, method: str, params: JsonObject) -> None:
+        if len(self._frames) >= self.limit:
+            self._overflow = True
+            return
+        self._frames.append((method, params))
+
+    def frames(self) -> list[tuple[str, JsonObject]]:
+        if self._overflow:
+            raise RuntimeError("too many notifications before the Codex thread was opened")
+        return self._frames
+
+
 class CodexSession(BaseHarnessSession[CodexConfig]):
     harness = "codex"
 
@@ -174,6 +193,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         )
         self._home_environ = dict(environ)
         self._starting = False
+        self._opening: _OpeningNotifications | None = None
         self._early_notifications: list[tuple[Inbound, JsonObject]] = []
         self._records: dict[str, TurnRecord] = {}
         self._delivery_lock = asyncio.Lock()
@@ -194,6 +214,14 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             raise RuntimeError("session already started")
         if self._closed:
             raise SessionClosedError("session is closed")
+        opening = _OpeningNotifications(self.config.max_buffered_events)
+        self._opening = opening
+        try:
+            await self._open_thread(resume, opening)
+        finally:
+            self._opening = None
+
+    async def _open_thread(self, resume: str | None, opening: _OpeningNotifications) -> None:
         _ = self._begin_generation()
         self._transport.on_notification(self._on_notification)
         self._transport.on_request(self._on_request)
@@ -220,6 +248,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         opened = OpenedThread.of(
             result, resume=resolved_resume, model=self.config.model, cwd=str(self.config.cwd)
         )
+        early = opening.frames()
         self._session_id = opened.session_id
         self._model = opened.model
         # meiva:note
@@ -231,6 +260,9 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         )
         if origin is None:
             self._bind()
+        self._opening = None
+        for method, params in early:
+            self._on_notification(method, params)
 
     # meiva:note
     # The clone's id is registered the moment the app-server answers, before the thread is
@@ -484,6 +516,9 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         return True
 
     def _on_notification(self, method: str, params: JsonObject) -> None:
+        if self._opening is not None and as_text(params.get("threadId")) is not None:
+            self._opening.append(method, params)
+            return
         now = self._clock.now().timestamp()
         before = self._subagents.background(now)
         self._subagents = self._subagents.learned(
@@ -493,26 +528,11 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             self._persist_pending()
         message = inbound(method, params, session_id=self._session_id)
         if message is None:
-            self._on_subagent(method, params)
             return
         if self._starting and message.kind is not NotificationKind.TURN_STARTED:
             self._buffer_early_notification(message, params)
             return
         self._dispatch_notification(message, params)
-
-    # meiva:note
-    # A sub-agent's finished message is shown in the turn that is running when it arrives; with no
-    # turn running (a sub-agent that outlives its parent's turn) it has nowhere to be attributed
-    # and is not shown.
-    # meiva:link base/lm/harness/docs/subagent-text.md
-    def _on_subagent(self, method: str, params: JsonObject) -> None:
-        local = self._running_turn_id()
-        if local is None:
-            return
-        if (event := self._subagents.text(method, params, turn_id=local)) is not None:
-            self._emit(event)
-        for tool_event in self._subagents.tools(method, params, turn_id=local):
-            self._emit(tool_event)
 
     def _buffer_early_notification(self, message: Inbound, params: JsonObject) -> None:
         if not message.turn_id or params.get("threadId") != self._session_id:

@@ -107,7 +107,6 @@ def option_values(
         permission_mode=config.permission_mode,
         include_partial_messages=True,
         max_buffer_size=config.max_buffer_size,
-        forward_subagent_text=True,
         env=env,
         resume=resume,
     )

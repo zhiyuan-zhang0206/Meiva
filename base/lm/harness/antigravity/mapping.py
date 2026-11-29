@@ -205,7 +205,10 @@ def _attribution_events(
             yield cursor.on_user_input(index, row)
         elif kind == "GENERIC":
             cursor.on_result(row)
-        elif kind == "SYSTEM_MESSAGE" and (notice := _background_notice(row, index)) is not None:
+        elif (
+            kind == "SYSTEM_MESSAGE"
+            and (notice := BackgroundNotice.from_record(row, index)) is not None
+        ):
             if (emitted := cursor.on_notice(notice)) is not None:
                 yield emitted
         elif kind == "PLANNER_RESPONSE" and row.get("status") == "DONE":
@@ -257,16 +260,18 @@ class BackgroundNotice:
             subagents is not None and subagents.is_child(session_id, self.sender)
         )
 
-
-def _background_notice(row: dict[str, object], index: int) -> BackgroundNotice | None:
-    content = row.get("content")
-    if not isinstance(content, str):
-        return None
-    try:
-        notice = classify_system_message(content)
-    except UnrecognisedError:
-        return None
-    return BackgroundNotice(notice.sender, notice.text, index, notice.cause) if notice else None
+    @classmethod
+    def from_record(cls, row: dict[str, object], index: int) -> BackgroundNotice | None:
+        if row.get("type") != "SYSTEM_MESSAGE" or row.get("status") not in ("DONE", None):
+            return None
+        content = row.get("content")
+        if not isinstance(content, str):
+            return None
+        try:
+            notice = classify_system_message(content)
+        except UnrecognisedError:
+            return None
+        return cls(notice.sender, notice.text, index, notice.cause) if notice else None
 
 
 @dataclass(frozen=True, slots=True)

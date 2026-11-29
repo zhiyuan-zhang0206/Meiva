@@ -46,7 +46,7 @@ __all__ = [
 # be bookkeeping give nothing.
 #
 # Item types not read yet (they report as UNKNOWN_TYPE): hookPrompt, functionCallOutput, plan,
-# fileChange, mcpToolCall, dynamicToolCall, subAgentActivity, webSearch, imageView, sleep,
+# fileChange, mcpToolCall, dynamicToolCall, webSearch, imageView, sleep,
 # imageGeneration, enteredReviewMode, exitedReviewMode. Rollout rows not read: `event_msg` kinds other
 # than item_completed / task_complete / turn_aborted and the quiet ones in `rollout.py`, any
 # `response_item` kind other than message / reasoning and the tool-call kinds, and the rollout items

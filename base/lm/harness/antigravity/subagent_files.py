@@ -1,41 +1,29 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field, replace
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from base.host.boundary.untyped import object_of
 from base.host.env.harness_binaries import resolve_user_home
+from base.lm.harness.antigravity.foreground import PromptTurn
 from base.lm.harness.antigravity.mapping import (
+    BackgroundNotice,
     IdleReplies,
     NativeReply,
     OutputProjection,
 )
-from base.lm.harness.antigravity.subagents import (
-    Child,
-    ChildCursor,
-    advance,
-    find_spawn,
-    parse_child,
-    spawn_events,
-)
-from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot, transcript_rows
+from base.lm.harness.antigravity.subagents import Child, parent_spawns, parse_child
+from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot, transcript_path
 from base.lm.harness.events import BridgeEvent
+from base.lm.harness.session.transcript.record_file import RecordFile
 from base.log import logger
 
 
-# meiva:note
-# The effect half of Antigravity sub-agent reading: what a conversation's children are and what each has
-# written since the last poll. A poll reads the parent's `subagents/` descriptors and, for each child, its
-# transcript, and returns the events the new rows make (see `subagents.py` for the file shapes). It is
-# display only, so a descriptor or transcript that cannot be read is logged once and left out: it never
-# fails a turn. agy appends a child's rows to its transcript while the child runs (observed on 1.5.5), so
-# a poll shows them within one poll interval; the final poll at the end of a turn shows the rest.
-# meiva:link base/lm/harness/docs/subagent-text.md
 @dataclass(slots=True)
 class SubagentReader:
     home: Path | None
-    cursors: dict[str, ChildCursor] = field(default_factory=dict)
     _warned: set[str] = field(default_factory=set)
     _deferred: dict[int, NativeReply] = field(default_factory=dict[int, NativeReply])
 
@@ -65,40 +53,74 @@ class SubagentReader:
             return projection, (*deferred, *replies), needed
         return (projection, deferred, projection is not None) if deferred else None
 
-    def adopt(self, conversation_id: str | None) -> None:
-        if conversation_id is None:
-            return
-        # meiva:note
-        # A resumed conversation's existing children belong to turns this session never saw: they are
-        # marked shown up to what is on disk now, so only what they write from here on is reported.
-        for child in self._children(conversation_id):
-            rows = transcript_rows(child.conversation_id, home=self.home)
-            self.cursors[child.conversation_id] = ChildCursor(seen=len(rows), announced=True)
-
-    def poll(self, conversation_id: str, turn_id: str) -> tuple[BridgeEvent, ...]:
-        events: list[BridgeEvent] = []
-        for child in self._children(conversation_id):
-            cursor = self.cursors.get(child.conversation_id, ChildCursor())
-            if not cursor.announced:
-                announced = self._announce(conversation_id, child, turn_id)
-                if announced is None:
-                    continue
-                events.extend(announced)
-                cursor = replace(cursor, announced=True)
-            rows = transcript_rows(child.conversation_id, home=self.home)
-            fresh, cursor = advance(rows, child, cursor, turn_id=turn_id)
-            self.cursors[child.conversation_id] = cursor
-            events.extend(fresh)
-        return tuple(events)
-
-    def _announce(
-        self, conversation_id: str, child: Child, turn_id: str
-    ) -> tuple[BridgeEvent, ...] | None:
-        spawn = find_spawn(transcript_rows(conversation_id, home=self.home), child)
-        if spawn is None:
+    def changed_parent(
+        self, session_id: str | None, turn: PromptTurn, *, retry: bool
+    ) -> TranscriptSnapshot | None:
+        path = transcript_path(session_id, home=self.home) if session_id else None
+        if path is None:
             return None
-        arguments, output = spawn
-        return spawn_events(child, turn_id=turn_id, arguments=arguments, output=output)
+        signature = RecordFile(path).watch_signature()
+        if signature is None or (signature == turn.parent_signature and not retry):
+            return None
+        turn.parent_signature = signature
+        return TranscriptSnapshot.read(path)
+
+    def observe_parent(
+        self,
+        turn: PromptTurn,
+        rows: Sequence[dict[str, object]] | None,
+        session_id: str | None,
+        emit: Callable[[BridgeEvent], None],
+        *,
+        limit: int,
+    ) -> int:
+        if rows is not None:
+            self._observe_parent_rows(turn, rows[turn.transcript_offset :], emit)
+        pending = turn.pending_parent_notices
+        if session_id is None or not pending:
+            return 0
+        children = turn.announced_spawns | {
+            child.conversation_id for child in self._children(session_id)
+        }
+        if rows is not None:
+            children.update(
+                call.tool_use_id for call, _ in parent_spawns(rows, turn_id=turn.ticket.turn_id)
+            )
+        verified = [
+            index
+            for index, notice in pending.items()
+            if notice.sender in children or notice.belongs_to(session_id)
+        ]
+        for index in verified:
+            del pending[index]
+        while pending and len(pending) > limit:
+            del pending[next(iter(pending))]
+        return len(verified)
+
+    def _observe_parent_rows(
+        self,
+        turn: PromptTurn,
+        parent_rows: Sequence[dict[str, object]],
+        emit: Callable[[BridgeEvent], None],
+    ) -> None:
+        start = turn.parent_rows_seen
+        turn.parent_rows_seen = max(start, len(parent_rows))
+        for call, result in parent_spawns(parent_rows, turn_id=turn.ticket.turn_id):
+            if call.tool_use_id not in turn.announced_spawns:
+                turn.announced_spawns.add(call.tool_use_id)
+                emit(call)
+                emit(result)
+        unfinished = turn.unfinished_parent_notices
+        for index in (*sorted(unfinished), *range(start, len(parent_rows))):
+            if index >= len(parent_rows):
+                continue
+            row = parent_rows[index]
+            if row.get("type") == "SYSTEM_MESSAGE" and row.get("status") == "RUNNING":
+                unfinished.add(index)
+                continue
+            unfinished.discard(index)
+            if (notice := BackgroundNotice.from_record(row, index)) is not None:
+                turn.pending_parent_notices[index] = notice
 
     def has_children(self, conversation_id: str | None) -> bool:
         return conversation_id is not None and bool(self._children(conversation_id))

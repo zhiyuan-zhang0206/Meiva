@@ -67,11 +67,10 @@ def planner_row(text: str | None, *, tokens: int = 10) -> dict[str, object]:
     }
 
 
-def declare_child(transcript: Path) -> str:
-    sender = "child-conv"
+def declare_child(transcript: Path, *, sender: str = "child-conv") -> str:
     descriptors = transcript.parent.parent / "subagents"
     descriptors.mkdir(exist_ok=True)
-    _ = (descriptors / "child.json").write_text(json.dumps({"conversationId": sender}))
+    _ = (descriptors / f"{sender}.json").write_text(json.dumps({"conversationId": sender}))
     return sender
 
 

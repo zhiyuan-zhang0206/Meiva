@@ -60,24 +60,8 @@ class AssistantText:
 
 
 # meiva:note
-# Text a CLI's own sub-agent said, attributed to the tool call that started it (`tool_use_id`; Claude's
-# Agent/Task call, Codex's spawn call) and to the turn that made the call. It is work detail, never
-# the agent's reply: it stays out of `AssistantText`, so it is not parsed for a visibility prefix and is
-# not part of a turn's reply text. `agent` is the CLI's own label for the sub-agent when it names one.
-# All three adapters emit it; Antigravity reads the sibling conversation's transcript file.
-# meiva:link base/lm/harness/docs/subagent-text.md
-@dataclass(frozen=True, slots=True)
-class SubagentText:
-    turn_id: str
-    tool_use_id: str
-    agent: str | None
-    text: str
-
-
-# meiva:note
-# `parent_tool_use_id` is set when a CLI's own sub-agent made the call: it is the id of the call that
-# started that sub-agent (the `tool_use_id` of its `SubagentText`). The main agent's own tool activity
-# leaves it None.
+# A populated `parent_tool_use_id` identifies a child frame at the consumer boundary.
+# The provider adapters emit parent tools with this field unset.
 # meiva:link base/lm/harness/docs/subagent-text.md
 @dataclass(frozen=True, slots=True)
 class ToolUse:
@@ -225,6 +209,7 @@ class SessionFailed(SessionFaulted):
 class UnsolicitedOutput:
     source: str
     text: str
+    tool_use_id: str | None = None
 
 
 # meiva:note
@@ -320,7 +305,6 @@ BridgeEvent = (
     | ReasoningText
     | TextDelta
     | AssistantText
-    | SubagentText
     | ToolUse
     | ToolResult
     | RateLimitObserved

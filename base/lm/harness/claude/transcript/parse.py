@@ -112,7 +112,10 @@ _INTERRUPT_PREFIX = "[Request interrupted by user"
 _LOCAL_COMMAND_PREFIXES = ("<local-command-stdout>", "<local-command-caveat>")
 _SYNTHETIC_MODEL = "<synthetic>"
 _HUMAN_ORIGIN = "human"
-_TAG = re.compile(r"<(task-id|tool-use-id|status|summary)>(.*?)</\1>", re.DOTALL)
+_NOTIFICATION_FIELD = re.compile(
+    r"<(task-id|tool-use-id|status|summary)>(.*?)</\1>|<(?:note|result|usage)>",
+    re.DOTALL,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -469,12 +472,19 @@ def _origin(origin: object, text: str) -> HumanOrigin | None:
     kind = origin.get("kind") if is_object_dict(origin) else None
     if not isinstance(kind, str) or kind == _HUMAN_ORIGIN:
         return None
-    call_id, rendered = _notification(text)
+    call_id, rendered = _notification(text) if kind == "task-notification" else (None, text)
     return HumanOrigin(kind=kind, cause=harness_cause(kind), text=rendered, call_id=call_id)
 
 
 def _notification(text: str) -> tuple[str | None, str]:
-    tags = {match.group(1): match.group(2).strip() for match in _TAG.finditer(text)}
+    tags: dict[str, str] = {}
+    for match in _NOTIFICATION_FIELD.finditer(text):
+        name = match.group(1)
+        if name is None:
+            break
+        _ = tags.setdefault(name, match.group(2).strip())
+        if name == "summary":
+            break
     task, status = tags.get("task-id"), tags.get("status")
     if task is None or status is None:
         return None, text
