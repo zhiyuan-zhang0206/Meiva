@@ -196,24 +196,44 @@ timers. Cron-like calls retain the existing one-day bound. Timers also
 supply the foreground watchdog's silence floor while a prompt is active. See
 [background work](../../docs/background-work.md).
 
-The local, read-only `GetCascadeTrajectory` RPC remains the source of live
-background-wait state. Top-level IDLE with live background work and without a
-live planner step is reactive waiting. An idle trajectory can also corroborate
-a tracked schedule. When the parent is idle with no live step, the adapter uses
+For an answered turn, the stall watchdog reads the live parent's
+`GetCascadeTrajectory` status. An IDLE parent with no live planner step can
+remain silent while the process is alive. The probe reads only the parent and
+is invalidated by a prompt change, steer, cancellation, or parent activity.
+The timer silence floor covers timers in the current input wave. A steer
+removes that floor from older timers while preserving their background work.
+
+EOF settlement samples actual background work separately while the answered
+parent is idle. Live steps or a tracked schedule can confirm the wait. If the
+parent is idle with no live step or tracked schedule, the adapter uses
 `GetAllCascadeTrajectories` to follow `trajectoryMetadata.parentConversationId`
 through subagents with `killed: false`. In agy 1.5.20, a child summary can stay
 IDLE while a command or schedule is running, so the adapter checks detailed
 child trajectories for RUNNING or live steps. It checks the last confirmed live
 descendant first when its current summary ancestry still reaches the parent
-through non-killed subagents. Otherwise it probes RUNNING summaries first, then
-the most recent remaining summaries by `lastModifiedTime` or `createdTime`.
-The first live descendant cancels outstanding probes and triggers a parent
-idleness recheck. Each sample shares the five-second live RPC budget and is
-reused for up to two seconds within the same ACP prompt. A new prompt, steer,
-parent ACP activity, prompt result, cancellation, schedule change, or transport
-closure invalidates the sample and any probe in flight. An unconfirmed wait
-leaves the watchdog armed. The wait probe reads trajectories. Timing refresh
-updates the timing sidecar independently.
+through non-killed subagents. It fills up to four slots with other candidates
+when the sticky probe is unavailable or misses, taking RUNNING summaries first
+and then the most recent remaining summaries by `lastModifiedTime` or
+`createdTime`. Each completed miss frees a slot. The first live descendant
+cancels outstanding child reads before the parent idleness recheck.
+
+A transport runs one watchdog probe at a time, with a five-second total budget
+that includes endpoint discovery and full HTTP response reads. The probe runs
+independently of ACP stdio. Transport closure cancels it and waits for all
+in-flight HTTP connections to close. A failed probe leaves ACP able to handle
+prompts.
+
+A sample is reused for up to two seconds within the same ACP prompt. A new
+prompt, steer, parent ACP activity, prompt result, cancellation, or schedule
+change invalidates the sample. An in-flight result from an invalidated epoch
+is discarded. The watchdog remains armed while the parent state is unconfirmed.
+Timing refresh updates the timing sidecar independently.
+
+After draining frames queued before stdout EOF, the session seals any matching
+positive sample that was still valid at EOF. A naturally observed exit code
+of zero then permits the graph to settle that parked turn. Invalid JSON-RPC
+envelopes produce a protocol error. Notifications with a valid envelope and
+an unknown method retain the existing compatibility behavior.
 
 The parent transcript provides the parent's `invoke_subagent` call and result
 and the actual notices delivered to the parent. The adapter uses the parent's
@@ -267,10 +287,10 @@ transport retirement. This local read is outside ACP startup timing.
 | `background_reply_seconds` | 30 s | Covers provider generation after a detached timer fires. In the measured trace the delay was 5.65 s. |
 | `cancel_settle_seconds` | 5 s | Bounds the wait for a cancel confirmation and the following wait for tracked tools, and bounds each close escalation interval. |
 | `max_buffered_events` | 256 | Allows dropping deltas when readers lag while retaining control events. |
-| `descendant_rpc_concurrency` | 4 | Caps concurrent child trajectory reads to bound local response decoding and memory pressure. |
+| `descendant_rpc_concurrency` | 4 | Keeps a slow child from blocking other candidates while bounding simultaneous connections to the local provider. |
 | `descendant_rpc_timeout_seconds` | 1.5 s | Gives slow child reads time to finish while leaving room for other candidates and the final parent check inside the five-second budget. Each child also uses the remaining budget as a ceiling. |
-| `max_idle_descendant_probes` | 8 | Caps fallback probes of historical IDLE summaries at two default concurrency windows. Older IDLE children outside the window can go unconfirmed. RUNNING summaries and the last confirmed live descendant remain eligible within the wall-clock budget. |
-| `background_wait_probe_interval_seconds` | 2 s | Reuses a prompt's last sample across frequent transcript wakeups and bounds how long the watchdog holds prior evidence before sampling again. |
+| `max_idle_descendant_probes` | 8 | Caps fallback probes of historical IDLE summaries. Older IDLE children outside the window can go unconfirmed. RUNNING summaries and the last confirmed live descendant remain eligible within the wall-clock budget. |
+| `background_wait_probe_interval_seconds` | 2 s | Bounds reuse of planner and parked-work samples across wakeups. A confirmed timer can expire sooner. |
 | `max_schedule_timer_seconds` | 86400 s | Caps the wait declared by any one schedule so malformed durations cannot disable stall detection indefinitely. |
 | `MAX_FRAME_BYTES` | 256 MiB | Allows multi-megabyte tool results and caps memory for an unterminated frame. |
 

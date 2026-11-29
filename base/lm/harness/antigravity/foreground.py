@@ -340,6 +340,10 @@ class PromptTurn:
     _restored_text: bool = False
     _stop_text: _StopText = _StopText()
 
+    @property
+    def open_for_wait_probe(self) -> bool:
+        return self.stop_reason is None and not self.ticket.interrupt_requested
+
     def record_text(self, text: str) -> Iterator[ReasoningText | TextDelta]:
         yield from self._flush_thoughts()
         self.text.append(text)

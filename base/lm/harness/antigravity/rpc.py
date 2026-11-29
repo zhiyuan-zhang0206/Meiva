@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import urllib.error
@@ -8,13 +9,16 @@ from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from functools import partial
-from http.client import HTTPResponse
+from http.client import HTTPException, HTTPResponse
+from itertools import islice
 from pathlib import Path
 
+import httpx
 import psutil
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.lm.harness.antigravity.trajectory import RunStatus, Trajectory, parse_trajectory
 
 __all__ = [
     "AGY_VERSION_PREMISE",
@@ -144,6 +148,22 @@ def discover_process_antigravity_server(
     raise RuntimeError(f"No Antigravity Connect RPC endpoint responded for process {pid}")
 
 
+async def find_process_rpc_server(pid: int, csrf_token: str) -> AntigravityServer | None:
+    for port in await asyncio.to_thread(_listening_ports_for_process_tree, pid):
+        candidate = AntigravityServer(address=f"127.0.0.1:{port}", csrf_token=csrf_token)
+        try:
+            _ = await antigravity_rpc_async(
+                "GetWorkspaceInfos",
+                {},
+                server=candidate,
+                timeout=_ANTIGRAVITY_PROBE_TIMEOUT_SECONDS,
+            )
+        except (OSError, RuntimeError, ValueError):
+            continue
+        return candidate
+    return None
+
+
 # meiva:note
 # The private trajectory reply is used for native timing and live background state.
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
@@ -169,8 +189,45 @@ def _read_body(
         return response.read()
 
 
-def _as_mapping(value: object) -> dict[str, object] | None:
-    return value if is_object_dict(value) else None
+def _rpc_request(
+    payload: Mapping[str, object], server: AntigravityServer
+) -> tuple[bytes, dict[str, str]]:
+    body = json.dumps(dict(payload)).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "Connect-Protocol-Version": "1",
+        "x-codeium-csrf-token": server.csrf_token,
+    }
+    return body, headers
+
+
+def _rpc_object(method: str, content: bytes) -> dict[str, object]:
+    raw = content.decode("utf-8")
+    parsed: object = object_of(json.loads, raw) if raw.strip() else {}
+    if not is_object_dict(parsed):
+        raise RuntimeError(f"Antigravity {method} returned non-object JSON")
+    return parsed
+
+
+async def antigravity_rpc_async(
+    method: str,
+    payload: Mapping[str, object],
+    *,
+    server: AntigravityServer,
+    timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
+) -> dict[str, object]:
+    url = f"http://{server.address}{_ANTIGRAVITY_SERVICE_PREFIX}{method}"
+    body, headers = _rpc_request(payload, server)
+    try:
+        async with (
+            asyncio.timeout(timeout),
+            httpx.AsyncClient(trust_env=False, timeout=timeout) as client,
+        ):
+            response = await client.post(url, content=body, headers=headers)
+            _ = response.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"Antigravity {method} HTTP request failed: {exc}") from exc
+    return _rpc_object(method, response.content)
 
 
 # meiva:note
@@ -183,29 +240,70 @@ def antigravity_rpc(
     timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
 ) -> dict[str, object]:
     target = server or discover_antigravity_server(timeout=timeout)
-    url = f"http://{target.address}{_ANTIGRAVITY_SERVICE_PREFIX}{method}"
-    body = json.dumps(dict(payload)).encode("utf-8")
+    body, headers = _rpc_request(payload, target)
     req = urllib.request.Request(
-        url,
+        f"http://{target.address}{_ANTIGRAVITY_SERVICE_PREFIX}{method}",
         data=body,
-        headers={
-            "Content-Type": "application/json",
-            "Connect-Protocol-Version": "1",
-            "x-codeium-csrf-token": target.csrf_token,
-        },
+        headers=headers,
         method="POST",
     )
     try:
-        raw = _read_body(partial(urllib.request.urlopen, timeout=timeout), req).decode("utf-8")
+        raw = _read_body(partial(urllib.request.urlopen, timeout=timeout), req)
     except urllib.error.HTTPError as exc:
         detail = ""
-        with contextlib.suppress(OSError, ValueError):
+        with exc, contextlib.suppress(OSError, HTTPException, ValueError):
             detail = exc.read().decode("utf-8", errors="replace").strip()
         raise RuntimeError(
             f"Antigravity {method} failed (HTTP {exc.code}): {detail or exc.reason}"
         ) from exc
-    parsed: object = object_of(json.loads, raw) if raw.strip() else {}
-    mapping = _as_mapping(parsed)
-    if mapping is None:
-        raise RuntimeError(f"Antigravity {method} returned non-object JSON")
-    return mapping
+    except HTTPException as exc:
+        raise RuntimeError(
+            f"Antigravity {method} returned an invalid HTTP response: {exc}"
+        ) from exc
+    return _rpc_object(method, raw)
+
+
+async def read_trajectory(
+    server: AntigravityServer, conversation_id: str, *, timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS
+) -> Trajectory:
+    return parse_trajectory(
+        await antigravity_rpc_async(
+            "GetCascadeTrajectory", {"cascadeId": conversation_id}, server=server, timeout=timeout
+        )
+    )
+
+
+async def probe_descendant(server: AntigravityServer, child: str, timeout: float) -> bool:
+    try:
+        snap = await read_trajectory(server, child, timeout=timeout)
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return snap.status is RunStatus.RUNNING or snap.has_live_steps()
+
+
+async def first_live_descendant(
+    server: AntigravityServer,
+    candidates: tuple[str, ...],
+    *,
+    concurrency: int,
+    timeout: float,
+    current: Callable[[], bool],
+) -> str | None:
+    children = iter(candidates)
+    async with asyncio.TaskGroup() as probes:
+
+        async def probe(child: str) -> str | None:
+            return child if await probe_descendant(server, child, timeout) else None
+
+        pending = {probes.create_task(probe(child)) for child in islice(children, concurrency)}
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            live = next((child for task in done if (child := task.result()) is not None), None)
+            if live is not None or not current():
+                for task in pending:
+                    _ = task.cancel()
+                return live
+            pending.update(
+                probes.create_task(probe(child)) for child in islice(children, len(done))
+            )
+    return None

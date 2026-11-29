@@ -31,6 +31,7 @@ class ActiveTimer:
     task_id: str | None = None
     armed: bool = False
     waited: bool = False
+    extends_silence: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,12 +315,23 @@ class Schedules:
             replies=tuple(timer for timer in self.replies if timer.tool_id not in tool_ids),
         )
 
+    def release_silence_floor(self, turn_id: str) -> Schedules:
+        return replace(
+            self,
+            timers=tuple(
+                replace(timer, extends_silence=False) if timer.turn_id == turn_id else timer
+                for timer in self.timers
+            ),
+        )
+
     def silence_floor_monotonic(self, turn_ids: Collection[str]) -> float | None:
         if not turn_ids or not self.timers:
             return None
         floors: list[float] = []
         for turn_id in turn_ids:
-            turn_timers = [t.due_monotonic for t in self.timers if t.turn_id == turn_id]
+            turn_timers = [
+                t.due_monotonic for t in self.timers if t.turn_id == turn_id and t.extends_silence
+            ]
             if not turn_timers:
                 return None
             floors.append(max(turn_timers))
@@ -329,10 +341,20 @@ class Schedules:
         items = (*self.items, *(timer.work for timer in (*self.replies, *self.background_timers)))
         return tuple(item for item in items if item.pending_at(now))
 
-    def has_active_wait(self, turn_id: str, *, now: float, monotonic_now: float) -> bool:
-        return any(
-            t.turn_id == turn_id and monotonic_now < t.due_monotonic for t in self.timers
-        ) or bool(self.pending_at(now))
+    def confirmed_wait_until(
+        self, turn_id: str, *, now: float, monotonic_now: float
+    ) -> float | None:
+        deadlines = [
+            t.due_monotonic
+            for t in self.timers
+            if t.turn_id == turn_id and t.armed and t.due_monotonic > monotonic_now
+        ]
+        for work in (*self.items, *(reply.work for reply in self.replies)):
+            if work.pending_at(now):
+                deadlines.append(
+                    float("inf") if work.until is None else monotonic_now + work.until - now
+                )
+        return max(deadlines, default=None)
 
     def _finish_kill(self, kill: _PendingKill, *, is_error: bool) -> Schedules:
         rest_kills = tuple(k for k in self.pending_kills if k.tool_use_id != kill.tool_use_id)

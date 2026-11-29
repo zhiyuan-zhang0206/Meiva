@@ -14,6 +14,7 @@ from base.lm.harness.engine import (
     BackgroundWaitReporting,
     ContextDigestKeeping,
     DeferredInputDelivery,
+    ForegroundIdleReporting,
     HarnessSession,
     HarnessTurn,
     SilenceFloorReporting,
@@ -30,6 +31,7 @@ from base.lm.harness.events import (
     SessionFailed,
     SessionFaulted,
     SessionStarted,
+    StreamEnd,
     TurnCompleted,
     TurnFaulted,
 )
@@ -87,7 +89,9 @@ class HarnessTurnFaultedError(RuntimeError):
 
 
 class HarnessClosedError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, stream_end: StreamEnd | None = None) -> None:
+        super().__init__(message)
+        self.stream_end = stream_end
 
 
 # meiva:note
@@ -581,6 +585,12 @@ class HarnessBridge:
             return None
         return session.silence_floor_monotonic(turn_ids)
 
+    async def foreground_idle(self, turn_ids: Collection[str]) -> bool:
+        session = self._session
+        if session is None or not isinstance(session, ForegroundIdleReporting):
+            return False
+        return await session.foreground_idle(turn_ids)
+
     async def waiting_on_background(self, turn_ids: Collection[str]) -> bool:
         session = self._session
         if session is None or not isinstance(session, BackgroundWaitReporting):
@@ -740,7 +750,9 @@ def fault_of_event(harness: Harness, event: BridgeEvent) -> Exception | None:
     if isinstance(event, TurnFaulted):
         return HarnessTurnFaultedError(event.error, turn_id=event.turn_id)
     if isinstance(event, SessionFailed):
-        return HarnessClosedError(f"harness session failed: {event.error}")
+        return HarnessClosedError(
+            f"harness session failed: {event.error}", stream_end=event.stream_end
+        )
     if isinstance(event, SessionClosed):
         return HarnessClosedError(f"harness session closed: {event.reason}")
     if isinstance(event, SessionFaulted):
