@@ -6,6 +6,7 @@ import argparse
 import subprocess
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 from base.config import get_field
@@ -23,7 +24,7 @@ from .config import config_generation
 from .readiness import harness_readiness, service_readiness
 from .receipt import DomainReceipt, decode_receipt
 from .schema import checkpoint_status, schema_sets, schema_status, schema_version
-from .supervision import process_proof, stage_expected_launch
+from .supervision import process_proof, refresh_expected_launch, stage_expected_launch
 
 
 class ProbeArgs(argparse.Namespace):
@@ -70,17 +71,25 @@ def _selection_key(args: ProbeArgs) -> tuple[str, ...]:
     return ("--disable-service", *sorted(set(args.disable_service)))
 
 
-def _stage_launch(
-    args: ProbeArgs, command: CommandRuntime, target: str, roster: tuple[ServiceSpec, ...]
-) -> None:
+def _launch_manifest(
+    args: ProbeArgs, command: CommandRuntime, roster: tuple[ServiceSpec, ...]
+) -> Mapping[str, object]:
     repo = command.checkout if args.launch_repo is None else args.launch_repo.resolve(strict=True)
     inputs = read_launch_inputs(command, read_start_config(command.config))
     env = managed_service_env(inputs.service_path, environ=inputs.environment, venv=repo / ".venv")
-    manifest = root_driver.launch_manifest(
+    return root_driver.launch_manifest(
         roster, repo, roles=command.machine.role(), env=env, inputs=inputs
     )
+
+
+def _stage_launch(
+    args: ProbeArgs, command: CommandRuntime, target: str, roster: tuple[ServiceSpec, ...]
+) -> None:
     stage_expected_launch(
-        command.home, target=target, selection=_selection_key(args), manifest=manifest
+        command.home,
+        target=target,
+        selection=_selection_key(args),
+        manifest=_launch_manifest(args, command, roster),
     )
 
 
@@ -161,23 +170,35 @@ def _refresh_mirror(args: ProbeArgs, command: CommandRuntime, target: str) -> in
         return 0
     if prior.target == target and prior.scope == "runner" and prior.config != generation:
         roster = _roster(args, command)
-        _stage_launch(args, command, target, roster)
-        components = {
-            component: state for component, state in prior.components.items() if state != "selected"
-        }
-        components.update({spec.session: "selected" for spec in roster if spec.identity_probe})
-        updated = DomainReceipt(
-            prior.target,
-            prior.scope,
-            generation,
-            prior.schema,
-            prior.applied,
-            components,
+        outcome = refresh_expected_launch(
+            command.home,
+            target=target,
+            selection=_selection_key(args),
+            manifest=_launch_manifest(args, command, roster),
         )
-        write_bytes_atomic(expected_path, updated.encode().encode(), mode=0o600)
-        print(f"domain mirror: target {target}, refreshed config {prior.config} -> {generation}")
-    else:
-        print(f"domain mirror: target {target}, config {generation}")
+        if outcome == "rejected":
+            return 1
+        if outcome == "refreshed":
+            components = {
+                component: state
+                for component, state in prior.components.items()
+                if state != "selected"
+            }
+            components.update({spec.session: "selected" for spec in roster if spec.identity_probe})
+            updated = DomainReceipt(
+                prior.target,
+                prior.scope,
+                generation,
+                prior.schema,
+                prior.applied,
+                components,
+            )
+            write_bytes_atomic(expected_path, updated.encode().encode(), mode=0o600)
+            print(
+                f"domain mirror: target {target}, refreshed config {prior.config} -> {generation}"
+            )
+            return 0
+    print(f"domain mirror: target {target}, config {generation}")
     return 0
 
 

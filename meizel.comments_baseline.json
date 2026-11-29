@@ -1970,7 +1970,7 @@
   "cli/tests/fleet_update/test_fleet_update_recovery.py": 3,
   "cli/tests/fleet_update/test_fleet_update_roster.py": 2,
   "cli/tests/fleet_update/test_fleet_update_run.py": 7,
-  "cli/tests/fleet_update/test_fleet_update_verify.py": 5,
+  "cli/tests/fleet_update/test_fleet_update_verify.py": 1,
   "cli/tests/guards/checkout_guard_child.py": 1,
   "cli/tests/guards/command_runtime_child.py": 2,
   "cli/tests/guards/launcher_context_child.py": 1,
