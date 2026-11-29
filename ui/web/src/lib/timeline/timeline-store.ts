@@ -9,6 +9,8 @@
 
 import { create } from "zustand";
 
+import type { BackendTimelineItem } from "../contracts/types";
+
 import {
   announceBeforeCompactDisplayChange,
   canonicalCoversBuffer,
@@ -56,6 +58,28 @@ function announceCompactDisplayChange(
     buffer: state.compactBuffer,
     rankShift,
   });
+}
+
+function hasLiveClockItem(items: readonly BackendTimelineItem[]): boolean {
+  return items.some(
+    (it) =>
+      (it.reasoningStartedAt != null && it.reasoning_ms == null) ||
+      it.codeStartedAt != null ||
+      (it.kind === "agent_code" && it.activity_pending === true && it.code_elapsed_ms == null) ||
+      (it.execStartedAt != null && it.exec_ms == null) ||
+      (it.kind === "code_output" && it.payload === "" && it.exec_ms == null) ||
+      isLiveOverlayId(it.item_id),
+  );
+}
+
+function settleTimelineItems(items: BackendTimelineItem[], nowMs: number): BackendTimelineItem[] {
+  const hasLiveClock = hasLiveClockItem(items);
+  const cleaned = dropLiveOverlays(items).filter(
+    (it) => !it.llmWaiting && !(it.kind === "code_output" && it.payload === "" && it.exec_ms == null),
+  );
+  return hasLiveClock
+    ? freezeExecClocks(clearCodeClocks(freezeReasoningClocks(cleaned, nowMs), nowMs), nowMs)
+    : cleaned;
 }
 
 export const useTimelineStore = create<TimelineState>()((set, get) => ({
@@ -183,7 +207,7 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
     }
   },
 
-  reloadSnapshot: (snapshot, msg_count, hasMoreOlder, currentEpoch = null) => {
+  reloadSnapshot: (snapshot, msg_count, hasMoreOlder, currentEpoch = null, settleNowMs) => {
     let applied = false;
     set((s) => {
       // A compact changes item coordinates. During the reset window only
@@ -193,6 +217,7 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
         return { hasMoreOlder };
       }
       applied = true;
+      const settling = settleNowMs !== undefined;
       const snapshotIds = new Set(snapshot.map((it) => it.item_id));
       const disjointGap = !crossedCompact && hasDisjointSnapshotGap(s.items, snapshot, hasMoreOlder);
       const held = s.turnActive || s.turnRunning ? s.items : dropLiveOverlays(s.items);
@@ -207,6 +232,7 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
         msg_count,
         s.streamingIds,
       );
+      const items = settling ? settleTimelineItems(merged, settleNowMs) : merged;
       const epoch = crossedCompact ? s.compactEpoch + 1 : s.compactEpoch;
       const pendingBuffer = crossedCompact && s.activeThreadId !== null
         ? captureCompactTransition(s.items, s.compactBuffer, s.activeThreadId, epoch, true)
@@ -214,14 +240,16 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
           ? { ...s.compactBuffer, tailReady: true }
           : null;
       const compactBuffer = pendingBuffer &&
-        (canonicalCoversBuffer(pendingBuffer, merged) || !hasMoreOlder)
+        (canonicalCoversBuffer(pendingBuffer, items) || !hasMoreOlder)
           ? null
           : pendingBuffer;
       announceCompactDisplayChange(s, compactBuffer, crossedCompact ? 1 : 0);
       return {
         // committed ids drop out of streamingIds; still-streaming ones stay
-        streamingIds: new Set([...s.streamingIds].filter((id) => !snapshotIds.has(id))),
-        items: merged,
+        streamingIds: settling
+          ? new Set<string>()
+          : new Set([...s.streamingIds].filter((id) => !snapshotIds.has(id))),
+        items,
         snapshotReady: true,
         compactEpoch: epoch,
         compactBuffer,
@@ -233,7 +261,16 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
         // A cold snapshot seeds a view; only an existing view needs retention.
         compactReplaceSeq: crossedCompact && s.items.length > 0 ? s.compactReplaceSeq + 1 : s.compactReplaceSeq,
         compactReplaceAgent: crossedCompact && s.items.length > 0 ? s.activeThreadId : s.compactReplaceAgent,
-        liveCompact: retireLiveCompact(s.liveCompact, merged),
+        liveCompact: retireLiveCompact(s.liveCompact, items),
+        ...(settling
+          ? {
+              turnActive: false,
+              turnRunning: false,
+              arrivedInboundIds: [],
+              streamingCode: false,
+              liveAnchorAt: 0,
+            }
+          : {}),
       };
     });
     return applied;
@@ -339,24 +376,10 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
 
   settleTurn: (nowMs = 1) => {
     set((s) => {
-      const hasLiveClock = s.items.some(
-        (it) =>
-          (it.reasoningStartedAt != null && it.reasoning_ms == null) ||
-          it.codeStartedAt != null ||
-          (it.kind === "agent_code" && it.activity_pending === true && it.code_elapsed_ms == null) ||
-          (it.execStartedAt != null && it.exec_ms == null) ||
-          (it.kind === "code_output" && it.payload === "" && it.exec_ms == null) ||
-          isLiveOverlayId(it.item_id),
-      );
+      const hasLiveClock = hasLiveClockItem(s.items);
       if (!s.turnActive && !s.turnRunning && s.arrivedInboundIds.length === 0 && !s.streamingCode && s.streamingIds.size === 0 && !hasLiveClock && s.liveAnchorAt === 0) {
         return {};
       }
-      const cleaned = dropLiveOverlays(s.items).filter(
-        (it) => !it.llmWaiting && !(it.kind === "code_output" && it.payload === "" && it.exec_ms == null),
-      );
-      const items = hasLiveClock
-        ? freezeExecClocks(clearCodeClocks(freezeReasoningClocks(cleaned, nowMs), nowMs), nowMs)
-        : cleaned;
       return {
         turnActive: false,
         turnRunning: false,
@@ -364,7 +387,7 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
         streamingCode: false,
         streamingIds: new Set(),
         liveAnchorAt: 0,
-        items,
+        items: settleTimelineItems(s.items, nowMs),
       };
     });
   },

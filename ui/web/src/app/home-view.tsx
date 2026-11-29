@@ -110,7 +110,7 @@ type TimelineViewState = Pick<
   | "error"
   | "isFetching"
   | "retryTimeline"
-> & Partial<Pick<UseTimelineResult, "cancelBackgroundOlderLoad">>;
+> & Partial<Pick<UseTimelineResult, "cancelBackgroundOlderLoad" | "settlingIdle">>;
 
 // meiva:note
 // Every field is one source's value, read once by the route: a hook's result narrowed to what the
@@ -408,6 +408,7 @@ function HomeContent({
     streamingCode,
     turnActive,
     awaitingPickup,
+    settlingIdle = false,
     hasMoreOlder,
     loadingOlder,
     readerLoadingOlder,
@@ -529,16 +530,27 @@ function HomeContent({
   }, [client, local.sends, sendText, sendUpload, updateSend]);
 
   const clockId = local.clock?.id;
+  const agentSends = useMemo(
+    () => local.sends.filter((send) => send.request.agentId === activeId),
+    [local.sends, activeId],
+  );
+  const localClockSettled = clockId !== undefined && (
+    items.some((item) => item.kind === "inbound_chat" && item.browser_send_id === clockId) ||
+    agentSends.some((send) => {
+      if (send.request.clientMessageId !== clockId || send.delivery.state !== "accepted" || send.delivery.inboundId == null) return false;
+      const inboundId = send.delivery.inboundId;
+      return items.some((item) => item.kind === "inbound_chat" && (item.source_inbound_id ?? item.inbound_id) === inboundId);
+    })
+  );
+  const localClockDone = localClockSettled && !agentBusy && !awaitingPickup && !settlingIdle;
+  const activeClockId = localClockDone ? undefined : clockId;
   const projection = useMemo(() => projectLocalSends(
-    items, pendingMessages, local.sends.filter((send) => send.request.agentId === activeId), clockId,
-  ), [items, pendingMessages, local.sends, activeId, clockId]);
+    items, pendingMessages, agentSends, activeClockId,
+  ), [items, pendingMessages, agentSends, activeClockId]);
   const visiblePendingMessages = useMemo(
     () => withoutTimelineDuplicates(projection.pending, items),
     [projection.pending, items],
   );
-  const localClockSettled = clockId !== undefined &&
-    (projection.canonical.has(clockId) || items.some((item) => item.browser_send_id === clockId));
-  const localClockDone = localClockSettled && !agentBusy && !awaitingPickup;
   const workingStartedAt = localClockDone ? undefined : local.clock?.startedAt;
   useEffect(() => {
     if (projection.canonical.size > 0) retireSends(projection.canonical);

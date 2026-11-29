@@ -146,7 +146,6 @@ export function useTimelineGroupWindow({
   threadKey,
   turnOverrides,
   turnActive,
-  workingStartedAt,
   viewportRef,
   contentRef,
   isFollowing,
@@ -159,7 +158,6 @@ export function useTimelineGroupWindow({
   threadKey: string | undefined;
   turnOverrides: ReadonlyMap<string, boolean>;
   turnActive: boolean;
-  workingStartedAt?: number;
   viewportRef: RefObject<HTMLElement | null>;
   contentRef: RefObject<HTMLDivElement | null>;
   isFollowing: () => boolean;
@@ -170,8 +168,8 @@ export function useTimelineGroupWindow({
   const expandWorkingBlock = settings["display.expand_working_block"] === true;
 
   const groups = useMemo(
-    () => groupTimelineSegments(canonicalItems, compactBuffer, currentItems),
-    [canonicalItems, compactBuffer, currentItems],
+    () => groupTimelineSegments(canonicalItems, compactBuffer, currentItems, turnActive),
+    [canonicalItems, compactBuffer, currentItems, turnActive],
   );
 
   const bufferEpoch = compactBuffer?.epoch;
@@ -188,10 +186,7 @@ export function useTimelineGroupWindow({
     setTurnKeySnapshot(activeTurnKeys);
   }
 
-  const workingGroup = workingStartedAt === undefined ? -1 :
-    groups.findIndex((group) => group.kind === "turn" && group.prompt?.item.startsLocalWork);
-  const lastServerGroup = groups.findLastIndex((group) => group.kind === "turn" || !group.member.item.localSend);
-  const activeGroup = workingGroup >= 0 ? workingGroup : lastServerGroup;
+  const activeGroup = groups.findLastIndex((group) => group.kind === "turn" || !group.member.item.localSend);
   const groupEntries = useMemo<GroupEntry[]>(() => groups.map((group, index) => {
     const groupKey = activeTurnKeys.turnOverrideKeys[index];
     const virtualKey = activeTurnKeys.virtualKeys[index];

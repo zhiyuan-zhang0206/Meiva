@@ -157,8 +157,13 @@ position. A settled direct reply leaves no Worked row, live, after idle, and
 after reload. An external harness's live overlay reply and the transcript row
 that retires it render in the same slot.
 
-Observable reasoning and tools keep the slot as the expandable Work group, and
-the reply follows it. Once the reply settles, Worked uses the union of recorded
+Observable reasoning, tools, and system notes keep the slot as the expandable
+Work group, and the reply follows it. The group leaves live Working and settles
+to Context or Worked in the same commit as the first drawable reply text, rather
+than waiting for idle. When roster status leaves running before the final reply
+lands over SSE, idle settlement waits for the post-idle timeline fetch so the
+reply and turn settlement apply in one store update with no blank gap or empty
+Context flash. Once the reply settles, Worked uses the union of recorded
 provider and tool execution intervals when the native runner supplies them.
 This excludes queue time, gaps, and duplicates where one provider call produced
 several rows. Other detail blocks, including every external harness, retain the

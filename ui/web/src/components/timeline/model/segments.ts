@@ -39,6 +39,7 @@ export function groupTimelineSegments(
   canonicalItems: readonly BackendTimelineItem[],
   compactBuffer: CompactTransitionBuffer | null = null,
   currentItems: readonly BackendTimelineItem[] = canonicalItems,
+  showLocalWork = true,
 ): RankedTimelineGroup[] {
   const ranked: RankedTimelineItem[] = compactBuffer
     ? [
@@ -72,7 +73,7 @@ export function groupTimelineSegments(
     prompt = null;
     if (run.length === 0) {
       if (answer !== undefined) return owner ?? undefined;
-      if (owner?.item.startsLocalWork) {
+      if (showLocalWork && owner?.item.startsLocalWork) {
         groups.splice(workIndex, 0, { kind: "turn", members: [], summary: summarizeTurn([]), prompt: owner });
       }
       return undefined;

@@ -120,6 +120,33 @@ describe("detail-block duration display", () => {
     expect(screen.getByTestId("card-toggle")).toBeTruthy();
   });
 
+  it("settles a system-note work block to Context in the same commit as the first drawable reply and never flashes Context when empty", () => {
+    const sentAt = Date.now() - 2_000;
+    const prompt = {
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "42.0", payload: "hi" }),
+      browser_send_id: "web-send:sysnote", startsLocalWork: true,
+    };
+    const note = makeItem({ kind: "system_marker", source: "skill_recall", item_id: "43.0", payload: "Loaded skill" });
+    const partialReply = { ...makeItem({ kind: "agent_chat", item_id: "44.1", payload: "READY" }), partial: true };
+    const { rerender } = render(<TimelineView items={[prompt]} turnActive workingStartedAt={sentAt} />);
+    const slot = screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]");
+
+    rerender(<TimelineView items={[prompt, note]} turnActive workingStartedAt={sentAt} />);
+    expect(screen.getByTestId("turn-toggle").closest("[data-virtual-group]")).toBe(slot);
+    expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 2s");
+
+    rerender(<TimelineView items={[prompt, note, partialReply]} turnActive workingStartedAt={sentAt} />);
+    expect(screen.getByTestId("turn-toggle").closest("[data-virtual-group]")).toBe(slot);
+    expect(screen.getByTestId("turn-toggle").textContent).toBe("Context");
+    expect(screen.queryByText(/Working for/)).toBeNull();
+    expect(screen.getByText("READY")).toBeTruthy();
+
+    rerender(<TimelineView items={[prompt]} turnActive={false} />);
+    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+    expect(screen.queryByTestId("worked-activity-window")).toBeNull();
+    expect(screen.queryByTestId("turn-toggle")).toBeNull();
+  });
+
   it("keeps the same Work group when public reasoning replaces the wait, then counts actual work once", () => {
     const sentAt = Date.now() - 3_000;
     const outbound = {
