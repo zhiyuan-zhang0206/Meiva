@@ -17,7 +17,6 @@ export interface GroupEntry {
   groupKey: string;
   virtualKey: string;
   isLiveTurn: boolean;
-  isLastTurn: boolean;
   runExpanded: boolean;
 }
 
@@ -190,16 +189,15 @@ export function useTimelineGroupWindow({
   const groupEntries = useMemo<GroupEntry[]>(() => groups.map((group, index) => {
     const groupKey = activeTurnKeys.turnOverrideKeys[index];
     const virtualKey = activeTurnKeys.virtualKeys[index];
-    const isLastTurn = index === activeGroup;
     // meiva:note
     // Manual toggles take precedence over the live expansion preference,
     // including when the turn settles.
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-    const isLiveTurn = group.kind === "turn" && isLastTurn && turnActive;
-    const runExpanded = group.kind === "turn" && group.members.some((m) => !m.item.llmWaiting) && (turnOverrides.has(groupKey)
+    const isLiveTurn = group.kind === "turn" && index === activeGroup && turnActive;
+    const runExpanded = group.kind === "turn" && group.hasDetails && (turnOverrides.has(groupKey)
       ? (turnOverrides.get(groupKey) ?? false)
       : isLiveTurn && expandWorkingBlock);
-    return { group, groupKey, virtualKey, isLiveTurn, isLastTurn, runExpanded };
+    return { group, groupKey, virtualKey, isLiveTurn, runExpanded };
   }), [groups, activeTurnKeys, turnOverrides, turnActive, expandWorkingBlock, activeGroup]);
 
   const renderedRows = groupEntries.reduce(
@@ -352,7 +350,7 @@ export function TimelineGroupList({
         <div data-timeline-spacer="before" style={{ height: virtualRange.before }} aria-hidden="true" />
       ) : null}
       <LiveClockGate value={turnActive}>
-        {groupEntries.slice(virtualRange.start, virtualRange.end).map(({ group, groupKey, virtualKey, isLiveTurn, isLastTurn, runExpanded }, offset) => {
+        {groupEntries.slice(virtualRange.start, virtualRange.end).map(({ group, groupKey, virtualKey, isLiveTurn, runExpanded }, offset) => {
           const renderedGroup = (() => {
             if (group.kind === "single") {
               const { item, index, source, rank } = group.member;
@@ -380,10 +378,10 @@ export function TimelineGroupList({
                 memberRanks={group.members.map((m) => `${m.rank}:${m.item.item_id}`)}
                 memberSources={group.members.map((m) => `${m.source}:${m.rank}:${m.item.item_id}`)}
                 summary={group.summary}
-                hasDetails={group.members.some((member) => !member.item.llmWaiting)}
+                hasDetails={group.hasDetails}
                 expanded={runExpanded}
                 onToggle={toggleTurn}
-                turnActive={turnActive && isLastTurn}
+                turnActive={isLiveTurn}
                 lastEventAt={lastEventAt}
                 workingStartedAt={liveStartedAt}
                 liveWindow={isLiveTurn}

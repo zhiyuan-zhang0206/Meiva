@@ -307,10 +307,12 @@ describe("detail-block duration display", () => {
     expect(runToggle().textContent).toContain("Working");
     expect(runToggle().closest("[data-turn-header]")?.textContent).toContain("1 turn");
   });
-  it("folds llmWaiting keepalive into the active turn as Thinking without spawning an extra block", () => {
+  it.each([
+    ["model keepalive", { llmWaiting: true, partial: true, reasoningStartedAt: 1 }],
+    ["empty reasoning start", { reasoningStartedAt: 1 }],
+  ])("shows a %s as an inline status until there are steps to expand", (_label, placeholder) => {
     setUserSettings({ "display.expand_working_block": true });
-    const now = Date.now();
-    const { container } = render(
+    render(
       <TimelineView
         turnActive
         items={[
@@ -319,18 +321,15 @@ describe("detail-block duration display", () => {
             item_id: "2.0",
             kind: "agent_reasoning",
             payload: "",
-            llmWaiting: true,
-            partial: true,
-            reasoningStartedAt: now - 2_000,
+            ...placeholder,
           }),
         ]}
       />,
     );
-    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
-    expect(container.querySelectorAll("[data-turn-id]")).toHaveLength(1);
-    expect(runToggle().textContent).toContain("Working for");
-    expect(screen.getByTestId("card-toggle").textContent).toContain("Thinking for");
-    expect(container.textContent).not.toContain("Waiting for model");
+    const pending = screen.getByTestId("pending-live-activity-window");
+    expect(pending.textContent).toContain("Working for");
+    expect(pending.querySelector("button, [aria-expanded]")).toBeNull();
+    expect(screen.queryByTestId("turn-toggle")).toBeNull();
   });
   it("a system-only active turn below 1s renders 'Working for 1s'", () => {
     render(

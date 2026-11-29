@@ -32,6 +32,16 @@ The collapsed turn strip shows a single status line. Expanded turns show the cou
 
 **A queued message is not work in progress.** `inbound_arrived` makes `turnActive` true at once (the composer must turn into Stop), but the message then sits in the pending strip until the agent claims it and it reaches the timeline — for an external harness, until the provider acknowledges it. The fold also tracks `turnRunning` (set only by the agent's own `*_start` / `llm_keepalive` events, cleared at turn end) and the inbound ids that arrived while no turn ran. `awaitingPickup` is true while no turn runs and none of those ids is on the timeline yet; Home then hands `TimelineView` `turnActive = false`, so neither the `PendingLiveActivityWindow` (which would sit under an older prompt and count from its `created_at`) nor the last `TurnBlock` (which would light up although it finished long ago) presents work. Any one arrived message on the timeline makes it the turn's trigger even while later ones still queue, and a turn that is really running (`turnRunning`) stays lit when more messages queue behind it. After a reload nothing is known about queued messages, so the roster's `running` status alone presents work as before. `tests/e2e/visual/test_pending_pickup.py` drives the scripted stream through arrival and claim in a real browser, for an empty timeline, a stale last prompt and an earlier work block.
 
+The disclosure requires a visible detail row. Model keepalives, empty reasoning
+starts, code starts without a tool name or content, and empty output without
+execution evidence supply timing or a pending status only. Before a reply the
+active block can show that status as an inline row. After a visible reply, a
+trailing run with only those placeholders adds no row, even while the harness
+stays running for background work. The reply and earlier details remain
+readable. A new input, a return the parent receives, or fresh parent steps can
+present work again. The timeline does not infer a background task or its phase
+from the agent's running status.
+
 The work-block timer sums the active segments inside the block while excluding
 inter-turn idle gaps (user ruling 2026-11-22; derived purely on the frontend
 from timeline items, with no backend sidecars):

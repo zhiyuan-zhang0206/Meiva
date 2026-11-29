@@ -13,6 +13,52 @@ afterEach(cleanupTimelineTest);
 describe("work block expansion", () => {
   const runToggle = () => screen.getByTestId("turn-toggle");
 
+  it("keeps parent work and reply visible through a background wait and opens a new live block after the return", () => {
+    const prompt = makeItem({ item_id: "h1.0", kind: "inbound_chat", source: "user", payload: "Check the build" });
+    const tools = [
+      makeItem({ item_id: "h2.0", kind: "agent_code", source: "invoke_subagent", payload: '{"task":"Verify build"}' }),
+      makeItem({ item_id: "h2.1", kind: "agent_code", source: "run_command", payload: '{"command":"pnpm build"}' }),
+    ];
+    const answer = makeItem({ item_id: "h3.0", kind: "agent_chat", payload: "I'll report when the build finishes." });
+    const wait = { ...makeItem({ item_id: "h4.0", kind: "agent_reasoning", payload: "" }), llmWaiting: true };
+    const output = makeItem({ item_id: "h4.1", kind: "code_output", payload: "" });
+    const receipt = makeItem({ item_id: "h5.0", kind: "system_marker", source: "background_task", payload: "The build passed." });
+    const reasoning = makeItem({ item_id: "h6.0", kind: "agent_reasoning", payload: "Check the returned build summary" });
+    const { rerender, unmount } = render(<TimelineView turnActive items={[prompt, ...tools]} threadKey="parent" />);
+    expect(runToggle().textContent).toContain("Working for");
+    fireEvent.click(runToggle());
+    revealCollapsedCards();
+    expect(screen.getByText(/Verify build/)).toBeTruthy();
+    expect(screen.getByText(/pnpm build/)).toBeTruthy();
+
+    const answered = [prompt, ...tools, answer];
+    for (const items of [answered, [...answered, wait], [...answered, { ...wait, llmWaiting: undefined }, output]]) {
+      rerender(<TimelineView turnActive items={items} threadKey="parent" />);
+      expect(screen.getByText(answer.payload)).toBeTruthy();
+      expect(screen.getByText(/Verify build/)).toBeTruthy();
+      expect(screen.queryByText(/Working for/)).toBeNull();
+      expect(runToggle().getAttribute("aria-expanded")).toBe("true");
+    }
+
+    const resumed = [...answered, receipt, reasoning];
+    rerender(<TimelineView turnActive items={resumed} threadKey="parent" />);
+    const active = screen.getByRole("button", { name: /Working for/ });
+    expect(active.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(active);
+    revealCollapsedCards();
+    expect(screen.getByText(receipt.payload)).toBeTruthy();
+    expect(screen.getByText(reasoning.payload)).toBeTruthy();
+
+    rerender(<TimelineView items={[]} threadKey="another-agent" />);
+    expect(screen.queryByText(/Working for/)).toBeNull();
+    rerender(<TimelineView items={resumed} threadKey="parent" />);
+    expect(screen.queryByText(/Working for/)).toBeNull();
+    unmount();
+    render(<TimelineView items={resumed} threadKey="parent" />);
+    expect(screen.queryByText(/Working for/)).toBeNull();
+    expect(screen.getAllByTestId("turn-toggle").map((toggle) => toggle.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
+  });
+
   it("contains a streamed SSE error as a collapsed card before and after committing the timeline", () => {
     const items = applySystemEvent([], { role: "error", agent_id: 405, content: "SSE failure retained" }, 1000);
     const { rerender } = render(<TimelineView turnActive items={items} />);
