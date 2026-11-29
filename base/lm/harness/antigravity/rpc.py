@@ -10,6 +10,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from functools import partial
 from http.client import HTTPException, HTTPResponse
+from itertools import islice
 from pathlib import Path
 
 import httpx
@@ -17,6 +18,7 @@ import psutil
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.lm.harness.antigravity.trajectory import RunStatus, Trajectory, parse_trajectory
 
 __all__ = [
     "AGY_VERSION_PREMISE",
@@ -259,3 +261,49 @@ def antigravity_rpc(
             f"Antigravity {method} returned an invalid HTTP response: {exc}"
         ) from exc
     return _rpc_object(method, raw)
+
+
+async def read_trajectory(
+    server: AntigravityServer, conversation_id: str, *, timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS
+) -> Trajectory:
+    return parse_trajectory(
+        await antigravity_rpc_async(
+            "GetCascadeTrajectory", {"cascadeId": conversation_id}, server=server, timeout=timeout
+        )
+    )
+
+
+async def probe_descendant(server: AntigravityServer, child: str, timeout: float) -> bool:
+    try:
+        snap = await read_trajectory(server, child, timeout=timeout)
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return snap.status is RunStatus.RUNNING or snap.has_live_steps()
+
+
+async def first_live_descendant(
+    server: AntigravityServer,
+    candidates: tuple[str, ...],
+    *,
+    concurrency: int,
+    timeout: float,
+    current: Callable[[], bool],
+) -> str | None:
+    children = iter(candidates)
+    async with asyncio.TaskGroup() as probes:
+
+        async def probe(child: str) -> str | None:
+            return child if await probe_descendant(server, child, timeout) else None
+
+        pending = {probes.create_task(probe(child)) for child in islice(children, concurrency)}
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            live = next((child for task in done if (child := task.result()) is not None), None)
+            if live is not None or not current():
+                for task in pending:
+                    _ = task.cancel()
+                return live
+            pending.update(
+                probes.create_task(probe(child)) for child in islice(children, len(done))
+            )
+    return None

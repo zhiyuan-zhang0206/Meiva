@@ -328,9 +328,8 @@ async def test_confirmed_child_is_probed_first_on_the_next_sample(tmp_path: Path
     try:
         probe = asyncio.create_task(harness.session.waiting_on_background(turns))
         await harness.wait_for_marker("rpc-control/seen-slow")
-        assert not (control / "seen-live").exists()
-        (control / "release-slow").touch()
         await harness.wait_for_marker("rpc-control/seen-live")
+        (control / "release-slow").touch()
         (control / "release-live").touch()
         assert await asyncio.wait_for(probe, timeout=1)
 
@@ -417,6 +416,7 @@ async def test_cancelling_background_wait_propagates_during_child_probe(tmp_path
     "field",
     [
         "max_idle_descendant_probes",
+        "descendant_rpc_concurrency",
         "descendant_rpc_timeout_seconds",
         "background_wait_probe_interval_seconds",
     ],
@@ -432,7 +432,7 @@ def test_background_probe_bounds_require_positive_numbers(
 async def test_child_rpc_timeout_makes_room_for_the_next_candidate(tmp_path: Path) -> None:
     control = tmp_path / "rpc-control"
     control.mkdir()
-    slow = {"slow": trajectory_summary("conv-acp", running=True)}
+    slow = {f"slow-{i}": trajectory_summary("conv-acp", running=True) for i in range(4)}
     for child in slow:
         (control / f"block-{child}").touch()
     write_summaries(tmp_path, {**slow, "live": trajectory_summary("conv-acp")})

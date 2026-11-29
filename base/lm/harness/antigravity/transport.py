@@ -21,14 +21,15 @@ from base.lm.harness.antigravity.rpc import (
     AntigravityServer,
     antigravity_rpc_async,
     find_process_rpc_server,
+    first_live_descendant,
+    probe_descendant,
+    read_trajectory,
 )
 from base.lm.harness.antigravity.timing_store import store_timings
 from base.lm.harness.antigravity.trajectory import (
-    RunStatus,
     Trajectory,
     descendant_ids,
     is_unkilled_descendant,
-    parse_trajectory,
     trajectory_summaries,
 )
 from base.lm.harness.antigravity.transcript.window import session_file
@@ -415,7 +416,7 @@ class AgyTransport:
     # and child-step statuses while stdout is silent. An unexpected shape raises `AgyInterfaceError`.
     async def trajectory(self, *, conversation_id: str | None = None) -> Trajectory:
         server, target_conversation = await self._rpc_target(conversation_id)
-        trajectory = await _read_trajectory(server, target_conversation)
+        trajectory = await read_trajectory(server, target_conversation)
         try:
             record = self._timing_record(target_conversation)
             if record is not None:
@@ -484,7 +485,7 @@ class AgyTransport:
         try:
             async with asyncio.timeout(LIVE_SUBMIT_TIMEOUT_SECONDS):
                 server, target = await self._rpc_target(target)
-                parent = await _read_trajectory(server, target)
+                parent = await read_trajectory(server, target)
                 if self._probe_current(key):
                     idle = parent.is_idle_without_planner()
                     self._remember_parent(key, idle=idle)
@@ -534,7 +535,7 @@ class AgyTransport:
             return until
         if not await self._has_live_descendant(key, server, target) or not self._probe_current(key):
             return None
-        parent = await _read_trajectory(server, target)
+        parent = await read_trajectory(server, target)
         if not self._probe_current(key):
             return None
         idle = parent.is_idle_without_planner()
@@ -556,16 +557,27 @@ class AgyTransport:
             and is_unkilled_descendant(summaries, parent, cached[1])
             else None
         )
-        candidates = descendant_ids(
-            summaries, parent, self._config.max_idle_descendant_probes, skip=previous
-        )
-        for child in candidates if previous is None else (previous, *candidates):
-            if not self._probe_current(key):
-                return False
-            if await _probe_descendant(server, child, self._config.descendant_rpc_timeout_seconds):
-                self._last_live_descendant = (parent, child)
-                return True
-        return False
+        timeout = self._config.descendant_rpc_timeout_seconds
+        if not self._probe_current(key):
+            return False
+        if previous is not None and await probe_descendant(server, previous, timeout):
+            child = previous
+        elif self._probe_current(key):
+            child = await first_live_descendant(
+                server,
+                descendant_ids(
+                    summaries, parent, self._config.max_idle_descendant_probes, skip=previous
+                ),
+                concurrency=self._config.descendant_rpc_concurrency,
+                timeout=timeout,
+                current=lambda: self._probe_current(key),
+            )
+        else:
+            return False
+        if child is None or not self._probe_current(key):
+            return False
+        self._last_live_descendant = (parent, child)
+        return True
 
     async def _rpc_target(self, conversation_id: str | None) -> tuple[AntigravityServer, str]:
         process = self._require_process()
@@ -773,21 +785,3 @@ class AgyTransport:
         if self._process is None:
             raise TransportClosedError("agy transport is not started")
         return self._process
-
-
-async def _read_trajectory(
-    server: AntigravityServer, conversation_id: str, *, timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS
-) -> Trajectory:
-    return parse_trajectory(
-        await antigravity_rpc_async(
-            "GetCascadeTrajectory", {"cascadeId": conversation_id}, server=server, timeout=timeout
-        )
-    )
-
-
-async def _probe_descendant(server: AntigravityServer, child: str, timeout: float) -> bool:
-    try:
-        snap = await _read_trajectory(server, child, timeout=timeout)
-    except (OSError, RuntimeError, ValueError):
-        return False
-    return snap.status is RunStatus.RUNNING or snap.has_live_steps()

@@ -45,6 +45,7 @@ class AntigravityConfig:
     prompt_write_seconds: float = 5.0
     background_reply_seconds: float = BACKGROUND_REPLY_SECONDS
     max_buffered_events: int = 256
+    descendant_rpc_concurrency: int = 4
     descendant_rpc_timeout_seconds: float = 1.5
     max_idle_descendant_probes: int = 8
     background_wait_probe_interval_seconds: float = 2.0
@@ -54,11 +55,12 @@ class AntigravityConfig:
     max_schedule_timer_seconds: float = UNBOUNDED_SCHEDULE_SECONDS
 
     def __post_init__(self) -> None:
-        count = self.max_idle_descendant_probes
-        if type(count) is not int or count <= 0:
-            raise ValueError(
-                f"max_idle_descendant_probes must be a positive integer, got {count!r}"
-            )
+        for name, count in (
+            ("descendant_rpc_concurrency", self.descendant_rpc_concurrency),
+            ("max_idle_descendant_probes", self.max_idle_descendant_probes),
+        ):
+            if type(count) is not int or count <= 0:
+                raise ValueError(f"{name} must be a positive integer, got {count!r}")
         for name, seconds in (
             ("descendant_rpc_timeout_seconds", self.descendant_rpc_timeout_seconds),
             ("background_wait_probe_interval_seconds", self.background_wait_probe_interval_seconds),
