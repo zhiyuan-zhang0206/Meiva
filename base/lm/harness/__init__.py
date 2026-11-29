@@ -20,6 +20,7 @@ from base.lm.harness.delivery import (
 from base.lm.harness.engine import (
     BackgroundWaitReporting,
     EventSubscription,
+    ForegroundIdleReporting,
     HarnessSession,
     HarnessTurn,
     SilenceFloorReporting,
@@ -99,6 +100,7 @@ __all__ = [
     "EntryPoint",
     "EventSubscription",
     "FileSessionRegistry",
+    "ForegroundIdleReporting",
     "Handoff",
     "HarnessBridge",
     "HarnessCause",

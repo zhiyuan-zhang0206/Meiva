@@ -69,6 +69,27 @@ def _live_child(tmp_path: Path) -> None:
     _trajectory(tmp_path / "trajectory-child.json", running=True)
 
 
+async def test_foreground_idle_checks_only_the_live_parent(tmp_path: Path) -> None:
+    _live_child(tmp_path)
+    control = tmp_path / "rpc-control"
+    control.mkdir()
+    (control / "block-child").touch()
+    harness, turns, _ = await _start_wait(tmp_path)
+    try:
+        session = harness.session
+        assert await asyncio.wait_for(session.foreground_idle(turns), timeout=1)
+        assert not (control / "seen-child").exists()
+        assert not await session.foreground_idle(["another-turn"])
+        _trajectory(tmp_path / "trajectory.json", "PLANNER_RESPONSE")
+        assert not await session.foreground_idle(turns)
+        _trajectory(tmp_path / "trajectory.json", running=True)
+        assert not await session.foreground_idle(turns)
+    finally:
+        (control / "release-child").touch()
+        await harness.stop()
+    assert not await harness.session.foreground_idle(turns)
+
+
 @pytest.mark.parametrize("activity", ["stdout", "schedule"])
 async def test_parent_activity_refreshes_wait_within_the_same_prompt(
     tmp_path: Path, activity: str

@@ -26,6 +26,7 @@ from agent.graph.claim.harness_read_sink import ReadTimelineSink, SessionFileLoo
 from agent.graph.claim.harness_turn import harness_turn_node, run_harness_turn
 from agent.graph.claim.tests.harness_support import (
     FakeEngine,
+    ProbeTimers,
     RuntimeFixture,
     completed,
     in_a_turn,
@@ -36,6 +37,7 @@ from agent.graph.claim.tests.harness_support import (
     row_status,
     silent_engine,
     wait_until,
+    with_virtual_clock,
 )
 from agent.graph.claim.tests.harness_support import harness_runtime as harness_runtime
 from agent.graph.claim.tests.test_harness_turn import config, runtime
@@ -93,6 +95,8 @@ async def _stop_a_running_turn(
     agent_id = agent_row(db_conn)
     work = insert_row(db_conn, agent_id, "chat", "user", "work")
     engine = silent_engine()
+    engine.parent_idle = True
+    timers = ProbeTimers(start=100.0)
     rt = runtime(
         engine,
         ops_pool=aops_pool,
@@ -102,12 +106,18 @@ async def _stop_a_running_turn(
         event_bus=event_bus,
     )
     async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+        node = tasks.create_task(
+            harness_turn_node(AgentState(), with_virtual_clock(rt, timers), config(agent_id))
+        )
         await wait_until(lambda: bool(engine.delivered), "delivery")
         engine.emit(
             TurnStarted("t1", TurnOrigin.INPUT, (input_key(work),), 1),
             InputInContext(input_key(work), "t1", 1),
+            AssistantText("t1", "MEIVA_DISPLAY_TO_USER\nWaiting for background work."),
         )
+        await engine.background_probe_started.wait()
+        await timers.advance_and_probe(engine, 1000.0)
+        assert not node.done()
         control = insert_row(db_conn, agent_id, "interrupt", "user", "")
         note = insert_row(db_conn, agent_id, "system_note", "user", _NOTE, payload=payload)
         await wait_until(lambda: engine.interrupts == 1, "the foreground interrupts")

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Coroutine, Sequence
 from contextlib import asynccontextmanager, suppress
 from functools import partial
 from inspect import isawaitable
@@ -18,7 +18,7 @@ from agent.graph.interrupt import interruptible_model, subscribe_interrupt
 from base.agents.context import MeivaContext
 from base.agents.messages.inbound import InterruptScope
 from base.events.live.projection import Cancelled
-from base.lm.harness import BridgeEvent
+from base.lm.harness import BridgeEvent, ForegroundIdleReporting
 from base.lm.harness.engine import HarnessTurn, TurnEngine
 from base.log import logger
 
@@ -145,6 +145,33 @@ class TimelineNotifications:
                 event="harness_live_timeline_failed",
                 agent_id=self._agent_id,
             )
+
+
+async def probe_foreground_idle(
+    bridge: TurnEngine, turn_ids: Collection[str], changed: asyncio.Event, agent_id: int
+) -> bool:
+    if not isinstance(bridge, ForegroundIdleReporting):
+        return False
+
+    async def probe() -> bool:
+        try:
+            return await bridge.foreground_idle(turn_ids)
+        except Exception:
+            logger.opt(exception=True).warning(
+                "agent {agent_id}: parent planner state unavailable; keeping stall guard armed",
+                agent_id=agent_id,
+            )
+            return False
+
+    async with asyncio.TaskGroup() as tasks:
+        idle = tasks.create_task(probe())
+        wake = tasks.create_task(changed.wait())
+        _ = await asyncio.wait((idle, wake), return_when=asyncio.FIRST_COMPLETED)
+        _ = wake.cancel()
+        if changed.is_set():
+            _ = idle.cancel()
+            return False
+    return idle.result()
 
 
 async def await_foreground(

@@ -116,13 +116,18 @@ class ContextDigestKeeping(Protocol):
 # Structural silence/background-wait contracts on `HarnessSession`:
 # - `SilenceFloorReporting` returns the monotonic floor covering declared in-turn silent waits (e.g.
 #   Antigravity one-shot `schedule(DurationSeconds=...)` timers before a reply).
-# - `BackgroundWaitReporting` proves open turns are parked in reactive background wait with no active
-#   planner generation so adapters whose turns close on `TurnCompleted` (Claude Code, Codex) never
-#   exempt open turns from stall or crash reporting.
+# - `ForegroundIdleReporting` confirms that live open turns have no active foreground planner.
+#   Claude Code and Codex close their turns with `TurnCompleted` and do not report open-turn idleness.
+# - `BackgroundWaitReporting` confirms actual parked work for EOF settlement.
 # meiva:link agent/graph/docs/harness-foreground.md
 @runtime_checkable
 class SilenceFloorReporting(Protocol):
     def silence_floor_monotonic(self, turn_ids: Collection[str]) -> float | None: ...
+
+
+@runtime_checkable
+class ForegroundIdleReporting(Protocol):
+    def foreground_idle(self, turn_ids: Collection[str]) -> Awaitable[bool]: ...
 
 
 @runtime_checkable

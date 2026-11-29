@@ -144,25 +144,29 @@ is not detected; the facts above are the whole protection, and no process regist
 
 ## Halted turns
 
-A turn that stops before it delivered a reply halts the agent instead of failing it: the harness ran out of quota
-(HTTP 429, a usage limit), or the turn stalled, no event from the harness for the agent's
-`harness_turn_stall_seconds` (default 15 minutes) while an input it was handed or a turn it began remained in
-flight. Nothing in the protocol ends such a wait otherwise: the host's progress tick only says that the host
-process is alive, and `harness_turn` is exempt from the node stall probe. The stall clock is the last event read
-or the last handover; an event being written or waiting to be read counts as heard. Once every handed input has
-delivered a non-empty `AssistantText` reply (`can_wait_on_background`) **and** the live adapter explicitly proves
-the open turn is parked in silent background wait (`BackgroundWaitReporting.waiting_on_background()`, e.g.
-Antigravity's `GetCascadeTrajectory` reporting `CASCADE_RUN_STATUS_IDLE` with live background steps or an active
-schedule and no running planner step), the stall watchdog is disarmed so background commands, sub-agents, and
-timers may wait silently for as long as the underlying CLI process stays alive (if the process exits or EOFs in
-that confirmed state, the session is retired and the agent idles cleanly without `llm_turn_aborted` or a crash
-corpse mark). Multi-step foreground turns that emit intermediate `AssistantText` commentary before tools (in
-Claude Code, Codex, or Antigravity) stay protected: foreground tool/delta/reasoning activity re-arms
-`awaiting_reply`, Claude Code and Codex never report `BackgroundWaitReporting`, and an active `RUNNING` Antigravity
-turn reports `False`, so hangs still stall at 900s and mid-turn crashes still emit `llm_turn_aborted`. If a new
-input is later steered into a confirmed background-waiting turn, `_confirmed_background_wait` clears, the stall
-clock resets to the new input's handover, and only inputs from the new unanswered wave are eligible for requeue if
-it stalls or hits quota.
+A harness turn that runs out of quota or stalls halts the agent. The foreground
+watchdog measures `harness_turn_stall_seconds` (default 900 seconds) from the last
+harness event or input handover. Events being written or waiting to be read count
+as progress. The graph invocation owns this deadline because the host's progress
+tick measures host custody and `harness_turn` is exempt from the node stall probe.
+
+The live adapter can suspend the stall clock when every open turn has delivered
+an `AssistantText` reply and the foreground planner is idle
+(`ForegroundIdleReporting.foreground_idle()`). Antigravity checks the live parent
+trajectory. A running planner, an unavailable sample or an unanswered input
+keeps the watchdog armed. An explicit timer in the current input wave can set
+`silence_floor_monotonic()` to its due time even before the reply. Steer starts a
+fresh delivery wave and invalidates the previous wait and timer floor. The
+ordinary event reader and the inbound wake remain active during an idle wait.
+
+Clean EOF settlement requires its own evidence. For an open turn, all inputs
+must be settled and `waiting_on_background()` must already have confirmed that
+the idle planner parked real background work. That check runs alongside
+delivery and has no bearing on the stall clock. Foreground activity or a new
+handoff invalidates the confirmation. A known abnormal process exit always
+takes the abort path. Claude Code and Codex close turns with `TurnCompleted`
+and keep the watchdog armed while a turn is open. Idle TTL and LRU eviction
+read the session's independent [background work inventory](../../../base/lm/harness/docs/background-work.md).
 
 Both settle the same way (`harness_turn.py::_settle_halted_turn`, `harness_inbox.py::settle_halted_turn`): the
 session is retired (a stalled CLI cannot act on the inputs later), the turn's unanswered rows, those already marked
@@ -182,7 +186,7 @@ input when `has_delivered_output` is `False`, `harness_turn` also inspects the h
 `commit_reconciled` if still `claimed`, with a final timeline sink flush and `after_output=True` when nothing remains
 to requeue). Only inputs with no subsequent assistant text or tool call in the persisted transcript are safely
 handed back to `pending`. When an adapter knows
-an open turn awaiting a reply is legitimately silent (for example, Antigravity's explicit timed
+an open turn in the current input wave is legitimately silent (for example, Antigravity's explicit timed
 `schedule(DurationSeconds=...)` tool called before any reply), `TurnEngine.silence_floor_monotonic()` supplies the
 per-turn monotonic floor so the foreground stall watchdog waits until past the timer's due time without reaching
 into any adapter's tools.

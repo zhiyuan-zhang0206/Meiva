@@ -446,6 +446,14 @@ class AgyTransport:
         self._background_epoch += 1
         self._background_sample = None
 
+    async def foreground_idle(self, conversation_id: str | None) -> bool:
+        epoch = self._background_epoch
+        deadline = asyncio.get_running_loop().time() + LIVE_SUBMIT_TIMEOUT_SECONDS
+        async with asyncio.timeout_at(deadline):
+            server, target = await self._rpc_target(conversation_id)
+            parent = await self._parent_trajectory(server, target, deadline)
+        return self.alive and epoch == self._background_epoch and parent.is_idle_without_planner()
+
     async def background_wait(
         self,
         conversation_id: str | None,
@@ -483,9 +491,7 @@ class AgyTransport:
         self, conversation_id: str | None, has_scheduled_wait: Callable[[], bool], deadline: float
     ) -> bool:
         server, target = await self._rpc_target(conversation_id)
-        parent = await asyncio.to_thread(
-            _read_trajectory, server, target, timeout=_remaining_probe_time(deadline)
-        )
+        parent = await self._parent_trajectory(server, target, deadline)
         if parent.is_reactive_background_idle():
             return True
         if not parent.is_idle_without_planner():
@@ -495,10 +501,15 @@ class AgyTransport:
         child = await self._live_descendant(server, target, deadline)
         if child is None:
             return False
-        parent = await asyncio.to_thread(
+        parent = await self._parent_trajectory(server, target, deadline)
+        return parent.is_idle_without_planner()
+
+    async def _parent_trajectory(
+        self, server: AntigravityServer, target: str, deadline: float
+    ) -> Trajectory:
+        return await asyncio.to_thread(
             _read_trajectory, server, target, timeout=_remaining_probe_time(deadline)
         )
-        return parent.is_idle_without_planner()
 
     async def _live_descendant(
         self, server: AntigravityServer, parent: str, deadline: float

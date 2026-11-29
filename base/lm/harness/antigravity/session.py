@@ -230,10 +230,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 await self._flush_prompt(transport)
             if self._closed:
                 raise SessionClosedError("session is closed")
-            if self._transport_failed:
-                if index + 1 < len(batch) or self._unwritten(entry.key):
-                    raise SessionClosedError("agy ACP delivery stopped")
-                return
+            if self._transport_failed and (index + 1 < len(batch) or self._unwritten(entry.key)):
+                raise SessionClosedError("agy ACP delivery stopped")
 
     def _unwritten(self, key: str) -> bool:
         return self._ledger.scope_of(key) is None and self._ledger.phase(key) in (
@@ -333,6 +331,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         *,
         starts_turn: bool = False,
     ) -> None:
+        if not starts_turn:
+            self._schedules = self._schedules.release_silence_floor(turn.ticket.turn_id)
         request = transport.next_request_id()
         turn.register_request(request, entry.key)
         if self._projection is not None:
@@ -409,7 +409,9 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._transport_failed = error is not None
         self._recycle_when_idle = False
         self._timing_refresh.cancel()
-        self._lose_schedules()
+        lost = self._schedules.pending_at(self._clock.now().timestamp())
+        self._schedules = self._schedules.cleared()
+        self._lose_background(lost)
         self._background_changed.set()
         self._tools.clear()
         self._subagents.defer_replies(self._projection if error is None else None, self._session_id)
@@ -740,11 +742,6 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._persist_background(self._schedules.pending_at(self._clock.now().timestamp()))
         self._background_changed.set()
 
-    def _lose_schedules(self) -> None:
-        lost = self._schedules.pending_at(self._clock.now().timestamp())
-        self._schedules = self._schedules.cleared()
-        self._lose_background(lost)
-
     def background_work(self) -> BackgroundWork:
         if self._closed:
             return BackgroundWork()
@@ -753,9 +750,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
 
     def _live_transport(self) -> AgyTransport | None:
         t = self._transport
-        if self._closed or not self._session_id:
-            return None
-        return t if t is not None and t.alive else None
+        return t if t is not None and t.alive and self._session_id and not self._closed else None
 
     def silence_floor_monotonic(self, turn_ids: Collection[str]) -> float | None:
         return None if self._closed else self._schedules.silence_floor_monotonic(turn_ids)
@@ -764,28 +759,33 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         if (transport := self._transport) is not None:
             transport.invalidate_background_wait()
 
+    async def foreground_idle(self, turn_ids: Collection[str]) -> bool:
+        return await self._probe_open_prompt(turn_ids, require_work=False)
+
     async def waiting_on_background(self, turn_ids: Collection[str]) -> bool:
-        t, ticket = self._live_transport(), self._active
-        if t is None or ticket is None or set(turn_ids) != {ticket.turn_id}:
+        return await self._probe_open_prompt(turn_ids, require_work=True)
+
+    async def _probe_open_prompt(self, turn_ids: Collection[str], *, require_work: bool) -> bool:
+        t, turn = self._live_transport(), self._prompt_turn
+        if t is None or turn is None or not turn.open_for_wait_probe:
             return False
-        if ticket.interrupt_requested:
+        if set(turn_ids) != {turn.ticket.turn_id}:
             return False
-        waiting = await t.background_wait(
-            self._session_id,
-            lambda: self._schedules.has_active_wait(
-                ticket.turn_id,
-                now=self._clock.now().timestamp(),
-                monotonic_now=self._monotonic(),
-            ),
-            agent_id=self.agent_id,
+        waiting = (
+            await t.background_wait(
+                self._session_id,
+                lambda: self._schedules.has_active_wait(
+                    turn.ticket.turn_id,
+                    now=self._clock.now().timestamp(),
+                    monotonic_now=self._monotonic(),
+                ),
+                agent_id=self.agent_id,
+            )
+            if require_work
+            else await t.foreground_idle(self._session_id)
         )
-        return (
-            waiting
-            and self._active is ticket
-            and self._live_transport() is t
-            and not ticket.interrupt_requested
-            and ((turn := self._prompt_turn) is None or turn.stop_reason is None)
-        )
+        current = self._prompt_turn is turn and self._transport is t
+        return waiting and current and turn.open_for_wait_probe
 
     def request_timing_refresh(self) -> None:
         transport = self._live_transport()

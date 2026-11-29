@@ -370,24 +370,25 @@ async def _run_foreground(
             and not _is_quota_exhaustion(exc)
         ):
             await bridge.retire(reason="session unavailable")
-            projector.post(projector.sink.finish)
-            logger.info(
-                "harness session closed after delivering replies while waiting on background "
-                "work; session retired and agent idles cleanly ({detail})",
-                agent_id=agent_id,
-                harness=ctx.harness.value,
-                detail=sanitize_error_text(str(exc)) or type(exc).__name__,
-            )
-            _apply_wake_polarity(state, run, extra_updates)
-            return Command[HarnessGoto](
-                update={
-                    **extra_updates,
-                    "halted": True,
-                    "harness_inputs": run.pending_inputs(),
-                    "harness_view": [],
-                },
-                goto=CLAIM,
-            )
+            if bridge.exit_code in (None, 0):
+                projector.post(projector.sink.finish)
+                logger.info(
+                    "harness session closed after delivering replies while waiting on background "
+                    "work; session retired and agent idles cleanly ({detail})",
+                    agent_id=agent_id,
+                    harness=ctx.harness.value,
+                    detail=sanitize_error_text(str(exc)) or type(exc).__name__,
+                )
+                _apply_wake_polarity(state, run, extra_updates)
+                return Command[HarnessGoto](
+                    update={
+                        **extra_updates,
+                        "halted": True,
+                        "harness_inputs": run.pending_inputs(),
+                        "harness_view": [],
+                    },
+                    goto=CLAIM,
+                )
         if await _cut_by_host_exit(ctx, agent_id, exc):
             return await _settle_exit_cut(
                 ctx, agent_id, state, bridge, projector, run, exc, extra_updates

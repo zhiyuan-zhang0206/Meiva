@@ -37,7 +37,11 @@ is recorded in the event stream, and goes to the sink only if the CLI opened no 
 
 Each session answers `background_work()` (read-only, structural protocol
 `BackgroundWorkReporting` in `session/background.py`; the bridge forwards it). The host asks it
-through `holds_background_work(runtime)`:
+through `holds_background_work(runtime)`. That inventory governs settled
+resident sessions. An open foreground invocation uses its own
+[stall and EOF evidence](../../../../agent/graph/docs/harness-foreground.md#halted-turns).
+
+The host applies the inventory as follows.
 
 - a runtime holding work is exempt from the idle TTL;
 - the size bound evicts idle runtimes first; only when nothing idle is left does it take a

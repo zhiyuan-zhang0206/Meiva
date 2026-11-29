@@ -187,7 +187,10 @@ class FakeEngine:
         self._inbound = asyncio.Event()
         self._delivery_signal = asyncio.Event()
         self.silence_floor: Callable[[Collection[str]], float | None] | None = None
-        self.background_waiting: Callable[[Collection[str]], bool] | bool = False
+        self.parent_idle: Callable[[Collection[str]], bool] | bool = False
+        self.background_waiting = False
+        self.background_probe_started = asyncio.Event()
+        self.background_probe_gate: asyncio.Event | None = None
         # meiva:note
         # The events of a turn the CLI began while nothing was subscribed: the next subscription is primed
         # with them, the way the real pump primes it, and the engine reports it as not yet presented.
@@ -284,9 +287,15 @@ class FakeEngine:
     def silence_floor_monotonic(self, turn_ids: Collection[str]) -> float | None:
         return None if self.silence_floor is None else self.silence_floor(turn_ids)
 
+    async def foreground_idle(self, turn_ids: Collection[str]) -> bool:
+        if callable(self.parent_idle):
+            return self.parent_idle(turn_ids)
+        return self.parent_idle
+
     async def waiting_on_background(self, turn_ids: Collection[str]) -> bool:
-        if callable(self.background_waiting):
-            return self.background_waiting(turn_ids)
+        self.background_probe_started.set()
+        if self.background_probe_gate is not None:
+            await self.background_probe_gate.wait()
         return self.background_waiting
 
 

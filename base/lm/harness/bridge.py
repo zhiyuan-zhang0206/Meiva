@@ -14,6 +14,7 @@ from base.lm.harness.engine import (
     BackgroundWaitReporting,
     ContextDigestKeeping,
     DeferredInputDelivery,
+    ForegroundIdleReporting,
     HarnessSession,
     HarnessTurn,
     SilenceFloorReporting,
@@ -580,6 +581,12 @@ class HarnessBridge:
         if session is None or not isinstance(session, SilenceFloorReporting):
             return None
         return session.silence_floor_monotonic(turn_ids)
+
+    async def foreground_idle(self, turn_ids: Collection[str]) -> bool:
+        session = self._session
+        if session is None or not isinstance(session, ForegroundIdleReporting):
+            return False
+        return await session.foreground_idle(turn_ids)
 
     async def waiting_on_background(self, turn_ids: Collection[str]) -> bool:
         session = self._session

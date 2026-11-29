@@ -46,7 +46,7 @@ from agent.graph.claim.harness_inbox import (
     reserve_head_batch,
     settle_halted_turn,
 )
-from agent.graph.claim.harness_interrupt import TimelineNotifications
+from agent.graph.claim.harness_interrupt import TimelineNotifications, probe_foreground_idle
 from agent.graph.claim.harness_render import (
     native_images,
     render_messages,
@@ -73,7 +73,6 @@ from base.lm.harness import (
     HarnessClosedError,
     HarnessNotDeliveredError,
     HarnessSetupError,
-    HarnessTurnStalledError,
     ImageBlock,
     InputInContext,
     TurnCompleted,
@@ -167,6 +166,7 @@ class ForegroundRun:
         self._stall_seconds = stall_seconds
         self._last_heard = 0.0
         self._confirmed_background_wait = False
+        self._background_probe: asyncio.Task[None] | None = None
 
     def _unsettled(self) -> tuple[Handed, ...]:
         return (*self.fg.handed, *self._settling)
@@ -374,12 +374,14 @@ class ForegroundRun:
                 waker = tasks.create_task(self._wake(), name=f"harness-wake-{self._agent_id}")
                 try:
                     await self._adopt_claimed()
-                    await self._deliver_until_quiet()
+                    await self._deliver_until_quiet(tasks)
                 except BaseException as error:
                     outcome = error
                 finally:
                     _ = reader.cancel()
                     _ = waker.cancel()
+                    if self._background_probe is not None:
+                        _ = self._background_probe.cancel()
         finally:
             subscription.close()
         if outcome is not None:
@@ -411,7 +413,7 @@ class ForegroundRun:
     def _advance_foreground(self, event: BridgeEvent) -> tuple[Settlement, ...]:
         self.fg, settlements = self.fg.on_event(event)
         self._settling.extend(s.handed for s in settlements)
-        if not self.fg.can_wait_on_background or self.fg.awaiting_reply:
+        if not self.fg.can_wait_on_background:
             self._confirmed_background_wait = False
         if isinstance(event, AssistantText) and event.text.strip():
             _ = self._committed_by_turn.pop(event.turn_id, None)
@@ -504,11 +506,11 @@ class ForegroundRun:
                     await requeue_handed(self._ctx, self._agent_id, [handed])
                 self._restore_folded([handed])
 
-    async def _deliver_until_quiet(self) -> None:
+    async def _deliver_until_quiet(self, tasks: asyncio.TaskGroup) -> None:
         while self._failure is None:
             self._changed.clear()
             if self._handoff_after_requeue:
-                if await self._settle_before_handoff():
+                if await self._settle_before_handoff(tasks):
                     return
                 continue
             try:
@@ -538,9 +540,11 @@ class ForegroundRun:
                 if not await self._queue_correction():
                     return
                 continue
-            await self._wait_for_change(backoff if backoff > 0 else DELIVERY_FALLBACK_SECONDS)
+            await self._wait_for_change(
+                tasks, backoff if backoff > 0 else DELIVERY_FALLBACK_SECONDS
+            )
 
-    async def _settle_before_handoff(self) -> bool:
+    async def _settle_before_handoff(self, tasks: asyncio.TaskGroup) -> bool:
         if self._ready_to_recheck():
             await self._recheck_kept()
             return False
@@ -548,68 +552,64 @@ class ForegroundRun:
         if self._foreground_quiet() and backoff <= 0:
             _ = await self._queue_correction()
             return True
-        await self._wait_for_change(backoff if backoff > 0 else DELIVERY_FALLBACK_SECONDS)
+        await self._wait_for_change(tasks, backoff if backoff > 0 else DELIVERY_FALLBACK_SECONDS)
         return False
 
-    async def _is_waiting_on_background(self) -> bool:
-        was_confirmed = self._confirmed_background_wait
-        confirmed = False
-        if (
-            self.fg.can_wait_on_background
-            and not self._settling
-            and isinstance(self._bridge, BackgroundWaitReporting)
-        ):
-            try:
-                waiting = await self._bridge.waiting_on_background(self.fg.turns)
-            except Exception:
-                logger.opt(exception=True).warning(
-                    "agent {agent_id}: background wait check failed; keeping stall guard armed",
-                    agent_id=self._agent_id,
-                )
-                waiting = False
-            confirmed = waiting and self.fg.can_wait_on_background and not self._settling
-        self._confirmed_background_wait = confirmed
-        if confirmed or was_confirmed:
-            self._last_heard = self._clock.monotonic()
-        return confirmed
+    async def _confirm_background_wait(self, foreground: Foreground) -> None:
+        bridge = self._bridge
+        if not isinstance(bridge, BackgroundWaitReporting):
+            return
+        try:
+            waiting = await bridge.waiting_on_background(foreground.turns)
+        except Exception:
+            logger.opt(exception=True).warning(
+                "agent {agent_id}: background work could not be confirmed for EOF settlement",
+                agent_id=self._agent_id,
+            )
+            waiting = False
+        if self.fg is foreground and not self._settling and self._failure is None:
+            self._confirmed_background_wait = waiting
+
+    def _sample_background_wait(self, tasks: asyncio.TaskGroup, *, idle: bool) -> None:
+        probe = self._background_probe
+        if idle and (probe is None or probe.done()):
+            self._background_probe = tasks.create_task(self._confirm_background_wait(self.fg))
+        if not idle:
+            self._confirmed_background_wait = False
+            if probe is not None:
+                _ = probe.cancel()
 
     # meiva:note
-    # Every wait of the delivery loop is bounded by `stall_seconds` while inputs or open turns remain
-    # in flight, except when every input has delivered a reply (`can_wait_on_background`) AND the live
-    # adapter proves the open turn is parked in silent background wait (`BackgroundWaitReporting`, e.g.
-    # Antigravity reactive-IDLE with live background tasks). Multi-step turns emitting commentary
-    # `AssistantText` before tools remain protected because foreground activity re-arms `awaiting_reply`
-    # and adapters only confirm background wait when no planner/foreground step is running. Steering a
-    # new input clears `_confirmed_background_wait`, resets `_last_heard`, and starts a fresh delivery
-    # wave so prior background silence is never charged to the new input.
+    # Live planner idleness suspends the stall clock. A wake interrupts the probe and the wait.
     # meiva:link agent/graph/docs/harness-foreground.md
-    async def _wait_for_change(self, timeout: float) -> None:
-        if not self._foreground_quiet() and not await self._is_waiting_on_background():
-            now = self._clock.monotonic()
-            if self._reading or (self._subscription is not None and self._subscription.unread):
-                self._last_heard = now
-            floor = (
-                None
-                if self.fg.handed or self._settling
-                else self._bridge.silence_floor_monotonic(self.fg.turns)
+    async def _wait_for_change(self, tasks: asyncio.TaskGroup, timeout: float) -> None:
+        quiet = self._foreground_quiet()
+        idle = (
+            self.fg.can_wait_on_background
+            and not self._settling
+            and await probe_foreground_idle(
+                self._bridge, self.fg.turns, self._changed, self._agent_id
             )
-            heard = max(self._last_heard, floor) if floor is not None else self._last_heard
-            silent = now - heard
-            if silent >= self._stall_seconds:
-                raise HarnessTurnStalledError(
-                    f"no event from the harness for {silent:.0f}s (threshold "
-                    f"{self._stall_seconds:g}s) with "
-                    f"{len(self.fg.handed)} input(s) unsettled and {len(self.fg.turns)} turn(s) open",
-                    silent_seconds=silent,
-                    stall_seconds=self._stall_seconds,
-                )
-            timeout = min(timeout, self._stall_seconds - silent)
-        else:
-            now = self._clock.monotonic()
-            if self._reading or (self._subscription is not None and self._subscription.unread):
-                self._last_heard = now
+        )
+        if self._changed.is_set():
+            return
+        self._sample_background_wait(tasks, idle=idle)
+        now = self._clock.monotonic()
+        if self._reading or (self._subscription is not None and self._subscription.unread):
+            self._last_heard = now
+        if not quiet and not idle:
+            heard = self._last_heard
+            if not self._unsettled():
+                floor = self._bridge.silence_floor_monotonic(self.fg.turns)
+                if floor is not None:
+                    heard = max(heard, floor)
+            timeout = self.fg.bound_stall_wait(
+                timeout=timeout, silent=now - heard, stall_seconds=self._stall_seconds
+            )
         with suppress(TimeoutError):
             _ = await asyncio.wait_for(self._changed.wait(), timeout)
+        if idle:
+            self._last_heard = self._clock.monotonic()
 
     # meiva:note
     # The invocation may end only when nothing is in flight: no input handed over and unsettled, no turn
@@ -702,7 +702,7 @@ class ForegroundRun:
         )
 
     def _begin_delivery(self, handed: Sequence[Handed]) -> None:
-        if self._confirmed_background_wait or not self.awaiting_reply:
+        if not self.awaiting_reply:
             self.protocol.has_delivered_output = False
         self._confirmed_background_wait = False
         self.last_key = handed[-1].key
