@@ -91,6 +91,17 @@ def _invalid_plugin(home: Path, scenario: str) -> None:
             )
         case "lazy" | "cached_fromlist":
             target.write_text(_probe_face(hook_body="    from agent import graph"))
+        case "explicit_fromlist_cold" | "explicit_fromlist_warm":
+            target.write_text(
+                _probe_face(
+                    "def late_import():\n    __import__('agent', fromlist=('graph',))",
+                    hook_body="    late_import()",
+                )
+            )
+        case "positional_fromlist_warm":
+            target.write_text(
+                _probe_face(hook_body="    __import__('agent', None, None, ('graph',))")
+            )
         case "sdk_import":
             path.joinpath("plugin.py").write_text("from agent import graph\n")
         case "config_import":
@@ -116,6 +127,7 @@ def _invalid_plugin(home: Path, scenario: str) -> None:
     "scenario",
     [
         "cold",
+        "cold_harness",
         "warm",
         "disabled_stale",
         "enabled_stale",
@@ -127,14 +139,18 @@ def _invalid_plugin(home: Path, scenario: str) -> None:
         "lazy",
         "lazy_indirect",
         "cached_fromlist",
+        "explicit_fromlist_cold",
+        "explicit_fromlist_warm",
+        "positional_fromlist_warm",
         "sdk_import",
         "config_import",
         "collision",
         "collision_refresh",
+        "collision_disable",
     ],
 )
 def test_external_plugin_faces_in_isolated_process(unit_home: Path, scenario: str) -> None:
-    if scenario in {"cold", "warm", "disabled_stale"}:
+    if scenario in {"cold", "cold_harness", "warm", "disabled_stale"}:
         path = _plugin(unit_home, "probe", {"preparationHooks": ["probe"]})
         path.joinpath("external_preparation.py").write_text(_probe_face())
         if scenario == "disabled_stale":
@@ -145,10 +161,14 @@ def test_external_plugin_faces_in_isolated_process(unit_home: Path, scenario: st
         _ = unit_home.joinpath("plugins_config.json").write_text(
             '{"plugins":{"adversarial_probe":{"enabled":true}}}'
         )
-    elif scenario in {"collision", "collision_refresh"}:
+    elif scenario in {"collision", "collision_refresh", "collision_disable"}:
         _colliding_plugins(unit_home)
     else:
         _invalid_plugin(unit_home, scenario)
+    env = {**os.environ, "MEIVA_HOME": str(unit_home), "MEIVA_CONFIG_FETCH": "skip"}
+    env.pop("MEIVA_HARNESS_HANDLE", None)
+    if scenario == "cold_harness":
+        env["MEIVA_HARNESS_HANDLE"] = "synthetic-unbound-handle"
     result = subprocess.run(  # noqa: S603
         [
             sys.executable,
@@ -157,7 +177,7 @@ def test_external_plugin_faces_in_isolated_process(unit_home: Path, scenario: st
             str(unit_home),
             scenario,
         ],
-        env={**os.environ, "MEIVA_HOME": str(unit_home), "MEIVA_CONFIG_FETCH": "skip"},
+        env=env,
         capture_output=True,
         text=True,
         timeout=30,

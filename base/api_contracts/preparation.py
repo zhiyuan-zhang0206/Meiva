@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Literal
 
-from pydantic import JsonValue
+from pydantic import JsonValue, TypeAdapter
 
 type HookPayload = dict[str, JsonValue]
+type HookInputValue = (
+    str | int | float | bool | Mapping[str, HookInputValue] | tuple[HookInputValue, ...] | None
+)
+_PAYLOAD_ADAPTER = TypeAdapter[HookPayload](HookPayload)
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +32,9 @@ class PreparationHook:
     prepare: Callable[[HookPayload, int, HookPayload], HookUpdate]
 
     plan: Callable[[HookAttempt, HookState, int, HookPayload], tuple[HookCallPlan, ...]] | None = (
+        None
+    )
+    settle: Callable[[HookState, int, tuple[HookCallPlan, ...], HookPayload], HookUpdate] | None = (
         None
     )
 
@@ -58,10 +66,20 @@ class HookDelta:
     update: HookUpdate
 
 
-def _digest(value: JsonValue) -> str:
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-    ).hexdigest()
+def _canonical_json(value: JsonValue) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _digest(canonical_json: str) -> str:
+    return hashlib.sha256(canonical_json.encode()).hexdigest()
+
+
+def _freeze(value: JsonValue) -> HookInputValue:
+    if isinstance(value, dict):
+        return MappingProxyType({key: _freeze(item) for key, item in value.items()})
+    if isinstance(value, list):
+        return tuple(_freeze(item) for item in value)
+    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,15 +101,17 @@ class HookCallKey:
 
     def provider_key(self) -> str:
         return "prepare-v1:" + _digest(
-            [
-                self.agent_id,
-                self.epoch,
-                self.attempt_id,
-                self.plugin,
-                self.hook,
-                self.phase,
-                self.batch_id,
-            ]
+            _canonical_json(
+                [
+                    self.agent_id,
+                    self.epoch,
+                    self.attempt_id,
+                    self.plugin,
+                    self.hook,
+                    self.phase,
+                    self.batch_id,
+                ]
+            )
         )
 
 
@@ -106,14 +126,32 @@ class HookCallIntent:
     def of(cls, key: HookCallKey, state: HookState, inputs: HookPayload) -> HookCallIntent:
         if (key.plugin, key.hook) != (state.plugin, state.hook):
             raise ValueError("hook intent and state belong to different hooks")
-        return cls(key, state.schema_version, state.version, _digest(inputs))
+        return cls(key, state.schema_version, state.version, _digest(_canonical_json(inputs)))
 
 
 @dataclass(frozen=True, slots=True)
 class HookCallPlan:
     intent: HookCallIntent
-    inputs: HookPayload
+    inputs_json: str
     fallback: Literal["skip_recall", "allow_skill_ranking"]
+
+    def __post_init__(self) -> None:
+        if _digest(self.inputs_json) != self.intent.input_digest:
+            raise ValueError("hook call inputs do not match the intent digest")
+
+    @property
+    def inputs(self) -> Mapping[str, HookInputValue]:
+        payload = _PAYLOAD_ADAPTER.validate_json(self.inputs_json)
+        return MappingProxyType({key: _freeze(value) for key, value in payload.items()})
+
+    def require_state(self, state: HookState, *, phase: str) -> None:
+        intent = self.intent
+        key = intent.key
+        if (key.plugin, key.hook, key.phase) != (state.plugin, state.hook, phase) or (
+            intent.schema_version,
+            intent.base_version,
+        ) != (state.schema_version, state.version):
+            raise ValueError("hook call plan belongs to a different state or phase")
 
     @classmethod
     def of(
@@ -135,7 +173,7 @@ class HookCallPlan:
             phase,
             batch_id,
         )
-        return cls(HookCallIntent.of(key, state, inputs), inputs, fallback)
+        return cls(HookCallIntent.of(key, state, inputs), _canonical_json(inputs), fallback)
 
 
 @dataclass(frozen=True, slots=True)

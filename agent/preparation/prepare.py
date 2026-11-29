@@ -23,9 +23,16 @@ def prepare_hook(
     attempt_id: str,
     compact_version: int,
     observation: HookPayload,
+    plans: tuple[HookCallPlan, ...] = (),
 ) -> HookDelta:
     _check_hook_state(hook, state, attempt_id)
-    return HookDelta(attempt_id, state, hook.prepare(state.payload, compact_version, observation))
+    if not plans:
+        return HookDelta(
+            attempt_id, state, hook.prepare(state.payload, compact_version, observation)
+        )
+    if hook.settle is None or any(plan.intent.key.attempt_id != attempt_id for plan in plans):
+        raise ValueError("cannot settle hook call plans for this hook attempt")
+    return HookDelta(attempt_id, state, hook.settle(state, compact_version, plans, observation))
 
 
 def plan_hook(

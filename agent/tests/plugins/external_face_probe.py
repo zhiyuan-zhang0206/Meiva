@@ -13,6 +13,14 @@ from base.packages.plugins.extensions import ExtensionRegistry
 
 type Trace = Callable[[FrameType, str, object], Trace | None]
 
+_EXPLICIT_FROMLIST = {
+    "explicit_fromlist_cold",
+    "explicit_fromlist_warm",
+    "positional_fromlist_warm",
+}
+_COLLISIONS = {"collision", "collision_refresh", "collision_disable"}
+_ACCEPTED = {"cold", "cold_harness", "warm", "disabled_stale"}
+
 _NATIVE = (
     "agent.graph",
     "agent.runtime.native",
@@ -165,6 +173,12 @@ def verify_refusal(home: Path, scenario: str) -> None:
     from base.packages.plugins.loading.faces import import_faces
     from meiva.sdk_surface.extensions import load_extensions
 
+    if scenario == "collision_disable":
+        verify_disable_rollback(home)
+        return
+    if scenario in _EXPLICIT_FROMLIST:
+        verify_explicit_fromlist_refusal(home)
+        return
     if scenario == "collision_refresh":
         _ = load_extensions(home=home, mode=FaceMode.SURFACE, sampling=fixed_sampling_owner())
     try:
@@ -191,10 +205,74 @@ def verify_refusal(home: Path, scenario: str) -> None:
             "enabled_stale",
         }:
             assert "attempted to import" in str(exc), str(exc)
-        if scenario in {"collision", "collision_refresh"}:
+        if scenario in _COLLISIONS:
             verify_sdk_rollback(refresh=scenario == "collision_refresh")
     else:
         raise AssertionError(f"External accepted incompatible plugin in {scenario}")
+
+
+def verify_explicit_fromlist_refusal(home: Path) -> None:
+    from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
+    from base.packages.plugins.loading import ExternalPreparationUnavailableError, FaceMode
+    from meiva.sdk_surface.extensions import load_extensions
+
+    graph_before = "agent.graph" in sys.modules
+    loaded = load_extensions(home=home, mode=FaceMode.EXTERNAL, sampling=fixed_sampling_owner())
+    hook = dict(loaded.registry.preparation_hooks())["adversarial_probe"]
+    try:
+        _ = hook.prepare({}, 0, {})
+    except ExternalPreparationUnavailableError as exc:
+        assert "adversarial_probe" in str(exc) and "import agent.graph" in str(exc), str(exc)
+    else:
+        raise AssertionError("External accepted an explicit Native from-list import")
+    assert ("agent.graph" in sys.modules) is graph_before
+
+
+def verify_sdk_exports() -> tuple[tuple[str, ...], object, object]:
+    import meiva
+    from base.host.boundary.untyped import object_of
+
+    exports = tuple(meiva.__all_for_meiva__)
+    files = sys.modules["meiva.files"]
+    shell = sys.modules["meiva.shell"]
+    sessions = sys.modules["meiva.shell.sessions"]
+    sdk_self = sys.modules["meiva.self"]
+    assert "files" in exports and object_of(getattr, meiva, "files") is files
+    assert callable(object_of(getattr, files, "read"))
+    assert sessions is object_of(getattr, shell, "sessions")
+    assert callable(object_of(getattr, sdk_self, "terminate"))
+    assert "meiva.unregistered_probe" not in sys.modules
+    assert object_of(getattr, meiva, "collision_probe") is sys.modules["meiva.collision_probe"]
+    return exports, files, sessions
+
+
+def verify_disable_rollback(home: Path) -> None:
+    from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
+    from base.packages.plugins.loading import ExternalPreparationUnavailableError, FaceMode
+    from meiva.sdk_surface.extensions import load_extensions
+    from meiva.sdk_surface.installation import installed
+
+    _ = load_extensions(home=home, mode=FaceMode.SURFACE, sampling=fixed_sampling_owner())
+    prior = installed()
+    assert prior is not None
+    prior_exports = verify_sdk_exports()
+    assert {"meiva_code", "meiva_to_user"} <= dict(prior.registry.plugins).keys()
+    try:
+        _ = load_extensions(
+            home=home,
+            mode=FaceMode.EXTERNAL,
+            disabled_entries=("files", "unregistered_probe", "shell.sessions", "self.terminate"),
+        )
+    except ExternalPreparationUnavailableError as exc:
+        assert "adversarial_probe" in str(exc), str(exc)
+    else:
+        raise AssertionError("External accepted conflicting SDK namespaces")
+    restored = installed()
+    assert restored is not None and restored.face_mode is FaceMode.SURFACE
+    assert restored.registry == prior.registry
+    assert restored.wrap_layers == prior.wrap_layers
+    assert restored.disabled == prior.disabled == frozenset[str]()
+    assert verify_sdk_exports() == prior_exports
 
 
 def exercise(home: Path, scenario: str, guard: ImportGuard) -> None:
@@ -204,8 +282,9 @@ def exercise(home: Path, scenario: str, guard: ImportGuard) -> None:
     from base.packages.plugins.loading import FaceMode
     from base.packages.plugins.loading.faces import import_faces, load_agent_faces
     from meiva.sdk_surface.extensions import load_extensions
+    from meiva.sdk_surface.process_context import bound_context
 
-    if scenario not in {"cold", "warm", "disabled_stale"}:
+    if scenario not in _ACCEPTED:
         verify_refusal(home, scenario)
         return
 
@@ -214,7 +293,7 @@ def exercise(home: Path, scenario: str, guard: ImportGuard) -> None:
     load_agent_faces(home=home, mode=FaceMode.EXTERNAL)
     assert "plugins.probe.external_preparation" in sys.modules
     external = import_faces(home=home, mode=FaceMode.EXTERNAL)
-    if scenario in {"cold", "disabled_stale"}:
+    if scenario in {"cold", "cold_harness", "disabled_stale"}:
         assert not [name for name in sys.modules if forbidden(name)]
     sdk_external = load_extensions(
         home=home,
@@ -224,6 +303,14 @@ def exercise(home: Path, scenario: str, guard: ImportGuard) -> None:
     )
     import meiva
 
+    if scenario == "cold_harness":
+        assert bound_context() is None
+        forbidden_modules = [name for name in sys.modules if forbidden(name)]
+        assert not forbidden_modules, forbidden_modules
+        verify_preparation(sdk_external.registry, home)
+        assert not guard.attempts, guard.attempts
+        return
+
     meiva.ensure_plugins_loaded(surface=False, context=MeivaContext(meiva_home=home, environ={}))
     refreshed = load_extensions(home=home)
     for loaded in (external, sdk_external, refreshed):
@@ -232,7 +319,18 @@ def exercise(home: Path, scenario: str, guard: ImportGuard) -> None:
 
 
 def probe(home: Path, scenario: str) -> None:
-    native = _warm(home) if scenario in {"warm", "cached", "cached_fromlist"} else None
+    native = (
+        _warm(home)
+        if scenario
+        in {
+            "warm",
+            "cached",
+            "cached_fromlist",
+            "explicit_fromlist_warm",
+            "positional_fromlist_warm",
+        }
+        else None
+    )
     guard = ImportGuard(Path(__file__).resolve().parents[3])
     sys.meta_path.insert(0, guard)
     sys.addaudithook(guard.audit)

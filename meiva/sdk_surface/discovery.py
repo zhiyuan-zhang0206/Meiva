@@ -86,7 +86,9 @@ def _sorted_children(children: list[tuple[str, object]]) -> list[tuple[str, obje
     return sorted(children, key=lambda nc: (_child_group_rank(nc[1]), nc[0]))
 
 
-def _static_agent_surface(container: object) -> list[str] | None:
+def _static_agent_surface(
+    container: object, *, resolve_properties: bool = True
+) -> list[str] | None:
     """The explicitly-declared agent surface (`__all_for_meiva__`) as a name list,
     or None when the container declares none (`agent_visible_names` raises then).
 
@@ -101,6 +103,8 @@ def _static_agent_surface(container: object) -> list[str] | None:
     if surface is None:
         return None
     if isinstance(surface, property):
+        if not resolve_properties:
+            return []
         surface = object_of(getattr, container, "__all_for_meiva__", None)
     if not is_object_list(surface):
         return None
@@ -111,7 +115,7 @@ class UndeclaredSurfaceError(TypeError):
     """A container reached the agent surface without declaring `__all_for_meiva__`."""
 
 
-def agent_visible_names(container: object) -> list[str]:
+def agent_visible_names(container: object, *, resolve_properties: bool = True) -> list[str]:
     """Agent-visible member names of an `meiva` namespace container - the single
     source of truth for `help()` rendering, SDK-expand discovery, doc linting,
     and metering instrumentation.
@@ -127,7 +131,7 @@ def agent_visible_names(container: object) -> list[str]:
     Raises:
         UndeclaredSurfaceError: `container` declares no `__all_for_meiva__` list.
     """
-    surface = _static_agent_surface(container)
+    surface = _static_agent_surface(container, resolve_properties=resolve_properties)
     if surface is None:
         raise UndeclaredSurfaceError(
             f"{getattr(container, '__name__', type(container).__name__)} declares no "

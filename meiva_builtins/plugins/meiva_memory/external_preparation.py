@@ -33,11 +33,15 @@ class RecallInput(BaseModel):
 
 
 class RecallObservation(BaseModel):
-    enabled: bool
     hits: tuple[SearchHit, ...] = ()
     present: frozenset[str] = frozenset()
-    limit: int = 0
-    threshold: float = 0
+
+
+class RecallPolicy(BaseModel):
+    k: int
+    threshold: float
+    exclude: frozenset[str]
+    compact_version: int
 
 
 def plan_recall(
@@ -79,17 +83,44 @@ def plan_recall(
 
 
 def prepare_recall(payload: HookPayload, compact_version: int, facts: HookPayload) -> HookUpdate:
-    state = RecallState.model_validate(payload)
-    observation = RecallObservation.model_validate(facts)
-    if not observation.enabled:
+    if facts.get("enabled") is not True:
         return HookUpdate()
+    state = RecallState.model_validate(payload)
     excluded = recall_exclusions(state.injected_paths, state.window, compact_version)
+    return _recall_update(state, compact_version, excluded, [])
+
+
+def settle_recall(
+    base: HookState,
+    compact_version: int,
+    plans: tuple[HookCallPlan, ...],
+    facts: HookPayload,
+) -> HookUpdate:
+    (plan,) = plans
+    plan.require_state(base, phase="search_and_rank")
+    policy = RecallPolicy.model_validate_json(plan.inputs_json)
+    if compact_version != policy.compact_version:
+        raise ValueError("memory recall plan belongs to a different compact window")
+    state = RecallState.model_validate(base.payload)
+    excluded = recall_exclusions(state.injected_paths, state.window, compact_version)
+    if excluded != policy.exclude:
+        raise ValueError("memory recall plan belongs to a different exclusion set")
+    observation = RecallObservation.model_validate(facts)
     picked = qualifying(
         observation.hits,
-        threshold=observation.threshold,
-        limit=observation.limit,
-        present=observation.present - excluded,
+        threshold=policy.threshold,
+        limit=policy.k,
+        present=observation.present - policy.exclude,
     )
+    return _recall_update(state, compact_version, policy.exclude, picked)
+
+
+def _recall_update(
+    state: RecallState,
+    compact_version: int,
+    excluded: frozenset[str],
+    picked: list[SearchHit],
+) -> HookUpdate:
     delta = recall_delta(
         state.window, compact_version, {hit.path for hit in picked} if picked else None
     )
@@ -106,6 +137,8 @@ def prepare_recall(payload: HookPayload, compact_version: int, facts: HookPayloa
 
 def contribute() -> PluginContributions:
     return PluginContributions(
-        preparation=(PreparationHook("passive_memory_recall", 1, prepare_recall, plan_recall),),
+        preparation=(
+            PreparationHook("passive_memory_recall", 1, prepare_recall, plan_recall, settle_recall),
+        ),
         harness_contributions=(MEMORY_HANDOFF,),
     )

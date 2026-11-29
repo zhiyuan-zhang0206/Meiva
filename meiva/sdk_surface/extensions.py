@@ -121,6 +121,9 @@ def load_extensions(
 
 
 def _restore_installation(prior: Installation, failure: Exception) -> None:
+    from .sdk_disable import apply_sdk_disable
+
+    initial, *overlays = prior.disable_batches
     try:
         _ = sdk_install.install(
             prior.registry,
@@ -133,8 +136,10 @@ def _restore_installation(prior: Installation, failure: Exception) -> None:
             sampling=prior.sampling,
             clock=prior.clock,
             external_caller=prior.external_caller,
-            disabled_entries=tuple(sorted(prior.disabled)),
+            disabled_entries=initial,
         )
+        for overlay in overlays:
+            apply_sdk_disable(list(overlay))
         if prior.faces:
             sdk_install.mark_faces_loaded()
     except Exception as exc:

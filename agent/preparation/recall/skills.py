@@ -45,6 +45,17 @@ class SkillRecallInput:
     candidates: tuple[RecallCandidate, ...]
 
 
+class SkillRankPolicy(BaseModel):
+    threshold: float
+    limit: int
+    exclude: frozenset[str]
+    compact_version: int
+
+
+class SkillRankBatch(SkillRankPolicy):
+    candidates: tuple[RecallCandidate, ...]
+
+
 def retained_candidates(
     candidates: Sequence[RecallCandidate],
     excluded: set[str] | frozenset[str],
@@ -116,6 +127,7 @@ def _rank_plan(
                 "model": settings.skill_recall_model,
                 "state": STATE_PREAMBLE + view.query,
                 "questions": _questions_payload(skill_questions(batch)),
+                "candidates": [list[JsonValue](candidate) for candidate in batch],
                 "timeout": settings.skill_recall_deadline_seconds,
                 "threshold": threshold,
                 "limit": settings.skill_recall_max,
@@ -164,25 +176,13 @@ def plan_skill_recall(
 def prepare_skill_result(
     state: HookState,
     compact_version: int,
-    view: SkillRecallInput,
+    plans: tuple[HookCallPlan, ...],
     scores: Mapping[str, float] | None,
 ) -> HookUpdate:
-    if not view.settings.skill_recall_enabled or view.isolated:
-        return HookUpdate()
     recorded = SkillWindow.model_validate(state.payload)
     window = recorded.for_compact(compact_version)
-    candidates = {
-        c.identifier: c for c in retained_candidates(view.candidates, window.read | window.prompted)
-    }
-    threshold = (
-        view.settings.skill_recall_threshold
-        if view.direct_inbound
-        else view.settings.skill_recall_peer_threshold
-    )
-    picked = pick_skills(
-        {name: score for name, score in (scores or {}).items() if name in candidates},
-        threshold=threshold,
-        limit=view.settings.skill_recall_max,
+    picked, candidates = _settled_ranks(
+        state, compact_version, window.read | window.prompted, plans, scores or {}
     )
     if not picked and window is recorded:
         return HookUpdate()
@@ -194,3 +194,36 @@ def prepare_skill_result(
         },
         note=skill_note_text([candidates[name] for name in picked]) if picked else None,
     )
+
+
+def _settled_ranks(
+    state: HookState,
+    compact_version: int,
+    excluded: frozenset[str],
+    plans: tuple[HookCallPlan, ...],
+    scores: Mapping[str, float],
+) -> tuple[list[str], dict[str, RecallCandidate]]:
+    if not plans:
+        return [], {}
+    first = plans[0].intent.key
+    policy = SkillRankBatch.model_validate_json(plans[0].inputs_json)
+    candidates: dict[str, RecallCandidate] = {}
+    for index, plan in enumerate(plans):
+        plan.require_state(state, phase="rank")
+        key = plan.intent.key
+        batch = SkillRankBatch.model_validate_json(plan.inputs_json)
+        if (
+            (key.agent_id, key.epoch, key.attempt_id, key.batch_id)
+            != (first.agent_id, first.epoch, first.attempt_id, str(index))
+            or (batch.compact_version, batch.exclude) != (compact_version, excluded)
+            or (batch.threshold, batch.limit) != (policy.threshold, policy.limit)
+        ):
+            raise ValueError("skill recall batches belong to different plans")
+        for candidate in retained_candidates(batch.candidates, batch.exclude):
+            candidates[candidate.identifier] = candidate
+    picked = pick_skills(
+        {name: score for name, score in scores.items() if name in candidates},
+        threshold=policy.threshold,
+        limit=policy.limit,
+    )
+    return picked, candidates

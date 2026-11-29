@@ -8,12 +8,12 @@ from dataclasses import dataclass
 from dis import get_instructions
 from functools import wraps
 from pathlib import PurePath
-from sys import monitoring
+from sys import _getframe, monitoring
 from threading import RLock, local
-from types import CodeType
+from types import CodeType, ModuleType
 from typing import TypeGuard
 
-from base.host.boundary.untyped import object_of
+from base.host.boundary.untyped import object_mapping, object_of
 from base.packages.plugins.loading import ExternalPreparationUnavailableError
 
 _NATIVE = (
@@ -151,7 +151,19 @@ class ExternalImportBoundary:
 
     def call(self, code: CodeType, _offset: int, fn: object, first: object) -> None:
         scope = self.scope.current
-        if scope is None or not isinstance(first, str):
+        if scope is None:
+            return
+        if (
+            fn is hasattr
+            and isinstance(first, ModuleType)
+            and code.co_name == "_handle_fromlist"
+            and code.co_filename == "<frozen importlib._bootstrap>"
+        ):
+            member = object_mapping(_getframe(1).f_locals).get("x")
+            if isinstance(member, str):
+                scope.check(f"{first.__name__}.{member}")
+            return
+        if not isinstance(first, str):
             return
         name = object_of(getattr, fn, "__name__", "")
         module = object_of(getattr, fn, "__module__", "")

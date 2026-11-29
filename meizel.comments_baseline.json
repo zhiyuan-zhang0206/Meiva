@@ -2425,7 +2425,7 @@
   "meiva/sdk_surface/discovery.py": 4,
   "meiva/sdk_surface/extensions.py": 2,
   "meiva/sdk_surface/help.py": 29,
-  "meiva/sdk_surface/install.py": 14,
+  "meiva/sdk_surface/install.py": 13,
   "meiva/sdk_surface/installation.py": 9,
   "meiva/sdk_surface/metering.py": 9,
   "meiva/sdk_surface/plugins.py": 12,

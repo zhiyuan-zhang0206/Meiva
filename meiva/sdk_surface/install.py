@@ -68,11 +68,13 @@ from .installation import (
     Installation,
     InstallOptions,
     Loading,
+    MeteringAdded,
     NamespaceAdded,
     PluginContributions,
     ProviderAdded,
     Reversal,
     SamplingPolicyOwner,
+    SDKDisabled,
     SkillProvider,
     WrapAdded,
     WrapLayer,
@@ -207,6 +209,12 @@ class Build:
                 self.providers.remove(record.provider)
             case ConfigBound():
                 record.release()
+            case SDKDisabled():
+                record.restore()
+            case MeteringAdded():
+                from . import metering
+
+                metering.uninstall(record.targets)
             case _:
                 assert_never(record)
 
@@ -260,7 +268,7 @@ def install(
             # meiva:note
             # Apply the supplied entries before any plugin: a disabled plugin namespace is
             # refused by install_namespace (same as when the env was applied at import).
-            sdk_disable.apply_entries(disabled)
+            sdk_disable.apply_entries(disabled, undo=build.undo)
         for plugin, contributions in registry.plugins:
             mark = len(build.undo)
             claimed = dict(build.namespaces)
@@ -292,8 +300,13 @@ def install(
             build.expansions.extend(paths)
             admitted.append((plugin, contributions))
         metered = metering.install(
-            sampling, clients=clients, surface=metering.read_surface(meiva_module())
+            sampling,
+            clients=clients,
+            surface=metering.read_surface(
+                meiva_module(), resolve_properties=face_mode is not FaceMode.EXTERNAL
+            ),
         )
+        build.undo.append(MeteringAdded(metered))
     except BaseException as exc:
         _run(build.undo, build, exc)
         setattr(meiva_module(), SLOT, prior)
@@ -309,6 +322,7 @@ def install(
         metered=metered,
         sampling=sampling,
         disabled=frozenset(disabled),
+        disable_batches=(tuple(disabled),),
         faces=face_mode is FaceMode.EXTERNAL,
         face_mode=face_mode,
         undo=tuple(build.undo),
@@ -344,11 +358,7 @@ def apply_config_overlay(overlay: dict[str, object]) -> None:
 # retains so that root keeps its existing exit cleanup even if loading the replacement fails.
 # An ordinary uninstall removes the installed owner's registration.
 def uninstall(*, retaining_sampling: SamplingPolicyOwner | None = None) -> Installation | None:
-    from . import metering
-
     installation = installed()
-    # The recorder sits outermost over plugin wraps, so it comes off first.
-    metering.uninstall(() if installation is None else installation.metered)
     if installation is None:
         # A `LOADING` marker is not an installation: leave it in place (a load may be
         # in flight; a failed attempt stays un-retried), a fresh install overwrites it.
