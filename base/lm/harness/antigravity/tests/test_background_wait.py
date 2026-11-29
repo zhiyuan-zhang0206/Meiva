@@ -11,7 +11,7 @@ from base.clock.tests.manual_timers import ManualTimers
 from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.tests.support import Harness, start
 from base.lm.harness.delivery import HarnessInput
-from base.lm.harness.events import AssistantText
+from base.lm.harness.events import AssistantText, SubagentText, ToolUse
 
 
 def _trajectory(path: Path, kind: str | None = None, *, running: bool = False) -> None:
@@ -61,6 +61,110 @@ async def _start_wait(tmp_path: Path) -> tuple[Harness, list[str], ManualTimers]
 
 def _summaries(tmp_path: Path, summaries: object) -> None:
     _ = (tmp_path / "trajectories.json").write_text(json.dumps({"trajectorySummaries": summaries}))
+
+
+def _live_child(tmp_path: Path) -> None:
+    _summaries(tmp_path, {"child": _summary("conv-acp")})
+    _trajectory(tmp_path / "trajectory.json")
+    _trajectory(tmp_path / "trajectory-child.json", running=True)
+
+
+@pytest.mark.parametrize("activity", ["stdout", "schedule"])
+async def test_parent_activity_refreshes_wait_within_the_same_prompt(
+    tmp_path: Path, activity: str
+) -> None:
+    _live_child(tmp_path)
+    harness, turns, _ = await _start_wait(tmp_path)
+    session = harness.session
+    try:
+        assert await session.waiting_on_background(turns)
+        _trajectory(tmp_path / "trajectory.json", running=True)
+        if activity == "stdout":
+            session._handle_update(
+                {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": "Awake"},
+                }
+            )
+        else:
+            session._track_schedule(ToolUse(turns[0], "timer", "schedule", {"DurationSeconds": 5}))
+        assert not await session.waiting_on_background(turns)
+    finally:
+        await harness.stop()
+
+
+async def test_child_output_keeps_the_cached_wait_until_it_expires(tmp_path: Path) -> None:
+    _live_child(tmp_path)
+    harness, turns, clock = await _start_wait(tmp_path)
+    try:
+        assert await harness.session.waiting_on_background(turns)
+        brain = harness.home / ".gemini/antigravity-cli/brain"
+        parent = brain / "conv-acp/.system_generated"
+        descriptors = parent / "subagents"
+        descriptors.mkdir()
+        with (parent / "logs/transcript_full.jsonl").open("a") as transcript:
+            _ = transcript.write(
+                '{"step_index":10,"source":"MODEL","type":"GENERIC","status":"DONE",'
+                '"content":"Created the following subagent: child"}\n'
+            )
+        _ = (descriptors / "child.json").write_text('{"conversationId":"child"}')
+        logs = brain / "child/.system_generated/logs"
+        logs.mkdir(parents=True)
+        _ = (logs / "transcript_full.jsonl").write_text(
+            '{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE",'
+            '"status":"DONE","content":"Child update",'
+            '"tool_calls":[{"name":"run_command","args":{}}]}\n'
+        )
+        _trajectory(tmp_path / "trajectory.json", running=True)
+        harness.session._show_subagents(turns[0])
+        child = await harness.wait_for_type(SubagentText)
+        assert child.turn_id == turns[0]
+        assert any(
+            isinstance(event, ToolUse) and event.parent_tool_use_id == child.tool_use_id
+            for event in harness.events
+        )
+        assert await harness.session.waiting_on_background(turns)
+        for _ in range(3):
+            clock.advance(0.5)
+            harness.session._show_subagents(turns[0])
+            assert await harness.session.waiting_on_background(turns)
+        clock.advance(0.5)
+        assert not await harness.session.waiting_on_background(turns)
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.parametrize("change", ["epoch", "interrupt", "stop"])
+async def test_background_wait_discards_a_result_outdated_during_the_probe(
+    tmp_path: Path, change: str
+) -> None:
+    _live_child(tmp_path)
+    control = tmp_path / "rpc-control"
+    control.mkdir()
+    (control / "block-child").touch()
+    harness, turns, _ = await _start_wait(tmp_path)
+    try:
+        session = harness.session
+        transport, turn = session._transport, session._prompt_turn
+        assert transport is not None and turn is not None
+        probe = asyncio.create_task(session.waiting_on_background(turns))
+        await harness.wait_for_marker("rpc-control/seen-child")
+        if change == "epoch":
+            transport.invalidate_background_wait()
+        elif change == "interrupt":
+            turn.ticket.interrupt_requested = True
+        else:
+            turn.stop_reason = "end_turn"
+            turn.stop_deadline = float("inf")
+        (control / "release-child").touch()
+        assert not await probe
+        if change == "epoch":
+            assert transport._background_sample is None
+            _trajectory(tmp_path / "trajectory.json", running=True)
+            assert not await session.waiting_on_background(turns)
+    finally:
+        (control / "release-child").touch()
+        await harness.stop()
 
 
 @pytest.mark.parametrize(

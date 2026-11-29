@@ -209,8 +209,11 @@ through non-killed subagents. Otherwise it probes RUNNING summaries first, then
 the most recent remaining summaries by `lastModifiedTime` or `createdTime`.
 The first live descendant cancels outstanding probes and triggers a parent
 idleness recheck. Each sample shares the five-second live RPC budget and is
-reused briefly for the same ACP prompt. A new prompt or steer starts a fresh
-sample. An unconfirmed wait leaves the watchdog armed. The wait probe only
+reused for up to two seconds within the same ACP prompt. A new prompt, steer,
+parent ACP activity, prompt result, cancellation, schedule change, or transport
+closure invalidates the sample and any probe in flight. Child output polled from
+transcript files preserves this cache unless it changes the schedule state.
+An unconfirmed wait leaves the watchdog armed. The wait probe only
 reads trajectories. Timing refresh updates the timing sidecar independently.
 
 The trajectory RPC also supplies native timing. Sub-agent output comes from

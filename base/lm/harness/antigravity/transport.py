@@ -33,7 +33,15 @@ from base.lm.harness.antigravity.trajectory import (
     trajectory_summaries,
 )
 from base.lm.harness.antigravity.transcript.window import session_file
-from base.lm.harness.process import ProcessFamily, PsutilChildProbe, WaitClock, stderr_lines
+from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
+from base.lm.harness.process import (
+    ChildProbe,
+    ProcessFamily,
+    PsutilChildProbe,
+    WaitClock,
+    stderr_lines,
+    wait_gone,
+)
 from base.log import logger
 
 READ_CHUNK_BYTES = 65536
@@ -151,7 +159,8 @@ class AgyTransport:
         self._stream_closed = False
         self._rpc_server: AntigravityServer | None = None
         self._last_live_descendant: tuple[str, str] | None = None
-        self._background_sample: tuple[tuple[str | None, int], float, bool] | None = None
+        self._background_epoch = 0
+        self._background_sample: tuple[tuple[str | None, int, int], float, bool] | None = None
 
     @classmethod
     def create(
@@ -311,7 +320,39 @@ class AgyTransport:
         )
 
     def cancel(self) -> None:
+        self.invalidate_background_wait()
         self._write({"method": "session/cancel", "params": {"sessionId": self._conversation_id}})
+
+    async def report_cancel(
+        self,
+        probe: ChildProbe,
+        observed: Mapping[int, str],
+        spawned: Mapping[int, str],
+        *,
+        turn_id: str,
+        interrupt_ms: float,
+        pid: int,
+    ) -> CancelReport:
+        gone, waited_ms = await wait_gone(
+            probe,
+            spawned,
+            timeout_seconds=self._config.cancel_settle_seconds,
+            poll_seconds=CANCEL_POLL_SECONDS,
+            clock=self._clock,
+        )
+        return observed_cancel(
+            turn_id=turn_id,
+            interrupt_ms=interrupt_ms,
+            pid=pid,
+            cli_alive=self.alive,
+            sweep=Sweep(
+                observed,
+                spawned,
+                gone,
+                waited_ms,
+                tuple(child for child in spawned if probe.is_alive(child)),
+            ),
+        )
 
     def reject_permission(self, request_id: int | str, params: dict[str, object]) -> None:
         self._write({"id": request_id, "result": _permission_outcome(params)})
@@ -379,10 +420,18 @@ class AgyTransport:
             )
         return trajectory
 
+    def invalidate_background_wait(self) -> None:
+        self._background_epoch += 1
+        self._background_sample = None
+
     async def background_wait(
-        self, conversation_id: str | None, has_scheduled_wait: Callable[[], bool]
+        self,
+        conversation_id: str | None,
+        has_scheduled_wait: Callable[[], bool],
+        *,
+        agent_id: int | None,
     ) -> bool:
-        key = (conversation_id, self._request_id)
+        key = (conversation_id, self._request_id, self._background_epoch)
         sample = self._background_sample
         if sample is not None and sample[0] == key and self._clock.monotonic() < sample[1]:
             return sample[2]
@@ -392,16 +441,21 @@ class AgyTransport:
                 waiting = await self._probe_background_wait(
                     conversation_id, has_scheduled_wait, deadline
                 )
-        except (OSError, RuntimeError, ValueError):
-            self._remember_background_wait(key, waiting=False)
-            raise
-        self._remember_background_wait(key, waiting=waiting)
-        return waiting and key[1] == self._request_id
+        except Exception as exc:
+            if isinstance(exc, (OSError, RuntimeError, ValueError)):
+                _ = self._remember_background_wait(key, waiting=False)
+            logger.opt(exception=True).warning(
+                "agent {agent_id}: background wait trajectory check failed", agent_id=agent_id
+            )
+            return False
+        return self._remember_background_wait(key, waiting=waiting)
 
-    def _remember_background_wait(self, key: tuple[str | None, int], *, waiting: bool) -> None:
-        if self.alive and key[1] == self._request_id:
-            expires = self._clock.monotonic() + self._config.background_wait_probe_interval_seconds
-            self._background_sample = (key, expires, waiting)
+    def _remember_background_wait(self, key: tuple[str | None, int, int], *, waiting: bool) -> bool:
+        if not self.alive or key[1:] != (self._request_id, self._background_epoch):
+            return False
+        expires = self._clock.monotonic() + self._config.background_wait_probe_interval_seconds
+        self._background_sample = (key, expires, waiting)
+        return waiting
 
     async def _probe_background_wait(
         self, conversation_id: str | None, has_scheduled_wait: Callable[[], bool], deadline: float
@@ -548,7 +602,8 @@ class AgyTransport:
             self._process = None
             self._stdio = None
             self._rpc_server = None
-            self._last_live_descendant = self._background_sample = None
+            self._last_live_descendant = None
+            self.invalidate_background_wait()
             self._queue.put_nowait(None)
 
     async def events(self) -> AsyncIterator[dict[str, object]]:

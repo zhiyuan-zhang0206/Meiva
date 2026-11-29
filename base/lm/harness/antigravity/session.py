@@ -28,7 +28,7 @@ from base.lm.harness.base_session import (
     SessionBinding,
     SessionClock,
 )
-from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel, unobserved_cancel
+from base.lm.harness.cancel import CancelReport, spawned_since, unobserved_cancel
 from base.lm.harness.delivery import (
     HarnessInput,
     InputPhase,
@@ -48,7 +48,7 @@ from base.lm.harness.events import (
     TurnOrigin,
     TurnStarted,
 )
-from base.lm.harness.process import ChildProbe, wait_gone
+from base.lm.harness.process import ChildProbe
 from base.lm.harness.session import (
     BackgroundWork,
     InputsNotWrittenError,
@@ -59,7 +59,6 @@ from base.log import logger
 
 TRANSCRIPT_POLL_SECONDS = 0.5
 TIMING_REFRESH_MIN_INTERVAL_SECONDS = 1.0
-CANCEL_POLL_SECONDS = 0.02
 STOP_REASONS = frozenset({"end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"})
 
 
@@ -361,7 +360,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 turn_id=turn_id, cli_pid=pid, cli_alive=transport.alive if transport else None
             )
         observed = self._probe.tool_processes(pid)
-        spawned = {pid_: cmd for pid_, cmd in observed.items() if pid_ not in self._baseline}
+        spawned = spawned_since(observed, self._baseline)
         started = self._monotonic()
         try:
             transport.cancel()
@@ -380,25 +379,13 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 cli_alive=transport.alive,
                 interrupt_ms=interrupt_ms,
             )
-        gone, waited_ms = await wait_gone(
+        return await transport.report_cancel(
             self._probe,
+            observed,
             spawned,
-            timeout_seconds=self.config.cancel_settle_seconds,
-            poll_seconds=CANCEL_POLL_SECONDS,
-            clock=self._clock,
-        )
-        return observed_cancel(
             turn_id=ticket.turn_id,
             interrupt_ms=interrupt_ms,
             pid=pid,
-            cli_alive=transport.alive,
-            sweep=Sweep(
-                observed,
-                spawned,
-                gone,
-                waited_ms,
-                tuple(child for child in spawned if self._probe.is_alive(child)),
-            ),
         )
 
     async def _read_loop(self, transport: AgyTransport, generation: int) -> None:
@@ -470,6 +457,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
 
     def _handle_update(self, update: dict[str, object]) -> None:
         turn, projection = self._prompt_turn, self._projection
+        if turn is not None:
+            self._invalidate_background_wait()
         kind = update.get("sessionUpdate")
         if kind == "user_message_chunk" and turn is not None:
             self._ack_inputs(turn, self._transcript())
@@ -573,6 +562,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         turn = self._prompt_turn
         if turn is None or request not in turn.requests:
             return
+        if request == turn.latest:
+            self._invalidate_background_wait()
         result = response.get("result")
         reason = result.get("stopReason") if is_object_dict(result) else None
         transcript = self._transcript()
@@ -735,7 +726,10 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         if events:
             for event in events:
                 self._emit(event)
-            self._schedules = self._schedules.on_wakeup(turn_id, monotonic_now=self._monotonic())
+            before = self._schedules
+            self._schedules = before.on_wakeup(turn_id, monotonic_now=self._monotonic())
+            if self._schedules is not before:
+                self._invalidate_background_wait()
 
     def _track_schedule(self, event: ToolUse | ToolResult) -> None:
         before = self._schedules
@@ -746,6 +740,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             self._schedule_changed()
 
     def _schedule_changed(self) -> None:
+        self._invalidate_background_wait()
         self._persist_background(self._schedules.pending_at(self._clock.now().timestamp()))
         self._background_changed.set()
 
@@ -769,27 +764,32 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
     def silence_floor_monotonic(self, turn_ids: Collection[str]) -> float | None:
         return None if self._closed else self._schedules.silence_floor_monotonic(turn_ids)
 
+    def _invalidate_background_wait(self) -> None:
+        if (transport := self._transport) is not None:
+            transport.invalidate_background_wait()
+
     async def waiting_on_background(self, turn_ids: Collection[str]) -> bool:
         t, ticket = self._live_transport(), self._active
         if t is None or ticket is None or set(turn_ids) != {ticket.turn_id}:
             return False
         if ticket.interrupt_requested:
             return False
-        try:
-            waiting = await t.background_wait(
-                self._session_id,
-                lambda: self._schedules.has_active_wait(
-                    ticket.turn_id,
-                    now=self._clock.now().timestamp(),
-                    monotonic_now=self._monotonic(),
-                ),
-            )
-        except Exception:
-            logger.opt(exception=True).warning(
-                "agent {agent_id}: background wait trajectory check failed", agent_id=self.agent_id
-            )
-            return False
-        return waiting and self._active is ticket and self._live_transport() is t
+        waiting = await t.background_wait(
+            self._session_id,
+            lambda: self._schedules.has_active_wait(
+                ticket.turn_id,
+                now=self._clock.now().timestamp(),
+                monotonic_now=self._monotonic(),
+            ),
+            agent_id=self.agent_id,
+        )
+        return (
+            waiting
+            and self._active is ticket
+            and self._live_transport() is t
+            and not ticket.interrupt_requested
+            and ((turn := self._prompt_turn) is None or turn.stop_reason is None)
+        )
 
     def request_timing_refresh(self) -> None:
         transport = self._live_transport()
