@@ -3549,7 +3549,7 @@
   "services/backup/dump_lines.py": 6,
   "services/backup/dump_plan.py": 8,
   "services/backup/layout.py": 8,
-  "services/backup/restore_drill.py": 25,
+  "services/backup/restore_drill.py": 11,
   "services/backup/schedule.py": 6,
   "services/backup/scheduler/commit_plan.py": 6,
   "services/backup/scheduler/daemon.py": 4,
