@@ -475,6 +475,27 @@ def test_probe_daemon_verdict_is_down_never_up_on_failure(tmp_path: Path) -> Non
     assert probe.terminal is False
 
 
+def test_probe_daemon_distinguishes_timeout_from_refused_connection(tmp_path: Path) -> None:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+
+        def probe() -> health.DaemonProbe:
+            return health.probe_daemon(
+                "agent_host",
+                probe_url(bound_port(sock)),
+                expected_home=tmp_path,
+                pidfile=tmp_path / "agent_host.pid",
+                timeout_s=0.1,
+            )
+
+        refused = probe()
+        sock.listen()
+        timeout = probe()
+        assert refused.verdict is timeout.verdict is health.ProbeVerdict.DOWN
+        assert not refused.timed_out
+        assert timeout.timed_out
+
+
 def test_probe_daemon_passes_through_a_normal_verdict(tmp_path: Path) -> None:
     pidfile = tmp_path / "x.pid"
     pidfile.write_text("42")

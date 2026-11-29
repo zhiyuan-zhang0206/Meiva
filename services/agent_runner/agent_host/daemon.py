@@ -72,7 +72,7 @@ from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config import ConfigBoot
 from base.daemon.endpoints import ServiceEndpoint, ServiceEndpoints
-from base.daemon.health import Liveness, start_health_server, stop_health_server
+from base.daemon.health import PROBE_TIMEOUT_S, Liveness, start_health_server, stop_health_server
 from base.daemon.shutdown import cancel_and_drain, install_graceful_shutdown
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
@@ -111,7 +111,7 @@ from .dispatcher import InboundWakeDispatcher, TurnScheduler
 from .exec_memory_guard import run_memory_guard_forever
 from .health_routes import cancel_turn_route, prepare_harness_switch_route, stats_route
 from .host import AgentHost
-from .host_beat import ownership_beat_completion
+from .host_beat import ownership_beat_completion, report_event_loop_delay
 from .lifecycle.configuration import (
     boot_process,
     handoff_source,
@@ -236,7 +236,7 @@ def background_loops(
     stdout_log: Path,
     home: Path | None = None,
 ) -> dict[str, Coroutine[object, object, None]]:
-    """The daemon's background loops for plugins, logs, exec memory and understanding chunks.
+    """The daemon's background maintenance and diagnostic loops.
 
     Split out of `run()` so the wiring is testable without booting the
     dispatcher: the rotator's existence is what keeps a traceback storm from
@@ -250,6 +250,7 @@ def background_loops(
         ),
         "stdout_log_rotate": rotate_stdout_log_forever(stdout_log),
         "exec_memory_guard": run_memory_guard_forever(host_log, os.getpid(), relief_floor_bytes()),
+        "event_loop_delay": report_event_loop_delay(clock, probe_timeout_s=PROBE_TIMEOUT_S),
         "understanding_chunks": understanding_loop_forever(
             control_pool,
             db,

@@ -476,6 +476,7 @@ def build_wiring(
     return assemble(
         context,
         registry,
+        health_config=HealthConfig(confirm_live_timeouts=frozenset({"agent-host"})),
         db_recovery_probe=database_recovery_probe(database),
         rounds=RoundsInputs(
             diagnostics=DiagnosticMonitor(resolved_diagnostics, clock=clock),
