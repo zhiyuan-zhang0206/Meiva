@@ -120,7 +120,7 @@ async def test_open_antigravity_turn_exit_uses_current_evidence_and_exit_reason(
         turn_id = session.active_turn_id
         assert turn_id is not None
         assert await bridge.waiting_on_background([turn_id])
-        if mode in {"usage", "schedule", "interrupt"}:
+        if mode in {"usage", "schedule", "interrupt", "expired"}:
             write_trajectory(tmp_path / "trajectory-child.json")
         if mode == "expired":
             timers.advance(2)
