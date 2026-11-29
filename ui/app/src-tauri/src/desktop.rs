@@ -37,6 +37,9 @@ pub fn show_main_window(app: &AppHandle) {
 /// webview background tracks OS light/dark theme switches.
 pub fn attach_window_behavior(window: &WebviewWindow) {
     let handle = window.clone();
+    #[cfg(target_os = "macos")]
+    let last_fullscreen =
+        std::sync::atomic::AtomicBool::new(window.is_fullscreen().unwrap_or(false));
     window.on_window_event(move |event| match event {
         tauri::WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
@@ -44,6 +47,18 @@ pub fn attach_window_behavior(window: &WebviewWindow) {
         }
         tauri::WindowEvent::ThemeChanged(theme) => {
             let _ = handle.set_background_color(Some(window::theme_background_color(*theme)));
+        }
+        #[cfg(target_os = "macos")]
+        tauri::WindowEvent::Resized(_) => {
+            if let Ok(fullscreen) = handle.is_fullscreen() {
+                if last_fullscreen.swap(fullscreen, std::sync::atomic::Ordering::Relaxed)
+                    != fullscreen
+                {
+                    let _ = handle.eval(
+                        "window.dispatchEvent(new CustomEvent('meiva-window-fullscreen', { detail: { force: true } }));",
+                    );
+                }
+            }
         }
         _ => {}
     });

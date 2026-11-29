@@ -201,3 +201,31 @@ describe("mobile sidebar attention", () => {
     expect(screen.getByRole("button", { name: /Open sidebar/ }).getAttribute("aria-label")).toMatch(/Checking|unavailable/);
   });
 });
+
+describe("native macOS title bar hooks", () => {
+  const hostWindow = window as unknown as { __MEIVA_APP__?: { attachTitlebar?: (header: HTMLElement) => () => void } };
+
+  afterEach(() => {
+    delete hostWindow.__MEIVA_APP__;
+  });
+
+  it("attaches the header to the host title bar and marks leading state only while sidebar is collapsed", () => {
+    const detach = vi.fn();
+    const attachTitlebar = vi.fn(() => detach);
+    hostWindow.__MEIVA_APP__ = { attachTitlebar };
+
+    const { container, rerender, unmount } = render(
+      <HeaderBar label="Agent #1" onOpenSidebar={vi.fn()} sidebarCollapsed={false} onToggleSidebar={vi.fn()} />,
+    );
+    const header = container.querySelector("header")!;
+    expect(attachTitlebar).toHaveBeenCalledWith(header);
+    expect(header.hasAttribute("data-window-leading-header")).toBe(false);
+
+    rerender(<HeaderBar label="Agent #1" onOpenSidebar={vi.fn()} sidebarCollapsed onToggleSidebar={vi.fn()} />);
+    expect(header.hasAttribute("data-window-leading-header")).toBe(true);
+    expect(screen.getByTestId("sidebar-toggle").hasAttribute("data-window-sidebar-restore")).toBe(true);
+
+    unmount();
+    expect(detach).toHaveBeenCalledTimes(1);
+  });
+});

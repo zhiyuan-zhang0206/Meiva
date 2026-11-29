@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BAR_DIVIDER_CLASS } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
@@ -108,6 +108,23 @@ describe("DesktopSidebar collapse/expand", () => {
     expect(aside).toBeTruthy();
     expect(aside.className).toContain("w-full");
     expect(aside.style.width).toBe("");
+  });
+
+  it("attaches the sidebar header to the native title bar and detaches on unmount", () => {
+    const hostWindow = window as unknown as { __MEIVA_APP__?: { attachTitlebar?: (header: HTMLElement) => () => void } };
+    const detach = vi.fn();
+    const attachTitlebar = vi.fn(() => detach);
+    hostWindow.__MEIVA_APP__ = { attachTitlebar };
+    try {
+      const { unmount } = wrap(<AgentSidebar {...handlers} />);
+      const header = screen.getByText("Meiva").closest("header")!;
+      expect(attachTitlebar).toHaveBeenCalledWith(header);
+      expect(header.hasAttribute("data-window-sidebar-header")).toBe(true);
+      unmount();
+      expect(detach).toHaveBeenCalledTimes(1);
+    } finally {
+      delete hostWindow.__MEIVA_APP__;
+    }
   });
 });
 

@@ -16,6 +16,7 @@ export interface AppUpdatePrompt {
 export interface HostShellPayload {
   readonly version?: string;
   readonly platform?: string;
+  readonly attachTitlebar?: (header: HTMLElement) => () => void;
   readonly entryUrl?: string | null;
   readonly gatewayUrl?: string | null;
   readonly autoLogin?: boolean;
@@ -71,4 +72,9 @@ function serverSnapshot(): AppBridge | null {
 
 export function useAppBridge(): AppBridge | null {
   return useSyncExternalStore(subscribeAppBridge, readAppBridge, serverSnapshot);
+}
+
+export function attachNativeTitlebar(header: HTMLElement | null): (() => void) | undefined {
+  if (header) return window.__MEIVA_APP__?.attachTitlebar?.(header);
+  return undefined;
 }
