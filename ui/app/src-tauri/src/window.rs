@@ -168,10 +168,42 @@ fn build(app: &AppHandle, target: WebviewUrl) -> tauri::Result<WebviewWindow> {
     }
 
     let window = builder.build()?;
+    #[cfg(target_os = "macos")]
+    enable_back_forward_navigation_gestures(&window);
     if let Ok(theme) = window.theme() {
         let _ = window.set_background_color(Some(theme_background_color(theme)));
     }
     Ok(window)
+}
+
+/// Re-enable Safari-style two-finger trackpad back/forward swipe gestures on macOS.
+///
+/// `wry` defaults `WKWebView.allowsBackForwardNavigationGestures` to `NO` and Tauri's
+/// `WebviewWindowBuilder` does not expose a setter for it, so desktop users lose native
+/// browser back/forward trackpad gestures unless we turn it on directly on the underlying
+/// `WKWebView`.
+#[cfg(target_os = "macos")]
+fn enable_back_forward_navigation_gestures(window: &WebviewWindow) {
+    if let Err(err) = window.with_webview(|webview| {
+        // SAFETY: `webview.inner()` is the `WKWebView*` backing this Tauri window, and
+        // `with_webview` runs the closure on the main thread where AppKit/WebKit calls belong.
+        unsafe {
+            set_allows_back_forward_navigation_gestures(webview.inner().cast(), true);
+        }
+    }) {
+        log::warn!("could not enable macOS back/forward navigation gestures: {err}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn set_allows_back_forward_navigation_gestures(
+    wk_webview: *mut objc2::runtime::AnyObject,
+    enabled: bool,
+) {
+    if wk_webview.is_null() {
+        return;
+    }
+    let _: () = objc2::msg_send![wk_webview, setAllowsBackForwardNavigationGestures: enabled];
 }
 
 /// `window.__MEIVA_APP__` — the host shell bridge object the console and the
@@ -362,5 +394,68 @@ fn navigate_to_page(window: &WebviewWindow, page: &str) {
             let _ = window.navigate(url);
         }
         Err(err) => log::error!("could not build the {page} URL: {err}"),
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use std::cell::Cell;
+
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
+    use objc2::{define_class, msg_send, AnyThread, DeclaredClass};
+
+    use super::set_allows_back_forward_navigation_gestures;
+
+    struct FakeWebViewIvars {
+        allows: Cell<bool>,
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[ivars = FakeWebViewIvars]
+        struct FakeWebView;
+
+        unsafe impl NSObjectProtocol for FakeWebView {}
+
+        impl FakeWebView {
+            #[unsafe(method(setAllowsBackForwardNavigationGestures:))]
+            fn set_allows_back_forward_navigation_gestures(&self, enabled: bool) {
+                self.ivars().allows.set(enabled);
+            }
+
+            #[unsafe(method(allowsBackForwardNavigationGestures))]
+            fn allows_back_forward_navigation_gestures(&self) -> bool {
+                self.ivars().allows.get()
+            }
+        }
+    );
+
+    impl FakeWebView {
+        fn new() -> Retained<Self> {
+            let this = Self::alloc().set_ivars(FakeWebViewIvars {
+                allows: Cell::new(false),
+            });
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    #[test]
+    fn enables_back_forward_navigation_gestures_via_objc_setter() {
+        let webview = FakeWebView::new();
+        assert!(!webview.ivars().allows.get());
+
+        let ptr = Retained::as_ptr(&webview) as *mut AnyObject;
+        unsafe {
+            set_allows_back_forward_navigation_gestures(ptr, true);
+        }
+        assert!(webview.ivars().allows.get());
+        let allowed: bool = unsafe { msg_send![&*webview, allowsBackForwardNavigationGestures] };
+        assert!(allowed);
+
+        // Null pointer is a safe no-op.
+        unsafe {
+            set_allows_back_forward_navigation_gestures(std::ptr::null_mut(), true);
+        }
     }
 }
