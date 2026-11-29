@@ -70,7 +70,7 @@ class TranscriptSnapshot:
     offsets: tuple[int, ...]
     fresh: tuple[Path, Mapping[int, str]] | None = None
     file_id: tuple[int, int] | None = None
-    complete_end: int = 0
+    matches_prefix: bool = False
 
     @classmethod
     def for_session(cls, session_id: str | None, *, home: Path | None) -> TranscriptSnapshot:
@@ -87,14 +87,18 @@ class TranscriptSnapshot:
             return None
 
     @classmethod
-    def read(cls, path: Path | None) -> TranscriptSnapshot:
+    def read(cls, path: Path | None, *, prefix: RecordPrefix | None = None) -> TranscriptSnapshot:
         if path is None:
             return cls([], ())
         try:
-            block = RecordFile(path).rows_after(0)
+            block = RecordFile(path).rows_after(0, prefix=prefix)
         except OSError:
             return cls([], ())
         rows, fresh = bind_inputs(path, block.rows)
         return cls(
-            rows, tuple(record.offset for record in block.rows), fresh, block.file_id, block.end
+            rows,
+            tuple(record.offset for record in block.rows),
+            fresh,
+            block.file_id,
+            block.matches_prefix,
         )

@@ -754,7 +754,7 @@ class IdleReplies:
             return None
         if self.startup_prefix is not None:
             prefix, self.startup_prefix = self.startup_prefix, None
-            if prefix.file_id == transcript.file_id and prefix.end <= transcript.complete_end:
+            if transcript.matches_prefix:
                 self.offset = prefix.count
         projection = projection or OutputProjection(self.offset)
         projection.pending.extend(self._frames)
@@ -780,7 +780,7 @@ class IdleReplies:
         signature = RecordFile(path).watch_signature()
         if signature is None or signature == self._signature:
             return None
-        transcript = TranscriptSnapshot.read(path)
+        transcript = TranscriptSnapshot.read(path, prefix=self.startup_prefix)
         if transcript.file_id is None:
             return None
         self._signature = signature

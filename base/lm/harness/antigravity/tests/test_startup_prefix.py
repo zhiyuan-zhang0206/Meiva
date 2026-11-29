@@ -12,6 +12,7 @@ from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.tests.support import Harness, make_session, seed_replay_history
 from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot, transcript_path
 from base.lm.harness.delivery import HarnessInput
+from base.lm.harness.events import TurnCompleted
 from base.lm.harness.session import SessionClosedError
 from base.lm.harness.session.transcript.record_file import RecordPrefix
 
@@ -24,6 +25,9 @@ class PrefixGate:
         self.loop = asyncio.get_running_loop()
         self.entered = asyncio.Event()
         self.finished = Event()
+        self.cancellation_seen = asyncio.Event()
+        self.release = Event()
+        self.release.set()
         self.hold = True
 
     def read(self, session_id: str, home: Path | None, cancelled: Event) -> RecordPrefix | None:
@@ -32,6 +36,9 @@ class PrefixGate:
         _ = self.loop.call_soon_threadsafe(self.entered.set)
         if not cancelled.wait(TIMEOUT_S):
             raise TimeoutError("prefix worker was not cancelled")
+        _ = self.loop.call_soon_threadsafe(self.cancellation_seen.set)
+        if not self.release.wait(TIMEOUT_S):
+            raise TimeoutError("prefix worker was not released")
         self.finished.set()
         return TranscriptSnapshot.count_prefix(session_id, home, cancelled)
 
@@ -133,3 +140,69 @@ def test_idle_replay_validates_startup_prefix_identity(
     replay = idle.replay(None, SESSION_ID, SubagentReader(home), home=home)
     assert replay is not None
     assert replay[0].offset == expected
+
+
+def test_concurrent_close_and_start_cancellation_join_post_open(tmp_path: Path) -> None:
+    async def exercise(pool: ThreadPoolExecutor) -> None:
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(pool)
+        gate = PrefixGate()
+        gate.release.clear()
+        session = make_session(tmp_path, count_prefix=gate.read)
+        opening = asyncio.create_task(session.start())
+        closing: list[asyncio.Task[None]] = []
+
+        async def close_and_check() -> None:
+            try:
+                await session.close()
+            finally:
+                assert gate.finished.is_set()
+                assert session._exit_code is not None
+            assert await asyncio.wait_for(asyncio.to_thread(lambda: 42), 1) == 42
+
+        try:
+            _ = await asyncio.wait_for(gate.entered.wait(), TIMEOUT_S)
+            closing.append(asyncio.create_task(close_and_check()))
+            _ = await asyncio.wait_for(gate.cancellation_seen.wait(), TIMEOUT_S)
+            _ = opening.cancel()
+            _ = closing[0].cancel()
+            closing.append(asyncio.create_task(close_and_check()))
+            done, _ = await asyncio.wait([opening, *closing], timeout=0.1)
+            assert not done
+        finally:
+            gate.release.set()
+            outcomes = await asyncio.gather(opening, *closing, return_exceptions=True)
+            await session.close()
+        assert isinstance(outcomes[0], SessionClosedError)
+        assert isinstance(outcomes[1], asyncio.CancelledError)
+        assert outcomes[2] is None
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        asyncio.run(exercise(pool))
+
+
+@pytest.mark.parametrize("retain_prefix", [True, False])
+async def test_full_transcript_switch_delivers_only_the_new_timer(
+    tmp_path: Path, retain_prefix: bool
+) -> None:
+    seed_replay_history(tmp_path)
+    home = tmp_path / "home"
+    full = transcript_path(SESSION_ID, home=home)
+    assert full is not None
+    source = full.rename(full.with_name("transcript.jsonl"))
+    previous = source.read_bytes()
+    replacement = previous.replace(b"former timer", b"fresh timer").replace(
+        b"Old native reply", b"Fresh native reply"
+    )
+    session = make_session(tmp_path)
+    harness = Harness(session, tmp_path)
+    try:
+        await session.start(resume=SESSION_ID)
+        _ = full.write_bytes((previous if retain_prefix else b"") + replacement)
+        session._idle_replies.pending = True
+        session._replay_idle()
+        _ = await harness.wait_for_type(TurnCompleted)
+    finally:
+        await harness.stop()
+    replies = [event.text for event in harness.events if isinstance(event, TurnCompleted)]
+    assert replies == ["MEIVA_DISPLAY_TO_USER\nFresh native reply"]

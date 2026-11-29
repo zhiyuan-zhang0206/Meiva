@@ -10,6 +10,39 @@ from base.lm.harness.session import SessionClosedError
 from base.lm.harness.session.transcript.record_file import RecordPrefix
 
 
+async def _join_cleanup[T](work: asyncio.Future[T]) -> T:
+    cancelled: asyncio.CancelledError | None = None
+    while not work.done():
+        try:
+            _, _ = await asyncio.wait((work,))
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+    result = work.result()
+    if cancelled is not None:
+        raise cancelled
+    return result
+
+
+async def _capture_failure[T](work: Awaitable[T]) -> T | Exception:
+    try:
+        return await work
+    except Exception as exc:
+        return exc
+
+
+class SessionCleanup:
+    def __init__(self) -> None:
+        self._task: asyncio.Task[Exception | None] | None = None
+
+    async def run(self, close: Callable[[], Awaitable[None]]) -> None:
+        async with asyncio.TaskGroup() as group:
+            if self._task is None:
+                self._task = group.create_task(_capture_failure(close()))
+            error = await _join_cleanup(self._task)
+        if error is not None:
+            raise error
+
+
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 class AgyOpening:
     def __init__(
@@ -37,17 +70,22 @@ class AgyOpening:
             raise RuntimeError("session is already opening")
 
         async def open_peer() -> AgyTransport | Exception:
-            try:
-                return await self._open(
+            return await _capture_failure(
+                self._open(
                     resume, agent_id=agent_id, current=current, install=install, retire=retire
                 )
-            except Exception as exc:
-                return exc
+            )
 
         try:
             async with asyncio.TaskGroup() as group:
                 self._task = group.create_task(open_peer())
-                result = await asyncio.shield(self._task)
+                try:
+                    result = await asyncio.shield(self._task)
+                except asyncio.CancelledError:
+                    error = await self._cancel_and_join()
+                    if error is None:
+                        raise
+                    result = error
         except asyncio.CancelledError:
             if not current():
                 raise SessionClosedError("session closed during ACP startup") from None
@@ -56,6 +94,8 @@ class AgyOpening:
             self._task = None
         if isinstance(result, Exception):
             raise result
+        if not current():
+            raise SessionClosedError("session closed during ACP startup")
         return result
 
     async def _open(
@@ -88,10 +128,13 @@ class AgyOpening:
         return transport
 
     async def close(self) -> None:
+        if (error := await self._cancel_and_join()) is not None:
+            raise error
+
+    async def _cancel_and_join(self) -> Exception | None:
         if (task := self._task) is None:
-            return
+            return None
         if not task.cancelling():
             _ = task.cancel()
-        [result] = await asyncio.shield(asyncio.gather(task, return_exceptions=True))
-        if isinstance(result, Exception):
-            raise result
+        [result] = await _join_cleanup(asyncio.gather(task, return_exceptions=True))
+        return result if isinstance(result, Exception) else None

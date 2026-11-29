@@ -15,7 +15,7 @@ from base.lm.harness.antigravity.mapping import (
     OutputProjection,
     text_update,
 )
-from base.lm.harness.antigravity.reconciliation.opening import AgyOpening
+from base.lm.harness.antigravity.reconciliation.opening import AgyOpening, SessionCleanup
 from base.lm.harness.antigravity.reconciliation.queue_files import agy_home, reconcile_acp_inputs
 from base.lm.harness.antigravity.schedules import Schedules
 from base.lm.harness.antigravity.subagent_files import SubagentReader
@@ -95,6 +95,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             else None
         )
         self._opening = AgyOpening(transport_factory, self._home, count_prefix)
+        self._closing = SessionCleanup()
         self._transport: AgyTransport | None = None
         self._transport_failed = False
         self._recycle_when_idle = False
@@ -159,12 +160,10 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
     def _install_transport(
         self, generation: int, transport: AgyTransport, session_id: str, prefix: RecordPrefix | None
     ) -> None:
-        self._transport_failed = False
-        self._retirement = None
+        self._transport_failed, self._retirement = False, None
         self._session_id = session_id
         self._idle_replies = IdleReplies(0, self.config.max_buffered_events, startup_prefix=prefix)
-        self._model = self.config.model
-        self._transport = transport
+        self._transport, self._model = transport, self.config.model
         self._emit(SessionStarted(session_id, self._model, str(self.config.cwd)))
         self._bind()
         for frame in transport.buffered_events():
@@ -173,9 +172,10 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         _ = self._spawn(self._watch(transport, generation))
 
     async def close(self, *, reason: str = "closed") -> None:
-        if self._closed:
-            return
         self._closed = True
+        await self._closing.run(partial(self._close, reason))
+
+    async def _close(self, reason: str) -> None:
         self._timing_refresh.cancel()
         if self._prompt_turn is not None:
             self._prompt_turn.finished.set()
@@ -184,8 +184,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 self._apply(self._ledger.rejected(ticket.input_key, reason))
             ticket.interrupt_ready.set()
         self._background_changed.set()
-        self._active = self._prompt_turn = None
-        transport, self._transport = self._transport, None
+        transport = self._transport
+        self._active = self._prompt_turn = self._transport = None
         try:
             await self._opening.close()
             await self._await_retirement()
