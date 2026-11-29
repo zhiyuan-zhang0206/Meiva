@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from collections import defaultdict, deque
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
+from heapq import nlargest
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.antigravity.timing import duration_ms, timing_key
@@ -78,6 +81,77 @@ class Trajectory:
 
     def is_reactive_background_idle(self) -> bool:
         return self.is_idle_without_planner() and self.has_live_background_steps()
+
+
+def trajectory_summaries(payload: Mapping[str, object]) -> dict[str, object]:
+    summaries = payload.get("trajectorySummaries", {})
+    if not is_object_dict(summaries):
+        raise AgyInterfaceError("GetAllCascadeTrajectories returned invalid trajectorySummaries")
+    return summaries
+
+
+def _parent_id(summary: object) -> str | None:
+    if not is_object_dict(summary) or summary.get("killed") is not False:
+        return None
+    metadata = summary.get("trajectoryMetadata")
+    owner = metadata.get("parentConversationId") if is_object_dict(metadata) else None
+    return owner if isinstance(owner, str) and owner else None
+
+
+def is_unkilled_descendant(summaries: Mapping[str, object], parent: str, child: str) -> bool:
+    seen = {child}
+    if child == parent:
+        return False
+    while (owner := _parent_id(summaries.get(child))) is not None:
+        if owner == parent:
+            return True
+        if owner in seen:
+            break
+        seen.add(owner)
+        child = owner
+    return False
+
+
+def descendant_ids(
+    summaries: Mapping[str, object], parent: str, max_idle_probes: int, *, skip: str | None = None
+) -> tuple[str, ...]:
+    children: dict[str, list[str]] = defaultdict(list)
+    for candidate, summary in summaries.items():
+        if candidate and (owner := _parent_id(summary)) is not None:
+            children[owner].append(candidate)
+    seen = {parent}
+    queue = deque([parent])
+    running: list[str] = []
+    idle: dict[str, datetime] = {}
+    while queue:
+        for candidate in children[queue.popleft()]:
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            queue.append(candidate)
+            if candidate == skip:
+                continue
+            summary = summaries[candidate]
+            if not is_object_dict(summary):
+                continue
+            if summary.get("status") == "CASCADE_RUN_STATUS_RUNNING":
+                running.append(candidate)
+            else:
+                idle[candidate] = _summary_time(summary)
+    return (*running, *nlargest(max_idle_probes, idle, key=idle.__getitem__))
+
+
+def _summary_time(summary: Mapping[str, object]) -> datetime:
+    for field in ("lastModifiedTime", "createdTime"):
+        value = summary.get(field)
+        if isinstance(value, str):
+            try:
+                when = datetime.fromisoformat(value)
+            except ValueError:
+                continue
+            if when.tzinfo is not None:
+                return when
+    return datetime.min.replace(tzinfo=UTC)
 
 
 def parse_trajectory(payload: Mapping[str, object]) -> Trajectory:

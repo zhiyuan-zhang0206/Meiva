@@ -4,17 +4,18 @@ from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, TypeGuard
 
-from base.host.boundary.jsonl import read_jsonl_rows
-from base.host.env.harness_binaries import resolve_user_home
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.antigravity.acp import (
     PlannerRowCodec,
     UnrecognisedError,
     classify_system_message,
     content_text,
 )
-from base.lm.harness.antigravity.transcript.input_store import bind_inputs, row_input_key
+from base.lm.harness.antigravity.subagents import addressed_child
+from base.lm.harness.antigravity.transcript.input_store import row_input_key
+from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot, transcript_path
 from base.lm.harness.events import (
     AssistantText,
     HarnessCause,
@@ -25,59 +26,13 @@ from base.lm.harness.events import (
 )
 from base.lm.harness.session.transcript.record_file import RecordFile
 
+Frame = dict[str, object]
+_MISSING_STEP = object()
+
 text_update = PlannerRowCodec.text_update
 has_planner_tokens = PlannerRowCodec.has_tokens
 planner_tokens = PlannerRowCodec.tokens
 planner_step_usage = PlannerRowCodec.step_usage
-
-
-def transcript_path(conversation_id: str, *, home: Path | None = None) -> Path | None:
-    log_dir = (
-        resolve_user_home(home)
-        / ".gemini"
-        / "antigravity-cli"
-        / "brain"
-        / conversation_id
-        / ".system_generated"
-        / "logs"
-    )
-    for filename in ("transcript_full.jsonl", "transcript.jsonl"):
-        path = log_dir / filename
-        if path.is_file():
-            return path
-    return None
-
-
-def transcript_rows(conversation_id: str, *, home: Path | None = None) -> list[dict[str, object]]:
-    path = transcript_path(conversation_id, home=home)
-    if path is None:
-        return []
-    try:
-        return read_jsonl_rows(path)
-    except (OSError, ValueError):
-        return []
-
-
-@dataclass(frozen=True, slots=True)
-class TranscriptSnapshot:
-    rows: list[dict[str, object]]
-    offsets: tuple[int, ...]
-    fresh: tuple[Path, Mapping[int, str]] | None = None
-
-    @classmethod
-    def for_session(cls, session_id: str | None, *, home: Path | None) -> TranscriptSnapshot:
-        return cls.read(transcript_path(session_id, home=home) if session_id else None)
-
-    @classmethod
-    def read(cls, path: Path | None) -> TranscriptSnapshot:
-        if path is None:
-            return cls([], ())
-        try:
-            records = RecordFile(path).rows_after(0).rows
-        except OSError:
-            return cls([], ())
-        rows, fresh = bind_inputs(path, records)
-        return cls(rows, tuple(record.offset for record in records), fresh)
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,7 +76,9 @@ class _AttributionCursor:
     background: BackgroundNotice | None = None
     notice_boundary: ForegroundBoundary | None = None
     boundary: ForegroundBoundary | None = None
-    commands: set[str] | None = None
+    foreground_senders: set[str] | None = None
+    _calls: dict[int, object] = field(default_factory=dict[int, object])
+    _planner_step: object = _MISSING_STEP
     notice_carried: bool = False
 
     def on_user_input(self, index: int, row: Frame) -> BackgroundNotice | None:
@@ -134,9 +91,11 @@ class _AttributionCursor:
         self.foreground = row_input_key(row, self.keys)
         self.boundary = self.boundaries.get(self.foreground or "")
         if self.foreground is None:
-            self.commands = None
-        elif self.commands is None or crossed is not None:
-            self.commands = set()
+            self.foreground_senders = None
+            self._calls.clear()
+        elif self.foreground_senders is None or crossed is not None:
+            self.foreground_senders = set()
+            self._calls.clear()
         effective = crossed if crossed is not None else self._crossed_notice_boundary(index)
         self.background = _carry_notice(
             self.background,
@@ -166,15 +125,50 @@ class _AttributionCursor:
         return None
 
     def on_notice(self, notice: BackgroundNotice) -> BackgroundNotice | None:
-        if notice.belongs_to_open_foreground(self.commands, self.boundary):
+        if notice.belongs_to_open_foreground(self.foreground_senders, self.boundary):
             return None
         self.background = notice
         self.notice_boundary = self.boundary
         self.notice_carried = False
         return notice
 
+    def on_result(self, row: Frame) -> None:
+        if self.foreground_senders is None or row.get("source") != "MODEL":
+            return
+        call = self._take_call(row.get("step_index", _MISSING_STEP))
+        sender = PlannerRowCodec.launched_command(row) or addressed_child(row, call)
+        if sender is not None:
+            self.foreground_senders.add(sender)
+
+    def _take_call(self, row_step: object) -> Frame | None:
+        planner_step = self._planner_step
+        if any(
+            step is not _MISSING_STEP and not _valid_step(step) for step in (planner_step, row_step)
+        ):
+            return None
+        offset = (
+            row_step - planner_step - 1
+            if _valid_step(row_step) and _valid_step(planner_step)
+            else next(iter(self._calls), -1)
+        )
+        call = self._calls.pop(offset, None)
+        return call if is_object_dict(call) else None
+
     def on_planner(self, index: int, row: Frame) -> PlannerRow:
+        self._calls.clear()
+        self._planner_step = row.get("step_index", _MISSING_STEP)
+        calls = row.get("tool_calls")
+        if (
+            self.foreground_senders is not None
+            and self.background is None
+            and is_object_list(calls)
+        ):
+            self._calls.update(enumerate(calls))
         return PlannerRow(index, row, self.foreground, self.background, self.input_index)
+
+
+def _valid_step(value: object) -> TypeGuard[int]:
+    return type(value) is int and value >= 0
 
 
 def planner_rows(
@@ -210,7 +204,7 @@ def _attribution_events(
         if kind == "USER_INPUT":
             yield cursor.on_user_input(index, row)
         elif kind == "GENERIC":
-            _remember_launched_command(row, cursor.commands)
+            cursor.on_result(row)
         elif kind == "SYSTEM_MESSAGE" and (notice := _background_notice(row, index)) is not None:
             if (emitted := cursor.on_notice(notice)) is not None:
                 yield emitted
@@ -236,11 +230,6 @@ def _carry_notice(
     return notice if boundary is not None and boundary.degraded else None
 
 
-def _remember_launched_command(row: Frame, commands: set[str] | None) -> None:
-    if commands is not None and (task := PlannerRowCodec.launched_command(row)) is not None:
-        commands.add(task)
-
-
 class ChildLookup(Protocol):
     def is_child(self, conversation_id: str, child_id: str) -> bool: ...
 
@@ -253,11 +242,11 @@ class BackgroundNotice:
     cause: HarnessCause
 
     def belongs_to_open_foreground(
-        self, commands: set[str] | None, boundary: ForegroundBoundary | None
+        self, senders: set[str] | None, boundary: ForegroundBoundary | None
     ) -> bool:
         return (
-            commands is not None
-            and self.sender in commands
+            senders is not None
+            and self.sender in senders
             and (boundary is None or self.index < boundary.next_row)
         )
 
@@ -296,7 +285,6 @@ class ProjectedFrame:
         return None
 
 
-Frame = dict[str, object]
 Evidence = tuple[int, str, int]
 
 

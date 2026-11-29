@@ -8,6 +8,7 @@ from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.subagents import (
     Child,
     ChildCursor,
+    addressed_child,
     advance,
     find_spawn,
     parse_child,
@@ -204,3 +205,13 @@ def test_a_spawn_whose_output_row_is_missing_is_not_found() -> None:
     assert find_spawn(PARALLEL["parent_rows"][:3], child) is None
     found = find_spawn(PARALLEL["parent_rows"], child)
     assert found is not None and "BBB-222" in str(found[0]["Prompt"])
+
+
+def test_empty_recipient_cannot_be_an_addressed_child() -> None:
+    assert (
+        addressed_child(
+            {"source": "MODEL", "status": "DONE", "content": 'Message sent to "".'},
+            {"name": "send_message", "args": {"Recipient": ""}},
+        )
+        is None
+    )

@@ -9,6 +9,7 @@ import signal
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import replace
+from itertools import islice
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -18,13 +19,29 @@ from base.lm.harness.antigravity.config import MINIMUM_ACP_VERSION, AntigravityC
 from base.lm.harness.antigravity.rpc import (
     LIVE_SUBMIT_TIMEOUT_SECONDS,
     AntigravityServer,
+    antigravity_rpc,
     discover_process_antigravity_server,
     get_cascade_trajectory,
 )
 from base.lm.harness.antigravity.timing_store import store_timings
-from base.lm.harness.antigravity.trajectory import Trajectory, parse_trajectory
+from base.lm.harness.antigravity.trajectory import (
+    RunStatus,
+    Trajectory,
+    descendant_ids,
+    is_unkilled_descendant,
+    parse_trajectory,
+    trajectory_summaries,
+)
 from base.lm.harness.antigravity.transcript.window import session_file
-from base.lm.harness.process import ProcessFamily, PsutilChildProbe, WaitClock, stderr_lines
+from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
+from base.lm.harness.process import (
+    ChildProbe,
+    ProcessFamily,
+    PsutilChildProbe,
+    WaitClock,
+    stderr_lines,
+    wait_gone,
+)
 from base.log import logger
 
 READ_CHUNK_BYTES = 65536
@@ -141,6 +158,9 @@ class AgyTransport:
         self._session_ready = False
         self._stream_closed = False
         self._rpc_server: AntigravityServer | None = None
+        self._last_live_descendant: tuple[str, str] | None = None
+        self._background_epoch = 0
+        self._background_sample: tuple[tuple[str | None, int, int], float, bool] | None = None
 
     @classmethod
     def create(
@@ -300,7 +320,39 @@ class AgyTransport:
         )
 
     def cancel(self) -> None:
+        self.invalidate_background_wait()
         self._write({"method": "session/cancel", "params": {"sessionId": self._conversation_id}})
+
+    async def report_cancel(
+        self,
+        probe: ChildProbe,
+        observed: Mapping[int, str],
+        spawned: Mapping[int, str],
+        *,
+        turn_id: str,
+        interrupt_ms: float,
+        pid: int,
+    ) -> CancelReport:
+        gone, waited_ms = await wait_gone(
+            probe,
+            spawned,
+            timeout_seconds=self._config.cancel_settle_seconds,
+            poll_seconds=CANCEL_POLL_SECONDS,
+            clock=self._clock,
+        )
+        return observed_cancel(
+            turn_id=turn_id,
+            interrupt_ms=interrupt_ms,
+            pid=pid,
+            cli_alive=self.alive,
+            sweep=Sweep(
+                observed,
+                spawned,
+                gone,
+                waited_ms,
+                tuple(child for child in spawned if probe.is_alive(child)),
+            ),
+        )
 
     def reject_permission(self, request_id: int | str, params: dict[str, object]) -> None:
         self._write({"id": request_id, "result": _permission_outcome(params)})
@@ -356,10 +408,7 @@ class AgyTransport:
     # and child-step statuses while stdout is silent. An unexpected shape raises `AgyInterfaceError`.
     async def trajectory(self, *, conversation_id: str | None = None) -> Trajectory:
         server, target_conversation = await self._rpc_target(conversation_id)
-        payload = await asyncio.to_thread(
-            get_cascade_trajectory, target_conversation, server=server
-        )
-        trajectory = parse_trajectory(payload)
+        trajectory = await asyncio.to_thread(_read_trajectory, server, target_conversation)
         try:
             record = self._timing_record(target_conversation)
             if record is not None:
@@ -370,6 +419,96 @@ class AgyTransport:
                 event="harness_timing_record_unavailable",
             )
         return trajectory
+
+    def invalidate_background_wait(self) -> None:
+        self._background_epoch += 1
+        self._background_sample = None
+
+    async def background_wait(
+        self,
+        conversation_id: str | None,
+        has_scheduled_wait: Callable[[], bool],
+        *,
+        agent_id: int | None,
+    ) -> bool:
+        key = (conversation_id, self._request_id, self._background_epoch)
+        sample = self._background_sample
+        if sample is not None and sample[0] == key and self._clock.monotonic() < sample[1]:
+            return sample[2]
+        deadline = asyncio.get_running_loop().time() + LIVE_SUBMIT_TIMEOUT_SECONDS
+        try:
+            async with asyncio.timeout_at(deadline):
+                waiting = await self._probe_background_wait(
+                    conversation_id, has_scheduled_wait, deadline
+                )
+        except Exception as exc:
+            if isinstance(exc, (OSError, RuntimeError, ValueError)):
+                _ = self._remember_background_wait(key, waiting=False)
+            logger.opt(exception=True).warning(
+                "agent {agent_id}: background wait trajectory check failed", agent_id=agent_id
+            )
+            return False
+        return self._remember_background_wait(key, waiting=waiting)
+
+    def _remember_background_wait(self, key: tuple[str | None, int, int], *, waiting: bool) -> bool:
+        if not self.alive or key[1:] != (self._request_id, self._background_epoch):
+            return False
+        expires = self._clock.monotonic() + self._config.background_wait_probe_interval_seconds
+        self._background_sample = (key, expires, waiting)
+        return waiting
+
+    async def _probe_background_wait(
+        self, conversation_id: str | None, has_scheduled_wait: Callable[[], bool], deadline: float
+    ) -> bool:
+        server, target = await self._rpc_target(conversation_id)
+        parent = await asyncio.to_thread(
+            _read_trajectory, server, target, timeout=_remaining_probe_time(deadline)
+        )
+        if parent.is_reactive_background_idle():
+            return True
+        if not parent.is_idle_without_planner():
+            return False
+        if has_scheduled_wait():
+            return True
+        child = await self._live_descendant(server, target, deadline)
+        if child is None:
+            return False
+        parent = await asyncio.to_thread(
+            _read_trajectory, server, target, timeout=_remaining_probe_time(deadline)
+        )
+        return parent.is_idle_without_planner()
+
+    async def _live_descendant(
+        self, server: AntigravityServer, parent: str, deadline: float
+    ) -> str | None:
+        cached = self._last_live_descendant
+        self._last_live_descendant = None
+        summaries = await asyncio.to_thread(
+            _read_trajectory_summaries, server, timeout=_remaining_probe_time(deadline)
+        )
+        previous = None
+        if (
+            cached is not None
+            and cached[0] == parent
+            and is_unkilled_descendant(summaries, parent, cached[1])
+        ):
+            previous = cached[1]
+            if await _probe_descendant(
+                server, previous, deadline, self._config.descendant_rpc_timeout_seconds
+            ):
+                self._last_live_descendant = cached
+                return previous
+        candidates = await asyncio.to_thread(
+            descendant_ids,
+            summaries,
+            parent,
+            self._config.max_idle_descendant_probes,
+            skip=previous,
+        )
+        child = await _first_live_descendant(server, candidates, deadline, self._config)
+        if child is not None:
+            self._last_live_descendant = (parent, child)
+        return child
 
     async def _rpc_target(self, conversation_id: str | None) -> tuple[AntigravityServer, str]:
         process = self._require_process()
@@ -463,6 +602,8 @@ class AgyTransport:
             self._process = None
             self._stdio = None
             self._rpc_server = None
+            self._last_live_descendant = None
+            self.invalidate_background_wait()
             self._queue.put_nowait(None)
 
     async def events(self) -> AsyncIterator[dict[str, object]]:
@@ -521,3 +662,60 @@ class AgyTransport:
         if self._process is None:
             raise TransportClosedError("agy transport is not started")
         return self._process
+
+
+def _remaining_probe_time(deadline: float) -> float:
+    remaining = deadline - asyncio.get_running_loop().time()
+    if remaining <= 0:
+        raise TimeoutError("Antigravity background wait probe deadline expired")
+    return remaining
+
+
+def _read_trajectory_summaries(server: AntigravityServer, *, timeout: float) -> dict[str, object]:
+    return trajectory_summaries(
+        antigravity_rpc("GetAllCascadeTrajectories", {}, server=server, timeout=timeout)
+    )
+
+
+def _read_trajectory(
+    server: AntigravityServer, conversation_id: str, *, timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS
+) -> Trajectory:
+    return parse_trajectory(get_cascade_trajectory(conversation_id, server=server, timeout=timeout))
+
+
+async def _probe_descendant(
+    server: AntigravityServer, child: str, deadline: float, per_child_timeout: float
+) -> str | None:
+    try:
+        timeout = min(_remaining_probe_time(deadline), per_child_timeout)
+        async with asyncio.timeout(timeout):
+            snap = await asyncio.to_thread(_read_trajectory, server, child, timeout=timeout)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return child if snap.status is RunStatus.RUNNING or snap.has_live_steps() else None
+
+
+async def _first_live_descendant(
+    server: AntigravityServer,
+    candidates: tuple[str, ...],
+    deadline: float,
+    config: AntigravityConfig,
+) -> str | None:
+    children = iter(candidates)
+    async with asyncio.TaskGroup() as probes:
+
+        def start(child: str) -> asyncio.Task[str | None]:
+            return probes.create_task(
+                _probe_descendant(server, child, deadline, config.descendant_rpc_timeout_seconds)
+            )
+
+        pending = {start(child) for child in islice(children, config.descendant_rpc_concurrency)}
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                if (child := task.result()) is not None:
+                    for remaining in pending:
+                        _ = remaining.cancel()
+                    return child
+            pending.update(start(child) for child in islice(children, len(done)))
+    return None

@@ -12,9 +12,9 @@ from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
 from base.lm.harness.antigravity.config import AntigravityConfig
-from base.lm.harness.antigravity.mapping import transcript_path
 from base.lm.harness.antigravity.tests.fake_agy import declare_child
 from base.lm.harness.antigravity.tests.support import Harness, seed_replay_history, start
+from base.lm.harness.antigravity.transcript.snapshot import transcript_path
 from base.lm.harness.antigravity.transport import MAX_FRAME_BYTES, AgyTransport
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.events import (

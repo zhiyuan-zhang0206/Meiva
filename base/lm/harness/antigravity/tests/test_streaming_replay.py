@@ -5,10 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from base.lm.harness.antigravity.mapping import OutputProjection, TranscriptSnapshot
+from base.lm.harness.antigravity.mapping import OutputProjection
 from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.tests.fake_replay import STREAMING
 from base.lm.harness.antigravity.tests.support import input_row, start
+from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from base.lm.harness.delivery import HarnessInput, TextBlock
 from base.lm.harness.events import AssistantText, TextDelta, TurnCompleted
 
@@ -389,3 +390,158 @@ def test_idle_detached_timer_releases_on_second_turn_after_clean_first_turn() ->
     [emitted] = list(projection.project(rows))
     assert emitted.input_key == "k2" and emitted.notice is None
     assert not projection.pending
+
+
+def _child_notice(sender: str) -> dict[str, object]:
+    return {
+        "type": "SYSTEM_MESSAGE",
+        "content": f"[Message] timestamp=2026-11-29T17:28:00Z sender={sender} priority=MESSAGE_PRIORITY_HIGH content=progress",
+    }
+
+
+def test_in_turn_subagent_replies_stream_while_acp_prompt_is_open() -> None:
+    projection = OutputProjection(0, fences_replay=True, keys=["original", "steer"])
+    rows: list[dict[str, object]] = [
+        input_row("original"),
+        {"step_index": 1, **_tool_planner("invoke_subagent", {"Prompt": "start job"})},
+        {
+            "step_index": 2,
+            "type": "GENERIC",
+            "source": "MODEL",
+            "status": "DONE",
+            "content": 'Created At: 2026-11-29T17:26:00Z\nCreated the following subagent:\n{"conversationId":"spawned"}\nThe subagent will send you a message.',
+        },
+        {"step_index": 3, **_tool_planner("send_message", {"Recipient": "contacted"})},
+        {
+            "step_index": 4,
+            "type": "GENERIC",
+            "source": "MODEL",
+            "status": "DONE",
+            "content": 'Created At: 2026-11-29T17:26:30Z\nMessage sent to "contacted".',
+        },
+        input_row("steer"),
+        _child_notice("spawned"),
+        _planner("First progress reply", 10),
+        _child_notice("contacted"),
+        _planner("Second progress reply", 10),
+        _child_notice("unrelated"),
+        _planner("Ambiguous progress reply", 10),
+    ]
+    projection.pending.extend(
+        map(_chunk, ("First progress reply", "Second progress reply", "Ambiguous progress reply"))
+    )
+    assert [f.input_key for f in projection.project(rows)] == ["steer", "steer"]
+    assert list(projection.pending) == [_chunk("Ambiguous progress reply")]
+
+    projection.close_foreground(["original", "steer"], len(rows), accounted=True)
+    rows.extend((_child_notice("spawned"), _planner("Detached progress reply", 10)))
+    assert not projection.owns(projection.steps(rows)[-1])
+
+
+def _model_result(step: int, content: str, *, status: str = "DONE") -> dict[str, object]:
+    return {
+        "step_index": step,
+        "type": "GENERIC",
+        "source": "MODEL",
+        "status": status,
+        "content": content,
+    }
+
+
+def _spawn_rows() -> tuple[dict[str, object], dict[str, object]]:
+    return (
+        {"step_index": 1, **_tool_planner("invoke_subagent", {"Prompt": "start job"})},
+        _model_result(2, 'Created the following subagent:\n{"conversationId":"spawned"}'),
+    )
+
+
+def test_closed_steered_turn_routes_late_child_reply_and_resets_child_ownership(
+    tmp_path: Path,
+) -> None:
+    projection = OutputProjection(0, fences_replay=True, keys=["original", "steer", "k3"])
+    rows = [
+        input_row("original"),
+        *_spawn_rows(),
+        input_row("steer"),
+        _child_notice("spawned"),
+        _planner("Turn 1 done", 10),
+    ]
+    assert projection.owns(projection.steps(rows)[-1])
+    projection.close_foreground(["original", "steer"], len(rows), accounted=True)
+    assert projection.pending_notices(rows) == set()
+
+    descriptors = tmp_path / ".gemini/antigravity-cli/brain/conv/.system_generated/subagents"
+    descriptors.mkdir(parents=True)
+    _ = (descriptors / "spawned.json").write_text('{"conversationId":"spawned"}')
+    rows.extend((_child_notice("spawned"), _planner("Detached progress reply", 11)))
+    transcript = TranscriptSnapshot(rows, tuple(range(len(rows))))
+    [reply] = projection.background_replies(transcript, "conv", SubagentReader(tmp_path))
+    assert reply.notice.sender == "spawned"
+    assert reply.events("background", "conv", 1)[1].text == "Detached progress reply"
+    assert not reply.incomplete_span
+
+    rows.extend((input_row("k3"), _planner("Turn 2 live", 20)))
+    projection.pending.append(_chunk("Turn 2 live"))
+    [emitted] = projection.project(rows)
+    assert emitted.input_key == "k3" and emitted.notice is None
+    assert projection.pending_notices(rows) == set()
+
+    rows.extend((_child_notice("spawned"), _planner("Unaddressed progress in Turn 2", 21)))
+    assert not projection.owns(projection.steps(rows)[-1])
+
+
+@pytest.mark.parametrize(
+    "mode", ["indexed", "indexed_interleaved", "legacy", "out_of_range", "invalid_index"]
+)
+def test_second_turn_can_address_old_child_with_parallel_tool_results(mode: str) -> None:
+    projection = OutputProjection(0, fences_replay=True, keys=["k1", "k2"])
+    rows = [input_row("k1"), *_spawn_rows(), _planner("Turn 1 done", 10)]
+    projection.close_foreground(["k1"], len(rows), accounted=True)
+    planner: dict[str, object] = {
+        "step_index": 10,
+        "type": "PLANNER_RESPONSE",
+        "status": "DONE",
+        "tool_calls": [
+            {"name": "run_command", "args": {"CommandLine": "check"}},
+            {"name": "send_message", "args": {"Recipient": "spawned"}},
+        ],
+    }
+    result = _model_result(12, 'Message sent to "spawned".')
+    command = _model_result(11, "command output")
+    if mode == "legacy":
+        _ = planner.pop("step_index")
+        _ = result.pop("step_index")
+    elif mode == "out_of_range":
+        result["step_index"] = 13
+    elif mode == "invalid_index":
+        result["step_index"] = True
+    rows.extend((input_row("k2"), planner))
+    if mode != "indexed":
+        rows.append({**command, "source": "SYSTEM"})
+    rows.extend((command, result) if mode == "legacy" else (result, result.copy(), command))
+    rows.extend((_child_notice("spawned"), _planner("Reply after wakeup", 20)))
+    step = projection.steps(rows)[-1]
+    assert step.input_key == "k2"
+    assert projection.owns(step) == (mode in {"legacy", "indexed", "indexed_interleaved"})
+
+
+@pytest.mark.parametrize(
+    ("tool", "recipient", "output", "status"),
+    [
+        ("run_command", "spawned", 'Message sent to "spawned".', "DONE"),
+        ("send_message", "spawned", 'Message sent to "spawned".', "ERROR"),
+        ("invoke_subagent", "spawned", 'Created the following subagent:\n{"broken":', "DONE"),
+    ],
+)
+def test_unsuccessful_or_unrelated_outputs_do_not_register_child(
+    tool: str, recipient: str, output: str, status: str
+) -> None:
+    projection = OutputProjection(0, fences_replay=True, keys=["original"])
+    rows = [
+        input_row("original"),
+        {"step_index": 1, **_tool_planner(tool, {"Recipient": recipient})},
+        _model_result(2, output, status=status),
+        _child_notice("spawned"),
+        _planner("Unaddressed progress", 10),
+    ]
+    assert not projection.owns(projection.steps(rows)[-1])
