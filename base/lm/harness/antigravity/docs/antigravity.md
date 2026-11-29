@@ -237,6 +237,15 @@ evidence, the completion carries available counters and a usage uncertainty
 flag. The graph logs `harness_usage_uncertain` and skips the exact cost row.
 The CLI supplies no price.
 
+## Startup timing
+
+The `agy_acp_startup` event reports milliseconds for process spawn, ACP initialization,
+session opening (`session/new` or `session/load`), and model selection. `total_ms` sums
+those stages and `resumed` identifies a load. Timing starts at process launch and covers
+successful transport setup. Before loading a saved conversation, the session counts the
+valid, complete transcript rows off the host event loop so idle output can be distinguished
+from prior history. This local read is outside ACP startup timing.
+
 ## Bounds
 
 | Setting | Default | Purpose |

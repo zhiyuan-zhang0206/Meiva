@@ -733,10 +733,6 @@ class IdleReplies:
     def __post_init__(self) -> None:
         self._frames = deque(maxlen=self.max_buffered_events)
 
-    def bind(self, session_id: str, *, home: Path | None) -> None:
-        if not self.offset:
-            self.offset = len(TranscriptSnapshot.for_session(session_id, home=home).rows)
-
     def note_frame(self, frame: Frame) -> None:
         self.pending = True
         self._frames.append(frame)

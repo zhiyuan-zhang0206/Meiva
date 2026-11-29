@@ -145,6 +145,8 @@ class AgyTransport:
         self._stdio: asyncio.SubprocessTransport | None = None
         self._family: ProcessFamily | None = None
         self._returncode: int | None = None
+        self._agent_id: int | None = None
+        self._spawn_ms = 0.0
         self._queue: asyncio.Queue[dict[str, object] | None] = asyncio.Queue()
         self._tasks = asyncio.TaskGroup()
         self._tasks_entered = False
@@ -205,6 +207,8 @@ class AgyTransport:
     async def start(self, *, agent_id: int | None = None) -> None:
         if self._process is not None:
             raise RuntimeError("transport already started")
+        started = self._clock.monotonic()
+        self._agent_id = agent_id
         argv = self._config.command()
         loop = asyncio.get_running_loop()
         protocol = asyncio.subprocess.SubprocessStreamProtocol(limit=READ_CHUNK_BYTES, loop=loop)
@@ -234,7 +238,10 @@ class AgyTransport:
             self._tasks.create_task(self._pump_stderr(process.stderr, agent_id=agent_id)),
         ]
 
+        self._spawn_ms = (self._clock.monotonic() - started) * 1000
+
     async def open_session(self, *, resume: str | None) -> str:
+        opening = self._clock.monotonic()
         try:
             initialized = await self._request(
                 "initialize", {"protocolVersion": 1, "clientCapabilities": {}}
@@ -242,6 +249,7 @@ class AgyTransport:
         except (TransportClosedError, OSError) as exc:
             raise await self._startup_error(exc) from exc
         self._require_acp_version(initialized)
+        initialized_at = self._clock.monotonic()
         params: dict[str, object] = {"cwd": str(self._config.cwd), "mcpServers": []}
         if resume is not None:
             params["sessionId"] = resume
@@ -251,8 +259,22 @@ class AgyTransport:
         if not isinstance(session_id, str) or not session_id or (resume and session_id != resume):
             raise RuntimeError("agy returned an unexpected ACP session id")
         self._conversation_id = session_id
+        opened_at = self._clock.monotonic()
         _ = await self._request(
             "session/set_model", {"sessionId": session_id, "modelId": self._config.model}
+        )
+        configured_at = self._clock.monotonic()
+        logger.info(
+            "Antigravity ACP startup completed",
+            event="agy_acp_startup",
+            agent_id=self._agent_id,
+            harness="antigravity",
+            resumed=resume is not None,
+            spawn_ms=self._spawn_ms,
+            initialize_ms=(initialized_at - opening) * 1000,
+            open_session_ms=(opened_at - initialized_at) * 1000,
+            set_model_ms=(configured_at - opened_at) * 1000,
+            total_ms=self._spawn_ms + (configured_at - opening) * 1000,
         )
         return session_id
 

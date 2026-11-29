@@ -90,6 +90,7 @@ class StallTiming:
 @dataclass(frozen=True)
 class HostCachePolicy:
     idle_ttl_seconds: float
+    external_harness_idle_ttl_seconds: float
     size: int
 
 
@@ -387,24 +388,25 @@ def evict_runtimes(
     policy: HostCachePolicy,
     now: float,
 ) -> list[tuple[int, AgentRuntime]]:
-    evicted: list[tuple[int, AgentRuntime]] = []
-    cutoff = now - policy.idle_ttl_seconds
-    kept = {a for a, r in runtimes.items() if a not in in_flight and holds_background_work(r)}
-    aged = [
-        a
-        for a, r in runtimes.items()
-        if r.last_used < cutoff and a not in in_flight and a not in kept
+    expired: list[int] = []
+    idle: list[int] = []
+    busy: list[int] = []
+    native_cutoff = now - policy.idle_ttl_seconds
+    external_cutoff = now - policy.external_harness_idle_ttl_seconds
+    for agent_id, runtime in runtimes.items():
+        if agent_id in in_flight:
+            continue
+        cutoff = external_cutoff if runtime.harness_bridge is not None else native_cutoff
+        if holds_background_work(runtime):
+            busy.append(agent_id)
+        elif runtime.last_used < cutoff:
+            expired.append(agent_id)
+        else:
+            idle.append(agent_id)
+    over_capacity = max(0, len(runtimes) - len(expired) - policy.size)
+    return [
+        (agent_id, runtimes.pop(agent_id)) for agent_id in expired + (idle + busy)[:over_capacity]
     ]
-    for agent_id in aged:
-        evicted.append((agent_id, runtimes.pop(agent_id)))
-    cap = policy.size
-    for protected in (False, True):
-        for agent_id in list(runtimes):
-            if len(runtimes) <= cap:
-                break
-            if agent_id not in in_flight and (agent_id in kept) is protected:
-                evicted.append((agent_id, runtimes.pop(agent_id)))
-    return evicted
 
 
 async def read_last_active_at(pool: AsyncConnectionPool, agent_id: int) -> datetime | None:

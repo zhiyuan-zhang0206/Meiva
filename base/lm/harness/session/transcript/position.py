@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 
 from base.host.boundary.json_values import is_object_dict
@@ -41,15 +41,17 @@ class RawRow:
 
 
 def rows_after(position: Position, data: bytes) -> tuple[RawRow, ...]:
-    rows: list[RawRow] = []
+    return tuple(iter_rows_after(position, data))
+
+
+def iter_rows_after(position: Position, data: bytes) -> Iterator[RawRow]:
     cursor = 0
     while (newline := data.find(b"\n", cursor)) >= 0:
         line = data[cursor:newline]
         if line.strip():
             start, end = position.offset + cursor, position.offset + newline + 1
-            rows.append(_row(line, start, end))
+            yield _row(line, start, end)
         cursor = newline + 1
-    return tuple(rows)
 
 
 def _row(line: bytes, start: int, end: int) -> RawRow:

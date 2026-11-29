@@ -18,7 +18,7 @@ of a turn does not touch background work, but it does end the foreground command
 
 | Cause | Code |
 |---|---|
-| Idle TTL (`MEIVA_HOST_AGENT_IDLE_TTL_SECONDS`, 900 s) | `evict_runtimes` in `services/agent_runner/agent_host/runtime.py`, called by `AgentHost._evict` after a turn settles |
+| Idle TTL (`MEIVA_HOST_EXTERNAL_HARNESS_IDLE_TTL_SECONDS`, 14,400 s) | `evict_runtimes` in `services/agent_runner/agent_host/runtime.py`, called by `AgentHost._evict` after a turn settles |
 | LRU bound (`MEIVA_HOST_AGENT_CACHE_SIZE`, 32) | same function |
 | Config change rebuilds the runtime | `cached_runtime` retires the old one |
 | Terminate, restart, crash, cancelled turn | `AgentHost.drop_agent` |
@@ -46,7 +46,16 @@ through `holds_background_work(runtime)`:
 - `/stats` of the host reports `kept_alive_sessions`, the number of cached runtimes kept
   only for this reason.
 
-No new configuration: the existing cache size is the ceiling.
+## Cache bounds
+
+| Setting | Default | Rationale |
+|---|---:|---|
+| `MEIVA_HOST_AGENT_IDLE_TTL_SECONDS` | 900 s (15 minutes) | Reclaims lightweight native runtime state on quiet runners. |
+| `MEIVA_HOST_EXTERNAL_HARNESS_IDLE_TTL_SECONDS` | 14,400 s (4 hours) | Keeps external CLIs warm across normal conversation gaps, avoiding process startup and history replay on the next turn. The shared LRU size bound and background-work protection still apply. |
+| `MEIVA_HOST_AGENT_CACHE_SIZE` | 32 | Bounds retained runtimes across both classes. In-flight turns can temporarily exceed the bound. |
+
+Both TTLs accept finite, nonnegative seconds. A zero TTL makes a runtime eligible for age
+eviction once its idle age is positive.
 
 ## What each adapter can see
 

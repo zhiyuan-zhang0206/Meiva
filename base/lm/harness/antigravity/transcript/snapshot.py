@@ -47,6 +47,14 @@ class TranscriptSnapshot:
     def for_session(cls, session_id: str | None, *, home: Path | None) -> TranscriptSnapshot:
         return cls.read(transcript_path(session_id, home=home) if session_id else None)
 
+    @staticmethod
+    def row_count(session_id: str, *, home: Path | None) -> int:
+        path = transcript_path(session_id, home=home)
+        try:
+            return RecordFile(path).row_count() if path is not None else 0
+        except OSError:
+            return 0
+
     @classmethod
     def read(cls, path: Path | None) -> TranscriptSnapshot:
         if path is None:

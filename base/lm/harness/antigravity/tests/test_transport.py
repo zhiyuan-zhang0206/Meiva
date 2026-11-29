@@ -60,6 +60,46 @@ def test_argv_selects_acp_and_preserves_permission_policy(tmp_path: Path) -> Non
     assert config.command() == ("fake", "acp", "--dangerously-skip-permissions", "--stdio")
 
 
+@pytest.mark.parametrize("resume", [None, "conv-acp"])
+async def test_startup_logs_each_stage(
+    tmp_path: Path, loguru_records: LogRecords, resume: str | None
+) -> None:
+    class StartupClock:
+        stamps = iter((1.0, 1.125, 2.0, 2.25, 2.75, 2.875))
+
+        def monotonic(self) -> float:
+            return next(self.stamps, 3.0)
+
+        asleep = staticmethod(SYSTEM_TIMERS.asleep)
+
+    transport = AgyTransport(
+        AntigravityConfig(cwd=tmp_path, executable=(sys.executable, str(FAKE_CLI))),
+        environ={"HOME": str(tmp_path)},
+        owner_uid=os.getuid(),
+        generation_id=uuid4().hex,
+        clock=StartupClock(),
+    )
+    await transport.start(agent_id=456)
+    try:
+        assert await transport.open_session(resume=resume) == "conv-acp"
+    finally:
+        await transport.close()
+
+    assert loguru_records.extras(event="agy_acp_startup", level="INFO") == [
+        {
+            "event": "agy_acp_startup",
+            "agent_id": 456,
+            "harness": "antigravity",
+            "resumed": resume is not None,
+            "spawn_ms": 125.0,
+            "initialize_ms": 250.0,
+            "open_session_ms": 500.0,
+            "set_model_ms": 125.0,
+            "total_ms": 1000.0,
+        }
+    ]
+
+
 async def test_startup_rejects_earlier_cli_that_preempts_steer(tmp_path: Path) -> None:
     config = AntigravityConfig(
         cwd=tmp_path,

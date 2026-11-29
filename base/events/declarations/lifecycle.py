@@ -31,6 +31,15 @@ class HarnessTimingAmbiguous(TypedDict):
     count: int
 
 
+class AgyAcpStartup(TypedDict):
+    resumed: bool
+    spawn_ms: float
+    initialize_ms: float
+    open_session_ms: float
+    set_model_ms: float
+    total_ms: float
+
+
 class AgyAcpAttributionDegraded(TypedDict):
     turn_id: str
     unresolved_rows: int
@@ -221,6 +230,13 @@ EVENTS: dict[str, EventSpec] = {
         "a frame of an earlier harness process arrived after a later generation began and was "
         "dropped before it could settle an input or end a turn",
         tier="noise",
+    ),
+    "agy_acp_startup": telemetry_event(
+        "agy_acp_startup",
+        "an Antigravity ACP process completed startup, with elapsed milliseconds for spawn, "
+        "initialize, session/new or session/load, and session/set_model",
+        payload=AgyAcpStartup,
+        tier="observation",
     ),
     "agy_acp_attribution_degraded": telemetry_event(
         "agy_acp_attribution_degraded",

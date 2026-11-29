@@ -24,6 +24,13 @@ def row(value: str) -> bytes:
     return (json.dumps({"value": value}) + "\n").encode()
 
 
+def test_row_count_matches_decoded_complete_rows(tmp_path: Path) -> None:
+    raw = row("first") + b"\n[1, 2]\ninvalid JSON\n\xff\n" + row("second") + b'{"partial":true}'
+    file = record(tmp_path, raw, False)
+
+    assert file.row_count() == len(file.rows_after(0).rows) == 2
+
+
 @pytest.mark.parametrize("packed", [False, True])
 def test_inclusive_row_larger_than_an_old_forward_radius_is_complete(
     tmp_path: Path, packed: bool

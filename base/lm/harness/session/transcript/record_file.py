@@ -13,7 +13,7 @@ from typing import override
 import zstandard
 
 from base.lm.harness.session.transcript.entries import Anomaly
-from base.lm.harness.session.transcript.position import Position, rows_after
+from base.lm.harness.session.transcript.position import Position, iter_rows_after, rows_after
 from base.lm.harness.session.transcript.projection import REPORTED_LIMIT, RecentSet
 from base.lm.harness.session.transcript.scrub import scrub
 from base.log import logger
@@ -190,6 +190,11 @@ class RecordFile:
             return Block(start, start, ())
         data = data[: cut + 1]
         return Block(start, start + len(data), _file_rows(start, data))
+
+    def row_count(self) -> int:
+        data = self._read(0, self.complete_end())
+        start = Position(start=0, offset=0, lines=0, sha256="")
+        return sum(raw.row is not None for raw in iter_rows_after(start, data))
 
     def rows_after(self, start: int) -> Block:
         end = self.complete_end()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Collection, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict
@@ -148,11 +149,12 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         generation = self._begin_generation()
         transport = self._factory()
         self._resume_projection = resume is not None
-        offset = len(self._transcript(resume).rows) if resume else 0
-        self._idle_replies = IdleReplies(offset, self.config.max_buffered_events)
+        count_rows = partial(TranscriptSnapshot.row_count, home=self._home)
         try:
+            offset = await asyncio.to_thread(count_rows, resume) if resume else 0
             await transport.start(agent_id=self.agent_id)
             session_id = await transport.open_session(resume=resume)
+            offset = offset or await asyncio.to_thread(count_rows, session_id)
         except BaseException:
             await self._close_transport(transport, broken=True)
             raise
@@ -162,7 +164,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._transport_failed = False
         self._retirement = None
         self._session_id = session_id
-        self._idle_replies.bind(session_id, home=self._home)
+        self._idle_replies = IdleReplies(offset, self.config.max_buffered_events)
         self._model = self.config.model
         self._transport = transport
         self._emit(SessionStarted(session_id, self._model, str(self.config.cwd)))
@@ -657,8 +659,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         if self._recycle_when_idle and self._prompt_turn is None and transport is not None:
             self._retire_transport(transport)
 
-    def _transcript(self, session_id: str | None = None) -> TranscriptSnapshot:
-        return TranscriptSnapshot.for_session(session_id or self._session_id, home=self._home)
+    def _transcript(self) -> TranscriptSnapshot:
+        return TranscriptSnapshot.for_session(self._session_id, home=self._home)
 
     async def _watch(self, transport: AgyTransport, generation: int) -> None:
         while self._transport is transport and self._ledger.accepts(generation):
