@@ -20,6 +20,7 @@ from base.events.live.bus import EventBus
 from base.host.system.hostport import Host
 from base.lm.harness.registry import FileSessionRegistry
 from base.lm.harness.session.transcript.record_file import UnreadRows
+from base.lm.harness.wiring import fork_source_available
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths import harness_sessions_dir
 from ops import host_config, inventory
@@ -222,7 +223,12 @@ def _agent_arm(
             record = FileSessionRegistry(harness_sessions_dir(home=home)).load(
                 source.agent_id, harness=source.harness
             )
-            result = ForkLocatorResult(locator=record.session_id if record is not None else None)
+            locator = (
+                record.session_id
+                if record is not None and fork_source_available(record, environ)
+                else None
+            )
+            result = ForkLocatorResult(locator=locator)
             return result.model_dump(mode="json")
         case "harness_timeline_read":
             if pool is None:

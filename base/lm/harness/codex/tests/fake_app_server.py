@@ -55,6 +55,7 @@ class FakeAppServer:
         self.requests: list[tuple[str, RequestParams]] = []
         self.notifications: list[tuple[str, RequestParams | None]] = []
         self.turn_ids: list[str] = []
+        self.forked_thread_ids: list[str] = []
         self.steer_error: JsonRpcError | None = None
         self.on_interrupt: Callable[[], None] | None = None
         # meiva:note
@@ -142,6 +143,7 @@ class FakeAppServer:
 
     def _thread_recovery(self, method: str, params: RequestParams) -> JsonObject:
         if method == "thread/fork":
+            self.forked_thread_ids.append(self.fork_thread_id)
             if self.fork_fails:
                 raise JsonRpcError(-32603, "fork response lost")
             return {

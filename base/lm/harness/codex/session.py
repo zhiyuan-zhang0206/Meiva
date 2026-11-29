@@ -20,7 +20,7 @@ from base.lm.harness.codex.admission import observed_turn_name, rejection_reason
 from base.lm.harness.codex.auth import build_env
 from base.lm.harness.codex.commands import OpenCommands
 from base.lm.harness.codex.config import CodexConfig
-from base.lm.harness.codex.fork import clone_codex
+from base.lm.harness.codex.fork import clone_codex, fork_source_available
 from base.lm.harness.codex.frames import (
     JsonObject,
     JsonRpcError,
@@ -768,4 +768,5 @@ __all__ = [
     "CodexSession",
     "SessionClosedError",
     "SessionTotals",
+    "fork_source_available",
 ]

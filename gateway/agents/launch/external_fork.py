@@ -50,7 +50,7 @@ async def prepare_external_fork(
         ) from exc
     locator = ForkLocatorResult.model_validate(result).locator
     if locator is None:
-        raise ForkSourceEmpty(f"agent {source_id} has no {harness.value} session to fork")
+        raise ForkSourceEmpty(f"agent {source_id} has no readable {harness.value} session to fork")
     return ExternalForkSource(placement, locator)
 
 

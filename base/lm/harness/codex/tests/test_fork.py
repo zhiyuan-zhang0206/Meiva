@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
@@ -11,7 +12,7 @@ from base.lm.harness.codex.tests.fake_app_server import FakeAppServer
 from base.lm.harness.codex.tests.support import start
 from base.lm.harness.events import SessionBound, TurnCompleted
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
-from base.lm.harness.session.evidence.fork import CloneUnknownError, read_clone_evidence
+from base.lm.harness.session.evidence.fork import CloneUnknownError, PinnedFork, read_clone_evidence
 
 SOURCE = 7
 CHILD = 8
@@ -133,32 +134,83 @@ async def test_lost_clone_reply_prevents_a_second_fork(tmp_path: Path) -> None:
     assert registry.load(CHILD, harness="codex") is None
 
 
-@pytest.mark.parametrize("mode", ["paginated", "legacy"])
-async def test_floor_keeps_real_child_effects_and_inherited_usage_is_ignored(
+async def test_lost_provider_receipt_cannot_clone_again_after_placement_changes(
     tmp_path: Path,
-    mode: str,
 ) -> None:
-    registry = FileSessionRegistry(tmp_path / "registry")
     source = "thread-src"
+    pin = PinnedFork(UUID(int=1), SOURCE, source, "machine-a")
+    registry = FileSessionRegistry(tmp_path / "registry-a")
     _register(registry, SOURCE, source, tmp_path)
-    server = FakeAppServer(thread_id=CLONE, fork_thread_id=CLONE, fork_mode=mode)
+    original = FakeAppServer(fork_thread_id=CLONE, fork_fails=True)
+    with pytest.raises(CloneUnknownError, match="fork response lost"):
+        await start(
+            tmp_path,
+            server=original,
+            registry=registry,
+            agent_id=CHILD,
+            pinned_fork=pin,
+            machine="machine-a",
+        )
+    moved = tmp_path / "moved"
+    moved.mkdir()
+    other_registry = FileSessionRegistry(moved / "registry-b")
+    _register(other_registry, SOURCE, source, moved)
+    retry = FakeAppServer(fork_thread_id=str(UUID(int=2)))
+    with pytest.raises(ForkSourceUnavailableError, match="source machine"):
+        await start(
+            moved,
+            server=retry,
+            registry=other_registry,
+            agent_id=CHILD,
+            pinned_fork=pin,
+            machine="machine-b",
+        )
+    assert original.forked_thread_ids == [CLONE]
+    assert not retry.forked_thread_ids
+    assert "thread/fork" not in retry.methods()
+    assert "turn/start" not in retry.methods()
+    assert other_registry.load(CHILD, harness="codex") is None
+
+
+def _fork_rollout(tmp_path: Path, mode: str, *, mixed: bool = False) -> tuple[Path, int]:
+    source = "thread-src"
     rollout = tmp_path / ".codex/sessions/2026/11/29" / f"rollout-test-{CLONE}.jsonl"
     rollout.parent.mkdir(parents=True)
-    prefix = [
+    prefix: list[dict[str, object]] = [
         {"type": "session_meta", "payload": {"id": CLONE, "forked_from_id": source}},
     ]
-    if mode == "legacy":
-        prefix += [
-            {"type": "session_meta", "payload": {"id": source}},
-            {
-                "type": "token_usage_record",
-                "payload": {
-                    "thread_id": source,
-                    "session_id": source,
-                    "turn_id": "inherited-turn",
-                },
+    parent_usage: dict[str, object] = {
+        "type": "token_usage_record",
+        "payload": {"thread_id": source, "session_id": source, "turn_id": "inherited-turn"},
+    }
+    parent_rows: list[dict[str, object]] = [
+        {"type": "session_meta", "payload": {"id": source}},
+        {"type": "event_msg", "payload": {"type": "task_started", "turn_id": "inherited-turn"}},
+        {
+            "type": "response_item",
+            "payload": {
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "parent"}],
             },
-        ]
+        },
+        parent_usage,
+    ]
+    if mode == "legacy":
+        parent_rollout = rollout.with_name(f"rollout-test-{source}.jsonl")
+        _ = parent_rollout.write_text("".join(json.dumps(row) + "\n" for row in parent_rows))
+        prefix.extend(parent_rows)
+        if mixed:
+            prefix.append(
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "unowned"}],
+                    },
+                }
+            )
     prefix.append(
         {
             "type": "event_msg",
@@ -177,7 +229,42 @@ async def test_floor_keeps_real_child_effects_and_inherited_usage_is_ignored(
         },
     }
     header = "".join(json.dumps(row) + "\n" for row in prefix)
-    _ = rollout.write_text(header + json.dumps(child_usage) + "\n")
+    effect = parent_usage if mixed and mode == "paginated" else child_usage
+    _ = rollout.write_text(header + json.dumps(effect) + "\n")
+
+    return rollout, len(header.encode())
+
+
+@pytest.mark.parametrize("mode", ["paginated", "legacy"])
+async def test_unowned_rollout_keeps_original_intent_and_blocks_resume(
+    tmp_path: Path, mode: str
+) -> None:
+    registry = FileSessionRegistry(tmp_path / "registry")
+    _register(registry, SOURCE, "thread-src", tmp_path)
+    server = FakeAppServer(thread_id=CLONE, fork_thread_id=CLONE, fork_mode=mode)
+    _ = _fork_rollout(tmp_path, mode, mixed=True)
+
+    with pytest.raises(CloneUnknownError, match="clone_unknown"):
+        _ = await start(
+            tmp_path, server=server, registry=registry, agent_id=CHILD, fork_source_agent_id=SOURCE
+        )
+
+    intent = registry.path(CHILD, "codex").with_suffix(".clone-legacy")
+    assert (intent / "intent.json").is_file()
+    assert read_clone_evidence(intent) is None
+    assert registry.load(CHILD, harness="codex") is None
+    assert "thread/resume" not in server.methods()
+    assert "turn/start" not in server.methods()
+
+
+@pytest.mark.parametrize("mode", ["paginated", "legacy"])
+async def test_floor_keeps_real_child_effects_and_inherited_usage_is_ignored(
+    tmp_path: Path, mode: str
+) -> None:
+    registry = FileSessionRegistry(tmp_path / "registry")
+    _register(registry, SOURCE, "thread-src", tmp_path)
+    server = FakeAppServer(thread_id=CLONE, fork_thread_id=CLONE, fork_mode=mode)
+    rollout, floor = _fork_rollout(tmp_path, mode)
 
     harness = await start(
         tmp_path, server=server, registry=registry, agent_id=CHILD, fork_source_agent_id=SOURCE
@@ -185,7 +272,7 @@ async def test_floor_keeps_real_child_effects_and_inherited_usage_is_ignored(
     try:
         evidence = read_clone_evidence(registry.path(CHILD, "codex").with_suffix(".clone-legacy"))
         assert evidence is not None
-        assert evidence.effect_floor.end == len(header.encode()) < rollout.stat().st_size
+        assert evidence.effect_floor.end == floor < rollout.stat().st_size
         for turn, count in (("inherited-turn", 999), ("child-turn", 11)):
             server.emit(
                 "turn/started", {"threadId": CLONE, "turn": {"id": turn, "status": "inProgress"}}

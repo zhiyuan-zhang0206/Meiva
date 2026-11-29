@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TypeGuard
 from uuid import UUID
@@ -24,6 +25,7 @@ from claude_agent_sdk import (
 
 from base.host.atomic_io import write_bytes_atomic
 from base.host.boundary.json_values import is_object_list
+from base.lm.harness.claude.reconciliation.transcript import claude_home
 from base.lm.harness.registry import SessionRecord
 from base.lm.harness.session.evidence.fork import (
     CloneEvidence,
@@ -34,6 +36,7 @@ from base.lm.harness.session.evidence.fork import (
     bounded_record,
     digest,
     object_rows,
+    source_probe_rows,
 )
 
 # meiva:link base/lm/harness/docs/fork.md
@@ -238,18 +241,35 @@ def _install(journal: CloneJournal, home: Path, origin: SessionRecord) -> CloneE
     )
 
 
-def _stage_source(journal: CloneJournal, home: Path, origin: SessionRecord) -> None:
+def _source_transcript(home: Path, origin: SessionRecord) -> Path | None:
     _ = _text_id(origin.session_id)
     projects = home / "projects"
     name = f"{origin.session_id}.jsonl"
     path = projects / project_key_for_directory(origin.cwd) / name
-    if not path.is_file():
-        matches = list(projects.glob(f"*/{name}"))
-        if len(matches) != 1:
-            raise CloneUnknownError(
-                "clone_unknown: Claude source transcript is missing or ambiguous"
-            )
-        path = matches[0]
+    if path.is_file():
+        return path
+    matches = projects.glob(f"*/{name}")
+    candidate = next(matches, None)
+    return candidate if next(matches, None) is None else None
+
+
+def fork_source_available(environ: Mapping[str, str], origin: SessionRecord) -> bool:
+    transcript = _source_transcript(claude_home(None, environ), origin)
+    if transcript is None:
+        return False
+    return any(
+        row.get("sessionId") == origin.session_id
+        and row.get("type") in _TRANSCRIPT_TYPES
+        and row.get("type") != "progress"
+        and isinstance(row.get("uuid"), str)
+        for row in source_probe_rows(transcript)
+    )
+
+
+def _stage_source(journal: CloneJournal, home: Path, origin: SessionRecord) -> None:
+    path = _source_transcript(home, origin)
+    if path is None:
+        raise CloneUnknownError("clone_unknown: Claude source transcript is missing or ambiguous")
     data = bounded_record(path)
     prefix = data[: data.rfind(b"\n") + 1]
     write_bytes_atomic(journal.directory / "source.jsonl", prefix, sync_parent=True)

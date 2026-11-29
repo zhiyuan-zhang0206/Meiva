@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from io import BytesIO
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -14,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 from base.host.atomic_io import write_text_atomic
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.codex.frames import JsonObject
+from base.lm.harness.codex.reconciliation.rollout import codex_home
 from base.lm.harness.registry import SessionRecord
 from base.lm.harness.session.evidence.fork import (
     MAX_CLONE_RECORD_BYTES,
@@ -25,6 +27,7 @@ from base.lm.harness.session.evidence.fork import (
     bounded_record,
     digest,
     object_rows,
+    source_probe_rows,
 )
 
 Call = Callable[[str, JsonObject], Awaitable[JsonObject]]
@@ -156,22 +159,79 @@ def _settings(row: dict[str, object], payload: dict[str, object], thread: str) -
         row.get("type") == "event_msg"
         and payload.get("type") == "thread_settings_applied"
         and payload.get("thread_id") == thread
+        and payload.get("session_id") in (None, thread)
+        and payload.get("turn_id") is None
     )
 
 
+def _legacy_source_rows(path: Path) -> Iterator[dict[str, object]]:
+    for line in BytesIO(bounded_record(path)):
+        if not line.endswith(b"\n"):
+            return
+        row = object_rows(line)[0]
+        payload = row.get("payload")
+        if not is_object_dict(payload):
+            raise CloneUnknownError("clone_unknown: invalid Codex source rollout row")
+        # meiva:link base/lm/harness/docs/fork.md
+        kind = row.get("type"), payload.get("type")
+        if row.get("type") == "turn_context" or kind in (
+            ("event_msg", "item_completed"),
+            ("response_item", "additional_tools"),
+        ):
+            continue
+        yield _legacy_copy_row(row, payload)
+
+
+def _legacy_copy_row(row: dict[str, object], payload: dict[str, object]) -> dict[str, object]:
+    normalized = dict(payload)
+    if row.get("type") == "session_meta":
+        normalized.setdefault("session_id", normalized.get("id"))
+        normalized.setdefault("history_mode", "legacy")
+        normalized.setdefault("base_instructions", None)
+    if row.get("type") == "response_item" and normalized.get("type") == "reasoning":
+        normalized.setdefault("content", None)
+    if row.get("type") == "compacted":
+        normalized.setdefault("compaction_response_id", None)
+        normalized.setdefault("latest_token_usage_record", None)
+    return {
+        **{key: value for key, value in row.items() if key not in ("timestamp", "ordinal")},
+        "payload": normalized,
+    }
+
+
+def _turn_start(row: dict[str, object], payload: dict[str, object]) -> str | None:
+    turn = payload.get("turn_id")
+    if (
+        isinstance(turn, str)
+        and row.get("type") == "event_msg"
+        and payload.get("type") in ("task_started", "turn_started")
+    ):
+        return turn
+    return None
+
+
 def _legacy_extent(
-    lines: list[bytes], inherited: frozenset[str], *, source: str, child: str
+    lines: list[bytes],
+    parent: Iterator[dict[str, object]],
+    inherited: tuple[str, ...],
+    *,
+    source: str,
+    child: str,
 ) -> int:
     extent = 0
     lineage: set[str] = set()
     next_source: object = source
+    inherited_set = frozenset(inherited)
+    turns: list[str] = []
     for line in lines:
         row = object_rows(line)[0]
         payload = row.get("payload")
         if not is_object_dict(payload):
             break
-        if _settings(row, payload, child) and lineage:
+        if _settings(row, payload, child) and lineage and tuple(turns) == inherited:
             return extent + len(line)
+        if _legacy_copy_row(row, payload) != next(parent, None):
+            break
         if row.get("type") == "session_meta":
             if (
                 not isinstance(next_source, str)
@@ -181,8 +241,11 @@ def _legacy_extent(
                 break
             lineage.add(next_source)
             next_source = payload.get("forked_from_id")
-        elif not lineage or not _inherited_row(row, payload, lineage, inherited):
+        elif not lineage or not _inherited_row(row, payload, lineage, inherited_set):
             break
+        turn = _turn_start(row, payload)
+        if turn is not None:
+            turns.append(turn)
         extent += len(line)
     raise CloneUnknownError("clone_unknown: no exact Codex legacy rollout boundary")
 
@@ -193,29 +256,61 @@ def _inherited_row(
     lineage: set[str],
     inherited: frozenset[str],
 ) -> bool:
-    for key in ("thread_id", "session_id"):
-        value = payload.get(key)
-        if value is not None and (not isinstance(value, str) or value not in lineage):
-            return False
+    threads = (payload.get("thread_id"), payload.get("session_id"))
+    if any(
+        value is not None and (not isinstance(value, str) or value not in lineage)
+        for value in threads
+    ):
+        return False
     turn = payload.get("turn_id")
-    if row.get("type") == "token_usage_record":
-        thread = payload.get("thread_id")
-        return (
-            isinstance(thread, str)
-            and thread in lineage
-            and isinstance(turn, str)
-            and turn in inherited
-        )
-    if turn is not None:
-        return isinstance(turn, str) and turn in inherited
-    return row.get("type") in ("response_item", "world_state", "compacted") or (
-        row.get("type") == "event_msg"
-        and payload.get("type")
-        in (
-            "thread_settings_applied",
-            "token_count",
-            "turn_aborted",
-        )
+    if row.get("type") == "token_usage_record" and (threads[0] is None or turn is None):
+        return False
+    return turn is None or (isinstance(turn, str) and turn in inherited)
+
+
+def _verify_child_rows(lines: list[bytes], inherited: frozenset[str], *, child: str) -> None:
+    for line in lines:
+        row = object_rows(line)[0]
+        payload = row.get("payload")
+        if not is_object_dict(payload) or row.get("type") == "session_meta":
+            raise CloneUnknownError("clone_unknown: unexpected row after Codex fork header")
+        threads = (payload.get("thread_id"), payload.get("session_id"))
+        turn = payload.get("turn_id")
+        if (
+            child not in threads
+            or any(identity not in (None, child) for identity in threads)
+            or any(
+                value is not None and (not isinstance(value, str) or value in inherited)
+                for value in (turn, payload.get("root_turn_id"))
+            )
+            or (row.get("type") == "token_usage_record" and not turn)
+        ):
+            raise CloneUnknownError("clone_unknown: unproven child row after Codex fork header")
+
+
+def _unique_rollout(home: Path, thread: str) -> Path | None:
+    matches = (home / "sessions").glob(f"*/*/*/rollout-*{thread}.jsonl")
+    path = next(matches, None)
+    if next(matches, None) is not None:
+        raise CloneUnknownError("clone_unknown: multiple rollouts name the same Codex thread")
+    return path
+
+
+def fork_source_available(environ: Mapping[str, str], source: str) -> bool:
+    if str(UUID(source)) != source:
+        return False
+    path = _unique_rollout(codex_home(environ), source)
+    if path is None:
+        return False
+    header = next(source_probe_rows(path), None)
+    if header is None:
+        return False
+    payload = header.get("payload")
+    return (
+        header.get("type") == "session_meta"
+        and is_object_dict(payload)
+        and payload.get("id") == source
+        and payload.get("session_id") in (None, source)
     )
 
 
@@ -228,10 +323,7 @@ def _child_rollout(home: Path, receipt: _ForkReceipt) -> Path | None:
         ):
             raise CloneUnknownError("clone_unknown: Codex rollout escaped its child placement")
         return reported if reported.is_file() else None
-    matches = list(sessions.glob(f"*/*/*/rollout-*{receipt.child}.jsonl"))
-    if len(matches) > 1:
-        raise CloneUnknownError("clone_unknown: multiple rollouts name the same Codex child")
-    return matches[0] if matches else None
+    return _unique_rollout(home, receipt.child)
 
 
 def _rollout_floor(home: Path, context: ContextCut, receipt: _ForkReceipt) -> EffectFloor:
@@ -243,16 +335,22 @@ def _rollout_floor(home: Path, context: ContextCut, receipt: _ForkReceipt) -> Ef
             raise CloneUnknownError("clone_unknown: no Codex legacy rollout to anchor")
         return EffectFloor(source=f"rollout:{child}", end=0, anchor_digest=digest(b""))
     data = bounded_record(path)
-    complete = data[: data.rfind(b"\n") + 1]
-    lines = complete.splitlines(keepends=True)
-    end = _header_extent(lines, child=child, source=source)
+    if data and not data.endswith(b"\n"):
+        raise CloneUnknownError("clone_unknown: incomplete Codex child rollout row")
+    lines = data.splitlines(keepends=True)
+    header = _header_extent(lines, child=child, source=source)
+    inherited = tuple(turn for turn, item in context.inherited_ids if not item)
     if mode == "legacy":
-        if not lines:
-            raise CloneUnknownError("clone_unknown: incomplete Codex legacy rollout")
-        end = len(lines[0])
-        inherited = frozenset(turn for turn, item in context.inherited_ids if not item)
-        end += _legacy_extent(lines[1:], inherited, source=source, child=child)
-    return EffectFloor(source=str(path), end=end, anchor_digest=digest(complete[:end]))
+        parent = _unique_rollout(home, source)
+        if parent is None or not lines:
+            raise CloneUnknownError("clone_unknown: missing Codex legacy source or child rollout")
+        end = len(lines[0]) + _legacy_extent(
+            lines[1:], _legacy_source_rows(parent), inherited, source=source, child=child
+        )
+    else:
+        end = header
+    _verify_child_rows(data[end:].splitlines(keepends=True), frozenset(inherited), child=child)
+    return EffectFloor(source=str(path), end=end, anchor_digest=digest(data[:end]))
 
 
 def _header_extent(lines: list[bytes], *, child: str, source: str) -> int:
@@ -265,6 +363,7 @@ def _header_extent(lines: list[bytes], *, child: str, source: str) -> int:
         or not is_object_dict(payload)
         or payload.get("id") != child
         or payload.get("forked_from_id") != source
+        or payload.get("session_id") not in (None, child)
     ):
         raise CloneUnknownError("clone_unknown: Codex child rollout header has another identity")
     end = len(lines[0])

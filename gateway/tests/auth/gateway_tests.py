@@ -45,6 +45,7 @@ def gateway_tests_data_plane(database: Database, event_bus: EventBus, unit_home:
 @pytest.fixture
 def gateway_local_runner(
     request: pytest.FixtureRequest,
+    unit_home: Path,
     db_conn: psycopg.Connection,
     database: Database,
     event_bus: EventBus,
@@ -74,7 +75,12 @@ def gateway_local_runner(
         authority=config_authority,
         catalog=catalog,
         machine=machine_identity,
-        host=fake_host(),
+        host=fake_host(
+            environ={
+                "CODEX_HOME": str(unit_home / "codex"),
+                "CLAUDE_CONFIG_DIR": str(unit_home / "claude"),
+            },
+        ),
         image=LOADED_IMAGE,
     ) as runner:
         yield runner

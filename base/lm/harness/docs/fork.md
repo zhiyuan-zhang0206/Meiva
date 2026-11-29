@@ -12,7 +12,13 @@ A keyed Gateway request recovers an existing creation receipt before resolving
 a mutable source. Without an explicit machine, External forks target the
 source machine and Native forks use the spawner's machine or the Gateway.
 For a new External request, the source runner returns the
-session ID from its local registry. The birth transaction locks the source and
+session ID from its local registry after checking the provider record on disk.
+The read-only check looks for the Codex rollout header or a Claude transcript
+message in the configured provider home. It uses the existing transcript
+window budget of 16 MiB to verify the first identity-bearing record without
+loading the history or opening the provider. A stale
+registry entry makes the request fail before any child row is written.
+The birth transaction locks the source and
 checks harness, machine, and placement revision. The row, pinned session ID,
 unique clone operation ID, audit and first `kind='fork'` identity inbound
 commit together. Tail skills ride on that inbound ahead of any prompt.
@@ -32,13 +38,22 @@ See [forward migrations](../../../deploy/schema/docs/migrations.md#forward-migra
 
 A local journal reserves the operation before invoking the provider and
 associates it with the source session, child agent and working directory.
+The first clone can only run on the machine pinned at birth. Across machines,
+transfer requires a bound provider clone and carries its transcript.
 The first actual copy takes the context cut. Source history added after birth
 can be inherited when it is present at copy time.
 
 | Provider | Logical context cut | Physical effect floor |
 |---|---|---|
 | Claude Code | The pinned Claude Agent SDK runs its offline fork transform through its file-backed staging store. The host checks new UUIDs, `forkedFrom`, parent and compact pointers, retained content and replacement records against a complete parent prefix. | The verified complete child transcript is installed under the child's actual workspace project in the Claude store. Its length and digest anchor the floor before opening the client by child session ID. |
-| Codex | `thread/fork` returns the child's ID and source ID. The full paginated child history proves ordered parent turns and items and supplies the child snapshot for the digest. An active source may grow past the end of that snapshot. | In paginated mode, the child's own rollout starts at zero and the floor covers only verified structural rows. In legacy provider storage mode, the copied lineage and inherited turn IDs must validate through the new child's structural settings record. An unproven boundary blocks the first input. |
+| Codex | `thread/fork` returns the child's ID and source ID. The full paginated child history proves ordered parent turns and items and supplies the child snapshot for the digest. An active source may grow past the end of that snapshot. | In paginated mode, the floor covers the child's verified structural rows. In legacy mode, the copied records must match the normalized, ordered parent rollout prefix and inherited turn anchors through the child's structural settings record. Both modes require explicit child attribution for any rows already beyond the floor. |
+
+Codex legacy rewrites the outer rollout timestamps and drops ordinals. Its
+replay also omits turn context, item-completed events and additional-tool
+response rows. The prefix comparison accounts for those omissions and the
+provider's serialized defaults while matching the retained payloads in order.
+Unproven, partly written or parent-attributed rows beyond the floor block
+the first resume and leave the original intent pending.
 
 Codex defers automatic goal continuation on the fork request so a copied goal
 cannot initiate a call before proof. A complete provider reply can be recovered

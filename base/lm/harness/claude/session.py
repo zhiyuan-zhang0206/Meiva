@@ -30,7 +30,7 @@ from base.lm.harness.claude.delivery import (
     key_uuid,
     user_message,
 )
-from base.lm.harness.claude.fork import clone_claude
+from base.lm.harness.claude.fork import clone_claude, fork_source_available
 from base.lm.harness.claude.inbound import (
     AwaitedAnswer,
     BackgroundTasks,
@@ -737,4 +737,5 @@ __all__ = [
     "CancelReport",
     "ClaudeSession",
     "SessionClosedError",
+    "fork_source_available",
 ]

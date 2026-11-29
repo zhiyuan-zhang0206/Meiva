@@ -5,9 +5,11 @@ from dataclasses import asdict
 from pathlib import Path
 
 import pytest
+from claude_agent_sdk import project_key_for_directory
 
 from base.lm.harness import FileSessionRegistry
 from base.lm.harness.base_session import ForkSourceUnavailableError
+from base.lm.harness.claude.session import fork_source_available
 from base.lm.harness.claude.tests.fake_sdk import FakeSDK, Say
 from base.lm.harness.claude.tests.support import Harness, start
 from base.lm.harness.delivery.tests.sent import send
@@ -43,6 +45,26 @@ async def _child(
         fork_source_agent_id=SOURCE,
         environ={"HOME": str(home)},
     )
+
+
+@pytest.mark.parametrize("exact_project", [True, False])
+async def test_fork_source_probe_reads_claude_project_layouts(
+    tmp_path: Path, exact_project: bool
+) -> None:
+    registry = FileSessionRegistry(tmp_path / "sessions")
+    await _source(tmp_path, registry, FakeSDK())
+    record = registry.load(SOURCE, harness="claude_code")
+    assert record is not None
+    claude_home = tmp_path / ".claude"
+    transcript = claude_home / "projects" / "fixture" / f"{SOURCE_SESSION}.jsonl"
+    if exact_project:
+        project = claude_home / "projects" / project_key_for_directory(record.cwd)
+        project.mkdir()
+        transcript = transcript.rename(project / transcript.name)
+    environ = {"CLAUDE_CONFIG_DIR": str(claude_home)}
+    assert fork_source_available(environ, record)
+    transcript.unlink()
+    assert not fork_source_available(environ, record)
 
 
 async def test_offline_sdk_seals_rewritten_prefix_before_child_input(tmp_path: Path) -> None:

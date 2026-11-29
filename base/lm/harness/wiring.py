@@ -32,13 +32,16 @@ from base.lm.harness.base_session import ForkSourceUnavailableError, SessionBind
 from base.lm.harness.bridge import HarnessBridge, HarnessSession
 from base.lm.harness.claude import BridgeConfig
 from base.lm.harness.claude.session import ClaudeSession
+from base.lm.harness.claude.session import fork_source_available as claude_source_available
 from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.session import CodexSession
+from base.lm.harness.codex.session import fork_source_available as codex_source_available
+from base.lm.harness.delivery import ReconciliationUnavailableError
 from base.lm.harness.events import UnsolicitedSink
 from base.lm.harness.handoff import ClusterFact, Handoff, HarnessContribution, refreshes_for
 from base.lm.harness.registration import HANDLE_ENV, CallerRegistry, RegistrationStore, SecureRandom
-from base.lm.harness.registry import SessionRegistry
-from base.lm.harness.session.evidence.fork import PinnedFork
+from base.lm.harness.registry import SessionRecord, SessionRegistry
+from base.lm.harness.session.evidence.fork import CloneUnknownError, PinnedFork
 from base.log import logger
 from base.paths import workspace_dir
 
@@ -111,6 +114,17 @@ def _with_collector_bypass(environ: Mapping[str, str]) -> dict[str, str] | None:
     return result
 
 
+def fork_source_available(record: SessionRecord, environ: Mapping[str, str]) -> bool:
+    try:
+        if record.harness == "codex":
+            return codex_source_available(environ, record.session_id)
+        if record.harness == "claude_code":
+            return claude_source_available(environ, record)
+    except (CloneUnknownError, OSError, ReconciliationUnavailableError, ValueError):
+        return False
+    return False
+
+
 def open_session(
     harness: Harness,
     *,
@@ -125,6 +139,7 @@ def open_session(
     unsolicited: UnsolicitedSink | None = None,
     fork_source_agent_id: int | None = None,
     pinned_fork: PinnedFork | None = None,
+    machine: str | None = None,
     otlp_endpoint: str | None = None,
     trace_enabled: bool = False,
 ) -> HarnessSession:
@@ -138,7 +153,9 @@ def open_session(
             trace_enabled = False
         else:
             environ = bypass
-    binding = SessionBinding(agent_id, registry, unsolicited, fork_source_agent_id, pinned_fork)
+    binding = SessionBinding(
+        agent_id, registry, unsolicited, fork_source_agent_id, pinned_fork, machine=machine
+    )
     if harness is Harness.CLAUDE_CODE:
         claude_config = BridgeConfig(
             cwd=cwd,
@@ -358,6 +375,7 @@ def bridge_for(
             unsolicited=unsolicited,
             fork_source_agent_id=fork_source_agent_id,
             pinned_fork=pinned_fork,
+            machine=machine,
             otlp_endpoint=telemetry.endpoint if telemetry is not None else None,
             trace_enabled=telemetry is not None and telemetry.traces,
         )

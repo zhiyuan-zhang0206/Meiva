@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from uuid import UUID
@@ -13,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from base.host.atomic_io import fsync_parent, write_text_atomic
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 
 
 @dataclass(frozen=True)
@@ -119,6 +121,19 @@ def bounded_record(path: Path) -> bytes:
     if len(data) > MAX_CLONE_RECORD_BYTES:
         raise CloneUnknownError("clone_unknown: transcript exceeds the clone evidence budget")
     return data
+
+
+def source_probe_rows(path: Path) -> Iterator[dict[str, object]]:
+    if not path.is_file():
+        return
+    remaining = MAX_BLOCK_BYTES
+    with path.open("rb") as stream:
+        while remaining > 0:
+            line = stream.readline(remaining)
+            if not line.endswith(b"\n"):
+                return
+            remaining -= len(line)
+            yield object_rows(line)[0]
 
 
 def object_rows(data: bytes) -> list[dict[str, object]]:

@@ -116,6 +116,7 @@ class SessionBinding:
     unsolicited: UnsolicitedSink | None = None
     fork_source_agent_id: int | None = None
     pinned_fork: PinnedFork | None = None
+    machine: str | None = None
 
 
 class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
@@ -161,6 +162,7 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
             else binding.fork_source_agent_id
         )
         self._pinned_fork = binding.pinned_fork
+        self._machine = binding.machine
         self._dispatch_held = False
         self._release_timer: asyncio.Task[None] | None = None
         self._unconsumed_events = 0
@@ -425,6 +427,8 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
     def _fork_origin(self, resolved: str | None) -> SessionRecord | None:
         if resolved or self._fork_source_agent_id is None or self._registry is None:
             return None
+        if self._pinned_fork is not None and self._machine != self._pinned_fork.source_machine:
+            raise ForkSourceUnavailableError("an unbound fork must start on its source machine")
         source = self._registry.load(self._fork_source_agent_id, harness=self.harness)
         if source is None:
             raise ForkSourceUnavailableError(

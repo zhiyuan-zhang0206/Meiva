@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from shutil import copyfile
 
 import psycopg
 import pytest
@@ -414,8 +415,9 @@ class TestSpawnHarness:
         assert "no supported fork entry" in body["detail"]
         assert _agent_count(db_conn) == before
 
-    def test_fork_of_a_same_machine_external_harness_is_accepted_through_http(
-        self, db_conn: psycopg.Connection, unit_home: Path
+    @pytest.mark.parametrize("history_mode", ["paginated", "legacy", None])
+    def test_fork_of_a_same_machine_external_harness_checks_provider_source(
+        self, db_conn: psycopg.Connection, unit_home: Path, history_mode: str | None
     ) -> None:
         with gateway_test_client() as client:
             _seed_harnesses(client)
@@ -429,10 +431,19 @@ class TestSpawnHarness:
                     },
                 },
             )
+            fixtures = (
+                Path(__file__).resolve().parents[3]
+                / "base/lm/harness/codex/transcript/tests/fixtures"
+            )
+            session_id, fixture = (
+                ("01a1d14b-0f88-7ee3-8636-d3b8c1507a76", "rollout/session.jsonl")
+                if history_mode == "legacy"
+                else ("01a1cef8-fc70-77a0-a68c-ed481c6ed343", "basic/rollout.jsonl")
+            )
             FileSessionRegistry(harness_sessions_dir(home=unit_home)).save(
                 SessionRecord(
                     source,
-                    "01a1cf00-5eda-7991-8eb6-d460f1aca674",
+                    session_id,
                     str(unit_home / "workspaces" / str(source)),
                     "gpt-6.1-terra",
                     "2026-11-29T00:00:00Z",
@@ -441,8 +452,30 @@ class TestSpawnHarness:
                     1,
                 )
             )
-            fork = _spawn(client, {"fork_from": source})
-        assert _harness(db_conn, fork) == "codex"
+            if history_mode is not None:
+                rollouts = unit_home / "codex/sessions/2026/11/29"
+                rollouts.mkdir(parents=True)
+                _ = copyfile(
+                    fixtures / fixture, rollouts / f"rollout-2026-11-29T00-00-00-{session_id}.jsonl"
+                )
+                fork = _spawn(client, {"fork_from": source})
+                assert _harness(db_conn, fork) == "codex"
+                return
+
+            before = _agent_count(db_conn)
+            response = spawn_via_http(
+                client, {"spawner": "user", "fork_from": source}, key="stale-fork-locator"
+            )
+            assert response.status_code == 409
+            assert response.json()["reason"] == "fork_source_empty"
+            assert "no readable codex session" in response.json()["detail"]
+            assert _agent_count(db_conn) == before
+            assert (
+                db_conn.execute(
+                    "SELECT id FROM agents_meta WHERE fork_source_agent_id = %s", (source,)
+                ).fetchall()
+                == []
+            )
 
     def test_fork_naming_another_harness_is_rejected(self, db_conn: psycopg.Connection) -> None:
         with gateway_test_client() as client:
