@@ -3,7 +3,6 @@
 import argparse
 import json
 import re
-import subprocess
 import sys
 from functools import cache
 
@@ -16,7 +15,7 @@ from base.db.code_version_gate import read_minimum_code_version
 from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS, ForwardMigration, forward_by_name
 from base.deploy.schema.migration_errors import MigrationError
 from base.deploy.schema.migrations import apply_forward_migration, check_forward_schema
-from base.native_process.code_version import first_parent_count
+from base.native_process.code_version import first_parent_count, has_release_ancestor
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths.home import resolve_meiva_home
 from cli.commands.data_plane.config import data_plane_config_from_boot
@@ -52,16 +51,9 @@ def _require_fleet(
     def compatible(sha: str) -> bool:
         if not re.fullmatch(r"[0-9a-f]{40}", sha):
             return False
-        result = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", release, sha],
-            cwd=command.checkout,
-            capture_output=True,
-            check=False,
-            timeout=10,
-        )
-        return result.returncode == 0 and first_parent_count(command.checkout, sha) >= max(
-            minimum, floor
-        )
+        return has_release_ancestor(command.checkout, release, sha) and first_parent_count(
+            command.checkout, sha
+        ) >= max(minimum, floor)
 
     if not compatible(loaded_sha):
         raise MigrationError(f"Operator release {loaded_sha} is incompatible with {release}")
@@ -125,7 +117,6 @@ def main(argv: list[str]) -> int:
         RuntimeError,
         OSError,
         ValueError,
-        subprocess.SubprocessError,
     ) as exc:
         print(f"Forward migration refused: {exc}", file=sys.stderr)
         return 1

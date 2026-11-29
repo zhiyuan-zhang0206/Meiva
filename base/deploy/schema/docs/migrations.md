@@ -140,8 +140,9 @@ The explicit forward applier runs on the Gateway under the same
 `schema_mutation_lock`. Transactional SQL, contract verification, and marker
 insertion commit together. A concurrent index must occupy its own entry and
 declare its schema, name, and canonical `pg_get_indexdef` value. Apply holds the
-session lock on the direct autocommit connection, bounds index lock acquisition
-to five seconds to limit contention with live traffic, checks the existing definition
+session lock on the direct autocommit connection. Each index entry sets a
+positive `lock_timeout_ms` and records its rationale in review. A short timeout
+limits contention with live traffic. Apply checks the existing definition
 and validity, drops a matching invalid index concurrently and retries the build.
 A conflicting definition or failure leaves the marker unapplied. The predicate
 and index validity are checked again before marker insertion. The apply role

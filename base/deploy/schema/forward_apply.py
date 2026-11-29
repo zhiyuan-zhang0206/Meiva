@@ -10,8 +10,6 @@ from psycopg.rows import tuple_row
 from base.deploy.schema.forward_markers import ConcurrentIndex, ForwardMigration
 from base.deploy.schema.migration_errors import MigrationFailed, MigrationHistoryGap
 
-_INDEX_LOCK_TIMEOUT = "5s"
-
 
 def require_dependencies(marker: ForwardMigration, applied: set[str]) -> None:
     if missing := marker.dependencies - applied:
@@ -51,7 +49,9 @@ def _apply_index(conn: psycopg.Connection, index: ConcurrentIndex, statement: by
         old_timeout = cur.execute("SHOW lock_timeout").fetchone()
         if old_timeout is None:
             raise MigrationFailed("Cannot read the current index lock timeout")
-        _ = cur.execute("SELECT set_config('lock_timeout', %s, false)", (_INDEX_LOCK_TIMEOUT,))
+        _ = cur.execute(
+            "SELECT set_config('lock_timeout', %s, false)", (f"{index.lock_timeout_ms}ms",)
+        )
         try:
             if not _index_valid(cur, index, repair=True):
                 _ = cur.execute(statement, prepare=False)

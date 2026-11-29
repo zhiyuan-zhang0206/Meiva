@@ -165,6 +165,7 @@ def test_concurrent_index_retries_invalid_definition_match_and_refuses_conflicts
             "public",
             "forward_idx",
             "CREATE UNIQUE INDEX forward_idx ON public.forward_fixture USING btree (id)",
+            lock_timeout_ms=1000,
         ),
     )
     (tmp_path / f"{_NAME}.sql").write_text(statement)

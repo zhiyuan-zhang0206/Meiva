@@ -14,6 +14,7 @@ class ConcurrentIndex:
     schema: str
     name: str
     definition: str
+    lock_timeout_ms: int
 
 
 @dataclass(frozen=True)
@@ -44,5 +45,7 @@ def forward_by_name(manifest: tuple[ForwardMigration, ...]) -> dict[str, Forward
             raise MigrationLayoutError(f"Reset history cannot contain forward marker {entry.name}")
         if entry.name in entry.dependencies:
             raise MigrationLayoutError(f"Forward marker {entry.name} cannot depend on itself")
+        if entry.index is not None and entry.index.lock_timeout_ms <= 0:
+            raise MigrationLayoutError(f"Index lock timeout must be positive for {entry.name}")
         markers[entry.name] = entry
     return markers
