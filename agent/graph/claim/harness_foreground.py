@@ -40,15 +40,22 @@ from base.lm.harness import (
 from base.lm.harness.engine import HarnessTurn
 
 __all__ = [
+    "RESUME_AFTER_RESTART",
     "Commit",
     "Foreground",
+    "HaltedInputs",
+    "HaltedSettlement",
     "Handed",
     "Reconciled",
     "Requeue",
     "Settlement",
     "TurnProtocol",
     "event_generation",
+    "group_handed_rows",
+    "partition_halted_inputs",
     "plan_reconciliation",
+    "pop_committed_for_halt",
+    "split_reconciled_for_halt",
 ]
 
 
@@ -442,3 +449,75 @@ class TurnProtocol:
     def take_invalid_reply(self) -> bool:
         unmarked, self._unmarked_tail = self._unmarked_tail, False
         return unmarked and not self.non_human_wake
+
+
+RESUME_AFTER_RESTART = (
+    "The process running you was restarted while you were handling the messages above, so the "
+    "turn you were in was interrupted. Continue from where you stopped."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class HaltedSettlement:
+    requeued: tuple[int, ...]
+    answered_in_record: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class HaltedInputs:
+    to_requeue: tuple[Handed, ...]
+    commit_answered: tuple[Handed, ...]
+    answered_keys: tuple[str, ...]
+
+
+def partition_halted_inputs(
+    committed: Sequence[Handed],
+    taken_back: Sequence[Handed],
+    unsettled_in_record: Sequence[Handed],
+    unsettled_requeue: Sequence[Handed],
+    answered_keys: frozenset[str],
+) -> HaltedInputs:
+    answered: list[str] = []
+    commit_answered: list[Handed] = []
+    to_requeue: list[Handed] = []
+    for entry in committed:
+        if entry.key in answered_keys:
+            answered.append(entry.key)
+        else:
+            to_requeue.append(entry)
+    to_requeue.extend(taken_back)
+    for entry in unsettled_in_record:
+        if entry.key in answered_keys:
+            commit_answered.append(entry)
+            answered.append(entry.key)
+        else:
+            to_requeue.append(entry)
+    to_requeue.extend(unsettled_requeue)
+    return HaltedInputs(
+        to_requeue=tuple(to_requeue),
+        commit_answered=tuple(commit_answered),
+        answered_keys=tuple(dict.fromkeys(answered)),
+    )
+
+
+def pop_committed_for_halt(by_turn: dict[str, list[Handed]], turn_id: str | None) -> list[Handed]:
+    if turn_id:
+        return [*by_turn.pop(turn_id, []), *by_turn.pop("", [])]
+    committed = [entry for items in by_turn.values() for entry in items]
+    by_turn.clear()
+    return committed
+
+
+def split_reconciled_for_halt(
+    unsettled: Sequence[Handed], plan: Reconciled | None
+) -> tuple[list[Handed], list[Handed]]:
+    if plan is None:
+        return list(unsettled), []
+    return [*plan.commit, *plan.unknown], list(plan.requeue)
+
+
+def group_handed_rows(rows: Sequence[tuple[str, Handed, bool]]) -> list[Handed]:
+    by_key: dict[str, list[tuple[Handed, bool]]] = {}
+    for key, handed, passive in rows:
+        by_key.setdefault(key, []).append((handed, passive))
+    return [replace(merge_handed(parts), key=key) for key, parts in by_key.items()]

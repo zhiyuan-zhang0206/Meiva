@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.delivery import InputBlock, TextBlock
-from base.lm.harness.events import HarnessCause, ToolResult, ToolUse
+from base.lm.harness.events import HarnessCause, ToolResult, ToolUse, Usage
 
 
 def prompt_blocks(blocks: Sequence[InputBlock]) -> list[dict[str, str]]:
@@ -94,6 +94,7 @@ _ENVELOPE = re.compile(
 )
 _TASK_SENDER = re.compile(r"/task-\d+\Z")
 _TASK_FINISHED = 'Task id "'
+_TASK_STILL_RUNNING = "Background command is still running after "
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,9 +128,70 @@ def _cause(sender: str, text: str) -> HarnessCause:
     if _TASK_SENDER.search(sender):
         return (
             HarnessCause.BACKGROUND_TASK
-            if text.startswith(_TASK_FINISHED)
+            if text.startswith((_TASK_FINISHED, _TASK_STILL_RUNNING))
             else HarnessCause.SCHEDULED_WAKE
         )
     if sender == "system":
         return HarnessCause.UNKNOWN
     return HarnessCause.BACKGROUND_TASK
+
+
+class PlannerRowCodec:
+    @staticmethod
+    def text_update(text: str) -> dict[str, object]:
+        return {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}
+
+    @staticmethod
+    def launched_command(row: dict[str, object]) -> str | None:
+        content, step = row.get("content"), row.get("step_index")
+        if row.get("source") != "MODEL" or row.get("status") != "RUNNING":
+            return None
+        if not isinstance(content, str) or type(step) is not int:
+            return None
+        header, _, body = content.partition("\n")
+        line = body.partition("\n")[0]
+        prefix = "Tool is running as a background task with task id: "
+        task = line.removeprefix(prefix)
+        if (
+            header.startswith("Created At: ")
+            and line.startswith(prefix)
+            and task.endswith(f"/task-{step}")
+            and len(task.split()) == 1
+        ):
+            return task
+        return None
+
+    @staticmethod
+    def tool_calls(row: dict[str, object]) -> Iterator[dict[str, object]]:
+        calls = row.get("tool_calls")
+        if is_object_list(calls):
+            yield from (call for call in calls if is_object_dict(call))
+
+    @staticmethod
+    def matches_call(frame: dict[str, object], call: dict[str, object]) -> bool:
+        return (frame.get("name") or frame.get("title")) == call.get("name") and (
+            frame.get("rawInput", frame.get("args")) or {}
+        ) == (call.get("args") or {})
+
+    @staticmethod
+    def has_tokens(row: dict[str, object]) -> bool:
+        return type(row.get("input_tokens")) is int and type(row.get("output_tokens")) is int
+
+    @staticmethod
+    def tokens(row: dict[str, object]) -> Usage:
+        cached = _nonnegative_tokens(row.get("cache_read_tokens"))
+        return Usage(
+            _nonnegative_tokens(row.get("input_tokens")) + cached,
+            _nonnegative_tokens(row.get("output_tokens")),
+            cache_read_input_tokens=cached,
+        )
+
+    @classmethod
+    def step_usage(cls, rows: Sequence[dict[str, object]]) -> tuple[Usage, ...]:
+        if not all(cls.has_tokens(row) for row in rows):
+            return ()
+        return tuple(cls.tokens(row) for row in rows)
+
+
+def _nonnegative_tokens(value: object) -> int:
+    return value if type(value) is int and value >= 0 else 0
