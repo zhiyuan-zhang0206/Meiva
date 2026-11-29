@@ -27,6 +27,15 @@ StatusChange = TypedDict(
         # Why the system moved the row, when the move is not an agent's own admission or settle:
         # the corpse reaper writes ``"corpse_reaper"``.
         "reason": NotRequired[str],
+        "admission_attempt_id": NotRequired[str],
+        "runtime_owner": NotRequired[str],
+        "runtime_generation": NotRequired[str],
+        "write_lease_id": NotRequired[str],
+        "write_lease_machine": NotRequired[str],
+        "write_lease_harness": NotRequired[str],
+        "write_lease_epoch": NotRequired[int | None],
+        "write_lease_session_id": NotRequired[str | None],
+        "runtime_activation_version": NotRequired[int],
     },
 )
 
