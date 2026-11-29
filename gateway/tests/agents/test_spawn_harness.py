@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
 from base.api_contracts.agent_contract import Harness, HarnessBilling
+from base.lm.harness.registry import FileSessionRegistry, SessionRecord
+from base.paths import harness_sessions_dir
 from gateway.schemas.models import HarnessAvailability, HarnessModelOption
 from gateway.tests.auth.gateway_config import (
     GatewayTestClient,
@@ -411,7 +415,7 @@ class TestSpawnHarness:
         assert _agent_count(db_conn) == before
 
     def test_fork_of_a_same_machine_external_harness_is_accepted_through_http(
-        self, db_conn: psycopg.Connection
+        self, db_conn: psycopg.Connection, unit_home: Path
     ) -> None:
         with gateway_test_client() as client:
             _seed_harnesses(client)
@@ -425,7 +429,18 @@ class TestSpawnHarness:
                     },
                 },
             )
-            _checkpoint(db_conn, source)
+            FileSessionRegistry(harness_sessions_dir(home=unit_home)).save(
+                SessionRecord(
+                    source,
+                    "01a1cf00-5eda-7991-8eb6-d460f1aca674",
+                    str(unit_home / "workspaces" / str(source)),
+                    "gpt-6.1-terra",
+                    "2026-11-29T00:00:00Z",
+                    "2026-11-29T00:00:00Z",
+                    "codex",
+                    1,
+                )
+            )
             fork = _spawn(client, {"fork_from": source})
         assert _harness(db_conn, fork) == "codex"
 

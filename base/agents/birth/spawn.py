@@ -29,7 +29,7 @@ import psycopg
 
 from base import telemetry
 from base.agents.birth.fork_source import ExternalForkSource
-from base.agents.birth.transaction import insert_agent_birth
+from base.agents.birth.transaction import insert_agent_birth, validate_spawn_args
 from base.agents.inbox.insert import announce_spawn_prompt
 from base.config.service_read import ConfigAuthority
 from base.db import Database
@@ -199,6 +199,7 @@ def create_agent_row(
         ForkCheckpointNotFound: fork_checkpoint does not exist on fork_from.
         ValueError: prompt / prompt_source not provided as a pair.
     """
+    validate_spawn_args(spawner, fork_from, fork_checkpoint, prompt, prompt_source, external_fork)
     with db.connect() as conn, conn.cursor() as cur:
         conn.execute("SET TRANSACTION READ WRITE")
         birth = insert_agent_birth(
