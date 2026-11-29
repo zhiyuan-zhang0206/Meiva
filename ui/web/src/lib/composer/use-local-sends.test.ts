@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { BackendTimelineItem, PendingInbound } from "@/lib/contracts/types";
-import { projectLocalSends, useLocalSends, type LocalSend } from "./use-local-sends";
+import { projectLocalSends, reconcileLocalSends, useLocalSends, type LocalSend } from "./use-local-sends";
 
 const sentAt = Date.parse("2026-11-28T14:00:00Z");
 const canonical = (id: number, key?: string): BackendTimelineItem => ({
@@ -149,7 +149,32 @@ describe("local send projection", () => {
       result.current.update("m3", { state: "accepted", inboundId: 77, timelineRev: 3, pendingRev: 2 });
     });
     expect(result.current.clock).toEqual({
-      id: "m3", startedAt: 5500, settled: false, timelineRev: 3, pendingRev: 2,
+      id: "m3", startedAt: 5500, settled: false, inboundId: 77, timelineRev: 3, pendingRev: 2,
     });
+  });
+
+  it("keeps clock unsettled while legacy pending row matches only by inboundId", () => {
+    const acceptedSend: LocalSend = {
+      ...send("m4"),
+      delivery: { state: "accepted", inboundId: 88, timelineRev: 1, pendingRev: 1 },
+    };
+    const reconciled = reconcileLocalSends({
+      agentSends: [acceptedSend],
+      clock: { id: "m4", startedAt: 1000, settled: false, inboundId: 88, timelineRev: 1, pendingRev: 1 },
+      items: [],
+      pendingMessages: [{
+        id: 88,
+        source: "user",
+        sender: "user",
+        content: "queued on legacy server",
+        images: null,
+        created_at: "2026-11-29T10:00:00Z",
+      }],
+      idleAuthoritative: true,
+      snapshotRevision: 2,
+      pendingUpdateCount: 2,
+    });
+    expect(reconciled.staleAcceptedIds.size).toBe(0);
+    expect(reconciled.clockSettled).toBe(false);
   });
 });

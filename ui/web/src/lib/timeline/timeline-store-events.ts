@@ -31,7 +31,6 @@ export interface LiveCompact {
 export interface TimelineState {
   items: BackendTimelineItem[];
   snapshotReady: boolean;
-  appliedRevisions: ReadonlyMap<number, number>;
 
   compactBuffer: CompactTransitionBuffer | null;
 
@@ -92,7 +91,6 @@ export interface TimelineState {
     hasMoreOlder: boolean,
     currentEpoch?: number | null,
     settleNowMs?: number,
-    appliedSeq?: number,
   ) => boolean;
 
   switchThread: (
