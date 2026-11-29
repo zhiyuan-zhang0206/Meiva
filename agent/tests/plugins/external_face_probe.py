@@ -144,7 +144,9 @@ def verify_preparation(registry: ExtensionRegistry, home: Path) -> None:
 
 
 def exercise(home: Path, scenario: str, guard: ImportGuard) -> None:
+    from base.agents.context import MeivaContext
     from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
+    from base.lm.catalog import CatalogBuilder
     from base.packages.plugins.loading import FaceMode
     from base.packages.plugins.loading.faces import (
         ExternalPreparationUnavailableError,
@@ -175,11 +177,14 @@ def exercise(home: Path, scenario: str, guard: ImportGuard) -> None:
     if scenario == "cold":
         assert not [name for name in sys.modules if forbidden(name)]
     sdk_external = load_extensions(
-        home=home, mode=FaceMode.EXTERNAL, sampling=fixed_sampling_owner()
+        home=home,
+        mode=FaceMode.EXTERNAL,
+        sampling=fixed_sampling_owner(),
+        catalog=CatalogBuilder({}).build(),
     )
     import meiva
 
-    meiva.ensure_plugins_loaded(surface=False)
+    meiva.ensure_plugins_loaded(surface=False, context=MeivaContext(meiva_home=home, environ={}))
     refreshed = load_extensions(home=home)
     for loaded in (external, sdk_external, refreshed):
         verify_preparation(loaded.registry, home)
