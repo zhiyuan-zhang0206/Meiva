@@ -199,7 +199,9 @@ async def test_empty_wakes_cannot_extend_stall_or_duplicate_a_blocked_parent_rpc
         ) as (session, bridge, _, turn),
     ):
         await wait_until(lambda: row_status(db_conn, inbound) == "done", "input in context")
-        _ = await rpc.started.wait()
+        while not rpc.started.is_set():
+            bridge.notify_inbound()
+            await asyncio.sleep(0.02)
         transport = session._transport
         assert transport is not None
         probe = transport._wait_probe
