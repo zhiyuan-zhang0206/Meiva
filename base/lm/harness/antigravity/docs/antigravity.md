@@ -203,9 +203,15 @@ a tracked schedule. When the parent is idle with no live step, the adapter uses
 `GetAllCascadeTrajectories` to follow `trajectoryMetadata.parentConversationId`
 through subagents with `killed: false`. In agy 1.5.20, a child summary can stay
 IDLE while a command or schedule is running, so the adapter checks detailed
-child trajectories for RUNNING or live steps. It rechecks parent idleness before
-accepting descendant evidence. The whole probe shares the five-second live RPC
-budget. An unconfirmed wait leaves the watchdog armed.
+child trajectories for RUNNING or live steps. It checks the last confirmed live
+descendant first when its current summary ancestry still reaches the parent
+through non-killed subagents. Otherwise it probes RUNNING summaries first, then
+the most recent remaining summaries by `lastModifiedTime` or `createdTime`.
+The first live descendant cancels outstanding probes and triggers a parent
+idleness recheck. Each sample shares the five-second live RPC budget and is
+reused briefly for the same ACP prompt. A new prompt or steer starts a fresh
+sample. An unconfirmed wait leaves the watchdog armed. The wait probe only
+reads trajectories. Timing refresh updates the timing sidecar independently.
 
 The trajectory RPC also supplies native timing. Sub-agent output comes from
 descriptors and child transcript files. See [sub-agent text](../../docs/subagent-text.md).
@@ -238,6 +244,9 @@ The CLI supplies no price.
 | `cancel_settle_seconds` | 5 s | Bounds the wait for a cancel confirmation and the following wait for tracked tools, and bounds each close escalation interval. |
 | `max_buffered_events` | 256 | Allows dropping deltas when readers lag while retaining control events. |
 | `descendant_rpc_concurrency` | 4 | Caps concurrent child trajectory reads to bound local response decoding and memory pressure. |
+| `descendant_rpc_timeout_seconds` | 1.5 s | Gives slow child reads time to finish while leaving room for other candidates and the final parent check inside the five-second budget. Each child also uses the remaining budget as a ceiling. |
+| `max_idle_descendant_probes` | 8 | Caps fallback probes of historical IDLE summaries at two default concurrency windows. Older IDLE children outside the window can go unconfirmed. RUNNING summaries and the last confirmed live descendant remain eligible within the wall-clock budget. |
+| `background_wait_probe_interval_seconds` | 2 s | Reuses a prompt's last sample across frequent transcript wakeups and bounds how long the watchdog holds prior evidence before sampling again. |
 | `max_schedule_timer_seconds` | 86400 s | Caps the wait declared by any one schedule so malformed durations cannot disable stall detection indefinitely. |
 | `MAX_FRAME_BYTES` | 256 MiB | Allows multi-megabyte tool results and caps memory for an unterminated frame. |
 

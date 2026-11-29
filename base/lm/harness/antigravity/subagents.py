@@ -68,6 +68,7 @@ def addressed_child(row: Mapping[str, object], call: Mapping[str, object] | None
     if (
         name == "send_message"
         and isinstance(recipient, str)
+        and recipient
         and output == f'Message sent to "{recipient}".'
     ):
         return recipient

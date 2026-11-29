@@ -46,22 +46,28 @@ class AntigravityConfig:
     background_reply_seconds: float = BACKGROUND_REPLY_SECONDS
     max_buffered_events: int = 256
     descendant_rpc_concurrency: int = 4
+    descendant_rpc_timeout_seconds: float = 1.5
+    max_idle_descendant_probes: int = 8
+    background_wait_probe_interval_seconds: float = 2.0
     # meiva:note
     # Upper bound for extending the foreground stall-watchdog silence floor for one explicit timed
     # `schedule(DurationSeconds=...)` call; defaults to `UNBOUNDED_SCHEDULE_SECONDS` (24h).
     max_schedule_timer_seconds: float = UNBOUNDED_SCHEDULE_SECONDS
 
     def __post_init__(self) -> None:
-        if self.descendant_rpc_concurrency < 1:
-            raise ValueError("descendant_rpc_concurrency must be positive")
-        if (
-            not math.isfinite(self.max_schedule_timer_seconds)
-            or self.max_schedule_timer_seconds <= 0
+        for name, count in (
+            ("descendant_rpc_concurrency", self.descendant_rpc_concurrency),
+            ("max_idle_descendant_probes", self.max_idle_descendant_probes),
         ):
-            raise ValueError(
-                "max_schedule_timer_seconds must be a finite positive number, "
-                f"got {self.max_schedule_timer_seconds!r}"
-            )
+            if type(count) is not int or count <= 0:
+                raise ValueError(f"{name} must be a positive integer, got {count!r}")
+        for name, seconds in (
+            ("descendant_rpc_timeout_seconds", self.descendant_rpc_timeout_seconds),
+            ("background_wait_probe_interval_seconds", self.background_wait_probe_interval_seconds),
+            ("max_schedule_timer_seconds", self.max_schedule_timer_seconds),
+        ):
+            if isinstance(seconds, bool) or not math.isfinite(seconds) or seconds <= 0:
+                raise ValueError(f"{name} must be a finite positive number, got {seconds!r}")
 
     def command(self) -> tuple[str, ...]:
         permissions = ("--dangerously-skip-permissions",) if self.skip_permissions else ()

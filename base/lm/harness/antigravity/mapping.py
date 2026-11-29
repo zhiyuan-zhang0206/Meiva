@@ -4,8 +4,9 @@ from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, TypeGuard
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.antigravity.acp import (
     PlannerRowCodec,
     UnrecognisedError,
@@ -26,6 +27,7 @@ from base.lm.harness.events import (
 from base.lm.harness.session.transcript.record_file import RecordFile
 
 Frame = dict[str, object]
+_MISSING_STEP = object()
 
 text_update = PlannerRowCodec.text_update
 has_planner_tokens = PlannerRowCodec.has_tokens
@@ -75,7 +77,8 @@ class _AttributionCursor:
     notice_boundary: ForegroundBoundary | None = None
     boundary: ForegroundBoundary | None = None
     foreground_senders: set[str] | None = None
-    _calls: deque[Frame] = field(default_factory=deque[Frame])
+    _calls: dict[int, object] = field(default_factory=dict[int, object])
+    _planner_step: object = _MISSING_STEP
     notice_carried: bool = False
 
     def on_user_input(self, index: int, row: Frame) -> BackgroundNotice | None:
@@ -130,18 +133,42 @@ class _AttributionCursor:
         return notice
 
     def on_result(self, row: Frame) -> None:
-        if self.foreground_senders is None:
+        if self.foreground_senders is None or row.get("source") != "MODEL":
             return
-        call = self._calls.popleft() if self._calls else None
+        call = self._take_call(row.get("step_index", _MISSING_STEP))
         sender = PlannerRowCodec.launched_command(row) or addressed_child(row, call)
         if sender is not None:
             self.foreground_senders.add(sender)
 
+    def _take_call(self, row_step: object) -> Frame | None:
+        planner_step = self._planner_step
+        if any(
+            step is not _MISSING_STEP and not _valid_step(step) for step in (planner_step, row_step)
+        ):
+            return None
+        offset = (
+            row_step - planner_step - 1
+            if _valid_step(row_step) and _valid_step(planner_step)
+            else next(iter(self._calls), -1)
+        )
+        call = self._calls.pop(offset, None)
+        return call if is_object_dict(call) else None
+
     def on_planner(self, index: int, row: Frame) -> PlannerRow:
         self._calls.clear()
-        if self.foreground_senders is not None and self.background is None:
-            self._calls.extend(PlannerRowCodec.tool_calls(row))
+        self._planner_step = row.get("step_index", _MISSING_STEP)
+        calls = row.get("tool_calls")
+        if (
+            self.foreground_senders is not None
+            and self.background is None
+            and is_object_list(calls)
+        ):
+            self._calls.update(enumerate(calls))
         return PlannerRow(index, row, self.foreground, self.background, self.input_index)
+
+
+def _valid_step(value: object) -> TypeGuard[int]:
+    return type(value) is int and value >= 0
 
 
 def planner_rows(

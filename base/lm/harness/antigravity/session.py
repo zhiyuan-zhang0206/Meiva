@@ -773,6 +773,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         t, ticket = self._live_transport(), self._active
         if t is None or ticket is None or set(turn_ids) != {ticket.turn_id}:
             return False
+        if ticket.interrupt_requested:
+            return False
         try:
             waiting = await t.background_wait(
                 self._session_id,

@@ -9,7 +9,7 @@ import signal
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import replace
-from itertools import batched
+from itertools import islice
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -28,7 +28,9 @@ from base.lm.harness.antigravity.trajectory import (
     RunStatus,
     Trajectory,
     descendant_ids,
+    is_unkilled_descendant,
     parse_trajectory,
+    trajectory_summaries,
 )
 from base.lm.harness.antigravity.transcript.window import session_file
 from base.lm.harness.process import ProcessFamily, PsutilChildProbe, WaitClock, stderr_lines
@@ -148,6 +150,8 @@ class AgyTransport:
         self._session_ready = False
         self._stream_closed = False
         self._rpc_server: AntigravityServer | None = None
+        self._last_live_descendant: tuple[str, str] | None = None
+        self._background_sample: tuple[tuple[str | None, int], float, bool] | None = None
 
     @classmethod
     def create(
@@ -378,21 +382,79 @@ class AgyTransport:
     async def background_wait(
         self, conversation_id: str | None, has_scheduled_wait: Callable[[], bool]
     ) -> bool:
-        async with asyncio.timeout(LIVE_SUBMIT_TIMEOUT_SECONDS):
-            parent = await self.trajectory(conversation_id=conversation_id)
-            if parent.is_reactive_background_idle():
-                return True
-            if not parent.is_idle_without_planner():
-                return False
-            if has_scheduled_wait():
-                return True
-            server, target = await self._rpc_target(conversation_id)
-            if not await _has_live_descendants(
-                server, target, self._config.descendant_rpc_concurrency
+        key = (conversation_id, self._request_id)
+        sample = self._background_sample
+        if sample is not None and sample[0] == key and self._clock.monotonic() < sample[1]:
+            return sample[2]
+        deadline = asyncio.get_running_loop().time() + LIVE_SUBMIT_TIMEOUT_SECONDS
+        try:
+            async with asyncio.timeout_at(deadline):
+                waiting = await self._probe_background_wait(
+                    conversation_id, has_scheduled_wait, deadline
+                )
+        except (OSError, RuntimeError, ValueError):
+            self._remember_background_wait(key, waiting=False)
+            raise
+        self._remember_background_wait(key, waiting=waiting)
+        return waiting and key[1] == self._request_id
+
+    def _remember_background_wait(self, key: tuple[str | None, int], *, waiting: bool) -> None:
+        if self.alive and key[1] == self._request_id:
+            expires = self._clock.monotonic() + self._config.background_wait_probe_interval_seconds
+            self._background_sample = (key, expires, waiting)
+
+    async def _probe_background_wait(
+        self, conversation_id: str | None, has_scheduled_wait: Callable[[], bool], deadline: float
+    ) -> bool:
+        server, target = await self._rpc_target(conversation_id)
+        parent = await asyncio.to_thread(
+            _read_trajectory, server, target, timeout=_remaining_probe_time(deadline)
+        )
+        if parent.is_reactive_background_idle():
+            return True
+        if not parent.is_idle_without_planner():
+            return False
+        if has_scheduled_wait():
+            return True
+        child = await self._live_descendant(server, target, deadline)
+        if child is None:
+            return False
+        parent = await asyncio.to_thread(
+            _read_trajectory, server, target, timeout=_remaining_probe_time(deadline)
+        )
+        return parent.is_idle_without_planner()
+
+    async def _live_descendant(
+        self, server: AntigravityServer, parent: str, deadline: float
+    ) -> str | None:
+        cached = self._last_live_descendant
+        self._last_live_descendant = None
+        summaries = await asyncio.to_thread(
+            _read_trajectory_summaries, server, timeout=_remaining_probe_time(deadline)
+        )
+        previous = None
+        if (
+            cached is not None
+            and cached[0] == parent
+            and is_unkilled_descendant(summaries, parent, cached[1])
+        ):
+            previous = cached[1]
+            if await _probe_descendant(
+                server, previous, deadline, self._config.descendant_rpc_timeout_seconds
             ):
-                return False
-            parent = await asyncio.to_thread(_read_trajectory, server, target)
-            return parent.is_idle_without_planner()
+                self._last_live_descendant = cached
+                return previous
+        candidates = await asyncio.to_thread(
+            descendant_ids,
+            summaries,
+            parent,
+            self._config.max_idle_descendant_probes,
+            skip=previous,
+        )
+        child = await _first_live_descendant(server, candidates, deadline, self._config)
+        if child is not None:
+            self._last_live_descendant = (parent, child)
+        return child
 
     async def _rpc_target(self, conversation_id: str | None) -> tuple[AntigravityServer, str]:
         process = self._require_process()
@@ -486,6 +548,7 @@ class AgyTransport:
             self._process = None
             self._stdio = None
             self._rpc_server = None
+            self._last_live_descendant = self._background_sample = None
             self._queue.put_nowait(None)
 
     async def events(self) -> AsyncIterator[dict[str, object]]:
@@ -546,23 +609,58 @@ class AgyTransport:
         return self._process
 
 
-def _read_trajectory(server: AntigravityServer, conversation_id: str) -> Trajectory:
-    return parse_trajectory(get_cascade_trajectory(conversation_id, server=server))
+def _remaining_probe_time(deadline: float) -> float:
+    remaining = deadline - asyncio.get_running_loop().time()
+    if remaining <= 0:
+        raise TimeoutError("Antigravity background wait probe deadline expired")
+    return remaining
 
 
-async def _has_live_descendants(server: AntigravityServer, parent: str, concurrency: int) -> bool:
-    summaries = await asyncio.to_thread(
-        antigravity_rpc, "GetAllCascadeTrajectories", {}, server=server
+def _read_trajectory_summaries(server: AntigravityServer, *, timeout: float) -> dict[str, object]:
+    return trajectory_summaries(
+        antigravity_rpc("GetAllCascadeTrajectories", {}, server=server, timeout=timeout)
     )
-    for batch in batched(descendant_ids(summaries, parent), concurrency):
-        results = await asyncio.gather(
-            *(asyncio.to_thread(_read_trajectory, server, child) for child in batch),
-            return_exceptions=True,
-        )
-        if any(
-            isinstance(snap, Trajectory)
-            and (snap.status is RunStatus.RUNNING or snap.has_live_steps())
-            for snap in results
-        ):
-            return True
-    return False
+
+
+def _read_trajectory(
+    server: AntigravityServer, conversation_id: str, *, timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS
+) -> Trajectory:
+    return parse_trajectory(get_cascade_trajectory(conversation_id, server=server, timeout=timeout))
+
+
+async def _probe_descendant(
+    server: AntigravityServer, child: str, deadline: float, per_child_timeout: float
+) -> str | None:
+    try:
+        timeout = min(_remaining_probe_time(deadline), per_child_timeout)
+        async with asyncio.timeout(timeout):
+            snap = await asyncio.to_thread(_read_trajectory, server, child, timeout=timeout)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return child if snap.status is RunStatus.RUNNING or snap.has_live_steps() else None
+
+
+async def _first_live_descendant(
+    server: AntigravityServer,
+    candidates: tuple[str, ...],
+    deadline: float,
+    config: AntigravityConfig,
+) -> str | None:
+    children = iter(candidates)
+    async with asyncio.TaskGroup() as probes:
+
+        def start(child: str) -> asyncio.Task[str | None]:
+            return probes.create_task(
+                _probe_descendant(server, child, deadline, config.descendant_rpc_timeout_seconds)
+            )
+
+        pending = {start(child) for child in islice(children, config.descendant_rpc_concurrency)}
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                if (child := task.result()) is not None:
+                    for remaining in pending:
+                        _ = remaining.cancel()
+                    return child
+            pending.update(start(child) for child in islice(children, len(done)))
+    return None

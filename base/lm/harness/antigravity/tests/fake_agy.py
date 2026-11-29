@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -47,6 +48,16 @@ class LocalRPC(BaseHTTPRequestHandler):
             if not isinstance(target, str):
                 self.send_error(400)
                 return
+            control = Path("rpc-control")
+            if control.is_dir():
+                (control / f"seen-{target}").touch()
+                if (control / f"block-{target}").exists():
+                    gate = threading.Event()
+                    after_release(control / f"release-{target}", gate.set)
+                    _ = gate.wait(10)
+                parent = control / f"parent-after-{target}"
+                if parent.exists():
+                    _ = parent.replace("trajectory.json")
             fixture = Path("trajectory.json" if target == SID else f"trajectory-{target}.json")
             payload = (
                 fixture.read_bytes()
@@ -58,7 +69,8 @@ class LocalRPC(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        _ = self.wfile.write(payload)
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+            _ = self.wfile.write(payload)
 
     def log_message(self, format: str, *args: object) -> None:
         pass
