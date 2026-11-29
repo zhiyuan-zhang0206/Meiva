@@ -509,6 +509,20 @@ def _write_codex_rollout(root: Path, rollout: _CodexRollout) -> None:
             break
 
 
+@contextmanager
+def _codex_write_connection(path: Path, *, dry_run: bool) -> Generator[sqlite3.Connection]:
+    with closing(_connect_codex_store(path, writable=True)) as live:
+        if not dry_run:
+            yield live
+            return
+        # meiva:link gateway/agents/docs/agent-transfer.md
+        with closing(sqlite3.connect("")) as scratch:
+            with live, closing(_connect_codex_store(path, writable=False)) as reader:
+                _ = live.execute("BEGIN IMMEDIATE")
+                reader.backup(scratch)
+            yield scratch
+
+
 def _write_codex_store(
     path: Path,
     batches: list[_CodexSqliteRows],
@@ -517,7 +531,7 @@ def _write_codex_store(
     upsert_thread: bool = False,
     dry_run: bool,
 ) -> None:
-    with closing(_connect_codex_store(path, writable=True)) as conn, conn:
+    with _codex_write_connection(path, dry_run=dry_run) as conn, conn:
         _ = conn.execute("PRAGMA synchronous = FULL")
         _ = conn.execute("PRAGMA foreign_keys = ON")
         _ = conn.execute("BEGIN IMMEDIATE")
@@ -530,8 +544,6 @@ def _write_codex_store(
             batch.insert(conn, upsert_thread=upsert_thread)
         for batch in batches:
             batch.verify(conn, session_id)
-        if dry_run:
-            conn.rollback()
 
 
 def _codex_history_batches(

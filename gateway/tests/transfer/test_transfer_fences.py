@@ -409,6 +409,11 @@ def test_empty_codex_projection_replaces_previous_generation(
             "id TEXT PRIMARY KEY, rollout_path TEXT, cwd TEXT, title TEXT CHECK (title <> 'source')",
             "CHECK constraint failed",
         ),
+        (
+            "id TEXT PRIMARY KEY, rollout_path TEXT, cwd TEXT, "
+            "title TEXT REFERENCES titles(title) DEFERRABLE INITIALLY DEFERRED",
+            "FOREIGN KEY constraint failed",
+        ),
     ],
 )
 def test_codex_staging_rejects_an_incompatible_sqlite_schema(
@@ -434,6 +439,7 @@ def test_codex_staging_rejects_an_incompatible_sqlite_schema(
     else:
         with closing(sqlite3.connect(dst.threads)) as conn, conn:
             _ = conn.execute("DROP TABLE threads")
+            _ = conn.execute("CREATE TABLE titles (title TEXT PRIMARY KEY)")
             _ = conn.execute(f"CREATE TABLE threads ({target_schema})")
 
     placement = _placement(db_conn, agent_id)
@@ -445,6 +451,12 @@ def test_codex_staging_rejects_an_incompatible_sqlite_schema(
     assert response.status_code == 502, response.text
     assert detail in response.json()["detail"]
     assert _placement(db_conn, agent_id) == placement
+    committed = db_conn.execute(
+        "SELECT 1 FROM runtime_transfer_results WHERE agent_id = %s AND state = 'COMMITTED'",
+        (agent_id,),
+    ).fetchone()
+    assert committed is None
+    assert not dst.workspace.exists()
     assert not dst.rollout.exists()
     assert not dst.registry.exists()
     assert _launches(db_conn, agent_id) == []

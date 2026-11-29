@@ -59,10 +59,12 @@ decision, both runners retain what they have and a retry uses the same key.
    gateway, checks its digest against the sealed source export, extracts it in
    ticket-specific staging and verifies the extracted tree against the
    manifest. For declared Codex SQLite rows, staging verifies the destination's
-   primary keys and writable columns and exercises the relocated writes in a
-   transaction that rolls back. The staging digest binds the raw bundle digest,
-   transfer identity, both generation boundaries, source cut and relocation
-   rules. This stage leaves the active workspace and provider state untouched.
+   primary keys and writable columns and commits the relocated writes in a
+   temporary SQLite snapshot so that deferred foreign keys are checked. The
+   runner holds a write reservation on the live store while taking the snapshot.
+   The staging digest binds the raw bundle digest, transfer identity, both
+   generation boundaries, source cut and relocation rules. This stage leaves
+   the active workspace and provider state untouched.
 3. The cutover transaction checks the original placement, terminated status,
    source shell cut, matching staging digest, destination eligibility and
    blocking activity. It atomically marks the result `COMMITTED`, advances the
