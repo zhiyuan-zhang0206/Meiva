@@ -35,6 +35,7 @@ def configured_policy(**changes: Any) -> HostPolicy:
             provider_keys=inert_keys(build_model_catalog(home=meiva_home())),
             cache=HostCachePolicy(
                 idle_ttl_seconds=daemon.host_agent_idle_ttl_seconds,
+                external_harness_idle_ttl_seconds=daemon.host_external_harness_idle_ttl_seconds,
                 size=daemon.host_agent_cache_size,
             ),
             default_model=settings.lm.llm_model,

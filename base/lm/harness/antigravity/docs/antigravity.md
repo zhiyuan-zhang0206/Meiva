@@ -237,6 +237,18 @@ evidence, the completion carries available counters and a usage uncertainty
 flag. The graph logs `harness_usage_uncertain` and skips the exact cost row.
 The CLI supplies no price.
 
+## Startup timing
+
+The `agy_acp_startup` event reports milliseconds for process spawn, ACP initialization,
+session opening (`session/new` or `session/load`), and model selection. `total_ms` sums
+those stages and `resumed` identifies a load. Timing starts at process launch and covers
+successful transport setup. Before loading a saved conversation, the session counts
+complete, valid rows from the open transcript in chunks. The idle replay fence uses that
+count when its snapshot matches the digest of the counted bytes. Appends remain visible after
+the fence, including when the CLI moves the same prefix into `transcript_full.jsonl`.
+Concurrent session closes join the same cleanup, which waits for the startup read and
+transport retirement. This local read is outside ACP startup timing.
+
 ## Bounds
 
 | Setting | Default | Purpose |

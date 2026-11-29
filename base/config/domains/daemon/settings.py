@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from pydantic import Field
+from pydantic import Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from base.config.base import EnvSettings
 from base.config.domains.daemon.delivery_watchdog_fields import DeliveryWatchdogFields
@@ -108,10 +109,12 @@ class DaemonSettings(
     )
 
     host_agent_idle_ttl_seconds: float = Field(
-        title="Idle agent runtime retention (seconds)",
+        title="Idle native agent runtime retention (seconds)",
         default=900.0,
+        ge=0,
+        allow_inf_nan=False,
         alias="MEIVA_HOST_AGENT_IDLE_TTL_SECONDS",
-        description="Hosted agent-runner: how long a prepared agent runtime survives with no turn before the host drops it. The size cap alone would keep a long-silent agent warm forever on a lightly loaded runner; this is the other half, so a runner that goes quiet returns to holding nothing.",
+        description="Hosted agent-runner: idle TTL for a native agent runtime. The 15-minute default lets the host reclaim lightweight chat models on a quiet runner. The shared LRU size cap also applies.",
         json_schema_extra={
             "capability": "agent-runner",
             "restart_required": "all",
@@ -120,6 +123,31 @@ class DaemonSettings(
             "scope": "cluster-pinned",
         },
     )
+
+    host_external_harness_idle_ttl_seconds: float = Field(
+        title="Idle external harness runtime retention (seconds)",
+        default=14400.0,
+        ge=0,
+        allow_inf_nan=False,
+        alias="MEIVA_HOST_EXTERNAL_HARNESS_IDLE_TTL_SECONDS",
+        description="Hosted agent-runner: idle TTL for external harness runtimes. Four hours avoids repeated CLI startup and history replay across normal conversation gaps. The shared LRU size cap and background-work protection still apply.",
+        json_schema_extra={
+            "capability": "agent-runner",
+            "restart_required": "all",
+            "writable": True,
+            "sensitive": False,
+            "scope": "cluster-pinned",
+        },
+    )
+
+    @field_validator(
+        "host_agent_idle_ttl_seconds", "host_external_harness_idle_ttl_seconds", mode="before"
+    )
+    @classmethod
+    def _ttl_seconds_not_bool(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise PydanticCustomError("float_type", "Runtime cache TTL must be a number of seconds")
+        return value
 
     host_turn_no_progress_timeout_seconds: float = Field(
         title="Agent turn stall timeout (seconds)",
