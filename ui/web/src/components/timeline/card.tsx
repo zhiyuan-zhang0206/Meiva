@@ -241,7 +241,7 @@ export function messageCardConfig(item: BackendTimelineItem): CardConfig | null 
 // stays invisible/click-through until hovered, focused, or touch-revealed.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
 export const CARD_FOOTER_CLS = cn(
-  "absolute bottom-0 right-1 h-3 items-center justify-end gap-1.5 sm:right-1.5",
+  "absolute bottom-0 right-1 z-10 h-3 items-center justify-end gap-1.5 sm:right-1.5",
   "pointer-events-none opacity-0 transition-opacity duration-150 motion-reduce:transition-none",
   "group-hover/msgcard:pointer-events-auto group-hover/msgcard:opacity-100",
   "group-focus-within/msgcard:pointer-events-auto group-focus-within/msgcard:opacity-100",
