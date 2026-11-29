@@ -1,0 +1,44 @@
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import UUID
+
+from base.lm.harness.antigravity.reconciliation.queue_evidence import inspect_antigravity_queue
+from base.lm.harness.antigravity.reconciliation.queue_files import queue_dir
+from base.lm.harness.antigravity.reconciliation.tests.test_reconcile import home_with_queue
+from base.lm.harness.session.evidence.model import Indeterminate, InputAttempt, RecordBinding
+
+
+def test_native_queue_payload_supports_adoption_independently_of_output(tmp_path: Path) -> None:
+    session = "conversation-1"
+    directory = queue_dir(home_with_queue(tmp_path), session)
+    message_id = UUID("22222222-bbbb-4bbb-8bbb-222222222222")
+    delivered_id = UUID("11111111-aaaa-4aaa-8aaa-111111111111")
+    original = InputAttempt(RecordBinding("binding", session, 1), "original", "k-waiting")
+    delivered = InputAttempt(RecordBinding("binding", session, 1), "delivered", "k-delivered")
+    before = {entry.name: entry.read_bytes() for entry in directory.glob("*.json")}
+    queued = inspect_antigravity_queue(directory, message_id, original, max_bytes=16_384)
+    assert queued.delivery == "persisted_undelivered"
+    assert queued.adoption is not None and queued.adoption.attempt == original
+    assert queued.output == Indeterminate("ambiguous")
+    confirmed = inspect_antigravity_queue(directory, delivered_id, delivered, max_bytes=16_384)
+    assert confirmed.delivery == "in_context"
+    assert confirmed.output == Indeterminate("ambiguous")
+    assert confirmed.adoption is None
+    assert {entry.name: entry.read_bytes() for entry in directory.glob("*.json")} == before
+
+
+def test_queue_read_failure_and_wrong_key_never_support_adoption(tmp_path: Path) -> None:
+    session = "conversation-1"
+    directory = queue_dir(home_with_queue(tmp_path), session)
+    message_id = UUID("22222222-bbbb-4bbb-8bbb-222222222222")
+    original = InputAttempt(RecordBinding("binding", session, 1), "original", "different-key")
+    wrong_key = inspect_antigravity_queue(directory, message_id, original, max_bytes=16_384)
+    assert wrong_key.output == Indeterminate("ambiguous")
+    assert wrong_key.adoption is None
+    small = inspect_antigravity_queue(directory, message_id, original, max_bytes=1)
+    assert small.output == Indeterminate("over_budget")
+    _ = (directory / "read.json").write_bytes(b"{")
+    bad_index = inspect_antigravity_queue(directory, message_id, original, max_bytes=16_384)
+    assert bad_index.output == Indeterminate("unreadable")
+    assert bad_index.adoption is None
