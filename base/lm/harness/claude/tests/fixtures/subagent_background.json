@@ -1,5 +1,5 @@
 {
- "source": "RECORDED from Claude Code CLI via claude-agent-sdk 0.2.168 (claude-haiku-4-5, an async Agent call), 2026-11-11. Ids shortened and the prompt text trimmed; frame order, parent_tool_use_id placement and field names are as the CLI sent them.",
+ "source": "RECORDED from Claude Code CLI via claude-agent-sdk 0.2.168 (claude-haiku-4-5, an async Agent call), 2026-11-11. Ids shortened and the prompt text trimmed; frame order, parent_tool_use_id placement and field names are as the CLI sent them. A synthetic child error, child-only notification echo, and completion call ID exercise isolation and attribution.",
  "frames": {
   "launch": [
    {
@@ -67,7 +67,7 @@
     "num_turns": 2
    }
   ],
-  "subagent": [
+  "child": [
    {
     "cls": "AssistantMessage",
     "parent_tool_use_id": "toolu_AGENT",
@@ -132,6 +132,22 @@
     ]
    },
    {
+    "cls": "AssistantMessage",
+    "parent_tool_use_id": "toolu_AGENT",
+    "error": "overloaded",
+    "blocks": []
+   },
+   {
+    "cls": "UserMessage",
+    "parent_tool_use_id": "toolu_AGENT",
+    "origin": {
+     "kind": "task-notification"
+    },
+    "content": "Child-only notice."
+   }
+  ],
+  "completion": [
+   {
     "cls": "TaskUpdatedMessage",
     "task_id": "task-agent-1",
     "patch": {
@@ -142,8 +158,11 @@
     "cls": "TaskNotificationMessage",
     "task_id": "task-agent-1",
     "status": "completed",
-    "summary": "BETA"
-   },
+    "summary": "BETA",
+    "tool_use_id": "toolu_AGENT"
+   }
+  ],
+  "parent_answer": [
    {
     "cls": "AssistantMessage",
     "blocks": [

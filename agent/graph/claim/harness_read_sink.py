@@ -49,6 +49,8 @@ from base.events.live.publisher import AgentEventPublisher
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness import (
     BridgeEvent,
+    ToolResult,
+    ToolUse,
     TurnOrigin,
     TurnStarted,
 )
@@ -203,6 +205,8 @@ class ReadTimelineSink:
     # The adapter's anchored wake also offers its prior reply for publication under
     # the same key a later record read will use.
     async def on_event(self, event: BridgeEvent) -> None:
+        if isinstance(event, (ToolUse, ToolResult)) and event.parent_tool_use_id is not None:
+            return
         with self._log_projection_failure():
             self._overlay.on_event(event)
         if isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS:

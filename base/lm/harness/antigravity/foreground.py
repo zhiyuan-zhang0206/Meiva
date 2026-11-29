@@ -318,6 +318,9 @@ def _planner_text(steps: Iterable[PlannerRow]) -> Iterator[tuple[PlannerRow, str
 class PromptTurn:
     ticket: ActiveTurn
     transcript_offset: int
+    parent_signature: tuple[int, ...] | None = None
+    parent_rows_seen: int = 0
+    announced_spawns: set[str] = field(default_factory=set[str])
     stop_reason: str | None = None
     stop_deadline: float = 0.0
     keys: list[str] = field(default_factory=list[str])

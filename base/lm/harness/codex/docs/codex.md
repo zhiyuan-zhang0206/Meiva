@@ -154,10 +154,14 @@ retried, or a `closeAgent` call of the parent; its `turn/started` or an `active`
 child is `BackgroundKind.AGENT` work, so the idle TTL does not close the app-server it lives in and the
 session record names it should the process go anyway.
 
-The hold is bounded: every frame of a known child, shown or not (an `item/completed` included), restarts the
+The hold is bounded: every frame of a known child (including `item/completed`) restarts the
 clock, and a child that sent no frame for `CHILD_SILENCE_SECONDS` (7,200 s) is taken as finished. The constant
 errs long because releasing a working child kills it, while holding a dead one costs one idle process, and a
 quiet child is only one inside a single model or tool call. Once the app-server is gone
 (`_on_transport_closed`) the session reports no background work at all, so a dead process cannot keep a
 runtime from being evicted; the record keeps what was pending for the lost-work note. See
 [background work](../../docs/background-work.md).
+
+The main timeline follows the parent thread. It retains the parent's own collaboration call and result and
+the completion reports delivered into its conversation. The live child stream updates lifecycle state,
+and timeline reads open the parent's rollout. See [rollout rows](rollout.md#rows).

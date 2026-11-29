@@ -437,16 +437,18 @@ async def test_a_report_nobody_answered_goes_to_the_sink_when_the_wait_lapses(
         clock=clock_over(timers),
     )
     try:
-        await _launched(harness, "background_ends", "failed_launch")
-        replay(harness.client, "background_ends", "failed_report")
+        await _launched(harness, "subagent_background")
+        replay(harness.sdk.clients[0], "subagent_background", "completion")
         await _eventually(lambda: bool(delivered))
         [report] = harness.of(UnsolicitedOutput)
-        assert delivered == [report] and "failed" in report.text
+        [fallback] = delivered
+        assert fallback.tool_use_id == report.tool_use_id == "toolu_AGENT"
+        assert fallback.text == f"{report.text}\nTool use ID: toolu_AGENT"
         assert ANSWER_WAIT_SECONDS in timers.sleeps
         assert not harness.session.background_work()
         assert await _stored(registry) == []
         await asyncio.sleep(0.02)
-        assert delivered == [report]
+        assert delivered == [fallback]
     finally:
         await harness.stop()
 

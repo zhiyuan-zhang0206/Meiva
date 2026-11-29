@@ -135,7 +135,6 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         if self._closed:
             raise SessionClosedError("session is closed")
         resume = self._resolve_resume(resume)
-        self._subagents.adopt(resume)
         await self._enter_tasks()
         try:
             _ = await self._open_transport(resume)
@@ -613,7 +612,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
     ) -> None:
         ticket = turn.ticket
         self._flush_text(turn)
-        self._show_subagents(ticket.turn_id)
+        self._observe_parent_activity(turn, rows)
         self._apply(self._ledger.lose_unsettled(ticket.turn_id))
         completion = turn.complete(
             rows, reason, self._session_id, self._monotonic(), self.generation
@@ -671,9 +670,12 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 return
             turn = self._prompt_turn
             if turn is not None:
-                self._show_subagents(turn.ticket.turn_id)
-                if any(self._ledger.phase(key) is InputPhase.RECEIVED for key in turn.keys):
-                    self._ack_inputs(turn, self._transcript())
+                unacked = any(self._ledger.phase(key) is InputPhase.RECEIVED for key in turn.keys)
+                if transcript := self._subagents.changed_parent(
+                    self._session_id, turn, retry=unacked
+                ):
+                    self._ack_inputs(turn, transcript)
+                    self._observe_parent_activity(turn, transcript.rows)
             if self._adopted and self._transport is transport:
                 await self._ack_adopted(transport)
 
@@ -719,17 +721,12 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             self._apply(self._ledger.in_context(key, turn_id))
         self._adopted.difference_update(keys)
 
-    def _show_subagents(self, turn_id: str) -> None:
-        if not self._session_id:
-            return
-        events = self._subagents.poll(self._session_id, turn_id)
-        if events:
-            for event in events:
-                self._emit(event)
-            before = self._schedules
-            self._schedules = before.on_wakeup(turn_id, monotonic_now=self._monotonic())
-            if self._schedules is not before:
-                self._invalidate_background_wait()
+    def _observe_parent_activity(self, turn: PromptTurn, rows: list[dict[str, object]]) -> None:
+        if self._subagents.observe_parent(turn, rows, self._session_id, self._emit):
+            self._schedules = self._schedules.on_wakeup(
+                turn.ticket.turn_id, monotonic_now=self._monotonic()
+            )
+            self._invalidate_background_wait()
 
     def _track_schedule(self, event: ToolUse | ToolResult) -> None:
         before = self._schedules

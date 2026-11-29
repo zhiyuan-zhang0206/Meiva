@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
+from typing import cast
 
 from base.lm.harness.antigravity.tests.fake_wire import (
     STAMP,
@@ -106,3 +108,48 @@ def prepare_idle(transcript: Path, request: int, case: str) -> None:
             )
 
     after_release(Path("send-early-idle"), send)
+
+
+def delegate_prompt(transcript: Path, request: int, mode: str) -> None:
+    parallel = mode == "parallel"
+    filename, stop, senders = (
+        ("subagent_parallel.json", 4, ("child-a", "child-b"))
+        if parallel
+        else ("subagent_conversation.json", 3, ("child-conv",))
+    )
+    fixture = Path(__file__).with_name("fixtures") / filename
+    recorded = cast(dict[str, list[dict[str, object]]], json.loads(fixture.read_text()))
+    for sender in senders:
+        _ = declare_child(transcript, sender=sender)
+    for row in recorded["parent_rows"][1:stop]:
+        record(transcript, row)
+
+    def finish() -> None:
+        record(transcript, planner_row("OK"))
+        message("OK")
+        result(request)
+
+    def callback() -> None:
+        for sender in senders:
+            record(
+                transcript,
+                {
+                    "type": "SYSTEM_MESSAGE",
+                    "source": "SYSTEM",
+                    "status": "DONE",
+                    "created_at": STAMP,
+                    "content": (
+                        f"[Message] timestamp={STAMP} sender={sender} "
+                        "priority=MESSAGE_PRIORITY_HIGH content=SAME CHILD REPORT"
+                    ),
+                },
+            )
+            record(transcript, planner_row("PARENT CALLBACK", tokens=237))
+            message("PARENT CALLBACK")
+        update("usage_update", used=50, size=1000)
+
+    if mode == "watch":
+        after_release(Path("finish-delegate"), finish)
+    else:
+        finish()
+    after_release(Path("return-to-parent"), callback)

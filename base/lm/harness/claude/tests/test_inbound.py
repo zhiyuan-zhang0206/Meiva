@@ -26,6 +26,7 @@ def test_the_class_name_decides_which_kind_a_message_is() -> None:
     assert message_kind("TaskNotificationMessage") is MessageKind.TASK_NOTIFICATION
     assert message_kind("TaskStartedMessage") is MessageKind.TASK_STARTED
     assert message_kind("TaskUpdatedMessage") is MessageKind.TASK_UPDATED
+    assert message_kind("TaskProgressMessage") is MessageKind.SESSION
     assert message_kind("RateLimitEvent") is MessageKind.SESSION
     assert message_kind("SystemMessage") is MessageKind.SESSION
     assert message_kind("AssistantMessage") is MessageKind.TURN

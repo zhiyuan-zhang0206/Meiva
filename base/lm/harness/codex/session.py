@@ -493,26 +493,11 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             self._persist_pending()
         message = inbound(method, params, session_id=self._session_id)
         if message is None:
-            self._on_subagent(method, params)
             return
         if self._starting and message.kind is not NotificationKind.TURN_STARTED:
             self._buffer_early_notification(message, params)
             return
         self._dispatch_notification(message, params)
-
-    # meiva:note
-    # A sub-agent's finished message is shown in the turn that is running when it arrives; with no
-    # turn running (a sub-agent that outlives its parent's turn) it has nowhere to be attributed
-    # and is not shown.
-    # meiva:link base/lm/harness/docs/subagent-text.md
-    def _on_subagent(self, method: str, params: JsonObject) -> None:
-        local = self._running_turn_id()
-        if local is None:
-            return
-        if (event := self._subagents.text(method, params, turn_id=local)) is not None:
-            self._emit(event)
-        for tool_event in self._subagents.tools(method, params, turn_id=local):
-            self._emit(tool_event)
 
     def _buffer_early_notification(self, message: Inbound, params: JsonObject) -> None:
         if not message.turn_id or params.get("threadId") != self._session_id:

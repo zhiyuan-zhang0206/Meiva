@@ -6,9 +6,9 @@ messages carry that report, and the adapter treats them differently because they
 mean different things.
 
 - `TaskNotificationMessage` is the report itself. It maps to
-  `UnsolicitedOutput(source="task-notification", text=...)` — the task id, its
-  status, the provider's summary and the output file's path — and the session always records it in
-  the event stream. What else happens depends on whether a turn is running:
+  `UnsolicitedOutput(source="task-notification", text=..., tool_use_id=...)`. The adapter
+  retains the provider's call identifier and records the task ID, status, summary and output file
+  path in the event stream. What else happens depends on whether a turn is running:
   - While one is, the running turn already received the notification in its own context, so
     nothing more happens (recorded: a `TaskStop` inside the model's own turn).
   - While none is, the CLI is expected to read it and answer in a turn of its own (below), so the
@@ -28,8 +28,8 @@ mean different things.
   whose command ran longer than the TTL before the CLI answers. A turn ends the wait of the oldest item
   when the CLI opens it with no origin or with the `task-notification` origin; a turn of ours or a timer's
   does not. After `ANSWER_WAIT_SECONDS` (120 s, several times the recorded wait) with no such turn, the
-  kept report is handed to the sink (written by the host as a `system:harness` inbound) and the item
-  is gone, so a notification the CLI does not answer is never lost and never keeps the session alive.
+  kept report goes to the sink with its call identifier in the text when available. The host writes it
+  as a `system:harness` inbound and the wait item is cleared.
 - **A task stopped while idle is neither waited for nor delivered.** Stopped through the SDK's
   `stop_task` with the session idle, the CLI sent `task_updated(killed)` and `task_notification(stopped)`
   and then nothing for 32 s; the next input's turn knew the task had been stopped, so the CLI carries the
@@ -43,8 +43,8 @@ mean different things.
   timer, so the report is not also delivered to the sink. Once answered or delivered the item is removed.
 - **Known limits.** A turn the CLI opens by itself usually carries no origin when it opens (the
   origin is only on its `Result`), so the pairing cannot tell the turn that answers a notification
-  from another CLI-started turn: a Monitor's per-line event turn, or a sub-agent text turn without an
-  echo, also ends the oldest wait in first-in-first-out order. The consequence is that this item no
+  from another CLI-started parent turn, such as a Monitor's per-line event turn. Such a parent turn
+  also ends the oldest wait in first-in-first-out order. The consequence is that this item no
   longer takes the fallback, and the real answer, when it comes, ends nothing twice. The agent can read
   a report twice when the answering turn only starts after the wait lapsed, or when the CLI runs an input
   of ours inside the wait and carries the notification into it.

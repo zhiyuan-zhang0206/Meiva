@@ -43,10 +43,9 @@ by purpose, in two lines of the default section: a one-off delegation within a t
 returns to the current context (searching code, reading a batch of files, checking several things
 in parallel), uses the CLI's own subagent or task tool; work that needs its own identity, should
 keep going, or should be seen and talked to by people or other agents uses a Meiva agent
-(`meiva.agents.spawn`, `meiva.agents.send_message`). A CLI subagent's text and tool calls do
-appear on the timeline, as work detail under the call that started it
-([sub-agent text](subagent-text.md)), but it has no agent id or inbox, nothing can message it, and
-it ends with the session. A Meiva agent is a long-lived peer and does not notify whoever spawned
+(`meiva.agents.spawn`, `meiva.agents.send_message`). A CLI sub-agent belongs to its session and has no
+Meiva agent id or inbox. The parent timeline includes the spawning tool and messages delivered
+back to the parent ([parent context and sub-agents](subagent-text.md)). A Meiva agent is a long-lived peer and does not notify whoever spawned
 it when it finishes; its result arrives only if it messages them.
 The same section says the CLI's own shell, background commands, monitors and timers stay in
 use. This is prompt guidance only: no CLI tool is disabled and no CLI system prompt is

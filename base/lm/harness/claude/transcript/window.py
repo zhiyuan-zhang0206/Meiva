@@ -8,7 +8,7 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.reconciliation.transcript import claude_home
 from base.lm.harness.claude.transcript.parse import ParseState, parse_row
-from base.lm.harness.session.transcript.entries import MAIN_RECORD, Anomaly, AnyEntry, InputRow
+from base.lm.harness.session.transcript.entries import Anomaly, AnyEntry, InputRow
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows, stamp_of
 
 # meiva:note
@@ -77,11 +77,13 @@ class EntryParser:
     def entries(self, rows: Sequence[FileRow]) -> tuple[AnyEntry, ...]:
         found: list[AnyEntry] = []
         for file_row in rows:
+            if file_row.row.get("isSidechain") is True:
+                continue
             self._state, parsed = parse_row(self._state, file_row.row, line=file_row.offset)
             for entry in parsed:
                 if isinstance(entry, Anomaly):
                     self._unread.report(CLI, entry)
-                elif entry.record == MAIN_RECORD:
+                else:
                     found.append(entry)
         return tuple(found)
 
@@ -109,6 +111,8 @@ def _wire_of(row: Mapping[str, object]) -> str | None:
 # A row that can be a person's input (a user row that is not a tool result, or an absorbed message): the only rows the
 # inbox is asked about, so a stretch of the record with none costs no query.
 def is_input_row(row: Mapping[str, object]) -> bool:
+    if row.get("isSidechain") is True:
+        return False
     if row.get("type") == "attachment":
         attachment = row.get("attachment")
         return is_object_dict(attachment) and attachment.get("type") == "queued_command"
