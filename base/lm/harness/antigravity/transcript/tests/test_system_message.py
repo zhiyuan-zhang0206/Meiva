@@ -58,6 +58,38 @@ def test_unwrapped_message_envelope_quoting_reminder_is_not_swallowed() -> None:
 
 
 @pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            "Background command is still running after 300s: python train.py",
+            HarnessCause.BACKGROUND_TASK,
+        ),
+        (
+            'Task id "conv-1/task-12" finished with result:\nDone',
+            HarnessCause.BACKGROUND_TASK,
+        ),
+        (
+            "Check background job status",
+            HarnessCause.SCHEDULED_WAKE,
+        ),
+    ],
+)
+def test_task_sender_classifies_background_command_progress_separately_from_timers(
+    body: str, expected: HarnessCause
+) -> None:
+    content = (
+        "<SYSTEM_MESSAGE>\n"
+        f"[Message] timestamp=2026-11-29T07:44:25Z sender=conv-1/task-12 "
+        f"priority=MESSAGE_PRIORITY_HIGH content={body}\n"
+        "</SYSTEM_MESSAGE>"
+    )
+    notice = classify_system_message(content)
+    assert notice is not None
+    assert notice.sender == "conv-1/task-12"
+    assert notice.cause is expected
+
+
+@pytest.mark.parametrize(
     "content",
     [
         "DO_NOT_LOG_SYNTHETIC_BODY",

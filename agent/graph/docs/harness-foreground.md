@@ -175,7 +175,13 @@ reason. Explicit operator restart or resurrection clears the halt before waking 
 resumes the agent (`breaker.py::admit_pending_wake`); the handed-back rows ride with it. A stall or quota abort after
 the current input wave already delivered partial output (`has_delivered_output`) never requeues those side-effecting
 rows (`requeued_inbound_ids=()`) and still finishes flushing the timeline and trips the recovery breaker before
-raising `HarnessTurnHaltedError` (never stamping `last_turn_fatal_at` for the corpse reaper). When an adapter knows
+raising `HarnessTurnHaltedError` (never stamping `last_turn_fatal_at` for the corpse reaper). Before requeuing any
+input when `has_delivered_output` is `False`, `harness_turn` also inspects the harness's persisted transcript record
+(single source of truth) backwards up to 4 MiB: any input whose `HumanInput` row is already followed by non-empty
+`AgentText` or `ToolCall` entries is never requeued (remaining `done`, or committed via
+`commit_reconciled` if still `claimed`, with a final timeline sink flush and `after_output=True` when nothing remains
+to requeue). Only inputs with no subsequent assistant text or tool call in the persisted transcript are safely
+handed back to `pending`. When an adapter knows
 an open turn awaiting a reply is legitimately silent (for example, Antigravity's explicit timed
 `schedule(DurationSeconds=...)` tool called before any reply), `TurnEngine.silence_floor_monotonic()` supplies the
 per-turn monotonic floor so the foreground stall watchdog waits until past the timer's due time without reaching

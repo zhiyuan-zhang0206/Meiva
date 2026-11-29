@@ -84,12 +84,12 @@ a detached task. During overlap, planner rows after the notice stay provisional
 until a unique ordered foreground span matches the prompt's ACP usage receipts.
 Assigning a provisional row normally requires a separate terminal planner row
 for the detached reply. The session reader searches at most ten provisional rows
-for an ordered subset. The completion of a shell command launched within
-the same marked input before its terminal planner row is a tool result in that
-input. The command's provider-generated launch row carries the task ID and step
-index, and the Hub completion envelope carries the same task ID. A completion
-after the input's terminal planner row or closure boundary retains its native
-notice. An earlier text block cannot close a turn
+for an ordered subset. The completion, cancellation, progress wakeup, or timer wake of a background task
+launched within the currently open foreground turn (before its closure boundary)
+stays in that foreground turn, including across reactive-IDLE replies and steers
+within the same open turn. The task's provider-generated launch row carries the
+task ID and step index, and the Hub envelope carries the same task ID. A notice
+after the turn's closure boundary retains its native notice. An earlier text block cannot close a turn
 while its planner span contradicts complete ACP usage receipts. Closing a
 verified foreground records the transcript boundary and the accounted span.
 A late timer reply requires a separate task notice after that boundary or
@@ -131,10 +131,13 @@ transcript can settle with only attributed foreground output. The adapter logs
 `agy_acp_attribution_degraded`, flags usage as uncertain, and leaves unresolved
 planner rows quarantined for native attribution. A pending notice from a
 degraded input can receive the detached planner steps appended after closure
-and before the next input marker. Native usage is uncertain when unresolved
-earlier steps could belong to that reply. Otherwise the notice stays
-provisional across markers until a verified detached terminal precedes the
-marker. A new input with one terminal can confirm the unique ordered subset
+and across the immediately following input marker; once a subsequent turn closes
+cleanly (non-degraded), that degraded boundary no longer carries the old notice
+into later turns. Native usage is uncertain when unresolved
+earlier steps could belong to that reply. Otherwise an unanswered detached
+scheduled-wake notice stays provisional across steer markers within the same
+turn until a verified detached terminal precedes a later marker or a subsequent
+non-degraded foreground turn closes. A new input with one terminal can confirm the unique ordered subset
 that matches its ACP receipt when every provisional row comes from a carried
 notice. Receipt matches must identify exactly one foreground span before text
 can corroborate a carried terminal. Equal-usage candidates remain unresolved
@@ -146,7 +149,9 @@ Above the subset limit, only the whole span is tested. The notice remains
 pending for a separate native reply. A steer can verify multiple foreground
 terminals through unique receipt matches scoped to the individual input
 markers. Shared ACP text and tool frames need independent attribution
-evidence when a timer overlaps the foreground. Missing input evidence retains
+evidence when a timer overlaps the foreground. Identical tool calls belonging
+to the same proven owner consume that owner's earliest unused call in transcript
+order. Missing input evidence retains
 the attribution failure.
 
 The matcher first consumes contiguous text and then joins compatible fragments

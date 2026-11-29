@@ -13,21 +13,27 @@ from agent.db import ClaimedInbound
 from agent.graph.claim._dispatch import is_human_wake_item, prepare_steered_inbound
 from agent.graph.claim.harness_activity import stage_fault_usage, stage_turn_usage
 from agent.graph.claim.harness_foreground import (
+    RESUME_AFTER_RESTART,
     Commit,
     Foreground,
+    HaltedSettlement,
     Handed,
     Reconciled,
     Requeue,
     Settlement,
     TurnProtocol,
     event_generation,
-    merge_handed,
+    group_handed_rows,
+    partition_halted_inputs,
     plan_wake,
+    pop_committed_for_halt,
+    split_reconciled_for_halt,
 )
 from agent.graph.claim.harness_inbox import (
     apply_reconciled,
     claimed_deliverable,
     commit_handed,
+    commit_reconciled,
     defer_reconciliation,
     harness_reply_correction,
     is_deferred,
@@ -90,16 +96,6 @@ POOL_RETRY_SECONDS = 1.0
 
 
 # meiva:note
-# The recovery input after a crash: a statement of fact, the agent decides what to do. It is sent only when no
-# other recovery input (a restart note, a context reset) is already on its way.
-# meiva:link agent/graph/docs/harness-foreground.md
-RESUME_AFTER_RESTART = (
-    "The process running you was restarted while you were handling the messages above, so the "
-    "turn you were in was interrupted. Continue from where you stopped."
-)
-
-
-# meiva:note
 # One invocation's foreground: deliver the inbox, settle what the harness reports.
 #
 # Two tasks share it, both on one event loop and both yielding only at awaits: the event reader folds
@@ -117,6 +113,8 @@ class ForegroundRun:
         *,
         check_completed_record: Callable[[], Awaitable[HarnessSetupError | None]],
         stall_seconds: float,
+        keys_with_recorded_output: Callable[[Sequence[str]], Awaitable[frozenset[str]]]
+        | None = None,
     ) -> None:
         if stall_seconds <= 0:
             raise ValueError(f"stall_seconds must be positive, got {stall_seconds!r}")
@@ -125,6 +123,7 @@ class ForegroundRun:
         self._bridge = bridge
         self._projector = projector
         self._check_completed_record = check_completed_record
+        self._keys_with_recorded_output = keys_with_recorded_output
         self.protocol = TurnProtocol(
             explicit_visibility=ctx.require_agent().prompt.user_delivery_mode == "prefix",
             non_human_wake=state.non_human_wake,
@@ -191,44 +190,51 @@ class ForegroundRun:
     def pending_inputs(self) -> list[dict[str, str]]:
         return [{"key": handed.key, "prompt": prompt} for handed, prompt in self._synthetic]
 
-    async def settle_halted_turn(self, *, turn_id: str | None, reason: str) -> tuple[int, ...]:
-        if turn_id:
-            committed = [
-                *self._committed_by_turn.pop(turn_id, []),
-                *self._committed_by_turn.pop("", []),
-            ]
-        else:
-            committed = [h for items in self._committed_by_turn.values() for h in items]
-            self._committed_by_turn.clear()
+    async def _reconcile_halted_unsettled(
+        self, unsettled: Sequence[Handed]
+    ) -> tuple[list[Handed], list[Handed]]:
+        if not unsettled:
+            return [], []
+        try:
+            plan = await self._reconcile_after_failure(unsettled)
+        except Exception:
+            logger.opt(exception=True).warning(
+                "could not read the harness's record for a halted turn; requeuing inputs",
+                event="harness_reconcile_failed",
+                agent_id=self._agent_id,
+                keys=[h.key for h in unsettled],
+                where="after_halted_turn",
+            )
+            return list(unsettled), []
+        return split_reconciled_for_halt(unsettled, plan)
+
+    # meiva:note
+    # Refuse to requeue inputs whose persisted transcript already has assistant text or tool call.
+    async def settle_halted_turn(self, *, turn_id: str | None, reason: str) -> HaltedSettlement:
+        committed = pop_committed_for_halt(self._committed_by_turn, turn_id)
         taken_back = self._taken_back_for_abort
         self._taken_back_for_abort = ()
-        unsettled = self._unsettled()
-        to_requeue: list[Handed] = [*committed, *taken_back]
-        if unsettled:
-            try:
-                plan = await self._reconcile_after_failure(unsettled)
-            except Exception:
-                logger.opt(exception=True).warning(
-                    "could not read the harness's record for a halted turn; requeuing inputs",
-                    event="harness_reconcile_failed",
-                    agent_id=self._agent_id,
-                    keys=[h.key for h in unsettled],
-                    where="after_halted_turn",
-                )
-                to_requeue.extend(unsettled)
-            else:
-                if plan is None:
-                    to_requeue.extend(unsettled)
-                else:
-                    to_requeue.extend(plan.commit)
-                    to_requeue.extend(plan.requeue)
-                    to_requeue.extend(plan.unknown)
-        requeued = await settle_halted_turn(self._ctx, self._agent_id, to_requeue, reason=reason)
-        withdrawn_keys = frozenset(h.key for h in to_requeue)
-        if withdrawn_keys:
-            self.fg = self.fg.withdraw(withdrawn_keys)
-            self._settling = [h for h in self._settling if h.key not in withdrawn_keys]
-        return requeued
+        in_record, absent = await self._reconcile_halted_unsettled(self._unsettled())
+        candidate_keys = list(dict.fromkeys(h.key for h in (*committed, *in_record)))
+        answered: frozenset[str] = (
+            await self._keys_with_recorded_output(candidate_keys)
+            if candidate_keys and self._keys_with_recorded_output is not None
+            else frozenset()
+        )
+        decision = partition_halted_inputs(committed, taken_back, in_record, absent, answered)
+        for entry in decision.commit_answered:
+            await commit_reconciled(self._ctx, self._agent_id, [entry])
+            self._inbound_committed(human_input=entry.human)
+        requeued = await settle_halted_turn(
+            self._ctx, self._agent_id, decision.to_requeue, reason=reason
+        )
+        withdrawn = frozenset(h.key for h in decision.to_requeue) | frozenset(
+            decision.answered_keys
+        )
+        if withdrawn:
+            self.fg = self.fg.withdraw(withdrawn)
+            self._settling = [h for h in self._settling if h.key not in withdrawn]
+        return HaltedSettlement(requeued=requeued, answered_in_record=decision.answered_keys)
 
     async def record_halt(self, *, reason: str) -> None:
         _ = await settle_halted_turn(self._ctx, self._agent_id, (), reason=reason)
@@ -330,15 +336,12 @@ class ForegroundRun:
     # Claimed rows as the inputs they were handed over as: rows marked with the same input key are
     # one input again (a batch handed over as one), every other row is its own.
     def _grouped(self, rows: Sequence[ClaimedInbound]) -> list[Handed]:
-        by_key: dict[str, list[ClaimedInbound]] = {}
-        for row in rows:
-            by_key.setdefault(recorded_input_key(row.id, row.payload), []).append(row)
-        grouped: list[Handed] = []
-        for key, group in by_key.items():
-            pairs = [(self._handed_of(row), is_passive(row)) for row in group]
-            merged = merge_handed([(handed, passive) for (handed, _), passive in pairs])
-            grouped.append(replace(merged, key=key))
-        return grouped
+        return group_handed_rows(
+            [
+                (recorded_input_key(r.id, r.payload), self._handed_of(r)[0], is_passive(r))
+                for r in rows
+            ]
+        )
 
     def _queue_resume_note(self, settled: Sequence[Handed]) -> None:
         if not settled or self._synthetic:
