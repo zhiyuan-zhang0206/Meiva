@@ -9,6 +9,7 @@ import { Menu, PanelLeft } from "lucide-react";
 import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 
+import { attachNativeTitlebar } from "@/components/app/bridge";
 import { AlertsCountPill, useAlertsLabel } from "@/components/notifications/alerts-badge";
 import type { AlertsSignal } from "@/lib/notifications/use-firing-alerts";
 import { cn } from "@/lib/format/utils";
@@ -66,6 +67,8 @@ export function HeaderBar({ label, onOpenSidebar, sidebarCollapsed, onToggleSide
   // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
   return (
     <header
+      ref={attachNativeTitlebar}
+      data-window-leading-header={sidebarCollapsed || undefined}
       className={cn(
         // Floating bar (user ruling 2026-08-06): absolute over the
         // full-bleed timeline surface, translucent + backdrop blur so the
@@ -80,6 +83,7 @@ export function HeaderBar({ label, onOpenSidebar, sidebarCollapsed, onToggleSide
     >
       {sidebarCollapsed ? (
         <button
+          data-window-sidebar-restore
           onClick={onToggleSidebar}
           className="hidden md:inline-flex absolute left-2 top-1/2 -translate-y-1/2 p-1 rounded hover:bg-sidebar-accent shrink-0"
           aria-label={

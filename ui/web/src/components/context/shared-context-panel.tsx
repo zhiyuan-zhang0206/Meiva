@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 
 import { InspectorPanel } from "@/components/inspector/inspector-panel";
+import { attachNativeTitlebar } from "@/components/app/bridge";
 import { FileTree } from "./file-tree";
 import { PanelBar } from "./panel-bar";
 import { PathBar } from "./path-bar";
@@ -65,7 +66,7 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
       )}
       aria-label={t("title")}
     >
-      {mobile && <header className={cn("h-11 shrink-0 items-center justify-between border-b px-3 text-xs", FLEX)}>
+      {mobile && <header ref={attachNativeTitlebar} data-window-leading-header className={cn("h-11 shrink-0 items-center justify-between border-b px-3 text-xs", FLEX)}>
         <button onClick={onClose} className={cn("items-center gap-2 rounded px-1 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground", FLEX)}>
           <ArrowLeft className="size-3.5" />{t("backToMessages")}
         </button>

@@ -67,3 +67,20 @@ plugin call into a process-local cache; a first window prelude may report
 does not block the Android main looper.
 
 Parent node: [Meiva App](app.md).
+
+
+## macOS conversation title bar
+
+The non-fullscreen conversation shares its first row with the native window buttons.
+Keeping the real buttons preserves close-to-tray, minimize and the system fullscreen
+menu. The sidebar reserves their leading space; its restore button, maximized
+context-panel bar, and compact-desktop context overlay header take that space into
+account when they own the leading edge. Every attached desktop header bar can drag
+the window while buttons, tabs, scrollbar tracks, links and other interactive
+descendants keep their usual actions. Fullscreen uses the available row for content,
+and both fullscreen transitions and WebKit back-forward cache restores re-synchronize
+the native title bar style.
+
+The shell and the served console update independently. Both opt into the overlay:
+an older app, an older console, and bundled or sign-in screens retain their ordinary
+layout. Only the configured console origin receives the macOS window permissions.

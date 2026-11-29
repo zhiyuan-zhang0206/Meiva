@@ -151,6 +151,10 @@ fn build(app: &AppHandle, target: WebviewUrl) -> tauri::Result<WebviewWindow> {
             false
         })
         .on_page_load(move |window, _payload| {
+            #[cfg(target_os = "macos")]
+            if _payload.event() == tauri::webview::PageLoadEvent::Started {
+                let _ = window.set_title_bar_style(tauri::TitleBarStyle::Transparent);
+            }
             let script = format!(
                 "{}window.dispatchEvent(new Event('meiva-app-config'));",
                 prelude(&page_load_handle),
@@ -159,6 +163,15 @@ fn build(app: &AppHandle, target: WebviewUrl) -> tauri::Result<WebviewWindow> {
                 log::error!("could not refresh the app config after page load: {err}");
             }
         });
+
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .hidden_title(true)
+            .title_bar_style(tauri::TitleBarStyle::Transparent)
+            .traffic_light_position(tauri::LogicalPosition::new(12.0, 16.0))
+            .initialization_script(include_str!("../scripts/macos-titlebar.js"));
+    }
 
     #[cfg(target_os = "android")]
     {
@@ -239,6 +252,14 @@ fn grant_remote_ipc(app: &AppHandle, entry: &Url) {
         .window(MAIN_WINDOW);
     for permission in REMOTE_PERMISSIONS {
         capability = capability.permission(*permission);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        capability = capability
+            .permission("core:window:allow-is-fullscreen")
+            .permission("core:window:allow-set-title-bar-style")
+            .permission("core:window:allow-start-dragging")
+            .permission("core:window:allow-internal-toggle-maximize");
     }
     if let Err(err) = app.add_capability(capability) {
         log::error!("could not grant IPC access to {origin}: {err}");

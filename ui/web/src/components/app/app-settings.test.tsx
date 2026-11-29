@@ -7,7 +7,7 @@ import {
   type AppUpdatePrompt,
   readAppBridge,
 } from "./app-settings";
-import type { HostShellPayload } from "./bridge";
+import { attachNativeTitlebar, type HostShellPayload } from "./bridge";
 
 interface HostWindow {
   __MEIVA_APP__?: HostShellPayload;
@@ -86,5 +86,20 @@ describe("AppUpdateBanner", () => {
     expect(install).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Later" }));
     expect(dismiss).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("attachNativeTitlebar", () => {
+  it("no-ops when absent or null and forwards host cleanup when present", () => {
+    expect(attachNativeTitlebar(null)).toBeUndefined();
+    const header = document.createElement("header");
+    expect(attachNativeTitlebar(header)).toBeUndefined();
+
+    const detach = vi.fn();
+    (window as unknown as HostWindow).__MEIVA_APP__ = { attachTitlebar: vi.fn(() => detach) };
+    const cleanup = attachNativeTitlebar(header);
+    expect(typeof cleanup).toBe("function");
+    cleanup?.();
+    expect(detach).toHaveBeenCalledTimes(1);
   });
 });
