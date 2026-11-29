@@ -74,7 +74,8 @@ describe("TurnBlock component", () => {
     const toggle = screen.getByTestId("turn-toggle");
     expect(toggle.getAttribute("data-expanded")).toBe("false");
     expect(toggle.className).not.toContain("sticky");
-    expect(toggle.classList).toContain("py-0.5");
+    expect(toggle.classList).toContain("pt-0.5");
+    expect(toggle.classList).toContain("pb-0.5");
     expect(toggle.classList).toContain("rounded-md");
     expect(toggle.firstElementChild?.classList).toContain("gap-0.5");
     expect(toggle.className).toContain("w-[calc(100%+0.5rem)]");
@@ -97,12 +98,19 @@ describe("TurnBlock component", () => {
     const root = container.firstElementChild!;
     expect(root.className).not.toContain("rounded-xl");
     expect(root.className).not.toContain("border");
+    expect(root.classList).toContain("isolate");
 
     const toggle = screen.getByTestId("turn-toggle");
     expect(toggle.getAttribute("data-expanded")).toBe("true");
     expect(toggle.classList).toContain("sticky");
-    expect(toggle.classList).toContain("top-11");
-    expect(toggle.classList).toContain("py-2.5");
+    expect(toggle.classList).toContain("top-[52px]");
+    expect(toggle.classList).toContain("pt-0.5");
+    expect(toggle.classList).toContain("pb-2.5");
+    expect(toggle.classList).not.toContain("py-2.5");
+    expect(toggle.classList).toContain("before:-top-2");
+    expect(toggle.classList).toContain("before:h-2");
+    expect(toggle.classList).toContain("before:bg-background");
+    expect(toggle.classList).toContain("before:pointer-events-none");
     expect(toggle.classList).toContain("rounded-none");
     expect(toggle.firstElementChild?.classList).toContain("gap-1");
     expect(toggle.classList).toContain("bg-background");
@@ -120,6 +128,38 @@ describe("TurnBlock component", () => {
     expect(rail?.className).toContain("pl-2");
     expect(rail?.className).not.toContain("pl-3");
     expect(rail?.className).not.toContain("border");
+  });
+
+  it("keeps identical top padding across collapsed and expanded states so toggling never shifts the title row", () => {
+    const { rerender } = render(
+      <TurnBlock
+        id="turn-1"
+        memberIds={["1.0", "1.1"]}
+        summary={sampleSummary}
+        expanded={false}
+        onToggle={vi.fn()}
+      >
+        <div>detail rows</div>
+      </TurnBlock>,
+    );
+    const collapsedToggle = screen.getByTestId("turn-toggle");
+    const topClasses = (el: HTMLElement) =>
+      Array.from(el.classList).filter((cls) => /^(pt-|py-|-?mt-|-?my-)/.test(cls));
+    expect(topClasses(collapsedToggle)).toEqual(["pt-0.5"]);
+
+    rerender(
+      <TurnBlock
+        id="turn-1"
+        memberIds={["1.0", "1.1"]}
+        summary={sampleSummary}
+        expanded={true}
+        onToggle={vi.fn()}
+      >
+        <div>detail rows</div>
+      </TurnBlock>,
+    );
+    const expandedToggle = screen.getByTestId("turn-toggle");
+    expect(topClasses(expandedToggle)).toEqual(["pt-0.5"]);
   });
 
   it("shares the identical unboxed chrome when liveWindow is true", () => {

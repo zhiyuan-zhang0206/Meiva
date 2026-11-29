@@ -3,12 +3,16 @@
 // meiva:note
 // Unified collapsible TurnBlock for secondary agent steps (both live "Working for Xs"
 // turns and completed "Worked for Xs" turns): an unboxed header with a live/settled
-// duration summary that sticks below the conversation bar while expanded. An expanded
-// body always flows at its natural height in the timeline - there is no inner
-// scrollport and no height cap - so a finished block is as tall as it really
-// was and a running one extends downward from a fixed top edge while the reader
-// scrolls the timeline itself.
+// duration summary that sticks below HeaderBar while expanded. Collapsed and expanded
+// headers share `pt-0.5` so toggling never shifts the title vertically; expanded headers
+// stick at `HeaderBar + 8px` (`BAR_STICKY_TOP_CLASS`) with an 8px `::before` ceiling mask
+// (`BAR_STICKY_TOP_MASK_CLASS`) inside an isolated stacking context so the above primary
+// message's hover chrome (`CARD_FOOTER_CLS`) is never covered. An expanded body always
+// flows at its natural height in the timeline - there is no inner scrollport and no height
+// cap - so a finished block is as tall as it really was and a running one extends downward
+// from a fixed top edge while the reader scrolls the timeline itself.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/timeline-view.md
+// meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
 
 import { Layers } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -18,6 +22,7 @@ import { formatWholeSecondsDuration, type SdkCall } from "@/lib/format/item-summ
 import { cn } from "@/lib/format/utils";
 import {
   BAR_STICKY_TOP_CLASS,
+  BAR_STICKY_TOP_MASK_CLASS,
   FLEX,
   FLEX_1,
   FLEX_COL,
@@ -169,15 +174,17 @@ export const TurnBlock = memo(function TurnBlock({
       data-turn-member-sources={memberSources?.join(" ")}
       data-live-activity-window={liveWindow ? "true" : undefined}
       aria-live="off"
-      className="relative"
+      className="relative isolate"
     >
       <button
         type="button"
         onClick={(event) => onToggle(toggleKey ?? id, expanded, event.currentTarget)}
         className={cn(
-          "group/disclosure w-[calc(100%+0.5rem)] -ml-2 px-2 items-start gap-1.5 bg-background text-left text-muted-foreground select-none",
+          "group/disclosure w-[calc(100%+0.5rem)] -ml-2 px-2 pt-0.5 items-start gap-1.5 bg-background text-left text-muted-foreground select-none",
           FLEX,
-          expanded ? cn("sticky z-20 py-2.5 rounded-none", BAR_STICKY_TOP_CLASS) : "py-0.5 rounded-md",
+          expanded
+            ? cn("sticky z-20 pb-2.5 rounded-none", BAR_STICKY_TOP_CLASS, BAR_STICKY_TOP_MASK_CLASS)
+            : "pb-0.5 rounded-md",
         )}
         aria-expanded={expanded}
         data-testid="turn-toggle"

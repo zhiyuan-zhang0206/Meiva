@@ -6,7 +6,7 @@ vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
 import { TimelineView } from "..";
 import { streamingParseIntervalMs } from "../item";
 import { NOTE_TAGS } from "@/lib/contracts/constants-generated";
-import { BAR_HEIGHT_PX } from "@/lib/layout/layout";
+import { BAR_HEIGHT_PX, BAR_STICKY_TOP_GAP_PX } from "@/lib/layout/layout";
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -557,13 +557,13 @@ describe("TimelineView expanded work block height", () => {
     // meiva:note
     // The layout model has no sticky positioning, so the stuck header's box is given directly.
     expect(layout.rowTop("1.0")).toBeLessThan(0);
-    const stuck = vi.spyOn(toggle, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ y: BAR_HEIGHT_PX, height: 40 }));
+    const stuck = vi.spyOn(toggle, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ y: BAR_HEIGHT_PX + BAR_STICKY_TOP_GAP_PX, height: 40 }));
     fireEvent.click(toggle);
     stuck.mockRestore();
     layout.resize();
 
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(layout.rowTop("1.0")).toBe(BAR_HEIGHT_PX);
+    expect(layout.rowTop("1.0")).toBe(BAR_HEIGHT_PX + BAR_STICKY_TOP_GAP_PX);
     expect(layout.viewport().querySelector("[data-timeline-reserve]")).toBeNull();
     expect(layout.max()).toBe(layout.naturalEnd());
     expect(layout.top()).toBeLessThan(layout.naturalEnd());
@@ -614,10 +614,10 @@ describe("TimelineView header scrolling scope", () => {
     ]} /></div>);
     fireEvent.click(container.querySelector('[data-quote-exclude] button')!);
     expect(screen.getByTestId("turn-toggle").getAttribute("aria-expanded")).toBe("true");
-    expect(layout.rowTop("2.4")).toBe(156);
+    expect(layout.rowTop("2.4")).toBe(164);
     headerHeight = 76;
     layout.resize();
-    expect(layout.rowTop("2.4")).toBe(132);
+    expect(layout.rowTop("2.4")).toBe(140);
   });
 
   it("collapses an expanded work block at the current reading position", () => {
