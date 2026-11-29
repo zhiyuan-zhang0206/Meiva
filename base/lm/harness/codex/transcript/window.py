@@ -5,12 +5,11 @@ from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.codex.reconciliation.rollout import codex_home, rollout_path
-from base.lm.harness.codex.transcript.rollout import parse_rollout_line
+from base.lm.harness.codex.transcript.rollout import RolloutReader
 from base.lm.harness.session.transcript.entries import (
     MAIN_RECORD,
     Anomaly,
     AnyEntry,
-    HumanInput,
     InputRow,
 )
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows, stamp_of
@@ -69,32 +68,21 @@ def unreadable_file(
 
 
 # meiva:note
-# Rows read into entries, in file order, each entry named by its row's offset. The parser's only memory is the turns
-# whose first input it has read (a second input of a turn joined the running turn), so a parser given the rows of one
-# read after another and one given them all at once agree. A row the parser cannot use is skipped, and reported once
-# per kind of row by the `UnreadRows` of the process that reads (not an error: the file is the CLI's own and moves with
-# its version).
+# Rows become entries named by byte offset. The same reader remembers turns and spawn links
+# across batches and when parsing the whole file.
 class EntryParser:
     pending_calls = True
 
     def __init__(self, unread: UnreadRows) -> None:
-        self._opened: set[str] = set()
+        self._reader = RolloutReader(MAIN_RECORD)
         self._unread = unread
 
     def entries(self, rows: Sequence[FileRow]) -> tuple[AnyEntry, ...]:
         found: list[AnyEntry] = []
-        for file_row in rows:
-            read = parse_rollout_line(
-                {**file_row.row, "ordinal": file_row.offset},
-                record=MAIN_RECORD,
-                input_turns=self._opened,
-            )
-            for entry in read:
-                if isinstance(entry, Anomaly):
-                    self._unread.report(CLI, entry)
-                    continue
-                if isinstance(entry, HumanInput) and entry.turn is not None:
-                    self._opened.add(entry.turn)
+        for entry in self._reader.entries({**row.row, "ordinal": row.offset} for row in rows):
+            if isinstance(entry, Anomaly):
+                self._unread.report(CLI, entry)
+            else:
                 found.append(entry)
         return tuple(found)
 

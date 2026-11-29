@@ -18,6 +18,7 @@ from base.lm.harness.antigravity.subagents import (
 from base.lm.harness.antigravity.tests.support import Harness, start
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.events import (
+    AssistantText,
     ToolResult,
     ToolUse,
     TurnCompleted,
@@ -204,3 +205,68 @@ async def test_loading_parent_does_not_open_old_child_record_or_announce_its_spa
             await harness.stop()
         assert not any(isinstance(event, ToolUse | ToolResult) for event in harness.events)
         assert opened == []
+
+
+@pytest.mark.parametrize("evidence", ["descriptor", "parent_result"])
+async def test_watcher_retries_a_parent_notice_when_its_attribution_arrives_late(
+    tmp_path: Path,
+    evidence: str,
+) -> None:
+    harness = await start(tmp_path)
+    session = harness.session
+    child = _record(harness.home, CHILD)
+    _write_record(child, RECORDED["child_rows"])
+    try:
+        await session.deliver([HarnessInput.of("wait", "reactive")])
+        reply = await harness.wait_for_type(AssistantText)
+        turns = [reply.turn_id]
+        turn, transport = session._prompt_turn, session._transport
+        assert turn is not None and transport is not None
+        session._track_schedule(
+            ToolUse(
+                turns[0], "timer", "schedule", {"DurationSeconds": 120, "TimerCondition": "any"}
+            )
+        )
+        session._track_schedule(
+            ToolResult(
+                turns[0],
+                "timer",
+                False,
+                "Tool is running as a background task with task id: conv-acp/task-10",
+            )
+        )
+        floor = session.silence_floor_monotonic(turns)
+        assert floor is not None
+        parent = _record(harness.home, "conv-acp")
+        planner, result = RECORDED["parent_rows"][1:3]
+        unfinished = json.dumps({**result, "status": "RUNNING"})
+        added = [json.dumps(RECORDED["parent_rows"][4])]
+        if evidence == "parent_result":
+            added[:0] = [json.dumps(planner), unfinished]
+        expected = len(session._transcript().rows) - turn.transcript_offset + len(added)
+        with _open_spy(child) as opened:
+            with parent.open("a") as handle:
+                _ = handle.write("\n".join(added) + "\n")
+            _ = await harness.wait_for(lambda _: turn.parent_rows_seen >= expected)
+            assert session.silence_floor_monotonic(turns) == floor
+            epoch = transport._background_epoch
+
+            if evidence == "descriptor":
+                descriptors = parent.parent.parent / "subagents"
+                descriptors.mkdir()
+                _ = (descriptors / f"{CHILD}.json").write_text(
+                    json.dumps(RECORDED["parent_descriptor"])
+                )
+            else:
+                updated = parent.read_text().replace(unfinished, json.dumps(result), 1)
+                _ = parent.write_text(updated)
+            _ = await harness.wait_for(lambda _: session.silence_floor_monotonic(turns) is None)
+            assert transport._background_epoch == epoch + 1
+
+            with parent.open("a") as handle:
+                _ = handle.write('{"type":"CHECKPOINT","status":"DONE"}\n')
+            _ = await harness.wait_for(lambda _: turn.parent_rows_seen >= expected + 1)
+            assert transport._background_epoch == epoch + 1
+            assert opened == []
+    finally:
+        await harness.stop()

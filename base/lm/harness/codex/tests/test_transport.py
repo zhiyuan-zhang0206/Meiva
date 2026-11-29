@@ -12,8 +12,20 @@ from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags, use_s
 
 from base import telemetry
 from base.clock.tests.fakes import system_clock
+from base.lm.harness.base_session import SessionBinding
+from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.frames import JsonObject, JsonRpcError, TransportClosedError, as_object
+from base.lm.harness.codex.session import CodexSession
+from base.lm.harness.codex.tests.support import ScriptedProbe
 from base.lm.harness.codex.transport import MAX_FRAME_BYTES, StdioAppServer
+from base.lm.harness.events import (
+    AssistantText,
+    BridgeEvent,
+    SessionStarted,
+    TurnCompleted,
+    TurnStarted,
+    Usage,
+)
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.telemetry.otlp.telemetry_otlp import OtlpBackend
@@ -299,3 +311,57 @@ async def test_frame_exceeding_max_frame_bytes_closes_the_transport(
         assert server.closed is True
     finally:
         await server.close()
+
+
+@pytest.mark.parametrize("resume", [None, "requested-parent"])
+async def test_thread_handshake_keeps_parent_frames_from_one_stdio_write(
+    tmp_path: Path,
+    resume: str | None,
+) -> None:
+    server = transport(tmp_path)
+    session = CodexSession(
+        CodexConfig(cwd=tmp_path),
+        transport=server,
+        probe=ScriptedProbe(),
+        environ={},
+        binding=SessionBinding(),
+        clock=system_clock(),
+    )
+    try:
+        await session.start(resume=resume)
+        assert await server.request("echo", {}) == {"echo": "echo"}
+        assert not session.background_work()
+    finally:
+        await session.close()
+    events = [event async for event in session.events()]
+    assert "private child" not in repr(events)
+    _assert_parent_turn(events)
+
+
+def _assert_parent_turn(events: list[BridgeEvent]) -> None:
+    assert isinstance(events[0], SessionStarted) and events[0].session_id == "parent"
+    (started,) = [event for event in events if isinstance(event, TurnStarted)]
+    (reply,) = [event for event in events if isinstance(event, AssistantText)]
+    (completed,) = [event for event in events if isinstance(event, TurnCompleted)]
+    assert started.turn_id == reply.turn_id == completed.turn_id
+    assert reply.text == completed.text == "native reply"
+    assert completed.usage == Usage(12, 4, cache_read_input_tokens=2)
+
+
+async def test_thread_handshake_reports_buffer_overflow_before_dispatch(tmp_path: Path) -> None:
+    server = transport(tmp_path)
+    session = CodexSession(
+        CodexConfig(cwd=tmp_path, max_buffered_events=1),
+        transport=server,
+        probe=ScriptedProbe(),
+        environ={},
+        binding=SessionBinding(),
+        clock=system_clock(),
+    )
+    try:
+        with pytest.raises(RuntimeError, match="too many notifications before the Codex thread"):
+            await session.start(resume="parent")
+    finally:
+        await session.close()
+    events = [event async for event in session.events()]
+    assert not any(isinstance(event, SessionStarted | TurnStarted) for event in events)

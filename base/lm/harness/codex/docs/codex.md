@@ -77,7 +77,7 @@ caller opts into it.
 | `api_key_mode` | `False` | off means the child gets no credential variables; on is the explicit choice of per-token billing |
 | `startup_timeout_seconds` | 120 | `initialize`/`thread/*` are local round trips; a wedged server is a fault |
 | `cancel_settle_seconds` | 5 | reaping is milliseconds; 5s tolerates load without hiding a leak |
-| `max_buffered_events` | 256 | text deltas are droppable past this; control events are bounded by tool-call count |
+| `max_buffered_events` | 256 | thread-scoped notification limit during session opening; during a turn launch this limit only makes text deltas droppable |
 | `MAX_FRAME_BYTES` (`transport.py`) | `256 MiB` | `thread/resume` returns a long-lived agent's entire accumulated thread JSON on a single stdout line (39.4 MiB observed on agent #6111); `StdioAppServer` reads 64 KiB chunks into a `bytearray` without `StreamReader.readline()`'s separator limit while capping one frame at 256 MiB so an unterminated stream from a wedged child cannot grow memory without bound |
 
 ## Foreground input

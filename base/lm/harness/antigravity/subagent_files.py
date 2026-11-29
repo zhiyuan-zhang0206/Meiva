@@ -68,26 +68,50 @@ class SubagentReader:
     def observe_parent(
         self,
         turn: PromptTurn,
-        rows: Sequence[dict[str, object]],
+        rows: Sequence[dict[str, object]] | None,
         session_id: str | None,
         emit: Callable[[BridgeEvent], None],
-    ) -> bool:
-        parent_rows = rows[turn.transcript_offset :]
+        *,
+        limit: int,
+    ) -> int:
+        if rows is not None:
+            self._observe_parent_rows(turn, rows[turn.transcript_offset :], emit)
+        pending = turn.pending_parent_notices
+        if session_id is None or not pending:
+            return 0
+        children = turn.announced_spawns | {
+            child.conversation_id for child in self._children(session_id)
+        }
+        verified = [
+            index
+            for index, notice in pending.items()
+            if notice.sender in children or notice.belongs_to(session_id)
+        ]
+        for index in verified:
+            del pending[index]
+        while pending and len(pending) > limit:
+            del pending[next(iter(pending))]
+        return len(verified)
+
+    def _observe_parent_rows(
+        self,
+        turn: PromptTurn,
+        parent_rows: Sequence[dict[str, object]],
+        emit: Callable[[BridgeEvent], None],
+    ) -> None:
         start = turn.parent_rows_seen
         fresh = parent_rows[start:]
-        if not fresh:
-            return False
-        turn.parent_rows_seen = len(parent_rows)
+        if not fresh and not turn.pending_parent_notices:
+            return
+        turn.parent_rows_seen = max(start, len(parent_rows))
         for call, result in parent_spawns(parent_rows, turn_id=turn.ticket.turn_id):
             if call.tool_use_id not in turn.announced_spawns:
                 turn.announced_spawns.add(call.tool_use_id)
                 emit(call)
                 emit(result)
-        return any(
-            notice.belongs_to(session_id, self)
-            for index, row in enumerate(fresh, start=start)
-            if (notice := BackgroundNotice.from_record(row, index)) is not None
-        )
+        for index, row in enumerate(fresh, start=start):
+            if (notice := BackgroundNotice.from_record(row, index)) is not None:
+                turn.pending_parent_notices[index] = notice
 
     def has_children(self, conversation_id: str | None) -> bool:
         return conversation_id is not None and bool(self._children(conversation_id))

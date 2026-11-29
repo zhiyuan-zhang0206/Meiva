@@ -604,12 +604,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             turn.ticket.turn_id, monotonic_now=self._monotonic()
         )
 
-    def _finish_turn(
-        self,
-        turn: PromptTurn,
-        reason: str,
-        rows: list[dict[str, object]],
-    ) -> None:
+    def _finish_turn(self, turn: PromptTurn, reason: str, rows: list[dict[str, object]]) -> None:
         ticket = turn.ticket
         self._flush_text(turn)
         self._observe_parent_activity(turn, rows)
@@ -671,11 +666,10 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             turn = self._prompt_turn
             if turn is not None:
                 unacked = any(self._ledger.phase(key) is InputPhase.RECEIVED for key in turn.keys)
-                if transcript := self._subagents.changed_parent(
-                    self._session_id, turn, retry=unacked
-                ):
+                transcript = self._subagents.changed_parent(self._session_id, turn, retry=unacked)
+                if transcript is not None:
                     self._ack_inputs(turn, transcript)
-                    self._observe_parent_activity(turn, transcript.rows)
+                self._observe_parent_activity(turn, transcript.rows if transcript else None)
             if self._adopted and self._transport is transport:
                 await self._ack_adopted(transport)
 
@@ -721,8 +715,13 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             self._apply(self._ledger.in_context(key, turn_id))
         self._adopted.difference_update(keys)
 
-    def _observe_parent_activity(self, turn: PromptTurn, rows: list[dict[str, object]]) -> None:
-        if self._subagents.observe_parent(turn, rows, self._session_id, self._emit):
+    def _observe_parent_activity(
+        self, turn: PromptTurn, rows: list[dict[str, object]] | None
+    ) -> None:
+        resolved = self._subagents.observe_parent(
+            turn, rows, self._session_id, self._emit, limit=self.config.max_buffered_events
+        )
+        for _ in range(resolved):
             self._schedules = self._schedules.on_wakeup(
                 turn.ticket.turn_id, monotonic_now=self._monotonic()
             )

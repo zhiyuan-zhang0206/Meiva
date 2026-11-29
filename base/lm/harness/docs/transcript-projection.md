@@ -49,7 +49,7 @@ Antigravity reads the main full transcript in file order, with the same bounded 
   recognises an input we sent (by the id the CLI kept, else by text in send order) and expands
   it into the original inbound messages it carried, opens and closes turns, and reports each model message's
   usage once (`Projection.usage`) and tallies it per turn. It does no I/O and reads no clock; an entry whose
-  key was projected gives nothing a second time. Its output is `TimelineDraft`s (`drafts.py`) in the
+  key was projected gives nothing a second time unless it supplies a missing call ID for a previously shown non-opening notice. The update keeps the notice's original position and identity. Its output is `TimelineDraft`s (`drafts.py`) in the
   `TimelineItem` kind vocabulary, `Delivery` conclusions, turn observations and closings, usage tallies
   and `Anomaly` reports.
 

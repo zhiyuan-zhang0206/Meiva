@@ -278,3 +278,101 @@ def test_parent_record_agrees_across_incremental_cold_and_historical_reads(
     archive = window(archive_file, harness=harness, sent=sent, before=end).items
     assert _dump(list(archive)) == _dump(list(cold))
     assert opens == []
+
+
+def _codex_notice_rows() -> tuple[list[str], list[str], str]:
+    _, sample = _parent_sample("codex")
+    rows = sample.splitlines(keepends=True)
+    spawn = next(
+        row for row in rows if '"tool":"spawn_agent"' in row and '"receiver_thread_ids"' in row
+    )
+    notice = next(row for row in rows if '"multi_agent.subagent_notification"' in row)
+    first_child = "01a1d14d-8c22-75f2-a113-befcef73ee80"
+    first_call = "exec-b37acfac-11b8-4235-a8e7-9998e12c2e53"
+    first_notice = "msg_01a1d14d-c27a-7372-9725-c19915e89e79"
+    second_call = spawn.replace(first_child, "second-child").replace(first_call, "second-call")
+    second_notice = notice.replace(first_child, "second-child").replace(
+        first_notice, "second-notice"
+    )
+
+    human = object_of(json.loads, notice)
+    assert is_object_dict(human)
+    payload = human["payload"]
+    assert is_object_dict(payload)
+    content = payload["content"]
+    assert is_object_list(content) and is_object_dict(content[0])
+    human_text = content[0]["text"]
+    assert isinstance(human_text, str)
+    payload["id"] = "human-response"
+    payload["internal_chat_message_metadata_passthrough"] = {
+        "content_item_kinds": ["user.text"],
+        "content_item_metadata": [{"provenance": {"type": "user"}}],
+    }
+    human_input = {
+        **human,
+        "type": "event_msg",
+        "payload": {
+            "type": "item_completed",
+            "turn_id": "next-turn",
+            "started_at_ms": 1794512900000,
+            "item": {
+                "type": "UserMessage",
+                "id": "human-input",
+                "client_id": "human",
+                "content": [{"type": "text", "text": human_text}],
+            },
+        },
+    }
+    return (
+        [second_notice, notice, notice, json.dumps(human) + "\n", json.dumps(human_input) + "\n"],
+        [spawn, second_call, second_notice, second_call, notice],
+        human_text,
+    )
+
+
+def test_codex_late_spawn_links_preserve_notice_identity_in_all_record_reads(
+    tmp_path: Path,
+) -> None:
+    early, late, human_text = _codex_notice_rows()
+    path = tmp_path / "parent.jsonl"
+    path.touch()
+    sent = {"human": [inbound(5, human_text)]}
+    live = Follower(record_file("codex", path), "codex")
+    live.projector.register("human", sent["human"])
+    _grow(path, early)
+    live.read()
+
+    def markers(items: list[ProjectedItem] | tuple[ProjectedItem, ...]) -> list[ProjectedItem]:
+        return sorted((p for p in items if p.item.kind == "system_marker"), key=lambda p: p.offset)
+
+    before = markers(list(live.shown.values()))
+    assert len(before) == 2 and [p.call_id for p in before] == [None, None]
+    _grow(path, late[:1])
+    live.read()
+    assert [p.call_id for p in markers(list(live.shown.values()))] == [
+        None,
+        "exec-b37acfac-11b8-4235-a8e7-9998e12c2e53",
+    ]
+    _grow(path, late[1:])
+    live.read()
+
+    cold = window(record_file("codex", path), harness="codex", sent=sent).items
+    archived = tmp_path / "parent.jsonl.zst"
+    archived.write_bytes(zstandard.ZstdCompressor().compress(path.read_bytes()))
+    archive = window(ZstdRecordFile(archived), harness="codex", sent=sent).items
+    for items in (list(live.shown.values()), cold, archive):
+        after = markers(items)
+        assert [p.call_id for p in after] == [
+            "second-call",
+            "exec-b37acfac-11b8-4235-a8e7-9998e12c2e53",
+        ]
+        assert [(p.key, p.item.item_id, p.turn) for p in after] == [
+            (p.key, p.item.item_id, p.turn) for p in before
+        ]
+        assert (
+            after[0].item.payload.replace("second-child", "01a1d14d-8c22-75f2-a113-befcef73ee80")
+            == after[1].item.payload
+        )
+        (human,) = [p for p in items if p.item.kind == "inbound_chat"]
+        assert human.item.payload == human_text
+    assert _dump(list(live.shown.values())) == _dump(list(cold)) == _dump(list(archive))

@@ -17,6 +17,7 @@ from base.lm.harness.codex.transcript.items import (
     remember_inputs,
     turn_end_entry,
 )
+from base.lm.harness.codex.transcript.notice_links import NoticeLinks
 from base.lm.harness.codex.transcript.scalars import opt_int, opt_text, req_int, text
 from base.lm.harness.codex.transcript.shapes import (
     Obj,
@@ -76,13 +77,22 @@ _NOTIFICATION_END = "</subagent_notification>"
 def parse_rollout(
     lines: Iterable[object], *, record: str, input_turns: Collection[str] = ()
 ) -> list[AnyEntry]:
-    opened = set(input_turns)
-    entries: list[AnyEntry] = []
-    for line in lines:
-        read = parse_rollout_line(line, record=record, input_turns=opened)
-        remember_inputs(read, opened)
-        entries.extend(read)
-    return entries
+    return RolloutReader(record, input_turns).entries(lines)
+
+
+class RolloutReader:
+    def __init__(self, record: str, input_turns: Collection[str] = ()) -> None:
+        self._record = record
+        self._opened = set(input_turns)
+        self._links = NoticeLinks()
+
+    def entries(self, lines: Iterable[object]) -> list[AnyEntry]:
+        return self._links.entries(self._read(line) for line in lines)
+
+    def _read(self, line: object) -> list[AnyEntry]:
+        read = parse_rollout_line(line, record=self._record, input_turns=self._opened)
+        remember_inputs(read, self._opened)
+        return read
 
 
 def parse_rollout_line(

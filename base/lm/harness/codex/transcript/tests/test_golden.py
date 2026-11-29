@@ -307,6 +307,13 @@ def test_g_the_sub_agent_report_is_a_notice_and_its_spend_stays_apart() -> None:
     ]
 
 
+def test_recorded_spawn_owns_its_completion_notice() -> None:
+    entries = parse_rollout(load_lines("rollout/spawn.jsonl"), record=MAIN_RECORD)
+    (call,) = [entry for entry in _of(entries, ToolCall) if entry.name == "spawnAgent"]
+    (notice,) = _of(entries, Notice)
+    assert notice.call_id == call.call_id == "exec-b37acfac-11b8-4235-a8e7-9998e12c2e53"
+
+
 def test_completion_identity_comes_from_the_parent_record_and_human_text_stays_an_input() -> None:
     rows = load_lines("subagent/rollout.jsonl")
     notice_id = "msg_01a1cefe-9fbc-7ea0-863f-dfabaa72d75a"

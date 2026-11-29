@@ -8,6 +8,7 @@ from itertools import combinations
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.antigravity.acp import ToolCall
 from base.lm.harness.antigravity.mapping import (
+    BackgroundNotice,
     OutputProjection,
     PlannerRow,
     corroborates_assistant_chunks,
@@ -320,6 +321,7 @@ class PromptTurn:
     transcript_offset: int
     parent_signature: tuple[int, ...] | None = None
     parent_rows_seen: int = 0
+    pending_parent_notices: dict[int, BackgroundNotice] = field(default_factory=dict)
     announced_spawns: set[str] = field(default_factory=set[str])
     stop_reason: str | None = None
     stop_deadline: float = 0.0

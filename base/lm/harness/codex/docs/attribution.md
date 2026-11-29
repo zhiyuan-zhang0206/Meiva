@@ -8,6 +8,12 @@ response and is then dispatched. Only activity
 naming the authoritative turn contributes to the running foreground. Each
 connection serves one thread.
 
+While `thread/start` or `thread/resume` opens a thread, the session buffers
+thread-scoped notifications. Once the response names the parent, it replays
+them in arrival order through the child lifecycle reducer and parent filter.
+This also covers frames read from the same stdout write as the response.
+Startup fails explicitly if the opening buffer exceeds `max_buffered_events`.
+
 During launch, notifications without a turn ID or the matching thread ID
 cannot be attributed. The early buffer applies `max_buffered_events` to text
 and reasoning deltas while retaining control notifications. A rejected launch

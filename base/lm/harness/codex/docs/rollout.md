@@ -61,7 +61,7 @@ Each row is `{timestamp, ordinal, type, payload}`. The ones the timeline reads:
 | `event_msg/item_completed` `ContextCompaction` | the compaction marker |
 | `event_msg/task_complete` | the end of a turn; with an `error` (`message`, `codex_error_info`) the turn failed, and the row is the error marker with the CLI's message |
 | `event_msg/turn_aborted` | the interrupt marker; `turn_id` may be null, and the interrupt is then of the turn that is open |
-| `response_item/message` with the provider's `multi_agent.subagent_notification` kind and `multi_agent_v1` tool provenance | a report delivered to the parent, keyed by its message ID and rendered as a marker without opening a turn |
+| `response_item/message` with the provider's `multi_agent.subagent_notification` kind and `multi_agent_v1` tool provenance | a report delivered to the parent, keyed by its message ID and rendered as a marker without opening a turn. A successful parent spawn's `receiver_thread_ids` map the report's `agent_path` to the spawn call ID, including when the spawn row arrives later |
 | `token_usage_record` | usage, read by the parser (the usage logged for a turn still comes from the turn result) |
 
 Not read, and not reported: `session_meta`, `turn_context`, `world_state`, `compacted`, `additional_tools`,
