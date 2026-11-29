@@ -1,5 +1,6 @@
 import asyncio
 from functools import partial
+from pathlib import Path
 from uuid import uuid4
 
 import psycopg
@@ -24,6 +25,8 @@ from base.agents.history.checkpoint import attach_trace_to_checkpoint
 from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
 from base.agents.incarnation.write_lease import runtime_write_is_current
 from base.agents.recovery.breaker import record_permanent_reject_turn
+from base.clock.tests.fakes import system_clock
+from base.cluster import inbound_channel
 from base.db import Database, create_agent
 from base.db.transaction import async_write_transaction
 from base.deploy.schema.forward_apply import apply_forward_sql
@@ -31,11 +34,13 @@ from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS, RUNTIME_WRITE
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR, list_migration_files
 from base.deploy.schema.migrations import check_schema_version
 from base.events.live.bus import EventBus
+from base.events.tests.async_pubsub_view import async_messages
+from base.lm.harness import RegistrationStore, UnsolicitedOutput
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from base.telemetry.audit_events import prepare_event_log, record_audit_standalone_async
 from services.agent_runner.agent_host.daemon import build_checkpointer
 from services.agent_runner.agent_host.pooled_checkpoint import PooledPostgresSaver
-from services.agent_runner.agent_host.runtime import record_harness_exit
+from services.agent_runner.agent_host.runtime import HarnessSessions, record_harness_exit
 
 _MACHINE = "lease-test"
 
@@ -336,3 +341,58 @@ async def test_same_lease_fails_when_current_session_binding_changes(
     assert b is not None and b.write_lease is not None
     assert b.write_lease.session_id == "new-binding"
     assert b.write_lease.id != a.write_lease.id
+
+
+async def test_revoked_bridge_callback_cannot_insert_or_wake(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    agent = _agent(db_conn)
+    boot = uuid4()
+    a = await admit_hosted_runtime(aops_pool, agent, _MACHINE, boot, db=database)
+    assert a is not None and a.write_lease is not None
+    assert await settle_hosted_runtime(aops_pool, a, bus=event_bus)
+    b = await admit_hosted_runtime(aops_pool, agent, _MACHINE, boot, db=database)
+    assert b is not None and b.write_lease is not None
+    assert a.generation == b.generation and a.write_lease.id != b.write_lease.id
+
+    async with event_bus.open_async_redis() as client, client.pubsub() as tap:  # pyright: ignore[reportUnknownMemberType]
+        await tap.subscribe(inbound_channel(agent, event_bus.channel))
+        messages = async_messages(tap)
+        assert await messages.get_message(timeout=1.0) is not None
+
+        for incarnation, content in ((a, "late output"), (b, "current output")):
+            sessions = HarnessSessions(
+                RegistrationStore(tmp_path),
+                record_exit=partial(record_harness_exit, aops_pool),
+                clock=system_clock(),
+            )
+            await sessions.start()
+            try:
+                sessions.notify(
+                    incarnation,
+                    UnsolicitedOutput(source="test", text=content),
+                    db=database,
+                    bus=event_bus,
+                )
+            finally:
+                await sessions.aclose()
+            rows = db_conn.execute(
+                "SELECT id, content, kind, source, status FROM inbound_messages WHERE agent_id=%s",
+                (agent,),
+            ).fetchall()
+            db_conn.commit()
+            wake = await messages.get_message(ignore_subscribe_messages=True, timeout=0.3)
+            if incarnation == a:
+                assert rows == [] and wake is None
+            else:
+                assert len(rows) == 1 and rows[0][1:] == (
+                    content,
+                    "chat",
+                    "system:harness",
+                    "pending",
+                )
+                assert wake is not None and int(str(wake["data"])) == rows[0][0]

@@ -489,17 +489,15 @@ class AgentHost:
                 timestamp_prefix=lambda: self._handoff_stamping.policy().prefix(),
             ),
             contributions=tuple(hc for _, hc in self._extensions.harness_contributions(harness)),
-            unsolicited=partial(self._report_unsolicited, agent_id),
+            unsolicited=partial(self._report_unsolicited, incarnation),
         )
 
-    # meiva:note
-    # The session's sink for output that belonged to no turn (#5663). It runs on the
-    # adapter's read loop, so it only hands the report to the owner that writes it off
-    # the loop; the write is an ordinary inbound, which is what makes the agent take a
-    # turn over it.
     # meiva:link base/lm/harness/docs/attribution.md
-    def _report_unsolicited(self, agent_id: int, event: UnsolicitedOutput) -> None:
-        self._sessions.notify(agent_id, event, db=self._db, bus=self._bus)
+    def _report_unsolicited(
+        self, incarnation: RuntimeIncarnation | None, event: UnsolicitedOutput
+    ) -> None:
+        if incarnation is not None:
+            self._sessions.notify(incarnation, event, db=self._db, bus=self._bus)
 
     def _evict(self) -> None:
         """Evict settled runtimes by idle age and least-recent use."""

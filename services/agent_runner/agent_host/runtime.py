@@ -687,7 +687,12 @@ class HarnessSessions:
             del self._retiring[agent_id]
 
     def notify(
-        self, agent_id: int, event: UnsolicitedOutput, *, db: Database, bus: EventBus
+        self,
+        incarnation: RuntimeIncarnation,
+        event: UnsolicitedOutput,
+        *,
+        db: Database,
+        bus: EventBus,
     ) -> None:
         if not event.text.strip():
             return
@@ -696,31 +701,33 @@ class HarnessSessions:
                 "a harness notice cannot be written before the host's session owner started"
             )
         task = self._tasks.create_task(
-            self._notify(agent_id, event, db=db, bus=bus), name=f"harness-notice-{agent_id}"
+            self._notify(incarnation, event, db=db, bus=bus),
+            name=f"harness-notice-{incarnation.agent_id}",
         )
         self._pending.add(task)
         task.add_done_callback(self._collect)
 
-    # meiva:note
-    # The write runs in a worker thread: an inbound insert is a database round trip, and
-    # the read loop that reported the event must not wait for one. A failure is logged
-    # here and answered with None, so the shared collector treats it as a settled task
-    # rather than as a session teardown that failed.
     # meiva:link base/lm/harness/docs/attribution.md
     async def _notify(
-        self, agent_id: int, event: UnsolicitedOutput, *, db: Database, bus: EventBus
+        self,
+        incarnation: RuntimeIncarnation,
+        event: UnsolicitedOutput,
+        *,
+        db: Database,
+        bus: EventBus,
     ) -> BaseException | None:
         try:
-            await asyncio.to_thread(insert_harness_notice, db, bus, agent_id, event.text)
+            inbound_id = await asyncio.to_thread(
+                insert_harness_notice, db, bus, incarnation, event.text
+            )
+            if inbound_id is None:
+                logger.debug("stale harness notice discarded", agent_id=incarnation.agent_id)
         except BaseException as error:
             logger.opt(exception=error).warning(
                 "[{label}] {body}",
                 label="harness",
                 event="harness_notice_failed",
-                body=(
-                    f"agent {agent_id}: could not deliver unsolicited {event.source} "
-                    f"output as an inbound; the report is lost"
-                ),
+                body=f"agent {incarnation.agent_id}: lost unsolicited {event.source} output",
             )
         return None
 

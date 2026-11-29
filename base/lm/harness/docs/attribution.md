@@ -30,8 +30,9 @@ reaches a turn.
   which the binding carries (`SessionBinding.unsolicited`). The sink belongs to
   the host, whose only writer of these reports is
   `base/agents/inbox/harness_notice.py`: one `system:harness` chat
-  inbound, which the claim node turns into a turn like any other message. An
-  adapter never writes an inbox.
+  inbound authorized by the session's original runtime token. The host publishes
+  the wake after commit and logs discarded stale reports locally. The claim node
+  turns an authorized inbound into a turn like any other message.
 - **Every turn starts from a clean queue.** `_start_turn` discards whatever nobody
   consumed while the session was idle — the stream's end marker excepted — so an
   event that belonged to no turn cannot be read as the next turn's outcome. That

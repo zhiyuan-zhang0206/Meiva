@@ -9,19 +9,33 @@
 # may not mistake it for either. It is a `chat` inbound — not `system_note` — because
 # the point is to run a turn: the report is work the agent asked for, and a note
 # nobody must answer would leave the agent exactly as unaware as before (#5663). The
-# insert publishes its own wake, the way every other inbound does.
+# host publishes the wake after the authorized insert commits.
 # meiva:link base/lm/harness/docs/attribution.md
 from __future__ import annotations
 
-from base.agents.inbox.insert import insert_inbound_message
+from base.agents.inbox.insert import (
+    emit_prepared_event,
+    insert_inbound_message_in_transaction,
+)
+from base.agents.inbox.wake import publish_inbound_wake
+from base.agents.incarnation.write_lease import runtime_write_is_current_sync
 from base.db import Database
 from base.events.live.bus import EventBus
+from base.native_process.runtime_incarnation import RuntimeIncarnation
 
 HARNESS_NOTICE_SOURCE = "system:harness"
 
 
-def insert_harness_notice(db: Database, bus: EventBus, agent_id: int, text: str) -> int:
-    with db.write_transaction() as conn:
-        return insert_inbound_message(
-            conn, agent_id, text, HARNESS_NOTICE_SOURCE, database=db, bus=bus
+def insert_harness_notice(
+    db: Database, bus: EventBus, incarnation: RuntimeIncarnation, text: str
+) -> int | None:
+    agent_id = incarnation.agent_id
+    with db.write_transaction() as conn, conn.cursor() as cur:
+        if not runtime_write_is_current_sync(conn, incarnation):
+            return None
+        inbound_id, event = insert_inbound_message_in_transaction(
+            cur, agent_id, text, HARNESS_NOTICE_SOURCE
         )
+    emit_prepared_event(event)
+    publish_inbound_wake(db, bus, agent_id, str(inbound_id))
+    return inbound_id

@@ -10,11 +10,18 @@ from typing import assert_never
 from uuid import UUID
 
 from loguru import logger
+from psycopg import OperationalError
 from psycopg.rows import class_row
 
 from agent.ownership.audit_payloads import (
     admitted_payload,
     settled_payload,
+)
+from agent.ownership.hosted_receipts import (
+    admission_receipt_payload,
+    read_admission_receipt,
+    read_lifecycle_receipt,
+    record_lifecycle_receipt,
 )
 from agent.ownership.lifecycle_plan import (
     AppliedLifecycle as AppliedLifecycle,
@@ -282,70 +289,108 @@ async def _sample_switch_extents(
     return command, stored[0], _switch_extents(command, agent_id, stored[0], read_extent)
 
 
-async def apply_hosted_lifecycle(
-    pool: AsyncPool,
+async def _apply_lifecycle_locked(
+    conn: AsyncConnectionLike,
     incarnation: RuntimeIncarnation,
     *,
     resume_turn: bool,
-    read_extent: RecordExtentReader | None = None,
-) -> AppliedLifecycle | None:
+    check_extents: bool,
+    sampled: tuple[_LifecycleCommand, str, SwitchExtents] | None,
+    command_id: int | None,
+) -> tuple[int, AppliedLifecycle, Event | None] | None:
     cutoff: int | None = None
     switch: HarnessSwitch | None = None
     ancestor_notification: AncestorTerminationNotice | None = None
     terminate_event: Event | None = None
-    sampled = await _sample_switch_extents(pool, incarnation.agent_id, read_extent)
-    async with async_write_transaction(pool) as conn:
-        try:
-            row = await lock_runtime_writer(conn, incarnation)
-        except StaleIncarnationError:
+    try:
+        row = await lock_runtime_writer(conn, incarnation)
+    except StaleIncarnationError:
+        return None
+    cursor = await conn.execute(
+        "SELECT id,kind,source,content,payload FROM inbound_messages WHERE agent_id=%s "
+        "AND kind IN ('restart','terminate') AND status='claimed' "
+        "ORDER BY id LIMIT 1 FOR UPDATE",
+        (incarnation.agent_id,),
+    )
+    claimed = await cursor.fetchone()
+    if claimed is None:
+        return None
+    command = _LifecycleCommand.from_row(claimed)
+    if command_id is not None and command.id != command_id:
+        return None
+    kind = lifecycle_kind(command.kind)
+    extents = SwitchExtents()
+    if kind == "restart" and check_extents:
+        if sampled is None or sampled[:2] != (command, row.harness):
             return None
-        cursor = await conn.execute(
-            "SELECT id,kind,source,content,payload FROM inbound_messages WHERE agent_id=%s "
-            "AND kind IN ('restart','terminate') AND status='claimed' "
-            "ORDER BY id LIMIT 1 FOR UPDATE",
-            (incarnation.agent_id,),
-        )
-        claimed = await cursor.fetchone()
-        if claimed is None:
-            return None
-        command = _LifecycleCommand.from_row(claimed)
-        kind = lifecycle_kind(command.kind)
-        extents = SwitchExtents()
-        if kind == "restart" and read_extent is not None:
-            if sampled is None or sampled[:2] != (command, row.harness):
-                return None
-            extents = sampled[2]
-        match kind:
-            case "restart":
-                switch = await _apply_restart_command(
-                    conn,
-                    incarnation,
-                    command,
-                    resume_turn=resume_turn,
-                    stored_harness=row.harness,
-                    extents=extents,
-                )
-            case "terminate":
-                cutoff, ancestor_notification, terminate_event = await _apply_terminate_command(
-                    conn, incarnation, command, row.session_index
-                )
-            case _:
-                assert_never(kind)
-        if incarnation.write_lease is not None:
-            _ = await conn.execute(
-                "UPDATE inbound_messages SET payload=COALESCE(payload,'{}'::jsonb)"
-                "||jsonb_build_object('released_write_lease_id', %s::text) WHERE id=%s",
-                (str(incarnation.write_lease.id), command.id),
+        extents = sampled[2]
+    match kind:
+        case "restart":
+            switch = await _apply_restart_command(
+                conn,
+                incarnation,
+                command,
+                resume_turn=resume_turn,
+                stored_harness=row.harness,
+                extents=extents,
             )
-    if terminate_event is not None:
-        emit_prepared(terminate_event)
-    return AppliedLifecycle(
+        case "terminate":
+            cutoff, ancestor_notification, terminate_event = await _apply_terminate_command(
+                conn, incarnation, command, row.session_index
+            )
+        case _:
+            assert_never(kind)
+    applied = AppliedLifecycle(
         kind=kind,
         agent_id=incarnation.agent_id,
         shell_cutoff=cutoff,
         switch=switch,
         ancestor_notification=ancestor_notification,
     )
+    await record_lifecycle_receipt(conn, command.id, incarnation, applied)
+    return command.id, applied, terminate_event
+
+
+async def apply_hosted_lifecycle(
+    pool: AsyncPool,
+    incarnation: RuntimeIncarnation,
+    *,
+    resume_turn: bool,
+    read_extent: RecordExtentReader | None = None,
+    command_id: int | None = None,
+) -> AppliedLifecycle | None:
+    sampled = await _sample_switch_extents(pool, incarnation.agent_id, read_extent)
+    prepared: tuple[int, AppliedLifecycle, Event | None] | None = None
+    try:
+        async with async_write_transaction(pool) as conn:
+            if command_id is not None:
+                _ = await lock_owner(conn, incarnation.agent_id)
+                receipt = await read_lifecycle_receipt(conn, command_id, incarnation)
+                if receipt is not None:
+                    return receipt
+            prepared = await _apply_lifecycle_locked(
+                conn,
+                incarnation,
+                resume_turn=resume_turn,
+                check_extents=read_extent is not None,
+                sampled=sampled,
+                command_id=command_id,
+            )
+    except OperationalError:
+        if prepared is None:
+            raise
+        async with async_write_transaction(pool) as conn:
+            _ = await lock_owner(conn, incarnation.agent_id)
+            receipt = await read_lifecycle_receipt(conn, prepared[0], incarnation)
+        if receipt is None:
+            raise
+        prepared = prepared[0], receipt, prepared[2]
+    if prepared is None:
+        return None
+    _, applied, terminate_event = prepared
+    if terminate_event is not None:
+        emit_prepared(terminate_event)
+    return applied
 
 
 async def admit_hosted_runtime(
@@ -357,11 +402,10 @@ async def admit_hosted_runtime(
     db: DatabaseLike,
     home: Path | None = None,
     resident: RuntimeIncarnation | None = None,
+    admission_attempt_id: UUID | None = None,
 ) -> RuntimeIncarnation | None:
-    from base.agents.recovery.breaker import admit_pending_wake_locked
-
     _ = db
-    recorded: list[Event] = []
+    prepared: tuple[UUID, RuntimeIncarnation, Event] | None = None
     with ExitStack() as local:
         marker = None
         if home is not None:
@@ -371,47 +415,77 @@ async def admit_hosted_runtime(
                 )
             except BlockingIOError:
                 return None
-        async with async_write_transaction(pool) as conn:
-            if await lock_launchable_placement(conn, agent_id, machine, marker) is None:
-                return None
-            row = await lock_owner(conn, agent_id)
-            if row is None or row.machine != machine or row.status not in ("idling", "running"):
-                return None
-            if not await admit_pending_wake_locked(conn, agent_id):
-                return None
-            claimed = await (
-                await conn.execute(
-                    "UPDATE agents_meta m SET status='running', runtime_owner=%s, "
-                    "runtime_generation = CASE WHEN m.runtime_owner = %s "
-                    "AND m.runtime_generation IS NOT NULL "
-                    "THEN m.runtime_generation ELSE gen_random_uuid() END, "
-                    "last_admission_at = clock_timestamp(), "
-                    "last_launch_failure_reason = NULL, last_launch_failure_at = NULL, "
-                    "harness_exit_code = NULL, harness_exit_at = NULL "
-                    "WHERE m.id = %s RETURNING m.runtime_generation",
-                    (owner, owner, agent_id),
+        try:
+            async with async_write_transaction(pool) as conn:
+                if await lock_launchable_placement(conn, agent_id, machine, marker) is None:
+                    return None
+                row = await lock_owner(conn, agent_id)
+                if admission_attempt_id is not None:
+                    receipt = await read_admission_receipt(conn, agent_id, owner, admission_attempt_id)
+                    if receipt is not None:
+                        return receipt
+                if row is None or row.machine != machine or row.status not in ("idling", "running"):
+                    return None
+                prepared = await _admit_locked(
+                    conn, agent_id, owner, row, resident, admission_attempt_id
                 )
-            ).fetchone()
-            if claimed is None or not isinstance(claimed[0], UUID):
-                raise TypeError("runtime admission did not return a generation")
-            lease = await _grant_write_lease(conn, agent_id, owner, row, resident)
-            incarnation = RuntimeIncarnation(agent_id, claimed[0], owner, lease)
-            admitted_event = prepare_event_log(
-                event_type="status_change",
-                agent_id=agent_id,
-                source="system",
-                payload={
-                    **admitted_payload(row.status),
-                    **({"write_lease_id": str(lease.id)} if lease is not None else {}),
-                },
-            )
-            recorded.append(await record_audit_async(conn, admitted_event))
-    for event in recorded:
-        emit_prepared(event)
+        except OperationalError:
+            if prepared is None:
+                raise
+            async with async_write_transaction(pool) as conn:
+                if await lock_launchable_placement(conn, agent_id, machine, marker) is None:
+                    return None
+                receipt = await read_admission_receipt(conn, agent_id, owner, prepared[0])
+            if receipt is None:
+                raise
+            prepared = prepared[0], receipt, prepared[2]
+    if prepared is None:
+        return None
+    _, incarnation, event = prepared
+    emit_prepared(event)
     logger.info(
         "hosted runtime admitted", agent_id=agent_id, generation=str(incarnation.generation)
     )
     return incarnation
+
+
+async def _admit_locked(
+    conn: AsyncConnectionLike,
+    agent_id: int,
+    owner: UUID,
+    row: LockedOwner,
+    resident: RuntimeIncarnation | None,
+    admission_attempt_id: UUID | None,
+) -> tuple[UUID, RuntimeIncarnation, Event] | None:
+    from base.agents.recovery.breaker import admit_pending_wake_locked
+
+    if not await admit_pending_wake_locked(conn, agent_id):
+        return None
+    claimed = await (
+        await conn.execute(
+            "UPDATE agents_meta m SET status='running', runtime_owner=%s, "
+            "runtime_generation = CASE WHEN m.runtime_owner = %s "
+            "AND m.runtime_generation IS NOT NULL "
+            "THEN m.runtime_generation ELSE gen_random_uuid() END, "
+            "last_admission_at = clock_timestamp(), "
+            "last_launch_failure_reason = NULL, last_launch_failure_at = NULL, "
+            "harness_exit_code = NULL, harness_exit_at = NULL "
+            "WHERE m.id = %s RETURNING m.runtime_generation, COALESCE(%s::uuid, gen_random_uuid())",
+            (owner, owner, agent_id, admission_attempt_id),
+        )
+    ).fetchone()
+    if claimed is None or not isinstance(claimed[0], UUID) or not isinstance(claimed[1], UUID):
+        raise TypeError("runtime admission did not return a generation and attempt ID")
+    generation, attempt_id = claimed[0], claimed[1]
+    lease = await _grant_write_lease(conn, agent_id, owner, row, resident)
+    incarnation = RuntimeIncarnation(agent_id, generation, owner, lease)
+    event = prepare_event_log(
+        event_type="status_change",
+        agent_id=agent_id,
+        source="system",
+        payload=admitted_payload(row.status) | admission_receipt_payload(attempt_id, incarnation),
+    )
+    return attempt_id, incarnation, await record_audit_async(conn, event)
 
 
 async def _grant_write_lease(

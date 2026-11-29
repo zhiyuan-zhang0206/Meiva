@@ -1,0 +1,152 @@
+# meiva:link agent/ownership/README.md
+
+from dataclasses import dataclass
+from uuid import UUID
+
+from psycopg.rows import class_row
+from psycopg.types.json import Jsonb
+
+from agent.ownership.lifecycle_plan import AppliedLifecycle, HarnessSwitch, lifecycle_kind
+from base.agents.messages.termination_notice import AncestorTerminationNotice
+from base.db.protocols import AsyncConnectionLike
+from base.native_process.runtime_incarnation import RuntimeIncarnation, RuntimeWriteLease
+
+
+def admission_receipt_payload(
+    attempt_id: UUID, incarnation: RuntimeIncarnation
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "admission_attempt_id": str(attempt_id),
+        "runtime_owner": str(incarnation.owner),
+        "runtime_generation": str(incarnation.generation),
+    }
+    lease = incarnation.write_lease
+    if lease is not None:
+        payload.update(
+            write_lease_id=str(lease.id),
+            write_lease_machine=lease.machine,
+            write_lease_harness=lease.harness,
+            write_lease_epoch=lease.epoch,
+            write_lease_session_id=lease.session_id,
+            runtime_activation_version=lease.activation_version,
+        )
+    return payload
+
+
+@dataclass(frozen=True)
+class _AdmissionReceipt:
+    generation: UUID
+    lease_id: UUID | None
+    machine: str
+    harness: str
+    epoch: int | None
+    session_id: str | None
+    activation_version: int
+
+
+async def read_admission_receipt(
+    conn: AsyncConnectionLike, agent_id: int, owner: UUID, attempt_id: UUID
+) -> RuntimeIncarnation | None:
+    async with conn.cursor(row_factory=class_row(_AdmissionReceipt)) as cur:
+        _ = await cur.execute(
+            "SELECT (attributes->>'runtime_generation')::uuid AS generation, "
+            "(attributes->>'write_lease_id')::uuid AS lease_id, "
+            "attributes->>'write_lease_machine' AS machine, "
+            "attributes->>'write_lease_harness' AS harness, "
+            "(attributes->>'write_lease_epoch')::int AS epoch, "
+            "attributes->>'write_lease_session_id' AS session_id, "
+            "(attributes->>'runtime_activation_version')::int AS activation_version "
+            "FROM audit_events WHERE agent_id=%s AND event_name='status_change' "
+            "AND attributes->>'runtime_owner'=%s AND attributes->>'admission_attempt_id'=%s",
+            (agent_id, str(owner), str(attempt_id)),
+        )
+        row = await cur.fetchone()
+    if row is None:
+        return None
+    lease = None
+    if row.lease_id is not None:
+        lease = RuntimeWriteLease(
+            row.lease_id,
+            row.machine,
+            row.harness,
+            row.epoch,
+            row.session_id,
+            row.activation_version,
+        )
+    return RuntimeIncarnation(agent_id, row.generation, owner, lease)
+
+
+def _release_identity(incarnation: RuntimeIncarnation) -> dict[str, str]:
+    lease = incarnation.write_lease
+    if lease is not None:
+        return {"released_write_lease_id": str(lease.id)}
+    return {
+        "released_runtime_owner": str(incarnation.owner),
+        "released_runtime_generation": str(incarnation.generation),
+    }
+
+
+async def record_lifecycle_receipt(
+    conn: AsyncConnectionLike,
+    command_id: int,
+    incarnation: RuntimeIncarnation,
+    applied: AppliedLifecycle,
+) -> None:
+    payload: dict[str, object] = {**_release_identity(incarnation)}
+    payload["lifecycle_receipt"] = {
+        "shell_cutoff": applied.shell_cutoff,
+        "previous_harness": applied.switch.old if applied.switch else None,
+        "target_harness": applied.switch.new if applied.switch else None,
+        "ancestor_id": applied.ancestor_notification.ancestor_id
+        if applied.ancestor_notification
+        else None,
+        "ancestor_inbound_id": applied.ancestor_notification.inbound_id
+        if applied.ancestor_notification
+        else None,
+    }
+    _ = await conn.execute(
+        "UPDATE inbound_messages SET payload=COALESCE(payload,'{}'::jsonb)||%s WHERE id=%s",
+        (Jsonb(payload), command_id),
+    )
+
+
+@dataclass(frozen=True)
+class _LifecycleReceipt:
+    kind: str
+    shell_cutoff: int | None
+    previous_harness: str | None
+    target_harness: str | None
+    ancestor_id: int | None
+    ancestor_inbound_id: int | None
+
+    def applied(self, agent_id: int) -> AppliedLifecycle:
+        switch = None
+        if self.previous_harness is not None and self.target_harness is not None:
+            switch = HarnessSwitch(self.previous_harness, self.target_harness)
+        notification = None
+        if self.ancestor_id is not None and self.ancestor_inbound_id is not None:
+            notification = AncestorTerminationNotice(self.ancestor_id, self.ancestor_inbound_id)
+        return AppliedLifecycle(
+            lifecycle_kind(self.kind), agent_id, self.shell_cutoff, switch, notification
+        )
+
+
+async def read_lifecycle_receipt(
+    conn: AsyncConnectionLike,
+    command_id: int,
+    incarnation: RuntimeIncarnation,
+) -> AppliedLifecycle | None:
+    async with conn.cursor(row_factory=class_row(_LifecycleReceipt)) as cur:
+        _ = await cur.execute(
+            "SELECT kind, (payload->'lifecycle_receipt'->>'shell_cutoff')::bigint AS shell_cutoff, "
+            "payload->'lifecycle_receipt'->>'previous_harness' AS previous_harness, "
+            "payload->'lifecycle_receipt'->>'target_harness' AS target_harness, "
+            "(payload->'lifecycle_receipt'->>'ancestor_id')::bigint AS ancestor_id, "
+            "(payload->'lifecycle_receipt'->>'ancestor_inbound_id')::bigint AS ancestor_inbound_id "
+            "FROM inbound_messages WHERE id=%s AND agent_id=%s AND status='done' "
+            "AND kind IN ('restart','terminate') "
+            "AND payload ? 'lifecycle_receipt' AND payload @> %s",
+            (command_id, incarnation.agent_id, Jsonb(_release_identity(incarnation))),
+        )
+        row = await cur.fetchone()
+    return None if row is None else row.applied(incarnation.agent_id)

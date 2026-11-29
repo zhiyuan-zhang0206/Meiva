@@ -16,10 +16,18 @@ from langchain_core.messages import BaseMessage, ToolMessage
 
 from agent.db import claim_inbound_batch
 from agent.ownership.hosted import admit_hosted_runtime
+from base.agents.context import MeivaContext
 from base.agents.incarnation.restart_transition import RestartTransition
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
+from base.db.tests.lost_ack import AsyncLostAckPool
 from base.log.tests.log_records import LogRecords
 from base.native_process.stop_timing import INTERRUPT_POLL_S
+from services.agent_runner.agent_host.invocation import (
+    InvocationHooks,
+    PendingWorkResult,
+    TurnCheckpoints,
+    finish_completed_invocation,
+)
 from services.agent_runner.agent_host.tests.lifecycle.restart_cluster import Cluster
 from services.agent_runner.agent_host.tests.lifecycle.restart_cluster import cluster as cluster
 from services.agent_runner.agent_host.tests.lifecycle.scripted_model import Script, Step
@@ -220,6 +228,43 @@ async def test_the_host_wakes_the_resumed_turn_without_waiting_for_a_scan(
     assert not any("half a sentence" in str(m.content) for m in messages)
     assert sum("while your turn was unfinished" in str(m.content) for m in script.histories[1]) == 1
     await host.close()
+
+
+async def test_committed_restart_with_lost_ack_still_schedules_inline_resume(
+    cluster: Cluster, tmp_path: pathlib.Path
+) -> None:
+    agent_id, _ = cluster.spawn(chat=None, steps=[Step(text="resumed")])
+    incarnation = await admit_hosted_runtime(
+        cluster.pool, agent_id, cluster.machine.name(), uuid4(), db=cluster.database
+    )
+    assert incarnation is not None
+    _ = cluster.send(agent_id, "", kind="restart")
+    assert await claim_inbound_batch(cluster.pool, agent_id, incarnation=incarnation)
+    host = await cluster.host()
+    wake: list[int] = []
+    try:
+        outcome = await finish_completed_invocation(
+            AsyncLostAckPool(cluster.pool),
+            TurnCheckpoints(host.checkpointer, host.host._graph),
+            agent_id,
+            MeivaContext(original_incarnation=incarnation),
+            PendingWorkResult(
+                {"exit_requested": False, "restart_requested": True, "halted": False},
+                checkpoint_flushed=True,
+                trace_attached=True,
+            ),
+            InvocationHooks(
+                drop_agent=host.host.drop_agent,
+                wake_resumed=wake.append,
+                home=tmp_path,
+                bus=cluster.bus,
+            ),
+        )
+    finally:
+        await host.close()
+    assert outcome is not None and not outcome.exited
+    assert wake == [agent_id]
+    assert len(_notes(cluster, agent_id)) == 1
 
 
 # meiva:note

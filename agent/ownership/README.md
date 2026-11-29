@@ -8,7 +8,10 @@ inbox, lifecycle or audit operation carries the admission it started under.
 ## Admission and writes
 
 `admit_hosted_runtime()` locks the owner, checks placement and the recovery
-breaker, and records the admission and its lease ID in the same transaction.
+breaker, and records the admission attempt ID and complete runtime token in the
+same transaction. An unknown commit is resolved against that record on a fresh
+connection. Replaying the same attempt returns its original token, even if a
+subsequent grant has already superseded it.
 Returning the foreground slot sets the row to `idling`. When the same external
 session is resident and the route still matches, it can borrow the slot again
 using its existing lease. A fresh grant always generates a new UUID. Changing
@@ -21,8 +24,10 @@ The [transaction fence](../../base/agents/incarnation/write_lease.py) takes the
 owner row before the active epoch and session binding. Each operation uses that
 connection for its write. Acquire checkpoint and pending-write locks before
 inbox/control locks, then append the audit rows. Sample source extents and join
-a retiring session outside the transaction. A late callback fails against its
-original lease, including on the same boot and generation.
+a retiring session outside the transaction. The immediate harness switch
+rechecks the sampled owner and route before changing the epoch. The host binds
+provider reports to the bridge's original token and wakes the inbox after commit.
+Reports from a revoked lease remain local, including after a same-boot regrant.
 
 The [forward migration](../../base/deploy/schema/docs/migrations.md#forward-migrations-during-a-mixed-version-rollout)
 adds the nullable lease, activation version and revocation trigger. Existing admissions retain the
@@ -58,8 +63,10 @@ ends the turn. `apply_hosted_lifecycle` then fences on the incarnation's
 generation, owner and lease, executes the command and marks it done in **one
 transaction**: restart idles the row and releases its runtime identity, so the
 next admission mints a new generation; terminate writes `terminated`, keeps the
-generation and owner as historical identity and closes every open terminate of the agent. No pointer, target,
-applied or observed stage exists, so no command can be left half applied. A
+generation and owner as historical identity and closes every open terminate of
+the agent. The applied command holds the release receipt, keyed by command ID
+and the original lease. After an unknown commit it restores the harness switch,
+shell cutoff and ancestor notification that drive post-commit work. A
 command claimed by a host that died before applying is claimed again by the
 replacement. Resurrection closes every older open command as superseded, so a
 restart or terminate queued in the previous life cannot act on the next.

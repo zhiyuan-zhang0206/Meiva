@@ -1,5 +1,7 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import psycopg
 import pytest
@@ -148,3 +150,54 @@ def test_the_extent_is_the_length_of_the_record_file_the_session_record_names(
     record.write_text(json.dumps({"type": "user"}) + "\n", encoding="utf-8")
 
     assert read(41, "claude_code") == RecordExtent("sess-1", record.stat().st_size)
+
+
+@pytest.mark.parametrize("route_changed", [False, True])
+def test_immediate_switch_samples_without_owner_lock(
+    db_conn: psycopg.Connection,
+    db_pool: ConnectionPool,
+    lifecycle_agent_id: int,
+    model_catalog: ModelCatalog,
+    route_changed: bool,
+) -> None:
+    agent_id = lifecycle_agent_id
+    entered, release = Event(), Event()
+
+    def extent_reader(_agent_id: int, _harness: str) -> None:
+        entered.set()
+        assert release.wait(5)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        run = executor.submit(
+            update_harness_transition_meta_blocking,
+            db_pool,
+            agent_id,
+            "codex",
+            RestartAgentRequest(source="user", message="switch"),
+            model_catalog,
+            extent_reader,
+        )
+        try:
+            assert entered.wait(5)
+            with db_conn.transaction():
+                assert db_conn.execute(
+                    "SELECT id FROM agents_meta WHERE id=%s FOR UPDATE NOWAIT", (agent_id,)
+                ).fetchone() == (agent_id,)
+                if route_changed:
+                    _ = db_conn.execute(
+                        "UPDATE agent_harness_epochs SET session_id='concurrent-binding' "
+                        "WHERE agent_id=%s AND ended_at IS NULL",
+                        (agent_id,),
+                    )
+        finally:
+            release.set()
+        if route_changed:
+            with pytest.raises(ValueError, match="changed while sampling"):
+                run.result(timeout=5)
+        else:
+            run.result(timeout=5)
+
+    assert db_conn.execute(
+        "SELECT harness FROM agents_meta WHERE id=%s", (agent_id,)
+    ).fetchone() == ("meiva" if route_changed else "codex",)
+    db_conn.commit()

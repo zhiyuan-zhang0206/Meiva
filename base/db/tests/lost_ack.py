@@ -1,9 +1,10 @@
-from collections.abc import Generator
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Generator
+from contextlib import asynccontextmanager, contextmanager
 from typing import Any
 
 import psycopg
 
+from base.db.protocols import AsyncConnectionLike, AsyncPool
 from base.db.transaction import ConnectionSource
 
 
@@ -30,3 +31,17 @@ class LostAckPool:
             yield conn
         if this == self._lose_on:
             raise psycopg.OperationalError(self._message)
+
+
+class AsyncLostAckPool:
+    def __init__(self, pool: AsyncPool) -> None:
+        self._pool = pool
+        self.lost = False
+
+    @asynccontextmanager
+    async def connection(self, timeout: float | None = None) -> AsyncGenerator[AsyncConnectionLike]:
+        async with self._pool.connection(timeout=timeout) as conn:
+            yield conn
+        if not self.lost:
+            self.lost = True
+            raise psycopg.OperationalError("lost acknowledgement after commit")
