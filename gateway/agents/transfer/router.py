@@ -41,6 +41,7 @@ from gateway.agents.transfer.rows import (
     TargetGateRow,
     UploadBatchRow,
 )
+from gateway.agents.transfer.scheduled import schedule_transfer
 from gateway.agents.transfer.transfer_plan import (
     AgentRowFacts,
     AgentTransferSnapshot,
@@ -58,6 +59,7 @@ from gateway.agents.transfer.transfer_plan import (
 )
 from gateway.http.auth.request_principal import AuthPrincipal
 from ops.agent_transfer import (
+    WorkspaceTransferBundleRequiredError,
     WorkspaceTransferConflictError,
     WorkspaceTransferCorruptError,
     WorkspaceTransferLimits,
@@ -398,6 +400,8 @@ async def _dispatch_transfer(
     except ClusterOpFailed as exc:
         reason = exc.result.get("reason")
         detail = str(exc.result.get("error") or f"Transfer {kind} failed on {machine!r}")
+        if reason == WorkspaceTransferBundleRequiredError.reason:
+            raise WorkspaceTransferBundleRequiredError(detail) from exc
         status = {"transfer_too_large": 413, "transfer_conflict": 409}.get(str(reason), 502)
         raise HTTPException(status, detail) from exc
 
@@ -451,18 +455,21 @@ async def _prepare_cutover(
     if ticket.action == "stage":
         if ticket.source_digest is None:
             raise CutoverConflictError("Staging claim has no sealed source digest")
-        await _dispatch_transfer(
-            deps,
-            "workspace_transfer_import",
-            ticket.to_machine,
-            WorkspaceTransferImportPayload(
-                agent_id=agent_id,
-                transfer_id=transfer_id,
-                bundle_bytes=0,
-                bundle_sha256=ticket.source_digest,
-            ),
-            timeout_s=_IMPORT_TIMEOUT_S,
-        )
+        try:
+            _ = await _dispatch_transfer(
+                deps,
+                "workspace_transfer_import",
+                ticket.to_machine,
+                WorkspaceTransferImportPayload(
+                    agent_id=agent_id,
+                    transfer_id=transfer_id,
+                    bundle_bytes=0,
+                    bundle_sha256=ticket.source_digest,
+                ),
+                timeout_s=_IMPORT_TIMEOUT_S,
+            )
+        except WorkspaceTransferBundleRequiredError:
+            await _stage_source_export(deps, ticket)
         return
     if ticket.staging_digest is not None:
         return
@@ -483,6 +490,11 @@ async def _prepare_cutover(
             ticket.to_machine,
             WorkspaceTransferPreparePayload(agent_id=agent_id, transfer_id=transfer_id),
         )
+    await _stage_source_export(deps, ticket)
+
+
+async def _stage_source_export(deps: TransferDeps, ticket: TransferResult) -> None:
+    agent_id, transfer_id = ticket.agent_id, ticket.transfer_id
     source_url = await asyncio.to_thread(_source_url, deps.db_pool, ticket.from_machine)
     bundle = await _fetch_source_export(
         source_url,
@@ -497,6 +509,8 @@ async def _prepare_cutover(
         transfer_id=transfer_id,
         limits=deps.limits,
     )
+    if ticket.source_digest is not None and digest != ticket.source_digest:
+        raise CutoverConflictError("Source export does not match the sealed digest")
     with deps.bundles.stage(transfer_id, bundle):
         raw = await _dispatch_transfer(
             deps,
@@ -665,9 +679,8 @@ async def execute_agent_transfer(
     principal: str,
     cutover_pool: ConnectionSource | None = None,
 ) -> TransferAgentResponse:
-    key = body.operation_key or new_uuid(deps.rng).hex
-    operation = Operation.of(principal, key, agent_id, body)
-    async with deps.bundles.operation(principal, key):
+    operation = Operation.of(principal, agent_id, body)
+    async with deps.bundles.operation(principal, operation.key):
         try:
             ticket = await asyncio.to_thread(operation.lookup, deps.db_pool)
             if ticket is None:
@@ -739,39 +752,20 @@ async def post_agent_transfer(
     at: str | None = Query(default=None, include_in_schema=False),
 ) -> TransferAgentResponse | JSONResponse:
     deps = transfer_deps(request)
-    if at is not None:
-        from gateway.agents.launch.scheduled_lifecycle import arm_appointment
-
-        if "source" not in await request.json():
-            raise HTTPException(422, "--at requires explicit source")
-        await precheck_agent_transfer(deps, agent_id=agent_id, body=body, allow_running=True)
-        command = [
-            "meiva",
-            "agents",
-            "transfer",
-            str(agent_id),
-            "--to",
-            body.to_machine,
-            "--source",
-            body.source,
-            "--scheduled-attempt",
-            f"--operation-key={body.operation_key or new_uuid(deps.rng).hex}",
-        ]
-        if body.message is not None:
-            command.extend(["--message", body.message])
-        receipt = await arm_appointment(
-            request,
-            agent_id,
-            action="transfer",
-            at=at,
-            source=body.source,
-            message=body.message,
-            command=command,
-        )
-        return JSONResponse(receipt)
-    return await execute_agent_transfer(
-        deps, agent_id=agent_id, body=body, principal=_principal(request)
+    principal = _principal(request)
+    if at is None:
+        return await execute_agent_transfer(deps, agent_id=agent_id, body=body, principal=principal)
+    receipt = await schedule_transfer(
+        request,
+        agent_id,
+        body,
+        at,
+        principal,
+        precheck=lambda: precheck_agent_transfer(
+            deps, agent_id=agent_id, body=body, allow_running=True
+        ),
     )
+    return JSONResponse(receipt)
 
 
 @router.post("/api/agents/{agent_id}/transfer/scheduled-attempt", include_in_schema=False)

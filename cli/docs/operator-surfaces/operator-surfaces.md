@@ -16,11 +16,12 @@
   `shell:N`, `watcher:N`, or `schedule:N`;
   [external caller provenance](../../../base/agents/messages/docs/external_caller.md)).
   `restart`, `resurrect`, `terminate`, `kill` and `transfer --to MACHINE` require
-  `--message TEXT | --no-message` (blank `--message` exits 2 at parse); `interrupt` requires
+  `--message TEXT | --no-message` (blank `--message` exits 2 at parse). Transfer also
+  requires a caller-chosen `--operation-key KEY` before submission. `interrupt` requires
   `--message TEXT` (and `--source`) and `compact` takes neither. `transfer` relocates an `idling` or `terminated`
   native agent and its workspace across machines and refuses running agents with
-  409. The CLI prints the transfer operation key before sending the request. After a lost
-  response, repeat the same transfer with `--operation-key KEY` to recover its result
+  409. Retain the key before sending. After a lost response, repeat the same transfer with
+  the original `--operation-key KEY` to recover its result
   ([agent transfer](../../../gateway/agents/docs/agent-transfer.md)).
 - `meiva questions list/answer/skip`: the gateway settles all of an agent's open questions in one
   submission, so `answer --agent N` takes one `--answer ID=TEXT` (a numbered reply) or `--skip ID`

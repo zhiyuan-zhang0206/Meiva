@@ -17,7 +17,7 @@ import uuid
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import psutil
@@ -305,6 +305,7 @@ def test_transfer_idling_agent_moves_workspace_and_resurrects_on_target(
             "to_machine": "runner-b",
             "source": "user",
             "message": "Relocating Output owner to company-mini",
+            "operation_key": "idling-transfer",
         },
     )
     assert resp.status_code == 200, resp.text
@@ -336,7 +337,7 @@ def test_transfer_terminated_agent_without_workspace_resurrects_on_target(
 
     resp = two_runners.client.post(
         f"/api/agents/{agent_id}/transfer",
-        json={"to_machine": "runner-b"},
+        json={"to_machine": "runner-b", "operation_key": "terminated-transfer"},
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["agent_status"] == "idling"
@@ -391,7 +392,7 @@ def test_transfer_fails_closed_when_a_live_pty_outlives_an_unreachable_service(
         before_export = int(counter.read_text(encoding="utf-8"))
         response = two_runners.client.post(
             f"/api/agents/{agent_id}/transfer",
-            json={"to_machine": "runner-b"},
+            json={"to_machine": "runner-b", "operation_key": "pty-down"},
         )
 
         assert response.status_code == 503, response.text
@@ -420,7 +421,7 @@ def test_transfer_refuses_running_agents(
 
     r_run = two_runners.client.post(
         f"/api/agents/{running_id}/transfer",
-        json={"to_machine": "runner-b"},
+        json={"to_machine": "runner-b", "operation_key": "running-transfer"},
     )
     assert r_run.status_code == 409
     assert "currently running" in r_run.json()["detail"]
@@ -478,7 +479,7 @@ def test_transfer_reports_an_external_session_whose_transcript_cannot_move(
 
     resp = two_runners.client.post(
         f"/api/agents/{codex_id}/transfer",
-        json={"to_machine": "runner-b"},
+        json={"to_machine": "runner-b", "operation_key": "missing-codex-transcript"},
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["status"] == "transferred"
@@ -500,19 +501,19 @@ def test_transfer_refuses_invalid_or_paused_targets(
 
     r_same = two_runners.client.post(
         f"/api/agents/{settled_id}/transfer",
-        json={"to_machine": "runner-a"},
+        json={"to_machine": "runner-a", "operation_key": "same-agent"},
     )
     assert r_same.status_code == 409 and "already on machine" in r_same.json()["detail"]
 
     r_unknown = two_runners.client.post(
         f"/api/agents/{settled_id}/transfer",
-        json={"to_machine": "ghost-box"},
+        json={"to_machine": "ghost-box", "operation_key": "invalid-agent"},
     )
     assert r_unknown.status_code == 404
 
     r_missing_agent = two_runners.client.post(
         "/api/agents/999999/transfer",
-        json={"to_machine": "runner-b"},
+        json={"to_machine": "runner-b", "operation_key": "missing-agent"},
     )
     assert r_missing_agent.status_code == 404
 
@@ -520,7 +521,7 @@ def test_transfer_refuses_invalid_or_paused_targets(
     db_conn.commit()
     r_paused = two_runners.client.post(
         f"/api/agents/{settled_id}/transfer",
-        json={"to_machine": "runner-b"},
+        json={"to_machine": "runner-b", "operation_key": "paused-agent"},
     )
     assert r_paused.status_code == 409 and "paused" in r_paused.json()["detail"]
 
@@ -539,7 +540,7 @@ def test_transfer_refuses_an_over_budget_workspace_and_reports_both_axes(
 
     resp = two_runners.client.post(
         f"/api/agents/{agent_id}/transfer",
-        json={"to_machine": "runner-b"},
+        json={"to_machine": "runner-b", "operation_key": "workspace-budget"},
     )
 
     assert resp.status_code == 413, resp.text
@@ -598,6 +599,56 @@ def test_self_transfer_appointment_has_no_submission_wake(
     assert db_conn.execute(
         "SELECT machine,status FROM agents_meta WHERE id=%s", (agent_id,)
     ).fetchone() == ("runner-a", status)
+
+
+@pytest.mark.parametrize("relative", [False, True])
+def test_transfer_appointment_replays_original_schedule(
+    two_runners: TwoRunnerCluster, db_conn: psycopg.Connection, relative: bool
+) -> None:
+    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="terminated")
+    at = "+60s" if relative else (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+    url = f"/api/agents/{agent_id}/transfer"
+    body = {
+        "source": f"agent:{agent_id}",
+        "to_machine": "runner-b",
+        "operation_key": "appointment-retry",
+    }
+    with ThreadPoolExecutor(max_workers=2) as clients:
+        submissions = [
+            clients.submit(two_runners.client.post, url, params={"at": at}, json=body)
+            for _ in range(2)
+        ]
+        first, retry = (submission.result() for submission in submissions)
+    assert first.status_code == 200, first.text
+    assert retry.status_code == 200, retry.text
+    assert retry.json() == first.json()
+
+    moved = two_runners.client.post(url, json={**body, "operation_key": "move-before-retry"})
+    assert moved.status_code == 200, moved.text
+    after_move = two_runners.client.post(url, params={"at": at}, json=body)
+    assert after_move.status_code == 200, after_move.text
+    assert after_move.json() == first.json()
+
+    changed = two_runners.client.post(url, params={"at": "+61s"}, json=body)
+    assert changed.status_code == 409, changed.text
+    assert "different" in changed.json()["detail"]
+    assert db_conn.execute(
+        "SELECT count(*) FROM schedules WHERE name LIKE %s", (f"transfer-{agent_id}-%",)
+    ).fetchone() == (1,)
+
+
+@pytest.mark.parametrize("at", [None, "+60s"])
+def test_transfer_requires_a_caller_operation_key(
+    two_runners: TwoRunnerCluster, db_conn: psycopg.Connection, at: str | None
+) -> None:
+    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="terminated")
+    response = two_runners.client.post(
+        f"/api/agents/{agent_id}/transfer",
+        params={"at": at} if at is not None else None,
+        json={"source": f"agent:{agent_id}", "to_machine": "runner-b"},
+    )
+    assert response.status_code == 422, response.text
+    assert "operation_key" in response.text
 
 
 @pytest.mark.parametrize("status", ["idling", "terminated"])
@@ -717,7 +768,8 @@ def test_legacy_export_refuses_cutover_before_a_delayed_allocation(
                         )
                     assert delayed.accepted.wait(timeout=5)
                     response = two_runners.client.post(
-                        f"/api/agents/{agent_id}/transfer", json={"to_machine": "runner-b"}
+                        f"/api/agents/{agent_id}/transfer",
+                        json={"to_machine": "runner-b", "operation_key": "legacy-pty"},
                     )
                     assert response.status_code == 409, response.text
                     assert "atomic shell fence" in response.text

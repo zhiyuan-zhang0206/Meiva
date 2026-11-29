@@ -7,7 +7,10 @@ from typing import Literal
 import psycopg
 
 from base.db.transaction import ConnectionSource, write_transaction
-from ops.agent_transfer.errors import WorkspaceTransferConflictError
+from ops.agent_transfer.errors import (
+    WorkspaceTransferBundleRequiredError,
+    WorkspaceTransferConflictError,
+)
 from ops.agent_transfer.results import (
     Placement,
     TransferResult,
@@ -100,7 +103,7 @@ def _acquire(
     action: TransferAction,
     machine: str,
     generation: str | None,
-) -> TransferResult:
+) -> tuple[TransferResult, bool]:
     require_transfer_schema(conn)
     placement = lock_placement(conn, agent_id)
     ticket = require_result(conn, transfer_id, agent_id)
@@ -114,6 +117,16 @@ def _acquire(
         is not None
     ):
         raise WorkspaceTransferConflictError("A newer transfer has reserved this agent")
+    if action == "export" and ticket.action == "stage":
+        if (
+            not ticket.sealed
+            or not ticket.target_prepared
+            or ticket.source_digest is None
+            or ticket.source_cut != placement.session_index
+            or ticket.action_generation != ticket.expected_target_generation
+        ):
+            raise WorkspaceTransferConflictError("Stage has no matching immutable source export")
+        return ticket, False
     if ticket.action == action:
         # meiva:link gateway/agents/docs/agent-transfer.md
         if ticket.action_generation != generation and not (
@@ -127,7 +140,7 @@ def _acquire(
             "WHERE transfer_id = %s",
             (action, generation, transfer_id),
         )
-    return ticket
+    return ticket, True
 
 
 @contextmanager
@@ -142,7 +155,7 @@ def action_claim(
 ) -> Generator[TransferResult]:
     # meiva:link gateway/agents/docs/agent-transfer.md
     with write_transaction(pool) as conn:
-        ticket = _acquire(
+        ticket, owns_claim = _acquire(
             conn,
             agent_id=agent_id,
             transfer_id=transfer_id,
@@ -150,13 +163,20 @@ def action_claim(
             machine=machine,
             generation=generation,
         )
-    completed = False
+    if not owns_claim:
+        yield ticket
+        return
+    release_claim = action != "seal"
     try:
         yield ticket
-        completed = True
+    except WorkspaceTransferBundleRequiredError:
+        release_claim = False
+        raise
+    else:
+        release_claim = True
     finally:
         # meiva:link gateway/agents/docs/agent-transfer.md
-        if completed or action != "seal":
+        if release_claim:
             with write_transaction(pool) as conn:
                 _ = lock_placement(conn, agent_id)
                 _ = conn.execute(

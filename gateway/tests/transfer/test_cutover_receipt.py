@@ -40,7 +40,7 @@ def _prepared(
     request = TransferAgentRequest(to_machine="runner-b", operation_key=key)
     ticket = reserve_operation(
         pool,
-        Operation.of("cluster:administrator", key, agent_id, request),
+        Operation.of("cluster:administrator", agent_id, request),
         agent_id=agent_id,
         transfer_id=key,
         from_machine="runner-a",
@@ -153,9 +153,7 @@ async def test_real_disconnect_before_commit_cleans_only_its_staging(
             cutover_pool=DisconnectBeforeCommit(deps.db_pool),
         )
 
-    result = Operation.of(
-        "cluster:administrator", "disconnect-before-commit", agent_id, body
-    ).lookup(deps.db_pool)
+    result = Operation.of("cluster:administrator", agent_id, body).lookup(deps.db_pool)
     assert result is not None and result.state == "ABORTED"
     assert result.staging_digest == result.bound_staging_digest()
     assert _placement(db_conn, agent_id) == ("runner-a", "terminated", 0, None, True, True)

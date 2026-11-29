@@ -26,12 +26,16 @@ class Operation:
     digest: str
 
     @classmethod
-    def of(cls, principal: str, key: str, agent_id: int, body: TransferAgentRequest) -> Operation:
+    def of(
+        cls, principal: str, agent_id: int, body: TransferAgentRequest, *, at: str | None = None
+    ) -> Operation:
         args = body.model_dump(mode="json", exclude={"operation_key"})
+        if at is not None:
+            args["at"] = at
         digest = hashlib.sha256(
             json.dumps([agent_id, args], sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
-        return cls(principal, key, digest)
+        return cls(principal, body.operation_key, digest)
 
     def lookup(self, pool: ConnectionSource) -> TransferResult | None:
         with pool.connection() as conn:

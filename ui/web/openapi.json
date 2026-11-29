@@ -18083,23 +18083,17 @@
             "title": "Message"
           },
           "operation_key": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 128,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
             "title": "Operation Key"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "to_machine"
+          "to_machine",
+          "operation_key"
         ],
         "title": "TransferAgentRequest"
       },

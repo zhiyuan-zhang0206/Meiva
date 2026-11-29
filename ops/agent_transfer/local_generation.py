@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
-import os
-import re
 import shutil
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Literal
 
 from base import paths
+from base.agents.incarnation.workspace_generation import (
+    WORKSPACE_TRANSFER_ID,
+    WorkspaceGeneration,
+    lock_workspace_generation_marker,
+    read_workspace_generation,
+)
 from base.host.atomic_io import fsync_parent, write_bytes_atomic, write_text_atomic
 from ops.agent_transfer.archive_io import extract_verified_workspace, scan_workspace_tree
 from ops.agent_transfer.budget import (
@@ -25,15 +27,6 @@ from ops.agent_transfer.bundle_plan import decode_bundle, verify_disk_snapshot
 from ops.agent_transfer.errors import WorkspaceTransferConflictError, WorkspaceTransferCorruptError
 from ops.rpc_schemas.transfer import WorkspaceBundleManifest
 
-_TICKET = re.compile(r"[0-9a-f]{32}")
-
-
-@dataclass(frozen=True)
-class _Generation:
-    transfer_id: str
-    state: Literal["pending", "ready"]
-    harnesses: tuple[str, ...] = ()
-
 
 @dataclass(frozen=True)
 class LockedWorkspaceGeneration:
@@ -41,21 +34,13 @@ class LockedWorkspaceGeneration:
     marker: Path
     agent_id: int
 
-    def _journal(self) -> _Generation | None:
+    def _journal(self) -> WorkspaceGeneration | None:
         try:
-            lines = self.marker.read_text(encoding="ascii").splitlines()
-        except FileNotFoundError:
-            return None
-        if len(lines) < 2 or not _TICKET.fullmatch(lines[0]):
-            raise WorkspaceTransferCorruptError("invalid local workspace generation")
-        state = lines[1]
-        match state:
-            case "pending" | "ready":
-                return _Generation(lines[0], state, tuple(lines[2:]))
-            case _:
-                raise WorkspaceTransferCorruptError("invalid local workspace generation state")
+            return read_workspace_generation(self.marker)
+        except ValueError as exc:
+            raise WorkspaceTransferCorruptError(str(exc)) from exc
 
-    def _write(self, journal: _Generation) -> None:
+    def _write(self, journal: WorkspaceGeneration) -> None:
         lines = (journal.transfer_id, journal.state, *journal.harnesses)
         write_text_atomic(
             self.marker, "\n".join(lines) + "\n", encoding="ascii", mode=0o600, sync_parent=True
@@ -67,15 +52,10 @@ class LockedWorkspaceGeneration:
 
     def is_ready(self, transfer_id: str, *, harnesses: list[str] | None = None) -> bool:
         journal = self._journal()
-        return (
-            journal is not None
-            and journal.transfer_id == transfer_id
-            and journal.state == "ready"
-            and (harnesses is None or set(journal.harnesses) == set(harnesses))
-        )
+        return journal is not None and journal.matches_ready(transfer_id, harnesses=harnesses)
 
     def _ticket(self, transfer_id: str) -> Path:
-        if not _TICKET.fullmatch(transfer_id):
+        if not WORKSPACE_TRANSFER_ID.fullmatch(transfer_id):
             raise WorkspaceTransferCorruptError("invalid workspace transfer ticket")
         return self.workspace.parent / f".transfer-{self.agent_id}-{transfer_id}"
 
@@ -169,9 +149,9 @@ class LockedWorkspaceGeneration:
             raise WorkspaceTransferConflictError(
                 "target workspace generation changed since prepare"
             )
-        self._write(_Generation(transfer_id, "pending"))
+        self._write(WorkspaceGeneration(transfer_id, "pending"))
 
-    def _pending(self, transfer_id: str) -> _Generation:
+    def _pending(self, transfer_id: str) -> WorkspaceGeneration:
         journal = self._journal()
         if journal is None or journal.transfer_id != transfer_id or journal.state != "pending":
             raise WorkspaceTransferConflictError(
@@ -243,16 +223,10 @@ class LockedWorkspaceGeneration:
 
 @contextmanager
 def lock_workspace_generation(*, home: Path, agent_id: int) -> Generator[LockedWorkspaceGeneration]:
-    state = home / "transfer-generations"
-    state.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fsync_parent(state)
-    fd = os.open(state / f"{agent_id}.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with lock_workspace_generation_marker(home=home, agent_id=agent_id) as marker:
+        fsync_parent(marker.parent)
         yield LockedWorkspaceGeneration(
             workspace=paths.workspace_path(home, agent_id),
-            marker=state / str(agent_id),
+            marker=marker,
             agent_id=agent_id,
         )
-    finally:
-        os.close(fd)

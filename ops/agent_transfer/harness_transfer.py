@@ -14,15 +14,17 @@ import os
 import re
 import sqlite3
 from bisect import bisect_right
+from collections import Counter
 from collections.abc import Generator
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+from typing import TypeGuard
 
 from base import paths
 from base.host.atomic_io import fsync_parent, write_bytes_atomic
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.host.boundary.untyped import object_of
+from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness import encode_items
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord, record_from_payload
 from ops.agent_transfer.agy_transfer import apply_antigravity_transfer, collect_antigravity_files
@@ -31,12 +33,12 @@ from ops.rpc_schemas.transfer import HarnessTransferFile, HarnessTransferPayload
 
 _log = logging.getLogger(__name__)
 
-_CODEX_HISTORY_TABLES = (
-    "thread_turns",
-    "thread_items",
-    "thread_realtime_items",
-    "thread_history_projection_state",
-)
+_CODEX_HISTORY_TABLES = {
+    "thread_turns": ("thread_id", "turn_id"),
+    "thread_items": ("thread_id", "turn_id", "item_id"),
+    "thread_realtime_items": ("thread_id", "item_id"),
+    "thread_history_projection_state": ("thread_id",),
+}
 _CODEX_OFFSET_COLUMNS = (
     "rollout_byte_offset",
     "rollout_end_byte_offset",
@@ -103,17 +105,25 @@ def _codex_columns(cur: sqlite3.Cursor) -> list[str]:
     return [str(col[0]) for col in description]
 
 
-def _codex_row(columns: list[str], row: object) -> dict[str, object]:
-    if not isinstance(row, tuple):
+def _is_sqlite_row(row: object) -> TypeGuard[tuple[object, ...]]:
+    return isinstance(row, tuple)
+
+
+def _checked_sqlite_row(row: object) -> tuple[object, ...]:
+    if not _is_sqlite_row(row):
         raise TypeError("Codex SQLite query did not return a tuple")
-    return {name: row[index] for index, name in enumerate(columns)}
+    return row
+
+
+def _codex_row(columns: list[str], row: object) -> dict[str, object]:
+    return dict(zip(columns, _checked_sqlite_row(row), strict=True))
 
 
 def _collect_codex_thread_history(
     path: Path, session_id: str
-) -> dict[str, list[dict[str, object]]]:
+) -> dict[str, list[dict[str, object]]] | None:
     if not path.exists():
-        return {}
+        return None
     history: dict[str, list[dict[str, object]]] = {}
     with closing(_connect_codex_store(path, writable=False)) as conn, conn:
         _ = conn.execute("BEGIN")
@@ -131,7 +141,7 @@ def _collect_codex_thread_history(
             if not is_object_list(rows):
                 raise RuntimeError("Codex SQLite query did not return a list")
             history[table] = [_codex_row(columns, row) for row in rows]
-    return history if any(history.values()) else {}
+    return history
 
 
 def _query_codex_thread_row(path: Path, session_id: str) -> dict[str, object] | None:
@@ -243,9 +253,9 @@ def _seal_codex_session(
     extra["session_index_lines"] = [
         line.rstrip("\r") for line in index.split("\n") if _index_entry_id(line) == session_id
     ]
-    history = _collect_codex_thread_history(root / "thread_history_1.sqlite", session_id)
-    if history:
-        extra["thread_history"] = history
+    extra["thread_history"] = _collect_codex_thread_history(
+        root / "thread_history_1.sqlite", session_id
+    )
 
 
 # meiva:note
@@ -372,26 +382,83 @@ def _sqlite_column(column: str) -> str:
     return '"' + column.replace('"', '""') + '"'
 
 
-def _insert_codex_rows(
-    cur: sqlite3.Cursor,
-    table: str,
-    rows: list[dict[str, object]],
-    *,
-    update_thread: bool = False,
-) -> None:
-    _ = cur.execute(f"SELECT * FROM {table} LIMIT 0")  # noqa: S608
-    columns = _codex_columns(cur)
-    for row in rows:
-        names = [column for column in columns if column in row]
-        fields = ", ".join(map(_sqlite_column, names))
-        placeholders = ", ".join("?" for _ in names)
-        statement = f"INSERT INTO {table} ({fields}) VALUES ({placeholders})"  # noqa: S608
-        if update_thread:
-            assignments = ", ".join(
-                f"{key} = excluded.{key}" for key in map(_sqlite_column, names) if key != '"id"'
+@dataclass(frozen=True)
+class _CodexSqliteRows:
+    table: str
+    primary_key: tuple[str, ...]
+    rows: list[dict[str, object]]
+
+    @property
+    def columns(self) -> tuple[str, ...]:
+        return tuple(self.rows[0]) if self.rows else ()
+
+    @property
+    def session_column(self) -> str:
+        return self.primary_key[0]
+
+    def validate_schema(self, conn: sqlite3.Connection) -> None:
+        cur = conn.execute(
+            "SELECT name, pk FROM pragma_table_xinfo(?) WHERE hidden = 0 ORDER BY pk",
+            (self.table,),
+        )
+        schema = [_codex_row(["name", "pk"], row) for row in object_sequence(cur.fetchall())]
+        actual_key = tuple(col["name"] for col in schema if col["pk"] != 0)
+        if actual_key != self.primary_key:
+            raise WorkspaceTransferError(
+                f"Codex target table {self.table} requires primary key {self.primary_key}"
             )
+        columns = set(self.columns)
+        missing = columns - {col["name"] for col in schema}
+        if missing:
+            raise WorkspaceTransferError(
+                f"Codex target table {self.table} lacks writable columns {sorted(missing)}"
+            )
+        if self.rows and (
+            not columns.issuperset(self.primary_key)
+            or any(row.keys() != columns for row in self.rows)
+        ):
+            raise WorkspaceTransferCorruptError(f"Invalid Codex row columns for {self.table}")
+
+    def clear(self, conn: sqlite3.Connection, session_id: str) -> None:
+        _ = conn.execute(
+            f"DELETE FROM {self.table} WHERE {self.session_column} = ?",  # noqa: S608
+            (session_id,),
+        )
+
+    def insert(self, conn: sqlite3.Connection, *, upsert_thread: bool) -> None:
+        if not self.rows:
+            return
+        columns = self.columns
+        names = tuple(map(_sqlite_column, columns))
+        fields = ", ".join(names)
+        placeholders = ", ".join("?" for _ in names)
+        statement = f"INSERT OR ABORT INTO {self.table} ({fields}) VALUES ({placeholders})"  # noqa: S608
+        if upsert_thread:
+            assignments = ", ".join(f"{key} = excluded.{key}" for key in names if key != '"id"')
             statement += f" ON CONFLICT(id) DO UPDATE SET {assignments}"
-        _ = cur.execute(statement, [row[name] for name in names])
+        _ = conn.executemany(statement, (tuple(row[name] for name in columns) for row in self.rows))
+
+    def verify(self, conn: sqlite3.Connection, session_id: str) -> None:
+        columns = self.columns
+        fields = ", ".join(map(_sqlite_column, columns)) if columns else self.session_column
+        cur = conn.execute(
+            f"SELECT {fields} FROM {self.table} WHERE {self.session_column} = ?",  # noqa: S608
+            (session_id,),
+        )
+        actual = Counter(
+            _sqlite_values(_checked_sqlite_row(row)) for row in object_sequence(cur.fetchall())
+        )
+        expected = Counter(
+            _sqlite_values(tuple(row[name] for name in columns)) for row in self.rows
+        )
+        if actual != expected:
+            raise WorkspaceTransferError(
+                f"Codex target table {self.table} did not preserve its session rows"
+            )
+
+
+def _sqlite_values(row: tuple[object, ...]) -> tuple[tuple[type[object], object], ...]:
+    return tuple((type(value), value) for value in row)
 
 
 @dataclass(frozen=True)
@@ -442,77 +509,98 @@ def _write_codex_rollout(root: Path, rollout: _CodexRollout) -> None:
             break
 
 
-def _apply_codex_thread_row(
-    path: Path, row: dict[str, object], session_id: str, rollout: _CodexRollout, to_cwd: str
-) -> None:
-    if row.get("id") != session_id:
-        raise WorkspaceTransferCorruptError("Codex state row belongs to another thread")
-    values = {**row, "cwd": to_cwd, "rollout_path": str(rollout.path)}
-    with closing(_connect_codex_store(path, writable=True)) as conn, conn:
-        _ = conn.execute("PRAGMA synchronous = FULL")
-        _ = conn.execute("BEGIN IMMEDIATE")
-        _insert_codex_rows(conn.cursor(), "threads", [values], update_thread=True)
-
-
-def _apply_codex_thread_history(
-    path: Path, history: dict[str, object], session_id: str, rollout: _CodexRollout
+def _write_codex_store(
+    path: Path,
+    batches: list[_CodexSqliteRows],
+    session_id: str,
+    *,
+    upsert_thread: bool = False,
+    dry_run: bool,
 ) -> None:
     with closing(_connect_codex_store(path, writable=True)) as conn, conn:
         _ = conn.execute("PRAGMA synchronous = FULL")
+        _ = conn.execute("PRAGMA foreign_keys = ON")
         _ = conn.execute("BEGIN IMMEDIATE")
-        for table in _CODEX_HISTORY_TABLES:
-            if table not in history:
-                continue
-            raw = history[table]
-            if not is_object_list(raw):
-                raise WorkspaceTransferCorruptError("Codex thread history rows must be a list")
-            rows: list[dict[str, object]] = []
-            for row in raw:
-                if not is_object_dict(row) or row.get("thread_id") != session_id:
-                    raise WorkspaceTransferCorruptError(
-                        "Codex history row belongs to another thread"
-                    )
-                rows.append(rollout.relocate_history_row(row))
-            cur = conn.execute(f"DELETE FROM {table} WHERE thread_id = ?", (session_id,))  # noqa: S608
-            _insert_codex_rows(cur, table, rows)
+        for batch in batches:
+            batch.validate_schema(conn)
+        if not upsert_thread:
+            for batch in reversed(batches):
+                batch.clear(conn, session_id)
+        for batch in batches:
+            batch.insert(conn, upsert_thread=upsert_thread)
+        for batch in batches:
+            batch.verify(conn, session_id)
+        if dry_run:
+            conn.rollback()
+
+
+def _codex_history_batches(
+    history: object, session_id: str, rollout: _CodexRollout
+) -> list[_CodexSqliteRows]:
+    if history is None:
+        return []
+    if not is_object_dict(history) or history.keys() - _CODEX_HISTORY_TABLES.keys():
+        raise WorkspaceTransferCorruptError("Codex thread history declares invalid tables")
+    batches: list[_CodexSqliteRows] = []
+    for table, key in _CODEX_HISTORY_TABLES.items():
+        if table not in history:
+            continue
+        raw = history[table]
+        if not is_object_list(raw):
+            raise WorkspaceTransferCorruptError("Codex thread history rows must be a list")
+        rows: list[dict[str, object]] = []
+        for row in raw:
+            if not is_object_dict(row) or row.get("thread_id") != session_id:
+                raise WorkspaceTransferCorruptError("Codex history row belongs to another thread")
+            rows.append(rollout.relocate_history_row(row))
+        batches.append(_CodexSqliteRows(table, key, rows))
+    return batches
+
+
+def _restore_codex_sqlite(
+    root: Path,
+    payload: HarnessTransferPayload,
+    *,
+    session_id: str,
+    rollout: _CodexRollout,
+    to_cwd: str,
+    dry_run: bool,
+) -> None:
+    thread = payload.extra.get("thread_row")
+    if thread is not None:
+        if not is_object_dict(thread) or thread.get("id") != session_id:
+            raise WorkspaceTransferCorruptError("Codex state row belongs to another thread")
+        values = {**thread, "cwd": to_cwd, "rollout_path": str(rollout.path)}
+        _write_codex_store(
+            root / "state_5.sqlite",
+            [_CodexSqliteRows("threads", ("id",), [values])],
+            session_id,
+            upsert_thread=True,
+            dry_run=dry_run,
+        )
+    history = _codex_history_batches(payload.extra.get("thread_history"), session_id, rollout)
+    if history:
+        _write_codex_store(root / "thread_history_1.sqlite", history, session_id, dry_run=dry_run)
 
 
 def verify_target_harness_storage(home: Path, payload: HarnessTransferPayload) -> None:
     # meiva:link gateway/agents/docs/agent-transfer.md
     if payload.harness != "codex":
         return
-    root = home.parent / ".codex"
-    history = payload.extra.get("thread_history")
-    required: list[tuple[Path, set[str]]] = [
-        (root / "state_5.sqlite", {"threads"} if "thread_row" in payload.extra else set()),
-        (
-            root / "thread_history_1.sqlite",
-            set[str](_CODEX_HISTORY_TABLES).intersection(history)
-            if is_object_dict(history)
-            else set(),
-        ),
-    ]
-    for path, tables in required:
-        if tables:
-            try:
-                with closing(_connect_codex_store(path, writable=False)) as conn:
-                    missing = {
-                        table
-                        for table in tables
-                        if conn.execute(
-                            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-                            (table,),
-                        ).fetchone()
-                        is None
-                    }
-                if missing:
-                    raise WorkspaceTransferError(
-                        f"Codex target {path.name} lacks {sorted(missing)}"
-                    )
-            except sqlite3.Error as exc:
-                raise WorkspaceTransferError(
-                    f"Cannot inspect Codex target {path.name}: {exc}"
-                ) from exc
+    root = (home.parent / ".codex").resolve()
+    record = record_from_payload(payload.session_record, source="the transfer bundle")
+    session_id = record.session_id
+    if not session_id:
+        raise WorkspaceTransferCorruptError("Codex session id is invalid")
+    to_cwd = str(paths.workspace_path(home, record.agent_id))
+    from_cwd = record.cwd or str(payload.extra.get("from_cwd") or "")
+    rollout = _codex_rollout(root, payload, session_id, from_cwd, to_cwd)
+    try:
+        _restore_codex_sqlite(
+            root, payload, session_id=session_id, rollout=rollout, to_cwd=to_cwd, dry_run=True
+        )
+    except sqlite3.Error as exc:
+        raise WorkspaceTransferError(f"Cannot stage Codex session {session_id}: {exc}") from exc
 
 
 def _apply_codex_transfer(
@@ -525,28 +613,17 @@ def _apply_codex_transfer(
     session_id = payload.session_record.get("session_id")
     if not isinstance(session_id, str):
         raise WorkspaceTransferCorruptError("Codex session id is invalid")
-    thread = payload.extra.get("thread_row")
-    history = payload.extra.get("thread_history")
     lines = payload.extra.get("session_index_lines")
-    if (
-        (thread is not None and not is_object_dict(thread))
-        or (history is not None and not is_object_dict(history))
-        or (lines is not None and not is_object_list(lines))
-    ):
-        raise WorkspaceTransferCorruptError("Codex bundle contains an invalid session component")
+    if lines is not None and not is_object_list(lines):
+        raise WorkspaceTransferCorruptError("Codex bundle contains an invalid session index")
     try:
         with _codex_session_lock(root, session_id):
             rollout = _codex_rollout(root, payload, session_id, from_cwd, to_cwd)
             _write_codex_rollout(root, rollout)
 
-            if thread is not None:
-                _apply_codex_thread_row(
-                    root / "state_5.sqlite", thread, session_id, rollout, to_cwd
-                )
-            if history is not None:
-                _apply_codex_thread_history(
-                    root / "thread_history_1.sqlite", history, session_id, rollout
-                )
+            _restore_codex_sqlite(
+                root, payload, session_id=session_id, rollout=rollout, to_cwd=to_cwd, dry_run=False
+            )
             if lines is not None:
                 _apply_codex_session_index(root, lines, session_id)
     except (OSError, UnicodeError, sqlite3.Error) as exc:

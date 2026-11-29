@@ -118,7 +118,8 @@ _HostGraph = CompiledStateGraph[BaseAgentState, MeivaContext, BaseAgentState, Ba
 class AgentHost:
     """Runs one agent's turns on demand, over shared machinery.
     `run_turn` is what `TurnScheduler` calls; the scheduler guarantees at most
-    one concurrent call per agent, so nothing here needs a per-agent lock.
+    one concurrent call per agent. Admission also takes the process-shared
+    workspace generation lock when competing with transfer actions.
     """
 
     def __init__(
@@ -257,7 +258,6 @@ class AgentHost:
                 default_model=self._policy.default_model,
             ):
                 return
-            self.stats.turns_started += 1
             incarnation = await admit_hosted_runtime(
                 self._control_pool,
                 agent_id,
@@ -276,6 +276,7 @@ class AgentHost:
                     why=refused.describe(),
                 )
                 return
+            self.stats.turns_started += 1
             outcome = TurnOutcome(exited=False, crashed=False)
             # Admission is durable before its optional live announce; every await
             # after that commit stays inside the settlement boundary so a

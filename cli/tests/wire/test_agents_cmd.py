@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import cast
-from uuid import UUID
 
 import pytest
 
@@ -506,7 +505,6 @@ def test_agents_transfer_posts_and_renders_summary(
         "operation_key": "move-2697",
     }
     captured = capsys.readouterr()
-    assert "move-2697" in captured.err
     out = captured.out
     assert "agent 2697 transfer: macmini -> company-mini (idling, 14 file(s), 4096 B)" in out
     assert "killed 2 shell session(s): 0, 2" in out
@@ -527,10 +525,20 @@ def test_agents_transfer_no_message_and_error_body(
             "killed_shell_sessions": [],
         },
     )
-    assert wire.run("agents", "transfer", "2697", "--to", "company-mini", "--no-message") == 0
-    key: object = seen["json"]["operation_key"]
-    assert isinstance(key, str)
-    assert UUID(key).version == 4
+    key = "move-no-message"
+    assert (
+        wire.run(
+            "agents",
+            "transfer",
+            "2697",
+            "--to",
+            "company-mini",
+            "--no-message",
+            "--operation-key",
+            key,
+        )
+        == 0
+    )
     assert seen["json"] == {"to_machine": "company-mini", "operation_key": key}
     assert "macmini -> company-mini (terminated, 0 file(s), 0 B)" in capsys.readouterr().out
 
@@ -553,7 +561,6 @@ def test_agents_transfer_no_message_and_error_body(
     )
     assert refused["json"] == seen["json"]
     err = capsys.readouterr().err
-    assert key in err
     assert "currently running" in err
 
 
@@ -593,6 +600,35 @@ def test_scheduled_transfer_attempt_sends_the_existing_key(wire: PublicGateway) 
     }
 
 
+def test_legacy_transfer_appointment_uses_its_schedule_identity(wire: PublicGateway) -> None:
+    seen = wire.respond("post", {"detail": "scheduled target was running"}, 409)
+    for _ in range(2):
+        assert (
+            wire.run(
+                "agents",
+                "transfer",
+                "42",
+                "--to",
+                "runner-b",
+                "--no-message",
+                "--scheduled-attempt",
+                schedule_id=123,
+                expect="http",
+                status=409,
+                path="/api/agents/42/transfer/scheduled-attempt",
+            )
+            == 0
+        )
+        assert seen["json"]["operation_key"] == "legacy-transfer-schedule:123"
+
+
+def test_transfer_requires_an_operation_key_before_http(
+    wire: PublicGateway, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert wire.run("agents", "transfer", "42", "--to", "runner-b", "--no-message") == 2
+    assert "--operation-key KEY" in capsys.readouterr().err
+
+
 def test_agents_transfer_parser_requires_target_and_message_choice(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -628,7 +664,7 @@ def test_scheduled_lifecycle_wire(
     wire: PublicGateway, capsys: pytest.CaptureFixture[str], action: str
 ) -> None:
     seen = wire.respond("post", {"schedule_id": 123, "run_at": "2026-11-18T00:00:00+00:00"})
-    extra = ["--to", "runner-b"] if action == "transfer" else []
+    extra = ["--to", "runner-b", "--operation-key", "move-later"] if action == "transfer" else []
     assert (
         wire.run(
             "agents",
@@ -647,13 +683,11 @@ def test_scheduled_lifecycle_wire(
     assert seen["params"] == {"at": "+60s"}
     assert seen["json"]["source"] == "agent:42"
     if action == "transfer":
-        key: object = seen["json"]["operation_key"]
-        assert isinstance(key, str)
-        assert UUID(key).version == 4
+        assert seen["json"]["operation_key"] == "move-later"
     assert "schedule_id=123" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("action", ["transfer", "restart"])
 def test_scheduled_lifecycle_needs_explicit_source(wire: PublicGateway, action: str) -> None:
-    extra = ["--to", "runner-b"] if action == "transfer" else []
+    extra = ["--to", "runner-b", "--operation-key", "move-later"] if action == "transfer" else []
     assert wire.run("agents", action, "42", "--at", "+60s", "--message", "wrap up", *extra) == 2

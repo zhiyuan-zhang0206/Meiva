@@ -142,6 +142,7 @@ class PublicGateway:
         status: int = 0,
         path: str = "",
         match: str = "",
+        schedule_id: int | None = None,
     ) -> int:
         self.calls += 1
         receipt = self.home / f"result-{self.calls}.json"
@@ -154,6 +155,8 @@ class PublicGateway:
             "MEIVA_API_TOKEN": WIRE_CREDENTIAL,
             "MEIVA_TIMEZONE": "UTC",
         }
+        if schedule_id is not None:
+            env["MEIVA_SCHEDULE_ID"] = str(schedule_id)
         if self.caller_profile:
             env["MEIVA_CALLER_IDENTITY"] = '{"kind":"external_agent","subject":"codex"}'
         result = run_bounded(

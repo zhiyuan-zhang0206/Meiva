@@ -598,7 +598,6 @@ def cmd_agents_transfer(
         **_explicit_caller(source),
         **({"message": message} if message is not None else {}),
     }
-    print(f"Transfer operation key: {operation_key!r}", file=sys.stderr, flush=True)
     resp = http_dial.post(
         _api(
             access,

@@ -26,7 +26,7 @@ class TransferAgentRequest(BaseModel):
     to_machine: str = Field(min_length=1, max_length=64)
     source: str = Field(default="user", min_length=1, max_length=64)
     message: str | None = Field(default=None, min_length=1, max_length=4096)
-    operation_key: str | None = Field(default=None, min_length=1, max_length=128)
+    operation_key: str = Field(min_length=1, max_length=128)
 
     @field_validator("to_machine")
     @classmethod

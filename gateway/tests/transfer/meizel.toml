@@ -2,4 +2,6 @@
 "conftest.py" = ["support.py"]
 "test_agent_transfer.py" = ["child_workspace_writer.py"]
 "test_cutover_receipt.py" = ["test_agent_transfer.py"]
+"test_host_transfer_admission.py" = ["test_agent_transfer.py", "test_transfer_fences.py"]
+"test_stage_recovery.py" = ["test_agent_transfer.py", "test_transfer_fences.py"]
 "test_transfer_fences.py" = ["test_agent_transfer.py"]

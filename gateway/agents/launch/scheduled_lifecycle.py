@@ -21,11 +21,32 @@ from ops.rpc_schemas import AgentMessageIn
 Action = Literal["transfer", "restart"]
 
 
-CreateAppointment = Callable[[Request, str, datetime, str, str], Awaitable[int]]
+@dataclass(frozen=True)
+class AppointmentIdentity:
+    key: str
+    digest: str
+
+
+@dataclass(frozen=True)
+class AppointmentReceipt:
+    schedule_id: int
+    run_at: datetime
+    created: bool
+
+    def response(self) -> dict[str, object]:
+        return {"schedule_id": self.schedule_id, "run_at": self.run_at.isoformat()}
+
+
+CreateAppointment = Callable[
+    [Request, str, datetime, str, str, AppointmentIdentity | None],
+    Awaitable[AppointmentReceipt],
+]
+FindAppointment = Callable[[Request, AppointmentIdentity], Awaitable[AppointmentReceipt | None]]
 
 
 class AppointmentAppState(GatewayAppState):
     lifecycle_schedule_creator: CreateAppointment
+    lifecycle_schedule_finder: FindAppointment
 
 
 @dataclass(frozen=True)
@@ -86,6 +107,12 @@ async def notify(request: Request, agent_id: int, content: str, source: str) -> 
     )
 
 
+async def find_appointment(
+    request: Request, identity: AppointmentIdentity
+) -> AppointmentReceipt | None:
+    return await state_as(request, AppointmentAppState).lifecycle_schedule_finder(request, identity)
+
+
 async def arm_appointment(
     request: Request,
     agent_id: int,
@@ -95,6 +122,7 @@ async def arm_appointment(
     source: str,
     message: str | None,
     command: list[str],
+    identity: AppointmentIdentity | None = None,
 ) -> dict[str, object]:
     try:
         run_at = parse_at(at, now=gateway_clock(request).now())
@@ -104,22 +132,23 @@ async def arm_appointment(
     # meiva:note
     # A schedule owns its execution independently of the initiating agent's lifetime.
     script = "import subprocess\nsubprocess.run(" + repr(command) + ", check=True)\n"
-    schedule_id = await state_as(request, AppointmentAppState).lifecycle_schedule_creator(
+    receipt = await state_as(request, AppointmentAppState).lifecycle_schedule_creator(
         request,
         f"{action}-{agent_id}-{run_at.isoformat()}",
         run_at,
         script,
         f"{source}: {action} agent {agent_id}",
+        identity,
     )
-    if source != f"agent:{agent_id}" and status == "running":
+    if receipt.created and source != f"agent:{agent_id}" and status == "running":
         await notify(
             request,
             agent_id,
-            f"Scheduled {action} #{schedule_id} at {run_at.isoformat()} by {source}. "
+            f"Scheduled {action} #{receipt.schedule_id} at {receipt.run_at.isoformat()} by {source}. "
             f"Finish your current turn before then. {message or ''}",
             source,
         )
-    return {"schedule_id": schedule_id, "run_at": run_at.isoformat()}
+    return receipt.response()
 
 
 async def single_attempt(

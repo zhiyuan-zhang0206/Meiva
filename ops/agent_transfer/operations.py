@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
+import httpx
 import psycopg
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
@@ -41,6 +42,7 @@ from ops.agent_transfer.archive_io import (
 from ops.agent_transfer.budget import WorkspaceTransferLimits, check_bundle_stream_size
 from ops.agent_transfer.claims import TransferAction, action_claim
 from ops.agent_transfer.errors import (
+    WorkspaceTransferBundleRequiredError,
     WorkspaceTransferConflictError,
     WorkspaceTransferCorruptError,
 )
@@ -281,13 +283,18 @@ def export_workspace_bundle(
             raise WorkspaceTransferConflictError("Immutable source export has changed")
         with write_transaction(pool) as conn:
             placement = lock_placement(conn, request.agent_id)
-            if placement.status != "terminated" or placement.session_index != source_cut:
+            if (
+                not ticket.on_source(placement)
+                or placement.status != "terminated"
+                or placement.session_index != source_cut
+            ):
                 raise WorkspaceTransferConflictError("Source cut changed during export")
-            conn.execute(
-                "UPDATE runtime_transfer_results SET source_cut = %s, source_digest = %s "
-                "WHERE transfer_id = %s",
-                (source_cut, digest, ticket.transfer_id),
-            )
+            if ticket.source_digest is None:
+                _ = conn.execute(
+                    "UPDATE runtime_transfer_results SET source_cut = %s, source_digest = %s "
+                    "WHERE transfer_id = %s",
+                    (source_cut, digest, ticket.transfer_id),
+                )
         return stream
 
 
@@ -324,17 +331,24 @@ def _fetch_bundle(
     limits: WorkspaceTransferLimits,
 ) -> bytes:
     if payload.bundle_path is None:
-        raise WorkspaceTransferConflictError("No durable target staging receipt")
+        raise WorkspaceTransferBundleRequiredError("Target staging requires the sealed bundle")
     check_bundle_stream_size(payload.bundle_bytes, limits=limits)
     expected_path = f"/api/internal/agent-transfers/{payload.transfer_id}/bundle"
     if payload.bundle_path != expected_path:
         raise WorkspaceTransferCorruptError("Bundle path does not match the transfer ticket")
-    response = http_get(
-        gateway_api_base(access.gateway_url) + expected_path,
-        headers=gateway_auth_headers(access),
-        timeout=_FETCH_TIMEOUT_S,
-    )
-    response.raise_for_status()
+    try:
+        response = http_get(
+            gateway_api_base(access.gateway_url) + expected_path,
+            headers=gateway_auth_headers(access),
+            timeout=_FETCH_TIMEOUT_S,
+        )
+    except httpx.RequestError as exc:
+        raise WorkspaceTransferBundleRequiredError(
+            "Gateway bundle download was interrupted"
+        ) from exc
+    if response.status_code == 404 or response.is_server_error:
+        raise WorkspaceTransferBundleRequiredError("Gateway bundle is temporarily unavailable")
+    _ = response.raise_for_status()
     bundle_bytes = response.content
     if len(bundle_bytes) != payload.bundle_bytes:
         raise WorkspaceTransferCorruptError(

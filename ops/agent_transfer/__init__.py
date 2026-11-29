@@ -22,6 +22,9 @@ from ops.agent_transfer.bundle_plan import (
     verify_disk_snapshot as verify_disk_snapshot,
 )
 from ops.agent_transfer.errors import (
+    WorkspaceTransferBundleRequiredError as WorkspaceTransferBundleRequiredError,
+)
+from ops.agent_transfer.errors import (
     WorkspaceTransferConflictError as WorkspaceTransferConflictError,
 )
 from ops.agent_transfer.errors import (

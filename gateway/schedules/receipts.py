@@ -28,7 +28,7 @@ def operation_key(request: Request) -> str | None:
 @dataclass(frozen=True)
 class _ReceiptRow:
     request: object
-    response: object
+    response: object | None
 
 
 # meiva:note
@@ -48,10 +48,25 @@ def begin(conn: Connection, key: str | None, payload: dict[str, object]) -> Sche
     row = query_one(
         conn,
         _ReceiptRow,
-        "SELECT request, response FROM schedule_operation_receipts WHERE operation_key = %s FOR UPDATE",
+        "SELECT request, response FROM schedule_operation_receipts "
+        "WHERE operation_key = %s FOR UPDATE",
         (key,),
     )
     assert row is not None  # noqa: S101 — insert or conflicting committed receipt
+    return _decode(row, payload)
+
+
+def find(conn: Connection, key: str, payload: dict[str, object]) -> ScheduleFullRow | None:
+    row = query_one(
+        conn,
+        _ReceiptRow,
+        "SELECT request, response FROM schedule_operation_receipts WHERE operation_key = %s",
+        (key,),
+    )
+    return None if row is None else _decode(row, payload)
+
+
+def _decode(row: _ReceiptRow, payload: dict[str, object]) -> ScheduleFullRow | None:
     if row.request != payload:
         raise HTTPException(
             status_code=409,

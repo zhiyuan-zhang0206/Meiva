@@ -2,17 +2,20 @@
 
 `POST /api/agents/{id}/transfer` moves an idling or terminated agent and its
 runner-local workspace to another live agent runner. The CLI entry point is
-`meiva agents transfer ID --to MACHINE`. The destination's supported harness,
+`meiva agents transfer ID --to MACHINE --operation-key KEY --no-message`. The destination's supported harness,
 effective model and reasoning effort are verified before a new transfer starts.
 An active turn, an outstanding lifecycle command or an open upload batch blocks
 transfer. A paused, stopped or invalid destination also blocks transfer.
 
 ## Operation identity and recovery
 
-The CLI chooses an operation key before sending the request and prints it to
-stderr. To recover from a timeout or lost response, repeat the original command
-with the same `--operation-key`, source, message and destination. API callers
-should generate and retain `operation_key` before sending the first request.
+Both the CLI and REST API require a caller-chosen operation key. Generate a
+unique key and keep it before the first request. After a timeout or lost
+response, retry with the same `--operation-key` (REST `operation_key`), agent,
+source, message, destination and, when scheduling, the original `--at` value.
+Older REST and CLI clients that omit the wire key must be updated before
+submitting to a keyed gateway. Existing appointments that invoke the updated
+CLI without a key derive a stable key from their original schedule ID.
 
 The gateway looks up the authenticated principal and operation key before
 checking current placement. The recorded request digest includes the agent,
@@ -55,8 +58,9 @@ decision, both runners retain what they have and a retry uses the same key.
    workspace exists. Import pulls the framed `MEIVA_WS_V1` bundle through the
    gateway, checks its digest against the sealed source export, extracts it in
    ticket-specific staging and verifies the extracted tree against the
-   manifest. It also verifies that the destination has any Codex SQLite tables
-   declared in the bundle. The staging digest binds the raw bundle digest,
+   manifest. For declared Codex SQLite rows, staging verifies the destination's
+   primary keys and writable columns and exercises the relocated writes in a
+   transaction that rolls back. The staging digest binds the raw bundle digest,
    transfer identity, both generation boundaries, source cut and relocation
    rules. This stage leaves the active workspace and provider state untouched.
 3. The cutover transaction checks the original placement, terminated status,
@@ -70,14 +74,21 @@ decision, both runners retain what they have and a retry uses the same key.
    digest. A durable local journal tracks the workspace swap and restored
    harness components. The runner backs up an existing active workspace under
    this ticket, verifies the replacement, and restores carried registry and
-   provider data, including Codex rollout, index and SQLite session data. When
-   all carried components complete, the local generation becomes ready and
-   the target records readiness in PostgreSQL.
+   provider data, including Codex rollout, index and SQLite session data. Each
+   declared Codex history table replaces the transferred session's rows and
+   verifies the resulting row set. Deletes precede inserts because Codex's
+   projection-state cleanup trigger also deletes the same session's realtime
+   items. A sealed empty row set clears earlier rows for that session. A
+   missing history store is recorded separately from an empty table, and
+   undeclared tables carry no row set. When all carried components complete,
+   the local generation becomes ready and the target records readiness in
+   PostgreSQL.
 5. Launch rechecks the ready local marker and current placement under its own
    claim. A single transaction records the launch intent, sets the agent to
    idling, and enqueues the resurrection marker and completion prompt. The
-   destination agent host admits the successor through its ordinary ownership
-   path. A retry finds the durable launch result and avoids a duplicate wake
+   destination host takes the same agent lock and verifies the current placement,
+   durable launch identity and the local ready marker before acquiring ownership
+   and building the runtime. A retry finds the durable launch result and avoids a duplicate wake
    intent. Once ready and launched, finalization removes the ticket's target
    backup and retires the matching source workspace and carried registry
    records. Unsupported or missing provider transcripts stay on the source and
@@ -92,7 +103,11 @@ durable action claim. The claim checks the current machine, placement revision,
 ticket state and local workspace generation. It remains in PostgreSQL while
 the runner works outside the database transaction. A placement change refuses
 while a claim is outstanding. A retry can recover the same action under the
-same local lock once the preceding writer has released it.
+same local lock once the preceding writer has released it. When a target stage
+claim survives a disconnect, the target checks for a durable bundle under that
+claim. If the bundle still needs to arrive, the claim stays in place and the
+gateway fetches the immutable export for the same ticket and digest from the
+source. The target rechecks its generation before accepting the bundle.
 
 After T1 moves A to B, T2 moves B to A and T3 moves A to B again, T1 still has a
 valid historical result. A delayed T1 promote, ready, launch, abort or finalize
@@ -115,13 +130,19 @@ on the B4 binding and M6 effect receipt work.
 
 ## Scheduled lifecycle attempts
 
-`meiva agents transfer ID --to MACHINE --at +60s --source agent:ID` and
+`meiva agents transfer ID --to MACHINE --at +60s --source agent:ID --operation-key KEY --no-message`
+and
 `meiva agents restart ID --at +10m --source agent:ID --message TEXT` submit
 one system-owned `at` schedule. ISO timestamps must include a timezone. The
 receipt includes `schedule_id` and `run_at`; cancel through
 `meiva schedules cancel SCHEDULE_ID` before it fires.
 
-Submission validates placement, configuration and destination harness/model
+For transfer, the appointment and its receipt commit together. Retrying the
+same operation key and original `--at` string returns the original schedule ID
+and timestamp, including for relative times and after placement changes.
+Changing the request under that appointment key returns 409.
+
+A new submission validates placement, configuration and destination harness/model
 availability immediately. A running target is accepted for a future attempt.
 Only a different caller operating on a running target sends a wrap-up notice
 at submission. Self appointments and appointments for sleeping targets send

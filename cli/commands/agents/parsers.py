@@ -369,14 +369,20 @@ def _h_agents_transfer(args: argparse.Namespace) -> int:
 
     opts = options(args, _TransferOptions)
     runtime = runtime_of(args)
+    key = opts.operation_key
+    if key is None:
+        schedule_id = runtime.host.environ.get("MEIVA_SCHEDULE_ID", "")
+        if opts.scheduled_attempt and schedule_id.isascii() and schedule_id.isdecimal():
+            key = f"legacy-transfer-schedule:{schedule_id}"
+        else:
+            print("meiva: agents transfer requires --operation-key KEY", file=sys.stderr)
+            return 2
     try:
         return cmd_agents_transfer(
             gateway_access_from_boot(runtime.config),
             opts.agent_id,
             to_machine=opts.to_machine,
-            operation_key=opts.operation_key
-            if opts.operation_key is not None
-            else runtime.new_id(),
+            operation_key=key,
             source=opts.source,
             message=opts.message,
             at=opts.at,
@@ -685,7 +691,7 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
         "--operation-key",
         type=_validated_operation_key,
         metavar="KEY",
-        help="reuse the key printed by a previous attempt",
+        help="required request key chosen before submission; reuse it on retry",
     )
     agents_transfer_p.add_argument(
         "--scheduled-attempt", action="store_true", help=argparse.SUPPRESS

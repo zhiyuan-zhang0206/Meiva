@@ -170,7 +170,7 @@ def _sqlite_rows(db: Path, query: LiteralString) -> list[tuple[object, ...]]:
         return conn.execute(query).fetchall()
 
 
-def _transfer(
+def request_transfer(
     cluster: TwoRunnerCluster, agent_id: int, *, target: str, key: str
 ) -> TransferAgentResponse:
     response = cluster.client.post(
@@ -180,7 +180,7 @@ def _transfer(
     return TransferAgentResponse.model_validate(response.json())
 
 
-def _dispatch_without_rpc_key(
+def dispatch_without_rpc_key(
     cluster: TwoRunnerCluster, runner: RunnerOps, kind: str, payload: dict[str, object]
 ) -> OpResponse:
     with httpx.Client(trust_env=False, timeout=10.0) as client:
@@ -201,7 +201,7 @@ def _launches(conn: psycopg.Connection, agent_id: int) -> list[tuple[object, ...
     ).fetchall()
 
 
-def _codex_agent(cluster: TwoRunnerCluster, conn: psycopg.Connection) -> int:
+def seed_codex_agent(cluster: TwoRunnerCluster, conn: psycopg.Connection) -> int:
     for runner in (cluster.runner_a, cluster.runner_b):
         cluster.client.app.state.harness_cache.store(
             runner.name,
@@ -234,7 +234,7 @@ def _placement(conn: psycopg.Connection, agent_id: int) -> tuple[object, ...] | 
     ).fetchone()
 
 
-def _generation_path(home: Path, agent_id: int) -> Path:
+def generation_path(home: Path, agent_id: int) -> Path:
     return home / "transfer-generations" / str(agent_id)
 
 
@@ -272,7 +272,10 @@ def _first_transfer_actions(
 def _assert_replay_and_conflict(
     cluster: TwoRunnerCluster, agent_id: int, first: TransferAgentResponse
 ) -> None:
-    assert _transfer(cluster, agent_id, target=cluster.runner_b.name, key="transfer-one") == first
+    assert (
+        request_transfer(cluster, agent_id, target=cluster.runner_b.name, key="transfer-one")
+        == first
+    )
     conflict = cluster.client.post(
         f"/api/agents/{agent_id}/transfer",
         json={
@@ -289,14 +292,14 @@ def test_late_first_transfer_actions_cannot_mutate_the_third_generation(
     two_runners: TwoRunnerCluster, db_conn: psycopg.Connection
 ) -> None:
     cluster = two_runners
-    agent_id = _codex_agent(cluster, db_conn)
+    agent_id = seed_codex_agent(cluster, db_conn)
     src = _CodexFiles.of(cluster.home_a, agent_id)
     dst = _CodexFiles.of(cluster.home_b, agent_id)
     src.init_provider()
     dst.init_provider()
 
     src.set_generation(agent_id, "generation one")
-    first = _transfer(cluster, agent_id, target=cluster.runner_b.name, key="transfer-one")
+    first = request_transfer(cluster, agent_id, target=cluster.runner_b.name, key="transfer-one")
     assert first.transfer_id is not None
     assert _placement(db_conn, agent_id) == (
         cluster.runner_b.name,
@@ -313,7 +316,7 @@ def test_late_first_transfer_actions_cannot_mutate_the_third_generation(
     assert len(_launches(db_conn, agent_id)) == 1
 
     dst.set_generation(agent_id, "generation two")
-    second = _transfer(cluster, agent_id, target=cluster.runner_a.name, key="transfer-two")
+    second = request_transfer(cluster, agent_id, target=cluster.runner_a.name, key="transfer-two")
     assert _placement(db_conn, agent_id) == (
         cluster.runner_a.name,
         "idling",
@@ -325,7 +328,7 @@ def test_late_first_transfer_actions_cannot_mutate_the_third_generation(
     src.assert_generation("generation two")
     assert len(_launches(db_conn, agent_id)) == 2
     src.set_generation(agent_id, "generation three")
-    third = _transfer(cluster, agent_id, target=cluster.runner_b.name, key="transfer-three")
+    third = request_transfer(cluster, agent_id, target=cluster.runner_b.name, key="transfer-three")
     assert third.transfer_id is not None
     dst.assert_generation("generation three")
 
@@ -342,6 +345,111 @@ def test_late_first_transfer_actions_cannot_mutate_the_third_generation(
     _assert_history(db_conn, agent_id, first, second, third)
 
 
+def _init_realtime_history(path: Path, thread_id: str) -> None:
+    with closing(sqlite3.connect(path)) as conn, conn:
+        _ = conn.executescript(
+            "CREATE TABLE thread_realtime_items ("
+            "thread_id TEXT NOT NULL, item_id TEXT NOT NULL, PRIMARY KEY (thread_id, item_id));"
+            "CREATE TRIGGER thread_realtime_items_projection_cleanup "
+            "AFTER DELETE ON thread_history_projection_state BEGIN "
+            "DELETE FROM thread_realtime_items WHERE thread_id = OLD.thread_id; END;"
+        )
+        _ = conn.execute("INSERT INTO thread_realtime_items VALUES (?, 'event')", (thread_id,))
+
+
+def test_empty_codex_projection_replaces_previous_generation(
+    two_runners: TwoRunnerCluster, db_conn: psycopg.Connection
+) -> None:
+    cluster = two_runners
+    agent_id = seed_codex_agent(cluster, db_conn)
+    src = _CodexFiles.of(cluster.home_a, agent_id)
+    dst = _CodexFiles.of(cluster.home_b, agent_id)
+    src.init_provider()
+    dst.init_provider()
+    src.set_generation(agent_id, "initial projection")
+    _init_realtime_history(src.history, _SESSION)
+    _init_realtime_history(dst.history, "other-session")
+    _ = request_transfer(cluster, agent_id, target=cluster.runner_b.name, key="first-projection")
+    _ = request_transfer(cluster, agent_id, target=cluster.runner_a.name, key="return-projection")
+    assert _sqlite_rows(src.history, "SELECT thread_id, item_id FROM thread_realtime_items") == [
+        (_SESSION, "event")
+    ]
+
+    with closing(sqlite3.connect(src.history)) as conn, conn:
+        _ = conn.execute(
+            "DELETE FROM thread_history_projection_state WHERE thread_id = ?", (_SESSION,)
+        )
+    transfer = request_transfer(
+        cluster, agent_id, target=cluster.runner_b.name, key="empty-projection"
+    )
+
+    assert _sqlite_rows(
+        dst.history,
+        "SELECT thread_id, next_rollout_byte_offset FROM thread_history_projection_state",
+    ) == [("other-session", 999)]
+    assert _sqlite_rows(dst.history, "SELECT thread_id, item_id FROM thread_realtime_items") == [
+        ("other-session", "event")
+    ]
+    assert _placement(db_conn, agent_id) == (
+        cluster.runner_b.name,
+        "idling",
+        3,
+        transfer.transfer_id,
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("target_schema", "detail"),
+    [
+        (None, "additional_resume_state"),
+        ("id TEXT, rollout_path TEXT, cwd TEXT, title TEXT", "primary key"),
+        (
+            "id TEXT PRIMARY KEY, rollout_path TEXT, cwd TEXT, title TEXT CHECK (title <> 'source')",
+            "CHECK constraint failed",
+        ),
+    ],
+)
+def test_codex_staging_rejects_an_incompatible_sqlite_schema(
+    two_runners: TwoRunnerCluster,
+    db_conn: psycopg.Connection,
+    target_schema: LiteralString | None,
+    detail: str,
+) -> None:
+    cluster = two_runners
+    agent_id = seed_codex_agent(cluster, db_conn)
+    src = _CodexFiles.of(cluster.home_a, agent_id)
+    dst = _CodexFiles.of(cluster.home_b, agent_id)
+    src.init_provider()
+    dst.init_provider()
+    src.set_generation(agent_id, "source")
+    if target_schema is None:
+        with closing(sqlite3.connect(src.threads)) as conn, conn:
+            _ = conn.execute("ALTER TABLE threads ADD COLUMN additional_resume_state TEXT")
+            _ = conn.execute(
+                "UPDATE threads SET additional_resume_state = 'must survive' WHERE id = ?",
+                (_SESSION,),
+            )
+    else:
+        with closing(sqlite3.connect(dst.threads)) as conn, conn:
+            _ = conn.execute("DROP TABLE threads")
+            _ = conn.execute(f"CREATE TABLE threads ({target_schema})")
+
+    placement = _placement(db_conn, agent_id)
+    response = cluster.client.post(
+        f"/api/agents/{agent_id}/transfer",
+        json={"to_machine": cluster.runner_b.name, "operation_key": "incompatible-store"},
+    )
+
+    assert response.status_code == 502, response.text
+    assert detail in response.json()["detail"]
+    assert _placement(db_conn, agent_id) == placement
+    assert not dst.rollout.exists()
+    assert not dst.registry.exists()
+    assert _launches(db_conn, agent_id) == []
+
+
 def _assert_late_actions_are_fenced(
     cluster: TwoRunnerCluster,
     conn: psycopg.Connection,
@@ -354,21 +462,24 @@ def _assert_late_actions_are_fenced(
     placement = _placement(conn, agent_id)
     launches = _launches(conn, agent_id)
     assert len(launches) == 3
-    source_snapshot = src.files(_generation_path(cluster.home_a, agent_id))
-    target_snapshot = dst.files(_generation_path(cluster.home_b, agent_id))
+    source_snapshot = src.files(generation_path(cluster.home_a, agent_id))
+    target_snapshot = dst.files(generation_path(cluster.home_b, agent_id))
     for runner, kind, payload in actions:
-        reply = _dispatch_without_rpc_key(cluster, runner, kind, payload)
+        reply = dispatch_without_rpc_key(cluster, runner, kind, payload)
         assert reply.status == OpStatus.FAILED, (kind, reply)
         assert reply.result["reason"] == "transfer_conflict", (kind, reply)
         assert _placement(conn, agent_id) == placement
         assert _launches(conn, agent_id) == launches
-        assert src.files(_generation_path(cluster.home_a, agent_id)) == source_snapshot
-        assert dst.files(_generation_path(cluster.home_b, agent_id)) == target_snapshot
+        assert src.files(generation_path(cluster.home_a, agent_id)) == source_snapshot
+        assert dst.files(generation_path(cluster.home_b, agent_id)) == target_snapshot
 
-    assert _transfer(cluster, agent_id, target=cluster.runner_b.name, key="transfer-one") == first
+    assert (
+        request_transfer(cluster, agent_id, target=cluster.runner_b.name, key="transfer-one")
+        == first
+    )
     assert _placement(conn, agent_id) == placement
     assert _launches(conn, agent_id) == launches
-    assert dst.files(_generation_path(cluster.home_b, agent_id)) == target_snapshot
+    assert dst.files(generation_path(cluster.home_b, agent_id)) == target_snapshot
 
 
 def _assert_history(
@@ -398,7 +509,7 @@ def test_claim_blocks_move_until_the_authorized_local_action_releases(
 ) -> None:
     cluster = two_runners
     agent_id = seed_transfer_agent(db_conn, status="terminated")
-    first = _transfer(cluster, agent_id, target=cluster.runner_b.name, key="transfer-one")
+    first = request_transfer(cluster, agent_id, target=cluster.runner_b.name, key="transfer-one")
     assert first.transfer_id is not None
     pool = cluster.client.app.state.db_pool
     body = {"to_machine": cluster.runner_a.name, "operation_key": "transfer-two"}
@@ -429,14 +540,14 @@ def test_claim_blocks_move_until_the_authorized_local_action_releases(
 
     (payload,) = cluster.runner_b.payloads("workspace_transfer_finalize")
     for _ in range(2):
-        reply = _dispatch_without_rpc_key(
+        reply = dispatch_without_rpc_key(
             cluster, cluster.runner_b, "workspace_transfer_finalize", payload
         )
         assert reply.status == OpStatus.COMPLETED, reply
         assert reply.result["cleaned"] is False
         assert paths.workspace_path(cluster.home_b, agent_id).is_dir()
     assert len(_launches(db_conn, agent_id)) == 1
-    second = _transfer(cluster, agent_id, target=cluster.runner_a.name, key="transfer-two")
+    second = request_transfer(cluster, agent_id, target=cluster.runner_a.name, key="transfer-two")
     assert _placement(db_conn, agent_id) == (
         cluster.runner_a.name,
         "idling",
@@ -456,7 +567,7 @@ def _stage_for_cutover(
     transfer_id: str,
 ) -> None:
     payload: dict[str, object] = {"agent_id": agent_id, "transfer_id": transfer_id}
-    prepared = _dispatch_without_rpc_key(
+    prepared = dispatch_without_rpc_key(
         cluster, cluster.runner_b, "workspace_transfer_prepare", payload
     )
     assert prepared.status == OpStatus.COMPLETED, prepared
@@ -477,7 +588,7 @@ def _stage_for_cutover(
     )
     conn.commit()
     with cluster.client.app.state.agent_transfer_bundles.stage(transfer_id, bundle):
-        imported = _dispatch_without_rpc_key(
+        imported = dispatch_without_rpc_key(
             cluster,
             cluster.runner_b,
             "workspace_transfer_import",
@@ -512,7 +623,7 @@ def test_aborted_cutover_retires_only_its_staging_on_repeated_abort(
     body = TransferAgentRequest(to_machine=cluster.runner_b.name, operation_key="cutover-conflict")
     ticket = reserve_operation(
         pool,
-        Operation.of("cluster:administrator", "cutover-conflict", agent_id, body),
+        Operation.of("cluster:administrator", agent_id, body),
         agent_id=agent_id,
         transfer_id=transfer_id,
         from_machine=cluster.runner_a.name,
@@ -536,7 +647,7 @@ def test_aborted_cutover_retires_only_its_staging_on_repeated_abort(
     assert stage.is_dir()
     for _ in range(2):
         assert abort_or_read(pool, agent_id=agent_id, transfer_id=transfer_id).state == "ABORTED"
-        aborted = _dispatch_without_rpc_key(
+        aborted = dispatch_without_rpc_key(
             cluster, cluster.runner_b, "workspace_transfer_abort", payload
         )
         assert aborted.status == OpStatus.COMPLETED, aborted

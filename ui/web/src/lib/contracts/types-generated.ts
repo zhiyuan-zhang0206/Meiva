@@ -3768,7 +3768,7 @@ export interface components {
             to_machine: string;
             source: string;
             message?: string | null;
-            operation_key?: string | null;
+            operation_key: string;
         };
         TransferAgentResponse: {
             agent_id: number;

@@ -116,7 +116,7 @@ To switch yourself after a turn, use `meiva.self.restart` and end the turn after
 its receipt, or schedule `meiva agents restart <id> -m "<handoff or path to a handoff file>"
 --config '{"harness": "codex", "llm_model": "<model>", "reasoning_effort": "<effort>"}' --at +60s --source agent:<your_id>`.
 A scheduled cross-machine move uses `meiva agents transfer <id> --to <machine>
---message "<reason>" --at +60s --source agent:<your_id>`. Finish the turn before
+--operation-key <key> --message "<reason>" --at +60s --source agent:<your_id>`. Finish the turn before
 the returned `run_at`: each schedule attempts once and refuses a running target.
 When coordinating a peer, use your own source identity; a running peer receives
 a heads-up and both actors receive busy-target failure notices. Keep the schedule
