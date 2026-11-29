@@ -231,6 +231,36 @@ describe("block-level copy actions (hover band)", () => {
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
     expect(band?.className).not.toContain("pointer-coarse:opacity-100");
   });
+  it("scopes human message hover and touch reveal to the bubble rather than the full-width row", () => {
+    const { container } = render(
+      <TimelineView
+        items={[makeItem({ item_id: "1.0", kind: "inbound_chat", source: "user", payload: "hi" })]}
+      />,
+    );
+    const row = container.querySelector<HTMLElement>('.timeline-item[data-message-role="user"]')!;
+    const scope = screen.getByTestId("user-message-hover-scope");
+    const bubble = screen.getByTestId("user-message-bubble");
+    const band = screen.getByTestId("card-chrome");
+
+    expect(row.classList).not.toContain("group/msgcard");
+    expect(scope.classList).toContain("group/msgcard");
+    expect(scope.classList).toContain("w-fit");
+    expect(scope.classList).toContain("pointer-events-none");
+    expect(scope.classList).toContain("pb-4");
+    expect(scope.classList).toContain("-mb-4");
+    expect(bubble.classList).toContain("pointer-events-auto");
+    expect(scope.contains(bubble)).toBe(true);
+    expect(scope.contains(band)).toBe(true);
+    expect(band.classList).toContain("h-4");
+    expect(band.classList).toContain("pt-1");
+    expect(band.classList).toContain("whitespace-nowrap");
+
+    fireEvent.pointerDown(row, { pointerType: "touch" });
+    expect(band.className).toContain("opacity-0");
+    fireEvent.pointerDown(bubble, { pointerType: "touch" });
+    expect(band.className).toContain("opacity-100");
+    expect(band.className).toContain("pointer-events-auto");
+  });
   it("reveals the footer when the block is touched, and only then", () => {
     // meiva:note
     // A phone has no hover, so touching the block brings the time and Copy up for

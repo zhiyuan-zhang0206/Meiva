@@ -441,6 +441,7 @@ def test_expanded_work_block_header_sticks_until_block_end(
             "theme => document.documentElement.classList.toggle('dark', theme === 'dark')", theme
         )
         turn = page.locator("[data-turn-expanded]").first
+        turn_header = turn.locator("[data-turn-header]")
         turn_toggle = turn.locator('[data-testid="turn-toggle"]')
         if turn_toggle.get_attribute("aria-expanded") == "false":
             turn_toggle.click()
@@ -453,7 +454,8 @@ def test_expanded_work_block_header_sticks_until_block_end(
             header.click()
             expect(header).to_have_attribute("aria-expanded", "true")
         row.locator("div").first.evaluate("el => { el.style.minHeight = '1200px'; }")
-        assert turn_toggle.evaluate("el => getComputedStyle(el).position") == "sticky"
+        assert turn_header.evaluate("el => getComputedStyle(el).position") == "sticky"
+        assert turn_toggle.evaluate("el => getComputedStyle(el).position") != "sticky"
         assert header.evaluate("el => getComputedStyle(el).position") != "sticky"
         assert turn.locator('[data-testid="turn-scroll-viewport"]').count() == 0
         assert turn.evaluate("""block => ![block, ...block.querySelectorAll("*")].some(el =>
@@ -467,7 +469,7 @@ def test_expanded_work_block_header_sticks_until_block_end(
                 "sticky",
                 "fixed",
             )
-        _assert_work_header_pins_and_releases(page, turn, turn_toggle)
+        _assert_work_header_pins_and_releases(page, turn, turn_header)
     finally:
         context.close()
 

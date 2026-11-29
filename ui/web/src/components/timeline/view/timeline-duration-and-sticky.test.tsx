@@ -305,7 +305,7 @@ describe("detail-block duration display", () => {
     expect(container.querySelector('[data-live-activity-window="true"]')).not.toBeNull();
     expect(screen.queryByTestId("activity-scroll-viewport")).toBeNull();
     expect(runToggle().textContent).toContain("Working");
-    expect(runToggle().textContent).toContain("1 turn");
+    expect(runToggle().closest("[data-turn-header]")?.textContent).toContain("1 turn");
   });
   it("folds llmWaiting keepalive into the active turn as Thinking without spawning an extra block", () => {
     setUserSettings({ "display.expand_working_block": true });
@@ -532,9 +532,9 @@ describe("detail-block duration display", () => {
         ]}
       />,
     );
-    const header = runToggle().textContent;
-    expect(header).toContain("Working for 13s");
-    expect(header).toContain("1 turn");
+    const toggle = runToggle();
+    expect(toggle.textContent).toContain("Working for 13s");
+    expect(toggle.closest("[data-turn-header]")?.textContent).toContain("1 turn");
   });
   it("counts from the first render on an unstamped live block without lastEventAt", () => {
     render(
@@ -677,14 +677,15 @@ describe("TimelineView expanded work block height", () => {
     expect(earlier.querySelector('[data-turn-scroll="true"]')).toBeNull();
     expect(earlier.querySelector('[class*="max-h-"]')).toBeNull();
     expect(screen.getByText("Earlier progress")).toBeTruthy();
-    expect(historical.classList).toContain("sticky");
+    expect(historical.classList).not.toContain("sticky");
+    expect(historical.closest("[data-turn-header]")?.classList).toContain("sticky");
     fireEvent.click(trailing);
     expect(trailing.getAttribute("aria-expanded")).toBe("true");
     expect(screen.queryByTestId("turn-scroll-viewport")).toBeNull();
     expect(container.querySelector('[data-turn-id="3.0"]')).not.toBeNull();
     fireEvent.click(historical);
     expect(historical.getAttribute("aria-expanded")).toBe("false");
-    expect(historical.classList).not.toContain("sticky");
+    expect(historical.closest("[data-turn-header]")?.classList).not.toContain("sticky");
     expect(screen.queryByText("Earlier progress")).toBeNull();
   });
 
@@ -711,7 +712,8 @@ describe("TimelineView expanded work block height", () => {
     const toggle = screen.getByTestId("turn-toggle");
     fireEvent.click(toggle);
     expect(toggle.getAttribute("data-expanded")).toBe("true");
-    expect(toggle.classList).toContain("sticky");
+    expect(toggle.classList).not.toContain("sticky");
+    expect(toggle.closest("[data-turn-header]")?.classList).toContain("sticky");
     const turn = container.querySelector<HTMLElement>('[data-turn-id="1.0"]')!;
     expect(turn.querySelector('[class*="max-h-"]')).toBeNull();
     expect(container.querySelectorAll("[data-virtual-row]")).toHaveLength(3);
@@ -746,7 +748,8 @@ describe("TimelineView expanded work block height", () => {
     fireEvent.click(toggle);
     layout.scrollTo(1200);
     expect(layout.rowTop("2.0")).toBeLessThan(0);
-    const stuck = vi.spyOn(toggle, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ y: BAR_HEIGHT_PX, height: 40 }));
+    const header = toggle.closest<HTMLElement>("[data-turn-header]")!;
+    const stuck = vi.spyOn(header, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ y: BAR_HEIGHT_PX, height: 40 }));
     fireEvent.click(toggle);
     stuck.mockRestore();
     layout.resize();
@@ -815,7 +818,8 @@ describe("TimelineView expanded work block height", () => {
     // meiva:note
     // The layout model has no sticky positioning, so the stuck header's box is given directly.
     expect(layout.rowTop("1.0")).toBeLessThan(0);
-    const stuck = vi.spyOn(toggle, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ y: BAR_HEIGHT_PX + BAR_STICKY_TOP_GAP_PX, height: 40 }));
+    const header = toggle.closest<HTMLElement>("[data-turn-header]")!;
+    const stuck = vi.spyOn(header, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ y: BAR_HEIGHT_PX + BAR_STICKY_TOP_GAP_PX, height: 40 }));
     fireEvent.click(toggle);
     stuck.mockRestore();
     layout.resize();
@@ -846,7 +850,11 @@ describe("TimelineView header scrolling scope", () => {
       expect(row.querySelector('[data-testid="card-toggle"]')).toBeNull();
     }
     for (const title of titles) {
-      expect(title.classList.contains("sticky")).toBe(title.dataset.testid === "turn-toggle" && title.getAttribute("aria-expanded") === "true");
+      expect(title.classList.contains("sticky")).toBe(false);
+      if (title.dataset.testid === "turn-toggle") {
+        const header = title.closest<HTMLElement>("[data-turn-header]")!;
+        expect(header.classList.contains("sticky")).toBe(title.getAttribute("aria-expanded") === "true");
+      }
       expect(container.contains(title)).toBe(true);
     }
     const viewport = screen.getByTestId("scroll-viewport");
