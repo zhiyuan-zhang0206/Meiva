@@ -344,6 +344,21 @@ async def run_harness_turn(
         return await _run_foreground(ctx, agent_id, state, bridge, projector, run)
 
 
+async def _retire_for_clean_exit(
+    bridge: TurnEngine,
+    run: ForegroundRun,
+    exc: HarnessTurnFaultedError | HarnessClosedError | HarnessSetupError,
+) -> bool:
+    if (
+        not isinstance(exc, HarnessClosedError)
+        or not run.settled_for_background_exit
+        or _is_quota_exhaustion(exc)
+    ):
+        return False
+    await bridge.retire(reason="session unavailable")
+    return not run.fg.turns or bridge.exit_code in (None, 0)
+
+
 async def _run_foreground(
     ctx: MeivaContext,
     agent_id: int,
@@ -364,31 +379,25 @@ async def _run_foreground(
             update={**extra_updates, **interrupt_halt(exc.reason), **_CLEARED}, goto=CLAIM
         )
     except (HarnessTurnFaultedError, HarnessClosedError, HarnessSetupError) as exc:
-        if (
-            isinstance(exc, HarnessClosedError)
-            and run.settled_for_background_exit
-            and not _is_quota_exhaustion(exc)
-        ):
-            await bridge.retire(reason="session unavailable")
-            if bridge.exit_code in (None, 0):
-                projector.post(projector.sink.finish)
-                logger.info(
-                    "harness session closed after delivering replies while waiting on background "
-                    "work; session retired and agent idles cleanly ({detail})",
-                    agent_id=agent_id,
-                    harness=ctx.harness.value,
-                    detail=sanitize_error_text(str(exc)) or type(exc).__name__,
-                )
-                _apply_wake_polarity(state, run, extra_updates)
-                return Command[HarnessGoto](
-                    update={
-                        **extra_updates,
-                        "halted": True,
-                        "harness_inputs": run.pending_inputs(),
-                        "harness_view": [],
-                    },
-                    goto=CLAIM,
-                )
+        if await _retire_for_clean_exit(bridge, run, exc):
+            projector.post(projector.sink.finish)
+            logger.info(
+                "harness session closed after delivering replies while waiting on background "
+                "work; session retired and agent idles cleanly ({detail})",
+                agent_id=agent_id,
+                harness=ctx.harness.value,
+                detail=sanitize_error_text(str(exc)) or type(exc).__name__,
+            )
+            _apply_wake_polarity(state, run, extra_updates)
+            return Command[HarnessGoto](
+                update={
+                    **extra_updates,
+                    "halted": True,
+                    "harness_inputs": run.pending_inputs(),
+                    "harness_view": [],
+                },
+                goto=CLAIM,
+            )
         if await _cut_by_host_exit(ctx, agent_id, exc):
             return await _settle_exit_cut(
                 ctx, agent_id, state, bridge, projector, run, exc, extra_updates

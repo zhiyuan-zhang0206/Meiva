@@ -163,8 +163,8 @@ Clean EOF settlement requires its own evidence. For an open turn, all inputs
 must be settled and `waiting_on_background()` must already have confirmed that
 the idle planner parked real background work. That check runs alongside
 delivery and has no bearing on the stall clock. Foreground activity or a new
-handoff invalidates the confirmation. A known abnormal process exit always
-takes the abort path. Claude Code and Codex close turns with `TurnCompleted`
+handoff invalidates the confirmation. A known abnormal process exit with an
+open turn takes the abort path. Claude Code and Codex close turns with `TurnCompleted`
 and keep the watchdog armed while a turn is open. Idle TTL and LRU eviction
 read the session's independent [background work inventory](../../../base/lm/harness/docs/background-work.md).
 
