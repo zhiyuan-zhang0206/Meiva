@@ -130,14 +130,16 @@ class _Counts:
 
 
 # meiva:note
-# Count agents halted inside the window, permanent rejections and each harness halt reason apart.
+# Count live (non-terminated) agents halted inside the window, permanent rejections and each
+# harness halt reason apart.
 #
 # `permanent_reject_streak >= HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS` is the recovery
 # breaker's durable "halted" flag and the single source of truth for the state (task #3617);
 # `last_permanent_reject_reason` tells a harness halt (an exhausted quota, a stalled turn) from a
-# rejection. A rejection is a fatal turn, so `last_turn_fatal_at` bounds it to the active wave. A
-# harness halt leaves the agent idling without a fatal stamp (the reaper must not take it), so the
-# moment it went idle,
+# rejection. Terminated agents are excluded (matching `observe_recovery_halts`): once an agent
+# is terminated its stale streak must not keep `provider_blocked_agents` firing. A rejection is a
+# fatal turn, so `last_turn_fatal_at` bounds it to the active wave. A harness halt leaves the
+# agent idling without a fatal stamp (the reaper must not take it), so the moment it went idle,
 # `status_changed_at`, bounds it instead; the agent stays in that status until a new message
 # admits a turn. A completed turn clears the streak and the reason in one statement, so the
 # readings stay coherent. None when the query cannot run: the check reports "cannot judge" and
@@ -157,7 +159,8 @@ def halted_agents(window_hours: float, *, database_factory: DatabaseFactory) -> 
                 "   AND status_changed_at > now() - make_interval(secs => %s)) AS quota,"
                 " count(*) FILTER (WHERE last_permanent_reject_reason = %s"
                 "   AND status_changed_at > now() - make_interval(secs => %s)) AS stalled"
-                " FROM agents_meta WHERE permanent_reject_streak >= %s",
+                " FROM agents_meta WHERE status <> 'terminated'"
+                "   AND permanent_reject_streak >= %s",
                 (
                     list(HARNESS_HALT_REASONS),
                     window_s,
