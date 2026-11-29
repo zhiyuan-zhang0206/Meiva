@@ -121,6 +121,7 @@ class HealthConfig:
     # a replacement, and inside the 3m look-back of the failure-state rules.
     absent_rounds_before_report: int = 3
     operator_stop_alarm_s: float = DEFAULT_OPERATOR_STOP_ALARM_S
+    confirm_live_timeouts: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         _require(
@@ -159,6 +160,7 @@ class UnitHealth:
     """Retained native generation to which the latest observation belongs."""
     generation_ready: bool = False
     """Whether this generation has produced a fresh ALIVE observation."""
+    live_timeout_seen: bool = False
     restart_attempts: int = 0
     """Actual automatic restart calls since ALIVE or an observed operator stop."""
     # meiva:note
@@ -436,6 +438,7 @@ class HealthMonitor:
         try:
             return self._registry.resolve(unit_id)
         except ProbeError as exc:
+            state.live_timeout_seen = False
             state.last_verdict = "unavailable"
             state.last_detail = str(exc)
             _log.error(
@@ -469,6 +472,7 @@ class HealthMonitor:
         if probe is None:
             return
         result = self._reconcile_unit_observation(unit_id, state, await self._probe(unit_id, probe))
+        first_live_timeout = self._first_live_timeout(unit_id, state, result)
 
         if result.alive:
             self._reset(state)
@@ -510,6 +514,14 @@ class HealthMonitor:
         if deferral is not None:
             self._report_terminal(unit_id, f"{result.detail}; restart deferred: {deferral}")
             return
+        if first_live_timeout:
+            _log.warning(
+                "[health] unit %s: %s while managed process is running; "
+                "waiting for confirmation in the next health round",
+                unit_id,
+                result.detail,
+            )
+            return
         breaker_open = state.restart_attempts >= self._config.max_restart_attempts
         if not self._attempt_due(state):
             return
@@ -533,6 +545,18 @@ class HealthMonitor:
             # This attempt remains spent; other errors still reach root's owner.
             _log.warning("[health] unit %s: replacement stop refused", unit_id, exc_info=exc)
         # Spawn acceptance is not readiness. The next ordinary round observes it.
+
+    def _first_live_timeout(self, unit_id: str, state: UnitHealth, result: DaemonProbe) -> bool:
+        previous_timeout = state.live_timeout_seen
+        state.live_timeout_seen = False
+        if (
+            unit_id in self._config.confirm_live_timeouts
+            and state.generation is not None
+            and result.timed_out
+        ):
+            facts = self._failure_facts(unit_id)
+            state.live_timeout_seen = facts is not None and not facts.observed_absent
+        return state.live_timeout_seen and not previous_timeout
 
     def _log_restart_attempt(
         self,
@@ -680,6 +704,7 @@ class HealthMonitor:
         if state.generation != after:
             state.generation = after
             state.generation_ready = False
+            state.live_timeout_seen = False
         if before != after:
             return DaemonProbe.unavailable("service generation changed during observation")
         if result.alive and after is not None:
@@ -711,3 +736,4 @@ class HealthMonitor:
         state.restart_attempts = 0
         state.next_restart_at = None
         state.db_recovery_pending = False
+        state.live_timeout_seen = False

@@ -37,9 +37,18 @@ extra attempt and then keeps the slow cadence, instead of restarting every round
 condition remains `root_unit_failure_state`, which the alert rule debounces.
 Both events carry the machine in the log envelope.
 
-The next ordinary round observes readiness: spawn acceptance is not ALIVE. There
-is still no confirmation poll and no failure threshold across units.
-Generation startup grace remains.
+The next ordinary round observes readiness: spawn acceptance is not ALIVE.
+For `agent-host`, two consecutive HTTP timeouts on the same still-running
+generation are required before a restart. The first timeout is logged and
+uses no attempt. The ordinary 60-second cadence gives a transient stall a
+chance to recover without interrupting every in-flight turn. A refused
+connection, an HTTP degradation, or a timeout after process exit remains
+actionable on the first observation, subject to startup grace and backoff.
+`/healthz` and the ownership heartbeat stay on the host's working event loop.
+A task on that same loop samples every half of the HTTP timeout budget and
+logs wake-ups at least another half-budget late. That cadence captures a
+probe-budget-length stall regardless of when it began. The task's only
+output is the diagnostic log after the loop resumes.
 
 ALIVE or an observed operator stop resets the count, the pending delay and any
 unspent grant.
