@@ -336,6 +336,7 @@ class DaemonProbe:
     verdict: ProbeVerdict
     detail: str
     source_sha: str | None = None
+    timed_out: bool = False
 
     @property
     def alive(self) -> bool:
@@ -369,8 +370,8 @@ class DaemonProbe:
         return cls(verdict=ProbeVerdict.ALIVE, detail=detail, source_sha=source_sha)
 
     @classmethod
-    def down(cls, detail: str) -> DaemonProbe:
-        return cls(verdict=ProbeVerdict.DOWN, detail=detail)
+    def down(cls, detail: str, *, timed_out: bool = False) -> DaemonProbe:
+        return cls(verdict=ProbeVerdict.DOWN, detail=detail, timed_out=timed_out)
 
     @classmethod
     def unavailable(cls, detail: str) -> DaemonProbe:
@@ -390,8 +391,8 @@ class DaemonProbe:
         return cls(verdict=ProbeVerdict.PORT_TAKEN, detail=detail)
 
 
-# The probe's own HTTP timeout. Healthz is a loopback JSON dump; anything slower
-# than this is a wedged process, which is "dead" for watchdog purposes.
+# Socket budget for one loopback HTTP observation. The supervisor owns the
+# policy for acting on that observation.
 PROBE_TIMEOUT_S = 5.0
 
 
@@ -458,8 +459,12 @@ def _health_payload(url: str, timeout_s: float) -> dict[str, object] | DaemonPro
                 if reasons:
                     detail += f"; degraded: {reasons}"
         return DaemonProbe.down(detail)
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        return DaemonProbe.down(f"healthz unreachable: {type(exc).__name__}: {exc}")
+    except OSError as exc:
+        cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+        return DaemonProbe.down(
+            f"healthz unreachable: {type(exc).__name__}: {exc}",
+            timed_out=isinstance(cause, TimeoutError),
+        )
     try:
         parsed = object_of(json.loads, body)
     except json.JSONDecodeError:

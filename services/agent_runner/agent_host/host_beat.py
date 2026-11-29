@@ -25,6 +25,7 @@ from redis.exceptions import NoPermissionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from base.agents.observation.turn_progress import TurnProgress
+from base.clock import Clock
 from base.daemon.health import Liveness
 from base.deploy.progress_timeout import AGENT_HOST_BEAT_INTERVAL_S
 from base.events.live.bus import EventBus
@@ -46,6 +47,16 @@ BEAT_DB_TIMEOUT_S = 10.0
 # Gateway key presence proves the 15s host loop runs; four missed beats expire it.
 _TURN_PROGRESS_HEARTBEAT_TTL_S = 60
 TURN_PROGRESS_PUBLISH_TIMEOUT_S = 3.0
+
+
+async def report_event_loop_delay(clock: Clock, *, probe_timeout_s: float) -> None:
+    sample_s = probe_timeout_s / 2
+    while True:
+        deadline = clock.monotonic() + sample_s
+        await clock.asleep(sample_s)
+        delay_s = clock.monotonic() - deadline
+        if delay_s >= sample_s:
+            host_log.warning("[agent-host] event loop resumed %.3fs behind schedule", delay_s)
 
 
 # meiva:note
