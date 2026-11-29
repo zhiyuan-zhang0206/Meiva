@@ -316,8 +316,7 @@ def resident_incarnation(
     if (
         runtime is not None
         and runtime.fingerprint == fingerprint
-        and isinstance(runtime.harness_bridge, HarnessBridge)
-        and runtime.harness_bridge.session_active
+        and runtime.harness_bridge is not None
     ):
         return runtime.incarnation
     return None
