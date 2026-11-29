@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from uuid import UUID
+
+import pytest
 
 from base.lm.harness.antigravity.reconciliation.queue_evidence import inspect_antigravity_queue
 from base.lm.harness.antigravity.reconciliation.queue_files import queue_dir
 from base.lm.harness.antigravity.reconciliation.tests.test_reconcile import home_with_queue
 from base.lm.harness.session.evidence.model import Indeterminate, InputAttempt, RecordBinding
+from base.lm.harness.session.evidence.record import json_object
 
 
 def test_native_queue_payload_supports_adoption_independently_of_output(tmp_path: Path) -> None:
@@ -49,8 +53,8 @@ def test_duplicate_key_in_delivered_and_waiting_files_defers_adoption(tmp_path: 
     directory = queue_dir(home_with_queue(tmp_path), session)
     waiting = UUID("22222222-bbbb-4bbb-8bbb-222222222222")
     delivered = UUID("11111111-aaaa-4aaa-8aaa-111111111111")
-    payload = (directory / f"{waiting}.json").read_bytes()
-    _ = (directory / f"{delivered}.json").write_bytes(payload)
+    payload = json_object((directory / f"{waiting}.json").read_bytes())
+    _ = (directory / f"{delivered}.json").write_text(json.dumps({**payload, "id": str(delivered)}))
     original = InputAttempt(RecordBinding("binding", session, 1), "original", "k-waiting")
     for message in (waiting, delivered):
         evidence = inspect_antigravity_queue(directory, message, original, max_bytes=16_384)
@@ -59,3 +63,32 @@ def test_duplicate_key_in_delivered_and_waiting_files_defers_adoption(tmp_path: 
     partial = inspect_antigravity_queue(directory, waiting, original, max_bytes=450)
     assert partial.output == Indeterminate("over_budget")
     assert partial.adoption is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("recipient", "other-conversation"),
+        ("id", "33333333-cccc-4ccc-8ccc-333333333333"),
+        ("recipient", None),
+        ("id", None),
+    ],
+)
+def test_native_queue_identity_conflict_defers_adoption(
+    tmp_path: Path, field: str, value: str | None
+) -> None:
+    session = "conversation-1"
+    directory = queue_dir(home_with_queue(tmp_path), session)
+    message_id = UUID("22222222-bbbb-4bbb-8bbb-222222222222")
+    path = directory / f"{message_id}.json"
+    payload = json_object(path.read_bytes())
+    if value is None:
+        del payload[field]
+    else:
+        payload[field] = value
+    _ = path.write_text(json.dumps(payload))
+    attempt = InputAttempt(RecordBinding("binding", session, 1), "original", "k-waiting")
+    result = inspect_antigravity_queue(directory, message_id, attempt, max_bytes=16_384)
+    assert result.delivery == "unknown"
+    assert isinstance(result.output, Indeterminate)
+    assert result.adoption is None

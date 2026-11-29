@@ -74,7 +74,7 @@ def _scan_queue(directory: Path, message_id: str, key: str, budget: int) -> bool
         if isinstance(message, Indeterminate):
             return message
         budget -= len(message)
-        if _message_key(message) == key:
+        if _message_key(message, directory.parent.parent.name, path.stem) == key:
             matches.append(path.stem)
     if any(file_signature(path.stat()) != signature for path, signature in paths.items()):
         return Indeterminate("source_changed")
@@ -83,12 +83,19 @@ def _scan_queue(directory: Path, message_id: str, key: str, budget: int) -> bool
     return message_id in delivered
 
 
-def _message_key(message: bytes) -> str | None:
+def _message_key(message: bytes, session: str, message_id: str) -> str | None:
     fields = json_object(message)
     payload = fields.get("stepPayload")
-    if isinstance(payload, str):
-        return client_message_id(payload)
     sender = fields.get("sender")
+    if isinstance(payload, str):
+        if (
+            sender != "user"
+            or fields.get("recipient") != session
+            or fields.get("id") != message_id
+            or str(UUID(message_id)) != message_id
+        ):
+            raise ValueError("Inconsistent queued user message identity")
+        return client_message_id(payload)
     if (
         "stepPayload" not in fields
         and isinstance(fields.get("content"), str)

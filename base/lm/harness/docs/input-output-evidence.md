@@ -17,16 +17,22 @@ count. The comparison runs against the existing projection-based scanner in
 [the claim tests](../../../../agent/tests/claim/test_output_evidence.py).
 
 - **Codex** checks the thread header and the native user item echo of the
-  attempt's client key. A supplied submit receipt must name that same turn and
+  attempt's client key. Explicit payload thread IDs must agree with the
+  binding. A supplied submit receipt must name that same turn and
   item. A parent start proves the turn identity. Same-turn command completions
   may arrive after its terminal event and still provide output evidence. An
-  empty result needs a terminal event and a full scan without unresolved
-  output hints, including a terminal summary without a parent output fact.
+  empty result needs a terminal event followed by a persisted independent
+  parent-turn start. The scan checks the whole snapshot, including same-turn
+  command completions after that cut. An unresolved terminal summary prevents
+  absence. Raw tool results in the remaining snapshot require a matching raw
+  call of the same type and call ID, including results appended after the cut.
   Another turn's start or child lineage must establish why its events are
   outside this input's span. A second input in the same turn leaves its causal
   spans unresolved.
 - **Claude Code** checks the provider UUID in the session and walks the explicit
-  parent links from that input to the terminating assistant message. An empty
+  parent links from that input to the terminating assistant message. Every
+  row on the chain must extend its current tip, and native block indices for
+  each indexed message must run consecutively from zero. An empty
   result needs a distinct successor input descending from the final message
   block. The scan checks later rows for references to the earlier parent chain
   or message IDs, so interleaved blocks leave the verdict indeterminate. A
@@ -39,7 +45,9 @@ count. The comparison runs against the existing projection-based scanner in
   output indeterminate. The queue reader scans every candidate in the session
   and checks the read index in the same stable snapshot. The scanning cap
   covers directory entry names and file bytes. A unique exact key can establish
-  queue delivery or support adoption. Duplicate keys, incomplete scans and
+  queue delivery or support adoption when the user envelope names the target
+  session and the message UUID matches the queue filename and handle. Duplicate
+  keys, incomplete scans and
   inconsistent snapshots defer adoption.
 
 A persisted-undelivered result supplies the original attempt for adoption.

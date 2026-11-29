@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.parse import ParseState, parse_row
 from base.lm.harness.session.evidence.entries import output_key
@@ -92,8 +92,9 @@ def _input(rows: Sequence[RecordRow], attempt: InputAttempt) -> _Input | None:
 
 @dataclass(slots=True)
 class _ParentChain:
+    tip: str
     ancestors: set[str]
-    message_ids: set[str] = field(default_factory=set)
+    blocks: dict[str, int | None] = field(default_factory=dict)
     output: str | None = None
     seal: TurnEnd | None = None
     seal_uuid: str | None = None
@@ -101,7 +102,7 @@ class _ParentChain:
 
 
 def _segment(rows: Sequence[RecordRow], anchor: _Input, session: str) -> _Segment | Indeterminate:
-    chain = _ParentChain({anchor.uuid})
+    chain = _ParentChain(anchor.uuid, {anchor.uuid})
     for position, row in enumerate(rows):
         fields = row.fields
         _, entries = parse_row(ParseState(), fields, line=row.offset)
@@ -117,7 +118,7 @@ def _segment(rows: Sequence[RecordRow], anchor: _Input, session: str) -> _Segmen
     else:
         if chain.output is None:
             return Indeterminate("unsealed")
-    if chain.seal is None:
+    if chain.seal is None or chain.tip != chain.seal_uuid:
         return Indeterminate("unsealed")
     return _Segment(chain.output, chain.seal.key)
 
@@ -137,7 +138,7 @@ def _independent_successor(
         and successor.wire_id is not None
         and bool(successor.wire_id)
         and successor.wire_id == fields.get("uuid")
-        and _belongs(fields, session, chain.ancestors, successor.wire_id)
+        and _extends_tip(chain, fields, session, successor.wire_id)
         and fields.get("parentUuid") == chain.seal_uuid
     )
 
@@ -155,7 +156,7 @@ def _has_late_rows(
             uuid == successor_uuid
             or (isinstance(uuid, str) and uuid in chain.ancestors)
             or (isinstance(parent, str) and parent in chain.ancestors)
-            or (message_id is not None and message_id in chain.message_ids)
+            or (message_id is not None and message_id in chain.blocks)
         ):
             return True
     return False
@@ -176,14 +177,15 @@ def _observe(
     uuid = fields.get("uuid")
     if not entries and uuid is None:
         return True
-    if not isinstance(uuid, str) or not _belongs(fields, session, chain.ancestors, uuid):
+    if not isinstance(uuid, str) or not _extends_tip(chain, fields, session, uuid):
         return False
     if any(isinstance(entry, Anomaly) for entry in entries):
         return False
-    chain.ancestors.add(uuid)
     message_id = _assistant_message_id(fields)
-    if message_id is not None:
-        chain.message_ids.add(message_id)
+    if not _observe_block(chain, fields, message_id):
+        return False
+    chain.tip = uuid
+    chain.ancestors.add(uuid)
     if _new_assistant_message_after_seal(chain, fields, message_id):
         return False
     chain.output = chain.output or output_key(entries)
@@ -215,17 +217,38 @@ def _observe_end(
             chain.seal, chain.seal_uuid, chain.final_message = entry, uuid, message_id
 
 
-def _belongs(
-    fields: Mapping[str, object],
-    session: str,
-    ancestors: set[str],
-    uuid: str,
+def _extends_tip(
+    chain: _ParentChain, fields: Mapping[str, object], session: str, uuid: str
 ) -> bool:
-    parent = fields.get("parentUuid")
     return (
         fields.get("sessionId") == session
         and fields.get("isSidechain") is False
-        and uuid not in ancestors
-        and isinstance(parent, str)
-        and parent in ancestors
+        and uuid not in chain.ancestors
+        and fields.get("parentUuid") == chain.tip
     )
+
+
+def _observe_block(
+    chain: _ParentChain, fields: Mapping[str, object], message_id: str | None
+) -> bool:
+    if message_id is None:
+        return "apiBlockIndex" not in fields
+    expected = chain.blocks.get(message_id, 0)
+    if "apiBlockIndex" not in fields:
+        if expected:
+            return False
+        chain.blocks[message_id] = None
+        return True
+    index = fields["apiBlockIndex"]
+    message = fields.get("message")
+    content = message.get("content") if is_object_dict(message) else None
+    if (
+        not isinstance(index, int)
+        or isinstance(index, bool)
+        or index != expected
+        or not is_object_list(content)
+        or len(content) != 1
+    ):
+        return False
+    chain.blocks[message_id] = index + 1
+    return True

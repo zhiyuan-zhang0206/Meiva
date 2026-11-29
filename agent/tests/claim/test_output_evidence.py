@@ -477,28 +477,42 @@ def test_codex_native_cold_rollout_agrees_with_plain(tmp_path: Path, key: str) -
     assert inspect_codex(packed, attempt, max_bytes=len(data)).output == Indeterminate("unreadable")
 
 
-def test_codex_native_late_command_is_independent_of_the_terminal_seal(tmp_path: Path) -> None:
-    native = _CODEX_FIXTURES / "late_command/rollout.jsonl"
+_LATE_COMMAND = _CODEX_FIXTURES / "late_command/rollout.jsonl"
+
+
+def _late_command_fixture() -> tuple[
+    InputAttempt, list[dict[str, object]], list[dict[str, object]]
+]:
     attempt = replace(
         _attempt("cid-s4-a"),
         binding=RecordBinding("binding-1", "01a1cefd-52a4-7110-8768-8150217164d2", 7),
     )
-    assert recorded_output_keys_in_file("codex", RecordFile(native), [attempt.input_key]) == {
-        attempt.input_key
-    }
-    assert isinstance(inspect_codex(native, attempt, max_bytes=BUDGET).output, ConfirmedOutput)
-    path = tmp_path / "rollout.jsonl"
-    rows = [json_object(line) for line in native.read_bytes().splitlines()]
-    start = rows[1]
-    echo = rows[6]
-    seal, late_call = rows[-2:]
+    rows = [json_object(line) for line in _LATE_COMMAND.read_bytes().splitlines()]
+    seal = rows[-2]
     payload = seal["payload"]
     assert is_object_dict(payload) and payload["type"] == "task_complete"
     assert payload["last_agent_message"] == "started"
     empty_seal = {**seal, "payload": {**payload, "last_agent_message": None}}
-    prefix = [rows[0], start, echo, empty_seal]
-    _ = _write(path, prefix)
-    assert isinstance(inspect_codex(path, attempt, max_bytes=BUDGET).output, AbsentInSealedSegment)
+    return attempt, rows, [rows[0], rows[1], rows[6], empty_seal]
+
+
+def test_codex_native_late_command_requires_stable_cut(tmp_path: Path) -> None:
+    attempt, rows, prefix = _late_command_fixture()
+    late_call = rows[-1]
+    assert recorded_output_keys_in_file(
+        "codex", RecordFile(_LATE_COMMAND), [attempt.input_key]
+    ) == {attempt.input_key}
+    assert isinstance(
+        inspect_codex(_LATE_COMMAND, attempt, max_bytes=BUDGET).output, ConfirmedOutput
+    )
+    path = tmp_path / "rollout.jsonl"
+    prefix_bytes = _write(path, prefix)
+    assert inspect_codex(path, attempt, max_bytes=BUDGET).output == Indeterminate("unsealed")
+    successor = _start("other-turn")
+    _ = _write(path, [*prefix, successor])
+    absence = inspect_codex(path, attempt, max_bytes=BUDGET).output
+    assert isinstance(absence, AbsentInSealedSegment)
+    assert absence.closed_cut_ref == f"codex:{sum(map(len, prefix_bytes))}"
     _ = _write(path, [*prefix, late_call])
     tool_only = inspect_codex(path, attempt, max_bytes=BUDGET).output
     assert isinstance(tool_only, ConfirmedOutput)
@@ -508,7 +522,7 @@ def test_codex_native_late_command_is_independent_of_the_terminal_seal(tmp_path:
         path,
         [
             *prefix,
-            _start("other-turn"),
+            successor,
             _codex_input("other-turn", "B"),
             _codex_event("other-turn", "task_complete"),
             late_call,
@@ -517,7 +531,35 @@ def test_codex_native_late_command_is_independent_of_the_terminal_seal(tmp_path:
     other = replace(_attempt("B"), binding=attempt.binding)
     assert recorded_output_keys_in_file("codex", RecordFile(path), ["B"]) == {"B"}
     assert inspect_codex(path, attempt, max_bytes=BUDGET).output == tool_only
-    assert isinstance(inspect_codex(path, other, max_bytes=BUDGET).output, AbsentInSealedSegment)
+    assert inspect_codex(path, other, max_bytes=BUDGET).output == Indeterminate("unsealed")
+
+
+def test_codex_native_orphan_tool_result_defers_across_stable_cut(tmp_path: Path) -> None:
+    attempt, rows, prefix = _late_command_fixture()
+    path = tmp_path / "rollout.jsonl"
+    result = rows[11]
+    payload = result["payload"]
+    assert is_object_dict(payload) and payload["type"] == "custom_tool_call_output"
+    window = [result, prefix[-1], _start("other-turn")]
+    _ = _write(path, [*prefix[:-1], *window])
+    assert inspect_codex(path, attempt, max_bytes=BUDGET).output == Indeterminate("ambiguous")
+    _ = _write(path, [*prefix, _start("other-turn"), result, rows[-1]])
+    assert inspect_codex(path, attempt, max_bytes=BUDGET).output == Indeterminate("ambiguous")
+    _ = _write(path, [*prefix[:-1], rows[9], *window, rows[-1]])
+    assert isinstance(inspect_codex(path, attempt, max_bytes=BUDGET).output, ConfirmedOutput)
+
+
+@pytest.mark.parametrize("index", [2, -1])
+def test_codex_native_conflicting_thread_id_defers(tmp_path: Path, index: int) -> None:
+    attempt, rows, prefix = _late_command_fixture()
+    path = tmp_path / "rollout.jsonl"
+    rollout = [*prefix, rows[-1]]
+    selected = rollout[index]
+    payload = selected["payload"]
+    assert is_object_dict(payload)
+    rollout[index] = {**selected, "payload": {**payload, "thread_id": "other-thread"}}
+    _ = _write(path, rollout)
+    assert inspect_codex(path, attempt, max_bytes=BUDGET).output == Indeterminate("source_changed")
 
 
 def test_claude_native_multiblock_with_complete_parent_chain(tmp_path: Path) -> None:
@@ -562,8 +604,35 @@ def test_codex_excludes_only_proven_foreign_tool_spans(tmp_path: Path, child: bo
             start,
             {**tool, "payload": {**payload, "root_turn_id": root}},
             _codex_event("turn-a", "task_complete"),
+            _start("turn-c"),
         ],
     )
     assert isinstance(
         inspect_codex(path, _attempt("A"), max_bytes=BUDGET).output, AbsentInSealedSegment
     )
+
+
+@pytest.mark.parametrize("contender", ["fork", "missing_block", "duplicate_block"])
+def test_claude_native_blocks_require_unique_complete_chain(tmp_path: Path, contender: str) -> None:
+    fixture = Path("base/lm/harness/claude/transcript/tests/fixtures/subagents/main.jsonl")
+    rows = [json_object(line) for line in fixture.read_bytes().splitlines()[21:27]]
+    anchor, thinking, text, successor = rows[0], rows[2], rows[3], rows[5]
+    uuid = key_uuid("A")
+    anchor = {**anchor, "uuid": uuid}
+    if contender == "fork":
+        blocks = [{**text, "parentUuid": uuid}, {**thinking, "parentUuid": uuid}]
+        successor = {**successor, "parentUuid": thinking["uuid"]}
+        message = text["message"]
+        assert is_object_dict(message)
+        blocks[0].update(apiBlockIndex=0, message={**message, "id": "competing-message"})
+    elif contender == "missing_block":
+        blocks = [{**thinking, "parentUuid": uuid, "apiBlockIndex": 1}]
+        successor = {**successor, "parentUuid": thinking["uuid"]}
+    else:
+        blocks = [{**thinking, "parentUuid": uuid}, {**text, "apiBlockIndex": 0}]
+    path = tmp_path / "session.jsonl"
+    _ = _write(path, [anchor, *blocks, successor])
+    session = anchor["sessionId"]
+    assert isinstance(session, str)
+    attempt = replace(_attempt("A"), binding=RecordBinding("binding-1", session, 7))
+    assert inspect_claude(path, attempt, max_bytes=BUDGET).output == Indeterminate("ambiguous")

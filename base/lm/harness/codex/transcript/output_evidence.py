@@ -48,6 +48,11 @@ def inspect_codex(
     threads = [_payload(row).get("id") for row in rows if row.fields.get("type") == "session_meta"]
     if not threads or any(thread != attempt.binding.session for thread in threads):
         return ReconciledInput(attempt, "unknown", Indeterminate("source_changed"))
+    if any(
+        _payload(row).get("thread_id", attempt.binding.session) != attempt.binding.session
+        for row in rows
+    ):
+        return ReconciledInput(attempt, "unknown", Indeterminate("source_changed"))
     anchor = _input(rows, attempt.input_key)
     if anchor is None or (receipt is not None and anchor != receipt):
         return ReconciledInput(attempt, "unknown", Indeterminate("ambiguous"))
@@ -108,7 +113,9 @@ class _Turn:
     unattributed_output: bool = False
     raw_user_seen: bool = False
     foreign_roots: dict[str, str] = field(default_factory=dict)
-    later_root_started: bool = False
+    successor_cut: str | None = None
+    raw_calls: set[tuple[str, str]] = field(default_factory=set)
+    raw_results: set[tuple[str, str]] = field(default_factory=set)
 
 
 def _segment(rows: Sequence[RecordRow], anchor: CodexInputReceipt) -> _Segment | Indeterminate:
@@ -118,9 +125,11 @@ def _segment(rows: Sequence[RecordRow], anchor: CodexInputReceipt) -> _Segment |
             return Indeterminate("ambiguous")
     if not turn.seal:
         return Indeterminate("unsealed")
-    if not turn.output and turn.unattributed_output:
+    if turn.raw_results - turn.raw_calls or (not turn.output and turn.unattributed_output):
         return Indeterminate("ambiguous")
-    return _Segment(turn.output, turn.seal)
+    if not turn.output and turn.successor_cut is None:
+        return Indeterminate("unsealed")
+    return _Segment(turn.output, turn.successor_cut or turn.seal)
 
 
 def _observe(turn: _Turn, row: RecordRow, anchor: CodexInputReceipt) -> bool:
@@ -131,23 +140,24 @@ def _observe(turn: _Turn, row: RecordRow, anchor: CodexInputReceipt) -> bool:
         if native_turn == anchor.turn_id:
             return _turn_event(turn, row, payload, anchor)
         if isinstance(native_turn, str) and native_turn:
-            return _foreign_event(turn, payload, native_turn, anchor.turn_id)
-    if not turn.started or turn.later_root_started:
-        return True
-    if kind == "response_item":
+            return _foreign_event(turn, row, native_turn, anchor.turn_id)
+    if turn.started and kind == "response_item":
         return _observe_response(turn, row, payload)
+    if not turn.started or turn.successor_cut is not None:
+        return True
     if kind == "event_msg":
         return payload.get("type") in ("token_count", "thread_settings_applied")
     return kind in ("turn_context", "world_state", "token_usage_record")
 
 
-def _foreign_event(turn: _Turn, event: Mapping[str, object], native_turn: str, target: str) -> bool:
+def _foreign_event(turn: _Turn, row: RecordRow, native_turn: str, target: str) -> bool:
+    event = _payload(row)
     if event.get("type") == "task_started":
         root = _foreign_root(turn, event, native_turn, target)
         if root is not None and native_turn not in turn.foreign_roots:
             turn.foreign_roots[native_turn] = root
-            if turn.seal and root == native_turn:
-                turn.later_root_started = True
+            if turn.seal and root == native_turn and turn.successor_cut is None:
+                turn.successor_cut = f"codex:{row.offset}"
             return True
         return not turn.started and event.get("root_turn_id") != target
     root = turn.foreign_roots.get(native_turn)
@@ -178,24 +188,38 @@ def _foreign_root(
 
 def _observe_response(turn: _Turn, row: RecordRow, payload: Mapping[str, object]) -> bool:
     kind, role = payload.get("type"), payload.get("role")
+    if kind in (
+        "function_call",
+        "custom_tool_call",
+        "function_call_output",
+        "custom_tool_call_output",
+    ):
+        return _observe_raw_tool(turn, kind, payload)
+    if turn.successor_cut is not None:
+        return True
     if kind == "message" and role == "user":
         if turn.input_seen or turn.raw_user_seen:
             return False
         turn.raw_user_seen = True
         entries = parse_rollout_line({**row.fields, "ordinal": row.offset}, record=MAIN_RECORD)
         return not any(isinstance(entry, (Anomaly, Notice)) for entry in entries)
-    if kind in ("function_call", "custom_tool_call", "agent_message") or (
-        kind == "message" and role == "assistant"
-    ):
+    if kind == "agent_message" or (kind == "message" and role == "assistant"):
         turn.unattributed_output = True
         return True
-    return kind in (
-        "reasoning",
-        "configuration_update",
-        "additional_tools",
-        "function_call_output",
-        "custom_tool_call_output",
-    )
+    return kind in ("reasoning", "configuration_update", "additional_tools")
+
+
+def _observe_raw_tool(turn: _Turn, kind: str, payload: Mapping[str, object]) -> bool:
+    call_id = payload.get("call_id")
+    if not isinstance(call_id, str) or not call_id:
+        return False
+    if kind.endswith("_output"):
+        turn.raw_results.add((kind.removesuffix("_output"), call_id))
+    else:
+        turn.raw_calls.add((kind, call_id))
+        if turn.successor_cut is None:
+            turn.unattributed_output = True
+    return True
 
 
 def _turn_event(
