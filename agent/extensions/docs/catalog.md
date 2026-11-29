@@ -11,3 +11,7 @@ Run catalog construction in a short-lived inspection process: imports install SD
 Declared-vs-registered comparison covers surfaces with both a manifest key and a runtime registry. Install-only keys and undeclarable surfaces are reported separately, not mislabeled as drift. Config compares presence rather than the private config class name.
 
 Declaration-only keys are the complement of mapped keys, so adding a manifest key cannot silently remove it from inspection. These are registration facts; firing frequency comes from `plugin_activation` and is never inferred from a source scan or contribution count.
+
+External `preparationHooks` are validated when the External face loader builds
+its registry. The Native catalog's declaration-only inventory covers install-time
+metadata and leaves External runtime registrations to that loader.

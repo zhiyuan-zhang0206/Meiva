@@ -7,9 +7,20 @@ by-path module loader they all drive. The door defines only `StateGate`.
 """
 
 from collections.abc import Callable
+from enum import StrEnum
 
 # What a plugin's state declarations must pass when an agent-runtime face is loaded: the agent
 # kernel's `agent.state.plugin_state_schema`, given the one-plugin `ExtensionRegistry` it checks.
 # The loader sits below the kernel, so the check arrives as an argument from the caller that
 # runs agent code; the argument is typed loosely here to keep `import meiva` off the plugin stack.
 StateGate = Callable[..., object]
+
+
+class FaceMode(StrEnum):
+    SURFACE = "surface"
+    NATIVE = "native"
+    EXTERNAL = "external"
+
+
+class ExternalPreparationUnavailableError(RuntimeError):
+    pass

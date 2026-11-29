@@ -1,4 +1,6 @@
 [uses]
+"external_preparation.py" = ["preparation.py"]
+"agent_runtime.py" = ["preparation.py"]
 "tests" = ["agent_runtime.py"]
 
 [purity]

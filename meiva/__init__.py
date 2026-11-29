@@ -216,6 +216,9 @@ def ensure_plugins_loaded(
     )
 
 
+_SDK_SETTING_FORWARDS = ("DB_URL", "REDIS_URL", "GATEWAY_URL")
+
+
 # meiva:note
 # PEP 562 module-level `__getattr__`. Plugins set runtime attributes via the SDK install (a real
 # setattr), so this fall-through is only hit for genuinely unknown names — we want fail-fast there.
@@ -245,7 +248,7 @@ def __getattr__(name: str) -> Any:
         return _bound_context().sql
     if name == "REDIS":
         return _bound_context().redis
-    if name in ("DB_URL", "REDIS_URL", "GATEWAY_URL"):
+    if name in _SDK_SETTING_FORWARDS:
         from .sdk_surface import settings as _settings
 
         return object_of(getattr, _settings, name)

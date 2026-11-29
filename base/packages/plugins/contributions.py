@@ -5,6 +5,7 @@ from typing import Literal
 
 SurfaceId = Literal[
     "hooks",
+    "preparationHooks",
     "sdkNamespaces",
     "sdkWraps",
     "systemPromptSections",

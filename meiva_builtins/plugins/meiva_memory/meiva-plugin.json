@@ -25,7 +25,10 @@
     ],
     "config": {
       "schema": "default_config.py"
-    }
+    },
+    "preparationHooks": [
+      "passive_memory_recall"
+    ]
   },
   "category": "builtin"
 }

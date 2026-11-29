@@ -15,6 +15,7 @@ from langgraph.types import Command
 from agent import state as _state
 from agent.messages import NoteTag, system_note_message
 from agent.nodes import INIT_CONTEXT, NodeName
+from agent.preparation.prepare import synthetic_input
 from agent.state import CapabilitiesState, ContextReset
 from base.agents.context import MeivaContext, agent_id_from_config
 from base.agents.messages.delivery.retry_io import retryable_database_error
@@ -137,8 +138,7 @@ def _reset_inputs(
         ),
         default=None,
     )
-    key = "context-reset" if newest is None else f"context-reset-{newest}"
-    return [{"key": key, "prompt": render_messages(pending)}], tail_msgs
+    return [synthetic_input("context-reset", render_messages(pending), newest)], tail_msgs
 
 
 async def _establish_external_harness_context(

@@ -35,6 +35,7 @@ from langchain_core.messages import AnyMessage, HumanMessage
 from agent.graph.recall.conversation_query import build_conversation_query
 from agent.graph.recall.memory_note import SearchHit, qualifying, render_note_text
 from agent.messages import NoteTag, system_note_message
+from agent.preparation.recall.memory import memory_request
 from base.agents.context import MeivaContext
 from base.agents.context.gateway_client import memory_search as memory_client
 from base.agents.messages.timestamp_policy import TimestampPolicy
@@ -142,17 +143,22 @@ async def passive_memory_recall(
         return None
     if memory.memory_recall_inject_max == 0:
         return None
-    query = build_conversation_query(messages)
-    if not query:
+    request = memory_request(
+        build_conversation_query(messages),
+        memory,
+        excluded=injected_paths,
+        isolated=agent.sandbox.eval_isolation,
+    )
+    if request is None:
         return None
     # Notes injected earlier in this context window are excluded from the search itself: they neither
     # take a result slot nor cost a ranking request, so one pass costs the same at any age.
     search_started = time.monotonic()
     results = await _search_or_none(
-        query,
-        memory.memory_recall_inject_max,
-        exclude=injected_paths,
-        deadline=memory.memory_recall_deadline_seconds,
+        request.query,
+        request.limit,
+        exclude=request.exclude,
+        deadline=request.deadline,
         ctx=context,
     )
     if results is None:
@@ -161,8 +167,8 @@ async def passive_memory_recall(
 
     picked = qualifying(
         [SearchHit(item.path, item.description, item.score, item.chunk) for item in results],
-        threshold=memory.memory_recall_inject_threshold,
-        limit=memory.memory_recall_inject_max,
+        threshold=request.threshold,
+        limit=request.limit,
         present={item.path for item in results if (memory_root / item.path).is_file()},
     )
     # The search leg is the one a congested gateway stretches (a fleet wake queues

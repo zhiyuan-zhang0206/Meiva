@@ -37,6 +37,7 @@ from base.packages.plugins.extensions import (
     ExtensionRegistry,
     PluginContributions,
 )
+from base.packages.plugins.loading import FaceMode
 
 from . import meiva_module
 
@@ -91,7 +92,19 @@ class ConfigBound:
     release: Callable[[], None]
 
 
-type Reversal = NamespaceAdded | WrapAdded | ProviderAdded | ConfigBound
+@dataclass(frozen=True)
+class SDKDisabled:
+    restore: Callable[[], None]
+
+
+@dataclass(frozen=True)
+class MeteringAdded:
+    targets: tuple[tuple[object, str], ...]
+
+
+type Reversal = (
+    NamespaceAdded | WrapAdded | ProviderAdded | ConfigBound | SDKDisabled | MeteringAdded
+)
 
 
 # meiva:note
@@ -137,6 +150,8 @@ class Installation:
     faces: bool
     undo: tuple[Reversal, ...]
     sampling: SamplingPolicyOwner
+    face_mode: FaceMode = FaceMode.SURFACE
+    disable_batches: tuple[tuple[str, ...], ...] = ((),)
     configs: Mapping[str, BaseModel] = field(default_factory=dict[str, BaseModel])
     catalog: ModelCatalog | None = None
     provider_keys: ProviderKeys | None = None

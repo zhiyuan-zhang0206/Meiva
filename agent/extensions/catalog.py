@@ -188,9 +188,12 @@ SURFACES: tuple[Surface, ...] = (
     ),
 )
 
-DECLARATION_ONLY_KEYS: frozenset[str] = frozenset(CONTRIBUTION_KEYS) - {
-    s.manifest_key for s in SURFACES if s.manifest_key is not None
-}
+# meiva:link agent/extensions/docs/catalog.md
+DECLARATION_ONLY_KEYS: frozenset[str] = (
+    frozenset(CONTRIBUTION_KEYS)
+    - {s.manifest_key for s in SURFACES if s.manifest_key is not None}
+    - {"preparationHooks"}
+)
 
 
 class _SourceText:

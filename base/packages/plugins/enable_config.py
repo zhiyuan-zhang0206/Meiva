@@ -44,9 +44,16 @@ class DanglingPlugin(PluginsConfigError):  # noqa: N818
     a fail-soft caller can report each one without parsing the message.
     """
 
-    def __init__(self, message: str, *, names: set[str] | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        names: set[str] | None = None,
+        enabled_names: set[str] | None = None,
+    ) -> None:
         super().__init__(message)
         self.names: set[str] = names or set()
+        self.enabled_names = self.names if enabled_names is None else enabled_names
 
 
 # meiva:note
@@ -233,6 +240,7 @@ class PluginEnableStore:
                     f"plugins config references non-existent plugins: {sorted(dangling)} "
                     f"(known: {sorted(known_plugins) or '<none>'})",
                     names=dangling,
+                    enabled_names={name for name in dangling if cfg.plugins[name].enabled},
                 )
             cfg.plugins = {
                 name: entry for name, entry in cfg.plugins.items() if name not in dangling

@@ -8,29 +8,15 @@ from langgraph.runtime import Runtime
 from agent.hooks import Hook
 from agent.state import AgentState
 from base.agents.context import MeivaContext
-from base.host.env.agent_slices import AgentSlices
-from base.lm.catalog import ModelCatalog
 from base.packages.plugins.extensions import PluginContributions
 from base.paths import workspace_dir
 
-TO_DO_BETTER_FILENAME = "to_do_better.md"
-
-REMINDER = (
-    "If this context window produced a lesson worth keeping — a mistake you made, a wrong "
-    "assumption, or a correction from the user — append it to your workspace's "
-    f"`{TO_DO_BETTER_FILENAME}`: what went wrong and the specific change to make next time. "
-    "Skip it when nothing qualifies; do not restate status, results, or the summary."
+from .preparation import (
+    TO_DO_BETTER_FILENAME as TO_DO_BETTER_FILENAME,
 )
-
-
-# meiva:note
-# The reminder is conditional, not a per-window obligation: a window with nothing worth keeping writes nothing, and leaving the file alone is not a missed duty. It stays silent when the workspace is not in the system prompt, where the path would name something the agent cannot see.
-# meiva:link meiva_builtins/plugins/meiva_self_evolution/README.md
-def self_evolution_compact_reminder(slices: AgentSlices, *, catalog: ModelCatalog) -> str:
-    del catalog
-    if not slices.read("agent", "workspace_in_system_prompt"):
-        return ""
-    return REMINDER
+from .preparation import (
+    self_evolution_compact_reminder,
+)
 
 
 # meiva:note

@@ -15,6 +15,7 @@ from base.packages.plugins import load_report
 
 SURFACE_MODULE = "plugin"
 FACE_MODULE = "agent_runtime"
+PREPARATION_MODULE = "external_preparation"
 
 
 def pkg_of(plugin_dir: Path) -> str:
@@ -24,7 +25,10 @@ def pkg_of(plugin_dir: Path) -> str:
 
 
 def discovered_and_config(
-    report: load_report.Reporter | None = None, *, home: Path
+    report: load_report.Reporter | None = None,
+    *,
+    home: Path,
+    enabled_missing: load_report.Reporter | None = None,
 ) -> tuple[dict[str, Path], plugins_cfg.PluginsConfig]:
     """Discover plugins + read the enable config, fail-soft on dangling entries.
 
@@ -39,6 +43,9 @@ def discovered_and_config(
     try:
         config = plugins_cfg.load(known, home=home)
     except plugins_cfg.DanglingPlugin as exc:
+        if enabled_missing is not None:
+            for name in sorted(exc.enabled_names):
+                enabled_missing(name, exc)
         plugins_cfg.report_dangling(exc, report)
         config = plugins_cfg.load(known, allow_dangling=True, home=home)
     return discovered, config
