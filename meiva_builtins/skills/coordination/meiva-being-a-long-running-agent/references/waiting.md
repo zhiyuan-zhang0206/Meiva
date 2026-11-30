@@ -6,18 +6,21 @@ another working directory.
 
 ## Wait with event delivery and bounded helpers
 
-When waiting on an external event, arrange its delivery and idle. Common cases:
+Arrange the next wake in the same turn you commit to a follow-up. Reuse an
+existing schedule or event if it covers the same action and timing.
 
-- **Peer agent reply**: a message addressed to you wakes you — nothing to poll.
-  `meiva.agents.get_last_message(target)` is not a reply signal: it returns the
-  peer's last AI *turn text*, `None` when that turn had no text (e.g. the peer
-  answered by `send_message`, task #3656). Poll it only when the signal you
-  await genuinely is turn text; for liveness use `meiva.agents.get_status(target)`.
-- **Scheduled time**: `meiva.schedules.at(aware_datetime, name=..., message=...)`.
-- **File to land**: use a single-round `meiva.schedules.every` condition check,
-  record delivery and disable the schedule when the file arrives.
-- **Recurring model check**: `meiva.schedules.cron(..., message=...)` or
-  `meiva.schedules.every(..., message=...)`; choose a stopping condition.
+- **An event will arrive**: use its existing delivery, such as a user or peer reply
+  or a background task's completion. Confirm which event will reach you.
+- **A known time is due**: register one `meiva.schedules.at` with a message that
+  names the next action and points to the task record.
+- **Only a condition can be checked**: register a bounded `every` or `cron` script
+  that reads the condition once. Send one message when the result needs action.
+- **Judgment is due on a recurring cadence**: use a recurring message schedule
+  with a defined end condition.
+
+Record the next action and its trigger in the task file. For a schedule, keep the
+returned ID, next fire, and stop condition. On resumption, read that record and
+cancel a finished watch or timer if it would still fire.
 
 Read `meiva.help(meiva.schedules)` for trigger and lifecycle contracts. Use
 `meiva.shell.run_background(..., ttl=...)` for a bounded event-stream wait; inspect
