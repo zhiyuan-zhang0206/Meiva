@@ -110,6 +110,10 @@ Workflow also owns the general
 [tracer bullet principle](../meiva-workflow/references/working-principles.md#tracer-bullets);
 this family supplies engineering design, testing, and verification methods.
 Load those shared guides only when the task needs them.
+Use [First Principles](../meiva-first-principles/SKILL.md) when a brief or
+inherited constraint puts the design premise in question. Use
+[Speed of Light](../meiva-first-principles/speed-of-light/SKILL.md) when the
+elapsed path to verified delivery is the bottleneck.
 
 1. Read the layer/principle that matches your task (above, or the Quick Start).
 2. Each skill has a **checklist** — run it, don't skim it. Items are marked

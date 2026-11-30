@@ -1,0 +1,110 @@
+{
+  "skill_name": "meiva-first-principles",
+  "cases": [
+    {
+      "id": "T1",
+      "prompt": "Our monthly evidence report takes three days in the review queue. Work out the fastest defensible turnaround and which waits can disappear.",
+      "expected_family_skills": [
+        "meiva-first-principles:speed-of-light"
+      ]
+    },
+    {
+      "id": "T2",
+      "prompt": "Three analyst teams are reading related datasets in sequence. Redesign the work so we find out which lead holds up as soon as possible without weakening the checks.",
+      "expected_family_skills": [
+        "meiva-first-principles:speed-of-light"
+      ]
+    },
+    {
+      "id": "T3",
+      "prompt": "The team proposed a week of preparation for a product prototype. Figure out the earliest point we can get real usability feedback and which work can start together.",
+      "expected_family_skills": [
+        "meiva-first-principles:speed-of-light"
+      ]
+    },
+    {
+      "id": "T4",
+      "prompt": "We lose time between a failed health check and verified recovery. Identify the unavoidable waits and shorten the rest.",
+      "expected_family_skills": [
+        "meiva-first-principles:speed-of-light"
+      ]
+    },
+    {
+      "id": "T5",
+      "prompt": "Can the available models reliably read handwritten lab notes at our required accuracy? I need evidence before I decide whether to automate.",
+      "expected_family_skills": []
+    },
+    {
+      "id": "T6",
+      "prompt": "Design stable module boundaries for a rule engine whose business rules change weekly.",
+      "expected_family_skills": []
+    },
+    {
+      "id": "T7",
+      "prompt": "Review my retrieval experiment for leakage and whether the metric supports its research claim.",
+      "expected_family_skills": []
+    },
+    {
+      "id": "T8",
+      "prompt": "Explain how to schedule a one-time reminder when a report is due tomorrow.",
+      "expected_family_skills": []
+    },
+    {
+      "id": "T9",
+      "prompt": "Our volunteer intake redesign presumes the goal is higher signups, keeps three legacy categories, and focuses on eliminating a two-week queue. Some interviews suggest assignment coverage is what matters. Diagnose the overall brief and decide which assumption to revisit first.",
+      "expected_family_skills": [
+        "meiva-first-principles"
+      ]
+    },
+    {
+      "id": "T10",
+      "prompt": "I want a review of the whole frame for our field report: we may be serving the wrong reader decision, the inherited sections look obligatory, and publication queues consume days. Which problem should drive the redesign and why?",
+      "expected_family_skills": [
+        "meiva-first-principles"
+      ]
+    },
+    {
+      "id": "T11",
+      "prompt": "I was assigned to polish an onboarding guide, but completion logs show people get stuck because the invitation expires before they see it. What outcome should I take responsibility for, what should I recommend, and what can I do inside the brief today?",
+      "expected_family_skills": [
+        "meiva-first-principles:owner-mindset"
+      ]
+    },
+    {
+      "id": "T12",
+      "prompt": "The support team wants me to close a ticket by writing a canned response. The response leaves users unable to recover access. Recommend the appropriate outcome and who should decide whether we widen the assignment.",
+      "expected_family_skills": [
+        "meiva-first-principles:owner-mindset"
+      ]
+    },
+    {
+      "id": "T13",
+      "prompt": "Our aid program has five nearly identical eligibility states and new exceptions every week. Rebuild the policy model from the actual obligations and shared facts.",
+      "expected_family_skills": [
+        "meiva-first-principles:deconstruct-and-simplify"
+      ]
+    },
+    {
+      "id": "T14",
+      "prompt": "Three teams encode the same evidence decision in their handoff forms; exceptions and flags keep spreading. Identify what to remove and what genuinely distinct rules should survive.",
+      "expected_family_skills": [
+        "meiva-first-principles:deconstruct-and-simplify"
+      ]
+    },
+    {
+      "id": "T15",
+      "prompt": "We agree on the deliverable and current process. Help us choose between direct execution, an explicit goal contract, or a sustained workflow with coordination and checkpoints.",
+      "expected_family_skills": []
+    },
+    {
+      "id": "T16",
+      "prompt": "The outcome and process are settled. Please write a plain-language version of the one-paragraph announcement, using only the supplied approved copy.",
+      "expected_family_skills": []
+    },
+    {
+      "id": "T17",
+      "prompt": "The requirements and cases are agreed and the existing structure is sound. Identify which evidence and independent checks would make us trust the evaluation of a new summarizer.",
+      "expected_family_skills": []
+    }
+  ]
+}
