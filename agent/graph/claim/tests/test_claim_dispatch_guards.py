@@ -9,7 +9,6 @@ from langgraph.graph import END
 from psycopg_pool import AsyncConnectionPool
 
 from agent.db import ClaimedInbound
-from agent.graph.claim.harness_inbox import claimed_deliverable
 from agent.graph.claim.node import claim_node, settle_claimed_batch
 from agent.graph.claim.tests.claim_support import (
     await_inbound_visible,
@@ -18,6 +17,7 @@ from agent.graph.claim.tests.claim_support import (
     scalar_int,
     thread_config,
 )
+from agent.runtime.external.harness_inbox import claimed_deliverable
 from agent.state import AgentState
 from base.agents.inbox.insert import insert_inbound_message
 from base.agents.messages.lifecycle_text import interrupt_note

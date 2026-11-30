@@ -489,7 +489,6 @@ rule-inputs = [
 [type-checking.files]
 "services/agent_runner/agent_host/daemon.py" = "Daemon boot serves External turns before Native graph/saver initialization; these types are annotation-only until the first Native turn constructs the resources."
 "services/agent_runner/agent_host/host.py" = "The shared Host keeps Native graph/saver types annotation-only; the Native branch alone loads the implementations and External admissions never import them."
-"services/agent_runner/agent_host/stall_guard.py" = "The dispatcher reads the shared hosted failure types without loading Graph; the Native invocation alone uses the annotation-only Graph type."
 "agent/graph/__init__.py" = "PEP 562 lazy re-export: the node set is a heavy import on paths (the exec child) that never use the names; TYPE_CHECKING restores the real signatures for static checkers without putting them back on the import path (task #3585)."
 "agent/process_boot.py" = "Exec-child start path (task #3585): `agent/tests/execution/test_lazy_child_imports.py` probes that importing this module leaves the LM stack unloaded, while `boot_agent_scope` answers the caller's `AgentRuntime.llm` — the chat-model class is annotation-only here, and the model itself is built by `base.lm.factory` at that call site."
 "meiva_builtins/plugins/lm_alibaba/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; task #3633)."

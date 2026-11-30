@@ -84,20 +84,22 @@ def _direct_usage(fact: Fact) -> bool:
     return bool(sync_emitters.intersection(fact.names))
 
 
-def _native_external_dependency(fact: Fact) -> bool:
-    return fact.src.startswith(_EXTERNAL_EXECUTION) and (
+def _execution_boundary(fact: Fact) -> str | None:
+    if fact.dst == _NATIVE_SETTLEMENT and _NATIVE_SETTLEMENT_CALLERS.get(fact.src) != fact.names:
+        return "use the Native reservation, recovery or saver entry at its owning boundary"
+    if fact.src.startswith(_EXTERNAL_EXECUTION) and (
         fact.dst.startswith(("agent/graph/", "agent/startup/", "agent/runtime/native/"))
         or fact.dst in {"agent/state.py", "agent/checkpoint.py"}
-    )
+    ):
+        return "keep external runtime and shared preparation independent of the native graph"
+    return None
 
 
 def _repair(fact: Fact) -> str | None:
     if lint_common.is_test_path(fact.src):
         return None
-    if fact.dst == _NATIVE_SETTLEMENT and _NATIVE_SETTLEMENT_CALLERS.get(fact.src) != fact.names:
-        return "use the Native reservation, recovery or saver entry at its owning boundary"
-    if _native_external_dependency(fact):
-        return "keep external runtime and shared preparation independent of the native graph"
+    if repair := _execution_boundary(fact):
+        return repair
     if (fact.src.startswith(_FOREGROUND) or fact.dst == _SINK) and _claim_projection(fact):
         return "keep timeline projection in the notification-only ReadTimelineSink"
     if (fact.src.startswith(_ADMISSION) or fact.dst == _LEGACY_QUOTE) and _admission_projection(

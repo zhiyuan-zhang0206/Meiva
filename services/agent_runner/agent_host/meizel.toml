@@ -13,7 +13,6 @@ exports = ["daemon.py", "host.py", "host_beat.py", "invocation", "lifecycle", "r
 "recovery" = ["host.py", "tests"]
 "runtime.py" = ["__init__.py", "scheduling"]
 "settlement.py" = ["runtime.py", "stall_guard.py"]
-"stall_guard.py" = ["invocation", "runtime.py"]
 "tests" = ["daemon.py", "dispatcher.py", "exec_memory_guard.py", "health_routes.py", "host.py", "host_beat.py", "invocation", "lifecycle", "pooled_checkpoint.py", "pools.py", "runtime.py", "scheduling", "settlement.py", "stall_guard.py", "stdout_log.py"]
 
 [purity]

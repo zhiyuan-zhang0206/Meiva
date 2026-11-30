@@ -16,7 +16,6 @@ from base.db.protocols import AsyncPool
 from base.telemetry.tracing import turn_span
 from services.agent_runner.agent_host.lifecycle.context_driver import drive_context
 from services.agent_runner.agent_host.runtime import AgentRuntime, StallTiming, TurnOutcome
-from services.agent_runner.agent_host.stall_guard import run_invocation_with_stall_guard
 
 from . import (
     InvocationHooks,
@@ -25,6 +24,7 @@ from . import (
     finish_completed_invocation,
     finish_pending_failure,
 )
+from .stall_guard import run_invocation_with_stall_guard
 
 
 async def drive_native_turns(
