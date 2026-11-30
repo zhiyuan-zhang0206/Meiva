@@ -258,6 +258,27 @@ describe("AgentRow action button visibility", () => {
     expect(card.textContent).toContain("Idle");
     expect(card.textContent).not.toContain("Terminated");
   });
+
+  it.each([
+    { visible: true, action: "Hide from sidebar" },
+    { visible: false, action: "Show in sidebar" },
+  ])("offers $action on a historical row", ({ visible, action }) => {
+    const onVisibility = vi.fn();
+    const { container } = render(
+      <AgentRow
+        {...baseProps}
+        agent={ag(2, { status: "terminated", display_to_user: visible })}
+        depth={0}
+        ancestorsIsLast={[]}
+        onVisibility={onVisibility}
+      />,
+    );
+    fireEvent.contextMenu(container.querySelector("li")!);
+    expect(screen.queryByRole("menuitem", { name: "Restart" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Compact" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: action }));
+    expect(onVisibility).toHaveBeenCalledExactlyOnceWith(!visible);
+  });
 });
 
 describe("AgentRow inspector reads", () => {

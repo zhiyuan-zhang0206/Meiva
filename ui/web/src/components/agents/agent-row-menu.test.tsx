@@ -177,8 +177,8 @@ describe("AgentRow right-click context menu", () => {
     expect(screen.getByText("Restart")).toBeTruthy();
   });
 
-  it.each(["running", "idling", "terminated"] as const)(
-    "offers the same native actions for a %s row",
+  it.each(["running", "idling"] as const)(
+    "offers native lifecycle and fork actions for a %s row",
     (status) => {
       const { container } = render(
         <AgentRow {...baseProps} agent={ag(2, { status })} depth={0} ancestorsIsLast={[]} />,
@@ -187,6 +187,19 @@ describe("AgentRow right-click context menu", () => {
       expect(screen.getAllByRole("menuitem").map((item) => item.textContent.trim())).toEqual([
         "Rename", "Restart", "Compact", "Fork", "Fork with prompt…",
       ]);
+    },
+  );
+
+  it.each(["meiva", "claude_code", "codex", "antigravity"] as const)(
+    "offers only supported actions for a historical %s row",
+    (harness) => {
+      const { container } = render(
+        <AgentRow {...baseProps} agent={ag(2, { harness, status: "terminated" })} depth={0} ancestorsIsLast={[]} />,
+      );
+      openMenu(container.querySelector("li")!);
+      expect(screen.getAllByRole("menuitem").map((item) => item.textContent.trim())).toEqual(
+        harness === "meiva" ? ["Rename", "Fork", "Fork with prompt…"] : ["Rename"],
+      );
     },
   );
 
