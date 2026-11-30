@@ -11,10 +11,11 @@ exports = ["checkpoint.py", "db", "execution", "extensions", "graph", "hooks", "
 "process_boot.py" = ["preparation"]
 "preparation" = ["db", "messages"]
 "runtime" = ["db", "llm", "messages", "ownership", "preparation"]
+"runtime/native" = ["checkpoint.py", "startup/__init__.py"]
 "startup" = ["db", "preparation"]
 "state.py" = ["state_channels.py"]
 "tests" = ["db", "execution", "extensions", "graph", "hooks", "llm", "messages", "nodes.py", "ownership", "preparation", "runtime", "process_boot.py", "startup", "state.py"]
-"turn" = ["llm", "checkpoint.py", "db", "graph", "startup", "state.py", "state_channels.py"]
+"turn" = ["runtime", "llm", "checkpoint.py", "db", "graph", "startup", "state.py", "state_channels.py"]
 
 [dynamic-attrs]
 "state.py" = "plugin state handles read and write the graph-state channels named <plugin>__<field>; the fields come from each plugin's own declared state class, which exists only after the plugins load"

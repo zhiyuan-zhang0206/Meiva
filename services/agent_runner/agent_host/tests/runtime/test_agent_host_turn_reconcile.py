@@ -12,6 +12,9 @@ from agent.db.native_stop import (
     seal_unwound_stop,
 )
 from agent.ownership.tests.ownership_support import admit_owner, agent_row, insert
+from agent.runtime.native.seal import (
+    with_final_checkpoint_writes,
+)
 from base.agents.birth.spawn import latest_checkpoint_id
 from base.agents.history.checkpoint import alatest_checkpoint_id
 from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
@@ -25,9 +28,6 @@ from base.native_process.runtime_incarnation import (
     StopReceipt,
 )
 from services.agent_runner.agent_host.daemon import build_checkpointer
-from services.agent_runner.agent_host.invocation.native_checkpoint import (
-    with_final_checkpoint_writes,
-)
 
 
 def _status(conn: psycopg.Connection, row_id: int) -> object:

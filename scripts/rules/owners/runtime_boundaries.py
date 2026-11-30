@@ -33,7 +33,7 @@ _NATIVE_SETTLEMENT = "agent/db/native_settlement.py"
 _NATIVE_SETTLEMENT_CALLERS = {
     "agent/db/__init__.py": ("NATIVE_CLAIM_LEASE",),
     "agent/startup/__init__.py": ("recover_native_attempts",),
-    "services/agent_runner/agent_host/invocation/native_checkpoint.py": ("apply_checkpoint_seal",),
+    "agent/runtime/native/seal.py": ("apply_checkpoint_seal",),
 }
 
 

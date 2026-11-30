@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock
 from uuid import uuid4
 
+from agent.turn.hosted import native_runtime_factory
 from base.clock import SYSTEM_TIMERS
 from services.agent_runner.agent_host.dispatcher import TurnScheduler
 from services.agent_runner.agent_host.health_routes import stats_route
@@ -25,8 +26,7 @@ async def test_reports_the_home_pid_and_owner_the_root_handed_in(tmp_path: Path)
         home=tmp_path,
         policy=configured_policy(),
         pool=Mock(),
-        checkpointer=Mock(),
-        graph=Mock(),
+        native_factory=native_runtime_factory(Mock(), Mock()),
         bus=Mock(),
         db=Mock(),
         catalog=Mock(),

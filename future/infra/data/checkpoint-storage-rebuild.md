@@ -50,7 +50,7 @@ counts or write volume). The write switch runs in the next user-supervised windo
 
 ### 1.1 Write path mechanics
 
-- Saver: `PooledPostgresSaver` (`services/agent_runner/agent_host/pooled_checkpoint.py`) subclasses
+- Saver: `PooledPostgresSaver` (`agent/runtime/native/checkpoint.py`) subclasses
   langgraph's `AsyncPostgresSaver`; one logical saver per host, per-cursor pool leases.
 - Serde: `build_checkpoint_serde()` -> `JsonPlusSerializer` with the framework msgpack
   allowlist (`agent/state.py`). In production, every blob row is `type='msgpack'`.

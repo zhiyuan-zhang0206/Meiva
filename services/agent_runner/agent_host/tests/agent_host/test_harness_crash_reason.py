@@ -54,6 +54,7 @@ from services.agent_runner.agent_host.host import AgentHost
 from services.agent_runner.agent_host.runtime import AgentRuntime
 from services.agent_runner.agent_host.scheduling.wake_screening import read_stored_config
 from services.agent_runner.agent_host.tests.host_policy import configured_policy
+from services.agent_runner.agent_host.tests.lifecycle import scripted_model
 from services.agent_runner.agent_host.tests.runtime.host_support import (
     BuildWith,
     EventTap,
@@ -714,4 +715,86 @@ async def test_quota_abort_stops_and_alerts_then_a_new_message_resumes_the_agent
             "SELECT status FROM inbound_messages WHERE id=%s", (input_id,)
         ).fetchone() == ("done",)
     finally:
+        await host.aclose()
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+async def test_host_settles_input_once_across_runtimes(
+    harness: Harness,
+    tmp_path: Path,
+    db_conn: psycopg.Connection[Any],
+    aops_pool: AsyncConnectionPool[Any],
+    database: Database,
+    event_bus: EventBus,
+    rig: Rig,
+) -> None:
+    agent_id = 705
+    native = harness is Harness.MEIVA
+    saver = await build_checkpointer(aops_pool, checkpoint_interval=1)
+    graph = build_graph(saver, ExtensionRegistry(), parent=live_parent_facts(), rng=seeded_rng(0))
+    host = rig.host(
+        {agent_id: Row(status="idling", harness=harness.value)},
+        graph,
+        catalog=None,
+        policy=configured_policy(
+            llm_override=scripted_model.OVERRIDE if native else "", user_home=tmp_path
+        ),
+        checkpointer=saver,
+        workload_pool=aops_pool,
+        control_pool=aops_pool,
+        bus=event_bus,
+    )
+    script = scripted_model.Script(steps=[scripted_model.Step()])
+    submissions: list[str] = []
+
+    def deliver(inputs: Sequence[HarnessInput], events: asyncio.Queue[BridgeEvent | None]) -> None:
+        [input_] = inputs
+        submissions.append(input_.key)
+        events.put_nowait(TurnStarted("foreground", TurnOrigin.INPUT, (input_.key,), 1))
+        events.put_nowait(InputInContext(input_.key, "foreground", 1))
+        events.put_nowait(
+            TurnCompleted(
+                turn_id="foreground",
+                session_id="sess-1",
+                text="",
+                subtype="success",
+                is_error=False,
+                interrupted=True,
+                stop_reason="cancelled",
+                num_turns=1,
+                duration_ms=5,
+                usage=Usage(input_tokens=1, output_tokens=1),
+                cost_usd=None,
+                cumulative_cost_usd=None,
+                permission_denials=(),
+                generation=1,
+            )
+        )
+
+    scripted_model.SCRIPTS[agent_id] = script
+    try:
+        if not native:
+            peer = _ScriptedHarnessSession(on_deliver=deliver)
+            await _pin_cached_bridge(
+                host, aops_pool, agent_id, _bridge_for(peer, agent_id, harness)
+            )
+        row = insert_inbound_message(
+            db_conn, agent_id, "original input", "user", bus=event_bus, database=database
+        )
+        await asyncio.wait_for(host.run_turn(agent_id), 15)
+        await asyncio.wait_for(host.run_turn(agent_id), 15)
+
+        assert db_conn.execute(
+            "SELECT id, status FROM inbound_messages WHERE agent_id=%s AND kind='chat'", (agent_id,)
+        ).fetchall() == [(row, "done")]
+        assert db_conn.execute(
+            "SELECT status, last_turn_fatal_at FROM agents_meta WHERE id=%s", (agent_id,)
+        ).fetchone() == ("idling", None)
+        checkpoint = db_conn.execute(
+            "SELECT EXISTS (SELECT 1 FROM checkpoints WHERE thread_id=%s)", (str(agent_id),)
+        ).fetchone()
+        assert checkpoint == (native,)
+        assert (script.calls, len(submissions)) == ((1, 0) if native else (0, 1))
+    finally:
+        scripted_model.SCRIPTS.pop(agent_id, None)
         await host.aclose()

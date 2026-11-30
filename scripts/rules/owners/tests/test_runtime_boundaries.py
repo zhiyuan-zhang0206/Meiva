@@ -474,7 +474,7 @@ def test_external_preparation_cannot_reach_native_through_a_sibling() -> None:
 @pytest.mark.parametrize(
     "caller,allowed",
     [
-        ("services/agent_runner/agent_host/invocation/native_checkpoint.py", True),
+        ("agent/runtime/native/seal.py", True),
         ("services/agent_runner/agent_host/settlement.py", False),
         ("agent/graph/claim/node.py", False),
     ],

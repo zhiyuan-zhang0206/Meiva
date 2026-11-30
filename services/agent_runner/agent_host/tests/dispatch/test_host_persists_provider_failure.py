@@ -12,6 +12,7 @@ from psycopg_pool import AsyncConnectionPool
 from agent.llm.errors import FatalProviderError
 from agent.ownership.hosted import admit_hosted_runtime
 from agent.state import AgentState, CircuitState
+from agent.turn.hosted import native_runtime_factory
 from base.agents.context import MeivaContext
 from base.agents.tests.units import spawn_agent
 from base.clock import SYSTEM_TIMERS, Clock
@@ -118,8 +119,7 @@ async def test_host_persists_provider_failure_before_releasing_turn(
                 home=meiva_home(),
                 policy=configured_policy(),
                 pool=aops_pool,
-                checkpointer=saver,
-                graph=graph,
+                native_factory=native_runtime_factory(saver, graph),
                 machine=configured_machine(name="test"),
                 catalog=model_catalog,
                 bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),

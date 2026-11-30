@@ -5,7 +5,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 from time import monotonic
-from typing import NamedTuple, TypeVar
+from typing import TypeVar
 from weakref import WeakKeyDictionary
 
 import psycopg
@@ -18,6 +18,7 @@ from agent.db.native_settlement import NATIVE_CLAIM_LEASE
 from agent.ownership.inbound import lock_inbound_owner
 from base.agents.inbox.wake import publish_inbound_wake
 from base.agents.incarnation.lifecycle_commands import CONSUME_LEGACY_NATIVE_CLAIMS
+from base.agents.messages.inbound import ClaimedInbound as ClaimedInbound
 from base.agents.messages.inbound import (
     InterruptReason,
     InterruptScope,
@@ -29,7 +30,6 @@ from base.db import Database
 from base.db.rows import IdRow, aquery_one
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.events.live.bus import EventBus
-from base.host.boundary.json_values import is_object_dict
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.stop_timing import RESTART_INTERRUPT_GRACE_S
@@ -160,65 +160,6 @@ class LoggingConnectionPool(AsyncConnectionPool[_CT]):
             return conn
         finally:
             del self._borrow_spans[task]
-
-
-# meiva:note
-# One inbound row returned by `claim_inbound_batch`.
-#
-# `source` is the message channel ('system' / 'user' / 'agent:N' / 'watcher:N' / 'schedule:N' etc.); the
-# claim node uses it via `base/agents/messages/envelope.py:wrap_inbound` to add an envelope
-# prefix for kind='chat'; lifecycle kinds directly assemble the marker text
-# without going through wrap_inbound.
-class ClaimedInbound(NamedTuple):
-    id: int
-    agent_id: int
-    content: str
-    kind: str
-    source: str
-    payload: dict[str, object] | None = None
-    created_at: datetime | None = None
-    claimed_at: datetime | None = None
-    # meiva:note
-    # Internal dispatch fact: the claimed restart/terminate command, never payload input.
-    durable_lifecycle: bool = False
-    trace_context: dict[str, object] | None = None
-
-    # meiva:note
-    # The eight `RETURNING` columns of a claim, matched by type rather than trusted: a row of
-    # another shape fails here, naming the class, instead of carrying an unchecked value into the
-    # envelope the claim node builds from it. `payload` is jsonb, which psycopg hands back as a
-    # `dict` of whatever the writer put there, so it goes through `is_object_dict`.
-    @classmethod
-    def from_row(cls, row: tuple[object, ...]) -> "ClaimedInbound":
-        carrier = row[8] if len(row) > 8 else None
-        match row[:8]:
-            case (
-                int() as id_,
-                int() as agent_id,
-                str() as content,
-                str() as kind,
-                str() as source,
-                object() as raw_payload,
-                object() as raw_created,
-                object() as raw_claimed,
-            ) if (
-                (raw_payload is None or is_object_dict(raw_payload))
-                and (raw_created is None or isinstance(raw_created, datetime))
-                and (raw_claimed is None or isinstance(raw_claimed, datetime))
-            ):
-                return cls(
-                    id_,
-                    agent_id,
-                    content,
-                    kind,
-                    source,
-                    raw_payload,
-                    raw_created,
-                    raw_claimed,
-                    trace_context=carrier if is_object_dict(carrier) else None,
-                )
-            case _:
-                raise TypeError("a claimed inbound row has columns of unexpected types")
 
 
 _MAX_SPAWNER_ANCESTOR_DEPTH = 32

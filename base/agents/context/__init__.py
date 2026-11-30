@@ -42,7 +42,7 @@ from __future__ import annotations
 import enum
 import random
 import threading
-from collections.abc import Callable, Mapping, Sized
+from collections.abc import Awaitable, Callable, Mapping, Sized
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, Self
@@ -50,6 +50,7 @@ from typing import TYPE_CHECKING, Protocol, Self
 from base.agents.context.clients import ClientSet, LazyConnection
 from base.agents.context.identity import AgentIdentity
 from base.agents.epochs.native_slice import NativeEpochSlice
+from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.observation.turn_progress import TurnProgress
 from base.agents.sdk.capture import SdkCaptureOwner
@@ -345,6 +346,8 @@ class MeivaContext:
 
     original_incarnation: RuntimeIncarnation | None = None
     """The exact admission this run received; never refreshed from a replacement row."""
+
+    claim_native_inbox: Callable[[], Awaitable[list[ClaimedInbound]]] | None = None
 
     hosted_resources: HostedTurnResources | None = None
     """The actual turn's domains and late completions, shared by copied contexts."""

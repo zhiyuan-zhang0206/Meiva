@@ -127,8 +127,8 @@ async def _drive_wakes(
         try:
             assert factory_calls == []
             if warm:
-                checkpoints = await host._get_native_checkpoints()
-                assert checkpoints is await host._get_native_checkpoints()
+                checkpoints = await host._get_native_factory()
+                assert checkpoints is await host._get_native_factory()
                 assert audit.imports
                 audit.imports.clear()
 

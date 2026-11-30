@@ -2,10 +2,10 @@ import asyncio
 import json
 from pathlib import Path
 
+from agent.runtime.native_faults import HostRestartRequiredError
 from base.clock import SYSTEM_TIMERS
 from services.agent_runner.agent_host.dispatcher import TurnScheduler
 from services.agent_runner.agent_host.health_routes import drain_transfer_source_route
-from services.agent_runner.agent_host.stall_guard import HostRestartRequiredError
 
 _TRANSFER_ID = "aa" * 16
 

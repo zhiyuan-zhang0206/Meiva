@@ -6,19 +6,25 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
 from uuid import UUID
 
 import psycopg
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 from pydantic import BaseModel
 
+from agent.db import claim_inbound_batch
 from agent.ownership.hosted import explain_admission_refusal
 from agent.runtime.external.session import record_retired_stops
+from agent.runtime.native_contract import LoadNativeFactory, NativeResume, NativeSessionFactory
+from agent.runtime.native_faults import (
+    HostRestartRequiredError,
+    TurnStallTimeoutError,
+)
 from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
 from base.agents.context.identity import AgentIdentity
@@ -89,16 +95,6 @@ from services.agent_runner.agent_host.settlement import (
     close_hosted_turn,
     wait_shielded_task,
 )
-from services.agent_runner.agent_host.stall_guard import (
-    HostRestartRequiredError,
-    TurnStallTimeoutError,
-)
-
-if TYPE_CHECKING:
-    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-
-    from agent.checkpoint import AgentGraph
-    from services.agent_runner.agent_host.invocation import TurnCheckpoints
 
 
 class AgentHost:
@@ -113,9 +109,7 @@ class AgentHost:
         *,
         pool: AsyncConnectionPool[psycopg.AsyncConnection],
         control_pool: AsyncConnectionPool[psycopg.AsyncConnection] | None = None,
-        checkpointer: AsyncPostgresSaver | None = None,
-        graph: AgentGraph | None = None,
-        native_factory: Callable[[], Awaitable[TurnCheckpoints]] | None = None,
+        native_factory: LoadNativeFactory | NativeSessionFactory,
         extensions_for: Callable[[Harness], ExtensionRegistry] | None = None,
         machine: MachineIdentityReader,
         bus: EventBus,
@@ -147,17 +141,9 @@ class AgentHost:
         self._plugin_configs = plugin_configs or {}
         self._pool = pool
         self._control_pool = control_pool if control_pool is not None else pool
-        self._native_factory = native_factory
+        self._load_native = native_factory if callable(native_factory) else None
+        self._native_factory = None if callable(native_factory) else native_factory
         self._native_lock = asyncio.Lock()
-        self._native_checkpoints: TurnCheckpoints | None = None
-        if native_factory is None:
-            from services.agent_runner.agent_host.invocation import TurnCheckpoints
-
-            if checkpointer is None or graph is None:
-                raise ValueError("provide a Native factory or an existing graph and saver")
-            self._native_checkpoints = TurnCheckpoints(checkpointer, graph)
-        elif checkpointer is not None or graph is not None:
-            raise ValueError("a Native factory owns the graph and saver")
         self._machine_identity = machine
         self._machine = machine.name()
         self._wake: Callable[[int], object] | None = None
@@ -623,15 +609,15 @@ class AgentHost:
         if not await self._record_recovery.before_turn(incarnation, runtime.harness):
             return TurnOutcome(exited=False, crashed=False)
         if runtime.harness is Harness.MEIVA:
-            from services.agent_runner.agent_host.invocation.native import drive_native_turns
 
-            outcome = await drive_native_turns(
-                agent_id,
-                ctx,
-                runtime,
-                await self._get_native_checkpoints(),
-                self._invoke_until_done,
-            )
+            async def invoke_native(aid: int, context: MeivaContext) -> TurnOutcome:
+                completed, retained = await self._run_native(
+                    aid, context, runtime.last_reconstruction
+                )
+                runtime.last_reconstruction = retained
+                return completed
+
+            outcome = await drive_context(agent_id, ctx, invoke_native)
         else:
             from services.agent_runner.agent_host.lifecycle.external_driver import drive_external
 
@@ -649,27 +635,47 @@ class AgentHost:
         await self._record_recovery.after_turn(incarnation)
         return outcome
 
-    async def _get_native_checkpoints(self) -> TurnCheckpoints:
+    async def _get_native_factory(self) -> NativeSessionFactory:
         async with self._native_lock:
-            if self._native_checkpoints is None:
-                if self._native_factory is None:
+            if self._native_factory is None:
+                if self._load_native is None:
                     raise RuntimeError("the host has no Native runtime factory")
-                self._native_checkpoints = await self._native_factory()
-            return self._native_checkpoints
+                self._native_factory = await self._load_native()
+            return self._native_factory
 
-    async def _invoke_until_done(
-        self, agent_id: int, ctx: MeivaContext, checkpoints: TurnCheckpoints | None = None
-    ) -> TurnOutcome:
+    async def _invoke_until_done(self, agent_id: int, ctx: MeivaContext) -> TurnOutcome:
+        outcome, _ = await self._run_native(agent_id, ctx, None)
+        return outcome
+
+    async def _run_native(
+        self, agent_id: int, ctx: MeivaContext, resume: NativeResume | None
+    ) -> tuple[TurnOutcome, NativeResume | None]:
         from base.agents.epochs.extent import extent_reader_at
-        from services.agent_runner.agent_host.invocation import InvocationHooks
-        from services.agent_runner.agent_host.invocation.native import invoke_native_turns
+        from services.agent_runner.agent_host.invocation.driver import (
+            InvocationHooks,
+            drive_native_session,
+            hosted_native_stops,
+        )
 
-        return await invoke_native_turns(
+        if ctx.hosted_resources is not None and ctx.ops_pool is not None:
+            ctx = replace(
+                ctx,
+                claim_native_inbox=partial(
+                    claim_inbound_batch,
+                    ctx.ops_pool,
+                    agent_id,
+                    incarnation=ctx.original_incarnation,
+                ),
+            )
+        factory = await self._get_native_factory()
+        return await drive_native_session(
             agent_id,
             ctx,
-            checkpoints=checkpoints or await self._get_native_checkpoints(),
+            factory.session(
+                agent_id, ctx, self._policy.stall, stops=hosted_native_stops(ctx, agent_id)
+            ),
+            resume=resume,
             pool=self._control_pool,
-            timing=self._policy.stall,
             planned_stop=lambda: self._stop is not None and self._stop.in_planned_stop(),
             hooks=InvocationHooks(
                 drop_agent=self.drop_agent,

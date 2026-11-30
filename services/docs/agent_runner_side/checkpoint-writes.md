@@ -1,6 +1,6 @@
 # Hosted checkpoint write integrity
 
-`services/agent_runner/agent_host/pooled_checkpoint.py:PooledPostgresSaver`
+`agent/runtime/native/checkpoint.py:PooledPostgresSaver`
 owns the hosted checkpoint persistence boundary. Each `aput`, `aput_writes`, and
 `adelete_thread` borrows one exclusive pool connection and enters a PostgreSQL transaction.
 
