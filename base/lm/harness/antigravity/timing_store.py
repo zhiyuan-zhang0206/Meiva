@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import json
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, BinaryIO, Literal
 
@@ -51,8 +52,10 @@ def _record_matches(stat: os.stat_result, data: TimingRecord, *, allow_growth: b
     return allow_growth or stat.st_size == data.size
 
 
-def _drop_colliding_appended_entries(record: Path, data: TimingRecord) -> TimingRecord:
-    colliding = _appended_identities(record, from_size=data.size)
+def _drop_colliding_appended_entries(
+    record: Path, data: TimingRecord, *, max_growth_bytes: int | None
+) -> TimingRecord:
+    colliding = _appended_identities(record, from_size=data.size, max_growth_bytes=max_growth_bytes)
     if not colliding:
         return data
     kept = {pos: value for pos, value in data.entries.items() if value.fingerprint not in colliding}
@@ -60,7 +63,7 @@ def _drop_colliding_appended_entries(record: Path, data: TimingRecord) -> Timing
 
 
 def _validate_loaded_timings(
-    record: Path, data: TimingRecord, *, allow_growth: bool
+    record: Path, data: TimingRecord, *, allow_growth: bool, max_growth_bytes: int | None
 ) -> TimingRecord | None:
     stat = record.stat()
     if not _record_matches(stat, data, allow_growth=allow_growth):
@@ -70,20 +73,40 @@ def _validate_loaded_timings(
     if any(int(pos) >= data.size for pos in data.entries):
         return None
     if stat.st_size > data.size and data.entries:
-        return _drop_colliding_appended_entries(record, data)
+        return _drop_colliding_appended_entries(record, data, max_growth_bytes=max_growth_bytes)
     return data
+
+
+def decode_timings(
+    record: Path,
+    raw: bytes,
+    *,
+    allow_growth: bool,
+    max_growth_bytes: int | None = None,
+) -> TimingRecord | None:
+    if len(raw) > MAX_SIDECAR_BYTES:
+        _oversized()
+    data = TimingRecord.model_validate(object_of(json.loads, raw, object_pairs_hook=_unique_object))
+    return _validate_loaded_timings(
+        record, data, allow_growth=allow_growth, max_growth_bytes=max_growth_bytes
+    )
+
+
+def measurement_for_row(
+    data: TimingRecord, offset: int, row: Mapping[str, object]
+) -> Measurement | None:
+    value = data.entries.get(str(offset)) if offset < data.size else None
+    if value is None:
+        return None
+    key = timing_key(row.get("step_index"), row.get("created_at"), row.get("thinking"))
+    return value if value.fingerprint == key else None
 
 
 def load_timings(record: Path, *, allow_growth: bool = False) -> TimingRecord | None:
     try:
         with timing_path(record).open("rb") as handle:
             raw = handle.read(MAX_SIDECAR_BYTES + 1)
-        if len(raw) > MAX_SIDECAR_BYTES:
-            _oversized()
-        data = TimingRecord.model_validate(
-            object_of(json.loads, raw, object_pairs_hook=_unique_object)
-        )
-        return _validate_loaded_timings(record, data, allow_growth=allow_growth)
+        return decode_timings(record, raw, allow_growth=allow_growth)
     except FileNotFoundError:
         return None
     except (OSError, ValueError, ValidationError) as exc:
@@ -187,7 +210,7 @@ def row_identities(record: Path) -> dict[str, int | None]:
     return found
 
 
-def _line_start_at_or_before(handle: BinaryIO, offset: int) -> int:
+def _line_start_at_or_before(handle: BinaryIO, offset: int, max_bytes: int) -> int:
     if offset <= 0:
         return 0
     _ = handle.seek(offset - 1)
@@ -195,8 +218,8 @@ def _line_start_at_or_before(handle: BinaryIO, offset: int) -> int:
         return offset
     pos = offset - 1
     scanned = 0
-    while pos > 0 and scanned < _MAX_ROW_BYTES:
-        low = max(0, pos - min(_SCAN_CHUNK_BYTES, _MAX_ROW_BYTES - scanned))
+    while pos > 0 and scanned < max_bytes:
+        low = max(0, pos - min(_SCAN_CHUNK_BYTES, max_bytes - scanned))
         _ = handle.seek(low)
         chunk = handle.read(pos - low)
         cut = chunk.rfind(b"\n")
@@ -209,13 +232,19 @@ def _line_start_at_or_before(handle: BinaryIO, offset: int) -> int:
     raise ValueError("native record row exceeds timing collector limit")
 
 
-def _appended_identities(record: Path, *, from_size: int) -> set[str]:
+def _appended_identities(record: Path, *, from_size: int, max_growth_bytes: int | None) -> set[str]:
     found: set[str] = set()
     with record.open("rb") as handle:
-        start = _line_start_at_or_before(handle, from_size)
+        end = os.fstat(handle.fileno()).st_size
+        available = _MAX_ROW_BYTES
+        if max_growth_bytes is not None:
+            available = min(available, max_growth_bytes - (end - from_size))
+            if available < 0:
+                raise ValueError("timing source growth exceeds the read budget")
+        start = _line_start_at_or_before(handle, from_size, available)
         _ = handle.seek(start)
-        while True:
-            line = handle.readline(_MAX_ROW_BYTES + 1)
+        while handle.tell() < end:
+            line = handle.readline(min(_MAX_ROW_BYTES + 1, end - handle.tell()))
             if not line:
                 break
             if len(line) > _MAX_ROW_BYTES:

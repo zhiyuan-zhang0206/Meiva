@@ -32,6 +32,83 @@ EXTERNAL_FORK_BIRTH = "20261128T155000_external-fork-birth"
 RUNTIME_TRANSFER_MARKER = "20261129T221252_runtime-transfer-fence"
 RUNTIME_WRITE_LEASE_MARKER = "20261129T221343_runtime-write-lease"
 
+_RUNTIME_RECORD_BINDINGS_CONTRACT: LiteralString = """
+WITH columns(relation, expected) AS (
+    VALUES
+        ('public.runtime_record_bindings', ARRAY[
+            'binding_id:uuid!', 'agent_id:bigint!', 'epoch:integer!', 'session_id:text',
+            'harness:text!', 'machine:text!', 'placement_revision:bigint!',
+            'process_generation:bigint!', 'state:text!', 'clone_floor_ref:text',
+            'interest:boolean!', 'next_check_at:timestamp with time zone!', 'revision:bigint!'
+        ]),
+        ('public.runtime_source_watermarks', ARRAY[
+            'binding_id:uuid!', 'source_kind:text!', 'source_identity:text!', 'locator:text!',
+            'record_revision:text!', 'epoch_start:bigint!', 'legacy_settled_cut:bigint!',
+            'handoff_end:bigint!', 'range_end:bigint', 'start_anchor_digest:text!',
+            'handoff_anchor_digest:text!', 'end_anchor_digest:text',
+            'complete_position:bigint!', 'ordinal:bigint!', 'anchor_digest:text!',
+            'pending_refs:text[]!', 'settled_keys:text[]!', 'seal_id:uuid', 'observation:text'
+        ]),
+        ('public.runtime_source_seals', ARRAY[
+            'binding_id:uuid!', 'source_kind:text!', 'seal_id:uuid!', 'batch_digest:text!'
+        ]),
+        ('public.runtime_source_facts', ARRAY[
+            'binding_id:uuid!', 'source_kind:text!', 'fact_key:text!',
+            'content_digest:text!', 'source_offset:bigint!'
+        ]),
+        ('public.runtime_record_refresh_intents', ARRAY[
+            'binding_id:uuid!', 'source_kind:text!', 'source_key:text!',
+            'announced_at:timestamp with time zone'
+        ])
+), indexes(index_name, definition) AS (
+    VALUES
+        ('runtime_record_bindings_pkey',
+         'CREATE UNIQUE INDEX runtime_record_bindings_pkey ON public.runtime_record_bindings USING btree (binding_id)'),
+        ('runtime_record_bindings_active_idx',
+         'CREATE UNIQUE INDEX runtime_record_bindings_active_idx ON public.runtime_record_bindings USING btree (agent_id, epoch) '
+         'WHERE (state = ANY (ARRAY[''launch_pending''::text, ''active''::text]))'),
+        ('runtime_record_bindings_interest_idx',
+         'CREATE INDEX runtime_record_bindings_interest_idx ON public.runtime_record_bindings '
+         'USING btree (machine, interest, next_check_at, binding_id)'),
+        ('runtime_source_watermarks_identity_idx',
+         'CREATE INDEX runtime_source_watermarks_identity_idx ON public.runtime_source_watermarks '
+         'USING btree (source_identity, record_revision)'),
+        ('runtime_source_watermarks_pkey',
+         'CREATE UNIQUE INDEX runtime_source_watermarks_pkey ON public.runtime_source_watermarks '
+         'USING btree (binding_id, source_kind)'),
+        ('runtime_source_seals_pkey',
+         'CREATE UNIQUE INDEX runtime_source_seals_pkey ON public.runtime_source_seals '
+         'USING btree (binding_id, source_kind, seal_id)'),
+        ('runtime_source_facts_pkey',
+         'CREATE UNIQUE INDEX runtime_source_facts_pkey ON public.runtime_source_facts '
+         'USING btree (binding_id, source_kind, fact_key)'),
+        ('runtime_record_refresh_intents_pkey',
+         'CREATE UNIQUE INDEX runtime_record_refresh_intents_pkey ON public.runtime_record_refresh_intents '
+         'USING btree (binding_id, source_kind, source_key)'),
+        ('runtime_record_refresh_intents_pending_idx',
+         'CREATE INDEX runtime_record_refresh_intents_pending_idx ON public.runtime_record_refresh_intents '
+         'USING btree (binding_id, source_kind, source_key) WHERE (announced_at IS NULL)')
+)
+SELECT NOT EXISTS (
+    SELECT FROM columns c
+    WHERE NOT c.expected <@ ARRAY(
+        SELECT a.attname || ':' || pg_catalog.format_type(a.atttypid, a.atttypmod)
+               || CASE WHEN a.attnotnull THEN '!' ELSE '' END
+        FROM pg_catalog.pg_attribute a
+        JOIN pg_catalog.pg_class t ON t.oid = a.attrelid
+        WHERE t.oid = pg_catalog.to_regclass(c.relation) AND t.relkind = 'r'
+            AND a.attnum > 0 AND NOT a.attisdropped
+    )
+) AND NOT EXISTS (
+    SELECT FROM indexes x
+    WHERE NOT EXISTS (
+        SELECT FROM pg_catalog.pg_index i
+        WHERE i.indexrelid = pg_catalog.to_regclass('public.' || x.index_name)
+            AND i.indisvalid AND pg_catalog.pg_get_indexdef(i.indexrelid) = x.definition
+    )
+)
+"""
+
 FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
     ForwardMigration(
         name="20261129T221252_runtime-transfer-fence",
@@ -112,6 +189,13 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
                   AND conname = 'agents_meta_fork_pair_check'
             )
         """,
+    ),
+    ForwardMigration(
+        name="20261129T225515_runtime-record-bindings",
+        dependencies=frozenset({"20261125T062000_agent-harness-epochs"}),
+        sql_sha256="165e6551a85d7fce8dcd8f8324a15ba3e2293dd785e9de92eb02aa03f9e2837b",
+        compatible_release=None,
+        verify=_RUNTIME_RECORD_BINDINGS_CONTRACT,
     ),
 )
 

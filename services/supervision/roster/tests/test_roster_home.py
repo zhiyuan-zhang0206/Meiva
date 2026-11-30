@@ -178,16 +178,20 @@ def test_runner_ignores_an_unused_tempo_intake_url(
     tmp_path: Path, set_machine_identity: MachineIdentitySetter
 ) -> None:
     machine = set_machine_identity(role="agent-runner")
+    previous = config.get_field("telemetry_tempo_endpoint")
     config.set_field("telemetry_tempo_endpoint", "http://ignored.invalid:unused")
+    try:
+        declared = composition.build_services(home=tmp_path)
+        active = spec.services_for_capabilities(
+            frozenset({"agent-runner"}),
+            settings=composition.gate_settings(),
+            machine=machine,
+            host=fake_host(),
+            home=tmp_path,
+        )
+    finally:
+        config.set_field("telemetry_tempo_endpoint", previous)
 
-    declared = composition.build_services(home=tmp_path)
     assert any(service.session == "tempo" for service in declared)
-    active = spec.services_for_capabilities(
-        frozenset({"agent-runner"}),
-        settings=composition.gate_settings(),
-        machine=machine,
-        host=fake_host(),
-        home=tmp_path,
-    )
     assert {"agent-host", "otel-collector"} <= {service.session for service in active}
     assert all(service.session != "tempo" for service in active)

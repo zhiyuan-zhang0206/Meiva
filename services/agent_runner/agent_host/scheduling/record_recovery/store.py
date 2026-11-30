@@ -1,0 +1,453 @@
+# meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
+
+from collections.abc import Awaitable, Callable
+from hashlib import sha256
+from uuid import UUID
+
+from psycopg import AsyncConnection, sql
+
+from base.db.transaction import AsyncConnectionSource, async_write_transaction
+from base.native_process.runtime_incarnation import RuntimeIncarnation
+from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
+    RECOVERABLE_EPOCH_SCOPE,
+    WriterGuard,
+    available,
+    close_range,
+    current_writer,
+    insert_sources,
+    publish_binding,
+    require_separate_range,
+    require_writer,
+    sources_for,
+    validate_epoch,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
+    StaleSourceError as StaleSourceError,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.files import (
+    SourceCandidate,
+    SourceCut,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.ledger import reconcile_ledger
+from services.agent_runner.agent_host.scheduling.record_recovery.model import (
+    RECORD,
+    TIMING,
+    BindingSpec,
+    PreparedSource,
+    SourceRegistration,
+    SourceWatermark,
+)
+
+type HandoffVerifier = Callable[
+    [AsyncConnection, BindingSpec, tuple[SourceRegistration, ...]], Awaitable[bool]
+]
+
+
+type Reducer = Callable[
+    [AsyncConnection, PreparedSource, tuple[SourceCandidate, ...]], Awaitable[tuple[str, ...]]
+]
+
+
+class RecordStore:
+    def __init__(
+        self,
+        pool: AsyncConnectionSource,
+        *,
+        writer_guard: WriterGuard = current_writer,
+    ) -> None:
+        self.pool = pool
+        self._guard = writer_guard
+
+    async def register(
+        self,
+        incarnation: RuntimeIncarnation,
+        spec: BindingSpec,
+        *,
+        sources: tuple[SourceRegistration, ...] = (),
+        writer_closed: bool,
+        verify_handoff: HandoffVerifier | None = None,
+    ) -> bool:
+        _ = incarnation.require_agent(spec.agent_id)
+        active_sources = _approved_sources(spec, sources, writer_closed=writer_closed)
+        async with async_write_transaction(self.pool) as conn:
+            if not await available(conn):
+                return False
+            await require_writer(conn, incarnation, spec.machine, self._guard)
+            if (
+                active_sources
+                and verify_handoff is not None
+                and not await verify_handoff(conn, spec, active_sources)
+            ):
+                active_sources = ()
+            main = next((source for source in active_sources if source.kind == RECORD), None)
+            current = await validate_epoch(conn, spec, main)
+            if main is not None:
+                await require_separate_range(conn, spec, main)
+            state = _binding_state(spec, current=current, proved=main is not None)
+            if not await publish_binding(conn, spec, state):
+                return await _registered(conn, spec, state, active_sources)
+            await insert_sources(conn, spec.binding_id, active_sources)
+            return True
+
+    async def identify_launch(
+        self,
+        incarnation: RuntimeIncarnation,
+        spec: BindingSpec,
+    ) -> None:
+        _ = incarnation.require_agent(spec.agent_id)
+        if spec.session_id is None:
+            raise ValueError("a launch identity requires the first provider session")
+        async with async_write_transaction(self.pool) as conn:
+            await require_writer(conn, incarnation, spec.machine, self._guard)
+            if not await validate_epoch(conn, spec, None):
+                raise StaleSourceError("the launch epoch ended before provider identification")
+            result = await conn.execute(
+                """
+                UPDATE runtime_record_bindings
+                SET session_id=%s,revision=revision+1
+                WHERE binding_id=%s AND agent_id=%s AND epoch=%s AND machine=%s
+                  AND harness=%s AND placement_revision=%s AND process_generation=%s
+                  AND state='launch_pending' AND session_id IS NULL
+                """,
+                (
+                    spec.session_id,
+                    spec.binding_id,
+                    spec.agent_id,
+                    spec.epoch,
+                    spec.machine,
+                    spec.harness,
+                    spec.placement_revision,
+                    spec.process_generation,
+                ),
+            )
+            if result.rowcount != 1:
+                raise StaleSourceError("launch identity changed before confirmation")
+
+    async def close(
+        self,
+        incarnation: RuntimeIncarnation,
+        spec: BindingSpec,
+        ends: dict[str, SourceCut],
+    ) -> None:
+        _ = incarnation.require_agent(spec.agent_id)
+        if set(ends) != {RECORD}:
+            raise ValueError("closure needs the verified parent record cut")
+        async with async_write_transaction(self.pool) as conn:
+            if await available(conn):
+                await require_writer(conn, incarnation, spec.machine, self._guard)
+                await close_range(conn, spec, ends[RECORD])
+
+    async def seal(
+        self,
+        incarnation: RuntimeIncarnation,
+        prepared: PreparedSource,
+        seal_id: UUID,
+        *,
+        reduce: Reducer,
+    ) -> bool:
+        binding = prepared.binding
+        _ = incarnation.require_agent(binding.agent_id)
+        async with async_write_transaction(self.pool) as conn:
+            if not await available(conn):
+                return False
+            await require_writer(conn, incarnation, binding.machine, self._guard)
+            check = prepared.batch.checkpoint
+            if check is not None and not check.complete:
+                await _require_current(conn, prepared)
+                await _persist_prefix_check(conn, prepared)
+                return False
+            digest = _batch_digest(prepared)
+            if await _already_sealed(conn, prepared, seal_id, digest):
+                return False
+            await _require_current(conn, prepared)
+            ledger_pending = await reconcile_ledger(conn, prepared)
+            fresh = await _stage_facts(conn, prepared)
+            pending = await reduce(conn, prepared, fresh)
+            await _advance(conn, prepared, seal_id, digest, (*ledger_pending, *pending))
+        return True
+
+
+def _approved_sources(
+    spec: BindingSpec, sources: tuple[SourceRegistration, ...], *, writer_closed: bool
+) -> tuple[SourceRegistration, ...]:
+    if not writer_closed or spec.session_id is None or not sources:
+        return ()
+    kinds = {source.kind for source in sources}
+    if len(kinds) != len(sources) or RECORD not in kinds:
+        raise ValueError("record binding needs one primary source and distinct sidecar kinds")
+    return sources
+
+
+def _binding_state(spec: BindingSpec, *, current: bool, proved: bool) -> str:
+    if proved:
+        return "active" if current else "recovering"
+    return "launch_pending" if current and spec.session_id is None else "compatibility_read_only"
+
+
+async def _registered(
+    conn: AsyncConnection,
+    spec: BindingSpec,
+    state: str,
+    sources: tuple[SourceRegistration, ...],
+) -> bool:
+    bound = await (
+        await conn.execute(
+            """
+            SELECT 1 FROM runtime_record_bindings
+            WHERE binding_id=%s AND agent_id=%s AND machine=%s AND epoch=%s AND harness=%s
+              AND session_id IS NOT DISTINCT FROM %s AND placement_revision=%s
+              AND process_generation=%s AND state=%s AND clone_floor_ref IS NOT DISTINCT FROM %s
+            """,
+            (
+                spec.binding_id,
+                spec.agent_id,
+                spec.machine,
+                spec.epoch,
+                spec.harness,
+                spec.session_id,
+                spec.placement_revision,
+                spec.process_generation,
+                state,
+                spec.clone_floor_ref,
+            ),
+        )
+    ).fetchone()
+    watermarks = {
+        source.source_kind: source for source in await sources_for(conn, [spec.binding_id])
+    }
+    if bound is None or set(watermarks) != {source.kind for source in sources}:
+        raise StaleSourceError("binding registration conflicts with the existing identity")
+    for source in sources:
+        saved = watermarks[source.kind]
+        if _initial_proof(saved) != _registration_proof(source):
+            raise StaleSourceError("binding registration conflicts with the initial source proof")
+    return True
+
+
+def _initial_proof(saved: SourceWatermark) -> tuple[object, ...]:
+    return (
+        saved.source_identity,
+        saved.locator,
+        saved.record_revision,
+        saved.epoch_start,
+        saved.start_anchor_digest,
+        saved.legacy_settled_cut,
+        saved.handoff_end,
+        saved.handoff_anchor_digest,
+        tuple(saved.settled_keys),
+    )
+
+
+def _registration_proof(source: SourceRegistration) -> tuple[object, ...]:
+    return (
+        source.identity,
+        str(source.path),
+        source.revision,
+        source.start.position,
+        source.start.anchor_digest,
+        source.settled.position,
+        source.handoff.position,
+        source.handoff.anchor_digest,
+        source.settled_keys,
+    )
+
+
+def _batch_digest(prepared: PreparedSource) -> str:
+    batch = prepared.batch
+    return sha256(
+        repr(
+            (
+                prepared.binding.revision,
+                prepared.watermark.cut,
+                batch.cut,
+                prepared.observation,
+                tuple(
+                    (item.key, item.source_offset, item.content_digest)
+                    for item in prepared.ledger_entries
+                ),
+                tuple(
+                    (item.key, item.main_offset, item.content_digest) for item in batch.candidates
+                ),
+            )
+        ).encode()
+    ).hexdigest()
+
+
+async def _already_sealed(
+    conn: AsyncConnection, prepared: PreparedSource, seal_id: UUID, digest: str
+) -> bool:
+    source = prepared.watermark
+    row = await (
+        await conn.execute(
+            """
+            SELECT batch_digest FROM runtime_source_seals
+            WHERE binding_id=%s AND source_kind=%s AND seal_id=%s
+            """,
+            (source.binding_id, source.source_kind, seal_id),
+        )
+    ).fetchone()
+    if row is None:
+        return False
+    if row[0] != digest:
+        raise StaleSourceError("seal id already identifies a different observation")
+    return True
+
+
+async def _require_current(conn: AsyncConnection, prepared: PreparedSource) -> None:
+    binding, source = prepared.binding, prepared.watermark
+    if source.binding_id != binding.binding_id:
+        raise StaleSourceError("source does not belong to this binding")
+    match = await (
+        await conn.execute(
+            sql.SQL("""
+            SELECT 1 FROM runtime_record_bindings b
+            JOIN agent_harness_epochs e ON e.agent_id=b.agent_id AND e.seq=b.epoch
+            WHERE b.binding_id=%s AND b.agent_id=%s AND b.machine=%s AND b.epoch=%s
+              AND b.session_id=%s AND b.harness=%s AND b.revision=%s AND b.state=%s
+              AND b.placement_revision=%s AND b.process_generation=%s
+              AND {epoch_scope}
+            FOR UPDATE OF b
+            """).format(epoch_scope=RECOVERABLE_EPOCH_SCOPE),
+            (
+                binding.binding_id,
+                binding.agent_id,
+                binding.machine,
+                binding.epoch,
+                binding.session_id,
+                binding.harness,
+                binding.revision,
+                binding.state,
+                binding.placement_revision,
+                binding.process_generation,
+            ),
+        )
+    ).fetchone()
+    if match is None or source not in await sources_for(conn, [binding.binding_id]):
+        raise StaleSourceError("record binding or source cursor changed while reading")
+
+
+async def _stage_facts(
+    conn: AsyncConnection,
+    prepared: PreparedSource,
+) -> tuple[SourceCandidate, ...]:
+    source = prepared.watermark
+    settled = set(source.settled_keys)
+    fresh: list[SourceCandidate] = []
+    for candidate in prepared.batch.candidates:
+        if candidate.key in settled:
+            continue
+        if source.source_kind == TIMING:
+            if await _stage_timing(conn, prepared, candidate):
+                fresh.append(candidate)
+            continue
+        key = candidate.key
+        result = await (
+            await conn.execute(
+                """
+                INSERT INTO runtime_source_facts
+                    (binding_id,source_kind,fact_key,content_digest,source_offset)
+                VALUES (%s,%s,%s,%s,%s)
+                ON CONFLICT (binding_id,source_kind,fact_key) DO NOTHING
+                RETURNING fact_key
+                """,
+                (
+                    source.binding_id,
+                    source.source_kind,
+                    key,
+                    candidate.content_digest,
+                    candidate.main_offset,
+                ),
+            )
+        ).fetchone()
+        if result is not None:
+            fresh.append(candidate)
+        else:
+            prior = await (
+                await conn.execute(
+                    """
+                    SELECT content_digest,source_offset FROM runtime_source_facts
+                    WHERE binding_id=%s AND source_kind=%s AND fact_key=%s
+                    """,
+                    (source.binding_id, source.source_kind, key),
+                )
+            ).fetchone()
+            if prior != (candidate.content_digest, candidate.main_offset):
+                raise StaleSourceError("source fact key now refers to different evidence")
+    return tuple(fresh)
+
+
+async def _stage_timing(
+    conn: AsyncConnection,
+    prepared: PreparedSource,
+    candidate: SourceCandidate,
+) -> bool:
+    result = await conn.execute(
+        """
+        INSERT INTO runtime_source_facts AS prior
+            (binding_id,source_kind,fact_key,content_digest,source_offset)
+        VALUES (%s,'timing',%s,%s,%s)
+        ON CONFLICT (binding_id,source_kind,fact_key) DO UPDATE
+        SET content_digest=EXCLUDED.content_digest
+        WHERE prior.content_digest<>EXCLUDED.content_digest
+        """,
+        (
+            prepared.binding.binding_id,
+            candidate.key,
+            candidate.content_digest,
+            candidate.main_offset,
+        ),
+    )
+    return result.rowcount == 1
+
+
+async def _persist_prefix_check(conn: AsyncConnection, prepared: PreparedSource) -> None:
+    source = prepared.watermark
+    _ = await conn.execute(
+        """
+        UPDATE runtime_source_watermarks SET observation=%s
+        WHERE binding_id=%s AND source_kind=%s
+        """,
+        (prepared.observation, source.binding_id, source.source_kind),
+    )
+
+
+async def _advance(
+    conn: AsyncConnection,
+    prepared: PreparedSource,
+    seal_id: UUID,
+    digest: str,
+    pending: tuple[str, ...],
+) -> None:
+    source, cut = prepared.watermark, prepared.batch.cut
+    if source.source_kind != TIMING and cut.position < source.complete_position:
+        raise StaleSourceError("append-only source would move backwards")
+    if source.range_end is not None and (
+        cut.position > source.range_end
+        or (cut.position == source.range_end and cut.anchor_digest != source.end_anchor_digest)
+    ):
+        raise StaleSourceError("record observation crosses the sealed source range")
+    _ = await conn.execute(
+        """
+        INSERT INTO runtime_source_seals (binding_id,source_kind,seal_id,batch_digest)
+        VALUES (%s,%s,%s,%s)
+        """,
+        (source.binding_id, source.source_kind, seal_id, digest),
+    )
+    _ = await conn.execute(
+        """
+        UPDATE runtime_source_watermarks
+        SET complete_position=%s,ordinal=%s,anchor_digest=%s,pending_refs=%s,
+            seal_id=%s,observation=%s
+        WHERE binding_id=%s AND source_kind=%s
+        """,
+        (
+            cut.position,
+            cut.ordinal,
+            cut.anchor_digest,
+            list(dict.fromkeys(pending)),
+            seal_id,
+            prepared.observation,
+            source.binding_id,
+            source.source_kind,
+        ),
+    )

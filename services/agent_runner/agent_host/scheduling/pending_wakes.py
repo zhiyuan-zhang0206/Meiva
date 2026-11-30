@@ -8,6 +8,10 @@ from psycopg_pool import AsyncConnectionPool
 
 from base.agents.messages.inbound import not_passive_inbound
 from base.agents.recovery.breaker import PENDING_WAKE_RETRIES_HALT
+from services.agent_runner.agent_host.scheduling.record_recovery.owner import (
+    OwnerRecordRecovery,
+    merge_wakes,
+)
 
 
 # meiva:note
@@ -17,7 +21,12 @@ from base.agents.recovery.breaker import PENDING_WAKE_RETRIES_HALT
 # restart left it handed over and unacknowledged, and the turn this wake starts reconciles it against
 # the harness's record and delivers it again only when the record has no trace of it.
 # meiva:link agent/graph/docs/harness-foreground.md
-async def scan_rows(pool: AsyncConnectionPool[psycopg.AsyncConnection], machine: str) -> list[int]:
+async def scan_rows(
+    pool: AsyncConnectionPool[psycopg.AsyncConnection],
+    machine: str,
+    *,
+    recovery: OwnerRecordRecovery | None = None,
+) -> list[int]:
     async with pool.connection() as conn:
         rows = await (
             await conn.execute(
@@ -42,4 +51,4 @@ async def scan_rows(pool: AsyncConnectionPool[psycopg.AsyncConnection], machine:
                 (machine,),
             )
         ).fetchall()
-    return [row[0] for row in rows]
+    return await merge_wakes([row[0] for row in rows], machine, recovery)

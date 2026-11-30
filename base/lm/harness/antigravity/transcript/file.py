@@ -4,8 +4,12 @@ from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
-from base.lm.harness.antigravity.timing import timing_key
-from base.lm.harness.antigravity.timing_store import TimingRecord, load_timings, timing_path
+from base.lm.harness.antigravity.timing_store import (
+    TimingRecord,
+    load_timings,
+    measurement_for_row,
+    timing_path,
+)
 from base.lm.harness.antigravity.transcript.input_store import (
     MAX_SCAN_BYTES,
     ROW_KEY,
@@ -193,13 +197,8 @@ class AntigravityRecordFile(RecordFile):
         rows: list[FileRow] = []
         for file in block.rows:
             row = file.row
-            key = timing_key(row.get("step_index"), row.get("created_at"), row.get("thinking"))
-            value = (
-                None
-                if data is None or file.offset >= data.size
-                else data.entries.get(str(file.offset))
-            )
-            ms = value.ms if value is not None and value.fingerprint == key else None
+            value = None if data is None else measurement_for_row(data, file.offset, row)
+            ms = value.ms if value is not None else None
             key = bound.get(file.offset)
             enriched = {**row, "meiva_reasoning_ms": ms}
             rows.append(

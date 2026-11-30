@@ -1,0 +1,320 @@
+# meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
+
+from __future__ import annotations
+
+from collections.abc import Callable, Collection, Generator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from hashlib import sha256
+from io import BufferedReader
+from os import fstat, stat_result
+from pathlib import Path
+from stat import S_ISREG
+
+from base.lm.harness.session.transcript.record_file import (
+    Position,
+    RecordReadBudgetError,
+    rows_after,
+)
+
+type SourceStamp = tuple[int, int, int, int, int]
+
+
+class SourceUnprovenError(ValueError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class SourceCut:
+    position: int
+    ordinal: int
+    anchor_digest: str
+
+
+ZERO_CUT = SourceCut(0, 0, sha256(b"").hexdigest())
+type SourceExtent = tuple[int, str]
+
+
+@dataclass(frozen=True, slots=True)
+class PrefixCheck:
+    stamp: SourceStamp
+    cursor: SourceCut
+    checked: SourceCut
+    extent: SourceExtent | None
+
+    @property
+    def complete(self) -> bool:
+        target = self.extent[0] if self.extent is not None else self.cursor.position
+        return self.checked.position == target
+
+
+_CHECKPOINT_PREFIX = "jsonl-prefix-v1"
+
+
+def _cut_fields(cut: SourceCut) -> tuple[object, ...]:
+    return (cut.position, cut.ordinal, cut.anchor_digest)
+
+
+def prefix_observation(check: PrefixCheck, signature: str | None) -> str:
+    extent = check.extent or (-1, "-")
+    fields = (*check.stamp, *_cut_fields(check.cursor), *_cut_fields(check.checked), *extent)
+    return f"{_CHECKPOINT_PREFIX} {' '.join(map(str, fields))}\n{signature or ''}"
+
+
+def observed_signature(observation: str | None) -> str | None:
+    if observation and observation.startswith(f"{_CHECKPOINT_PREFIX} "):
+        return observation.partition("\n")[2] or None
+    return observation
+
+
+def prefix_checkpoint(observation: str | None) -> PrefixCheck | None:
+    if observation is None or not observation.startswith(f"{_CHECKPOINT_PREFIX} "):
+        return None
+    (
+        _,
+        dev,
+        inode,
+        size,
+        mtime,
+        ctime,
+        cp,
+        co,
+        cd,
+        vp,
+        vo,
+        vd,
+        ep,
+        ed,
+    ) = observation.partition("\n")[0].split(" ")
+    extent = None if ep == "-1" else (int(ep), ed)
+    return PrefixCheck(
+        (int(dev), int(inode), int(size), int(mtime), int(ctime)),
+        SourceCut(int(cp), int(co), cd),
+        SourceCut(int(vp), int(vo), vd),
+        extent,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ReadBudget:
+    max_bytes: int
+    max_rows: int
+    max_prefix_bytes: int
+
+    def __post_init__(self) -> None:
+        if min(self.max_bytes, self.max_rows, self.max_prefix_bytes) <= 0:
+            raise ValueError("source read budgets must be positive")
+
+
+@dataclass(frozen=True, slots=True)
+class SourceCandidate:
+    key: str
+    main_offset: int | None
+    content_digest: str
+    data: Mapping[str, object]
+    source_offset: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FileBatch:
+    cut: SourceCut
+    candidates: tuple[SourceCandidate, ...]
+    more: bool
+    stamp: SourceStamp | None
+    checkpoint: PrefixCheck | None = None
+
+
+type CandidateDecoder = Callable[[int, Mapping[str, object], bytes], SourceCandidate]
+
+
+def _file_stamp(stat: stat_result) -> SourceStamp:
+    if not S_ISREG(stat.st_mode):
+        raise SourceUnprovenError("the source is not a regular file")
+    return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+
+def probe(path: Path) -> SourceStamp | None:
+    try:
+        return _file_stamp(path.stat())
+    except FileNotFoundError:
+        return None
+
+
+@contextmanager
+def file_snapshot(path: Path) -> Generator[tuple[BufferedReader, SourceStamp]]:
+    if probe(path) is None:
+        raise FileNotFoundError(path)
+    with path.open("rb") as handle:
+        stamp = _file_stamp(fstat(handle.fileno()))
+        yield handle, stamp
+        if stamp != _file_stamp(fstat(handle.fileno())) or stamp != probe(path):
+            raise SourceUnprovenError("the source changed while it was being read")
+
+
+def _extend(cut: SourceCut, data: bytes) -> SourceCut:
+    digest = bytes.fromhex(cut.anchor_digest)
+    lines = data.split(b"\n")
+    for line in lines[:-1]:
+        digest = sha256(digest + sha256(line + b"\n").digest()).digest()
+    return SourceCut(cut.position + len(data), cut.ordinal + len(lines) - 1, digest.hex())
+
+
+def _verify_pass(
+    handle: BufferedReader, checked: SourceCut, target: int, budget: ReadBudget, limit: int
+) -> SourceCut:
+    _ = handle.seek(checked.position)
+    remaining = target - checked.position
+    data = handle.read(min(limit, remaining))
+    complete = data[: data.rfind(b"\n") + 1]
+    if not complete and remaining > limit and limit < budget.max_bytes:
+        # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
+        line = data + handle.readline(min(remaining, budget.max_bytes) - len(data))
+        complete = line if line.endswith(b"\n") else b""
+    if not complete:
+        if remaining <= limit:
+            raise SourceUnprovenError("the saved source cut is not a complete line boundary")
+        raise RecordReadBudgetError("a single ordered source row exceeds the read budget")
+    return _extend(checked, complete)
+
+
+def _verify_to(
+    handle: BufferedReader,
+    checked: SourceCut,
+    target: int,
+    budget: ReadBudget,
+    limit: int | None,
+) -> SourceCut:
+    if limit is not None:
+        return _verify_pass(handle, checked, target, budget, limit)
+    while checked.position < target:
+        checked = _verify_pass(handle, checked, target, budget, budget.max_prefix_bytes)
+    return checked
+
+
+def pin_cuts(path: Path, positions: Collection[int], budget: ReadBudget) -> dict[int, SourceCut]:
+    cuts: dict[int, SourceCut] = {}
+    with file_snapshot(path) as (handle, stamp):
+        checked = ZERO_CUT
+        for position in sorted(set(positions)):
+            if not 0 <= position <= stamp[2]:
+                raise SourceUnprovenError("the source does not cover the requested cut")
+            checked = _verify_to(handle, checked, position, budget, None)
+            cuts[position] = checked
+    return cuts
+
+
+def pin_cut(path: Path, position: int, budget: ReadBudget) -> SourceCut:
+    return pin_cuts(path, (position,), budget)[position]
+
+
+def _resume_check(
+    stamp: SourceStamp, cut: SourceCut, extent: SourceExtent | None, prior: PrefixCheck | None
+) -> SourceCut:
+    if prior is None or prior.stamp != stamp or prior.cursor != cut:
+        return ZERO_CUT
+    if prior.extent != extent and prior.checked.position >= cut.position:
+        return cut
+    return prior.checked
+
+
+def _check_prefix(
+    handle: BufferedReader,
+    stamp: SourceStamp,
+    cut: SourceCut,
+    extent: SourceExtent | None,
+    prior: PrefixCheck | None,
+    budget: ReadBudget,
+) -> PrefixCheck:
+    target = extent[0] if extent is not None else cut.position
+    if not 0 <= cut.position <= target <= stamp[2]:
+        raise SourceUnprovenError("the source does not cover the requested range")
+    checked = _resume_check(stamp, cut, extent, prior)
+    interrupted = (
+        prior is not None and prior.cursor == cut and prior.stamp != stamp and not prior.complete
+    )
+    # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
+    remaining = None if interrupted else budget.max_prefix_bytes
+    checked = _extend_verified_prefix(handle, checked, cut, target, budget, remaining)
+    if extent is not None and checked.position == target and checked.anchor_digest != extent[1]:
+        raise SourceUnprovenError("the scanned source does not match its declared cut")
+    return PrefixCheck(stamp, cut, checked, extent)
+
+
+def _extend_verified_prefix(
+    handle: BufferedReader,
+    checked: SourceCut,
+    cut: SourceCut,
+    target: int,
+    budget: ReadBudget,
+    remaining: int | None,
+) -> SourceCut:
+    if checked.position < cut.position:
+        start = checked.position
+        checked = _verify_to(handle, checked, cut.position, budget, remaining)
+        if remaining is not None:
+            remaining -= checked.position - start
+    if checked.position == cut.position and checked != cut:
+        raise SourceUnprovenError("the ordered source prefix no longer matches the cut")
+    if cut.position <= checked.position < target and (remaining is None or remaining > 0):
+        checked = _verify_to(handle, checked, target, budget, remaining)
+    return checked
+
+
+def _record_candidate(offset: int, row: Mapping[str, object], raw: bytes) -> SourceCandidate:
+    return SourceCandidate(str(offset), offset, sha256(raw).hexdigest(), row)
+
+
+def _candidates(start: int, data: bytes, decode: CandidateDecoder) -> tuple[SourceCandidate, ...]:
+    items: list[SourceCandidate] = []
+    for row in rows_after(Position(start=0, offset=start, lines=0, sha256=""), data):
+        if row.row is None:
+            raise SourceUnprovenError(f"malformed complete source row at {row.start}: {row.bad}")
+        items.append(decode(row.start, row.row, data[row.start - start : row.end - start]))
+    return tuple(items)
+
+
+def _read_tail(
+    handle: BufferedReader, size: int, start: int, end: int | None, budget: ReadBudget
+) -> tuple[bytes, bool]:
+    stop = size if end is None else end
+    if not start <= stop <= size:
+        raise SourceUnprovenError("the source does not cover the requested range")
+    tail = handle.read(min(stop - start, budget.max_bytes))
+    lines = tail.split(b"\n", budget.max_rows)
+    complete = tail[: len(tail) - len(lines[-1])]
+    more = start + len(tail) < stop or b"\n" in lines[-1]
+    if more and not complete:
+        raise RecordReadBudgetError("a single complete source row exceeds the read budget")
+    if end is not None and not more and start + len(complete) != end:
+        raise SourceUnprovenError("the sealed range ends inside a source row")
+    return complete, more
+
+
+def read_jsonl(
+    path: Path,
+    cut: SourceCut,
+    *,
+    end: int | None,
+    budget: ReadBudget,
+    end_anchor: str | None = None,
+    checkpoint: PrefixCheck | None = None,
+    decode: CandidateDecoder = _record_candidate,
+) -> FileBatch:
+    try:
+        with file_snapshot(path) as (handle, stamp):
+            extent = (end, end_anchor) if end is not None and end_anchor is not None else None
+            checked = _check_prefix(handle, stamp, cut, extent, checkpoint, budget)
+            if not checked.complete:
+                return FileBatch(cut, (), more=True, stamp=stamp, checkpoint=checked)
+            _ = handle.seek(cut.position)
+            data, more = _read_tail(handle, stamp[2], cut.position, end, budget)
+            candidates = _candidates(cut.position, data, decode)
+            next_cut = _extend(cut, data)
+            checked = PrefixCheck(
+                stamp, next_cut, checked.checked if extent is not None else next_cut, extent
+            )
+            return FileBatch(next_cut, candidates, more, stamp, checked)
+    except FileNotFoundError:
+        if cut != ZERO_CUT or end not in (None, 0):
+            raise SourceUnprovenError("a previously anchored source is missing") from None
+        return FileBatch(cut, (), more=False, stamp=None)

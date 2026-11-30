@@ -1000,6 +1000,9 @@ root = "scripts/verify/tests"
 root = "services/agent_runner/agent_host/recovery/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "services/agent_runner/agent_host/scheduling/record_recovery/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/agent_host/tests"
 
 [[tool.pyright.executionEnvironments]]
