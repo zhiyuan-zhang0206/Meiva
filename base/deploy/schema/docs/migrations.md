@@ -141,7 +141,9 @@ dependencies survive.
 The explicit forward applier runs on the Gateway under the same
 `schema_mutation_lock`. Transactional SQL, contract verification, and marker
 insertion commit together. PostgreSQL executes the transactional batch in an
-atomic PL/pgSQL block. Its [SPI execution](https://www.postgresql.org/docs/17/spi-spi-execute.html)
+atomic PL/pgSQL block with a one-second lock timeout to bound queues on hot
+tables. The digest-pinned SQL may use a shorter positive local lock timeout.
+Its [SPI execution](https://www.postgresql.org/docs/17/spi-spi-execute.html)
 rejects transaction-control statements. A concurrent
 index occupies one entry and declares its schema, name, and canonical
 `pg_get_indexdef` value. Its SQL file carries exactly this definition with

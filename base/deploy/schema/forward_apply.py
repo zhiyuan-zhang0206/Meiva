@@ -1,6 +1,7 @@
 # meiva:link base/deploy/schema/docs/migrations.md
 
 import hashlib
+import re
 from pathlib import Path
 
 import psycopg
@@ -9,6 +10,24 @@ from psycopg.rows import tuple_row
 
 from base.deploy.schema.forward_markers import ConcurrentIndex, ForwardMigration
 from base.deploy.schema.migration_errors import MigrationFailed, MigrationHistoryGap
+
+_TRANSACTION_LOCK_TIMEOUT_MS = 1000
+_INLINE_LOCK_TIMEOUT = re.compile(
+    r"^[ \t]*SET LOCAL lock_timeout\s*=\s*'([0-9]+)(ms|s)';[ \t]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_LOCK_TIMEOUT_OVERRIDE = re.compile(r"\block_timeout\b|\bRESET\s+ALL\b|\bset_config\s*\(", re.I)
+
+
+def _forward_batch(body: bytes, name: str) -> str:
+    statement = body.decode("utf-8")
+    for match in _INLINE_LOCK_TIMEOUT.finditer(statement):
+        milliseconds = int(match[1]) * (1 if match[2].lower() == "ms" else 1000)
+        if not 0 < milliseconds <= _TRANSACTION_LOCK_TIMEOUT_MS:
+            raise MigrationFailed(f"Invalid inline lock timeout for forward migration {name}")
+    if _LOCK_TIMEOUT_OVERRIDE.search(_INLINE_LOCK_TIMEOUT.sub("", statement)):
+        raise MigrationFailed(f"Unrecognized lock timeout override for forward migration {name}")
+    return statement
 
 
 def require_dependencies(marker: ForwardMigration, applied: set[str]) -> None:
@@ -90,11 +109,17 @@ def apply_forward_sql(conn: psycopg.Connection, marker: ForwardMigration, path: 
     if hashlib.sha256(body).hexdigest() != marker.sql_sha256:
         raise MigrationFailed(f"SQL digest differs from the manifest for {marker.name}")
     try:
+        batch = _forward_batch(body, marker.name) if marker.index is None else None
         if marker.index is not None:
             _apply_index(conn, marker.index, body)
         with conn.transaction(), conn.cursor() as cur:
-            if marker.index is None:
-                block = sql.SQL("BEGIN EXECUTE {}; END").format(sql.Literal(body.decode("utf-8")))
+            _ = cur.execute(
+                sql.SQL("SET LOCAL lock_timeout = {}").format(
+                    sql.Literal(f"{_TRANSACTION_LOCK_TIMEOUT_MS}ms")
+                )
+            )
+            if batch is not None:
+                block = sql.SQL("BEGIN EXECUTE {}; END").format(sql.Literal(batch))
                 _ = cur.execute(
                     sql.SQL("DO {} LANGUAGE plpgsql").format(sql.Literal(block.as_string(cur)))
                 )
