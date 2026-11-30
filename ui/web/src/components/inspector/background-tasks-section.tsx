@@ -14,6 +14,7 @@ import { harnessLabel } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
 import { useWallNow } from "@/lib/transport/transport-context";
 
+import { MeivaWorkerRow } from "./meiva-worker-row";
 import { BackgroundTaskDetails } from "./background-task-details";
 
 const STATUS_LABEL = {
@@ -25,9 +26,13 @@ const STATUS_LABEL = {
   unknown: "taskUnknown",
 } as const;
 
-export function BackgroundTasksSection({ inspect }: { inspect: AgentInspectLive }) {
+export function BackgroundTasksSection({ inspect, onWorkerNavigate }: {
+  inspect: AgentInspectLive;
+  onWorkerNavigate?: () => void;
+}) {
   const t = useTranslations("inspector");
   const [selected, setSelected] = useState<string>();
+  const now = useNow(1_000, useWallNow());
   const { background_work: work } = inspect;
   const shellsAvailable = work?.shells_available ?? inspect.shells_available === true;
   const tasks: BackgroundTask[] = work?.tasks ?? (shellsAvailable ? inspect.shells.map((shell) => {
@@ -47,27 +52,57 @@ export function BackgroundTasksSection({ inspect }: { inspect: AgentInspectLive 
     setSelected(undefined);
   }
   const subagentsAvailable = work?.subagents_state === "available";
+  const workers = work?.meiva_workers ?? [];
+  const activeWorkers = workers.filter((worker) => worker.active)
+    .sort((a, b) => Number(b.status === "running") - Number(a.status === "running"));
+  const idleWorkers = workers.filter((worker) => !worker.active);
+  const shells = tasks.filter((task) => task.kind === "shell");
+  const cliSubagents = tasks.filter((task) => task.kind === "subagent");
+  const renderTask = (task: BackgroundTask) => (
+    <BackgroundTaskRow
+      key={task.task_id}
+      agentId={inspect.agent_id}
+      task={task}
+      open={selected === task.task_id}
+      legacyShell={!work}
+      onToggle={() => setSelected(selected === task.task_id ? undefined : task.task_id)}
+    />
+  );
+
   return (
     <Section icon={<ListTodo className="size-3" aria-hidden />} title={t("sectionBackgroundTasks")}>
-      {tasks.length === 0 && shellsAvailable && subagentsAvailable && (
+      {tasks.length === 0 && workers.length === 0 && shellsAvailable && subagentsAvailable && (
         <p className="text-muted-foreground">{t("noBackgroundTasks")}</p>
       )}
-      {tasks.length > 0 && (
-        <ul className="space-y-1">
-          {tasks.map((task) => (
-            <BackgroundTaskRow
-              key={task.task_id}
-              agentId={inspect.agent_id}
-              task={task}
-              open={selected === task.task_id}
-              legacyShell={!work}
-              onToggle={() => setSelected(selected === task.task_id ? undefined : task.task_id)}
-            />
-          ))}
-        </ul>
+      {(workers.length > 0 || cliSubagents.length > 0 || !subagentsAvailable) && (
+        <div data-inspector-section="subagents" role="group" aria-label={t("backgroundSubagents")} tabIndex={-1} className="space-y-1 rounded-sm">
+          <h3 className="font-medium text-muted-foreground">{t("backgroundSubagents")}</h3>
+          {(activeWorkers.length > 0 || cliSubagents.length > 0) && (
+            <ul className="space-y-1">
+              {activeWorkers.map((worker) => <MeivaWorkerRow key={worker.id} worker={worker} now={now} onNavigate={onWorkerNavigate} />)}
+              {cliSubagents.map(renderTask)}
+            </ul>
+          )}
+          {idleWorkers.length > 0 && (
+            <details className="rounded border border-border">
+              <summary className="cursor-pointer px-2 py-1 text-muted-foreground hover:text-foreground">
+                {t("recentIdleWorkers", { count: idleWorkers.length })}
+              </summary>
+              <ul className="space-y-1 px-1 pb-1">
+                {idleWorkers.map((worker) => <MeivaWorkerRow key={worker.id} worker={worker} now={now} onNavigate={onWorkerNavigate} />)}
+              </ul>
+            </details>
+          )}
+          {!subagentsAvailable && <p className="text-muted-foreground">{t("subagentTasksUnavailable")}</p>}
+        </div>
       )}
-      {!shellsAvailable && <p className="text-muted-foreground">{t("shellTasksUnavailable")}</p>}
-      {!subagentsAvailable && <p className="text-muted-foreground">{t("subagentTasksUnavailable")}</p>}
+      {(shells.length > 0 || !shellsAvailable) && (
+        <div data-inspector-section="shells" role="group" aria-label={t("backgroundShells")} tabIndex={-1} className="space-y-1 rounded-sm">
+          <h3 className="font-medium text-muted-foreground">{t("backgroundShells")}</h3>
+          {shells.length > 0 && <ul className="space-y-1">{shells.map(renderTask)}</ul>}
+          {!shellsAvailable && <p className="text-muted-foreground">{t("shellTasksUnavailable")}</p>}
+        </div>
+      )}
     </Section>
   );
 }
@@ -89,7 +124,7 @@ function BackgroundTaskRow({
   const duration = task.kind === "shell" && Number.isFinite(openedAt)
     ? Math.max(0, Math.floor((now.getTime() - openedAt) / 1000))
     : task.uptime_seconds;
-  const kind = t(task.kind === "shell" ? "taskShell" : "taskSubagent");
+  const kind = t(task.kind === "shell" ? "taskShell" : "taskCliSubagent");
   const shellSessionId = task.kind === "shell" ? task.shell_session_id : undefined;
   const rowStyle = cn(FLEX, MIN_W_0, "w-full items-center gap-2 rounded px-2.5 py-2 text-left");
   const content = (

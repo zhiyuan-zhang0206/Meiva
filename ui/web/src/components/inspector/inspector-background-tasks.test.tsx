@@ -44,7 +44,8 @@ it("exposes the shell monitor before opening the requested output preview", asyn
 
   const trigger = await screen.findByRole("button", { name: /Watch build/ });
   const childTrigger = screen.getByRole("button", { name: /Index docs/ });
-  expect(trigger.closest("ul")).toBe(childTrigger.closest("ul"));
+  expect(trigger.closest("[data-inspector-section]")?.getAttribute("data-inspector-section")).toBe("shells");
+  expect(childTrigger.closest("[data-inspector-section]")?.getAttribute("data-inspector-section")).toBe("subagents");
   const monitor = screen.getByRole("link", { name: "Open shell monitor #5" });
   expect(monitor.getAttribute("href")).toBe("/shell/1/5");
   expect(monitor.closest("li")).toBe(trigger.closest("li"));
@@ -156,4 +157,26 @@ it("cancels an in-flight child detail when the row is closed", async () => {
   await waitFor(() => expect(detailSignal?.aborted).toBe(true));
   expect(screen.queryByText("Loading output…")).toBeNull();
   expect(getBackgroundTask).toHaveBeenCalledTimes(1);
+});
+
+it("lists active worker links first and folds recent idle workers", async () => {
+  const worker = {
+    id: 12, label: "Draft review", status: "idling" as const, harness: "codex" as const,
+    last_active_at: "2026-11-30T08:58:00Z", active: false, active_shells_count: 0, active_workers_count: 0,
+  };
+  getAgentInspectLive.mockResolvedValue(liveFixture({
+    background_work: {
+      tasks: [child], shells_available: true, subagents_state: "available",
+      meiva_workers: [worker, { ...worker, id: 25, label: "Build checks", status: "running", active: true }],
+    },
+  }));
+  render(<InspectorPanel agentId={1} />);
+
+  const active = await screen.findByRole("link", { name: /#25 · Build checks/ });
+  expect(active.getAttribute("href")).toBe("/?agent_id=25");
+  const disclosure = screen.getByText("Recently idle (1)").closest("details");
+  expect(disclosure?.open).toBe(false);
+  expect(disclosure?.querySelector("a")?.getAttribute("href")).toBe("/?agent_id=12");
+  expect(active.closest("ul")?.firstElementChild).toBe(active.closest("li"));
+  expect(getBackgroundTask).not.toHaveBeenCalled();
 });

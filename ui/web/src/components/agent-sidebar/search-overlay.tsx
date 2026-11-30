@@ -54,7 +54,7 @@ export function SearchOverlay({
           (a.label?.toLowerCase().includes(q) ?? false) ||
           String(a.agent_id).includes(q),
       )
-    : agents
+    : agents.filter((agent) => agent.display_to_user !== false)
   ).slice()
     .sort((a, b) => b.agent_id - a.agent_id);
 

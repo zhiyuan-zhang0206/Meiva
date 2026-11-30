@@ -36,6 +36,25 @@ describe("Tree render depth (sub-agent indent)", () => {
   });
 });
 
+it("folds hidden live rows while preserving visible descendants and search", () => {
+  state.agents = [
+    makeAgent({ agent_id: 1 }),
+    makeAgent({ agent_id: 2, spawner: "agent:1", display_to_user: false, label: "Hidden reviewer" }),
+    makeAgent({ agent_id: 3, spawner: "agent:2" }),
+  ];
+  wrap(<AgentSidebar {...handlers} />);
+  expect(queryRow(2)).toBeNull();
+  expect(treeGuideDepths(3)).toEqual([0]);
+  fireEvent.click(screen.getByText("Hidden (1)"));
+  expect(queryRow(2)).toBeTruthy();
+  fireEvent.click(screen.getByText("Hidden (1)"));
+  expect(queryRow(2)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Search agents" }));
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Hidden reviewer" } });
+  fireEvent.click(screen.getByTestId("overlay-result-2"));
+  expect(useStore.getState().activeId).toBe(2);
+});
+
 describe("terminated toggle (behind the sidebar settings popover)", () => {
   // meiva:note
   // The display toolbar that sat under the tree is gone: the archive toggle now

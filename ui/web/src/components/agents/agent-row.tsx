@@ -15,7 +15,7 @@
 import { isImeComposition } from "@/lib/input/enter-to-send";
 
 import * as Popover from "@radix-ui/react-popover";
-import { CircleQuestionMark, GitFork, Pencil, PowerOff, RotateCw, Shrink, X } from "lucide-react";
+import { CircleQuestionMark, Eye, EyeOff, GitFork, Pencil, PowerOff, RotateCw, Shrink, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 
@@ -33,6 +33,7 @@ import { useUserSettings } from "@/lib/state/use-user-settings";
 import type { AgentAttention } from "@/lib/agents/agent-attention";
 import { useAgentAttention } from "@/lib/agents/use-agent-attention";
 import type { AgentRow } from "@/lib/contracts/types";
+import type { InspectorActivitySection } from "@/lib/state/store";
 import type { PendingAction } from "@/lib/agents/use-agents";
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_W_0 } from "@/lib/layout/layout";
@@ -45,6 +46,8 @@ import {
   STATUS_DOT,
   useAgentRowHover,
 } from "./agent-hover-card";
+import { RowActivity } from "./row-activity";
+import { RowVisibilityPopover } from "./row-visibility-popover";
 import { RowActions } from "./row-actions";
 
 export {
@@ -74,6 +77,8 @@ export interface AgentRowProps {
    *  vertical line at that depth (the family branch has ended). */
   ancestorsIsLast: readonly boolean[];
   onSelect: () => void;
+  onInspect?: (section: InspectorActivitySection) => void;
+  onVisibility?: (show: boolean) => void;
   onTerminate: () => void;
   /** Force kill — SIGKILLs the process immediately, for an agent stuck in a
    *  loop / hung call that the graceful terminate can't reach. Right-click
@@ -99,6 +104,7 @@ const ATTENTION_LABEL = {
 
 /** Per-level indent (px). 14 = 1px guide line + surrounding spacing. */
 const INDENT = 14;
+const MAX_VISIBLE_DEPTH = 4;
 // meiva:note
 // The guide aligns with the center of its ancestor's left marker when visible
 // (16px row padding plus 3px marker radius).
@@ -141,6 +147,8 @@ export function AgentRow({
   depth,
   ancestorsIsLast,
   onSelect,
+  onInspect,
+  onVisibility,
   onTerminate,
   onForceKill,
   onRestart,
@@ -178,7 +186,8 @@ export function AgentRow({
 
   // #ID and label coexist, complementing each other: `#180 · screen-permission` or `#180` (when there's no label)
   const displayLabel = label ? `#${agent.agent_id} · ${label}` : `#${agent.agent_id}`;
-  const indentPx = depth * INDENT;
+  const visibleDepth = Math.min(depth, MAX_VISIBLE_DEPTH);
+  const indentPx = visibleDepth * INDENT;
   const titleRef = useSyncedShimmer(working && !editing);
 
   const submit = () => {
@@ -236,6 +245,11 @@ export function AgentRow({
     setEditing(true);
   };
 
+  const visible = agent.display_to_user !== false;
+  const visibilityLabel = t(visible ? "hideFromSidebar" : "showInSidebar");
+  const toggleVisibility = () => onVisibility?.(!visible);
+  const Selection = editing ? "div" : "button";
+
   return (
     <Popover.Root open={hoverOpen}>
     <ContextMenu
@@ -256,122 +270,127 @@ export function AgentRow({
               contiguous, and the hard reason buttons can't be
               position:relative (positioned elements paint after bars,
               covering them). */}
-          <TreeGuides depth={depth} ancestorsIsLast={ancestorsIsLast} />
-          <button
-            type="button"
-            onClick={() => {
-              dismissHover();
-              onSelect();
-            }}
-            onMouseEnter={onMouseEnter}
-            onMouseLeave={onMouseLeave}
-            onContextMenu={dismissHover}
+          <TreeGuides depth={visibleDepth} ancestorsIsLast={ancestorsIsLast} />
+          <div
             className={cn(
-              // No transition-colors — active switch must be instant,
-              // otherwise the old-focused row's bg fades over 150ms while
-              // the placeholder lights up, making it look like "the
-              // placeholder gets focus first, then moves"
-              // cursor-default: the global button cursor:pointer rule (#709)
-              // gives this row a hand cursor; a switching row is a list item,
-              // not a button — user ruling (#723) keeps the default arrow.
-              "agent-row-pill w-full text-left pr-2.5 font-mono text-xs leading-4 items-center gap-2 cursor-default select-none [-webkit-touch-callout:none]",
               FLEX,
-              active
-                ? "agent-row-pill-active bg-sidebar-accent text-sidebar-accent-foreground"
-                : "text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground",
+              "agent-row-pill w-full items-center pr-1.5 font-mono text-xs leading-4",
+              active && "agent-row-pill-active bg-sidebar-accent text-sidebar-accent-foreground",
             )}
-            style={{ paddingLeft: `${10 + indentPx}px` }}
+            style={{ paddingLeft: `min(${10 + indentPx}px, 30%)` }}
           >
-            {statusMarker ? (
-              <span
-                className={cn("size-1.5 rounded-full shrink-0", statusMarker)}
-              />
-            ) : null}
-            {agent.availability?.reason.startsWith("launch_") && (
-              <span className="shrink-0 rounded bg-destructive/15 px-1 text-[9px] text-destructive"
-                title={t("launchFailed")}>
-                {t("launchFailed")}
-              </span>
-            )}
-            <span className={cn(FLEX_1, MIN_W_0, FLEX, FLEX_COL)}>
-              {editing ? (
-                <span className={cn("items-center gap-1", MIN_W_0, FLEX)}>
-                  <span className="text-xs shrink-0 select-none">#{agent.agent_id} ·</span>
-                  <input
-                    ref={renameInputRef}
-                    autoFocus
-                    autoComplete="off"
-                    autoCorrect="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    enterKeyHint="done"
-                    data-form-type="other"
-                    data-1p-ignore=""
-                    data-lpignore="true"
-                    value={draft}
-                    aria-label={t("rename", { id: agent.agent_id })}
-                    onChange={(e) => setDraft(e.target.value)}
-                    onClick={(e) => e.stopPropagation()}
-                    onBlur={submit}
-                    onKeyDown={(e) => {
-                      if (isImeComposition(e)) return;
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        submit();
-                      } else if (e.key === "Escape") {
-                        e.preventDefault();
-                        setEditing(false);
-                      }
-                    }}
-                    className={cn("bg-background border border-primary rounded px-1 py-0 text-xs pointer-coarse:text-base focus:outline-none h-5 pointer-coarse:h-6", MIN_W_0)}
-                    placeholder={label ?? "Label"}
-                  />
-                </span>
-              ) : (
+            <Selection
+              type={editing ? undefined : "button"}
+              onClick={editing ? undefined : () => {
+                dismissHover();
+                onSelect();
+              }}
+              onMouseEnter={onMouseEnter}
+              onMouseLeave={onMouseLeave}
+              onContextMenu={dismissHover}
+              className={cn(FLEX, MIN_W_0, FLEX_1, "cursor-default select-none items-center gap-2 text-left pointer-coarse:min-h-6 [-webkit-touch-callout:none]",
+                !editing && "relative before:absolute before:inset-x-0 before:-inset-y-1",
+              )}
+            >
+              {statusMarker ? (
                 <span
-                  className={cn("items-center gap-1", MIN_W_0, FLEX)}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    startRename();
-                  }}
-                >
-                  <span
-                    ref={titleRef}
-                    className={cn("truncate", MIN_W_0, working && "agent-title-working")}
-                  >
-                    {displayLabel}
-                  </span>
-                  {working ? <span className="sr-only">{t("statusWorking")}</span> : null}
+                  className={cn("size-1.5 rounded-full shrink-0", statusMarker)}
+                />
+              ) : null}
+              {agent.availability?.reason.startsWith("launch_") && (
+                <span className="shrink-0 rounded bg-destructive/15 px-1 text-[9px] text-destructive"
+                  title={t("launchFailed")}>
+                  {t("launchFailed")}
                 </span>
               )}
-            </span>
-            {/* Reserve room for the on-row action or pending spinner. */}
-            {!editing && (agent.status === "terminated" || pending) ? (
-              <span className="shrink-0 w-5" />
-            ) : null}
-            {replyLabel ? (
-              <span
-                role="img"
-                aria-label={replyLabel}
-                title={replyLabel}
-                className="grid size-4 shrink-0 place-items-center"
-              >
-                {attention === "question" ? (
-                  <CircleQuestionMark aria-hidden className="size-3.5 text-meiva-sunset-orange" />
+              <span className={cn(FLEX_1, MIN_W_0, FLEX, FLEX_COL)}>
+                {editing ? (
+                  <span className={cn("items-center gap-1", MIN_W_0, FLEX)}>
+                    <span className="text-xs shrink-0 select-none">#{agent.agent_id} ·</span>
+                    <input
+                      ref={renameInputRef}
+                      autoFocus
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      enterKeyHint="done"
+                      data-form-type="other"
+                      data-1p-ignore=""
+                      data-lpignore="true"
+                      value={draft}
+                      aria-label={t("rename", { id: agent.agent_id })}
+                      onChange={(e) => setDraft(e.target.value)}
+                      onClick={(e) => e.stopPropagation()}
+                      onBlur={submit}
+                      onKeyDown={(e) => {
+                        if (isImeComposition(e)) return;
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          submit();
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          setEditing(false);
+                        }
+                      }}
+                      className={cn("bg-background border border-primary rounded px-1 py-0 text-xs pointer-coarse:text-base focus:outline-none h-5 pointer-coarse:h-6", MIN_W_0)}
+                      placeholder={label ?? "Label"}
+                    />
+                  </span>
                 ) : (
-                  <span aria-hidden className="size-1.5 rounded-full bg-meiva-sunset-orange" />
+                  <span
+                    className={cn("items-center gap-1", MIN_W_0, FLEX)}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      startRename();
+                    }}
+                  >
+                    <span
+                      ref={titleRef}
+                      className={cn("truncate", MIN_W_0, working && "agent-title-working")}
+                    >
+                      {displayLabel}
+                    </span>
+                    {working ? <span className="sr-only">{t("statusWorking")}</span> : null}
+                  </span>
                 )}
               </span>
-            ) : null}
-          </button>
-          {!editing ? (
-            <RowActions
-              agent={agent}
-              pending={pending}
-              hasReplyIndicator={replyLabel !== null}
-              onResurrect={() => onResurrect()}
-            />
-          ) : null}
+            </Selection>
+            {!editing && (
+              <>
+                <RowActions agent={agent} pending={pending} onResurrect={() => onResurrect()} />
+                <div className={cn(FLEX, "shrink-0 items-center gap-px")}>
+                  {onInspect && <RowActivity agent={agent} onInspect={(section) => {
+                    dismissHover();
+                    onInspect(section);
+                  }} />}
+                    {replyLabel ? (
+                      <span
+                        role="img"
+                        aria-label={replyLabel}
+                        title={replyLabel}
+                        className="grid size-4 shrink-0 place-items-center"
+                      >
+                        {attention === "question" ? (
+                          <CircleQuestionMark aria-hidden className="size-3.5 text-meiva-sunset-orange" />
+                        ) : (
+                          <span aria-hidden className="size-1.5 rounded-full bg-meiva-sunset-orange" />
+                        )}
+                      </span>
+                    ) : null}
+                </div>
+                {onVisibility && (
+                  <RowVisibilityPopover
+                    title={t("moreActions", { id: agent.agent_id })}
+                    actionLabel={visibilityLabel}
+                    visible={visible}
+                    onVisibility={toggleVisibility}
+                    onOpen={dismissHover}
+                  />
+                )}
+              </>
+            )}
+          </div>
         </li>
       </ContextMenuTrigger>
       </Popover.Anchor>
@@ -397,6 +416,11 @@ export function AgentRow({
         >
           <Pencil /> {t("menuRename")}
         </ContextMenuItem>
+        {onVisibility && (
+          <ContextMenuItem onSelect={toggleVisibility}>
+            {visible ? <EyeOff /> : <Eye />} {visibilityLabel}
+          </ContextMenuItem>
+        )}
         <ContextMenuSeparator />
         {agent.status === "terminated" ? (
           <>

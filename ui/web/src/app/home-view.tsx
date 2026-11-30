@@ -84,7 +84,7 @@ type AgentsView = Pick<
 >;
 type BreakpointView = Pick<ReturnType<typeof useBreakpoint>, "isNarrow" | "isLarge">;
 type SidebarView = ReturnType<typeof useSidebarCollapsed>;
-type InspectorView = ReturnType<typeof useInspectorOpen>;
+type InspectorView = Pick<ReturnType<typeof useInspectorOpen>, "open" | "toggle">;
 type SettingsView = Pick<ReturnType<typeof useUserSettings>, "settings" | "isLoading">;
 interface TimelineStoreView {
   // meiva:note

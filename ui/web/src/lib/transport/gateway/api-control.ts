@@ -7,6 +7,7 @@ import type {
 import type { HarnessAvailability } from "../../contracts/models";
 import type {
   AgentMachineRow,
+  AgentVisibilityResult,
   FiringAlerts,
   ClusterStatus,
   CompactAgentResponse,
@@ -102,6 +103,9 @@ export function createControlApi(http: Http) {
     patchAgentLabel: (agentId: number, label: string): Promise<void> => {
       return f(`/api/agents/${agentId}`, patchJson({ label })).then(http.accepted);
     },
+
+    patchAgentVisibility: (agentId: number, visible: boolean): Promise<AgentVisibilityResult> =>
+      f(`/api/agents/${agentId}/visibility`, patchJson({ display_to_user: visible })).then(ok<AgentVisibilityResult>),
 
     getToUser: (agentId: number, signal?: AbortSignal, files: string[] = []): Promise<ToUserDocument> => {
       return f(toUserPath(agentId, files), { signal }).then(ok<ToUserDocument>);

@@ -129,7 +129,7 @@ describe("AgentRow response indicators", () => {
     expect(indicator.querySelector("svg")).toBeTruthy();
     expect(queryByRole("img", { name: "Unread update from the agent" })).toBeNull();
     expect(container.querySelector(".agent-title-working.truncate")).toBeTruthy();
-    expect(container.querySelector(".right-9 svg")).toBeTruthy();
+    expect(container.querySelector(".agent-row-pill .animate-spin")).toBeTruthy();
   });
 });
 

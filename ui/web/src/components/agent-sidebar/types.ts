@@ -1,3 +1,4 @@
+import type { InspectorActivitySection } from "@/lib/state/store";
 import type { Harness } from "@/lib/harness/harness";
 import type { AgentRow, AgentLineage } from "@/lib/contracts/types";
 
@@ -28,6 +29,8 @@ export interface InnerProps {
   ancestors?: AgentLineage[];
   activeId: number | null;
   onSelect: (id: number) => void;
+  onInspect?: (id: number, section: InspectorActivitySection) => void;
+  onVisibility?: (id: number, visible: boolean) => void;
   onSpawn: (opts: { machine?: string; model?: string; reasoning_effort?: string; harness?: Harness }) => void;
   onTerminate: (id: number, force?: boolean) => void;
   onRestart: (id: number, message: string) => void;

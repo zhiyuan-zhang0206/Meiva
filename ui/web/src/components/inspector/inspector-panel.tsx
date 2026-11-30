@@ -17,6 +17,7 @@ import {
 } from "@/lib/inspector/inspector-queries";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
 import { INSPECTOR_RETENTION_MS } from "@/lib/layout/switch-budget";
+import { useStore } from "@/lib/state/store";
 import { useEventStream } from "@/lib/transport/useEventStream";
 
 import {
@@ -41,7 +42,10 @@ function matchesInspectWindow(
   return (data.window_hours ?? null) === hours;
 }
 
-export function InspectorPanel({ agentId }: { agentId: number }) {
+export function InspectorPanel({ agentId, onWorkerNavigate }: {
+  agentId: number;
+  onWorkerNavigate?: () => void;
+}) {
   const client = useApi();
   const t = useTranslations("inspector");
   const harness = useAgentHarness(agentId);
@@ -93,6 +97,7 @@ export function InspectorPanel({ agentId }: { agentId: number }) {
     }
   }, [agentId, open, queryClient]);
 
+  const focusSection = useStore((state) => state.inspectorFocus);
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const viewport = scrollRef.current?.querySelector<HTMLDivElement>(
@@ -100,6 +105,16 @@ export function InspectorPanel({ agentId }: { agentId: number }) {
     );
     if (viewport) viewport.scrollTop = 0;
   }, [agentId]);
+
+  useEffect(() => {
+    if (!open || !focusSection || (!liveData && !liveQuery.isError)) return;
+    const section = scrollRef.current?.querySelector<HTMLElement>(
+      `[data-inspector-section="${focusSection}"]`,
+    );
+    section?.focus({ preventScroll: true });
+    section?.scrollIntoView({ block: "nearest" });
+    useStore.getState().setInspectorFocus(null);
+  }, [focusSection, open, liveData, liveQuery.isError]);
 
   const onConnectionEvent = useCallback(
     (event: { type: string }) => {
@@ -137,7 +152,7 @@ export function InspectorPanel({ agentId }: { agentId: number }) {
             )}
             {liveData && (
               <>
-                <BackgroundTasksSection key={agentId} inspect={liveData} />
+                <BackgroundTasksSection key={agentId} inspect={liveData} onWorkerNavigate={onWorkerNavigate} />
                 <SchedulesSection inspect={liveData} />
               </>
             )}

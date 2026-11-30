@@ -4129,7 +4129,7 @@
   "ui/web/src/components/agents/agent-prompt-dialog.tsx": 3,
   "ui/web/src/components/agents/agent-row-menu.test.tsx": 1,
   "ui/web/src/components/agents/agent-row.test.tsx": 13,
-  "ui/web/src/components/agents/agent-row.tsx": 19,
+  "ui/web/src/components/agents/agent-row.tsx": 17,
   "ui/web/src/components/agents/harness-picker.test.tsx": 1,
   "ui/web/src/components/agents/harness-picker.tsx": 2,
   "ui/web/src/components/agents/spawn-form-layouts.test.tsx": 3,
