@@ -52,10 +52,10 @@ export function useRuntimeTimeline(agentId: number | null): UseTimelineResult {
     let older: AbortController | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
 
-    function report(error: unknown) {
-      if (!session.signal.aborted) {
-        setFailure({ owner: store, error: error instanceof Error ? error : new Error(String(error)) });
-      }
+    function report(error: unknown): boolean {
+      if (session.signal.aborted) return false;
+      setFailure({ owner: store, error: error instanceof Error ? error : new Error(String(error)) });
+      return true;
     }
 
     async function page(response: Promise<RuntimeTimelineResponse>) {
@@ -110,8 +110,7 @@ export function useRuntimeTimeline(agentId: number | null): UseTimelineResult {
           setFailure(null);
         } while (catchUpDemanded());
       } catch (error) {
-        report(error);
-        if (!session.signal.aborted && catchUpDemanded()) {
+        if (report(error) && catchUpDemanded()) {
           retry = setTimeout(() => { void catchUp(); }, CATCH_UP_RETRY_MS);
         }
       } finally {
