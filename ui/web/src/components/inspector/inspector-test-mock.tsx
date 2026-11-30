@@ -41,6 +41,8 @@ export const getAgentInspectStatistics =
   >();
 export const getAgentInspectLive =
   vi.fn<(agentId: number, signal?: AbortSignal) => Promise<AgentInspectLive>>();
+export const getBackgroundTask = vi.fn<Api["getBackgroundTask"]>();
+export const getAgentShell = vi.fn<Api["getAgentShell"]>();
 export const getAgentRoster = vi.fn<(signal?: AbortSignal) => Promise<AgentRoster>>();
 export const getAgent = vi.fn<(id: number, signal?: AbortSignal) => Promise<AgentRow>>();
 export const putSetting = vi.fn((key: string, value: unknown) =>
@@ -118,6 +120,8 @@ export async function setupInspectorTest() {
     ...pageRig.api,
     getAgentInspectStatistics,
     getAgentInspectLive,
+    getBackgroundTask,
+    getAgentShell,
     getAgentRoster,
     getAgent,
     putSetting,
@@ -136,6 +140,8 @@ export async function cleanupInspectorTest() {
   cleanup();
   getAgentInspectStatistics.mockReset();
   getAgentInspectLive.mockReset();
+  getBackgroundTask.mockReset();
+  getAgentShell.mockReset();
   getAgentRoster.mockReset();
   getAgent.mockReset();
   putSetting.mockClear();

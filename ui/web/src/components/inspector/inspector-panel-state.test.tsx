@@ -20,11 +20,15 @@ beforeEach(setupInspectorTest);
 afterEach(cleanupInspectorTest);
 
 describe("InspectorPanel", () => {
-  it("hides available-but-empty shells and an empty config overlay", async () => {
-    getAgentInspectLive.mockResolvedValue(liveFixture({ shells: [], config_overlay: {} }));
+  it("shows the empty task state and hides an empty config overlay", async () => {
+    getAgentInspectLive.mockResolvedValue(liveFixture({
+      shells: [],
+      background_work: { tasks: [], shells_available: true, subagents_state: "available" },
+      config_overlay: {},
+    }));
     render(<InspectorPanel agentId={1} />);
     await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    expect(screen.queryByText("Persistent shells")).toBeNull();
+    expect(screen.getByText("No background tasks")).toBeTruthy();
     expect(screen.queryByText("Configuration")).toBeNull();
   });
 
@@ -39,8 +43,8 @@ describe("InspectorPanel", () => {
   it("does not report an unavailable shell observation as an empty set", async () => {
     getAgentInspectLive.mockResolvedValue(liveFixture({ shells: [], shells_available: false }));
     render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.getByText("Shell observation unavailable")).toBeTruthy());
-    expect(screen.getByText("Persistent shells")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("Shell status is unavailable")).toBeTruthy());
+    expect(screen.getByText("Background Tasks")).toBeTruthy();
   });
 
   it("renders skill-list config keys in canonical dash spelling (display_name)", async () => {
@@ -67,7 +71,7 @@ describe("InspectorPanel", () => {
     getAgentInspectStatistics.mockResolvedValue(fixture({ window_hours: 1 }));
     render(<InspectorPanel agentId={1} />);
 
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
     expect(getAgentInspectStatistics).toHaveBeenCalledWith(1, 24, expect.any(AbortSignal));
     expect(screen.getByLabelText<HTMLSelectElement>("Cost + activity window").value).toBe("24");
 
@@ -88,7 +92,7 @@ describe("InspectorPanel", () => {
     );
     render(<InspectorPanel agentId={1} />);
 
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
     const select = screen.getByLabelText<HTMLSelectElement>("Cost + activity window");
     expect(select.selectedOptions[0].text).toBe("7d · 84h");
     expect(Array.from(select.options).find((option) => option.value === "24")?.text).toBe(
@@ -98,7 +102,7 @@ describe("InspectorPanel", () => {
 
   it("offers only cumulative and time-based windows", async () => {
     render(<InspectorPanel agentId={1} />);
-    await screen.findByText("Persistent shells");
+    await screen.findByText("Background Tasks");
     const select = screen.getByLabelText<HTMLSelectElement>("Cost + activity window");
     expect(Array.from(select.options).map((option) => option.value)).toEqual([
       "all", "0", "1", "24", "168",
@@ -119,7 +123,7 @@ describe("InspectorPanel", () => {
         <InspectorPanel agentId={1} />
       </QueryClientProvider>,
     );
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
 
     getAgentInspectStatistics.mockRejectedValue(new Error("refresh failed"));
     await act(async () => {
@@ -127,7 +131,7 @@ describe("InspectorPanel", () => {
     });
 
     expect(screen.queryByLabelText("Live refresh failing")).toBeNull();
-    expect(screen.getByText("Persistent shells")).toBeTruthy();
+    expect(screen.getByText("Background Tasks")).toBeTruthy();
     expect(screen.queryByText("refresh failed")).toBeNull();
   });
 

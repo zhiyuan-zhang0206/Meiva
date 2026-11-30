@@ -223,6 +223,11 @@ export type AgentInspectStatistics = Schemas["AgentInspectStatistics"];
 export type AgentInspectLive = Schemas["AgentInspectLive"];
 export type InspectorScheduleInfo = Schemas["InspectorScheduleInfo"];
 export type ShellInfo = Schemas["ShellInfo"];
+export type BackgroundTask = Schemas["BackgroundTask"];
+export type BackgroundTaskDetail =
+  | Schemas["ShellTaskDetail"]
+  | Schemas["SubagentOutputPage"]
+  | Schemas["BackgroundTaskUnavailable"];
 export type ShellCapture = Schemas["ShellCaptureResponse"];
 export type AgentCost = Schemas["AgentCost"];
 export type HeartbeatInfo = Schemas["HeartbeatInfo"];

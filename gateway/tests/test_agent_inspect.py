@@ -124,6 +124,7 @@ def test_inspect_live_returns_only_window_independent_fields(
         "shells_available",
         "spawned_at",
         "shells",
+        "background_work",
         "schedules",
         "config_overlay",
         "heartbeat",
