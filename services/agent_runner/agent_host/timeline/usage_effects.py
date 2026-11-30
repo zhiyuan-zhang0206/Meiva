@@ -1,0 +1,139 @@
+import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import partial
+from uuid import UUID
+
+from psycopg import Error as DatabaseError
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
+
+from base.agents.runtime_events.model import MAX_SEAL_EFFECTS, EffectKind, TimelineConflictError
+from base.agents.runtime_events.store import acknowledge
+from base.agents.runtime_events.usage import StagedUsage, fetch_receipt, usage_schema
+from base.api_contracts.usage import UsageLedgerEntry, UsageLedgerWriteError
+from base.db import Database
+from base.db.rows import aquery_all
+from base.db.transaction import AsyncConnectionSource, async_write_transaction
+from base.db.usage_ledger import read_usage_row, same_sealed_usage, usage_writer
+from base.lm.usage.receipt import decode_receipt
+from base.log import logger
+
+
+@dataclass(frozen=True, slots=True)
+class UsageEffect:
+    agent_id: int
+    effect_no: int
+    business_key: str
+    receipt_ref: UUID
+    receipt_digest: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class UsageSettlement:
+    read: Callable[[str], UsageLedgerEntry | None]
+    write: Callable[[UsageLedgerEntry], bool]
+    cluster: str
+
+    def __call__(self, receipt: StagedUsage) -> bool:
+        original = self.read(receipt.business_key)
+        frozen = decode_receipt(receipt.payload) if receipt.payload is not None else None
+        if frozen is not None and frozen.cluster != self.cluster:
+            raise TimelineConflictError("Usage receipt belongs to a different ledger cluster")
+        if original is None and frozen is not None:
+            _ = self.write(frozen)
+            original = self.read(receipt.business_key)
+        if original is None:
+            return False
+        if (
+            original.call_id != receipt.business_key
+            or original.agent_id != receipt.agent_id
+            or original.cluster != self.cluster
+            or (original.source or "meiva") != receipt.harness
+            or receipt.model not in (original.model, original.requested_model)
+            or original.usage_kind != "agent"
+            or (frozen is not None and not same_sealed_usage(original, frozen))
+        ):
+            raise TimelineConflictError("Ledger usage conflicts with its sealed call evidence")
+        return True
+
+
+async def reconcile_usage_effect(
+    pool: AsyncConnectionSource, settle: UsageSettlement, effect: UsageEffect
+) -> bool:
+    async with pool.connection() as conn:
+        receipt = await fetch_receipt(conn, effect.receipt_ref, effect.agent_id)
+    if (
+        receipt is None
+        or receipt.business_key != effect.business_key
+        or not receipt.matches_digest(effect.receipt_digest)
+    ):
+        raise TimelineConflictError("Usage effect does not match its private receipt")
+    if not await asyncio.to_thread(settle, receipt):
+        return False
+    async with async_write_transaction(pool) as conn:
+        _ = await acknowledge(
+            conn, effect.agent_id, EffectKind.USAGE, effect.effect_no, effect.receipt_digest
+        )
+    return True
+
+
+async def _pending_usage(
+    pool: AsyncConnectionSource, machine: str, after: tuple[int, int]
+) -> list[UsageEffect]:
+    async with pool.connection() as conn:
+        if not await usage_schema(conn):
+            return []
+        return await aquery_all(
+            conn,
+            UsageEffect,
+            """
+            SELECT e.agent_id,e.effect_no,e.business_key,e.receipt_ref,e.receipt_digest
+            FROM agent_runtime_effects e
+            JOIN agents_meta a ON a.id=e.agent_id
+            WHERE a.machine=%s AND e.kind='usage' AND e.state='pending'
+                AND (e.agent_id,e.effect_no)>(%s,%s)
+            ORDER BY e.agent_id,e.effect_no LIMIT %s
+            """,
+            (machine, *after, MAX_SEAL_EFFECTS),
+        )
+
+
+async def _reconcile_page(
+    pool: AsyncConnectionSource, machine: str, after: tuple[int, int], settle: UsageSettlement
+) -> tuple[int, int]:
+    effects = await _pending_usage(pool, machine, after)
+    for effect in effects:
+        try:
+            _ = await reconcile_usage_effect(pool, settle, effect)
+        except (TimelineConflictError, UsageLedgerWriteError) as exc:
+            logger.warning(
+                "Timeline usage for agent {} effect {} awaits reconciliation: {}",
+                effect.agent_id,
+                effect.effect_no,
+                type(exc).__name__,
+            )
+    if len(effects) == MAX_SEAL_EFFECTS:
+        return (effects[-1].agent_id, effects[-1].effect_no)
+    return (0, 0)
+
+
+async def run_usage_worker(db: Database, machine: str, *, cluster: str, interval: float) -> None:
+    ledger_pool = db.pool(min_size=0, max_size=1, timeout=interval)
+    try:
+        async with db.async_pool(
+            AsyncConnectionPool, min_size=0, max_size=1, timeout=interval
+        ) as pool:
+            settle = UsageSettlement(
+                partial(read_usage_row, ledger_pool.connection),
+                usage_writer(ledger_pool.connection),
+                cluster,
+            )
+            after = (0, 0)
+            while True:
+                try:
+                    after = await _reconcile_page(pool, machine, after, settle)
+                except (DatabaseError, PoolTimeout) as exc:
+                    logger.warning("Timeline usage scan deferred: {}", type(exc).__name__)
+                await asyncio.sleep(interval)
+    finally:
+        await asyncio.to_thread(ledger_pool.close)

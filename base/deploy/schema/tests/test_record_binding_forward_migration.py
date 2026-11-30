@@ -7,6 +7,7 @@ from base.deploy.schema.forward_markers import (
     RUNTIME_PUBLICATION_FEED_INDEX,
     RUNTIME_PUBLICATION_REFERENCE,
     RUNTIME_TIMELINE_INDEX,
+    RUNTIME_USAGE_RECEIPTS,
 )
 from base.deploy.schema.migration_errors import MigrationFailed
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR, list_migration_files
@@ -21,6 +22,8 @@ def test_record_bindings_are_an_optional_forward_expansion(db_conn: psycopg.Conn
     marker = next(m for m in FORWARD_MIGRATIONS if m.name.endswith("_runtime-record-bindings"))
     assert marker.compatible_release is None
     assert marker.name in applied_migration_names(db_conn)
+    db_conn.execute("DROP TABLE agent_runtime_usage_receipts")
+    db_conn.execute("DROP FUNCTION guard_runtime_usage_receipt()")
     db_conn.execute(
         "DROP TABLE agent_runtime_streams, agent_runtime_events, agent_runtime_legacy_aliases, "
         "agent_runtime_import_proofs, agent_runtime_effect_cursors, agent_runtime_effects CASCADE"
@@ -28,7 +31,14 @@ def test_record_bindings_are_an_optional_forward_expansion(db_conn: psycopg.Conn
     db_conn.execute("ALTER TABLE agent_publications DROP COLUMN runtime_source_key")
     db_conn.execute(
         "DELETE FROM schema_migrations WHERE name=ANY(%s)",
-        ([RUNTIME_TIMELINE_INDEX, RUNTIME_PUBLICATION_REFERENCE, RUNTIME_PUBLICATION_FEED_INDEX],),
+        (
+            [
+                RUNTIME_TIMELINE_INDEX,
+                RUNTIME_PUBLICATION_REFERENCE,
+                RUNTIME_PUBLICATION_FEED_INDEX,
+                RUNTIME_USAGE_RECEIPTS,
+            ],
+        ),
     )
     _ = db_conn.execute(
         "DROP TABLE public.runtime_record_refresh_intents, public.runtime_source_facts, public.runtime_source_seals, "

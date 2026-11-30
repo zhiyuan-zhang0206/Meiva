@@ -71,6 +71,20 @@ references, seal receipt and cut commit together. Repeating the same seal ID and
 digest returns its committed receipt without repeating the reducer. A stale
 incarnation or stale source proof cannot advance the cut.
 
+## Draft and confirmed turn identity
+
+Codex uses its provider turn and item IDs. Claude Code and Antigravity use
+the original accepted input key and the binding's process generation when the
+record can prove that input as the start of a turn. Antigravity resolves the
+input with its existing ledger outside the seal transaction. The event anchor
+still hashes the unmodified provider row. For a split record batch, the seal
+records the matched turn at its complete cut. Only the immediately following
+cut on the same binding can continue it, while the same timeline turn remains
+active. A terminal, newer turn or unmatched opening ends the continuation.
+The record keeps cold projection when a live frame offers no provable turn
+identity. Antigravity drafts without provider block IDs retire on the first
+confirmed block of the matched turn.
+
 ## Compatibility and activation
 
 The named forward marker admits the expanded schema. The existing Host routes

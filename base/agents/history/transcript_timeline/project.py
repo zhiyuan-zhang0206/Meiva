@@ -59,6 +59,8 @@ class Projected:
     opened_turns: frozenset[str]
     turn_start: int | None
     closed_turn_ids: tuple[str, ...] = ()
+    input_turns: tuple[tuple[str, str], ...] = ()
+    active_turn: str | None = None
 
 
 class RecordProjector:
@@ -126,6 +128,14 @@ class RecordProjector:
             opened_turns=frozenset(observed.turn for observed in projection.turns_observed),
             turn_start=_turn_start(every),
             closed_turn_ids=tuple(closed.turn for closed in projection.turns_closed),
+            input_turns=tuple(
+                (item.turn, item.input_key)
+                for item in projection.deliveries
+                if item.turn is not None
+                and not item.joined_running_turn
+                and item.basis == "wire_id"
+            ),
+            active_turn=projection.active_turn,
         )
 
     # meiva:note

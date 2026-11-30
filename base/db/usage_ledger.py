@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -96,7 +97,29 @@ def _same_report(existing: UsageLedgerEntry, incoming: UsageLedgerEntry) -> bool
     )
 
 
-def usage_writer(connect: Callable[[], psycopg.Connection]) -> Callable[[UsageLedgerEntry], bool]:
+def read_usage_row(
+    connect: Callable[[], AbstractContextManager[psycopg.Connection]], call_id: str
+) -> UsageLedgerEntry | None:
+    with connect() as conn, conn.cursor(row_factory=class_row(UsageLedgerEntry)) as cur:
+        cur.execute(_FIND, (call_id,))
+        return cur.fetchone()
+
+
+def same_sealed_usage(existing: UsageLedgerEntry, frozen: UsageLedgerEntry) -> bool:
+    if not _same_report(existing, frozen):
+        return False
+    if frozen.cost_usd is None and existing.price_source == "historical_catalog":
+        return True
+    return (existing.cost_usd, existing.price_snapshot, existing.price_source) == (
+        frozen.cost_usd,
+        frozen.price_snapshot,
+        frozen.price_source,
+    )
+
+
+def usage_writer(
+    connect: Callable[[], AbstractContextManager[psycopg.Connection]],
+) -> Callable[[UsageLedgerEntry], bool]:
     return partial(_write_usage, connect)
 
 
@@ -110,7 +133,9 @@ def _new_call_id() -> str:
     return f"api:{uuid4()}"
 
 
-def _write_usage(connect: Callable[[], psycopg.Connection], entry: UsageLedgerEntry) -> bool:
+def _write_usage(
+    connect: Callable[[], AbstractContextManager[psycopg.Connection]], entry: UsageLedgerEntry
+) -> bool:
     try:
         try:
             return _commit_usage(connect, entry)
@@ -142,7 +167,9 @@ def _write_usage(connect: Callable[[], psycopg.Connection], entry: UsageLedgerEn
         raise UsageLedgerWriteError("LLM usage commit failed") from exc
 
 
-def _commit_usage(connect: Callable[[], psycopg.Connection], entry: UsageLedgerEntry) -> bool:
+def _commit_usage(
+    connect: Callable[[], AbstractContextManager[psycopg.Connection]], entry: UsageLedgerEntry
+) -> bool:
     with connect() as conn:
         conn.execute("SET TRANSACTION READ WRITE")
         conn.execute("SET LOCAL synchronous_commit TO on")

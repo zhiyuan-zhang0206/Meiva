@@ -641,7 +641,11 @@ def agent_host_proc(
 
 
 @pytest.fixture
-def ops_proc(gateway_proc: str, agent_host_health_reservation: PortReservation) -> Iterator[None]:
+def ops_proc(
+    request: pytest.FixtureRequest,
+    gateway_proc: str,
+    agent_host_health_reservation: PortReservation,
+) -> Iterator[None]:
     """services/agent_runner/agent_ops/daemon.py — the agent-runner ops server.
 
     Spawn is HTTP-uniform: `POST /api/keyed/v1/agents` creates the row on the gateway and
@@ -653,6 +657,12 @@ def ops_proc(gateway_proc: str, agent_host_health_reservation: PortReservation) 
     scenario env (MEIVA_LLM_OVERRIDE), same reason gateway_proc is function-scoped.
     """
     env = os.environ.copy()
+    if getattr(request, "param", None) == "isolated-provider-home":
+        provider_home = _MEIVA_HOME / "provider-records"
+        provider_home.mkdir(exist_ok=True)
+        env["HOME"] = str(provider_home)
+        env["CLAUDE_CONFIG_DIR"] = str(provider_home / ".claude")
+        env["CODEX_HOME"] = str(provider_home / ".codex")
     env["MEIVA_PROCESS_PROFILE"] = "runner"
     env.update(current_credentials().service_env("runner"))
     reservation = reserve_health_port("ops")

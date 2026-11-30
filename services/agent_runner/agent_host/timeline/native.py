@@ -30,6 +30,7 @@ from services.agent_runner.agent_host.runtime_timeline import (
     timeline_id,
     turn_event,
 )
+from services.agent_runner.agent_host.timeline.usage import seal_native_receipts
 
 
 @dataclass(frozen=True)
@@ -114,7 +115,12 @@ class NativeTimelineWriter:
             events.append(
                 turn_event(incarnation.agent_id, lease.epoch, context, turn, boundary="ended")
             )
-        return await append_batches(conn, incarnation, lease.epoch, context, events, effects)
+        usage = await seal_native_receipts(
+            conn, incarnation, checkpoint_id, turn_number, messages[start:]
+        )
+        return await append_batches(
+            conn, incarnation, lease.epoch, context, events, [*effects, *usage]
+        )
 
 
 def _native_items(

@@ -1,0 +1,330 @@
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from decimal import Decimal
+from functools import partial
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import psycopg
+import pytest
+from langchain_core.messages import AIMessage
+from langgraph.checkpoint.base import ChannelVersions, empty_checkpoint
+from psycopg.rows import class_row
+from psycopg_pool import AsyncConnectionPool
+
+from agent.ownership.hosted import admit_hosted_runtime
+from agent.runtime.native.seal import NATIVE_TIMELINE_TURN
+from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
+from base.agents.runtime_events.model import TimelineConflictError
+from base.api_contracts.usage import (
+    ExternalUsageTurn,
+    UsageEvidence,
+    UsageEvidenceStatus,
+    UsageLedgerEntry,
+)
+from base.api_contracts.user_delivery import UserDeliveryMode
+from base.db import Database, create_agent
+from base.db.usage_ledger import read_usage_row, usage_writer
+from base.lm.usage.receipt import encode_receipt
+from base.native_process.runtime_incarnation import RuntimeIncarnation
+from services.agent_runner.agent_host.daemon import build_checkpointer
+from services.agent_runner.agent_host.scheduling.record_recovery.files import (
+    ZERO_CUT,
+    ReadBudget,
+    SourceCandidate,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.model import (
+    BindingSpec,
+    PreparedSource,
+    SourceRegistration,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
+from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
+from services.agent_runner.agent_host.timeline.native import NativeTimelineWriter
+from services.agent_runner.agent_host.timeline.usage import stage_external_usage
+from services.agent_runner.agent_host.timeline.usage_effects import (
+    UsageEffect,
+    UsageSettlement,
+    reconcile_usage_effect,
+)
+
+_MACHINE = "runtime-usage-tests"
+_SESSION = "01a1cefe-1b10-7702-84c6-59faba75cdf8"
+_MODEL = "gemini-4-neon"
+_CLUSTER = "usage-fixture"
+_BODY = "private-transcript-body-canary"
+
+
+@dataclass(frozen=True)
+class _Case:
+    incarnation: RuntimeIncarnation
+    harness: str
+
+    @property
+    def agent(self) -> int:
+        return self.incarnation.agent_id
+
+    def call(self, index: int) -> str:
+        if self.harness == "meiva":
+            return f"api:provider:google:agent-{self.agent}-request-{index}"
+        return f"harness:{self.harness}:{self.agent}:{_SESSION}:7:turn-2:{index}"
+
+
+def _entry(case: _Case, index: int) -> UsageLedgerEntry:
+    return UsageLedgerEntry(
+        call_id=case.call(index),
+        occurred_at=datetime(2026, 11, 30, tzinfo=UTC),
+        agent_id=case.agent,
+        machine=_MACHINE,
+        cluster=_CLUSTER,
+        source=None if case.harness == "meiva" else case.harness,
+        billing="api" if case.harness == "meiva" else "subscription",
+        usage_kind="agent",
+        model=_MODEL,
+        requested_model=_MODEL,
+        provider="google",
+        provider_request_id=f"agent-{case.agent}-request-{index}",
+        calls=1,
+        complete=True,
+        tokens_in=850,
+        tokens_out=13,
+        tokens_reasoning=2,
+        cache_read=640,
+        cache_write_5m=None,
+        cache_write_1h=None,
+        cache_write_30m=None,
+        cost_usd=Decimal("0.000352000001"),
+        price_snapshot={"price_miss": 0.8, "price_out": 1.5},
+        price_source="live",
+    )
+
+
+@pytest.fixture(params=["meiva", "codex", "claude_code", "antigravity"])
+async def usage_case(
+    request: pytest.FixtureRequest,
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+) -> _Case:
+    harness = str(request.param)
+    session = None if harness == "meiva" else _SESSION
+    agent = create_agent(db_conn)
+    _ = db_conn.execute(
+        "INSERT INTO agents_meta(id,status,machine,harness) VALUES (%s,'idling',%s,%s)",
+        (agent, _MACHINE, harness),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO agent_harness_epochs(agent_id,seq,harness,session_id,source_start,switched_by) "
+        "VALUES (%s,0,%s,%s,0,'birth')",
+        (agent, harness, session),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active) VALUES (%s,0,%s,true)",
+        (agent, uuid4()),
+    )
+    db_conn.commit()
+    incarnation = await admit_hosted_runtime(aops_pool, agent, _MACHINE, uuid4(), db=database)
+    assert incarnation is not None and incarnation.write_lease is not None
+    return _Case(incarnation, harness)
+
+
+async def _native_seal(pool: AsyncConnectionPool, case: _Case) -> str:
+    owner = case.incarnation
+    lease = owner.write_lease
+    assert lease is not None
+    messages = [
+        AIMessage(
+            id=f"answer-{index}",
+            content=_BODY,
+            additional_kwargs={
+                "meiva_usage_evidence": {
+                    "lease_id": str(lease.id),
+                    "turn": 2,
+                    "business_key": case.call(index),
+                    "model": _MODEL,
+                    "payload": encode_receipt(_entry(case, index)).decode() if index else None,
+                }
+            },
+        )
+        for index in range(2)
+    ]
+    saver = await build_checkpointer(
+        pool,
+        checkpoint_interval=1,
+        expected_owner=owner.owner,
+        stage_timeline=NativeTimelineWriter(UserDeliveryMode.NAIVE),
+    )
+    checkpoint = empty_checkpoint()
+    versions: ChannelVersions = {"messages": "1"}
+    checkpoint["channel_values"]["messages"] = messages
+    checkpoint["channel_versions"].update(versions)
+    _ = await saver.aput(
+        bind_checkpoint_incarnation(
+            {
+                "configurable": {
+                    "thread_id": str(case.agent),
+                    "checkpoint_ns": "",
+                    NATIVE_TIMELINE_TURN: 2,
+                }
+            },
+            owner,
+        ),
+        checkpoint,
+        {"source": "loop", "step": 0},
+        versions,
+    )
+    return checkpoint["id"]
+
+
+async def _reduce(
+    _conn: psycopg.AsyncConnection, _source: PreparedSource, _fresh: tuple[SourceCandidate, ...]
+) -> tuple[str, ...]:
+    return ()
+
+
+async def _external_seal(pool: AsyncConnectionPool, case: _Case, record: Path) -> UUID:
+    _ = record.write_text(
+        '{"type":"fixture","id":"provider-row","body":"private-transcript-body-canary"}\n'
+    )
+    spec = BindingSpec(uuid4(), case.agent, 0, _SESSION, case.harness, _MACHINE, 0, 7)
+    source = SourceRegistration("record", _SESSION, record, "v1", ZERO_CUT, ZERO_CUT, ZERO_CUT)
+    store = RecordStore(pool)
+    owner = case.incarnation
+    assert await store.register(owner, spec, sources=(source,), writer_closed=True)
+    evidence = (
+        UsageEvidence(case.call(0), _MODEL, UsageEvidenceStatus.PENDING),
+        UsageEvidence(case.call(1), _MODEL, UsageEvidenceStatus.PARTIAL, _entry(case, 1)),
+    )
+    assert await stage_external_usage(
+        pool, owner, ExternalUsageTurn(_SESSION, 7, "turn-2", evidence)
+    )
+    scanner = RecordRecovery(
+        store,
+        budget=ReadBudget(max_bytes=4096, max_rows=8, max_prefix_bytes=4096),
+        scan_limit=8,
+        check_interval_s=0,
+    )
+    (prepared,) = await scanner.prepare(owner, _MACHINE)
+    seal_id = uuid4()
+    assert await store.seal(owner, prepared, seal_id, reduce=_reduce)
+    assert not await store.seal(owner, prepared, seal_id, reduce=_reduce)
+    return seal_id
+
+
+class _ProcessExitedError(Exception):
+    pass
+
+
+async def test_seal_preserves_original_usage_and_ledger_commit_survives_lost_ack(
+    usage_case: _Case,
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    tmp_path: Path,
+) -> None:
+    case = usage_case
+    if case.harness == "meiva":
+        checkpoint = await _native_seal(aops_pool, case)
+        assert db_conn.execute(
+            "SELECT DISTINCT native_checkpoint_id FROM agent_runtime_usage_receipts WHERE agent_id=%s",
+            (case.agent,),
+        ).fetchall() == [(checkpoint,)]
+    else:
+        seal_id = await _external_seal(aops_pool, case, tmp_path / "parent.jsonl")
+        assert db_conn.execute(
+            "SELECT DISTINCT u.seal_id,u.generation FROM agent_runtime_usage_receipts u "
+            "JOIN runtime_source_seals s USING(binding_id,seal_id) WHERE u.agent_id=%s",
+            (case.agent,),
+        ).fetchall() == [(seal_id, "7")]
+
+    first, second = _usage_effects(db_conn, case.agent)
+    receipts = db_conn.execute(
+        "SELECT payload FROM agent_runtime_usage_receipts WHERE agent_id=%s AND payload IS NOT NULL",
+        (case.agent,),
+    ).fetchall()
+    assert receipts == [(encode_receipt(_entry(case, 1)),)]
+    assert _BODY not in repr(receipts)
+    assert _ledger_count(db_conn, case.agent) == 0
+
+    read = partial(read_usage_row, database.connect)
+    real_write = usage_writer(database.connect)
+    settle = UsageSettlement(read, real_write, _CLUSTER)
+    assert not await reconcile_usage_effect(aops_pool, settle, first)
+
+    def commit_then_exit(entry: UsageLedgerEntry) -> bool:
+        assert real_write(entry)
+        raise _ProcessExitedError
+
+    with pytest.raises(_ProcessExitedError):
+        _ = await reconcile_usage_effect(
+            aops_pool, UsageSettlement(read, commit_then_exit, _CLUSTER), second
+        )
+    assert _ledger_count(db_conn, case.agent) == 1
+    assert _cursor(db_conn, case.agent) == (2, 0)
+
+    def unexpected_write(_entry: UsageLedgerEntry) -> bool:
+        raise AssertionError("the original ledger row already exists")
+
+    def mismatched_price(key: str) -> UsageLedgerEntry:
+        booking = read(key)
+        assert booking is not None
+        return replace(booking, cost_usd=Decimal("0.0063"))
+
+    conflicting = UsageSettlement(mismatched_price, unexpected_write, _CLUSTER)
+    with pytest.raises(TimelineConflictError):
+        _ = await reconcile_usage_effect(aops_pool, conflicting, second)
+    assert _cursor(db_conn, case.agent) == (2, 0)
+
+    restarted = UsageSettlement(read, unexpected_write, _CLUSTER)
+    assert await reconcile_usage_effect(aops_pool, restarted, second)
+
+    original = _entry(case, 0)
+    if case.harness == "meiva":
+        assert real_write(original)
+    else:
+        evidence = UsageEvidence(first.business_key, _MODEL, UsageEvidenceStatus.FAULTED, original)
+        assert await stage_external_usage(
+            aops_pool, case.incarnation, ExternalUsageTurn(_SESSION, 7, "turn-2", (evidence,))
+        )
+        assert _cursor(db_conn, case.agent) == (2, 0)
+    assert await reconcile_usage_effect(aops_pool, settle, first)
+    assert await reconcile_usage_effect(aops_pool, restarted, first)
+    assert _cursor(db_conn, case.agent) == (2, 2)
+    assert _ledger_count(db_conn, case.agent) == 2
+    assert read(first.business_key) == original
+    assert read(second.business_key) == _entry(case, 1)
+    if case.harness == "meiva":
+        assert db_conn.execute(
+            "SELECT last_no,contiguous_acked FROM agent_runtime_effect_cursors "
+            "WHERE agent_id=%s AND kind='publication'",
+            (case.agent,),
+        ).fetchone() == (2, 0)
+
+
+def _usage_effects(conn: psycopg.Connection, agent: int) -> list[UsageEffect]:
+    with conn.cursor(row_factory=class_row(UsageEffect)) as cursor:
+        _ = cursor.execute(
+            "SELECT agent_id,effect_no,business_key,receipt_ref,receipt_digest "
+            "FROM agent_runtime_effects WHERE agent_id=%s AND kind='usage' ORDER BY effect_no",
+            (agent,),
+        )
+        return cursor.fetchall()
+
+
+def _cursor(conn: psycopg.Connection, agent: int) -> tuple[object, ...] | None:
+    row = conn.execute(
+        "SELECT last_no,contiguous_acked FROM agent_runtime_effect_cursors "
+        "WHERE agent_id=%s AND kind='usage'",
+        (agent,),
+    ).fetchone()
+    conn.commit()
+    return row
+
+
+def _ledger_count(conn: psycopg.Connection, agent: int) -> int:
+    row = conn.execute(
+        "SELECT count(*) FROM llm_usage_ledger WHERE agent_id=%s", (agent,)
+    ).fetchone()
+    assert row is not None
+    conn.commit()
+    return int(row[0])

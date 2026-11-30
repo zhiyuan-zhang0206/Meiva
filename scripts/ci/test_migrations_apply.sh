@@ -298,8 +298,11 @@ fi
 rm -f "$BASELINE_DUMP" "$FULL_DUMP"
 echo "ok convergence: schema.sql == baseline + ordinary migrations net schema"
 
-echo "-> reconstruct a pre-lease schema for explicit forward apply"
+echo "-> reconstruct a compatible schema for explicit forward apply"
 psql -d "$FULL_DB" -v ON_ERROR_STOP=1 -q <<'SQL'
+DROP TABLE agent_runtime_usage_receipts;
+DROP FUNCTION guard_runtime_usage_receipt();
+DELETE FROM schema_migrations WHERE name = '20261130T113100_runtime-usage-receipts';
 DROP TABLE runtime_external_preparation;
 DELETE FROM schema_migrations WHERE name = '20261130T012445_external-preparation';
 DROP TRIGGER agents_meta_clear_invalid_runtime_write_lease ON agents_meta;

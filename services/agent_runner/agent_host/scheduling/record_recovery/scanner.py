@@ -6,8 +6,11 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
 
+from base.agents.runtime_events.usage import unsealed_bindings
+from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
+from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
 from base.lm.harness.registry import SessionRecord
-from base.lm.harness.session.transcript.record_file import RecordReadBudgetError
+from base.lm.harness.session.transcript.record_file import Block, FileRow, RecordReadBudgetError
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
@@ -106,8 +109,9 @@ class RecordRecovery:
             return []
         async with self.store.pool.connection() as conn:
             sources = await sources_for(conn, [binding.binding_id for binding in bindings])
+            usage = await unsealed_bindings(conn, [binding.binding_id for binding in bindings])
         grouped = _group_sources(sources)
-        return await asyncio.to_thread(_changed_agents, bindings, grouped)
+        return await asyncio.to_thread(_changed_agents, bindings, grouped, usage)
 
     async def prepare(self, incarnation: RuntimeIncarnation, machine: str) -> list[PreparedSource]:
         async with self.store.pool.connection() as conn:
@@ -115,12 +119,14 @@ class RecordRecovery:
                 return []
             bindings = await bindings_for(conn, incarnation.agent_id, machine)
             sources = await sources_for(conn, [binding.binding_id for binding in bindings])
-        return await asyncio.to_thread(self._prepare_all, bindings, _group_sources(sources))
+            usage = await unsealed_bindings(conn, [binding.binding_id for binding in bindings])
+        return await asyncio.to_thread(self._prepare_all, bindings, _group_sources(sources), usage)
 
     def _prepare_all(
         self,
         bindings: list[RecoveryBinding],
         grouped: dict[UUID, dict[str, SourceWatermark]],
+        usage: set[UUID],
     ) -> list[PreparedSource]:
         prepared: list[PreparedSource] = []
         for binding in bindings:
@@ -130,7 +136,12 @@ class RecordRecovery:
                 continue
             for source in sources.values():
                 try:
-                    result = self._prepare_one(binding, main, source)
+                    result = self._prepare_one(
+                        binding,
+                        main,
+                        source,
+                        usage=source.source_kind == RECORD and binding.binding_id in usage,
+                    )
                 except (OSError, SourceUnprovenError, RecordReadBudgetError) as exc:
                     logger.warning(
                         "record recovery deferred for agent {agent}, binding {binding}, source {kind}: {why}",
@@ -145,21 +156,35 @@ class RecordRecovery:
         return prepared
 
     def _prepare_one(
-        self, binding: RecoveryBinding, main: SourceWatermark, source: SourceWatermark
+        self,
+        binding: RecoveryBinding,
+        main: SourceWatermark,
+        source: SourceWatermark,
+        *,
+        usage: bool,
     ) -> PreparedSource | None:
         signature = _signature(main, source)
-        if not _has_change(source, signature):
+        if not _has_change(source, signature) and not (usage and signature is not None):
             return None
         batch, continuation = self._read_source(main, source)
         ledger_entries = batch.candidates if source.source_kind == LEDGER else ()
         if source.source_kind != RECORD:
             batch = self._route_sidecar(main, batch)
+        timeline_input_keys = (
+            _agy_timeline_inputs(source, batch)
+            if source.source_kind == RECORD
+            and binding.state == "active"
+            and binding.harness == "antigravity"
+            else ()
+        )
         if signature != _signature(main, source):
             raise SourceUnprovenError("the source changed before its observation was sealed")
         observation = None if batch.more or continuation else signature
         if batch.checkpoint is not None:
             observation = prefix_observation(batch.checkpoint, observation)
-        return PreparedSource(binding, source, batch, observation, ledger_entries)
+        return PreparedSource(
+            binding, source, batch, observation, ledger_entries, timeline_input_keys
+        )
 
     def _read_source(
         self, main: SourceWatermark, source: SourceWatermark
@@ -199,6 +224,30 @@ class RecordRecovery:
         if attributed and not _parent_prefix_is_current(main, self._budget):
             raise SourceUnprovenError("the sidecar's parent prefix awaits verification")
         return replace(batch, candidates=tuple(attributed))
+
+
+def _agy_timeline_inputs(source: SourceWatermark, batch: FileBatch) -> tuple[tuple[int, str], ...]:
+    if not any(item.data.get("type") == "USER_INPUT" for item in batch.candidates):
+        return ()
+    record = AntigravityRecordFile(Path(source.locator))
+    signature = record.watch_signature()
+    rows = tuple(
+        FileRow(item.main_offset, item.record_end, item.data)
+        for item in batch.candidates
+        if item.main_offset is not None and item.record_end is not None
+    )
+    try:
+        block = record.enrich_sealed_rows(Block(source.complete_position, batch.cut.position, rows))
+    except (OSError, RecordReadBudgetError):
+        return ()
+    if record.watch_signature() != signature:
+        return ()
+    return tuple(
+        (row.offset, key)
+        for row in block.rows
+        if row.offset not in block.unavailable_offsets
+        and isinstance(key := row.row.get(ROW_KEY), str)
+    )
 
 
 def _registry_proof_matches(
@@ -278,7 +327,9 @@ def _has_change(source: SourceWatermark, signature: str | None) -> bool:
 
 
 def _changed_agents(
-    bindings: list[RecoveryBinding], grouped: dict[UUID, dict[str, SourceWatermark]]
+    bindings: list[RecoveryBinding],
+    grouped: dict[UUID, dict[str, SourceWatermark]],
+    usage: set[UUID],
 ) -> list[int]:
     changed: dict[int, None] = {}
     for binding in bindings:
@@ -288,7 +339,12 @@ def _changed_agents(
             continue
         for source in sources.values():
             try:
-                if _has_change(source, _signature(main, source)):
+                signature = _signature(main, source)
+                if _has_change(source, signature) or (
+                    source.source_kind == RECORD
+                    and binding.binding_id in usage
+                    and signature is not None
+                ):
                     changed[binding.agent_id] = None
                     break
             except (OSError, SourceUnprovenError):

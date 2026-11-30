@@ -195,6 +195,15 @@ async def _insert_event_batch[Row](
     )
 
 
+async def append_usage_effects[Row](
+    conn: AsyncConnection[Row], agent_id: int, intents: tuple[EffectIntent, ...]
+) -> None:
+    if any(effect.kind is not EffectKind.USAGE for effect in intents):
+        raise ValueError("A usage seal can only register usage effects")
+    if intents:
+        await _register_effects(conn, agent_id, EffectKind.USAGE, intents)
+
+
 async def _register_effects[Row](
     conn: AsyncConnection[Row], agent_id: int, kind: EffectKind, intents: tuple[EffectIntent, ...]
 ) -> None:

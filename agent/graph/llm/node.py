@@ -95,6 +95,7 @@ async def _finalize_turn_observability(
     *,
     catalog: ModelCatalog,
     now: datetime,
+    usage_scope: tuple[str, int] | None,
 ) -> None:
     kw = read_meiva_kwargs(final_msg)
     kw["meiva_created_at"] = now.isoformat()
@@ -124,6 +125,7 @@ async def _finalize_turn_observability(
         now=now,
         latency_ms=handler.llm_latency_ms,
         decode_ms=handler.llm_decode_ms,
+        usage_scope=usage_scope,
     )
     usage = final_msg.usage_metadata or {}
     from base.lm.reasoning import extract_reasoning_tokens
@@ -424,6 +426,9 @@ async def _llm_node_impl(
         ctx.require_agent().brain.llm_model,
         catalog=ctx.require_catalog(),
         now=ctx.require_clock().now(),
+        usage_scope=(str(ctx.native_turn.lease_id), ctx.native_turn.turn)
+        if ctx.seal_native_usage and ctx.native_turn is not None
+        else None,
     )
 
     await capture_reply(ctx, agent_id, final_msg)

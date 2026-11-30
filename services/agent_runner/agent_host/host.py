@@ -31,6 +31,7 @@ from base.agents.context.identity import AgentIdentity
 from base.agents.epochs.read import read_native_slice
 from base.agents.messages.timestamp_policy import TimestampSource
 from base.agents.observation.turn_progress import TurnProgress
+from base.agents.runtime_events.usage import usage_schema
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.usage import ScheduledUsageReceipt
 from base.cluster.machine import MachineIdentityReader
@@ -99,6 +100,7 @@ from services.agent_runner.agent_host.settlement import (
     wait_shielded_task,
 )
 from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts, NativeDrafts
+from services.agent_runner.agent_host.timeline.usage import stage_external_usage
 
 
 class AgentHost:
@@ -597,6 +599,12 @@ class AgentHost:
         incarnation: RuntimeIncarnation,
         resources: HostedTurnResources | None,
     ) -> TurnOutcome:
+        async with self._control_pool.connection() as conn:
+            usage_enabled = (
+                incarnation.write_lease is not None
+                and await usage_schema(conn)
+                and await active_scope(conn, agent_id, self._policy.user_delivery_mode) is not None
+            )
         event_publisher = AgentEventPublisher(
             self._bus.async_redis(),
             self._bus.channel,
@@ -621,6 +629,10 @@ class AgentHost:
             llm=runtime.llm,
             catalog=self._catalog,
             usage_receipts=self._usage_receipts,
+            seal_native_usage=usage_enabled and runtime.harness is Harness.MEIVA,
+            stage_external_usage=partial(stage_external_usage, self._control_pool, incarnation)
+            if usage_enabled and runtime.harness is not Harness.MEIVA
+            else None,
             provider_keys=self._policy.provider_keys,
             event_publisher=event_publisher,
             observe_external_timeline=external_drafts.observe if external_drafts else None,

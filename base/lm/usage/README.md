@@ -147,6 +147,33 @@ other processes even if their producers exited without signalling.
   occurrence time and available slots. A receipt from a different cluster
   remains pending for its ledger owner.
 
+### Runtime timeline seals
+
+With the timeline stream active and the usage receipt expansion applied, Native
+checkpoints seal their metered calls and the External record owner seals the
+staged reports for its verified session. Each usage effect names the original
+ledger key and a private receipt or recovery locator. An External turn records
+its original process generation and call locator when it starts. A terminal
+report can fulfill that locator once, with the exact frozen booking from the
+canonical usage emitter. A Native call with a provider request ID can stay
+pending until its original ledger row is available. A Native call whose original
+identity is unavailable records missing evidence. Explicit call attribution is
+bound to the admitted agent. Report completeness and fault status accompany the
+private snapshot.
+
+The Host's usage worker reads the original ledger owner before attempting a
+write and again before acknowledging an effect. The same business key and
+semantically equivalent original price snapshot are required. Repricing a
+previously unpriced row follows the existing repricing policy. The worker has
+its own connection pools and ordered cursor. Later receipts can be reconciled
+while an evidence gap holds the contiguous acknowledgement waterline. Public
+history, publication, and usage advance independently.
+
+The runner-only receipt table stores the ledger payload and source identities.
+It has no field for messages, media, or tool results. The forward migration is
+optional at startup. Until it is applied, the existing live receipt and direct
+usage paths continue to own accounting.
+
 ### Recover a receipt logged during a storage failure
 
 `submit` returns `staged` after durable admission or `fallback_logged` if a

@@ -1,4 +1,7 @@
-exports = ["drafts.py", "native.py", "runtime_timeline_effects.py"]
+exports = ["drafts.py", "native.py", "runtime_timeline_effects.py", "usage.py", "usage_effects.py"]
 
 [purity]
 "__init__.py" = "strict"
+
+[uses]
+"native.py" = ["usage.py"]

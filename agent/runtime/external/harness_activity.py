@@ -7,13 +7,18 @@ from concurrent.futures import Future
 from base.agents.context import MeivaContext
 from base.agents.model.harness_models import resolve_harness_catalog_model
 from base.api_contracts.usage import (
+    CaptureUsageBooking,
+    ExternalUsageTurn,
     ScheduledUsageReceipt,
+    UsageEvidence,
+    UsageEvidenceStatus,
     UsageLedgerEntry,
     UsageLedgerWriteError,
     UsageReceiptSubmitter,
+    UsageReceiptTarget,
 )
 from base.lm.catalog import ModelCatalog
-from base.lm.harness import HarnessTurnFaultedError, Usage
+from base.lm.harness import HarnessTurnFaultedError, TurnStarted, Usage
 from base.lm.harness.engine import HarnessTurn
 from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
 from base.lm.usage import UsageFields
@@ -35,6 +40,8 @@ async def stage_turn_usage(
     ctx: MeivaContext, agent_id: int, model: str | None, turn: HarnessTurn
 ) -> None:
     receipts = ctx.usage_receipts
+    if receipts is not None and await _stage_sealed_usage(ctx, agent_id, model, turn, receipts):
+        return
     if receipts is None:
         await asyncio.to_thread(log_turn_usage, ctx, agent_id, model, turn)
         return
@@ -58,13 +65,28 @@ async def stage_turn_usage(
         )
 
 
+async def stage_open_usage(
+    ctx: MeivaContext, agent_id: int, model: str | None, event: TurnStarted
+) -> None:
+    stage, bridge = ctx.stage_external_usage, ctx.harness_bridge
+    if stage is None or bridge is None or event.generation <= 0:
+        return
+    session_id = bridge.session_id
+    if session_id is None:
+        return
+    pricing_model = _turn_pricing_model(ctx, model)
+    identity = _usage_identity(ctx, agent_id, session_id, event.generation, event.turn_id)
+    locator = UsageEvidence(f"{identity}:0", pricing_model, UsageEvidenceStatus.PENDING)
+    _ = await stage(ExternalUsageTurn(session_id, event.generation, event.turn_id, (locator,)))
+
+
 async def stage_fault_usage(
     ctx: MeivaContext, agent_id: int, model: str | None, fault: Exception
 ) -> None:
     if not isinstance(fault, HarnessTurnFaultedError) or fault.outcome is None:
         return
     try:
-        if ctx.usage_receipts is None:
+        if ctx.usage_receipts is None or ctx.stage_external_usage is not None:
             await stage_turn_usage(ctx, agent_id, model, fault.outcome)
         else:
             log_turn_usage(ctx, agent_id, model, fault.outcome, receipts=ctx.usage_receipts)
@@ -78,13 +100,79 @@ async def stage_fault_usage(
         )
 
 
+async def _stage_sealed_usage(
+    ctx: MeivaContext,
+    agent_id: int,
+    model: str | None,
+    turn: HarnessTurn,
+    fallback: ScheduledUsageReceipt,
+) -> bool:
+    stage = ctx.stage_external_usage
+    if stage is None or not turn.session_id or turn.generation <= 0:
+        return False
+    captured: dict[str, UsageLedgerEntry] = {}
+
+    def capture(entry: UsageLedgerEntry) -> None:
+        captured[entry.call_id] = entry
+
+    log_turn_usage(ctx, agent_id, model, turn, receipts=CaptureUsageBooking(capture))
+    identity = _usage_identity(ctx, agent_id, turn.session_id or "", turn.generation, turn.turn_id)
+    model_id = _turn_pricing_model(ctx, model)
+    evidence = tuple(
+        _external_evidence(f"{identity}:{index}", model_id, turn, captured)
+        for index in range(max(1, len(_reported_units(turn))))
+    )
+    outcome = ExternalUsageTurn(turn.session_id, turn.generation, turn.turn_id, evidence)
+
+    async def persist() -> None:
+        if not await stage(outcome):
+            for entry in captured.values():
+                _ = fallback.schedule(entry, fallback.write, lambda: None)
+
+    task = asyncio.create_task(persist(), name=f"usage-receipt-{agent_id}")
+    resources = ctx.hosted_resources
+    if resources is not None and resources.service is not None:
+        resources.service.retain_task(resources, task)
+    await asyncio.shield(task)
+    return True
+
+
+def _external_evidence(
+    key: str, model: str, turn: HarnessTurn, captured: dict[str, UsageLedgerEntry]
+) -> UsageEvidence:
+    entry = captured.get(key)
+    if entry is None:
+        status = UsageEvidenceStatus.PENDING
+    elif turn.is_error:
+        status = UsageEvidenceStatus.FAULTED
+    elif turn.interrupted:
+        status = UsageEvidenceStatus.INTERRUPTED
+    elif not entry.complete:
+        status = UsageEvidenceStatus.PARTIAL
+    else:
+        status = UsageEvidenceStatus.COMPLETE
+    return UsageEvidence(key, entry.model if entry is not None else model, status, entry)
+
+
+def _turn_pricing_model(ctx: MeivaContext, model: str | None) -> str:
+    return resolve_pricing_model(
+        model or ctx.require_agent().brain.llm_model, ctx.require_catalog()
+    )
+
+
+def _usage_identity(
+    ctx: MeivaContext, agent_id: int, session_id: str, generation: int, turn_id: str
+) -> str:
+    return f"harness:{ctx.harness.value}:{agent_id}:{session_id}:{generation}:{turn_id}"
+
+
 def log_turn_usage(
     ctx: MeivaContext,
     agent_id: int,
     model: str | None,
     turn: HarnessTurn,
     *,
-    receipts: UsageReceiptSubmitter | ScheduledUsageReceipt | None = None,
+    receipts: UsageReceiptTarget | None = None,
 ) -> None:
     entries = _reported_units(turn)
     if not entries:
@@ -93,11 +181,9 @@ def log_turn_usage(
     if turn.usage_uncertain:
         _warn_incomplete(ctx, agent_id, turn)
     catalog = ctx.require_catalog()
-    pricing_model = resolve_pricing_model(model or ctx.require_agent().brain.llm_model, catalog)
+    pricing_model = _turn_pricing_model(ctx, model)
     source = ctx.harness.value
-    identity = (
-        f"harness:{source}:{agent_id}:{turn.session_id or ''}:{turn.generation}:{turn.turn_id}"
-    )
+    identity = _usage_identity(ctx, agent_id, turn.session_id or "", turn.generation, turn.turn_id)
     now = ctx.require_clock().now()
     ttl = default_write_ttl(catalog.prices.vendor(pricing_model))
     write_error: UsageLedgerWriteError | None = None

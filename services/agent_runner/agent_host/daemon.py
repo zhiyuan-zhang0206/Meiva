@@ -145,6 +145,7 @@ from .runtime_timeline import PostCommitHeads
 from .stdout_log import rotate_stdout_log_forever, stdout_log_path
 from .timeline.native import NativeTimelineWriter
 from .timeline.runtime_timeline_effects import run_publication_worker
+from .timeline.usage_effects import run_usage_worker
 
 if TYPE_CHECKING:
     from agent.runtime.native.checkpoint import PublishTimeline
@@ -645,6 +646,9 @@ async def run(
                         home=home,
                     ),
                     "timeline_heads": timeline_heads.run(),
+                    "timeline_usage": run_usage_worker(
+                        db, local_machine, cluster=home.name, interval=wait_s
+                    ),
                     "timeline_publications": run_publication_worker(
                         db,
                         stamping.clock,

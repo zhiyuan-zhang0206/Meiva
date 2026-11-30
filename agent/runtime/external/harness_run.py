@@ -16,7 +16,11 @@ from agent.runtime.external.continuations import (
     dispatch_continuation,
     record_continuation_receipt,
 )
-from agent.runtime.external.harness_activity import stage_fault_usage, stage_turn_usage
+from agent.runtime.external.harness_activity import (
+    stage_fault_usage,
+    stage_open_usage,
+    stage_turn_usage,
+)
 from agent.runtime.external.harness_foreground import (
     Commit,
     Foreground,
@@ -364,6 +368,7 @@ class ForegroundRun:
         match event:
             case TurnStarted(turn_id=turn_id, keys=keys):
                 self._reply_watermarks.opening[turn_id] = frozenset(keys)
+                await stage_open_usage(self._ctx, self._agent_id, self._bridge.model, event)
             case AssistantText(turn_id=turn_id, text=text):
                 await self._on_assistant_text(turn_id, text)
             case InputInContext(key=key, turn_id=turn_id):

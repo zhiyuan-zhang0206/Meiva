@@ -7,6 +7,8 @@ from uuid import UUID
 from psycopg import AsyncConnection, sql
 
 from base.agents.runtime_events.model import SealBatch
+from base.agents.runtime_events.store import append_usage_effects
+from base.agents.runtime_events.usage import seal_external_receipts, usage_schema
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.runtime_timeline import SealTimeline
@@ -179,10 +181,25 @@ class RecordStore:
             fresh = await _stage_facts(conn, prepared)
             pending = await reduce(conn, prepared, fresh)
             head = await self._append_timeline(conn, incarnation, prepared, timeline_batch)
+            await self._seal_usage(conn, prepared, seal_id)
             await _advance(conn, prepared, seal_id, digest, (*ledger_pending, *pending))
         if head is not None and self._publish_head is not None:
             await self._publish_head(incarnation.agent_id, head)
         return True
+
+    async def _seal_usage(
+        self, conn: AsyncConnection, source: PreparedSource, seal_id: UUID
+    ) -> None:
+        if (
+            source.watermark.source_kind != RECORD
+            or source.binding.state != "active"
+            or source.batch.stamp is None
+            or source.batch.more
+            or not await usage_schema(conn)
+        ):
+            return
+        effects = await seal_external_receipts(conn, source.binding.binding_id, seal_id)
+        await append_usage_effects(conn, source.binding.agent_id, effects)
 
     async def _append_timeline(
         self,
@@ -300,23 +317,20 @@ def _registration_proof(source: SourceRegistration) -> tuple[object, ...]:
 
 def _batch_digest(prepared: PreparedSource) -> str:
     batch = prepared.batch
-    return sha256(
-        repr(
-            (
-                prepared.binding.revision,
-                prepared.watermark.cut,
-                batch.cut,
-                prepared.observation,
-                tuple(
-                    (item.key, item.source_offset, item.content_digest)
-                    for item in prepared.ledger_entries
-                ),
-                tuple(
-                    (item.key, item.main_offset, item.content_digest) for item in batch.candidates
-                ),
-            )
-        ).encode()
-    ).hexdigest()
+    observation = (
+        prepared.binding.revision,
+        prepared.watermark.cut,
+        batch.cut,
+        prepared.observation,
+        tuple(
+            (item.key, item.source_offset, item.content_digest) for item in prepared.ledger_entries
+        ),
+        tuple((item.key, item.main_offset, item.content_digest) for item in batch.candidates),
+    )
+    digest = sha256(repr(observation).encode())
+    if prepared.timeline_input_keys:
+        digest.update(repr(prepared.timeline_input_keys).encode())
+    return digest.hexdigest()
 
 
 async def _already_sealed(

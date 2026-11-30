@@ -21,13 +21,13 @@ from base.api_contracts.usage import (
     ReceiptFallbackReporter,
     ReceiptStagingUnavailableError,
     ReceiptSubmission,
-    ScheduledUsageReceipt,
     ScheduleUsageReceipt,
     UsageLedger,
     UsageLedgerConflictError,
     UsageLedgerEntry,
     UsageLedgerRejectedError,
     UsageReceiptSubmitter,
+    UsageReceiptTarget,
 )
 from base.host.boundary.untyped import object_of
 from base.host.net.resilience import retry_sleep
@@ -326,7 +326,7 @@ def log_receipted_usage_fields(
     usage_kind: str,
     catalog: ModelCatalog,
     now: datetime,
-    submit_receipt: UsageReceiptSubmitter | ScheduledUsageReceipt | None,
+    submit_receipt: UsageReceiptTarget | None,
 ) -> tuple[int, float]:
     return log_usage_fields(
         model,
