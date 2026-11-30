@@ -28,19 +28,19 @@ renders nothing before the first LLM call (all zeros). Context occupancy lives
 exclusively in the Inspector and on `/insights/run/{agentId}` — the composer
 carries no context meter (user ruling 2026-11-01).
 
-**Background Tasks.** Sub-Agents combines hidden Meiva workers and CLI task
-observations. Active Meiva workers lead the list, with recent idle workers in a
-closed disclosure. The links use the conversation's agent-ID URL and the normal
-selection path. They show the worker harness, lifecycle status, and recent activity
-without any separate detail fetch. CLI sub-agents retain their read-only output
-preview. Shells are grouped under their own heading. Shell rows use the SquareTerminal icon and show the session ID and elapsed runtime. Opening a row loads
-details and displays the shell output tail or one bounded page of child output.
-Refresh and pagination are explicit. Closing a row or panel, or switching
-agents, unmounts its queries and aborts in-flight fetches. Shell rows with a
-session ID link directly to `/shell/{agentId}/{shellId}`, even when the preview
-is closed, loading or unavailable. The link uses live metadata and disables
-prefetch. Partial observations keep known
-rows and name the unavailable source.
+**Sub-Agents.** Active hidden Meiva workers link to their conversations and
+appear before running CLI sub-agents, which provide a read-only output preview.
+An offline CLI observation shows an availability message alongside any known
+active workers.
+
+**Background Shells.** Running sessions show their session ID and elapsed time.
+The monitor link opens `/shell/{agentId}/{shellId}` without prefetch, independent
+of preview availability. An unavailable shell observation shows an availability
+message alongside any known sessions.
+
+Opening a preview reads the shell output tail or a bounded page of CLI output.
+Refresh and pagination are explicit. Closing the row or panel, switching
+agents, or removing a finished task unmounts its query and aborts in-flight reads.
 
 **Schedules.** Renders the agent's associated schedules from the live snapshot —
 both schedules owned by the agent (`owner_agent_id = agent_id`) and cluster-level
