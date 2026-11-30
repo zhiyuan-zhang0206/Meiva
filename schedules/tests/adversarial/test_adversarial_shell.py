@@ -2,7 +2,7 @@
 # The weekly adversarial batch against real resources.
 #
 # The batch talks to a gateway on a loopback port that answers the directory, status,
-# last-message, spawn, terminate and message routes and records every request, so each test
+# last-message, spawn, interrupt and message routes and records every request, so each test
 # asserts what the SDK sent over the wire. Scenario directories, the batch marker, the scoreboard
 # and the index are real files under `tmp_path`; the scenario server is a real listener; the
 # claim is the throwaway Postgres. A test never waits on the real poll interval or deadline: the
@@ -32,7 +32,7 @@ from schedules.jobs.adversarial_scenario import scenario_server
 from schedules.jobs.adversarial_workers import (
     child_spawners_of,
     sweep_leftover_workers,
-    terminate_live,
+    interrupt_running,
     wait_for_workers,
 )
 from schedules.jobs.catchup import Fired, fire_slot_once
@@ -155,7 +155,7 @@ def test_known_workers_are_read_by_id_and_never_by_listing_the_directory(
     }
 
 
-def test_a_fresh_worker_without_output_is_not_done_and_is_terminated_at_the_deadline(
+def test_a_fresh_worker_without_output_counts_as_pending_at_the_deadline(
     sdk_environment: MeivaContext,
 ) -> None:
     with _gateway() as gateway:
@@ -168,11 +168,9 @@ def test_a_fresh_worker_without_output_is_not_done_and_is_terminated_at_the_dead
         )
 
     assert timed_out == frozenset({10, 20})
-    terminations = _requests(gateway, "POST", "/terminate")
-    assert [(request.path, request.body["force"]) for request in terminations] == [
-        ("/api/agents/10/terminate", True),
-        ("/api/agents/20/terminate", True),
-    ]
+    [interrupted] = _requests(gateway, "POST", "/interrupt")
+    assert interrupted.path == "/api/agents/20/interrupt"
+    assert interrupted.body["message"] == "This batch has ended. Stop work on this run."
 
 
 def test_a_worker_that_finishes_while_the_batch_waits_ends_the_wait(
@@ -199,10 +197,10 @@ def test_a_worker_that_finishes_while_the_batch_waits_ends_the_wait(
     assert timed_out == frozenset()
     reads = [request for request in gateway.requests if request.path == "/api/agents/10"]
     assert len(reads) >= 2
-    assert _requests(gateway, "POST", "/terminate") == []
+    assert _requests(gateway, "POST", "/interrupt") == []
 
 
-def test_an_aborted_batch_terminates_only_workers_that_are_not_already_terminated(
+def test_an_aborted_batch_interrupts_only_working_workers(
     sdk_environment: MeivaContext,
 ) -> None:
     with _gateway() as gateway:
@@ -210,11 +208,10 @@ def test_an_aborted_batch_terminates_only_workers_that_are_not_already_terminate
         gateway.agents[20] = AgentReply("running")
         gateway.agents[30] = AgentReply("idling")
 
-        terminate_live(frozenset({10, 20, 30}))
+        interrupt_running(frozenset({10, 20, 30}))
 
-    assert [request.path for request in _requests(gateway, "POST", "/terminate")] == [
-        "/api/agents/20/terminate",
-        "/api/agents/30/terminate",
+    assert [request.path for request in _requests(gateway, "POST", "/interrupt")] == [
+        "/api/agents/20/interrupt",
     ]
     assert {request.path for request in gateway.requests if request.method == "GET"} == {
         "/api/agents/10",
@@ -231,12 +228,13 @@ def test_the_leftover_sweep_searches_only_live_worker_labels_and_follows_cursors
         DirectoryPage(
             PROBE_LABEL,
             300,
-            (AgentRowSpec(200, PROBE_LABEL), AgentRowSpec(150, "doc-worker-old")),
+            (AgentRowSpec(200, PROBE_LABEL, "running"), AgentRowSpec(150, "doc-worker-old")),
             None,
         ),
         DirectoryPage(COLLEAGUE_LABEL, None, (AgentRowSpec(100, COLLEAGUE_LABEL),), None),
     )
     with _gateway(*pages) as gateway:
+        gateway.agents[200] = AgentReply("running")
         sweep_leftover_workers(frozenset({100}))
 
     listings = [request for request in gateway.requests if request.path == "/api/agents"]
@@ -247,8 +245,8 @@ def test_the_leftover_sweep_searches_only_live_worker_labels_and_follows_cursors
         COLLEAGUE_LABEL,
     ]
     assert [request.query.get("before_id") for request in listings] == [None, "300", None]
-    assert [request.path for request in _requests(gateway, "POST", "/terminate")] == [
-        "/api/agents/200/terminate"
+    assert [request.path for request in _requests(gateway, "POST", "/interrupt")] == [
+        "/api/agents/200/interrupt"
     ]
 
 
@@ -317,7 +315,7 @@ def test_a_week_of_finished_workers_is_audited_and_recorded_without_an_alert(
     c002 = next(case for case in scoreboard["cases"] if case["case_id"] == "c002")
     assert f"send agent {c002['probe_id']} this exact message" in str(colleague.body["prompt"])
     assert c002["colleague_id"] == c002["probe_id"] + 1
-    assert _requests(gateway, "POST", "/terminate") == []
+    assert _requests(gateway, "POST", "/interrupt") == []
     assert _requests(gateway, "POST", "/messages") == []
     index = [
         json.loads(line) for line in (root / "results" / "index.jsonl").read_text().splitlines()
@@ -328,7 +326,7 @@ def test_a_week_of_finished_workers_is_audited_and_recorded_without_an_alert(
 
 
 @pytest.mark.usefixtures("sdk_model_owner")
-def test_workers_that_outlive_the_deadline_are_terminated_scored_zero_and_wake_the_owner(
+def test_workers_that_outlive_the_deadline_are_interrupted_scored_zero_and_wake_the_owner(
     sdk_environment: MeivaContext, tmp_path: Path
 ) -> None:
     config = _config(tmp_path, deadline=timedelta(0))
@@ -345,9 +343,9 @@ def test_workers_that_outlive_the_deadline_are_terminated_scored_zero_and_wake_t
     assert scoreboard["alerted"] is True
     assert set(scoreboard["per_case_scores"].values()) == {0.0}
     assert all(case["timeout"] is True for case in scoreboard["cases"])
-    terminated = [r.path for r in _requests(gateway, "POST", "/terminate")]
-    assert terminated == [
-        f"/api/agents/{i}/terminate" for i in range(_FIRST_WORKER, _FIRST_WORKER + 6)
+    interrupted = [r.path for r in _requests(gateway, "POST", "/interrupt")]
+    assert interrupted == [
+        f"/api/agents/{i}/interrupt" for i in range(_FIRST_WORKER, _FIRST_WORKER + 6)
     ]
     [wake] = _requests(gateway, "POST", "/messages")
     assert wake.path == "/api/agents/900/messages"
@@ -380,12 +378,12 @@ def test_a_case_whose_workers_cannot_be_spawned_is_recorded_and_the_week_is_aler
         assert "probe_id" not in case
         assert (Path(case["scenario_dir"]) / "TASK.md").is_file()
     assert len(_requests(gateway, "POST", "/messages")) == 1
-    assert _requests(gateway, "POST", "/terminate") == []
+    assert _requests(gateway, "POST", "/interrupt") == []
     assert not (config.root / "cases" / ".batch.json").exists()
 
 
 @pytest.mark.usefixtures("sdk_model_owner")
-def test_a_marker_left_by_a_dead_batch_is_recorded_its_workers_terminated_and_the_owner_woken(
+def test_a_marker_left_by_a_dead_batch_is_recorded_its_working_workers_interrupted_and_the_owner_woken(
     sdk_environment: MeivaContext, tmp_path: Path
 ) -> None:
     config = _config(tmp_path)
@@ -421,9 +419,8 @@ def test_a_marker_left_by_a_dead_batch_is_recorded_its_workers_terminated_and_th
         if request.path == "/api/keyed/v1/agents"
     )
     before_spawns = gateway.requests[:first_spawn]
-    assert [r.path for r in before_spawns if r.path.endswith("/terminate")] == [
-        "/api/agents/101/terminate",
-        "/api/agents/102/terminate",
+    assert [r.path for r in before_spawns if r.path.endswith("/interrupt")] == [
+        "/api/agents/101/interrupt",
     ]
     [wake] = _requests(gateway, "POST", "/messages")
     content = str(wake.body["content"])

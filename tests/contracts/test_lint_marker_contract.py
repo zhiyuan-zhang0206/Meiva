@@ -73,7 +73,6 @@ def test_send_system_note_rejects_unknown_notetag_before_gateway() -> None:
             7,
             "note",
             tag="unrecognized",
-            resurrect=True,
             idempotency_key=str(uuid4()),
         )
     assert "lifecycle_fork" in str(exc_info.value)

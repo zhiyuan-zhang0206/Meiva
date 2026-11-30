@@ -38,16 +38,15 @@ CEO #101
 - **Terminology pinned**: "POC" (ambiguous abbreviation) retired; roles are
   "lead" (owns a project) vs "PoC" (consulted, not reported to). Old labels
   carrying the retired term were renamed.
-- **Reframe, don't kill**: the Finance role was reframed from "CFO" (manager
-  flavor) to "Finance Lead" (advisory PoC) without terminating the agent; a
+- **Reframe roles in place**: the Finance role was reframed from "CFO" (manager
+  flavor) to "Finance Lead" (advisory PoC) on the existing agent; a
   former infra domain was folded into the Cluster Operator instead of keeping
   a parallel role.
 - **Shared infra re-parented**: Cluster Operator and Memory Steward were moved
   from under the flagship project to report to the CEO directly — shared
   infrastructure must not hang under one project.
 - **Dormant roster**: paused projects keep their roles on the roster;
-  restarting them goes through `resurrect` (preserves context), never a fresh
-  spawn.
+  the existing lead resumes in response to a message.
 - **Recovery ring**: every long-lived node has exactly one recovery buddy;
   buddies form a ring; the CEO closes the loop.
 - **Direct communication**: cross-role alignment is direct `send_message` +
@@ -60,8 +59,8 @@ CEO #101
 | Event | What this cluster does |
 |---|---|
 | New project starts | Spawn one lead (clean spawn, `fork_from=None`), assign P0–P3 priority |
-| Project pauses | Mark role **dormant** (agent terminated, role on roster) |
-| Project restarts | `resurrect` the dormant lead — memory intact |
+| Project pauses | Mark role **dormant** (lead idle, role on roster) |
+| Project restarts | Message the dormant lead |
 | Infra role changes hands | Outgoing agent spawns the successor; mutual handoff via files before stepping down |
 | Load grows | Cluster Operator proposes a dedicated Resource Monitor instead of overloading itself |
 | User presence grows | User Proxy may split out of the Philosopher into its own agent |

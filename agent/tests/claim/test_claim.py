@@ -79,7 +79,7 @@ async def test_claim_resurrect_kind_appends_marker_and_continues(
     machine_identity: MachineIdentityReader,
 ):
     """resurrect inbound (delivered to the new process by resurrect_agent) → claim appends
-    lifecycle marker 'You have been resurrected by {source}' + goto BEFORE_LLM."""
+    lifecycle marker 'You were woken by {source}' + goto BEFORE_LLM."""
     tid = spawn_agent(
         catalog=model_catalog,
         authority=config_authority,
@@ -102,7 +102,7 @@ async def test_claim_resurrect_kind_appends_marker_and_continues(
     assert len(msgs) == 1
     lifecycle = msgs[0]
     assert isinstance(lifecycle, HumanMessage)
-    assert "You have been resurrected by user" in lifecycle.content
+    assert "You were woken by user" in lifecycle.content
     assert lifecycle.additional_kwargs.get("meiva_msg_type") == "system_note"
     assert lifecycle.additional_kwargs.get("meiva_note_tag") == "lifecycle_resurrect"
 
@@ -139,7 +139,7 @@ async def test_claim_resurrect_batch_appends_only_latest_marker(
 
     msgs = update_messages(update)
     assert len(msgs) == 1
-    assert "You have been resurrected by user" in msgs[0].content
+    assert "You were woken by user" in msgs[0].content
     with db_conn.cursor() as cur:
         cur.execute(
             "SELECT id, status FROM inbound_messages WHERE id = ANY(%s)", ([first, latest],)
@@ -273,7 +273,7 @@ async def test_claim_auto_resurrect_compact_request_batch_compacts_and_wakes(
     )
     # resurrect marker appended after the summary — the revive still wakes the agent
     contents = [m.content for m in msgs if isinstance(m.content, str)]
-    assert any("You have been resurrected by user" in c for c in contents)
+    assert any("You were woken by user" in c for c in contents)
 
 
 def _agent_id_note(_ctx: MeivaContext) -> HumanMessage:

@@ -50,7 +50,7 @@ Zero rows from one store does not mean the thing did not happen. Before concludi
   events in Postgres (telemetry and log events are stored nowhere else).
 - Always narrow by `machine`: one agent id's query without it can read as another host.
 - Tempo spans carry no content; messages come from the checkpoint ([find-the-run](references/find-the-run.md)).
-- `harness_exit_code` is not a failure signal (antigravity logs 1 on a normal terminate).
+- `harness_exit_code` is not a failure signal (antigravity logs 1 on a normal process exit).
 
 ## Query the stack from any machine
 

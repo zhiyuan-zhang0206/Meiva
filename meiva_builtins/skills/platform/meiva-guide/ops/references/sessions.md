@@ -48,7 +48,7 @@ pure runner, own .env on a gateway host). Nothing secret ever rides an argv (iss
 ### Shell sub-sessions outlive agent processes AND cluster restarts
 
 Agent shell sub-sessions are deliberately NOT torn down on agent exit — they
-survive agent terminate/restart and gateway and agent-host restarts, so
+survive ordinary turn completion and gateway and agent-host restarts, so
 background work (Claude Code, watchers, a long training run)
 outlives the process that started it. The machine's `pty-sessions` service holds
 them, so restarting those processes cannot kill them; only

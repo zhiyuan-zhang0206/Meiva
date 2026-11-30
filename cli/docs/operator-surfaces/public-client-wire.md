@@ -19,7 +19,7 @@ arguments and ordering. Partial schedule updates omit unspecified fields;
 enable/disable remains tri-state. Script-source XOR, unreadable files, empty
 updates, unknown names and declined deletion preserve zero mutating requests.
 Actual stdin supplies heredoc scripts and confirmation answers. A no-body
-restart, resurrection or control request is distinct from JSON null and an
+restart or other control request is distinct from JSON null and an
 empty object. Error bodies are rendered before an unexpected status propagates;
 HTTPStatusError, ProvenanceError and unknown-result ValueError checks execute at
 the real call inside the child, with HTTP status and request path checked too.

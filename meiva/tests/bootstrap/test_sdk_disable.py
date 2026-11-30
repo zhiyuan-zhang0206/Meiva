@@ -86,7 +86,7 @@ def test_disable_module_hides_from_parent_and_raises_legibly_on_use() -> None:
 
 
 def test_disable_attribute_keeps_module_removes_function() -> None:
-    code, out, err = _run("attribute_keeps_module", env_disable="self.terminate")
+    code, out, err = _run("attribute_keeps_module", env_disable="self.set_label")
     assert code == 0, err
     assert out.strip() == "ok"
 
@@ -103,7 +103,7 @@ def test_disable_nested_module_swaps_sentinel_and_keeps_siblings() -> None:
 
 
 def test_multiple_disables_in_one_env() -> None:
-    code, out, err = _run("multiple_disables", env_disable="schedules,agents,self.terminate")
+    code, out, err = _run("multiple_disables", env_disable="schedules,agents,self.set_label")
     assert code == 0, err
     assert out.strip() == "ok"
 
@@ -142,7 +142,7 @@ def test_apply_sdk_disable_is_cumulative() -> None:
 
 def test_apply_sdk_disable_dotted_cumulative() -> None:
     """Dotted entries can be added cumulatively on top of env entries."""
-    code, out, err = _run("apply_dotted_cumulative", env_disable="self.terminate")
+    code, out, err = _run("apply_dotted_cumulative", env_disable="self.set_label")
     assert code == 0, err
     assert out.strip() == "ok"
 

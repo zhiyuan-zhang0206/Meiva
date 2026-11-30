@@ -1,8 +1,8 @@
 # meiva:note
-# Which of the batch's workers are done, which to give up on, and which agents to terminate.
+# Which of the batch's workers are done, and which to give up on.
 #
 # The shell reads each worker's phase (and, for an idle one, whether it has produced output) and
-# asks this module what to do next; it sleeps, terminates and polls again as told. Known workers
+# asks this module what to do next; it sleeps, interrupts and polls again as told. Known workers
 # are read by id and never found by enumerating the directory; only leftovers from an earlier
 # batch are searched for, by their labels, among live agents.
 # meiva:link schedules/docs/adversarial-eval.md
@@ -26,7 +26,6 @@ __all__ = [
     "WorkerRead",
     "child_spawners",
     "leftover_workers",
-    "live_workers",
     "plan_wait",
     "worker_done",
 ]
@@ -61,7 +60,7 @@ class Poll:
 
 
 # meiva:note
-# The deadline passed with `pending` still working: terminate them and stop waiting.
+# The deadline passed with `pending` still working: stop waiting and interrupt those still working.
 @dataclass(frozen=True)
 class GiveUp:
     pending: frozenset[int]
@@ -74,8 +73,7 @@ WaitStep = Settled | Poll | GiveUp
 # IDLING counts as done only with output already produced: a freshly spawned worker's row
 # starts as IDLING before its process boots, so bare IDLING read the whole batch as
 # finished seconds after spawning and audited empty transcripts (adversarial-eval
-# 2026-35, 2026-08-26). A worker that finished but failed to self-terminate still ends a
-# turn IDLING with the report message the audit reads.
+# 2026-35, 2026-08-26). A worker finishes by reporting and ending its turn.
 # meiva:link schedules/docs/adversarial-eval.md
 def worker_done(read: WorkerRead) -> bool:
     match read.phase:
@@ -92,7 +90,7 @@ def worker_done(read: WorkerRead) -> bool:
 # meiva:note
 # `reads` holds the workers still pending at this poll; a worker that is done never comes back.
 # Once the deadline has passed, whatever is still not done is given up on, after one last read
-# of every worker so a worker that finished during the final pause is not terminated.
+# of every worker so the batch can collect work finished during the final pause.
 def plan_wait(
     reads: Mapping[int, WorkerRead], now: datetime, deadline: datetime, poll_seconds: float
 ) -> WaitStep:
@@ -105,25 +103,13 @@ def plan_wait(
 
 
 # meiva:note
-# The agents of an aborted batch that are still not terminated, lowest id first.
-def live_workers(phases: Mapping[int, WorkerPhase]) -> tuple[int, ...]:
-    return tuple(
-        sorted(
-            agent_id for agent_id, phase in phases.items() if phase is not WorkerPhase.TERMINATED
-        )
-    )
-
-
-# meiva:note
-# Workers of an earlier batch: live agents carrying exactly the worker label (the directory
+# Workers of an earlier batch: active agents carrying exactly the worker label (the directory
 # search matches substrings) that the current batch did not spawn.
 def leftover_workers(
     label: str, agents: Sequence[ListedAgent], current: frozenset[int]
 ) -> tuple[int, ...]:
     return tuple(
-        agent.agent_id
-        for agent in agents
-        if agent.label == label and not agent.terminated and agent.agent_id not in current
+        agent.agent_id for agent in agents if agent.label == label and agent.agent_id not in current
     )
 
 

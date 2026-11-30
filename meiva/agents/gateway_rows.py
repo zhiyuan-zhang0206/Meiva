@@ -12,20 +12,18 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from base.api_contracts.agent_contract import AgentStatus, ShellSessionKillTiming
+from base.api_contracts.agent_contract import AgentStatus
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from meiva.agents import row_text
-from meiva.agents.contracts import HarnessAttachment, Machine, Neighbor, ShellSessionsKill
+from meiva.agents.contracts import Machine, Neighbor
 
 __all_for_meiva__ = [
     "AgentDirectoryPage",
     "AgentRow",
-    "harness_attachment_from_dict",
     "machines_from_rows",
     "neighbor_from_row",
     "object_rows",
     "row_from_dict",
-    "shell_sessions_from_dict",
 ]
 
 
@@ -167,41 +165,6 @@ def neighbor_from_row(row: Mapping[str, object]) -> Neighbor:
         status=AgentStatus(text(row["status"], "status")),
         depth=integer(row["depth"], "depth"),
         score=number(row["score"], "score"),
-    )
-
-
-def harness_attachment_from_dict(data: object) -> HarnessAttachment | None:
-    if data is None:
-        return None
-    if not is_object_dict(data):
-        raise TypeError(f"attached must be an object, got {type(data).__name__}")
-    return HarnessAttachment(
-        agent_id=integer(data["agent_id"], "agent_id"),
-        controller_pid=integer(data["controller_pid"], "controller_pid"),
-        expires_at=optional_text(data.get("expires_at"), "expires_at"),
-    )
-
-
-def shell_sessions_from_dict(data: object) -> ShellSessionsKill | None:
-    if data is None:
-        return None
-    if not is_object_dict(data):
-        raise TypeError(f"shell_sessions must be an object, got {type(data).__name__}")
-    killed = data.get("killed")
-    if not is_object_list(killed):
-        raise TypeError(f"shell_sessions.killed must be a list, got {type(killed).__name__}")
-    # meiva:note
-    # A `when` outside the shared timing enum is an error, not a guess — including a value that is
-    # not a string at all, which the SDK has always answered with this ValueError.
-    # `# noqa: TRY004` is deliberate: a wrong *type* here is not a caller mistake but a wire answer
-    # outside the enum, and `ShellSessionKillTiming` is the type that owns that refusal
-    # (`test_terminate_rejects_unknown_shell_cleanup_timing` pins ValueError for "later", "" and None).
-    when = data.get("when")
-    if not isinstance(when, str):
-        raise ValueError(f"{when!r} is not a valid ShellSessionKillTiming")  # noqa: TRY004
-    return ShellSessionsKill(
-        when=ShellSessionKillTiming(when),
-        killed=[integer(entry, "killed") for entry in killed],
     )
 
 

@@ -24,17 +24,6 @@ def _spawn_self() -> int:
     return aid
 
 
-class TestSelfTerminate:
-    def test_terminate_inserts_inbound(
-        self, db_conn: psycopg.Connection, gateway_client: httpx.Client
-    ):
-        aid = _spawn_self()
-        with pytest.raises(meiva.self.AgentTermination):
-            meiva.self.terminate()
-        rows = _inbound_rows(db_conn, aid)
-        assert any(r[1] == "terminate" and r[2] == "self" for r in rows)
-
-
 class TestSelfRestart:
     def test_rejects_incompatible_effort_without_overlay_or_inbound(
         self, db_conn: psycopg.Connection, gateway_client: httpx.Client

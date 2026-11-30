@@ -23,7 +23,7 @@ constant:
 1. Watch the axes — latency percentiles (LLM, gateway, turn), error and
    warning volume, host utilization, data-plane saturation.
 2. When something is out of band, identify the consumer before acting.
-3. Then choose: investigate, terminate idle agents to shed load, tell the
+3. Then choose: investigate, release an agent's runtime resources with `meiva agents release <id> [--hide]`, tell the
    user, or decide the machine is legitimately busy and leave it.
 
 Alert rules (R8-R12: sustained CPU, memory pressure, per-volume disk
@@ -38,4 +38,4 @@ framework code.
 carries one live CPU / memory / disk reading. That is a current value, not a
 history — the history is Prometheus's, and there is exactly one of it.
 
-When disk pressure comes from dead agents' workspaces, the disposal playbook is [workspace-cleanup](../../workspace-cleanup/SKILL.md).
+When disk pressure comes from inactive agents' workspaces, the disposal playbook is [workspace-cleanup](../../workspace-cleanup/SKILL.md).

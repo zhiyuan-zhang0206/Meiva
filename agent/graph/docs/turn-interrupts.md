@@ -56,7 +56,7 @@ joins the poll after a grace, below. The external harness foreground watcher
 invocation's typed stop request for interrupt, terminate and restart.
 
 A terminate **yields to a message the death decision did not see**: a chat
-co-batched with a self-initiated terminate (`meiva.self.terminate()` — the chat
+co-batched with a self-initiated terminate (a legacy self-sourced inbound — the chat
 arrived during the very turn the agent terminated in), a chat newer than an
 external terminate (the latest intent wins, same recency rule as the
 resurrect veto), or any pending inbound newer than the whole claimed batch (a
@@ -66,7 +66,7 @@ processes the message, so the last message is never swallowed by a racing
 death.
 
 An external harness's own terminate is the one self-initiated command that interrupts. The agent's
-`meiva.self.terminate()` runs in a shell of the CLI, where nothing raises `LifecycleExit`, so the row would
+a legacy self-sourced terminate can arrive from a shell of the CLI, where nothing raises `LifecycleExit`, so the row would
 wait for the CLI's turn to end by itself, and a turn blocked on a provider the CLI keeps retrying never
 does (agent 7600, 2026-11-11: the model request after the call failed for three hours). The foreground's
 lifecycle watcher (`InterruptScope.LIFECYCLE`) therefore reads the agent's own terminate once its row has

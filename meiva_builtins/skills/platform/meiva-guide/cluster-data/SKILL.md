@@ -15,7 +15,7 @@ to a read-only query only when none fits.
 | You want | Use |
 |---|---|
 | Your own identity | `meiva.self.AGENT_ID` |
-| Which agents exist, their status and machine | `meiva.agents` (`meiva.help(meiva.agents)`), or `meiva agents ls [--scope live\|terminated\|all] [--query Q] [--limit N]` |
+| Which agents exist, their status and machine | `meiva.agents` (`meiva.help(meiva.agents)`), or `meiva agents ls [--scope all] [--query Q] [--limit N]` |
 | One agent's status, machine, harness, last activity | `meiva agents get <agent_id> [--json]` |
 | Whether a message reached an agent and whether it was picked up (pending, claimed, done; chat, system notes, heartbeats) | `meiva agents inbox <agent_id> [--status pending\|claimed\|done] [--kind K] [--source S] [--hours H] [--limit N] [--full]` (newest first; content is a 200-character preview unless `--full`) |
 | What an agent has been doing | `meiva agents timeline <agent_id> [--limit N] [--before ITEM_ID]` |
@@ -76,7 +76,7 @@ How to use it:
 |---|---|---|
 | `audit_events` | Append-only audit trail | `ts`, `event_name`, `agent_id`, `target_agent_id`, `level`, `machine`, `trace_id`, `attributes` (JSONB) |
 | `inbound_messages` | Every agent's inbox: chat, system notes, lifecycle commands | `agent_id`, `kind`, `source`, `status` (`pending`, `claimed`, `done`), `created_at`, `claimed_at` |
-| `agents`, `agents_meta` | Agent identity and live status | `agents.label`; `agents_meta.status` (`running`, `idling`, `terminated`), `machine`, `harness`, `last_active_at` |
+| `agents`, `agents_meta` | Agent identity and work status | `agents.label`; `agents_meta.status` (stored work status), `machine`, `harness`, `last_active_at` |
 | `schedules`, `schedule_runs` | Persistent scheduled work and its run history | `schedules.name`, `enabled`, `status`, `last_error`, `machine`; `schedule_runs.schedule_id`, `ran_at`, `ok`, `note` |
 | `llm_usage_ledger` | One row per LLM usage record; the ground truth for cost | `occurred_at`, `agent_id`, `machine`, `billing` (`api` or `subscription`), `model`, `calls`, `tokens_in`, `tokens_out`, `cost_usd` (NULL when unpriced) |
 | `agent_questions`, `machines`, `machine_status_snapshot` | Open questions for the user; which machines are in the cluster and how they look | see `db/schema.sql` |

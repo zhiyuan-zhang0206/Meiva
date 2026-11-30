@@ -1,7 +1,7 @@
 """Report recorded LLM usage for chosen agents, a time window, and birth lineage.
 
 Run on Meiva's Python with cluster database access. Optional polling sends a
-one-shot budget reminder to explicitly selected peers; it never terminates them.
+one-shot budget reminder to explicitly selected peers.
 """
 
 from __future__ import annotations

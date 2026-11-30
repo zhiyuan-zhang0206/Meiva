@@ -27,7 +27,7 @@ Read `meiva.help(meiva.schedules)` for trigger and lifecycle contracts. Use
 or stop its returned session through `meiva.shell.sessions`. Use
 `meiva.skills.meiva_guide.schedules` for timed and recurring work. Each scheduled
 payload checks once and exits; the manager owns its next fire. Agent-owned
-schedules cancel on owner termination by default; choose `keep` explicitly for
+schedules cancel on operator release by default; choose `keep` explicitly for
 independent work. Peer messages already provide a wake path; reuse that delivery.
 
 Record a baseline when arming a custom probe, along with its target and as-of

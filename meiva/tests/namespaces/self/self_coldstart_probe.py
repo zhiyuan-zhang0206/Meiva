@@ -48,8 +48,6 @@ def _invoke(mode: str) -> object:
             "cold switch",
             config_overlay={"harness": "antigravity", "llm_model": "gemini-4-neon"},
         )
-    if mode == "terminate":
-        meiva.self.terminate()
     if mode == "set_label":
         meiva.self.set_label("cold-label")
         return "ok"

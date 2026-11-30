@@ -12,14 +12,8 @@ def send_message(agent_id: int, content: str) -> None
 
 ### Semantics
 
-- **Pure INSERT** — does not check target status, does not wait for processing, does not return a delivery receipt
-- **Auto-resurrect** — if the target agent is terminated, automatically resurrects it to handle this message
-- **Async** — returns immediately after call; target agent is woken up on its next idle to process
+- **Delivery** — accepts the message and wakes the target if idle. The call returns without waiting for a reply.
 - **No restrictions** — no spawn-chain restriction; any agent can send to any agent
-
-### Difference from resurrect
-
-`send_message` sends a message + implicit resurrection; `resurrect` only resurrects (explicit), without sending a message. Use `resurrect` when you want to wake a terminated agent but not send a message (see [Spawn](../spawn.md)).
 
 ### Typical Use
 
@@ -62,5 +56,5 @@ else:
 ## Relationship to Other Subsystems
 
 - [Agent Graph](agent_graph.md) — send_message establishes ties
-- [Spawn](../spawn.md) — resurrect wakes terminated agents
+- [Spawn](../spawn.md) — agent work status and visibility
 - [Neighbors](neighbors.md) — overview index

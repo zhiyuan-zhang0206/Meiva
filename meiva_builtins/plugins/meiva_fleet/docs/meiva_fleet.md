@@ -7,8 +7,7 @@ Core `meiva.ui.ask` delivers questions and keeps them open until the user answer
 ## Coordination
 
 - Use `meiva.agents.send_message` to assign work, report progress or hand off artifacts.
-- Use `meiva.self.terminate(message=...)` to exit with a result for the nearest living
-  birth ancestor. Message the delegator directly when someone else assigned the work.
+- Send the result to your delegator with `meiva.agents.send_message` and end the turn.
 - Use schedules for recurring checks and time-based follow-up. Track repository bugs and CI
   failures in GitHub Issues. Record durable context in the workspace's `memory/MEMORY.md`.
 

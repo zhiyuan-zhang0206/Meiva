@@ -19,18 +19,12 @@ _SURFACE: dict[str, list[str]] = {
         "AgentRow",
         "AgentStatus",
         "Harness",
-        "HarnessAttachment",
         "HarnessAvailability",
         "InterruptResult",
         "Machine",
         "Neighbor",
         "ProbedHarnessModel",
         "RestartResult",
-        "ResurrectResult",
-        "ShellSessionKillTiming",
-        "ShellSessionsKill",
-        "TerminateOutcome",
-        "TerminateResult",
         "commands",
         "compact",
         "get_ancestors",
@@ -43,10 +37,8 @@ _SURFACE: dict[str, list[str]] = {
         "list_agents",
         "list_machines",
         "restart",
-        "resurrect",
         "send_message",
         "spawn",
-        "terminate",
         "unhide",
     ],
     "self": [
@@ -57,7 +49,6 @@ _SURFACE: dict[str, list[str]] = {
         "compact",
         "restart",
         "set_label",
-        "terminate",
     ],
     "schedules": [
         "Schedule",
@@ -110,6 +101,15 @@ def test_the_agent_visible_names_of_a_core_namespace_are_pinned(namespace: str) 
         "shell": meiva.shell,
     }[namespace]
     assert agent_visible_names(module) == _SURFACE[namespace]
+
+
+def test_agent_resource_release_and_legacy_controls_are_absent_from_sdk() -> None:
+    assert not hasattr(meiva.self, "terminate")
+    assert not hasattr(meiva.self, "release")
+    assert not hasattr(meiva.agents, "terminate")
+    assert not hasattr(meiva.agents, "resurrect")
+    assert not hasattr(meiva.agents, "release")
+    assert not hasattr(meiva.agents, "TerminateOutcome")
 
 
 def test_the_top_level_namespaces_are_pinned() -> None:

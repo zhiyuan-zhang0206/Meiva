@@ -265,7 +265,7 @@ async def test_exec_node_terminate_and_restart_halt_without_a_marker(
     kind: ExecLifecycleKind, database_gate: ProcessDbGate
 ) -> None:
     process = ScriptedExecProcess([(ExecLifecycle(output="", kind=kind), None)])
-    state = AgentState(messages=[ai_with_code("meiva.self.terminate()")], halted=False)
+    state = AgentState(messages=[ai_with_code("pass")], halted=False)
 
     result = await exec_node(
         state, exec_runtime(database_gate=database_gate), _CONFIG, process=process

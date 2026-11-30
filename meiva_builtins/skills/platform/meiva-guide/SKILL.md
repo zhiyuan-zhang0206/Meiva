@@ -64,7 +64,7 @@ checkout, not the installed skill copy. For a deployment, that source is
 | Write, create, inspect, or change persistent scheduled work | [schedules](schedules/SKILL.md) |
 | Launch and supervise an external harness agent (Claude Code, Codex, Antigravity) | [external-agents](external-agents/SKILL.md) |
 | Ask why a harness shows unavailable when spawning an agent | [external-agents](external-agents/SKILL.md), then [harness availability](external-agents/references/harness-availability.md) |
-| Dispose of dead agents' workspaces | [workspace-cleanup](workspace-cleanup/SKILL.md) |
+| Archive inactive agents' workspaces | [workspace-cleanup](workspace-cleanup/SKILL.md) |
 | Begin using Meiva or migrate from another tool | [onboarding](onboarding/SKILL.md) |
 
 ## Shared boundaries

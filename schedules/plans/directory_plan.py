@@ -26,13 +26,11 @@ __all__ = [
 class ListedAgent:
     agent_id: int
     label: str | None
-    terminated: bool
 
 
 @dataclass(frozen=True)
 class Found:
     agent_id: int
-    terminated: bool
 
 
 @dataclass(frozen=True)
@@ -56,7 +54,7 @@ def plan_directory_page(
 ) -> Verdict:
     for agent in agents:
         if agent.label == label:
-            return Found(agent.agent_id, agent.terminated)
+            return Found(agent.agent_id)
     if next_cursor is None:
         return NotFound()
     return NextPage(next_cursor)

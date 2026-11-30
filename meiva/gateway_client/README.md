@@ -16,7 +16,7 @@ configured value in charge. Two modules build plans and are declared `strict`:
 
 - `meiva/gateway_client/plans.py` — spawn (and the receipt that reports a
   withdrawn model), messages, system notes, directory pages, label changes.
-- `meiva/gateway_client/agent_plans.py` — terminate, restart, resurrect, page
+- `meiva/gateway_client/agent_plans.py` — interrupt, restart, page
   registration and the page-close decision: a page is closed only by the
   registry row that was observed, so `open_page` selects it and the plan names its id.
 

@@ -1,5 +1,5 @@
 # meiva:note
-# Agent control CLI: ordinary send, terminate, interrupt, restart and resurrection.
+# Agent control CLI: message delivery, turn control and resource release.
 #
 # Every verb is a thin client over the gateway's /api/agents surface, and takes the
 # `GatewayAccess` its handler built from the invocation's configuration.
@@ -12,12 +12,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
-from pydantic import BaseModel, JsonValue
+from pydantic import BaseModel
 
 from base.agents.messages.delivery.retry import retryable_response
 from base.agents.messages.envelope import validate_source
 from base.agents.recovery.breaker import HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS
-from base.api_contracts.agent_contract import ShellSessionKillTiming
 from base.api_contracts.idempotency import keyed_headers, scoped_chat_message_key
 from base.cluster.machine import GatewayAccess, gateway_api_base, gateway_auth_headers
 from base.host.net import http_dial
@@ -62,10 +61,10 @@ def _validated_source_arg(source: str) -> str:
 # profile (still consumed by SDK-side stamping, see
 # ``meiva.sdk_surface.agent_identity.require_actor``) no longer compensates an omitted
 # ``--source``.
-def _explicit_caller(source: str | None, *, field: str = "source") -> dict[str, str]:
+def _explicit_caller(source: str | None) -> dict[str, str]:
     if source is None:
         return {}
-    return {field: _validated_source_arg(source)}
+    return {"source": _validated_source_arg(source)}
 
 
 # meiva:note
@@ -245,7 +244,7 @@ class _SendAnswer(BaseModel):
 # Send chat with explicit provenance, optional output tail and finite retries.
 #
 # A call retries transient transport and known transient HTTP responses with one idempotency
-# key. Final errors are exposed. Normal delivery can wake a terminated target on its home
+# key. Final errors are exposed. Normal delivery can wake an idle target on its home
 # machine. No sender journal or later background delivery is created. argparse enforces
 # --source for the CLI; the guard covers programmatic callers.
 #
@@ -403,7 +402,7 @@ def cmd_agents_interrupt(
 #
 # The agent exits after its current turn and a fresh process is respawned attached to the
 # same agent_id (history preserved). `--config` merges a per-agent overlay before the
-# restart. A dead agent returns `already_terminated` — use `resurrect` instead.
+# restart.
 def _require_appointment_source(at: str | None, source: str | None) -> None:
     if at is not None and source is None:
         raise ProvenanceError("--at requires explicit --source")
@@ -469,151 +468,6 @@ def cmd_agents_restart(
 
 
 # meiva:note
-# `meiva agents resurrect <id>` — POST /api/agents/{id}/resurrect.
-#
-# Brings a terminated agent back: a fresh process is respawned attached to the same agent_id
-# (history preserved). An already-running agent returns `already_alive`.
-def cmd_agents_resurrect(
-    access: GatewayAccess,
-    agent_id: int,
-    *,
-    source: str | None = None,
-    message: str | None = None,
-) -> int:
-    payload: dict[str, object] = {**_explicit_caller(source, field="resurrected_by")}
-    if message is not None:
-        payload["prompt"] = message
-    resp = http_dial.post(
-        _api(access, f"agents/{agent_id}/resurrect"),
-        json=payload or None,
-        timeout=_TIMEOUT_S,
-        headers=gateway_auth_headers(access),
-    )
-    resp.raise_for_status()
-    print(f"  ✓ agent {agent_id} resurrect: {response_object(resp).get('status')}")
-    return 0
-
-
-# meiva:note
-# Shared POST for `terminate` (graceful) and `kill` (force) — both hit
-# POST /api/agents/{id}/terminate, differing only in the `force` flag.
-#
-# An explicit source is forwarded unchanged; the environment is never consulted (user ruling
-# 2026-09-20). Omitting it claims no provenance and leaves the server default in place.
-# `kill_all_shell_sessions` is sent only when set; the output reports what the kill did, so
-# it is verifiable from the output alone.
-def _terminate(
-    access: GatewayAccess,
-    agent_id: int,
-    *,
-    force: bool,
-    source: str | None = None,
-    kill_all_shell_sessions: bool = False,
-    message: str | None = None,
-) -> int:
-    verb = "kill" if force else "terminate"
-    kill_flag = {"kill_all_shell_sessions": True} if kill_all_shell_sessions else {}
-    msg_field = {"message": message} if message is not None else {}
-    resp = http_dial.post(
-        _api(access, f"agents/{agent_id}/terminate"),
-        json={"force": force, **kill_flag, **msg_field, **_explicit_caller(source)},
-        timeout=_TIMEOUT_S,
-        headers=gateway_auth_headers(access),
-    )
-    resp.raise_for_status()
-    data = _TerminateAnswer.model_validate_json(resp.content)
-    suffix = _shell_sessions_suffix(data.shell_sessions, requested=kill_all_shell_sessions)
-    print(f"  ✓ agent {agent_id} {verb}: {data.status}{suffix}")
-    return 0
-
-
-# meiva:note
-# What the gateway reports of the shell sessions a terminate asked to kill: when they die, and for
-# an immediate kill which sessions did.
-class _ShellKillReport(BaseModel):
-    when: JsonValue
-    killed: list[int] | None = None
-
-
-# meiva:note
-# The gateway's answer to a terminate or kill, as far as the status line reads it.
-class _TerminateAnswer(BaseModel):
-    status: str | None = None
-    shell_sessions: _ShellKillReport | None = None
-
-
-# meiva:note
-# Render the response's shell-session kill report for the status line.
-#
-# A requested kill answered without a report came from a version that does not know the
-# option: nothing was killed, and the output says so.
-def _shell_sessions_suffix(shell: _ShellKillReport | None, *, requested: bool) -> str:
-    if shell is None:
-        return " — shell sessions NOT killed (its runner predates the option)" if requested else ""
-    if ShellSessionKillTiming(shell.when) is ShellSessionKillTiming.AT_EXIT:
-        return " — its shell sessions are killed when it exits"
-    if shell.killed is None:
-        raise ValueError("the shell-session report names no killed sessions")
-    killed = shell.killed
-    if not killed:
-        return " — no shell sessions to kill"
-    return f" — killed {len(killed)} shell session(s): {', '.join(str(i) for i in killed)}"
-
-
-# meiva:note
-# `meiva agents terminate <id>` — graceful stop: the agent exits after processing its
-# current turn.
-#
-# For an agent wedged mid-turn (a hung step) that cannot reach the graceful exit, use
-# `kill`. A terminated agent is resurrected by any new message, including its own shells' and
-# watchers' messages. With `--kill-all-shell-sessions` every shell session it owns on its
-# home machine is killed too, silently: right before the termination applies (after the
-# agent's last step), or right away when it is already terminated.
-def cmd_agents_terminate(
-    access: GatewayAccess,
-    agent_id: int,
-    *,
-    source: str | None = None,
-    kill_all_shell_sessions: bool = False,
-    message: str | None = None,
-) -> int:
-    return _terminate(
-        access,
-        agent_id,
-        force=False,
-        source=source,
-        kill_all_shell_sessions=kill_all_shell_sessions,
-        message=message,
-    )
-
-
-# meiva:note
-# `meiva agents kill <id>` — request forceful interruption.
-#
-# Hosted work may return enqueued while it drains; this is acceptance, not observed exit. The
-# response acknowledges the host lifecycle request; completion is asynchronous.
-# `--kill-all-shell-sessions` also kills every shell session the agent owns on its home
-# machine, right away (see `terminate`). A kill supersedes an earlier graceful terminate's
-# request, so pass the option here too if still wanted.
-def cmd_agents_kill(
-    access: GatewayAccess,
-    agent_id: int,
-    *,
-    source: str | None = None,
-    kill_all_shell_sessions: bool = False,
-    message: str | None = None,
-) -> int:
-    return _terminate(
-        access,
-        agent_id,
-        force=True,
-        source=source,
-        kill_all_shell_sessions=kill_all_shell_sessions,
-        message=message,
-    )
-
-
-# meiva:note
 # `meiva agents compact <id>` — POST /api/agents/{id}/compact.
 #
 # Queues a compact request; the agent summarizes its history at its next turn.
@@ -632,7 +486,7 @@ def cmd_agents_compact(access: GatewayAccess, agent_id: int) -> int:
 # meiva:note
 # `meiva agents transfer <id> --to <machine>` — POST /api/agents/{id}/transfer.
 #
-# Moves a quiescent (`idling` or `terminated`) native agent and its runner workspace to
+# Moves a quiescent native agent and its runner workspace to
 # `to_machine` with a fenced Postgres cutover. Surfaces HTTP 4xx/5xx bodies on stderr
 # before raising so operators see why a transfer was refused (e.g. running turn).
 def cmd_agents_transfer(

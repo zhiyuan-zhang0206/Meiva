@@ -62,7 +62,7 @@ records whether the frozen parent history contains an assistant reply.
 An export can use a null checkpoint ID for a checked-empty agent. Private or
 unknown plugin state requires review before a normalized seed is supplied.
 Run the offline importer against the selected database using the source
-runner's home and a seed exported while that agent is terminated:
+runner's home and a seed exported from a legacy runtime with no active writer:
 
 ```sh
 python -m scripts.host_ops.import_external_preparation --home /path/to/meiva seed.json

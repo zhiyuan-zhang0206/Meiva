@@ -20,8 +20,8 @@ implements that temporary wait; it is not required for direct execution.
 ## Boundaries
 Use this method for work that can finish. Idle requests a review; it does not
 prove failure or authorize continuation after a deliberate pause. Budget reminders
-call for reassessment and preservation of results, not automatic termination.
-Completion of a goal does not require termination of a persistent peer.
+call for reassessment and preservation of results. A peer reports goal completion
+and ends the turn.
 
 Perpetual trigger-driven roles belong in Meiva Guide schedules. Review a single
 round against that round's outcome without repeatedly pushing a correctly idle

@@ -23,7 +23,7 @@ from real incidents; the concrete sizes and dates are illustrative.
 - Symptoms: disk alarm, checkpoint tables growing, slow queries.
 - Checks: `df -h`; checkpoint counts per thread (`checkpoints` group by
   thread_id); blob table size; orphan worktrees / stale cluster homes.
-- Causes: LangGraph's PostgresSaver is append-only — terminated agents'
+- Causes: LangGraph's PostgresSaver is append-only — inactive agents'
   checkpoint threads grow without bound (a real incident: 21GB in ~12h). Orphaned
   dev-cluster homes an older version left behind (a deleted worktree whose
   cluster was never stopped; a worktree no longer owns one).
@@ -41,7 +41,7 @@ from real incidents; the concrete sizes and dates are illustrative.
 - Causes: unbounded checkpoint accumulation (same as disk), a hot loop
   holding state, a leak in a long-lived daemon.
 - Response: attribute the exact consumer and use the smallest authorized
-  official lifecycle operation. Never raw-kill a process or bulk-resurrect a
+  official lifecycle operation. Never raw-kill a process or bulk-message a
   fleet from a symptom. Pin the regression in CI and verify actual progress.
 
 ### Connectivity / port conflicts

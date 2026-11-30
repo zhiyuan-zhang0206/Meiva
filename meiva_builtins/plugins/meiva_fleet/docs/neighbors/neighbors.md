@@ -6,6 +6,6 @@ Inter-agent interaction is the communication layer of the fleet — how agents d
 
 ## Relationship to Other Subsystems
 
-- [Spawn](../spawn.md) — spawn/fork/resurrect establish ties
+- [Spawn](../spawn.md) — spawn, fork and messaging establish ties
 - [meiva.self](../../../../../meiva/self/README.md) — discover peers via label
 - [Meiva Fleet](../meiva_fleet.md) — overview

@@ -36,10 +36,10 @@ def _rng() -> random.Random:
 async def test_exec_node_preserves_state_update_on_lifecycle(*, database_gate: ProcessDbGate):
     """Lifecycle (terminate) path: plugin's state_update written before raising still merges.
 
-    Directly raise AgentTermination to avoid `meiva.self.terminate()`'s internal db INSERT
+    Raise the legacy runner signal directly to exercise state persistence
     (test doesn't mock meiva.DB)——the invariant for this test is "plugin state_update in lifecycle
     path still merges into Command", not the full terminate flow."""
-    from meiva.self import AgentTermination
+    from base.agents.incarnation.lifecycle_signals import AgentTermination
 
     assert AgentTermination is not None  # let import not be removed by ruff
 
@@ -49,7 +49,7 @@ async def test_exec_node_preserves_state_update_on_lifecycle(*, database_gate: P
     code = (
         "import meiva\n"
         "meiva.state_update['plugin__last_action'] = 'about-to-terminate'\n"
-        "from meiva.self import AgentTermination\n"
+        "from base.agents.incarnation.lifecycle_signals import AgentTermination\n"
         "raise AgentTermination\n"
     )
     state = _State(messages=[ai_message_with_code(code)], halted=False)

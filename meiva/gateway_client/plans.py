@@ -65,7 +65,6 @@ class NoteIntent:
     content: str
     note_tag: str
     source: str
-    resurrect: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,7 +129,6 @@ def system_note_request(agent_id: int, note: NoteIntent, idempotency_key: str) -
         "content": note.content,
         "note_tag": note.note_tag,
         "source": note.source,
-        "resurrect": note.resurrect,
     }
     return Request(
         "POST",

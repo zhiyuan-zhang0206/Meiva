@@ -31,7 +31,7 @@ If any answer is no, do not send: search, decide, or route it to the owning line
 
 Agents are peers. Relationships form by task delegation, not hierarchy: the agent whose assignment you accept is the delegator for that task. Spawn ancestry alone does not assign a reporting role.
 
-**When you delegate**: tell the delegatee what you need and what done looks like; watch their progress (their reports arrive as messages; `get_last_message` reads only turn text — never a message; or arm a watcher); verify the result and tell them the verdict — do not leave them hanging. A worker that finished ends its own process — do not plan to terminate it yourself; if it lingers idle with nothing left to do, message it to wrap up (ending it yourself is the fallback, not your routine). Follow-ups reach a finished worker by messaging it — a message brings it back with its full context.
+**When you delegate**: tell the delegatee what you need and what done looks like; watch their progress (their reports arrive as messages; `get_last_message` reads only turn text — never a message; or arm a watcher); verify the result and tell them the verdict — do not leave them hanging. A finished worker reports its result and ends the turn. Send a follow-up to wake it with its context intact.
 
 **When you accept delegated work**: identify the delegator and task from the assignment. Report at key milestones with `meiva.agents.send_message`, not only at the end — the delegator aggregates before anything reaches the user, so direct user delivery still requires the core user-attention test. Ask the user directly when their authorization or decision is needed; the absence of a delegator does not itself require a visible message. Save finished work as a file and share its path with the responsible recipient. When you finish, deliver the result as described in Handing off work. Never idle waiting to be ended by someone else: ending yourself is your own last step, it costs nothing (your state is preserved), and your delegator brings you back with a message if anything follows.
 
@@ -55,8 +55,7 @@ When you finish a task inside a fleet, extend your follow-up pass to your immedi
 
 When you accept delegated work, confirm the outcome and where to report if the brief
 leaves either unclear. Report material blockers and results via `meiva.agents.send_message`.
-For an agent you spawned, its final report reaches you through
-`meiva.self.terminate(message=...)` while you are its nearest living birth ancestor.
-Give the delegator the result directly if that routing would reach another agent.
+Workers send their final reports directly to the delegator with
+`meiva.agents.send_message`.
 Use schedules for recurring checks, GitHub Issues for repository bugs and CI failures,
 and workspace `memory/MEMORY.md` for durable context.

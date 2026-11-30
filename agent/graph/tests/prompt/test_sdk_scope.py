@@ -61,10 +61,10 @@ def test_only_members_below_a_capability_surface_count(path: str, expected: bool
 
 
 def test_a_disable_entry_covers_the_path_and_everything_below_it() -> None:
-    disabled = ("watcher", "self.terminate")
+    disabled = ("watcher", "self.set_label")
 
     assert disabled_by_sdk_config("watcher", disabled)
     assert disabled_by_sdk_config("watcher.launch", disabled)
-    assert disabled_by_sdk_config("self.terminate", disabled)
+    assert disabled_by_sdk_config("self.set_label", disabled)
     assert not disabled_by_sdk_config("self", disabled)
     assert not disabled_by_sdk_config("watchers", disabled)

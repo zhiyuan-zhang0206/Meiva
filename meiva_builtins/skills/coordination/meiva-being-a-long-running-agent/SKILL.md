@@ -69,15 +69,15 @@ the only difference is whether you speak up.
 
 Use existing event delivery, a bounded background wait, or a declarative schedule.
 Read [waiting](references/waiting.md) to choose and record the trigger. Wake only on
-actionable changes. Stop owned one-off monitors when done, and terminate when the
-finite task is complete.
+actionable changes. Stop owned one-off monitors when done. Report the result
+and end the turn.
 
 ## Usage budget reminders
 
 For agent usage observations and USD cost reminders, read [usage reports](references/usage.md)
 and use `scripts/agent_usage.py`. Select explicit IDs, a time window or lifetime,
 and spawn/fork birth lineage. Optional
-polling sends a one-shot reminder to named peers and exits without termination.
+polling sends a one-shot reminder to named peers and exits.
 
 Treat a reminder as a decision point. Preserve useful work and recovery notes,
 converge, hand off, or seek a revised budget according to remaining work and
@@ -100,7 +100,7 @@ resumable checklist is useful. Update it on meaningful changes and before compac
 | Action | What it does |
 |--------|--------------|
 | **Idle** (text only, no tool call) | Ends the turn; a watcher, a peer, or the user can wake you. |
-| **`meiva.self.terminate()`** | Ends the process — the normal last step when your task is done (never wait for someone else to do it). Conversation state is preserved; a message resurrects the agent. |
+| **End the turn** | Report completed work and become idle. A message wakes the agent with its conversation intact. |
 | **`meiva.self.restart()`** | Replaces the process with a fresh one under the same identity. |
 
 ## Surviving restarts

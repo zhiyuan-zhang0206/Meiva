@@ -110,12 +110,6 @@ def test_a_scan_that_outlives_its_bound_could_not_run(tmp_path: Path) -> None:
     ("page", "action", "expected_id", "route"),
     [
         (
-            DirectoryPage(_LABEL, None, (AgentRowSpec(12, _LABEL, "terminated"),), None),
-            "resurrected",
-            12,
-            "/api/agents/12/resurrect",
-        ),
-        (
             DirectoryPage(_LABEL, None, (AgentRowSpec(13, _LABEL, "idling"),), None),
             "messaged",
             13,
@@ -128,7 +122,7 @@ def test_a_sweep_keeps_the_report_and_gives_the_worker_the_report_as_evidence(
     sdk_environment: MeivaContext,
     tmp_path: Path,
     page: DirectoryPage,
-    action: Literal["spawned", "resurrected", "messaged"],
+    action: Literal["spawned", "messaged"],
     expected_id: int,
     route: str,
 ) -> None:

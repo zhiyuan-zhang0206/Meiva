@@ -25,12 +25,10 @@ description: "Designs enduring roles and ownership for an Meiva fleet. Use when 
   Example: the lead of your flagship product.
 - **PoC (Point of Contact)** = a shared-infrastructure role that is **consulted,
   not reported to**. It sits on no project's task or result path.
-- **dormant** = a project is paused and its lead agent terminated, but the
-  **role stays on the roster**. Restarting the project goes through
-  `resurrect` (keeps memory), never a fresh spawn.
-- **Long-lived role agent** = a role that must **never be terminated** (CEO,
-  personal services, shared infra). The organization recovers it, it is not
-  disposable work.
+- **dormant** = a project is paused and its lead is idle. The **role stays on
+  the roster**. Send the lead a message when the project resumes.
+- **Long-lived role agent** = a standing responsibility (CEO, personal services,
+  shared infra) that keeps the same agent and context between turns.
 
 ## The role suite
 
@@ -62,8 +60,8 @@ CEO
 - A lead that aggregates fan-out workers internally (e.g. an intelligence lead
   that fans out to a finder pool and produces a weekly report) is a **legitimate
   lead** — it produces a deliverable. The test: does it own an output?
-- Paused projects keep their role on the roster as **dormant**; restart via
-  `resurrect`, not re-spawn.
+- Paused projects keep their role on the roster as **dormant**. Message the existing lead
+  when the project resumes.
 
 ### Personal services — always-on, low interruption
 
@@ -108,12 +106,9 @@ directly; never shut down but never noisy.
    and the two exchange a mutual handoff** (write a handoff file — status,
    procedures, pitfalls, paths — and both read each other's notes), rather than
    leaving the role vacant or letting a new agent start from zero.
-3. **Resurrect > re-spawn.** Recovering a long-lived role goes through
-   `meiva.agents.resurrect` (preserves context); brand-new agents are spawned
-   clean (`fork_from=None`).
-4. **Change the role, don't kill the agent.** Long-lived agents are not
-   terminated; reframe their role/label instead. Each step independently
-   reversible.
+3. **Preserve role context.** Resume a standing role with
+   `meiva.agents.send_message`. Spawn new roles with `fork_from=None`.
+4. **Reframe roles in place.** Update the existing agent's role and label.
 5. **Direct communication.** Cross-role alignment happens by direct
    `send_message` + shared memory — never routed through the CEO as a relay.
 6. **One role, one agent, no duplicate posts.** Labels are job titles, no
@@ -126,7 +121,7 @@ Walk through every item when instantiating this template on a new cluster
 infra to wire in):
 
 - [ ] **Role roster** — one agent per role, no duplicates; long-lived roles
-      marked "never terminate".
+      marked as standing responsibilities.
 - [ ] **Memory maintenance** — who owns this cluster's memory pool? Is
       auto-memory configured? What is the consolidation cadence? (→ Memory
       Steward)
@@ -164,5 +159,5 @@ owners and reconcile the answers themselves.
 ## Role spawn prompts
 
 Concrete spawn-prompt templates for every role: `references/role-prompts.md`.
-Read it when spawning or resurrecting a role agent; fill the placeholders
+Read it when spawning or briefing a role agent; fill the placeholders
 ({USER_NAME}, {CLUSTER_NAME}, ...) and adjust to the cluster.

@@ -7,8 +7,7 @@ List agents and machines in the fleet — not based on the relationship graph (t
 ## `list_agents`
 
 `list_agents` returns an `AgentDirectoryPage` with `agents` and `next_cursor`.
-The default scope is `live`; use `terminated` for the archive or `all` for
-cross-lifecycle discovery. `query` searches the directory on the server.
+Use `scope="all"` to include historical records. `query` searches the directory on the server.
 Rows are newest first. Pass the returned cursor as `before_id` to read the
 next page, keeping the same scope and query; `next_cursor=None` ends the
 result. `limit` defaults to 100 and cannot exceed 200.
@@ -23,13 +22,12 @@ start with a server-side search. Select an agent by ID to read its detail.
 class AgentRow:
     agent_id: int
     label: str | None              # role label
-    status: AgentStatus            # current status
+    status: AgentStatus            # stored status
+    display_to_user: bool          # sidebar visibility
     spawner: str                   # creator (agent ID or "user")
     machine: str                   # machine name where it lives
     spawned_at: datetime           # creation time
-    started_at: datetime | None    # process start time
     last_active_at: datetime       # last activity time
-    pid: int | None                # OS process ID
 ```
 
 ### `AgentStatus` Enum
@@ -38,7 +36,7 @@ class AgentRow:
 |----|------|
 | `RUNNING` | Executing |
 | `IDLING` | Idle, waiting for wake-up |
-| `TERMINATED` | Terminated |
+| `TERMINATED` | Legacy stored status |
 
 ## `list_machines`
 

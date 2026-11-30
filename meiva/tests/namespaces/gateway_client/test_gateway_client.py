@@ -294,20 +294,10 @@ class TestSendMessage:
         assert sent.timeout["read"] == 120.0
 
 
-# --- terminate / restart ---
+# --- restart ---
 
 
 class TestLifecycle:
-    @pytest.mark.parametrize("wire_status", ["enqueued", "already_terminated"])
-    def test_terminate_returns_status(self, bound_wire: GatewayWire, wire_status: str):
-        from meiva.gateway_client import terminate
-
-        bound_wire.stub.reply("POST", "/api/agents/42/terminate", {"status": wire_status})
-
-        result = terminate(42, source="agent:1", force=True)
-        assert result == {"status": wire_status}
-        assert bound_wire.sent[0].body == {"source": "agent:1", "force": True}
-
     def test_restart_returns_status(self, bound_wire: GatewayWire):
         from dataclasses import replace
 

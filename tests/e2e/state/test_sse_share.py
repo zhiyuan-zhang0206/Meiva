@@ -103,7 +103,7 @@ def _assert_requests(pages: list[Page], requests: dict[Page, list[str]]) -> None
     poll_until(delivered, timeout=15.0, interval=0.1, what="one request per SSE channel")
 
 
-@pytest.mark.scenario("tests.e2e.fakes.scenarios.lifecycle_terminate:build")
+@pytest.mark.scenario("tests.e2e.fakes.scenarios.lifecycle_idle:build")
 def test_three_pages_share_sse_and_promote_on_close_and_hide(e2e_env: E2EEnv) -> None:
     requests: dict[Page, list[str]] = defaultdict(list)
     pages = _open_pages(e2e_env, requests)
@@ -129,7 +129,7 @@ def test_three_pages_share_sse_and_promote_on_close_and_hide(e2e_env: E2EEnv) ->
     assert (_active_count(promoted), _active_count(waiting)) == (0, 2)
 
 
-@pytest.mark.scenario("tests.e2e.fakes.scenarios.lifecycle_terminate:build")
+@pytest.mark.scenario("tests.e2e.fakes.scenarios.lifecycle_idle:build")
 def test_without_web_locks_keeps_per_page_streams_and_navigation(e2e_env: E2EEnv) -> None:
     requests: dict[Page, list[str]] = defaultdict(list)
     pages = _open_pages(e2e_env, requests, without_locks=True, count=2)

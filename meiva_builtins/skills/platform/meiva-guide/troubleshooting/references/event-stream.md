@@ -127,11 +127,6 @@ observed classes: `"no tool_call (idle)"`, `"system_halt (compact)"`,
 {agent_id="3048"} | level=~"warning|error|critical"
 ```
 
-**Resurrections.** `event_name="resurrect"`, `category="audit"` — one row per
-resurrection: a chat message waking a terminated agent, or an operator's explicit
-resurrect. A crash does not resurrect an agent by itself, so a run of these rows
-is not a crash loop.
-
 ## Quantiles lie a little
 
 Loki's `quantile_over_time` is per-series, and each event is its own series.

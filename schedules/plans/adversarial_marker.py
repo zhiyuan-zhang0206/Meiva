@@ -4,7 +4,7 @@
 # The marker lists the agents the running batch has spawned and is replaced atomically, so a
 # restart reads either the previous list or the new one, never a half-written file. A marker
 # found at the start of a batch means the previous process died mid-batch: that is recorded
-# as an alerted index line, its workers are terminated and the owner is woken. The index is
+# as an alerted index line, its active workers are interrupted and the owner is woken. The index is
 # append-only JSON lines under `results/index.jsonl`.
 # meiva:link schedules/docs/adversarial-eval.md
 

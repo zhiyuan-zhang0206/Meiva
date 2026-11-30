@@ -24,7 +24,6 @@ class SystemNote:
     agent_id: int
     content: str
     tag: str
-    resurrect: bool
     idempotency_key: str
 
 
@@ -33,7 +32,6 @@ def validate_system_note(
     content: str,
     *,
     tag: str,
-    resurrect: bool,
     idempotency_key: str,
 ) -> SystemNote:
     """Check one `send_system_note` request before anything reaches the gateway.
@@ -49,11 +47,9 @@ def validate_system_note(
     except ValueError as exc:
         valid_tags = ", ".join(member.value for member in NoteTag)
         raise ValueError(f"tag must be one of: {valid_tags}; got {tag!r}") from exc
-    resurrect = coerce_typed(resurrect, "resurrect", bool)
     return SystemNote(
         agent_id=agent_id,
         content=content,
         tag=tag,
-        resurrect=resurrect,
         idempotency_key=validate_idempotency_key(idempotency_key),
     )

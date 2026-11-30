@@ -38,15 +38,15 @@ progress pings and bare acknowledgments are never required. A brief
 missing the skill name is incomplete.
 
 - **Preserve useful context across a mission.** Reuse a suitable agent when it
-  is available for related follow-up work. A message can resurrect a terminated
-  agent with its context intact. Choose fork or fresh spawn for independent work
+  is available for related follow-up work. A message wakes an idle agent
+  with its context intact. Choose fork or fresh spawn for independent work
   according to the context it needs.
 
 #### Anti-Pattern
 
 ```
-❌ spawn design-agent → does design → terminate
-   spawn serve-agent → reads files → serves → terminate
+❌ spawn design-agent → does design → idle
+   spawn serve-agent → reads files → serves → idle
 ```
 
 The serve-agent re-reads everything the design-agent already knew — every file, every decision. Context discarded, tokens wasted.
@@ -84,7 +84,7 @@ A worker is as smart as you. You hand it a *piece* of the work and the context t
 
 **Whoever is closest to the context signs the commit.** The format is the `Co-authored-by: Meiva #<agent id>` trailer in your coding-tools section.
 
-Principle: When problems arise, you can precisely resurrect the person with context to fix them. The orchestrator only splits and assigns work, never signs workers' commits.
+Principle: When problems arise, you can message the agent with context to fix them. The orchestrator only splits and assigns work, never signs workers' commits.
 
 ## Skill Direction
 
@@ -111,9 +111,9 @@ for n in meiva.agents.get_neighbors(meiva.self.AGENT_ID, depth=1):
     print(n)  # #id  <label>  <status>  depth=1  score=...
 ```
 
-`get_neighbors` ranks the agents most strongly tied to you — whoever spawned, forked, resurrected, or messaged you — by how recent and frequent the contact is, each carrying its `label`. The chain above you is a different question: `meiva.agents.get_ancestors(agent_id)` returns who spawned whom (spawn/fork only, nearest first, walked to the top) — read it when responsibility attribution matters, e.g. before re-delegating an agent whose label looks wrong for the work. Read the labels, pick the one whose role matches what you need, and `send_message` that single agent. Raise `depth` to follow ties outward (a tie of a tie) when the agent you want sits one hop past your direct neighbors. One targeted message to the right label is signal; the same question sprayed at everyone costs each recipient a turn. This is why labels must name roles: discovery is only as good as the labels it reads.
+`get_neighbors` ranks the agents most strongly tied to you — whoever spawned, forked, or messaged you — by how recent and frequent the contact is, each carrying its `label`. The chain above you is a different question: `meiva.agents.get_ancestors(agent_id)` returns who spawned whom (spawn/fork only, nearest first, walked to the top) — read it when responsibility attribution matters, e.g. before re-delegating an agent whose label looks wrong for the work. Read the labels, pick the one whose role matches what you need, and `send_message` that single agent. Raise `depth` to follow ties outward (a tie of a tie) when the agent you want sits one hop past your direct neighbors. One targeted message to the right label is signal; the same question sprayed at everyone costs each recipient a turn. This is why labels must name roles: discovery is only as good as the labels it reads.
 
-An agent can be replaced. To hand off a task, fork the replacement from the current agent (it inherits context); the original then ends its own process — a worker's last step is its own, so message it to wrap up and end itself rather than terminating it as routine. The fork edge records the handoff; the task continues under the new agent.
+An agent can be replaced. To hand off a task, fork the replacement from the current agent (it inherits context); ask the original to hand off and end its turn. The fork edge records the handoff; the task continues under the new agent.
 
 ## The Loop: Explore, Fork, Join
 
@@ -144,7 +144,7 @@ meiva.shell.run_background(
 )
 ```
 
-The watcher is one-shot: it wakes you on the worker's next idle and exits. Each round, **judge conservatively** — the worker reporting "done" is not done (it carries the same "I hope this passes" optimism you would); judge the artifact, not the claim. If the goal is met, tell the worker so — it delivers and ends its own process (if it lingers idle afterwards, terminating it is your fallback, not your routine); if not, `send_message` exactly what is still missing and re-launch a fresh watcher for the next idle. One watcher per worker — launch many to supervise many at once.
+The watcher is one-shot: it wakes you on the worker's next idle and exits. Each round, **judge conservatively** — the worker reporting "done" is not done (it carries the same "I hope this passes" optimism you would); judge the artifact, not the claim. If the goal is met, tell the worker so — it delivers and ends the turn; if not, `send_message` exactly what is still missing and re-launch a fresh watcher for the next idle. One watcher per worker — launch many to supervise many at once.
 
 ### Writing a Watcher: Reuse the Reference, Never Swallow Errors
 
@@ -177,5 +177,5 @@ When a reduce point's decision is the human's to make (low Autonomy), don't make
 
 ## When to Run a Dedicated Orchestrator
 
-When a goal is too big for your own run and you want it driven autonomously, **spawn a dedicated orchestrator agent** for it and stay clean yourself. That orchestrator runs the whole explore → fork → join → converge loop in its own pause/wake cycle, sends you **one** result — and ends its own process when the goal is closed (a worker's last step is its own; message it to resurrect for any follow-up). "Background work" = an independent, use-once agent, not a script running "as you". For a low-autonomy delegation you can equally stay the orchestrator yourself: spawn workers, gather them, and report each reduce point to the human instead of deciding. Same loop, dial turned down.
+When a goal is too big for your own run and you want it driven autonomously, **spawn a dedicated orchestrator agent** for it and stay clean yourself. That orchestrator runs the whole explore → fork → join → converge loop in its own pause/wake cycle, sends you **one** result — and ends the turn when the goal is closed. "Background work" = an independent, use-once agent, not a script running "as you". For a low-autonomy delegation you can equally stay the orchestrator yourself: spawn workers, gather them, and report each reduce point to the human instead of deciding. Same loop, dial turned down.
 ```

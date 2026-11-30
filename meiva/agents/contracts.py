@@ -7,41 +7,13 @@ from base.api_contracts.agent_contract import (
     Harness,
     HarnessStatus,
     ProbedHarnessModel,
-    ShellSessionKillTiming,
 )
 
 __all_for_meiva__ = [
-    "HarnessAttachment",
     "HarnessAvailability",
     "Machine",
     "Neighbor",
-    "ShellSessionsKill",
 ]
-
-
-@dataclass(frozen=True)
-class HarnessAttachment:
-    """The harness registration the agent's home machine held when the call ran.
-
-    A bridge session writes one row when it starts a provider runtime as the agent
-    and retires it when the session closes, so a row that is still there names the
-    process driving that session. `controller_pid` is that process and `expires_at`
-    the instant after which the row is stale (None when it never expires); judge it
-    against your own clock, not the agent's machine.
-
-    The read filters on nothing, expiry included: a row whose `expires_at` has passed is
-    still reported with that past instant, so None and a lapsed row are different answers.
-
-    Advisory only. A
-    terminate carries it without changing what the call did."""
-
-    agent_id: int
-    controller_pid: int
-    expires_at: str | None
-
-    def __str__(self) -> str:
-        expires = self.expires_at if self.expires_at is not None else "never"
-        return f"controller pid {self.controller_pid}, expires {expires}"
 
 
 @dataclass(frozen=True)
@@ -105,17 +77,3 @@ class Neighbor:
             f"#{self.agent_id} {label_part} {self.status.value}  "
             f"depth={self.depth}  score={self.score:.4g}"
         )
-
-
-@dataclass(frozen=True)
-class ShellSessionsKill:
-    """What mandatory termination cleanup did. `when` is "now" when the shell
-    sessions are already gone — `killed` lists their ids, empty when the agent
-    had none — or "at_exit" when they are killed right before the agent stops,
-    after its last step (`killed` stays empty)."""
-
-    when: ShellSessionKillTiming
-    killed: list[int]
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "when", ShellSessionKillTiming(self.when))

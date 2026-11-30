@@ -12,8 +12,7 @@ runtime. Each external harness agent has its own `agent_id`, workspace
 surface (run from its shell with `meiva harness exec`, which reads one Python
 program from standard input or `--file`).
 
-`agent-host` owns a harness agent's turn lifecycle (`idling` / `running` /
-`terminated`), mid-turn steering, smooth drain, checkpointing, and resume
+`agent-host` owns a harness agent's turns (working and idle), mid-turn steering, smooth drain, checkpointing, and resume
 exactly like a native loop's. Do not launch `claude`, `codex`, or `agy` inside
 `meiva.shell.sessions` PTY terminals or coordinate through task/work files and
 watcher scripts — spawn or switch a numbered Meiva agent on the target harness
@@ -86,11 +85,10 @@ question in the user's persistent queue. There is no public `meiva.attach` call.
   from an agent, or `meiva agents send <id> "<text>" --source ...` from a shell.
   While a harness turn is running, non-control inbound messages (`user`,
   `agent`, `external_agent`, `system_note`) are batch-steered mid-turn into the
-  active harness session. If the agent is `idling` or `terminated`, the message
-  starts or resurrects its next turn.
+  active harness session. If the agent is idle, the message wakes it for its next turn.
 - **Inspect progress on the timeline:** Read `meiva.agents.get_last_message(agent_id)`
   or `meiva agents timeline <id> [--limit N]`.
-- **Switch an existing agent's harness:** An `idling` or `terminated` agent can
+- **Switch an existing agent's harness:** An idle agent can
   switch harnesses bidirectionally (`meiva` <-> external or external <-> external)
   via `meiva.agents.restart(agent_id, message="...", config_overlay={"harness": "claude_code"})`
   (or `meiva agents restart <id> -m "..." --config '{"harness": "claude_code"}'`). A switch

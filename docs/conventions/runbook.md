@@ -662,8 +662,7 @@ regressed.
 ### Agent continuation after a provider error
 
 One permanent provider rejection suppresses background wakes. Fix the provider
-account or configuration, then send the affected agent a fresh message. An
-explicit `meiva agents resurrect <id> --message "..."` (or `--no-message`) is also available when the row is terminated.
+account or configuration, then send the affected agent a fresh message.
 There is no balance-gated billing batch command or permanent-error restart loop.
 Unknown code execution is never automatically replayed. Interrupted strong
 cancel, compact or restart receipts may remain held and require inspection.
@@ -855,7 +854,7 @@ roster `machine_name`; `host` remains the OS hostname for physical diagnosis.
 | Data-plane saturation | same, `postgresql_*` / `redis_*` | R11, R12 |
 
 The response is judgment, not a runbook branch: identify the consumer, then
-investigate, terminate idle agents to shed load, or tell the user — and
+investigate, release agent runtime resources to shed load, or tell the user — and
 sometimes conclude the machine is busy for a good reason and do nothing. The
 thresholds live in `deploy/lgtm/config/grafana/provisioning/alerting/rules.yml`
 (the converge-rendered source template — converge copies it verbatim into
