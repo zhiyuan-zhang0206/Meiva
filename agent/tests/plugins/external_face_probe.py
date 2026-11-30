@@ -240,7 +240,7 @@ def verify_sdk_exports() -> tuple[tuple[str, ...], object, object]:
     assert "files" in exports and object_of(getattr, meiva, "files") is files
     assert callable(object_of(getattr, files, "read"))
     assert sessions is object_of(getattr, shell, "sessions")
-    assert callable(object_of(getattr, sdk_self, "terminate"))
+    assert callable(object_of(getattr, sdk_self, "set_label"))
     assert "meiva.unregistered_probe" not in sys.modules
     assert object_of(getattr, meiva, "collision_probe") is sys.modules["meiva.collision_probe"]
     return exports, files, sessions
