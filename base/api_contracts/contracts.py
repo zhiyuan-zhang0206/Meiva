@@ -179,6 +179,9 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
     ("GET", "/api/agents/{agent_id}/inspect/live"): RouteContract(
         note="uncached live skeleton — cheap window-independent inspector fields",
     ),
+    ("GET", "/api/agents/{agent_id}/inspect/background-tasks/{task_id}"): RouteContract(
+        note="bounded read of one selected background task",
+    ),
     ("GET", "/api/agents/{agent_id}/neighbors"): RouteContract(),
     ("GET", "/api/plugins"): RouteContract(
         note="read cluster plugin choices and presentation metadata"
