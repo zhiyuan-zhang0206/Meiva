@@ -7,7 +7,7 @@ from agent.runtime.external.stop import close_proves_isolation
 from base.agents.context import MeivaContext
 from base.agents.recovery.breaker import (
     HALT_REASON_HARNESS_AUTH,
-    clear_permanent_reject_halt,
+    clear_verified_harness_auth_halt,
     record_harness_halt,
 )
 from base.db.rows import aquery_one
@@ -113,19 +113,11 @@ async def auth_allows_foreground(ctx: MeivaContext, agent_id: int) -> bool:
     revision = await bridge.credential_authority.verify(previous)
     if not revision or revision == previous:
         return False
-    async with async_write_transaction(pool) as conn, conn.cursor() as cur:
+    async with async_write_transaction(pool) as conn:
         await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
-        changed = await conn.execute(
-            "UPDATE agents_meta SET last_permanent_reject_reason=NULL, "
-            "harness_auth_retirement=harness_auth_retirement || "
-            "jsonb_build_object('resumed_credential_revision',%s::text) WHERE id=%s "
-            "AND last_permanent_reject_reason=%s AND harness_auth_retirement=%s::jsonb",
-            (revision, agent_id, HALT_REASON_HARNESS_AUTH, Jsonb(receipt)),
+        return await clear_verified_harness_auth_halt(
+            conn, agent_id, revision=revision, expected_retirement=receipt
         )
-        if changed.rowcount != 1:
-            return False
-        await clear_permanent_reject_halt(cur, agent_id)
-    return True
 
 
 def _isolated_revision(receipt: object, harness: str, machine: str) -> str | None:

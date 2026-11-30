@@ -13,6 +13,7 @@ from typing import Final, LiteralString
 
 import psycopg
 from psycopg.rows import class_row
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from base.agents.incarnation.write_lease import runtime_write_is_current
@@ -241,17 +242,18 @@ async def admit_pending_wake_locked(conn: AsyncConnectionLike, agent_id: int) ->
 # meiva:note
 # The streak, reason, cutoff and breaker-owned until-human window leave together.
 # The stranded-wake cooldown belongs to another writer and survives this reset.
+# Authentication clears with the exact verified retirement receipt under the owner's lock.
 _CLEAR_PERMANENT_REJECT_HALT: LiteralString = (
     "UPDATE agents_meta SET permanent_reject_streak = 0, "
     "last_permanent_reject_reason = NULL, recovery_halted_at = NULL, "
     "wake_suppressed_until = CASE WHEN wake_suppress_reason = %s THEN NULL "
     "ELSE wake_suppressed_until END, "
     "wake_suppress_reason = CASE WHEN wake_suppress_reason = %s THEN NULL "
-    "ELSE wake_suppress_reason END "
-    "WHERE id = %s"
+    "ELSE wake_suppress_reason END"
 )
 _CLEAR_RETRYABLE_HALT: LiteralString = (
-    _CLEAR_PERMANENT_REJECT_HALT + " AND last_permanent_reject_reason IS DISTINCT FROM %s"
+    _CLEAR_PERMANENT_REJECT_HALT
+    + " WHERE id = %s AND last_permanent_reject_reason IS DISTINCT FROM %s"
 )
 
 
@@ -281,7 +283,7 @@ def clear_permanent_reject_halt_sync(cur: psycopg.Cursor, agent_id: int) -> None
 
 async def clear_preparation_import_halt(conn: AsyncConnectionLike, agent_id: int) -> None:
     _ = await conn.execute(
-        _CLEAR_PERMANENT_REJECT_HALT + " AND last_permanent_reject_reason = %s",
+        _CLEAR_PERMANENT_REJECT_HALT + " WHERE id = %s AND last_permanent_reject_reason = %s",
         (
             SUPPRESS_REASON_PERMANENT_REJECT,
             SUPPRESS_REASON_PERMANENT_REJECT,
@@ -289,3 +291,22 @@ async def clear_preparation_import_halt(conn: AsyncConnectionLike, agent_id: int
             HALT_REASON_PREPARATION_IMPORT,
         ),
     )
+
+
+async def clear_verified_harness_auth_halt(
+    conn: AsyncConnectionLike, agent_id: int, *, revision: str, expected_retirement: object
+) -> bool:
+    changed = await conn.execute(
+        _CLEAR_PERMANENT_REJECT_HALT + ", harness_auth_retirement = harness_auth_retirement || "
+        "jsonb_build_object('resumed_credential_revision',%s::text) WHERE id=%s "
+        "AND last_permanent_reject_reason=%s AND harness_auth_retirement=%s::jsonb",
+        (
+            SUPPRESS_REASON_PERMANENT_REJECT,
+            SUPPRESS_REASON_PERMANENT_REJECT,
+            revision,
+            agent_id,
+            HALT_REASON_HARNESS_AUTH,
+            Jsonb(expected_retirement),
+        ),
+    )
+    return changed.rowcount == 1
