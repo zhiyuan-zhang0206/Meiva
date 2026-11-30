@@ -20,10 +20,16 @@ The daemon supplies `HostPolicy` (`agent_host/runtime.py`) explicitly: admission
 capacity is read at construction, cache limits at each eviction, and the model
 and override readers at the existing admission, slice and runtime-build boundaries.
 The same process `ConfigBoot` supplies the live default reader, operation-time
-clock factory and handoff note inputs. Cold build, database recovery and turn
-settlement consume a built-in agent's claimed chat rows through `consume_claimed_inbounds`
-without reading history. A row claimed for an external harness is not consumed there: the next
-harness turn reconciles it against the harness's durable record.
+clock factory and handoff note inputs.
+
+On the pre-lease schema, Native completion consumes claimed chats in the
+transaction that parks the original owner. A checkpointed abort or a lifecycle
+release consumes outstanding legacy claims with an unknown execution result.
+Cold admission reconciles claims left by an unclassified crash before resuming
+work. With a write lease, Native publishes row and attempt verdicts with the
+checkpoint and recovers retired attempts from checkpoint evidence. External
+harnesses reconcile their inputs against their own durable records.
+
 The process entry owns one captured code image and one `ProcessDbGate` for its
 database factory, workload pool and control pool. Host logging and the plugin
 installation capture that same ClientSet producer; the heartbeat alert and

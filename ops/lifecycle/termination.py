@@ -17,6 +17,7 @@ from base.agents.inbox.termination_notice import (
 from base.agents.inbox.wake import publish_inbound_wake
 from base.agents.incarnation.lifecycle_commands import (
     CLOSE_NATIVE_FOREGROUND_STOPS,
+    CONSUME_LEGACY_NATIVE_CLAIMS,
     KILL_ALL_SHELL_SESSIONS,
 )
 from base.agents.messages.envelope import validate_source
@@ -301,6 +302,7 @@ def force_terminate_with_notice(
         )
         if old_status is not AgentStatus.TERMINATED:
             cur.execute(CLOSE_NATIVE_FOREGROUND_STOPS, ("fenced", agent_id))
+            cur.execute(CONSUME_LEGACY_NATIVE_CLAIMS, (True, agent_id, True))
         # meiva:note
         # Carry the existing preserving-restart intent only across this write.
         # Keep the terminate command intact: it fences pre-restart chat from
