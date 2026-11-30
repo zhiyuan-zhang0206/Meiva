@@ -66,6 +66,7 @@ from base.lm.harness.session import (
     SessionClosedError,
     SessionTotals,
 )
+from base.lm.harness.session.acp.frames import session_update
 from base.lm.harness.session.transcript.record_file import RecordPrefix
 from base.log import logger
 
@@ -174,7 +175,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._transport, self._model = transport, self.config.model
         self._emit(SessionStarted(session_id, self._model, str(self.config.cwd)))
         self._bind()
-        for frame in transport.buffered_events():
+        for frame in transport.acp.buffered_events():
             self._handle(transport, frame)
         self._reader = self._spawn(self._read_loop(transport, generation))
         _ = self._spawn(self._watch(transport, generation))
@@ -341,7 +342,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
     ) -> None:
         if not starts_turn:
             self._schedules = self._schedules.release_silence_floor(turn.ticket.turn_id)
-        request = transport.next_request_id()
+        request = transport.acp.next_request_id()
         turn.prior_timers[entry.key] = self._schedules.timer_ids
         turn.register_request(
             request, entry.key, accepted_input_watermark=entry.accepted_input_watermark
@@ -354,7 +355,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             log_prompt(self._home, self._session_id, entry.key, blocks)
             self._ledger = self._ledger.scoped(entry.key, turn.ticket.turn_id)
 
-        transport.prompt(request, blocks, before_write=writing)
+        transport.acp.prompt(request, blocks, before_write=writing)
         if starts_turn:
             self._emit(
                 TurnStarted(turn.ticket.turn_id, TurnOrigin.INPUT, (entry.key,), self.generation)
@@ -453,12 +454,11 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         if method is None and type(request) is int:
             self._handle_result(request, payload)
         elif method == "session/update" and is_object_dict(params):
-            update = params.get("update")
-            if params.get("sessionId") == self._session_id and is_object_dict(update):
+            if (update := session_update(payload, self._session_id)) is not None:
                 self._handle_update(update)
         elif isinstance(request, (int, str)):
             if method != "session/request_permission" or not is_object_dict(params):
-                transport.respond_error(request)
+                transport.acp.respond_error(request)
                 return
             if (ticket := self._active) is not None and params.get("sessionId") == self._session_id:
                 call = params.get("toolCall")
@@ -672,7 +672,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
     async def _watch(self, transport: AgyTransport, generation: int) -> None:
         while self._transport is transport and self._ledger.accepts(generation):
             await self._clock.asleep(TRANSCRIPT_POLL_SECONDS)
-            if self._transport is not transport or not await transport.watch_stdout():
+            if self._transport is not transport or not await transport.acp.watch_stdout():
                 return
             transport.observe_children()
             if (error := self._watch_output()) is not None:

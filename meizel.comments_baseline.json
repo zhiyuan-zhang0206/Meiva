@@ -922,7 +922,7 @@
   "base/lm/harness/antigravity/transcript/__init__.py": 1,
   "base/lm/harness/antigravity/transcript/text.py": 3,
   "base/lm/harness/antigravity/transcript/window.py": 3,
-  "base/lm/harness/antigravity/transport.py": 4,
+  "base/lm/harness/antigravity/transport.py": 1,
   "base/lm/harness/base_session.py": 21,
   "base/lm/harness/bridge.py": 23,
   "base/lm/harness/cancel.py": 7,

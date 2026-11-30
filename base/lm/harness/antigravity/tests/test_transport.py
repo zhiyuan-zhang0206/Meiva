@@ -16,7 +16,7 @@ from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.tests.fake_agy import declare_child
 from base.lm.harness.antigravity.tests.support import Harness, seed_replay_history, start
 from base.lm.harness.antigravity.transcript.snapshot import transcript_path
-from base.lm.harness.antigravity.transport import MAX_FRAME_BYTES, AgyTransport
+from base.lm.harness.antigravity.transport import AgyTransport
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.events import (
     AssistantText,
@@ -31,6 +31,7 @@ from base.lm.harness.events import (
     Usage,
 )
 from base.lm.harness.process import PsutilChildProbe
+from base.lm.harness.session.acp.transport import MAX_FRAME_BYTES
 from base.log import add_sink, logger
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
@@ -165,10 +166,10 @@ async def test_stdout_assembles_large_and_unterminated_frames(
     try:
         assert await transport.open_session(resume=None) == "conv-frames"
         async with asyncio.timeout(5):
-            frames = [frame async for frame in transport.events()]
+            frames = [frame async for frame in transport.acp.events()]
         if overflow:
             assert frames == []
-            assert any("stream line exceeded" in line for line in transport.stderr_tail)
+            assert any("stream line exceeded" in line for line in transport.acp.stderr_tail)
         else:
             assert frames == [
                 {"jsonrpc": "2.0", "method": "test/blob", "params": ["x" * (10 * 1024**2)]},
@@ -191,8 +192,8 @@ async def test_close_recovers_an_unsampled_child_that_created_its_own_session(
     await transport.start()
     try:
         assert await transport.open_session(resume=None) == "conv-acp"
-        transport.prompt(
-            transport.next_request_id(),
+        transport.acp.prompt(
+            transport.acp.next_request_id(),
             [{"type": "text", "text": "eof"}],
             before_write=lambda: None,
         )

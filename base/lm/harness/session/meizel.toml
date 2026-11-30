@@ -1,6 +1,7 @@
-exports = ["evidence", "failure.py", "transcript"]
+exports = ["acp", "evidence", "failure.py", "transcript"]
 
 [uses]
+"acp" = ["__init__.py"]
 "evidence" = ["transcript"]
 "__init__.py" = ["background.py", "turn.py", "vocabulary.py"]
 "background.py" = []
