@@ -6,11 +6,13 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from io import BytesIO
+from itertools import chain
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
+from zstandard import ZstdError
 
 from base.host.atomic_io import write_text_atomic
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -27,12 +29,13 @@ from base.lm.harness.session.evidence.fork import (
     bounded_record,
     digest,
     object_rows,
-    source_probe_rows,
 )
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES, decode_zstd_record
 
 Call = Callable[[str, JsonObject], Awaitable[JsonObject]]
 _PAGE_SIZE = 32
 _MAX_PAGES = 512
+_MAX_SOURCE_ROLLOUTS = 32
 
 
 def fork_thread_request(source_thread_id: str, *, cwd: str) -> tuple[str, JsonObject]:
@@ -296,22 +299,105 @@ def _unique_rollout(home: Path, thread: str) -> Path | None:
     return path
 
 
-def fork_source_available(environ: Mapping[str, str], source: str) -> bool:
-    if str(UUID(source)) != source:
-        return False
-    path = _unique_rollout(codex_home(environ), source)
-    if path is None:
-        return False
-    header = next(source_probe_rows(path), None)
-    if header is None:
-        return False
-    payload = header.get("payload")
-    return (
-        header.get("type") == "session_meta"
-        and is_object_dict(payload)
-        and payload.get("id") == source
-        and payload.get("session_id") in (None, source)
+def _source_rollout(home: Path, thread: str, *, ancestor: bool) -> Path | None:
+    active = _unique_rollout(home, thread)
+    sessions = home / "sessions"
+    archived = home / "archived_sessions"
+    matches = chain(
+        (active,) if active is not None else (),
+        sessions.glob(f"*/*/*/rollout-*{thread}.jsonl.zst"),
+        archived.glob(f"rollout-*{thread}.jsonl"),
+        archived.glob(f"rollout-*{thread}.jsonl.zst"),
     )
+    path = next(matches, None)
+    if next(matches, None) is not None:
+        raise CloneUnknownError("clone_unknown: multiple rollouts name the same Codex source")
+    return path if ancestor else active
+
+
+def _compressed_source_header(
+    path: Path, budget: int, cutoff: int
+) -> tuple[dict[str, object], int]:
+    with path.open("rb") as stream:
+        packed = stream.read(budget)
+    remaining = budget - len(packed)
+    if remaining <= 0:
+        raise CloneUnknownError("clone_unknown: compressed Codex ancestor exceeds the read budget")
+    try:
+        data = decode_zstd_record(packed, remaining)
+    except ZstdError as exc:
+        raise CloneUnknownError("clone_unknown: unreadable compressed Codex ancestor") from exc
+    line_end = data.find(b"\n") + 1
+    if not 0 < line_end <= cutoff <= len(data) or data[cutoff - 1 : cutoff] != b"\n":
+        raise CloneUnknownError("clone_unknown: invalid compressed Codex history cutoff")
+    return object_rows(data[:line_end])[0], remaining - len(data)
+
+
+def _source_header(path: Path, budget: int, cutoff: int) -> tuple[dict[str, object], int]:
+    if not path.is_file() or budget <= bool(cutoff):
+        raise CloneUnknownError("clone_unknown: unreadable Codex source rollout")
+    if path.suffix == ".zst":
+        return _compressed_source_header(path, budget, cutoff)
+    with path.open("rb") as stream:
+        line = stream.readline(budget - bool(cutoff))
+        if not line.endswith(b"\n"):
+            raise CloneUnknownError("clone_unknown: incomplete or oversized Codex source header")
+        if cutoff:
+            _ = stream.seek(cutoff - 1)
+            if cutoff < len(line) or stream.read(1) != b"\n":
+                raise CloneUnknownError("clone_unknown: invalid Codex history cutoff")
+    return object_rows(line)[0], budget - len(line) - bool(cutoff)
+
+
+class _HistoryBase(BaseModel):
+    model_config = ConfigDict(strict=True)
+    thread_id: str
+    end_ordinal_exclusive: int
+    end_byte_offset: int
+
+
+def fork_source_available(environ: Mapping[str, str], source: str) -> bool:
+    home = codex_home(environ)
+    seen: set[str] = set()
+    remaining, cutoff = MAX_BLOCK_BYTES, 0
+    # meiva:link base/lm/harness/docs/fork.md
+    for _ in range(_MAX_SOURCE_ROLLOUTS):
+        if source in seen or str(UUID(source)) != source:
+            return False
+        path = _source_rollout(home, source, ancestor=bool(seen))
+        if path is None:
+            return False
+        header, remaining = _source_header(path, remaining, cutoff)
+        base = _source_history_base(header, source, ancestor=bool(seen))
+        if base is None:
+            return True
+        seen.add(source)
+        source, cutoff = base.thread_id, base.end_byte_offset
+    return False
+
+
+def _source_history_base(
+    header: dict[str, object], source: str, *, ancestor: bool
+) -> _HistoryBase | None:
+    payload = header.get("payload")
+    if (
+        header.get("type") != "session_meta"
+        or not is_object_dict(payload)
+        or payload.get("id") != source
+        or payload.get("session_id") not in (None, source)
+    ):
+        raise CloneUnknownError("clone_unknown: Codex source header has another identity")
+    base = payload.get("history_base")
+    if (ancestor or base is not None) and payload.get("history_mode") != "paginated":
+        raise CloneUnknownError("clone_unknown: Codex history references a non-paginated rollout")
+    if base is None:
+        return None
+    link = _HistoryBase.model_validate(base)
+    if not 0 < link.end_byte_offset <= MAX_CLONE_RECORD_BYTES or not (
+        0 < link.end_ordinal_exclusive == header.get("ordinal")
+    ):
+        raise CloneUnknownError("clone_unknown: invalid Codex history reference")
+    return link
 
 
 def _child_rollout(home: Path, receipt: _ForkReceipt) -> Path | None:

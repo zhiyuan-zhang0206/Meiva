@@ -47,7 +47,8 @@ def test_transfer_refuses_an_unsealed_external_fork(
     paths.workspace_path(two_runners.home_a, child).mkdir(parents=True)
 
     response = two_runners.client.post(
-        f"/api/agents/{child}/transfer", json={"to_machine": "runner-b"}
+        f"/api/agents/{child}/transfer",
+        json={"to_machine": "runner-b", "operation_key": "unsealed-external-fork"},
     )
 
     assert response.status_code == 409, response.text

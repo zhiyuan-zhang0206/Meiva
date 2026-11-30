@@ -6,6 +6,7 @@ from shutil import copyfile
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from zstandard import ZstdCompressor
 
 from base.api_contracts.agent_contract import Harness, HarnessBilling
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
@@ -94,6 +95,19 @@ def _harness(conn: psycopg.Connection, agent_id: int) -> str:
         row = cur.fetchone()
     assert row is not None
     return row[0]
+
+
+def _install_paginated_ancestor(fixtures: Path, rollouts: Path, history_mode: str) -> None:
+    if history_mode not in ("paginated_fork", "compressed_ancestor"):
+        return
+    root = fixtures / "basic/rollout.jsonl"
+    ancestor = rollouts / "rollout-2026-11-12T08-56-26-01a1cef8-fc70-77a0-a68c-ed481c6ed343.jsonl"
+    if history_mode == "compressed_ancestor":
+        _ = ancestor.with_suffix(".jsonl.zst").write_bytes(
+            ZstdCompressor().compress(root.read_bytes())
+        )
+    else:
+        _ = copyfile(root, ancestor)
 
 
 def _agent_count(conn: psycopg.Connection) -> int:
@@ -415,7 +429,10 @@ class TestSpawnHarness:
         assert "no supported fork entry" in body["detail"]
         assert _agent_count(db_conn) == before
 
-    @pytest.mark.parametrize("history_mode", ["paginated", "legacy", None])
+    @pytest.mark.parametrize(
+        "history_mode",
+        ["paginated", "paginated_fork", "compressed_ancestor", "missing_ancestor", "legacy", None],
+    )
     def test_fork_of_a_same_machine_external_harness_checks_provider_source(
         self, db_conn: psycopg.Connection, unit_home: Path, history_mode: str | None
     ) -> None:
@@ -440,6 +457,11 @@ class TestSpawnHarness:
                 if history_mode == "legacy"
                 else ("01a1cef8-fc70-77a0-a68c-ed481c6ed343", "basic/rollout.jsonl")
             )
+            if history_mode in ("paginated_fork", "compressed_ancestor", "missing_ancestor"):
+                session_id, fixture = (
+                    "01a229bf-4000-7003-8f2b-d10e303519a3",
+                    "fork/paginated-rollout.jsonl",
+                )
             FileSessionRegistry(harness_sessions_dir(home=unit_home)).save(
                 SessionRecord(
                     source,
@@ -458,24 +480,27 @@ class TestSpawnHarness:
                 _ = copyfile(
                     fixtures / fixture, rollouts / f"rollout-2026-11-29T00-00-00-{session_id}.jsonl"
                 )
-                fork = _spawn(client, {"fork_from": source})
-                assert _harness(db_conn, fork) == "codex"
-                return
+                _install_paginated_ancestor(fixtures, rollouts, history_mode)
 
             before = _agent_count(db_conn)
             response = spawn_via_http(
                 client, {"spawner": "user", "fork_from": source}, key="stale-fork-locator"
             )
-            assert response.status_code == 409
+            children = db_conn.execute(
+                "SELECT id FROM agents_meta WHERE fork_source_agent_id = %s", (source,)
+            ).fetchall()
+            if history_mode not in (None, "missing_ancestor"):
+                assert response.status_code == 201, response.text
+                child = response.json()["id"]
+                assert _agent_count(db_conn) == before + 1
+                assert children == [(child,)]
+                return
+
+            assert response.status_code == 409, response.text
             assert response.json()["reason"] == "fork_source_empty"
             assert "no readable codex session" in response.json()["detail"]
             assert _agent_count(db_conn) == before
-            assert (
-                db_conn.execute(
-                    "SELECT id FROM agents_meta WHERE fork_source_agent_id = %s", (source,)
-                ).fetchall()
-                == []
-            )
+            assert children == []
 
     def test_fork_naming_another_harness_is_rejected(self, db_conn: psycopg.Connection) -> None:
         with gateway_test_client() as client:

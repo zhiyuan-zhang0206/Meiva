@@ -41,7 +41,6 @@ from base.lm.harness.wiring import BridgeRootValues, HarnessOtlp, harness_bridge
 from base.lm.registry import resolve_available_model
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
-from base.paths import workspace_dir
 from services.agent_runner.agent_host import TurnOutcome as TurnOutcome
 from services.agent_runner.agent_host.scheduling import stored_config
 

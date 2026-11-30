@@ -13,11 +13,15 @@ a mutable source. Without an explicit machine, External forks target the
 source machine and Native forks use the spawner's machine or the Gateway.
 For a new External request, the source runner returns the
 session ID from its local registry after checking the provider record on disk.
-The read-only check looks for the Codex rollout header or a Claude transcript
-message in the configured provider home. It uses the existing transcript
-window budget of 16 MiB to verify the first identity-bearing record without
-loading the history or opening the provider. A stale
-registry entry makes the request fail before any child row is written.
+The read-only check verifies a Claude transcript message or the Codex rollout
+header in the configured provider home. For Codex paginated history it follows
+`session_meta.history_base` through unique, identity-matching JSONL rollouts,
+including archived and compressed ancestors, and checks each referenced byte
+cutoff. The probe budgets 16 MiB across 32 rollouts, including both compressed
+and decoded bytes for compressed ancestors. Plain rollout cutoffs may reach
+the 256 MiB clone evidence limit. These bounds keep birth independent of source
+history size and cap the work on long or malformed chains. An unprovable chain
+or stale registry entry fails before any child row is written.
 The birth transaction locks the source and
 checks harness, machine, and placement revision. The row, pinned session ID,
 unique clone operation ID, audit and first `kind='fork'` identity inbound

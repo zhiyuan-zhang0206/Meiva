@@ -185,7 +185,7 @@ def _pack_source_export(
         harness_transfers=harness_transfers,
         harnesses_not_transferred=not_transferred,
     )
-    if _verify_export_fence(pool, request, local_machine=local_machine) != session_index:
+    if _verify_export_fence(pool, request, local_machine=local_machine) != fence:
         raise WorkspaceTransferConflictError("Source shell cut changed during export")
     return stream
 
@@ -279,7 +279,7 @@ def export_workspace_bundle(
     with runner.claim(request, "export") as (local, ticket):
         if not ticket.sealed:
             raise WorkspaceTransferConflictError("Source writer drain has not been acknowledged")
-        source_cut = _verify_export_fence(pool, request, local_machine=local_machine)
+        source_cut = _verify_export_fence(pool, request, local_machine=local_machine).session_index
         stream = local.read_export(ticket.transfer_id, limits=limits)
         if stream is None:
             if ticket.source_digest is not None:
