@@ -6,6 +6,12 @@ export function inspectStatisticsPath(agentId: number, hours?: number | null): s
   return withQuery(`/api/agents/${agentId}/inspect/statistics`, params);
 }
 
+export function backgroundTaskPath(agentId: number, taskId: string, cursor?: string): string {
+  const params = new URLSearchParams();
+  if (cursor !== undefined) params.set("cursor", cursor);
+  return withQuery(`/api/agents/${agentId}/inspect/background-tasks/${encodeURIComponent(taskId)}`, params);
+}
+
 export function agentShellPath(agentId: number, sessionId: number, lines?: number): string {
   const qs = lines != null ? `?lines=${lines}` : "";
   return `/api/agents/${agentId}/shell/${sessionId}${qs}`;

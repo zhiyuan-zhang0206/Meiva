@@ -54,7 +54,7 @@ describe("InspectorPanel desktop", () => {
     getAgentInspectStatistics.mockResolvedValue(fixture());
     render(<InspectorPanel agentId={1} />);
 
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
     const aside = screen.getByRole("complementary");
     const classes = aside.className.split(" ");
     expect(classes).toContain("flex");
@@ -72,7 +72,7 @@ describe("InspectorPanel desktop", () => {
     getAgentInspectStatistics.mockResolvedValue(fixture());
     render(<InspectorPanel agentId={1} />);
 
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
     fireEvent.keyDown(window, { key: "Escape" });
     expect(putSetting).not.toHaveBeenCalled();
   });
@@ -81,7 +81,7 @@ describe("InspectorPanel desktop", () => {
     getAgentInspectStatistics.mockResolvedValue(fixture());
     render(<InspectorPanel agentId={1} />);
 
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
     fireEvent.mouseDown(document.body);
     expect(putSetting).not.toHaveBeenCalled();
   });
@@ -104,7 +104,7 @@ describe("InspectorPanel mobile", () => {
     getAgentInspectStatistics.mockResolvedValue(fixture());
     render(<InspectorPanel agentId={1} />);
 
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
     const aside = screen.getByRole("complementary");
     expect(aside.className.split(" ")).toEqual(
       expect.arrayContaining(["h-full", "w-full", "flex"]),
@@ -144,7 +144,7 @@ describe("InspectorPanel mobile", () => {
       </>,
     );
 
-    await waitFor(() => expect(screen.getAllByText("Persistent shells")).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText("Background Tasks")).toHaveLength(2));
     expect(getAgentInspectStatistics).toHaveBeenCalledOnce();
     expect(getAgentInspectLive).toHaveBeenCalledOnce();
   });
@@ -209,7 +209,7 @@ describe("InspectorPanel manual refresh", () => {
   it("the Activity refresh re-fires only the windowed statistics read", async () => {
     getAgentInspectStatistics.mockResolvedValue(fixture());
     render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
     const statsCallsAfterOpen = getAgentInspectStatistics.mock.calls.length;
     const liveCallsAfterOpen = getAgentInspectLive.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Refresh cost and activity" }));
@@ -258,11 +258,11 @@ describe("InspectorPanel section layout", () => {
       useTimelineStore.getState().applyTokenUsage(109_600, 0, 1_000_000, 374_000, 512_000);
     });
     render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
     await waitFor(() => expect(screen.getByText("Schedules")).toBeTruthy());
     await waitFor(() => expect(screen.getByText("Context")).toBeTruthy());
 
-    const shells = screen.getByText("Persistent shells");
+    const shells = screen.getByText("Background Tasks");
     const schedules = screen.getByText("Schedules");
     const liveness = screen.getByText("Liveness");
     const configOverlay = screen.getByText("Configuration");

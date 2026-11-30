@@ -28,8 +28,8 @@ import {
   ConfigOverlaySection,
   LivenessSection,
   SchedulesSection,
-  ShellsSection,
 } from "./inspector-live-sections";
+import { BackgroundTasksSection } from "./background-tasks-section";
 import { useApi } from "@/lib/transport/transport-context";
 
 function matchesInspectWindow(
@@ -80,7 +80,7 @@ export function InspectorPanel({ agentId }: { agentId: number }) {
     : undefined;
 
   // meiva:note
-  // The Cost + Activity section header owns the panel's only manual refresh and its window picker. The refresh re-fires only the windowed statistics read; the picker re-scopes that same read and offers only cumulative-since-spawn (All), the last 5m, and the supported 1h / 24h / 7d windows. Neither control touches the current-state read, and a retention-clamped selection labels itself with the applied hours.
+  // The Cost + Activity section header owns the statistics refresh and its window picker. The refresh re-fires only the windowed statistics read; the picker re-scopes that same read and offers only cumulative-since-spawn (All), the last 5m, and the supported 1h / 24h / 7d windows. Neither control touches the current-state read, and a retention-clamped selection labels itself with the applied hours.
   // meiva:link ui/web/src/docs/frontend-components/inspector/queries-and-refresh.md
   const refreshCostActivity = useCallback(() => {
     void windowedQuery.refetch();
@@ -137,7 +137,7 @@ export function InspectorPanel({ agentId }: { agentId: number }) {
             )}
             {liveData && (
               <>
-                <ShellsSection inspect={liveData} />
+                <BackgroundTasksSection key={agentId} inspect={liveData} />
                 <SchedulesSection inspect={liveData} />
               </>
             )}

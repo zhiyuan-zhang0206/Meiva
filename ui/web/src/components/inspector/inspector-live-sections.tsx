@@ -6,7 +6,6 @@ import {
   CalendarClock,
   HeartPulse,
   SlidersHorizontal,
-  Terminal,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
@@ -17,9 +16,8 @@ import type {
   AgentInspectLive,
   HeartbeatInfo,
   InspectorScheduleInfo,
-  ShellInfo,
 } from "@/lib/contracts/types";
-import { formatRelative, formatUptime } from "@/lib/format/time";
+import { formatRelative } from "@/lib/format/time";
 import { useNow } from "@/lib/format/now/use-now";
 import { useTimeFormat } from "@/lib/format/use-time-format";
 import { cn } from "@/lib/format/utils";
@@ -27,80 +25,6 @@ import { harnessLabel } from "@/lib/harness/harness";
 import { useWallNow } from "@/lib/transport/transport-context";
 
 import { formatInterval, InspectReadError } from "./inspector-cost-section";
-
-export function ShellsSection({ inspect }: { inspect: AgentInspectLive }) {
-  const { shells } = inspect;
-  const now = useNow(1_000, useWallNow());
-  const t = useTranslations("inspector");
-  if (inspect.shells_available === true && shells.length === 0) return null;
-
-  return (
-    <Section
-      icon={<Terminal className="size-3" />}
-      title={t("sectionShells")}
-      badge={inspect.shells_available === true ? String(shells.length) : "?"}
-    >
-      {inspect.shells_available !== true ? (
-        <p className="font-mono text-[10.5px] text-muted-foreground">Shell observation unavailable</p>
-      ) : (
-        <ul className="space-y-1">
-          {shells.map((s) => (
-            <ShellRow key={s.id} agentId={inspect.agent_id} shell={s} now={now} />
-          ))}
-        </ul>
-      )}
-    </Section>
-  );
-}
-
-function ShellRow({
-  agentId,
-  shell,
-  now,
-}: {
-  agentId: number;
-  shell: ShellInfo;
-  now: Date;
-}) {
-  const t = useTranslations("inspector");
-  const validAgent = Number.isFinite(agentId) && agentId >= 0;
-  const validShell = Number.isFinite(shell.id) && shell.id >= 0;
-  const createdMs = shell.created_at != null ? new Date(shell.created_at).getTime() : NaN;
-  const runtimeSeconds =
-    Number.isFinite(createdMs)
-      ? Math.max(0, Math.floor((now.getTime() - createdMs) / 1000))
-      : shell.uptime_seconds;
-  const rowClass =
-    "flex items-center gap-2 rounded border border-black/[0.06] dark:border-white/[0.08] bg-sidebar-accent/40 dark:bg-[#33322C] px-2.5 py-1.5 font-mono text-[11px] leading-[16px]";
-  const content = (
-    <>
-      <span className="tabular-nums text-muted-foreground">#{shell.id}</span>
-      <span className="truncate text-foreground dark:text-[#f0ede7]">{shell.name ?? t("unnamed")}</span>
-      <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
-        {formatUptime(runtimeSeconds)}
-      </span>
-    </>
-  );
-
-  if (!validAgent || !validShell) {
-    return (
-      <li>
-        <span className={rowClass}>{content}</span>
-      </li>
-    );
-  }
-
-  return (
-    <li>
-      <Link
-        href={`/shell/${agentId}/${shell.id}`}
-        className={`${rowClass} hover:bg-sidebar-accent`}
-      >
-        {content}
-      </Link>
-    </li>
-  );
-}
 
 type InspectorKey = Parameters<ReturnType<typeof useTranslations<"inspector">>>[0];
 

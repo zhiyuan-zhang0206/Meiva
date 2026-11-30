@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from opentelemetry import metrics
 from psycopg import Error as DatabaseError
 from psycopg.errors import QueryCanceled
@@ -32,13 +32,22 @@ from gateway.inspect import _metrics, neighbors
 from gateway.inspect._cache import InspectCacheFullError, InspectQueryCache
 from gateway.inspect._heartbeat import HeartbeatCadence, HeartbeatState
 from gateway.inspect._live import db_rows_blocking, project_heartbeat
+from gateway.inspect.background_tasks import (
+    SubagentInspection,
+    list_subagents,
+    project_background_work,
+    shell_task,
+)
 from gateway.inspect.schemas import (
     AgentCost,
     AgentInspectLive,
     AgentInspectStatistics,
+    BackgroundTaskUnavailable,
     HeartbeatLastPause,
     NeighborRow,
     NeighborsResponse,
+    ShellTaskDetail,
+    SubagentOutputPage,
 )
 from gateway.schemas.stats import StatsWindowHours
 from ops.cluster import rpc as cluster_rpc
@@ -93,7 +102,7 @@ def _shell_ttls_blocking(pool: ConnectionPool, agent_id: int) -> dict[int, datet
     no shell TTL; page and schedule sessions have their own lifecycle.
     """
     with pool.connection() as conn, conn.cursor() as cur:
-        cur.execute(
+        _ = cur.execute(
             "SELECT session_id, expires_at FROM agent_shell_ttls WHERE agent_id = %s",
             (agent_id,),
         )
@@ -192,6 +201,81 @@ async def _inspect_rows_cached_async(
         raise HTTPException(status_code=503, detail="inspect query queue is full") from exc
 
 
+def subagent_inspection() -> SubagentInspection | None:
+    return None
+
+
+_SubagentOwner = Annotated[SubagentInspection | None, Depends(subagent_inspection)]
+
+
+@dataclass(frozen=True)
+class _TaskPlacement:
+    machine: str
+
+
+def _task_placement(pool: ConnectionPool, agent_id: int) -> _TaskPlacement:
+    with pool.connection() as conn:
+        row = query_one(
+            conn, _TaskPlacement, "SELECT machine FROM agents_meta WHERE id = %s", (agent_id,)
+        )
+    if row is None:
+        raise HTTPException(status_code=404, detail="agent not found")
+    return row
+
+
+async def _shell_task_detail(
+    request: Request, agent_id: int, machine: str, task_id: str
+) -> ShellTaskDetail | BackgroundTaskUnavailable:
+    state = gateway_state(request)
+    shells, reachable = await _probe_agent_shells(
+        state.db, agent_id, machine, state.db_pool, rpc=gateway_rpc(request)
+    )
+    if not reachable:
+        return BackgroundTaskUnavailable(reason="offline")
+    shell = next((shell for shell in shells if f"shell:{shell.id}" == task_id), None)
+    if shell is None:
+        raise HTTPException(status_code=404, detail="background task not found")
+    if shell.expires_at is not None and shell.expires_at <= gateway_clock(request).now():
+        return BackgroundTaskUnavailable(reason="expired")
+    return ShellTaskDetail(task=shell_task(shell), shell_session_id=shell.id)
+
+
+@router.get("/api/agents/{agent_id}/inspect/background-tasks/{task_id}")
+async def get_background_task(
+    agent_id: int,
+    task_id: Annotated[str, Path(pattern=r"^(shell:[0-9]{1,19}|subagent:[A-Za-z0-9_-]{1,128})$")],
+    request: Request,
+    response: Response,
+    owner: _SubagentOwner,
+    cursor: Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_-]{1,128}$")] = None,
+) -> ShellTaskDetail | SubagentOutputPage | BackgroundTaskUnavailable:
+    response.headers["Cache-Control"] = "no-store"
+    state = gateway_state(request)
+    placement = await asyncio.to_thread(_task_placement, state.db_pool, agent_id)
+    if task_id.startswith("shell:"):
+        if cursor is not None:
+            raise HTTPException(status_code=422, detail="shell details do not use a cursor")
+        return await _shell_task_detail(request, agent_id, placement.machine, task_id)
+
+    snapshot = await list_subagents(
+        owner, agent_id, placement.machine, timeout_s=_SHELL_PROBE_TIMEOUT_S
+    )
+    if snapshot.state != "available":
+        return BackgroundTaskUnavailable(reason=snapshot.state)
+    task = next((task for task in snapshot.tasks if task.task_id == task_id), None)
+    if task is None:
+        raise HTTPException(status_code=404, detail="background task not found")
+    if not task.inspectable or owner is None:
+        return BackgroundTaskUnavailable(reason="unsupported")
+    try:
+        return await asyncio.wait_for(
+            owner.read_task(agent_id, placement.machine, task_id, cursor),
+            timeout=_INSPECT_RESPONSE_TIMEOUT_S,
+        )
+    except TimeoutError:
+        return BackgroundTaskUnavailable(reason="offline")
+
+
 # meiva:note
 # Cheap current-state half of the inspector panel.
 #
@@ -200,15 +284,18 @@ async def _inspect_rows_cached_async(
 # queries. Unknown agents return 404; shell probe failures report
 # shells_available=False. No part of this response is cached.
 @router.get("/api/agents/{agent_id}/inspect/live", response_model=AgentInspectLive)
-async def get_agent_inspect_live(agent_id: int, request: Request) -> AgentInspectLive:
+async def get_agent_inspect_live(
+    agent_id: int, request: Request, owner: _SubagentOwner
+) -> AgentInspectLive:
     pool = gateway_state(request).db_pool
     heartbeat = gateway_config(request).heartbeat
     db = await asyncio.to_thread(db_rows_blocking, pool, agent_id)
-    shells, last_pause = await asyncio.gather(
+    shells, last_pause, subagents = await asyncio.gather(
         _probe_agent_shells(
             gateway_state(request).db, agent_id, db.machine, pool, rpc=gateway_rpc(request)
         ),
         asyncio.to_thread(_heartbeat_last_pause, pool, agent_id, now=gateway_clock(request).now()),
+        list_subagents(owner, agent_id, db.machine, timeout_s=_SHELL_PROBE_TIMEOUT_S),
     )
     return AgentInspectLive(
         agent_id=agent_id,
@@ -219,6 +306,7 @@ async def get_agent_inspect_live(agent_id: int, request: Request) -> AgentInspec
         spawned_at=db.spawned_at,
         shells=shells[0],
         shells_available=shells[1],
+        background_work=project_background_work(shells, subagents),
         schedules=db.schedules,
         observation=db.observation,
         config_overlay=db.config_overlay,
@@ -301,7 +389,7 @@ class _SpawnedRow:
 def _statistics_spawned_at(pool: ConnectionPool, agent_id: int) -> datetime:
     """Read the immutable lifecycle origin without loading a live snapshot."""
     with pool.connection(timeout=1.0) as conn:
-        conn.execute("SET LOCAL statement_timeout = '2s'")
+        _ = conn.execute("SET LOCAL statement_timeout = '2s'")
         row = query_one(
             conn, _SpawnedRow, "SELECT spawned_at FROM agents_meta WHERE id = %s", (agent_id,)
         )
@@ -339,7 +427,7 @@ def get_agent_neighbors(
     404: agent_id does not exist (AgentNotFound -> handler returns 404 + reason).
     """
     with gateway_state(request).db_pool.connection() as conn, conn.cursor() as cur:
-        cur.execute("SELECT 1 FROM agents_meta WHERE id = %s", (agent_id,))
+        _ = cur.execute("SELECT 1 FROM agents_meta WHERE id = %s", (agent_id,))
         if cur.fetchone() is None:
             raise AgentNotFound(f"agent {agent_id} does not exist")
     display = gateway_config(request).display
@@ -361,7 +449,7 @@ def get_agent_neighbors(
     label_status: dict[int, tuple[str | None, str]] = {}
     if ids:
         with gateway_state(request).db_pool.connection() as conn, conn.cursor() as cur:
-            cur.execute(
+            _ = cur.execute(
                 """
                 SELECT t.id, t.label, m.status
                 FROM agents t

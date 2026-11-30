@@ -32,3 +32,23 @@ without retries, replacement snapshots, or cancellation of unrelated service wor
 Shell deadlines in `/inspect/live` and the shell monitor come only from
 `agent_shell_ttls`. Row-less page and schedule sessions render no shell TTL;
 their lifecycle is managed separately. Launch time never synthesizes a deadline.
+
+## Background Tasks
+
+`/inspect/live` adds a metadata-only `background_work` projection. Shell
+summaries come from the same owning runner probe as the legacy `shells`
+field. Schedules continue to come from the schedule owner and have their own
+section. The projection is independent of timeline and foreground state.
+
+`GET /api/agents/{agent_id}/inspect/background-tasks/{task_id}` resolves the
+current placement and checks task membership. Shell details return a locator
+for the existing shell capture route. A sub-agent owner may return one bounded
+page, a continuation cursor, or a typed availability result. The owner
+resolves cursors and records within the selected parent's scope. The Gateway
+accepts opaque IDs and cursors and never uses them as filesystem paths.
+
+The production Gateway currently reports sub-agent observation as
+`unsupported`. The isolated fixture supplies four runtimes' owner responses
+through the same route contract. Production sub-agent reads depend on the
+runtime owners exposing stable public task identities and scoped detail
+readers.

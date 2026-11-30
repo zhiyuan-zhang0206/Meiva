@@ -1970,6 +1970,83 @@
         }
       }
     },
+    "/api/agents/{agent_id}/inspect/background-tasks/{task_id}": {
+      "get": {
+        "summary": "Get Background Task",
+        "operationId": "get_background_task_api_agents__agent_id__inspect_background_tasks__task_id__get",
+        "parameters": [
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Agent Id"
+            }
+          },
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(shell:[0-9]{1,19}|subagent:[A-Za-z0-9_-]{1,128})$",
+              "title": "Task Id"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,128}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ShellTaskDetail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SubagentOutputPage"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BackgroundTaskUnavailable"
+                    }
+                  ],
+                  "title": "Response Get Background Task Api Agents  Agent Id  Inspect Background Tasks  Task Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/agents/{agent_id}/inspect/live": {
       "get": {
         "summary": "Get Agent Inspect Live",
@@ -8419,6 +8496,16 @@
             "type": "array",
             "title": "Shells"
           },
+          "background_work": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InspectorBackgroundWork"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "schedules": {
             "items": {
               "$ref": "#/components/schemas/InspectorScheduleInfo"
@@ -9320,6 +9407,175 @@
           "launch_unknown"
         ],
         "title": "AvailabilityReason"
+      },
+      "BackgroundTask": {
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "pattern": "^(shell|subagent):[A-Za-z0-9_-]{1,128}$",
+            "title": "Task Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "shell",
+              "subagent"
+            ],
+            "title": "Kind"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "waiting",
+              "completed",
+              "failed",
+              "cancelled",
+              "unknown"
+            ],
+            "title": "Status"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "harness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Harness"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "owner_turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Turn Id"
+          },
+          "keeps_session_alive": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keeps Session Alive"
+          },
+          "inspectable": {
+            "type": "boolean",
+            "title": "Inspectable"
+          },
+          "uptime_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Seconds"
+          },
+          "shell_session_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shell Session Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task_id",
+          "kind",
+          "status",
+          "label",
+          "inspectable"
+        ],
+        "title": "BackgroundTask"
+      },
+      "BackgroundTaskUnavailable": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "unavailable",
+            "title": "Kind",
+            "default": "unavailable"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "expired",
+              "offline",
+              "forbidden",
+              "unsupported"
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "BackgroundTaskUnavailable"
       },
       "Body_stage_upload_api_keyed_v1_agents__agent_id__uploads_staged_post": {
         "properties": {
@@ -11889,6 +12145,37 @@
         ],
         "title": "InboundKind",
         "description": "Legal values for inbound_messages.kind — in sync with the CHECK constraint in db/schema.sql.\n\nStrEnum lets the enum value be both a str (can be passed to SQL) and comparable\nto literals. The claim node's `match item.kind:` uses `case InboundKind.CHAT:`\nso pyright statically exhaustively checks (when a new kind is added but\ndispatch isn't synced, pyright reports \"unmatched\"). Same pattern as\n`base.api_contracts.agent_contract.AgentStatus(StrEnum)`."
+      },
+      "InspectorBackgroundWork": {
+        "properties": {
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/BackgroundTask"
+            },
+            "type": "array",
+            "title": "Tasks"
+          },
+          "shells_available": {
+            "type": "boolean",
+            "title": "Shells Available"
+          },
+          "subagents_state": {
+            "type": "string",
+            "enum": [
+              "available",
+              "offline",
+              "unsupported"
+            ],
+            "title": "Subagents State"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tasks",
+          "shells_available",
+          "subagents_state"
+        ],
+        "title": "InspectorBackgroundWork"
       },
       "InspectorScheduleInfo": {
         "properties": {
@@ -16797,6 +17084,30 @@
         ],
         "title": "ShellSessionsKill"
       },
+      "ShellTaskDetail": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "shell",
+            "title": "Kind",
+            "default": "shell"
+          },
+          "task": {
+            "$ref": "#/components/schemas/BackgroundTask"
+          },
+          "shell_session_id": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Shell Session Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task",
+          "shell_session_id"
+        ],
+        "title": "ShellTaskDetail"
+      },
       "SkillEnableUpdate": {
         "properties": {
           "name": {
@@ -17273,6 +17584,42 @@
           720
         ],
         "title": "StatsWindowHours"
+      },
+      "SubagentOutputPage": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "subagent",
+            "title": "Kind",
+            "default": "subagent"
+          },
+          "task": {
+            "$ref": "#/components/schemas/BackgroundTask"
+          },
+          "output": {
+            "type": "string",
+            "maxLength": 16384,
+            "title": "Output"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task",
+          "output"
+        ],
+        "title": "SubagentOutputPage"
       },
       "SuggestionFeedback": {
         "properties": {

@@ -50,7 +50,7 @@ describe("InspectorPanel metrics and durations", () => {
     );
     render(<InspectorPanel agentId={1} />);
 
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
     expect(screen.getByText("$0.0073")).toBeTruthy();
     expect(screen.getByText("7 unpriced")).toBeTruthy();
   });

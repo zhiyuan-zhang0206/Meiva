@@ -277,7 +277,7 @@ describe("InspectorPanel liveness (merged section, Task #1195)", () => {
     expect(screen.getByText("Machine")).toBeTruthy();
     expect(screen.getByText("test-host")).toBeTruthy();
     expect(screen.getByText("Status")).toBeTruthy();
-    expect(screen.getByText("Running")).toBeTruthy();
+    expect(within(screen.getByText("Liveness").closest("section")!).getByText("Running")).toBeTruthy();
   });
 
   it("orders the liveness cells birth → heartbeat → machine/status (task #3952)", async () => {
