@@ -1,7 +1,7 @@
 # Agent usage reports and budget reminders
 
 Use `scripts/agent_usage.py` from this skill's directory on Meiva's Python, with
-cluster database access. It is independent of Fleet and never terminates peers.
+cluster database access. It is independent of Fleet.
 Choose agents responsible for the work you intend to observe.
 
 ```sh
@@ -50,7 +50,7 @@ Run polling inside a watcher with an explicit lifetime timeout. Each poll
 re-discovers descendants. The script sends one reminder per recipient when
 recorded usage reaches a threshold, then exits. A failed send fails visibly;
 a partial delivery may need the agent to retry only the remaining recipients.
-Normal peer messages can wake a terminated recipient, so select recipients
+Normal peer messages wake idle recipients, so select recipients
 intentionally. Watchers are not automatically restarted; keep their session
 identity and recovery notes when the work needs continuity.
 

@@ -194,7 +194,7 @@ Poll `meiva.agents.get_status(tid)` and read the verdict with
 ("fetch issue #1 of this repo and print its title"), never "confirm the skill is
 listed" — listing proves the scan ran, not that the package works.
 
-Terminate the test agent when you are done with it.
+End the test turn. Hide the test agent if it appeared in the sidebar.
 
 ## 6. Read it and judge
 

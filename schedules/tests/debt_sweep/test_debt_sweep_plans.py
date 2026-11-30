@@ -167,9 +167,9 @@ def test_the_worker_label_defaults_unless_the_operator_names_one(
 
 
 def test_the_run_is_logged_with_its_day_scan_status_and_worker() -> None:
-    assert log_line(_SLOT, "2026-09-22", _OK, "resurrected", 12) == (
+    assert log_line(_SLOT, "2026-09-22", _OK, "messaged", 12) == (
         "[2026-09-21T22:30:00+00:00] debt-sweep-daily: 2026-09-22 \u2014 "
-        "scan=ok, resurrected worker 12"
+        "scan=ok, messaged worker 12"
     )
     assert "scan=failed, spawned worker 44" in log_line(_SLOT, "2026-09-22", _FAILED, "spawned", 44)
 

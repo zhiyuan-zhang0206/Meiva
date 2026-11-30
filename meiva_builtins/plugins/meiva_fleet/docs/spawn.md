@@ -2,11 +2,12 @@
 
 ## Responsibility
 
-Agent creation, copying, termination, restart, resurrection — dynamic member management for the fleet. spawn/fork/terminate/restart/resurrect, including the `label=` keyword, are `meiva.agents` **core** methods: the fleet plugin does not register or wrap them.
+The core SDK owns agent creation, messaging, visibility, interrupt and restart.
+The fleet plugin supplies coordination guidance.
 
 ## API
 
-### `meiva.agents.spawn(prompt=None, fork_from=None, machine=None, config_overlay=None, label=None) -> int`
+### `meiva.agents.spawn(prompt=None, fork_from=None, machine=None, config_overlay=None, label=None, display_to_user=False) -> int`
 
 Creates a new agent, returns its agent_id.
 
@@ -17,22 +18,13 @@ Creates a new agent, returns its agent_id.
 | `machine` | Target machine; omit = current machine (`meiva.self.MACHINE_SPEC.name`) |
 | `config_overlay` | Per-field config override, e.g. `{"llm_model": "...", "reasoning_effort": "..."}` (a model and its effort are named together; omit both to inherit the spawning agent's, and a fork inherits its source's); its `harness` key picks the runtime loop (`"meiva"` default, `"claude_code"`, `"codex"`, `"antigravity"`), the same key `restart` uses to switch it |
 | `label` | Initial role/name; omit = auto-named |
+| `display_to_user` | Whether the new agent appears in the sidebar |
 
 ### `meiva.agents.fork_from` (parameter of spawn, not a standalone function)
 
 `fork_from` is a parameter of `spawn`, not a standalone function. Pass the id of an existing agent, and the new agent will copy its full conversation state — suitable for splitting work: after the parent agent accumulates context, fork a child agent to continue a specific subtask.
 
-### `meiva.agents.terminate(agent_id: int, *, message: str | None = None, force: bool = False, kill_all_shell_sessions: bool = False) -> TerminateOutcome`
-
-Terminates an agent. A terminated agent is resurrected by any new message, including one from its own shell sessions or watchers.
-
-- Default: agent exits after completing the current turn
-- `message`: retain a final message for the next resurrection without another response
-- `force=True`: request interruption when a clean stop cannot progress
-- `kill_all_shell_sessions=True`: also kill every shell session the agent owns (watchers included), silently — right before a graceful termination applies, or at once for `force=True` / an already-terminated agent
-- Result: reads as the acceptance status string (`enqueued` / `already_terminated`); `enqueued` confirms acceptance, not exit or completion of owned work. It carries `shell_sessions`: what the shell-session kill did (`when` = `now` with the `killed` ids, or `at_exit`), or None when none was requested
-
-### `meiva.agents.restart(agent_id: int) -> RestartResult`
+### `meiva.agents.restart(agent_id: int, message: str) -> RestartResult`
 
 Restart agent process. Agent completes the current turn then restarts as a new process, keeping the same agent_id.
 
@@ -41,27 +33,14 @@ Restart agent process. Agent completes the current turn then restarts as a new p
 Interrupt the agent's running turn and tell it why. `message` is required. The agent is first told its turn was
 interrupted by you and then receives `message` as a chat from you, so it reads your reason before anything else.
 `interrupted` means a turn was running; `not_running` means there was none (the message is then delivered like
-`send_message`). Background work and shell sessions are not stopped; `terminate` ends the agent.
+`send_message`). Background work and shell sessions continue independently.
 
-### `meiva.agents.resurrect(agent_id: int, prompt: str) -> ResurrectResult`
+## Work and visibility
 
-Resurrect a terminated agent. The agent retains its previous conversation state and receives `prompt` to understand why it was woken.
-
-- `prompt` is required — lets the agent know the context
-- Returns `ALREADY_ALIVE` for an already alive agent
-- Raises `AgentNotFound` for a nonexistent agent_id
-
-## Lifecycle States
-
-```
-IDLING (unclaimed) ──claim──→ RUNNING ──→ IDLING
-                │              │           │
-                │
-                ↓ (fails)
-           TERMINATED ←── terminate (from any state)
-                │
-                └── resurrect ──→ IDLING (unclaimed; retains conversation state)
-```
+Agents move between working and idle. Workers report results and end the turn.
+`send_message` wakes an idle peer with follow-up. Set sidebar visibility with
+`hide` and `unhide`. Operators can reclaim runtime resources with
+`meiva agents release <id> [--hide]`.
 
 ## Typical Usage Patterns
 
@@ -94,6 +73,6 @@ child_id = meiva.agents.spawn(
 
 ## Relationship with Other Subsystems
 
-- [Neighbors — Inter-Agent Communication and Discovery](neighbors/neighbors.md) — spawn/fork/resurrect establish ties, terminate does not affect existing ties
+- [Neighbors — Inter-Agent Communication and Discovery](neighbors/neighbors.md) — spawn, fork and messaging establish ties
 - [meiva.self](../../../../meiva/self/README.md) — `set_label` changes the label after spawn
 - [meiva_fleet — Fleet Plugin Overview](meiva_fleet.md) — Overview

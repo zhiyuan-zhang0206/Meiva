@@ -129,9 +129,7 @@ def _scan(
 
 
 _SELF_EVOLUTION = (
-    DirectoryPage(
-        "self-evolution", None, (AgentRowSpec(90, "self-evolution", "terminated"),), None
-    ),
+    DirectoryPage("self-evolution", None, (AgentRowSpec(90, "self-evolution", "idling"),), None),
 )
 
 
@@ -147,12 +145,10 @@ def test_an_alerting_scan_wakes_the_agent_and_sends_the_daily_report(
     with serve_gateway(_SELF_EVOLUTION) as gateway, gateway.client() as client, use_client(client):
         run_daily_scan(_NOW, None, scan=scan)
 
-    [wake] = _requests(gateway.requests, "/resurrect")
-    assert wake.path == "/api/agents/90/resurrect"
-    assert str(wake.body["prompt"]).startswith("Daily scan ALERT (")
-    assert "bad runs\nwarn" in str(wake.body["prompt"])
-    [report] = _requests(gateway.requests, "/messages")
-    assert report.path == "/api/agents/228/messages"
+    [wake] = _requests(gateway.requests, "/api/agents/90/messages")
+    assert str(wake.body["content"]).startswith("Daily scan ALERT (")
+    assert "bad runs\nwarn" in str(wake.body["content"])
+    [report] = _requests(gateway.requests, "/api/agents/228/messages")
     assert str(report.body["content"]).endswith("\nbad runs")
     assert "scan rc=2" in capsys.readouterr().out
 
@@ -181,11 +177,11 @@ def test_a_scan_that_outlives_its_bound_is_cut_off_and_wakes_the_agent(
     with serve_gateway(_SELF_EVOLUTION) as gateway, gateway.client() as client, use_client(client):
         run_daily_scan(_NOW, None, scan=_scan("--sleep", "30", timeout=1))
 
-    [wake] = _requests(gateway.requests, "/resurrect")
-    assert wake.body["prompt"] == (
+    [wake] = _requests(gateway.requests, "/api/agents/90/messages")
+    assert wake.body["content"] == (
         "Daily scan timed out after 1s — check whether daily_scan.py is stuck."
     )
-    assert _requests(gateway.requests, "/messages") == []
+    assert _requests(gateway.requests, "/api/agents/228/messages") == []
 
 
 def test_a_missing_scan_script_wakes_the_agent_without_running_anything(
@@ -196,9 +192,9 @@ def test_a_missing_scan_script_wakes_the_agent_without_running_anything(
     with serve_gateway(_SELF_EVOLUTION) as gateway, gateway.client() as client, use_client(client):
         run_daily_scan(_NOW, None, scan=scan)
 
-    [wake] = _requests(gateway.requests, "/resurrect")
-    assert str(wake.body["prompt"]).startswith("Daily scan cannot run: daily_scan.py missing at")
-    assert _requests(gateway.requests, "/messages") == []
+    [wake] = _requests(gateway.requests, "/api/agents/90/messages")
+    assert str(wake.body["content"]).startswith("Daily scan cannot run: daily_scan.py missing at")
+    assert _requests(gateway.requests, "/api/agents/228/messages") == []
 
 
 _PROMPT = "Run the skill for this week."

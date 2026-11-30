@@ -178,8 +178,7 @@ permission question. Evaluation depth is selectable, but completion claims need
 supporting evidence. Budget and authority boundaries apply to every combination;
 this skill does not enforce a hard spending ceiling. When a usage reminder
 arrives, reassess the remaining work and budget: preserve results, prepare a
-handoff, narrow the next step, or ask for a changed budget as appropriate. A
-reminder does not automatically terminate peers or discard in-flight work.
+handoff, narrow the next step, or ask for a changed budget as appropriate. Preserve peer results and in-flight work when responding to a budget reminder.
 
 All collaborators are persistent peer agents. Worker, supervisor, reviewer, and
 orchestrator are roles assigned through context and configuration, not separate

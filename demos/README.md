@@ -69,7 +69,7 @@ demos/
 ## One completion protocol, two checkpoint signals
 
 Every worker in every dynamic workflow finishes the same way: **write the result
-file, then `meiva.self.terminate()` — silently**. No worker messages the orchestrator;
+file, then end the turn — silently**. No worker messages the orchestrator;
 N workers reporting individually would wake the orchestrator N times for N LLM turns.
 The orchestrator instead arms **checkpoints** — as few as one, at the places it
 actually wants to wake up — and each checkpoint reports a whole batch in one message.

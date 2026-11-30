@@ -9,9 +9,9 @@ Two kinds of thing can act on an agent from the outside. Keep them distinct.
 |---|---|---|
 | What it is | a prompt the model reads and reasons about | a control operation on the agent's process / state |
 | Defining test | **inserts a message** into the conversation | does **not** insert a message |
-| Examples | `/recap`, `/compact`, `/meiva-workflow` | stop, terminate, restart, fork, the compact button |
+| Examples | `/recap`, `/compact`, `/meiva-workflow` | interrupt, restart, fork, the compact button |
 | Where it lives | a built-in `meiva_builtins/commands/<name>.md` template or an active skill, expanded by `base/packages/composer_commands.py:expand_command` | a dedicated endpoint / button (e.g. `POST /api/agents/{id}/compact`) |
-| Source-neutral | yes — a peer agent can send it as a message | no — a peer acts via an SDK call (`meiva.agents.terminate(peer)`), not a message |
+| Source-neutral | yes — a peer agent can send it as a message | no — a peer acts via an SDK call (`meiva.agents.interrupt(peer, reason)`), not a message |
 
 The single line between them: **does it put a message in front of the model?**
 If yes, it is a Command; the model decides what to do with it. If no, it is a UI
@@ -23,10 +23,10 @@ event; it manipulates the agent without asking the model.
 events are never `/`-typed; they are buttons / controls.**
 
 This is the forward-looking half: do not make UI events (`/restart`,
-`/terminate`, ...) typeable. Two reasons:
+`/interrupt`, ...) typeable. Two reasons:
 
 1. **Source-neutrality breaks.** Commands are sendable agent-to-agent. A peer
-   sending `/terminate` *as a message* is meaningless — terminating a peer is an
+   sending `/interrupt` *as a message* is meaningless — interrupting a peer is an
    SDK call, not a message. UI events have no coherent message form.
 2. **It would fork the parser.** Routing some `/`-tokens to `expand_command` and
    others to an endpoint is exactly the kind of dispatch shim the small core

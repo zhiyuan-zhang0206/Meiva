@@ -141,6 +141,6 @@ async def test_claim_auto_resurrect_chat_batch_wakes_and_keeps_chat(
     assert cmd.update is not None
     assert cmd.update["halted"] is False
     contents = [str(m.content) for m in cast("list[AnyMessage]", cmd.update["messages"])]
-    assert any("You have been resurrected by user" in c for c in contents)
+    assert any("You were woken by user" in c for c in contents)
     assert any("are you there?" in c for c in contents)  # chat not swallowed
     assert not any("Termination was accepted" in c for c in contents)

@@ -24,7 +24,7 @@ FLEET_HANDOFF = HarnessContribution(
     ),
     discipline=(
         "Send assignments and progress with `meiva.agents.send_message`. When your work "
-        "is complete, `meiva.self.terminate(message=...)` reports to your nearest living ancestor.",
+        "is complete, send the result to your delegator and end the turn.",
     ),
 )
 
@@ -34,7 +34,7 @@ def fleet_self_section(_slices: AgentSlices, *, catalog: ModelCatalog) -> str:
     if _slices.prompt.user_delivery_mode == "sdk":
         return (
             "## Fleet\n\n"
-            "Send assignments and progress with `meiva.agents.send_message`. "
+            "Send assignments, progress and results with `meiva.agents.send_message`. "
             "Use `meiva.ui.ask` for user decisions and apply the core user-attention test "
             "before publishing information with `meiva.ui.publish`."
         )
@@ -49,9 +49,8 @@ def fleet_self_section(_slices: AgentSlices, *, catalog: ModelCatalog) -> str:
         "and what breaks without it. Use one reporter per milestone. "
         "Act on received messages without courtesy ACKs; explicit reporting agreements still apply. "
         "Periodic checking does not imply periodic broadcasting. "
-        "When your work is complete, `meiva.self.terminate(message=...)` reports the "
-        "result to your nearest living ancestor. If a different agent delegated the work, "
-        "send the result to them directly.\n\n"
+        "When your work is complete, send the result to the agent who delegated it and end the "
+        "turn. Use `meiva.agents.send_message` for follow-up to an idle agent.\n\n"
         "Use schedules for timed checks and recurring work, GitHub Issues for repository bugs "
         "and CI follow-up, and workspace `MEMORY.md` for durable working context.\n\n"
         "Apply the core user-attention test before choosing user delivery. "

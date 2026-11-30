@@ -2865,9 +2865,8 @@ jobs:
           uv run pytest
           tests/e2e/flow/test_message_flow.py
           tests/e2e/lifecycle/test_self_restart.py
-          tests/e2e/lifecycle/test_self_terminate.py
+          tests/e2e/lifecycle/test_idle_and_release.py
           tests/e2e/flow/test_compact_flow.py
-          tests/e2e/lifecycle/test_self_resurrect.py
           -v -n 1
           --junit-xml=tmp/junit-e2e-hosted.xml -o junit_family=xunit1
 

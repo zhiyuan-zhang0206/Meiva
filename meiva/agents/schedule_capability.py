@@ -3,7 +3,7 @@
 # that identity belongs to. A schedule is a script in this process, and it reaches the database, the
 # filesystem and the shell like any other, so a list of permitted SDK entries would neither describe
 # nor bound what it can do -- `schedules/` already calls tasks, shell, web and
-# `agents.spawn/terminate/resurrect`. The boundary prevents the schedule from
+# `agents.spawn/send_message`. The boundary prevents the schedule from
 # changing the lifecycle or visibility of the agent whose identity it carries.
 #
 # The actor string is the evidence. The runner binds `schedule:<id>` with the owner as the agent id,
@@ -28,8 +28,6 @@ _STEERING_ACTIONS: frozenset[str] = frozenset(
         "agents.hide",
         "agents.interrupt",
         "agents.restart",
-        "agents.resurrect",
-        "agents.terminate",
         "agents.unhide",
     }
 )
@@ -38,7 +36,7 @@ _STEERING_ACTIONS: frozenset[str] = frozenset(
 # meiva:note
 # Refuse a `schedule:<id>` process that steers the agent it speaks for, and raise `RuntimeError`
 # when it aims `action` at that agent. It may still speak and dispatch -- send a message, open a
-# card, spawn and end workers -- because a scheduled batch legitimately does all of that.
+# card, spawn and steer workers -- because a scheduled batch legitimately does all of that.
 def assert_schedule_capability(action: str, *, target_agent_id: int | None) -> None:
     caller = agent_identity.bound_caller()
     if caller is None or not (caller.actor or "").startswith(_SCHEDULE_ACTOR_PREFIX):

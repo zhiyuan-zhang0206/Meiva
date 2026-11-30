@@ -572,7 +572,7 @@ async def test_terminate_interrupt_preserves_projected_tool_call_messages(
                     turn_id="t1",
                     tool_use_id="call-term",
                     name="Bash",
-                    tool_input={"command": "python3 -c 'import meiva; meiva.self.terminate()'"},
+                    tool_input={"command": "python3 -m worker"},
                 ),
             )
             raise ModelInterruptedError(InterruptReason.SYSTEM)

@@ -261,7 +261,7 @@ def verify_disable_rollback(home: Path) -> None:
         _ = load_extensions(
             home=home,
             mode=FaceMode.EXTERNAL,
-            disabled_entries=("files", "unregistered_probe", "shell.sessions", "self.terminate"),
+            disabled_entries=("files", "unregistered_probe", "shell.sessions", "self.set_label"),
         )
     except ExternalPreparationUnavailableError as exc:
         assert "adversarial_probe" in str(exc), str(exc)

@@ -30,8 +30,6 @@ _STEERING_ACTIONS = (
     "agents.hide",
     "agents.interrupt",
     "agents.restart",
-    "agents.resurrect",
-    "agents.terminate",
     "agents.unhide",
 )
 
@@ -42,8 +40,6 @@ _STEERING: tuple[tuple[str, Callable[[int], object]], ...] = (
     ("agents.hide", meiva.agents.hide),
     ("agents.interrupt", partial(meiva.agents.interrupt, message="why")),
     ("agents.restart", partial(meiva.agents.restart, message="why")),
-    ("agents.resurrect", partial(meiva.agents.resurrect, prompt="wake")),
-    ("agents.terminate", meiva.agents.terminate),
     ("agents.unhide", meiva.agents.unhide),
 )
 
@@ -96,7 +92,7 @@ def test_an_agent_actor_is_never_refused_by_this_rule() -> None:
 
 def test_a_process_without_an_identity_is_never_refused() -> None:
     pin_no_identity()
-    schedule_capability.assert_schedule_capability("agents.terminate", target_agent_id=_OWNER)
+    schedule_capability.assert_schedule_capability("agents.interrupt", target_agent_id=_OWNER)
 
 
 # meiva:note

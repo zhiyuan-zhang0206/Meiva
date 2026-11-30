@@ -7,8 +7,6 @@ import pytest
 
 from meiva.gateway_client.agent_plans import (
     restart_request,
-    resurrect_request,
-    terminate_request,
 )
 from meiva.gateway_client.plans import (
     SEND_TIMEOUT_SECONDS,
@@ -93,20 +91,19 @@ def test_a_message_carries_the_long_timeout_its_key_and_the_notice_only_when_set
 
 
 def test_a_system_note_preserves_its_tag_and_delivery_policy() -> None:
-    note = NoteIntent(content="c", note_tag="context", source="agent:1", resurrect=False)
+    note = NoteIntent(content="c", note_tag="context", source="agent:1")
     plan = system_note_request(7, note, "reply-1")
     assert plan.path == "/api/agents/7/system-note"
     assert plan.body == {
         "content": "c",
         "note_tag": "context",
         "source": "agent:1",
-        "resurrect": False,
     }
     assert plan.idempotency_key == "reply-1"
 
 
 def test_a_system_note_refuses_an_invalid_key() -> None:
-    note = NoteIntent("c", "context", "agent:1", True)
+    note = NoteIntent("c", "context", "agent:1")
     with pytest.raises(ValueError, match="idempotency key"):
         system_note_request(7, note, "")
 
@@ -126,23 +123,7 @@ def test_a_label_change_says_who_set_it() -> None:
     )
 
 
-def test_terminate_sends_each_flag_only_when_set() -> None:
-    quiet = terminate_request(
-        7, source="agent:1", message=None, force=False, kill_all_shell_sessions=False
-    )
-    assert quiet == Request("POST", "/api/agents/7/terminate", body={"source": "agent:1"})
-    loud = terminate_request(
-        7, source="agent:1", message="bye", force=True, kill_all_shell_sessions=True
-    )
-    assert loud.body == {
-        "source": "agent:1",
-        "message": "bye",
-        "force": True,
-        "kill_all_shell_sessions": True,
-    }
-
-
-def test_restart_and_resurrect_carry_their_provenance() -> None:
+def test_restart_carries_its_provenance() -> None:
     assert restart_request(7, "agent:1", message="reload skill") == Request(
         "POST", "/api/agents/7/restart", body={"source": "agent:1", "message": "reload skill"}
     )
@@ -156,9 +137,4 @@ def test_restart_and_resurrect_carry_their_provenance() -> None:
             "message": "switch harness",
             "config_overlay": {"harness": "codex"},
         },
-    )
-    assert resurrect_request(7, "wake", "agent:1") == Request(
-        "POST",
-        "/api/agents/7/resurrect",
-        body={"prompt": "wake", "resurrected_by": "agent:1"},
     )

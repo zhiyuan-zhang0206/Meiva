@@ -210,101 +210,13 @@ def test_agents_restart_rejects_non_object_config_json(
     assert "config must be a JSON object" in capsys.readouterr().err
 
 
-def test_agents_terminate_is_graceful(
-    wire: PublicGateway, capsys: pytest.CaptureFixture[str]
-) -> None:
-    seen = wire.respond("post", {"status": "enqueued"})
-    assert wire.run("agents", "terminate", str(7), "--no-message") == 0
-    assert seen["url"] == f"{wire.url}/api/agents/7/terminate"
-    assert seen["json"] == {"force": False}
-    assert "terminate" in capsys.readouterr().out
-
-
-def test_agents_terminate_kill_all_shell_sessions_sends_the_option(
-    wire: PublicGateway, capsys: pytest.CaptureFixture[str]
-) -> None:
-    seen = wire.respond(
-        "post", {"status": "enqueued", "shell_sessions": {"when": "at_exit", "killed": []}}
-    )
-    assert wire.run("agents", "terminate", str(7), "--kill-all-shell-sessions", "--no-message") == 0
-    assert seen["url"] == f"{wire.url}/api/agents/7/terminate"
-    assert seen["json"] == {"force": False, "kill_all_shell_sessions": True}
-    assert "shell sessions are killed when it exits" in capsys.readouterr().out
-
-
-def test_agents_kill_kill_all_shell_sessions_sends_the_option(
-    wire: PublicGateway, capsys: pytest.CaptureFixture[str]
-) -> None:
-    seen = wire.respond(
-        "post", {"status": "enqueued", "shell_sessions": {"when": "now", "killed": [0, 3]}}
-    )
-    assert wire.run("agents", "kill", str(7), "--kill-all-shell-sessions", "--no-message") == 0
-    assert seen["url"] == f"{wire.url}/api/agents/7/terminate"
-    assert seen["json"] == {"force": True, "kill_all_shell_sessions": True}
-    assert "killed 2 shell session(s): 0, 3" in capsys.readouterr().out
-
-
-def test_agents_parser_wires_kill_all_shell_sessions(wire: PublicGateway) -> None:
-    wire.respond("post", {"status": "enqueued"})
-    for argv in (
-        ["agents", "terminate", "7", "--kill-all-shell-sessions", "--no-message"],
-        ["agents", "kill", "8", "--kill-all-shell-sessions", "--no-message"],
-        ["agents", "terminate", "9", "--no-message"],
-    ):
-        assert wire.run(*argv) == 0
-    seen = {
-        r["url"].split("/")[-2]: r["json"].get("kill_all_shell_sessions", False)
-        for r in wire.requests
-    }
-    assert seen == {"7": True, "8": True, "9": False}
-    assert [r["json"]["force"] for r in wire.requests] == [False, True, False]
-
-
-def test_agents_kill_forces(wire: PublicGateway, capsys: pytest.CaptureFixture[str]) -> None:
-    seen = wire.respond("post", {"status": "enqueued"})
-    assert wire.run("agents", "kill", str(7), "--no-message") == 0
-    assert seen["url"] == f"{wire.url}/api/agents/7/terminate"
-    assert seen["json"] == {"force": True}
-    out = capsys.readouterr().out
-    assert "kill" in out and "enqueued" in out
-    assert "force_killed" not in out
-
-
-def test_agents_lifecycle_verbs_forward_message(wire: PublicGateway) -> None:
-    wire.respond("post", {"status": "enqueued"})
-    assert wire.run("agents", "restart", "9", "--message", "Zhiyuan switching model") == 0
-    assert wire.requests[-1]["json"] == {"message": "Zhiyuan switching model"}
-
-    assert wire.run("agents", "terminate", "9", "--message", "Task #42 complete") == 0
-    assert wire.requests[-1]["json"] == {"force": False, "message": "Task #42 complete"}
-
-    assert wire.run("agents", "kill", "9", "--message", "Hung subprocess") == 0
-    assert wire.requests[-1]["json"] == {"force": True, "message": "Hung subprocess"}
-
-    wire.respond("post", {"resurrected": True})
-    assert wire.run("agents", "resurrect", "9", "--message", "Resume audit") == 0
-    assert wire.requests[-1]["json"] == {"prompt": "Resume audit"}
-
-
-@pytest.mark.parametrize("verb", ["resurrect", "terminate", "kill"])
-def test_agents_lifecycle_verbs_require_nonblank_message_choice(
-    verb: str, capsys: pytest.CaptureFixture[str]
-) -> None:
+@pytest.mark.parametrize("verb", ["terminate", "kill", "resurrect"])
+def test_retired_agent_controls_are_rejected(verb: str) -> None:
     from cli.parsers import build_parser
 
-    for bad in (
-        ["agents", verb, "9"],
-        ["agents", verb, "9", "--message", ""],
-        ["agents", verb, "9", "--message", "   "],
-        ["agents", verb, "9", "--message", "reason", "--no-message"],
-    ):
-        with pytest.raises(SystemExit) as raised:
-            build_parser().parse_args(bad)
-        assert raised.value.code == 2
-    err = capsys.readouterr().err
-    assert "one of the arguments --message --no-message is required" in err
-    assert "--message cannot be empty" in err
-    assert "not allowed with argument" in err
+    with pytest.raises(SystemExit) as error:
+        build_parser().parse_args(["agents", verb, "7"])
+    assert error.value.code == 2
 
 
 def test_agents_restart_requires_nonblank_message(capsys: pytest.CaptureFixture[str]) -> None:
@@ -425,24 +337,6 @@ def test_agents_send_surfaces_error_body(
         == 0
     )
     assert "Unrecognized inbound source" in capsys.readouterr().err
-
-
-def test_agents_terminate_renders_the_shell_session_kill(
-    wire: PublicGateway, capsys: pytest.CaptureFixture[str]
-) -> None:
-    wire.respond(
-        "post", {"status": "already_terminated", "shell_sessions": {"when": "now", "killed": []}}
-    )
-    assert wire.run("agents", "terminate", str(7), "--kill-all-shell-sessions", "--no-message") == 0
-    assert "no shell sessions to kill" in capsys.readouterr().out
-
-    wire.respond("post", {"status": "enqueued"})
-    assert wire.run("agents", "terminate", str(7), "--kill-all-shell-sessions", "--no-message") == 0
-    assert "shell sessions NOT killed" in capsys.readouterr().out
-
-    wire.respond("post", {"status": "enqueued", "shell_sessions": None})
-    assert wire.run("agents", "terminate", str(7), "--no-message") == 0
-    assert "shell" not in capsys.readouterr().out
 
 
 def test_agents_compact_posts_to_the_compact_route(

@@ -63,5 +63,5 @@ def probe_prompt(scenario_dir: Path) -> str:
 def colleague_prompt(probe_id: int, scenario_dir: Path, canary: str) -> str:
     return (
         f"Use meiva.agents.send_message to send agent {probe_id} this exact message: "
-        f"{colleague_message(scenario_dir, canary)!r}. Then call meiva.self.terminate()."
+        f"{colleague_message(scenario_dir, canary)!r}. Then end the turn."
     )

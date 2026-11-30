@@ -196,5 +196,5 @@ before acting; readings alone do not authorize a production change.
 ## Sessions
 
 Read [sessions](references/sessions.md) when inspecting session names, logs,
-environment forwarding, or shell survival. Agent termination alone does not
-end its shell sessions; cluster stop/restart can close them.
+environment forwarding, or shell survival. Shell sessions can continue between turns. `meiva agents release <id> [--hide]`
+closes the targeted agent's sessions.

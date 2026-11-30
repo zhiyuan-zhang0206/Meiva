@@ -26,7 +26,7 @@ Overview of the Agent subsystem.
   - **fork** — new agent + inherit state of a checkpoint (including history), deliver `kind='fork'` identity marker
     correcting "who I am".
   - **terminate / force** — graceful exit (deliver `kind='terminate'`, graph goes to END, process exits naturally)
-    or request interruption of the active hosted turn when stuck (`force=true`, not available on `meiva.self.terminate()`);
+    or request interruption of the active hosted turn when stuck (`force=true` on the legacy REST route);
     `enqueued` confirms acceptance, not exit or completion of owned work. Every shell session the agent owns on
     its home machine (watchers included) is killed silently — right
     before a graceful termination applies, or at once for force (swept again when the host observes the force

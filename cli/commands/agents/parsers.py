@@ -136,14 +136,6 @@ class _LifecycleOptions:
 
 
 @dataclass(frozen=True)
-class _EndOptions:
-    agent_id: int
-    source: str | None
-    message: str | None
-    kill_all_shell_sessions: bool
-
-
-@dataclass(frozen=True)
 class _TransferOptions:
     agent_id: int
     to_machine: str
@@ -304,62 +296,6 @@ def _h_agents_restart(args: argparse.Namespace) -> int:
         return 2
 
 
-def _h_agents_resurrect(args: argparse.Namespace) -> int:
-    from base.cluster.machine.boot import gateway_access_from_boot
-    from cli.commands.agents.control import ProvenanceError, cmd_agents_resurrect
-    from cli.database.runtime import runtime_of
-
-    opts = options(args, _LifecycleOptions)
-    try:
-        return cmd_agents_resurrect(
-            gateway_access_from_boot(runtime_of(args).config),
-            opts.agent_id,
-            source=opts.source,
-            message=opts.message,
-        )
-    except ProvenanceError as exc:
-        print(f"meiva: {exc}", file=sys.stderr)
-        return 2
-
-
-def _h_agents_terminate(args: argparse.Namespace) -> int:
-    from base.cluster.machine.boot import gateway_access_from_boot
-    from cli.commands.agents.control import ProvenanceError, cmd_agents_terminate
-    from cli.database.runtime import runtime_of
-
-    opts = options(args, _EndOptions)
-    try:
-        return cmd_agents_terminate(
-            gateway_access_from_boot(runtime_of(args).config),
-            opts.agent_id,
-            source=opts.source,
-            kill_all_shell_sessions=opts.kill_all_shell_sessions,
-            message=opts.message,
-        )
-    except ProvenanceError as exc:
-        print(f"meiva: {exc}", file=sys.stderr)
-        return 2
-
-
-def h_agents_kill(args: argparse.Namespace) -> int:
-    from base.cluster.machine.boot import gateway_access_from_boot
-    from cli.commands.agents.control import ProvenanceError, cmd_agents_kill
-    from cli.database.runtime import runtime_of
-
-    opts = options(args, _EndOptions)
-    try:
-        return cmd_agents_kill(
-            gateway_access_from_boot(runtime_of(args).config),
-            opts.agent_id,
-            source=opts.source,
-            kill_all_shell_sessions=opts.kill_all_shell_sessions,
-            message=opts.message,
-        )
-    except ProvenanceError as exc:
-        print(f"meiva: {exc}", file=sys.stderr)
-        return 2
-
-
 # meiva:note
 # Dispatch `meiva agents transfer` and translate provenance failures to exit code 2.
 def _h_agents_transfer(args: argparse.Namespace) -> int:
@@ -502,9 +438,7 @@ def _add_inbox_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
 
 
 def _add_send_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    agents_send_p = sub.add_parser(
-        "send", help="deliver a chat message to an agent (auto-resurrects a terminated target)"
-    )
+    agents_send_p = sub.add_parser("send", help="deliver a chat message and wake an idle agent")
     agents_send_p.add_argument("agent_id", type=int, help="target agent id")
     agents_send_p.add_argument("content", help="message text")
     agents_send_p.add_argument(
@@ -611,11 +545,11 @@ def _add_compact_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]
 # `meiva agents` — operator lifecycle ops (thin client over the gateway's
 # creation + observed native control routes). Handlers defer runtime imports so
 # `meiva --help` builds the parser without a configured .env. Verbs are ordered
-# by escalating force (interrupt < restart < terminate < kill) plus ls.
+# for reading, messaging, turn control, visibility and resource release.
 def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     agents_p = sub.add_parser(
         "agents",
-        help="observe + control agents: ls / timeline / send / interrupt / compact / restart / resurrect / terminate / kill / transfer / get / inbox",
+        help="observe + control agents: ls / timeline / send / interrupt / compact / restart / release / hide / unhide / transfer / get / inbox",
     )
     agents_sub = agents_p.add_subparsers(dest="agents_cmd", required=True)
 
@@ -680,24 +614,6 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     )
     agents_restart_p.set_defaults(func=_h_agents_restart)
 
-    agents_resurrect_p = agents_sub.add_parser(
-        "resurrect", help="bring a terminated agent back (history preserved)"
-    )
-    agents_resurrect_p.add_argument("agent_id", type=int, help="agent id to resurrect")
-    agents_resurrect_p.set_defaults(func=_h_agents_resurrect)
-
-    agents_terminate_p = agents_sub.add_parser(
-        "terminate", help="stop the agent gracefully (it exits after its current turn)"
-    )
-    agents_terminate_p.add_argument("agent_id", type=int, help="agent id to terminate")
-    agents_terminate_p.set_defaults(func=_h_agents_terminate)
-
-    agents_kill_p = agents_sub.add_parser(
-        "kill", help="hard-stop a stuck agent (kill the process + mark terminated)"
-    )
-    agents_kill_p.add_argument("agent_id", type=int, help="agent id to kill")
-    agents_kill_p.set_defaults(func=h_agents_kill)
-
     agents_transfer_p = agents_sub.add_parser(
         "transfer",
         help="transfer a quiescent native agent and its workspace to another machine",
@@ -725,28 +641,8 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     )
     agents_transfer_p.set_defaults(func=_h_agents_transfer)
 
-    for lifecycle_end_parser in (agents_terminate_p, agents_kill_p):
-        lifecycle_end_parser.add_argument(
-            "--kill-all-shell-sessions",
-            action="store_true",
-            help="also kill every shell session the agent owns (watchers included), "
-            "so none of them can wake it again",
-        )
-
-    _add_source_argument(
-        agents_interrupt_p,
-        agents_restart_p,
-        agents_resurrect_p,
-        agents_terminate_p,
-        agents_kill_p,
-        agents_transfer_p,
-    )
-    _add_message_choice(
-        agents_resurrect_p,
-        agents_terminate_p,
-        agents_kill_p,
-        agents_transfer_p,
-    )
+    _add_source_argument(agents_interrupt_p, agents_restart_p, agents_transfer_p)
+    _add_message_choice(agents_transfer_p)
     _add_questions_parsers(sub)
 
 

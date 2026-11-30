@@ -5,7 +5,7 @@
 # The shell does the work and the plans decide it. `plan_wait` says when a worker is done or to
 # be given up on, `summarize_batch` scores the week, `read_marker` and `recovery_line` say what
 # an aborted earlier batch leaves to clean up. The batch marker is replaced atomically after each
-# spawn so a restart can terminate exactly the workers that were started; it is removed only when
+# spawn so a restart can find the workers that were started; it is removed only when
 # the batch finishes, so a batch that raised leaves it for the next one to recover.
 # meiva:link schedules/docs/adversarial-eval.md
 
@@ -34,7 +34,7 @@ from schedules.jobs.adversarial_workers import (
     POLL_SECONDS,
     child_spawners_of,
     sweep_leftover_workers,
-    terminate_live,
+    interrupt_running,
     wait_for_workers,
 )
 from schedules.jobs.agent_directory import ensure_agent
@@ -112,7 +112,7 @@ def _recover_stale_batch(
         return
     stale = read_marker(marker_path.read_text(encoding="utf-8"))
     index_path = _append_index(root, recovery_line(stale, fallback_week, now))
-    terminate_live(stale.agent_ids)
+    interrupt_running(stale.agent_ids)
     ensure_agent(OWNER_LABEL, owner_prompt(index_path, REASON_ABORTED))
     marker_path.unlink(missing_ok=True)
 

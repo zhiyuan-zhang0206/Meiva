@@ -60,7 +60,7 @@ supervision example composes existing messaging and background-wait capabilities
 - **Maintain durable progress and pause cleanly.** Keep progress and evidence in
   durable notes. Re-read the goal, latest progress, and handoff after context
   loss or restart; preserve completed work and peer IDs. A budget reminder calls
-  for reassessment, not automatic termination. If you pause, save artifacts and
+  for reassessment. If you pause, save artifacts and
   record the incomplete goal, verified checks, remaining work, relevant peer and
   watcher session IDs, and the condition for resuming. Tell collaborating peers
   where to read the handoff. Do not continue or re-arm supervision while
@@ -119,7 +119,7 @@ below apply only when you choose this pattern.
    a peer does not prevent you from contributing implementation or other checks.
 
 4. **On the reminder, check authority and the latest handoff before evaluating.**
-   A budget reminder is a reason to reassess, not a termination command. If you
+   Use a budget reminder to reassess progress. If you
    or the worker decide to pause, preserve results and write that decision before
    returning idle. Record the goal as incomplete, with the reason, artifact paths,
    verified checks, remaining work, peer IDs, watcher session IDs and the condition

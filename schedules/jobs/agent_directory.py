@@ -3,8 +3,7 @@
 #
 # `find_agent` walks `meiva.agents.list_agents` page by page and lets `plan_directory_page`
 # say whether a page holds the label, continues, or ends the search. `ensure_agent` acts on the
-# answer: a terminated agent is resurrected with the prompt, a live one is messaged, and a
-# missing one is spawned under a fresh idempotency key. The calls are the SDK's own and go
+# answer: an existing agent is messaged with the prompt, and a missing one is spawned. The calls are the SDK's own and go
 # through the process's gateway context.
 # meiva:link schedules/README.md
 
@@ -15,7 +14,7 @@ from dataclasses import dataclass
 from typing import Literal, assert_never
 
 import meiva
-from meiva.agents import AgentRow, AgentStatus
+from meiva.agents import AgentRow
 from schedules.plans.directory_plan import (
     Found,
     ListedAgent,
@@ -40,17 +39,14 @@ __all__ = [
 @dataclass(frozen=True)
 class AgentDispatch:
     agent_id: int
-    action: Literal["spawned", "resurrected", "messaged"]
+    action: Literal["spawned", "messaged"]
 
 
 def find_agent(label: str) -> Found | None:
     cursor: int | None = None
     while True:
         page = meiva.agents.list_agents(scope="all", query=label, before_id=cursor)
-        listed = tuple(
-            ListedAgent(row.agent_id, row.label, row.status == AgentStatus.TERMINATED)
-            for row in page.agents
-        )
+        listed = tuple(ListedAgent(row.agent_id, row.label) for row in page.agents)
         verdict = plan_directory_page(listed, page.next_cursor, label)
         match verdict:
             case Found():
@@ -71,9 +67,6 @@ def ensure_agent(label: str, prompt: str) -> AgentDispatch:
             label=label,
         )
         return AgentDispatch(agent_id, "spawned")
-    if found.terminated:
-        meiva.agents.resurrect(found.agent_id, prompt)
-        return AgentDispatch(found.agent_id, "resurrected")
     meiva.agents.send_message(found.agent_id, prompt)
     return AgentDispatch(found.agent_id, "messaged")
 

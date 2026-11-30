@@ -24,7 +24,7 @@ dispatch, or a refusal) is `plan_dispatch` over the receipts and the result file
 be followed by identity, version, schema, and domain-evidence validation. Results
 are written atomically, completed artifacts retained, and watcher IDs recorded
 for re-entry. Blockers, budget decisions, and handoffs still reach the responsible
-peer directly. Idle and self-termination are optional lifecycle choices.
+peer directly. Workers end their turns after completing the agreed handoff.
 
 The one-shot orchestrator template and larger research/sweep demos remain
 illustrations, not resumable defaults. Read references for the current gap.

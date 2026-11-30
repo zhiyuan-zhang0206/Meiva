@@ -168,9 +168,9 @@ def test_wildcard_respects_sdk_disable() -> None:
 
 
 def test_wildcard_disable_of_member_keeps_namespace() -> None:
-    """Disabling a member (`self.terminate`) removes only that attribute; the
+    """Disabling a member (`self.set_label`) removes only that attribute; the
     parent namespace still expands under the wildcard."""
-    assert "self" in _expand(["*"], disabled=("self.terminate",))
+    assert "self" in _expand(["*"], disabled=("self.set_label",))
 
 
 def test_wildcard_merges_with_explicit_nested_path() -> None:

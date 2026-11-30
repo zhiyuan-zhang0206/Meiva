@@ -8,26 +8,14 @@ description: "Manages and communicates with Meiva agents and configuration overl
 This sub-skill covers the concepts that live at the agent layer: agents
 themselves, commands, and schedules.
 
-## Agents (running AI process)
+## Agents
 
-An **agent** is a running AI process — you are one. The lifecycle verbs:
+An **agent** is a persistent identity with a conversation and workspace. It is
+working while processing a turn and idle between turns. When work is complete,
+report the result and end the turn.
 
 - `spawn` — start a brand-new agent.
 - `fork_from` — copy another agent's conversation state into a new one.
-- `terminate` — end an agent (`meiva.self.terminate(message=...)` for yourself,
-  `meiva.agents.terminate(id, message=..., force=...)` for another agent, or
-  `meiva agents terminate <id> --message ...`). Default finishes the current
-  turn first; `force=True` requests interruption when a clean stop cannot
-  progress (`enqueued` confirms acceptance, not exit or completion of owned
-  work). When an agent transitions to `terminated` (self-termination, peer
-  termination, human/CLI termination, or `corpse_reaper` crash reap), Meiva
-  records the optional `message` on the terminated agent itself (without
-  waking it) and automatically delivers an `agent_terminated` system note
-  carrying `#id`, `label`, initiator, and `message` to its **nearest living
-  birth ancestor** (skipping dead ancestors). Anti-echo: if the caller itself
-  is that exact nearest living ancestor (for example a parent directly calling
-  `meiva.agents.terminate(child)`), the ancestor notification is skipped so the
-  parent is not woken by its own action.
 - `restart` — finish current turn, then restart as a fresh process under the
   same `agent_id` (mandatory `message` explaining the restart reason; optional
   `config_overlay` to change model, effort, or switch harness; a harness switch
@@ -41,28 +29,27 @@ An **agent** is a running AI process — you are one. The lifecycle verbs:
   `send_message` when you do not need the running turn to stop.
 - `hide` / `unhide` — change whether the agent appears in the user's sidebar
   (`meiva.agents.hide(id)`, `meiva.agents.unhide(id)` or `meiva agents hide|unhide <id>`).
-  A human contacting the agent can make it visible again.
-- `release` — an operator recovery command (`meiva agents release <id> [--hide]
+  `display_to_user` controls sidebar visibility independently of work status.
+  Set it explicitly at spawn to make a new agent visible. A human contacting the
+  agent can make it visible again.
+- `release` — a CLI-only operator recovery command (`meiva agents release <id> [--hide]
   [--message TEXT] [--source SOURCE]`). It stops the current turn, closes the
   resident harness and owned shells, and cancels schedules with the owner-exit
-  cancellation policy. The agent stays idling with its history and workspace.
+  cancellation policy. The agent becomes idle with its history and workspace.
   A later message can start a new turn. The optional message is read on that turn.
-- `resurrect` — wake a `terminated` agent with its full conversation state
-  intact (must include a `prompt` telling it why it was woken).
 - `transfer` (CLI only: `meiva agents transfer <id> --to <machine> --operation-key KEY --message "..."`
-  or `--no-message`) — move an `idling` or `terminated` native agent and its
+  or `--no-message`) — move an idle native agent and its
   workspace directory to another machine. Immediate transfers require a quiescent
   target; use `--at` below to schedule a future attempt, including for yourself.
 
-State machine: `idling (unclaimed) → running ⇄ idling → terminated`.
+State machine: `working ⇄ idle`.
 
 Agent-to-agent and external-to-agent communication:
 
 - **Inside a Meiva agent (SDK):** `meiva.agents.send_message(agent_id, content)` —
-  pure INSERT, no status check, no wait, no delivery receipt. If the target is
-  `terminated`, it is auto-resurrected to handle the message. Use
+  accept a message and wake the target if idle, without waiting for a reply. Use
   `get_neighbors` to see which agents are most closely tied to you (ties form on
-  spawn/fork/resurrect/send_message and decay over time), and `get_ancestors`
+  spawn/fork/send_message and decay over time), and `get_ancestors`
   to see the spawn chain above an agent (who spawned whom, nearest first —
   the responsibility-attribution read).
 - **From a shell (human operator or external coding agent):** use the host's
@@ -82,7 +69,7 @@ Each agent can have a **label** (`meiva.self.set_label`) — a
 human-readable role/name that persists once set; it is also stated in the
 agent's own agent-ID context note at each window establishment.
 
-SDK reference: `meiva.agents` (`spawn` / `terminate` / `restart` / `interrupt` / `resurrect` /
+SDK reference: `meiva.agents` (`spawn` / `restart` / `interrupt` / `hide` / `unhide` /
 `send_message` / `list_agents` / `list_machines` / `get_neighbors` /
 `get_ancestors` / `commands` / `get_last_message`).
 
@@ -115,7 +102,7 @@ switch is started only from the agent itself, the CLI, the SDK or the REST API.
   first note on the new harness.
 
 ### Preconditions, Invariants & Handoff Process
-1. **Agent State**: The agent must be in `idling` or `terminated` status. A running
+1. **Agent State**: The agent must be idle. A working
    agent will be rejected with `409 Conflict` (the agent's own `meiva.self.restart`
    waits for its turn to end instead). Scheduled `--at` submissions accept running
    targets and check for quiescence once when the schedule fires.
@@ -144,8 +131,8 @@ switch is started only from the agent itself, the CLI, the SDK or the REST API.
 When switching harnesses on restart:
 1. The runner calls `/prepare-harness-switch`: the agent is dropped from the active runner cache and the point where the old harness's record ends is noted.
 2. The harness session records (`$MEIVA_HOME/harness/sessions/{agent_id}.{harness}.json`) are kept, so switching back to a harness resumes the conversation it had there.
-3. If `idling`, the agent is cleanly terminated.
-4. In one transaction `agents_meta.harness` is updated and a new harness epoch is recorded (`agent_harness_epochs`: one row per stretch of an agent's life on one harness). The agent is resurrected on its new harness; the first note it reads is `[Harness switched from 'a' to 'b' by <who>]`, a reminder that nothing said before the switch is visible, and then your restart message.
+3. The runner closes the old harness process.
+4. In one transaction `agents_meta.harness` is updated and a new harness epoch is recorded (`agent_harness_epochs`: one row per stretch of an agent's life on one harness). The agent starts a turn on its new harness; the first note it reads is `[Harness switched from 'a' to 'b' by <who>]`, a reminder that nothing said before the switch is visible, and then your restart message.
 
 ### What the timeline shows after a switch
 The agent's timeline (web UI, `GET /api/agents/{id}/timeline`) stays continuous across
@@ -191,7 +178,7 @@ meiva agents restart <id> -m "Switch after this turn; handoff: <path>" --config 
 and requires explicit `--source`. Immediate calls retain their existing behavior.
 Submission validates non-status prerequisites and returns `schedule_id` and `run_at`.
 For transfer, retain the key before sending and reuse it with the original options to recover the receipt.
-At that time, the operation makes one attempt and requires `idling` or `terminated`;
+At that time, the operation makes one attempt and requires an idle agent;
 a still-running target causes failure and an outcome notice so the actors can coordinate.
 
 For yourself, write the handoff, submit with `--source agent:<your_id>`, and finish
@@ -230,8 +217,8 @@ exit after each round. Create and control them through `meiva.schedules`, the
 `meiva schedules` CLI, or the frontend `/control/schedules` page.
 
 Load `meiva.skills.meiva_guide.schedules` for trigger selection, owner lifecycle,
-local state and verification. Agent-owned work cancels on owner termination by
-default; choose `on_owner_terminate="keep"` when it must continue independently.
+local state and verification. Agent-owned work cancels on an operator release
+by default. Choose `on_owner_terminate="keep"` when it must continue independently.
 
 ## Config adjustment (modifying system configuration)
 

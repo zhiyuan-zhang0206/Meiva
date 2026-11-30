@@ -2,7 +2,7 @@
 
 ## Agent and context commands
 
-- `meiva agents ls/get/timeline/inbox/send/interrupt/compact/restart/resurrect/terminate/kill/transfer`: `ls` renders the
+- `meiva agents ls/get/timeline/inbox/send/interrupt/compact/restart/release/hide/unhide/transfer`: `ls` renders the
   authenticated agent summary projection as stable `id / status / machine /
   label` columns. It does not expose runner-local workspace paths. `get ID [--json]`
   prints one agent's status, machine, harness and activity clocks (`GET /api/agents/{id}`).
@@ -11,16 +11,18 @@
   /api/agents/{id}/inbound`): every status and kind, not only what is still queued; content is a
   200-character preview unless `--full`; one agent's rows only, never a content search across
   agents. `timeline` reads standing context and recent conversation items. `send` delivers a chat
-  message (auto-resurrecting a terminated target) and requires explicit
+  message and wakes an idle agent and requires explicit
   `--source` provenance (`user`, `external_agent:<subject>[:<instance>]`,
   `shell:N`, `watcher:N`, or `schedule:N`;
   [external caller provenance](../../../base/agents/messages/docs/external_caller.md)).
-  `restart`, `resurrect`, `terminate`, `kill` and `transfer --to MACHINE` require
-  `--message TEXT | --no-message` (blank `--message` exits 2 at parse). Transfer also
-  requires a caller-chosen `--operation-key KEY` before submission. `interrupt` requires
-  `--message TEXT` (and `--source`) and `compact` takes neither. `transfer` relocates an `idling` or `terminated`
+  `restart` requires `--message TEXT`. `transfer --to MACHINE` requires
+  `--message TEXT | --no-message` and a caller-chosen `--operation-key KEY`. `interrupt` requires
+  `--message TEXT` (and `--source`) and `compact` takes neither. `transfer` relocates an idle
   native agent and its workspace across machines and refuses running agents with
-  409. Retain the key before sending. After a lost response, repeat the same transfer with
+  409. `hide` and `unhide` change sidebar visibility.
+  `release <id> [--hide]` is an operator recovery command that closes the resident harness and
+  owned shells and cancels owner-bound schedules according to their policy. A later message
+  wakes the same agent. Retain the transfer key before sending. After a lost response, repeat the same transfer with
   the original `--operation-key KEY` to recover its result
   ([agent transfer](../../../gateway/agents/docs/agent-transfer.md)).
 - `meiva questions list/answer/skip`: the gateway settles all of an agent's open questions in one

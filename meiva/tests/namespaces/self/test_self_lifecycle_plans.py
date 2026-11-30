@@ -34,7 +34,7 @@ _NATIVE = HarnessFacts(
 _LEASE = ExternalLease(agent_id=9, validate=lambda: 9, config=lambda: None)
 
 
-@pytest.mark.parametrize("action", ["attach", "compact", "restart", "terminate"])
+@pytest.mark.parametrize("action", ["attach", "compact", "restart"])
 def test_the_native_harness_may_take_every_action(action: str) -> None:
     assert harness_refusal(action, _NATIVE) is None
 
@@ -56,9 +56,8 @@ def test_the_attach_refusal_points_an_external_harness_to_its_own_read_tools() -
     assert "read tools" in refused
 
 
-@pytest.mark.parametrize("action", ["restart", "terminate"])
-def test_an_external_harness_may_still_restart_and_terminate(action: str) -> None:
-    assert harness_refusal(action, replace(_NATIVE, context_harness="claude-code")) is None
+def test_an_external_harness_may_restart() -> None:
+    assert harness_refusal("restart", replace(_NATIVE, context_harness="claude-code")) is None
 
 
 def test_an_attached_capture_is_judged_on_the_harness_it_registered() -> None:
@@ -97,7 +96,6 @@ def test_the_stored_harness_is_judged_like_the_others() -> None:
     refused = stored_harness_refusal("compact", ("codex",))
     assert refused is not None
     assert "'codex'" in refused
-    assert stored_harness_refusal("terminate", ("codex",)) is None
 
 
 def test_a_row_with_no_harness_is_judged_by_its_text() -> None:

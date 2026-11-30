@@ -27,7 +27,7 @@ release while unavailable here.
 
 An agent's harness can be switched bidirectionally (`meiva` <-> external, or between external harnesses) on restart:
 `meiva.agents.restart(agent_id, message="...", config_overlay={"harness": "..."})`.
-The agent must be in `idling` or `terminated` status, and a mandatory `message` explaining the switch is required.
+The agent must be idle, and a mandatory `message` explaining the switch is required.
 
 For a switch requested during the target agent's own turn, save a handoff and
 submit the restart from outside the target session after it becomes idle.
@@ -38,7 +38,7 @@ After a transition, the Inspector shows the configured model until the new
 runtime reports model usage. Earlier usage stays available for history and
 billing.
 
-`meiva.agents.resurrect(agent_id, prompt)` wakes a terminated agent on its current
+`meiva.agents.send_message(agent_id, content)` wakes an idle agent on its current
 harness.
 
 Forking is supported only on the native `meiva` harness. Forking an agent

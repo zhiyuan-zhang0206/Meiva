@@ -15,8 +15,6 @@ from base.api_contracts.agent_contract import (
     Harness,
     InterruptResult,
     RestartResult,
-    ResurrectResult,
-    TerminateResult,
 )
 from base.api_contracts.agent_contract import (
     CrossMachineGatewayUnavailable as CrossMachineGatewayUnavailable,
@@ -34,20 +32,14 @@ from base.api_contracts.agent_contract import HarnessStatus as HarnessStatus
 from base.api_contracts.agent_contract import InvalidModelConfig as InvalidModelConfig
 from base.api_contracts.agent_contract import MachineNotRegistered as MachineNotRegistered
 from base.api_contracts.agent_contract import ProbedHarnessModel as ProbedHarnessModel
-from base.api_contracts.agent_contract import ResurrectError as ResurrectError
-from base.api_contracts.agent_contract import (
-    ShellSessionKillTiming as ShellSessionKillTiming,
-)
 from base.api_contracts.agent_contract import SpawnTargetNotAgentRunner as SpawnTargetNotAgentRunner
 from base.host.boundary.json_values import is_object_dict
 from meiva import gateway_client
 from meiva.agents import peers, schedule_capability
 from meiva.agents.contracts import (
-    HarnessAttachment,
     HarnessAvailability,
     Machine,
     Neighbor,
-    ShellSessionsKill,
 )
 from meiva.agents.gateway_rows import (
     AgentDirectoryPage as AgentDirectoryPage,
@@ -56,14 +48,11 @@ from meiva.agents.gateway_rows import (
     AgentRow as AgentRow,
 )
 from meiva.agents.gateway_rows import (
-    harness_attachment_from_dict,
     machines_from_rows,
     neighbor_from_row,
     object_rows,
     optional_integer,
     row_from_dict,
-    shell_sessions_from_dict,
-    text,
 )
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
@@ -73,18 +62,12 @@ __all_for_meiva__ = [
     "AgentRow",
     "AgentStatus",
     "Harness",
-    "HarnessAttachment",
     "HarnessAvailability",
     "InterruptResult",
     "Machine",
     "Neighbor",
     "ProbedHarnessModel",
     "RestartResult",
-    "ResurrectResult",
-    "ShellSessionKillTiming",
-    "ShellSessionsKill",
-    "TerminateOutcome",
-    "TerminateResult",
     "commands",
     "compact",
     "get_ancestors",
@@ -97,47 +80,10 @@ __all_for_meiva__ = [
     "list_agents",
     "list_machines",
     "restart",
-    "resurrect",
     "send_message",
     "spawn",
-    "terminate",
     "unhide",
 ]
-
-
-class TerminateOutcome(str):
-    """What a terminate call returned: the acceptance status as a string —
-    compare it directly ("enqueued" / "already_terminated") — plus `status` as
-    the enum, `shell_sessions`: what mandatory shell cleanup did, or None when
-    older software did not report it, and `attached`: the harness
-    registration its home machine held when the call ran, or None when there was
-    none or it could not be read."""
-
-    __slots__ = ("attached", "shell_sessions", "status")
-
-    status: TerminateResult
-    shell_sessions: ShellSessionsKill | None
-    attached: HarnessAttachment | None
-
-    def __new__(
-        cls,
-        status: TerminateResult,
-        *,
-        shell_sessions: ShellSessionsKill | None = None,
-        attached: HarnessAttachment | None = None,
-    ) -> TerminateOutcome:
-        self = super().__new__(cls, status.value)
-        self.status = status
-        self.shell_sessions = shell_sessions
-        self.attached = attached
-        return self
-
-    def __repr__(self) -> str:
-        return (
-            f"TerminateOutcome(status={self.status.value!r}, "
-            f"shell_sessions={self.shell_sessions!r}, "
-            f"attached={self.attached!r})"
-        )
 
 
 # meiva:note
@@ -149,7 +95,7 @@ def get_neighbors(
 ) -> list[Neighbor]:
     """Rank the agents most strongly tied to `agent_id`.
 
-    Ties form on spawn, fork, resurrect, or send_message and fade with time;
+    Ties form on spawn, fork, or send_message and fade with time;
     `depth` is how many hops out to look. Omit `depth`/`limit` for the
     configured defaults (``display.neighbors_default_depth`` /
     ``display.neighbors_default_limit`` - 1 / 20 out of the box).
@@ -277,7 +223,8 @@ def spawn(
 
     `prompt` is the first message — make it self-contained; omit it to leave the agent idling.
     `label` names the new agent's role, which peers and the fleet view show; omit it to let the
-    system name the agent. `display_to_user` defaults to False for a spawn or fork.
+    system name the agent. `display_to_user` controls whether the new agent appears in the user's sidebar.
+    It defaults to False for a spawn or fork.
     Set it to True to make the agent visible to the user from birth. Databases
     awaiting the visibility migration treat every agent as visible.
 
@@ -415,48 +362,6 @@ def spawn_impl(
     )
 
 
-def terminate(
-    agent_id: int,
-    *,
-    message: str | None = None,
-    force: bool = False,
-    kill_all_shell_sessions: bool = False,
-) -> TerminateOutcome:
-    """End an agent after its current step.
-
-    `message` is stored on the agent (without causing another turn before exit)
-    for its termination record and any later resurrection, and is included in the
-    `agent_terminated` system note sent to its nearest living ancestor (skipped
-    only when you are that exact nearest living ancestor, preventing self-echo).
-    `force=True` interrupts work; an `enqueued` result confirms acceptance, not
-    exit. A terminated agent wakes on any new message. Every termination closes
-    its shell sessions and watchers silently; `kill_all_shell_sessions=True`
-    remains a legacy audit marker.
-
-    The result equals its status string and carries `shell_sessions` (a `ShellSessionsKill`, or None when no kill ran) and
-    `attached` (a `HarnessAttachment` naming the controller driving the agent,
-    or None). `attached` is advisory: a controller still attached never blocks
-    the terminate."""
-    agent_id = coerce_typed(agent_id, "agent_id", int)
-    schedule_capability.assert_schedule_capability("agents.terminate", target_agent_id=agent_id)
-    message = coerce_str(message, "message", allow_none=True)
-    force = coerce_typed(force, "force", bool)
-    kill_all_shell_sessions = coerce_typed(kill_all_shell_sessions, "kill_all_shell_sessions", bool)
-    data = gateway_client.terminate(
-        agent_id,
-        message=message,
-        force=force,
-        kill_all_shell_sessions=kill_all_shell_sessions,
-    )
-    if not is_object_dict(data):
-        raise TypeError(f"terminate reply must be an object, got {type(data).__name__}")
-    return TerminateOutcome(
-        TerminateResult(text(data["status"], "status")),
-        shell_sessions=shell_sessions_from_dict(data.get("shell_sessions")),
-        attached=harness_attachment_from_dict(data.get("attached")),
-    )
-
-
 def restart(
     agent_id: int, message: str, *, config_overlay: dict[str, object] | None = None
 ) -> RestartResult:
@@ -464,7 +369,7 @@ def restart(
 
     `message` is a mandatory, non-blank explanation shown to the agent.
     `config_overlay` carries persistent configuration changes such as `llm_model`.
-    Set its `harness` field to switch the runtime loop of an idling or terminated agent;
+    Set its `harness` field to switch the runtime loop of an idle agent;
     a running agent switches itself with `meiva.self.restart`. A harness switch shares no
     conversation: the agent cannot see anything said or done before it, so `message` is the
     only handoff. Put the handoff in it; if it is long, write it to a file and point to
@@ -515,7 +420,7 @@ def interrupt(agent_id: int, message: str) -> InterruptResult:
     interruption and is delivered even if no turn was running.
     `interrupted` means a turn was running and its interruption was requested;
     `not_running` means there was none. Background work, shell sessions and
-    watchers are not stopped; use `terminate` to end the agent."""
+    watchers continue independently."""
     agent_id = coerce_typed(agent_id, "agent_id", int)
     schedule_capability.assert_schedule_capability("agents.interrupt", target_agent_id=agent_id)
     message = coerce_str(message, "message")
@@ -524,19 +429,11 @@ def interrupt(agent_id: int, message: str) -> InterruptResult:
     return InterruptResult(gateway_client.interrupt(agent_id, message=message))
 
 
-def resurrect(agent_id: int, prompt: str) -> ResurrectResult:
-    """Wake a terminated agent on its current harness with its previous conversation state intact."""
-    agent_id = coerce_typed(agent_id, "agent_id", int)
-    schedule_capability.assert_schedule_capability("agents.resurrect", target_agent_id=agent_id)
-    prompt = coerce_str(prompt, "prompt")
-    return ResurrectResult(gateway_client.resurrect(agent_id, prompt=prompt))
-
-
 def send_message(agent_id: int, content: str) -> None:
-    """Does not wait or confirm delivery.
+    """Send a message to a peer and wake it if idle.
 
-    A terminated target is auto-resurrected to handle the message.
-    """  # lint-docstring: ok "auto-resurrected" is public behaviour, not impl detail
+    Returns after the message is accepted, without waiting for a reply.
+    """
     agent_id = coerce_typed(agent_id, "agent_id", int)
     content = coerce_str(content, "content", allow_types=(list,))
     source = meiva.sdk_surface.agent_identity.require_actor()
@@ -548,27 +445,23 @@ def send_system_note(
     content: str,
     *,
     tag: str,
-    resurrect: bool = True,
     idempotency_key: str,
 ) -> int:
     """Deliver a framework system note to another agent.
 
     The note appears in the target agent's timeline as a system note (no
     sender prefix, no peer timestamp), not as a chat message from you. `tag`
-    selects the note chip from the NoteTag values. `resurrect` revives a
-    terminated target so it can receive the note. Set it to False when the
-    note can wait for the target's next turn.
+    selects the note chip from the NoteTag values.
 
     `idempotency_key` identifies one logical send across your own retries.
     Reuse it only for the same note and policy; a new send needs a new key.
 
     Returns the durable inbound id. Does not wait for the target to act.
-    """  # lint-docstring: ok "resurrect" is public behaviour, not impl detail
+    """
     note = peers.validate_system_note(
         agent_id,
         content,
         tag=tag,
-        resurrect=resurrect,
         idempotency_key=idempotency_key,
     )
     source = meiva.sdk_surface.agent_identity.require_actor()
@@ -577,7 +470,6 @@ def send_system_note(
         content=note.content,
         note_tag=note.tag,
         source=source,
-        resurrect=note.resurrect,
         idempotency_key=note.idempotency_key,
     )
 

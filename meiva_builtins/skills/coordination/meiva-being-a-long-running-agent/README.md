@@ -20,7 +20,7 @@ cadence. The human interruption section remains separate.
 The entrypoint retains lifecycle, scope, and recovery decisions. Waiting
 procedures load from `references/waiting.md`; state destinations and the task-file
 example load from `references/durable-state.md` when persistence or recovery
-requires them. A finite task still terminates when complete.
+requires them. Report a finite task's result and end the turn.
 
 ## Key Dependencies
 - [Skills index](../../README.md) — full skills catalog

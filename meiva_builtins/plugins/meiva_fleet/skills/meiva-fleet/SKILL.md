@@ -31,8 +31,7 @@ spawn. Keep delegated work within the accepted task's scope.
 
 Send assignments, blockers and results with `meiva.agents.send_message`. Include
 the expected outcome, stage of work and any artifact paths the recipient needs.
-Use `meiva.self.terminate(message=...)` to finish and report the result to your
-nearest living birth ancestor. Send the delegator a direct report when they are a different agent.
+Send the result to your delegator with `meiva.agents.send_message` and end the turn.
 
 Use schedules for timed follow-up and recurring checks. Track repository defects and
 CI failures in GitHub Issues. Keep durable decisions and handoff context in the

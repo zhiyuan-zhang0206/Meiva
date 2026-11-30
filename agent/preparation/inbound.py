@@ -109,7 +109,7 @@ def prepare_external_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[Ba
     if kind is InboundKind.RESURRECT:
         return [
             system_note_message(
-                content=f"You have been resurrected by {by_who(item.source)}",
+                content=f"You were woken by {by_who(item.source)}",
                 tag=NoteTag.LIFECYCLE_RESURRECT,
                 picked_up_at=now,
                 created_at=now,

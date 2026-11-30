@@ -72,10 +72,10 @@ Local files belong to that machine; do not assume shared storage across hosts.
 SDK creation defaults to `owner_agent_id="self"`. Pass an explicit agent id to
 place work with another owner, or `None` for a system schedule. Owner placement
 follows the owner's machine unless `machine` is supplied. Owned schedules default
-to `on_owner_terminate="cancel"`: owner termination cancels unfinished work and
+to `on_owner_terminate="cancel"`: an operator release cancels unfinished work and
 stops active fires. Choose `"keep"` explicitly when work must outlive that owner.
 An owned payload retains schedule provenance and owner identity; it does not
-own the agent's turn and cannot restart or terminate the owner through `meiva.self`.
+own the agent's turn and cannot restart the owner through `meiva.self`.
 
 ## Inspect and control
 

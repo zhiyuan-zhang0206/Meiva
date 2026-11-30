@@ -150,9 +150,8 @@ for arbitrarily long or concurrent runs.
 
 | File | scenario | What it validates |
 |---|---|---|
-| `lifecycle/test_self_terminate.py` | `lifecycle_terminate` | `meiva.self.terminate` → status='terminated' + inbound source='self' |
+| `lifecycle/test_idle_and_release.py` | `lifecycle_idle` | a follow-up wakes the same idle agent, including after resource release |
 | `lifecycle/test_self_restart.py` | `lifecycle_restart` | `meiva.self.restart` → restarter respawn → new PID + status back to idling |
-| `lifecycle/test_self_resurrect.py` | `lifecycle_resurrect` | after `terminate`, `POST /resurrect` → fresh process + 'resurrect' inbound |
 | `lifecycle/test_fork_identity.py` | `fork_identity` | `POST /api/keyed/v1/agents` fork_from=source+prompt → forked agent (new id) replies `FORK_OK` after a model call sees both the fork marker and prompt; does not prove this was the first call |
 | `flow/test_message_flow.py` | `message_flow` | **Panoramic Case 1 (#1018)** — one user message → reasoning + code tool call + real exec + reply; REST timeline fan-out (reasoning/code/output/chat), reply rendered in browser via SSE, zero unrecognized-marker alarms + zero `[timeline] unrecognized` console warnings |
 | `flow/test_compact_flow.py` | `compact_flow` | **Panoramic Case 2 (#1018)** — native compact history fixture (not public manual admission) → Compaction LLM (script turn) → clean wipe → `inbound_compact_request` envelope renders, NO unrecognized-marker alarm (#1017 regression), agent replies post-compact |
@@ -163,7 +162,7 @@ for arbitrarily long or concurrent runs.
 | `flow/test_sdk_effects.py` | `sdk_effects:*` | **execute_code and SDK effects, asserted on the tool output / notes the model is handed back and on disk**: a raising or hard-crashing exec is reported and the agent carries on; `meiva.files.edit` missing/ambiguous/replace_all contract; reading injection-like content returns it unchanged with no note; a `/command` expands into the model input; an uploaded file is announced to the agent and readable at the announced path; an exec timeout kills the child and its own subprocess |
 | `flow/test_schedules_api.py` | `schedules:build` | **Schedule management through real gateway and CLI processes**: REST CRUD and version snapshots; start/stop/restart persist a sync request for the absent manager; runs and transcript reads; draft launches a writer whose model sees the request; `meiva schedules` verbs reach the same gateway rows. Session execution is covered separately by SC2/SC3. |
 
-The test files sit in subdirectories by domain, which also keeps `tests/e2e` under its direct-entry budget: `flow/` (full-turn panoramic cases), `lifecycle/` (restart, resurrect, terminate, fork, impersonation), `state/` (browser scroll and navigation state), `visual/` (layout, accessibility and structural checks with their `layout_assertions.py` and `stubbed_home.py` helpers). The shared helpers (`_db.py`, `fixture_environment.py`, `_ports.py`, `process_support.py`, `_truncate.py`) and `conftest.py` stay at the top level, so the package-scoped fixtures cover every subdirectory.
+The test files sit in subdirectories by domain, which also keeps `tests/e2e` under its direct-entry budget: `flow/` (full-turn panoramic cases), `lifecycle/` (restart, idle, resource release, fork, impersonation), `state/` (browser scroll and navigation state), `visual/` (layout, accessibility and structural checks with their `layout_assertions.py` and `stubbed_home.py` helpers). The shared helpers (`_db.py`, `fixture_environment.py`, `_ports.py`, `process_support.py`, `_truncate.py`) and `conftest.py` stay at the top level, so the package-scoped fixtures cover every subdirectory.
 
 `tests.e2e.process_support` owns managed fixture processes, listener evidence,
 and stale-run cleanup. Consumers query `registered_server()` rather than mutate
@@ -197,13 +196,9 @@ The idle-restart scenario uses an empty script after restart, so an unexpected
 model call fails. It also checks the unchanged AI-message count across a bounded
 post-restart observation window; it does not prove indefinite quiescence.
 
-**Two-segment SCRIPT pattern for lifecycle scenarios**: for `lifecycle_restart` / `lifecycle_resurrect`,
-the fake `build()` checks `inbound_messages` for rows with `kind='restart'` /
-`kind='resurrect'` to distinguish first / post-restart-or-resurrect process; the first
-process follows the lifecycle trigger SCRIPT, and the later segment follows an idle SCRIPT
-(defensive, actually not consumed). Checking `inbound_messages` rather than `messages`:
-restarter / `resurrect_agent` INSERT of these rows is the only definitive marker that
-"a new process has started", and the `kind` field precisely corresponds.
+**Two-segment SCRIPT pattern for lifecycle scenarios**: for `lifecycle_restart`,
+the fake `build()` checks `inbound_messages` for restart inbounds to choose its script. The first process runs the restart trigger.
+The later process gets a defensive idle script so an unexpected model call is detectable.
 
 ## Scope (not done in this phase)
 

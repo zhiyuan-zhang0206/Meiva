@@ -241,16 +241,13 @@ def send_system_note(
     content: str,
     note_tag: str,
     source: str,
-    resurrect: bool,
     idempotency_key: str,
 ) -> int:
     """POST /api/agents/{id}/system-note — deliver a framework system note.
 
-    Returns the durable inbound id; renders as a system note (no sender
-    prefix), waking a live agent, reviving a terminated one when `resurrect`
-    is set (same 120 s per-call timeout as send_message).
+    Returns the durable inbound ID. The note wakes the target if idle.
     """
-    note = plans.NoteIntent(content=content, note_tag=note_tag, source=source, resurrect=resurrect)
+    note = plans.NoteIntent(content=content, note_tag=note_tag, source=source)
     plan = plans.system_note_request(agent_id, note, idempotency_key)
     return _InboundIdAnswer.model_validate(
         _transport.json_object(_run(plan, _ctx(None)))
@@ -348,27 +345,6 @@ def get_agent(agent_id: int) -> dict[str, object]:
 
 
 # meiva:note
-# The SDK client only plans and transports termination; the agent home owns the
-# lifecycle transition and its mandatory persistent-shell cleanup.
-def terminate(
-    agent_id: int,
-    *,
-    source: str | None = None,
-    message: str | None = None,
-    force: bool = False,
-    kill_all_shell_sessions: bool = False,
-) -> dict[str, object]:
-    plan = agent_plans.terminate_request(
-        agent_id,
-        source=_actor_or(source),
-        message=message,
-        force=force,
-        kill_all_shell_sessions=kill_all_shell_sessions,
-    )
-    return _transport.json_object(_run(plan, _ctx(None)))
-
-
-# meiva:note
 # POST /api/agents/{id}/restart → status string.
 #
 # An omitted source requires the established actor identity. Callers without an agent or system
@@ -396,19 +372,6 @@ def restart(
 # POST /api/agents/{id}/interrupt → status string (`interrupted` or `not_running`).
 def interrupt(agent_id: int, *, message: str, source: str | None = None) -> str:
     plan = agent_plans.interrupt_request(agent_id, _actor_or(source), message=message)
-    return _StatusAnswer.model_validate(_transport.json_object(_run(plan, _ctx(None)))).status
-
-
-def resurrect(agent_id: int, *, prompt: str, resurrected_by: str | None = None) -> str:
-    """POST /api/agents/{id}/resurrect -> status string.
-
-    An omitted resurrected_by requires the established actor identity. Callers
-    without an agent or system identity must supply explicit provenance.
-
-    prompt is required -- a resurrected agent needs to know why it
-    was woken up and what to do.
-    """
-    plan = agent_plans.resurrect_request(agent_id, prompt, _actor_or(resurrected_by))
     return _StatusAnswer.model_validate(_transport.json_object(_run(plan, _ctx(None)))).status
 
 

@@ -1,6 +1,6 @@
 ---
 name: workspace-cleanup
-description: "Reclaims dead Meiva agents' workspaces while preserving recoverable state. Use for disk pressure or planned workspace cleanup."
+description: "Reclaims inactive Meiva agents' workspaces while preserving recoverable state. Use for disk pressure or planned workspace cleanup."
 ---
 
 # Meiva Ops — Workspace Cold-Data Disposal
@@ -30,24 +30,23 @@ Run disposal when the disk watermark exceeds 85% or during the monthly
 inspection. Hook it into the existing schedule system: fold it into the routine
 sweep or use a separate cron. The default executor is #312 or #1818.
 
-Determine that an agent is dead only when both conditions hold:
+A workspace qualifies for cold storage when its agent is idle and both
+conditions hold:
 
 - `last_active` is more than 30 days ago.
 - All tasks owned by the agent are `closed`.
 
-Do not resurrect a dead agent to clean up its own workspace. Resurrection causes
-cache misses and wastes tokens. First call
-`meiva.agents.get_ancestors(agent_id)`. If a live ancestor exists, hand over the
+The executor handles cleanup. First call `meiva.agents.get_ancestors(agent_id)`.
+If an ancestor is responsible for the work, hand over the
 workspace with a **7-day deadline**. If no action occurs within that deadline,
 the executor disposes of the workspace as usual, writes the tombstone, and
 notifies the ancestor. This prevents a handover from becoming permanent
 shelving.
 
-If no live ancestor exists, #312 or #1818 disposes of the workspace.
+If no ancestor owns the work, #312 or #1818 disposes of the workspace.
 
-Removing a workspace directory does not affect agent resurrection because
-sessions and checkpoints live in Postgres. Do not treat directory removal as
-breaking the agent.
+The agent keeps its identity and conversation when its workspace is archived.
+If work resumes, recover needed files using the tombstone.
 
 ## Disposal criteria
 

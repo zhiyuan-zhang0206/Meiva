@@ -2,8 +2,8 @@
 # A gateway on a loopback port that speaks the agent-directory routes the schedules use.
 #
 # It answers `GET /api/agents` page by page from the pages a test scripts, reads of one agent's
-# status and last message from the `agents` table a test fills, and accepts the resurrect,
-# message, terminate and keyed-spawn routes with the replies the real gateway gives; a path
+# status and last message from the `agents` table a test fills, and accepts the message,
+# interrupt and keyed-spawn routes with the replies the real gateway gives; a path
 # listed in `refuse` answers 404 instead. Every request is recorded with its query and JSON
 # body, so a test asserts what the SDK sent over the wire. A directory request no page was
 # scripted for, and a read of an agent the table does not hold, is refused with 404, so a loop
@@ -180,10 +180,8 @@ def serve_gateway(
             elif parts.path == "/api/keyed/v1/agents":
                 spawns = [r for r in served.requests if r.path == "/api/keyed/v1/agents"]
                 self.reply(200, {"id": served.spawned_agent_id + len(spawns) - 1})
-            elif parts.path.endswith("/terminate"):
-                self.reply(200, {"status": "enqueued"})
-            elif parts.path.endswith("/resurrect"):
-                self.reply(200, {"status": "spawned"})
+            elif parts.path.endswith("/interrupt"):
+                self.reply(200, {"status": "interrupted"})
             elif parts.path.endswith("/messages"):
                 self.reply(200, {"inbound_id": 1})
             else:

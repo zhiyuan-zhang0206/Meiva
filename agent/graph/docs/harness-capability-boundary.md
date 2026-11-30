@@ -12,6 +12,6 @@ context/lifecycle mutations are native (`Harness.MEIVA`) only:
     ([decision](../../../docs/decisions/agents/graph/2026-11-11-self-restart-at-turn-end.md)). On an external harness the call returns a receipt and the agent ends its own turn; the harness CLI owns the turn, so nothing interrupts it.
   - Calling `meiva.self.compact()` or `meiva.self.attach()` on an external harness raises `RuntimeError`; the `attach` message sends the agent to the CLI's own read tools.
 - **Supported `meiva.self` surface on external harnesses**:
-  - `harness_sdk_expand_section` and `meiva.help(meiva.self)` expose `meiva.self.restart(message, config_overlay=None)`, `meiva.self.terminate()`, and read-only identity constants (`AGENT_ID`, `MACHINE_SPEC`, `MachineSpec`).
+  - `harness_sdk_expand_section` and `meiva.help(meiva.self)` expose `meiva.self.restart(message, config_overlay=None)` and read-only identity constants (`AGENT_ID`, `MACHINE_SPEC`, `MachineSpec`).
 
 A cancelled turn keeps its message in the window, so the next turn re-submits it. `LAUNCHABLE_HARNESSES` gates a wake before any of this runs.

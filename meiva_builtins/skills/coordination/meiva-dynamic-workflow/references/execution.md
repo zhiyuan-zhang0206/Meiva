@@ -93,9 +93,7 @@ peers to finish a safe unit and hand off; a cost threshold is not a hard kill.
 On checkpoint, script re-entry, or restart, read that state first. A late result
 does not clear a pause or authorize the next wave. Resume under the recorded
 condition using existing peers and artifacts. Stop unneeded watchers by their
-recorded session IDs. Peers can remain idle for follow-up or end themselves;
-termination is a deliberate lifecycle choice, not this skill's universal
-completion protocol. Agent persistence alone does not make a script resumable.
+recorded session IDs. Peers end their turns after the handoff and can receive follow-up messages. Agent persistence alone does not make a script resumable.
 
 ## References on Demand
 

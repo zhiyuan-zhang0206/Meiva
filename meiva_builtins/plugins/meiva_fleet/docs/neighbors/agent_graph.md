@@ -44,12 +44,11 @@ A tie is **established or strengthened** between two agents when any of the foll
 
 - `spawn` — parent agent spawns child agent
 - `fork` — parent agent forks child agent
-- `resurrect` — resurrect a terminated agent
 - `send_message` — send a message to another agent
 
 ### Decay
 
-Ties are not permanent — they decay over time. The more recent and frequent the interaction, the higher the `score`. Terminated agents remain in the graph; their ties continue to decay but are never removed.
+Ties are not permanent — they decay over time. The more recent and frequent the interaction, the higher the `score`. Agents remain in the graph between turns.
 
 ### Multi-hop
 
@@ -71,7 +70,7 @@ for n in neighbors:
 The ancestor chain is built from **directed** spawn/fork events only: the
 event stream writes them as `agent_id` = the new agent, `target_agent_id` =
 its spawner, so the walk follows `agent_id → target_agent_id` upward.
-Message ties never form ancestors, and `resurrect` wakes an existing agent
+Message ties never form ancestors. A message wakes an existing agent
 rather than creating one, so it is excluded too. An agent spawned by the
 user (spawner not an agent) has no ancestor edge — `get_ancestors` returns
 `[]`.
@@ -86,5 +85,5 @@ for a in chain:
 ## Relationship with Other Subsystems
 
 - [Agent Messaging](agent_messaging.md) — send_message establishes ties
-- [Spawn](../spawn.md) — spawn/fork/resurrect establish ties
+- [Spawn](../spawn.md) — spawn, fork and messaging establish ties
 - [Neighbors](neighbors.md) — overview index

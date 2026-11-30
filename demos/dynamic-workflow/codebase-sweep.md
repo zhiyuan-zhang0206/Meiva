@@ -19,7 +19,7 @@ Directly execute with script:
 - Wave 6: Final report
 - Wave 7: 2 review + 1 publish by writing a Markdown (.md) report in the workspace and sharing a normal Markdown link
 
-Use the terminate signal: a worker writes its JSON file and calls meiva.self.terminate() —
+A worker writes its JSON file and ends its turn —
 it never messages the orchestrator. Each wave's checkpoint watches the workers' agent
 statuses instead of their files; all terminated = wave complete.
 ```
@@ -38,7 +38,7 @@ W7 Publish (3) ──→ write workspace report.md → normal Markdown link
 ## Checkpoint signal: agent lifecycle
 
 Worker completion protocol (identical to every other dynamic workflow):
-write JSON file → `meiva.self.terminate()`. Silent — no `send_message`.
+write JSON file → end the turn. Silent — no `send_message`.
 
 Orchestrator: one checkpoint per wave. The checkpoint is the same `gather_files`
 file-polling watcher as every other dynamic workflow (see
