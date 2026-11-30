@@ -1,0 +1,214 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from hashlib import sha256
+from pathlib import Path
+
+import pytest
+
+from base.lm.harness.session.transcript.record_file import RecordReadBudgetError
+from services.agent_runner.agent_host.scheduling.record_recovery.files import (
+    ZERO_CUT,
+    ReadBudget,
+    SourceCandidate,
+    SourceCut,
+    SourceUnprovenError,
+    pin_cut,
+    prefix_checkpoint,
+    prefix_observation,
+    read_jsonl,
+)
+
+_BUDGET = ReadBudget(max_bytes=128, max_rows=4, max_prefix_bytes=512)
+_REPLY = b'{"type":"agent_message","message":"deferred reply"}'
+_START = b'{"type":"start"}\n'
+
+
+def test_partial_line_stays_behind_the_saved_cursor(tmp_path: Path) -> None:
+    record = tmp_path / "provider.jsonl"
+    _ = record.write_bytes(_START + _REPLY)
+    first = read_jsonl(record, ZERO_CUT, end=None, budget=_BUDGET)
+    ordered = sha256(bytes.fromhex(ZERO_CUT.anchor_digest) + sha256(_START).digest())
+    assert first.cut == SourceCut(len(_START), 1, ordered.hexdigest())
+    assert len(first.candidates) == 1
+    assert not first.more
+
+    with record.open("ab") as append:
+        _ = append.write(b"\n")
+    second = read_jsonl(record, first.cut, end=None, budget=_BUDGET)
+    assert second.stamp != first.stamp
+    assert [entry.data["type"] for entry in second.candidates] == ["agent_message"]
+    assert [entry.main_offset for entry in second.candidates] == [len(_START)]
+    assert second.cut.ordinal == 2
+
+
+def test_same_bytes_can_prove_a_replaced_file_and_a_mutated_prefix_cannot(tmp_path: Path) -> None:
+    record = tmp_path / "provider.jsonl"
+    _ = record.write_bytes(_START)
+    cut = pin_cut(record, len(_START), _BUDGET)
+    replacement = tmp_path / "other"
+    _ = replacement.write_bytes(_START + b"{}\n")
+    _ = replacement.replace(record)
+    result = read_jsonl(record, cut, end=None, budget=_BUDGET)
+    assert [entry.main_offset for entry in result.candidates] == [len(_START)]
+
+    _ = record.write_bytes(_START.replace(b"start", b"other") + b"{}\n")
+    with pytest.raises(SourceUnprovenError, match="ordered source prefix"):
+        _ = read_jsonl(record, cut, end=None, budget=_BUDGET)
+
+
+def test_sealed_range_excludes_later_rows_and_refuses_a_partial_cut(tmp_path: Path) -> None:
+    record = tmp_path / "provider.jsonl"
+    _ = record.write_bytes(_START + _REPLY + b"\n")
+    end = len(_START)
+    cut = pin_cut(record, end, _BUDGET)
+    first = read_jsonl(record, ZERO_CUT, end=end, budget=_BUDGET)
+    second = read_jsonl(record, cut, end=None, budget=_BUDGET)
+    assert first.cut == cut
+    assert [entry.main_offset for entry in first.candidates] == [0]
+    assert [entry.main_offset for entry in second.candidates] == [end]
+
+    with pytest.raises(SourceUnprovenError, match="complete line boundary"):
+        _ = pin_cut(record, end - 1, _BUDGET)
+    with pytest.raises(SourceUnprovenError, match="ends inside"):
+        _ = read_jsonl(record, ZERO_CUT, end=end - 1, budget=_BUDGET)
+
+
+def test_row_budget_offers_continuation_and_oversized_lines_fail_closed(tmp_path: Path) -> None:
+    record = tmp_path / "provider.jsonl"
+    _ = record.write_bytes(_START + _REPLY + b"\n")
+    first = read_jsonl(record, ZERO_CUT, end=None, budget=ReadBudget(128, 1, 512))
+    assert first.more
+    assert first.cut.position == len(_START)
+    with pytest.raises(RecordReadBudgetError, match="single complete source row"):
+        _ = read_jsonl(record, first.cut, end=None, budget=ReadBudget(4, 1, 512))
+    second = read_jsonl(record, first.cut, end=None, budget=ReadBudget(128, 1, 4))
+    assert second.cut.ordinal == 2
+
+
+def test_completed_corrupt_line_cannot_be_skipped_as_a_settled_fact(tmp_path: Path) -> None:
+    record = tmp_path / "provider.jsonl"
+    _ = record.write_bytes(b"{\n" + _START)
+    with pytest.raises(SourceUnprovenError, match="malformed complete source row"):
+        _ = read_jsonl(record, ZERO_CUT, end=None, budget=_BUDGET)
+
+
+def test_large_prefix_continues_after_a_restart_and_after_more_bytes_arrive(
+    tmp_path: Path,
+) -> None:
+    record = tmp_path / "provider.jsonl"
+    _ = record.write_bytes(b'{"a":1}\n' * 6)
+    budget = ReadBudget(128, 2, 20)
+    cut = ZERO_CUT
+    saved = None
+    for expected in (16, 32, 48):
+        batch = read_jsonl(
+            record, cut, end=None, budget=budget, checkpoint=prefix_checkpoint(saved)
+        )
+        assert batch.cut.position == expected
+        assert batch.checkpoint is not None and batch.checkpoint.complete
+        saved = prefix_observation(batch.checkpoint, None)
+        cut = batch.cut
+
+    with record.open("ab") as handle:
+        _ = handle.write(b'{"a":2}\n')
+    for progress in (16, 32):
+        batch = read_jsonl(
+            record, cut, end=None, budget=budget, checkpoint=prefix_checkpoint(saved)
+        )
+        assert batch.cut == cut and not batch.candidates and batch.more
+        assert batch.checkpoint is not None and batch.checkpoint.checked.position == progress
+        saved = prefix_observation(batch.checkpoint, None)
+    final = read_jsonl(record, cut, end=None, budget=budget, checkpoint=prefix_checkpoint(saved))
+    assert [entry.data["a"] for entry in final.candidates] == [2]
+    assert final.cut == pin_cut(record, 56, budget)
+
+
+@pytest.mark.parametrize("replace_inode", [False, True])
+def test_verification_checkpoint_cannot_hide_an_earlier_rewrite_after_restart(
+    tmp_path: Path, replace_inode: bool
+) -> None:
+    record = tmp_path / "provider.jsonl"
+    before = b'{"a":1}\n' * 6
+    _ = record.write_bytes(before)
+    budget = ReadBudget(128, 2, 20)
+    anchor = pin_cut(record, 48, budget)
+    with record.open("ab") as handle:
+        _ = handle.write(b'{"a":2}\n')
+    interrupted = read_jsonl(record, anchor, end=None, budget=budget)
+    assert interrupted.checkpoint is not None and not interrupted.checkpoint.complete
+    saved = prefix_observation(interrupted.checkpoint, None)
+
+    if replace_inode:
+        replacement = tmp_path / "replacement"
+        _ = replacement.write_bytes(b'{"a":9}\n' + before[8:] + b'{"a":2}\n')
+        _ = replacement.replace(record)
+    else:
+        with record.open("r+b") as update:
+            _ = update.write(b'{"a":9}\n')
+            _ = update.seek(0, 2)
+            _ = update.write(b'{"a":3}\n')
+    with pytest.raises(SourceUnprovenError, match="ordered source prefix"):
+        _ = read_jsonl(record, anchor, end=None, budget=budget, checkpoint=prefix_checkpoint(saved))
+
+
+def test_large_declared_extent_proves_all_rows_before_a_batch_can_settle(tmp_path: Path) -> None:
+    record = tmp_path / "provider.jsonl"
+    _ = record.write_bytes(b'{"a":1}\n' * 6)
+    budget = ReadBudget(128, 2, 20)
+    extent = pin_cut(record, 48, budget)
+    initial = read_jsonl(
+        record, ZERO_CUT, end=extent.position, end_anchor=extent.anchor_digest, budget=budget
+    )
+    assert initial.checkpoint is not None and not initial.checkpoint.complete
+    second = read_jsonl(
+        record,
+        ZERO_CUT,
+        end=extent.position,
+        end_anchor=extent.anchor_digest,
+        budget=budget,
+        checkpoint=initial.checkpoint,
+    )
+    assert second.checkpoint is not None and not second.checkpoint.complete
+    assert not initial.candidates and not second.candidates
+    first_facts = read_jsonl(
+        record,
+        ZERO_CUT,
+        end=extent.position,
+        end_anchor=extent.anchor_digest,
+        budget=budget,
+        checkpoint=second.checkpoint,
+    )
+    assert len(first_facts.candidates) == 2 and first_facts.cut.position == 16
+    assert first_facts.checkpoint is not None and first_facts.checkpoint.complete
+
+
+def test_interrupted_prefix_recheck_rejects_a_file_moving_during_the_read(
+    tmp_path: Path,
+) -> None:
+    record = tmp_path / "provider.jsonl"
+    _ = record.write_bytes(b'{"a":1}\n' * 6)
+    budget = ReadBudget(128, 2, 20)
+    cut = pin_cut(record, 48, budget)
+    with record.open("ab") as handle:
+        _ = handle.write(b'{"a":2}\n')
+    first_pass = read_jsonl(record, cut, end=None, budget=budget)
+    assert first_pass.checkpoint is not None and not first_pass.checkpoint.complete
+
+    with record.open("ab") as handle:
+        _ = handle.write(b'{"a":3}\n')
+
+    def change_during_read(offset: int, row: Mapping[str, object], raw: bytes) -> SourceCandidate:
+        with record.open("ab") as handle:
+            _ = handle.write(b'{"a":4}\n')
+        return SourceCandidate(str(offset), offset, sha256(raw).hexdigest(), row)
+
+    with pytest.raises(SourceUnprovenError, match="source changed while it was being read"):
+        _ = read_jsonl(
+            record,
+            cut,
+            end=None,
+            budget=budget,
+            checkpoint=first_pass.checkpoint,
+            decode=change_during_read,
+        )

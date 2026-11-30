@@ -15,7 +15,9 @@ from typing import override
 import zstandard
 
 from base.lm.harness.session.transcript.entries import Anomaly
-from base.lm.harness.session.transcript.position import Position, iter_rows_after, rows_after
+from base.lm.harness.session.transcript.position import Position as Position
+from base.lm.harness.session.transcript.position import iter_rows_after
+from base.lm.harness.session.transcript.position import rows_after as rows_after
 from base.lm.harness.session.transcript.projection import REPORTED_LIMIT, RecentSet
 from base.lm.harness.session.transcript.scrub import scrub
 from base.log import logger

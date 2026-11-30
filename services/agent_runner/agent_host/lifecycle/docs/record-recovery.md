@@ -1,0 +1,90 @@
+# External record recovery
+
+The hosted runner can enumerate machine-local external session bindings independently
+of inbox rows and event-bus messages. A binding names an agent, harness epoch, provider
+session and original process generation. Its record source owns a half-open byte
+interval. Each source has its own durable cut, ordered prefix anchor, pending references
+and seal receipts. The default Host constructs
+the scanner and reducer and runs them through its startup and periodic wake scan.
+The admitted owner runs recovery with its original incarnation.
+
+## Admission
+
+The Host reserves a binding ID for a new External session before provider open.
+The admitted Host records the first provider session ID as soon as the original
+registry generation appears, even while its record file is unavailable.
+Subsequent generations can attach the same confirmed session. Another session
+requires its own evidence. A launch that stopped before attachment remains
+discoverable on restart. Registry read and shape errors defer only the affected
+launch. A legacy import
+requires a same-connection verifier for the frozen or isolated previous writer and
+settlement evidence. The importer proves each source's start, last settled cut,
+and handoff end against the local complete lines or checked timing version. Do not derive any of those cuts from an empty
+inbox or file size. Reuse the existing registry and compatibility reader when
+any necessary evidence is unavailable. Legacy imports can retain sparse settled
+source keys and pending associations. Existing quote coordinates stay with
+the source.
+
+The local resolver finds the main record and, for Antigravity, its timing snapshot
+and append-only input ledger. If a session-specific fork floor exists, the admitted
+main interval starts at or above the verified floor. Bindings that share a record
+on one machine use disjoint ranges. On a return to the same file, verify the
+previous range's end anchor before assigning the new start. Gaps remain on the
+legacy read route. An old recovering range can still accept evidence addressed
+to entities inside its interval. Local locators belong to the authorized reader
+on the owning machine and are never returned as public timeline identifiers.
+
+## Discovery and settlement
+
+The selector walks due interested bindings with a bounded batch. Redis may make
+a wake arrive earlier. The machine, live agent state and due time control enumeration.
+The scanner observes file metadata as a hint without acknowledging a source.
+A failed wake or a restart leaves the previous cut eligible for another scan.
+JSONL recovery advances only through complete lines. A chained digest covers
+the ordered prefix. Prefix verification and tail reads have separate budgets.
+Prefix checkpoints resume under an exact revision stamp. If the file changes
+while a prefix check is pending, the reader verifies the required prefix again
+in bounded chunks during one file observation. This fallback reads through the
+required anchor once outside the owner transaction. It needs a stable file
+during that read, including the bounded tail read that follows. Appends between
+rounds can therefore make progress without treating inode growth as proof.
+Verification-only writes leave the cursor and effects untouched. A replacement
+with an equivalent complete prefix can continue at the same cut. Unreadable
+sources and conflicting rewrites retain their cut.
+
+Antigravity timing revisions are independently discoverable and checked against the
+original planner row. Bound input-ledger entries use their original parent
+offset. A sent entry retains one locator per input key and equivalent content
+digest until a bound or dropped ledger entry supplies terminal evidence. The
+seal records that evidence and retires the matching pending locators in one
+commit. A duplicate sent entry cannot reopen an already resolved input. Only
+the original parent interval supplies a bound entry to the reducer. A sidecar's
+associated parent range must be proved before advancing a sidecar observation
+over eligible facts.
+
+The reader gathers observations outside the write transaction. The store first
+takes the original runtime admission's owner lock. It then checks the binding
+revision and source cut before passing new source facts to the supplied reducer.
+The reducer writes any settlement facts and effect intents on the same connection
+and returns the still-pending references it owns. The fact locator, pending
+references, seal receipt and cut commit together. Repeating the same seal ID and
+digest returns its committed receipt without repeating the reducer. A stale
+incarnation or stale source proof cannot advance the cut.
+
+## Compatibility and activation
+
+The named forward marker admits the expanded schema. The existing Host routes
+work with the marker absent. B6 defers the DDL to the explicit forward applier.
+With the expansion present, the production reducer records a retryable refresh
+intent for each new source cut. The Host retries the event-bus announcement
+after commit. Consumers can reconcile the source after reconnection even when the
+hint was lost. Existing graph settlement still owns user reply publication.
+
+The B2 write-lease guard can be injected on the same connection. It must use the
+original incarnation and hold the owner lock until commit.
+
+The PostgreSQL recovery tests use an isolated database, the actual dispatcher
+scheduler, and a recorded Codex parent return. They assert that the stable notice
+and its test effect intent survive rollback and unknown commit outcomes exactly
+once. Production source activation and live provider cutover require the
+lease-backed External Host reducer.

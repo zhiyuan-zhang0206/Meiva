@@ -97,6 +97,9 @@ from services.agent_runner.agent_host.runtime import (
 )
 from services.agent_runner.agent_host.scheduling.admission import AdmissionAttempts, TurnAdmission
 from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
+from services.agent_runner.agent_host.scheduling.record_recovery.host_recovery import (
+    HostRecordRecovery,
+)
 from services.agent_runner.agent_host.scheduling.wake_screening import (
     is_runnable,
     read_stored_config,
@@ -150,7 +153,6 @@ class AgentHost:
         self._policy = policy
         self._cache_monotonic = policy.clock_factory().timers.monotonic
         self._handoff_stamping = handoff_stamping
-        # Shared clients are passed through each turn's explicit `MeivaContext`.
         self._clients = clients if clients is not None else ClientSet(database=lambda: db)
         self._extensions = extensions
         self._commands = commands
@@ -166,12 +168,16 @@ class AgentHost:
         self._stop: TurnScheduler | None = None
         self._owner = runtime_owner
         self._runtimes: OrderedDict[int, AgentRuntime] = OrderedDict()
-        # meiva:note
-        # One registry for every external session this host starts: the agent id ->
-        # session id documents a resume reads, shared by all harnesses and scoped per
-        # harness at each bridge. File-backed, so it outlives this process.
-        # meiva:link agent/graph/docs/harness-turn.md
         self._harness_registry = FileSessionRegistry(harness_sessions_dir(home=home))
+        self._record_recovery = HostRecordRecovery(
+            self._control_pool,
+            bus,
+            self._harness_registry,
+            home=home,
+            environ=policy.harness_environ,
+            machine=self._machine,
+            rng=policy.rng,
+        )
         self._registrations = RegistrationStore(harness_registrations_dir(home=home))
         self._sessions = HarnessSessions(
             self._registrations,
@@ -180,11 +186,8 @@ class AgentHost:
         )
         self._rejected_configs: dict[int, str] = {}
         self._normalized_configs: dict[int, str] = {}
-        # Eviction preserves in-flight runtimes so the next turn can reuse the same build.
         self._in_flight: set[int] = set()
-        # Each agent's latest turn's config fingerprint (scheduler crash report); cleared per turn.
         self.turn_fingerprints: dict[int, str] = {}
-        # What the graph and this host share across turns: handed to every turn's context.
         self.turn_progress = TurnProgress()
         self.admission = TurnAdmission(policy.max_concurrent_turns)
         self._admission_attempts = AdmissionAttempts(policy.rng, self._control_pool, home=home)
@@ -527,9 +530,10 @@ class AgentHost:
         return await read_last_active_at(self._control_pool, agent_id)
 
     async def pending_inbound_wakes(self) -> list[int]:
-        """Run cache maintenance on the dispatcher's periodic durable wake scan."""
         self._evict()
-        return await scan_rows(self._control_pool, self._machine)
+        recovery = self._record_recovery
+        inbound = await scan_rows(self._control_pool, self._machine, recovery=recovery.owner)
+        return await recovery.supplement_wakes(inbound)
 
     # meiva:note
     # The scheduler that runs this host's turns takes `run_turn`, so the host cannot take the
@@ -598,7 +602,6 @@ class AgentHost:
         resources: HostedTurnResources | None,
         checkpoints: TurnCheckpoints | None = None,
     ) -> TurnOutcome:
-        """Build this invocation's context; the driver owns its publisher lifecycle."""
         checkpoints = checkpoints or TurnCheckpoints(self._checkpointer, self._graph)
         if runtime.last_reconstruction is not None:
             seed_checkpoint_messages(
@@ -639,13 +642,14 @@ class AgentHost:
             original_incarnation=incarnation,
             hosted_resources=resources,
             clients=self._clients,
-            # The dispatcher owns subscriptions; an empty claim ends this task.
             harness=runtime.harness,
             harness_bridge=runtime.harness_bridge,
         )
-        outcome = await drive_context(
-            agent_id, ctx, partial(self._invoke_until_done, checkpoints=checkpoints)
-        )
+        if not await self._record_recovery.before_turn(incarnation, runtime.harness):
+            return TurnOutcome(exited=False, crashed=False)
+        invoke = partial(self._invoke_until_done, checkpoints=checkpoints)
+        outcome = await drive_context(agent_id, ctx, invoke)
+        await self._record_recovery.after_turn(incarnation)
         runtime.last_reconstruction = (
             retained_reconstruction(checkpoints.reconstruction)
             if not outcome.crashed and not outcome.exited
