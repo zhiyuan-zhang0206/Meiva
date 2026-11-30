@@ -10,9 +10,7 @@ from psycopg_pool import PoolTimeout
 
 from agent.db import ClaimedInbound
 from agent.preparation.external import record_external_assistant_reply
-from agent.runtime.control import (
-    ModelInterruptedError,
-)
+from agent.runtime.control import ModelInterruptedError
 from agent.runtime.external.continuations import (
     ContinuationWork,
     dispatch_continuation,
@@ -368,12 +366,7 @@ class ForegroundRun:
             case TurnStarted(turn_id=turn_id, keys=keys):
                 self._reply_watermarks.opening[turn_id] = frozenset(keys)
             case AssistantText(turn_id=turn_id, text=text):
-                self._streamed.setdefault(turn_id, []).append(text)
-                if text.strip():
-                    if not self._direct and self.fg.can_wait_on_background and not self._settling:
-                        self._reply_watermarks.answered = self._accepted_watermark
-                    await self._record_assistant_reply()
-                    await persist_last_active(self._ctx, self._agent_id, text)
+                await self._on_assistant_text(turn_id, text)
             case InputInContext(key=key, turn_id=turn_id):
                 self._turn_inputs.setdefault(turn_id, []).append(key)
             case TurnCompleted():
@@ -384,6 +377,15 @@ class ForegroundRun:
             await self._settle(settlement, lost=isinstance(event, InputLost))
             self._settling.remove(settlement.handed)
         self._changed.set()
+
+    async def _on_assistant_text(self, turn_id: str, text: str) -> None:
+        self._streamed.setdefault(turn_id, []).append(text)
+        if not text.strip():
+            return
+        if not self._direct and self.fg.can_wait_on_background and not self._settling:
+            self._reply_watermarks.answered = self._accepted_watermark
+        await self._record_assistant_reply()
+        await persist_last_active(self._ctx, self._agent_id, text)
 
     async def _record_assistant_reply(self) -> None:
         if self._direct and not self._recorded_assistant_reply:
@@ -492,9 +494,7 @@ class ForegroundRun:
                 self._backoff_until = asyncio.get_running_loop().time() + POOL_RETRY_SECONDS
                 continue
             if delivered:
-                self._resumed = (
-                    self._resumed or bool(self._kept) or self._continuation_work is not None
-                )
+                self._resumed = any((self._resumed, self._kept, self._continuation_work))
                 continue
             backoff = self._backoff_until - asyncio.get_running_loop().time()
             if self._nothing_left() and backoff <= 0:
