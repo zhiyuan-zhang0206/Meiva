@@ -36,6 +36,7 @@ from base.lm.harness import (
     TurnStarted,
     Usage,
 )
+from base.lm.harness.cancel import CancelReport
 from base.lm.harness.registration import SecureRandom
 from base.lm.harness.session import (
     BackgroundItem,
@@ -78,6 +79,8 @@ class _ScriptedHarnessSession:
         self._queue: asyncio.Queue[BridgeEvent | None] = asyncio.Queue()
         self.closed = False
         self.background = BackgroundWork()
+        self.interrupt_terminal: TurnCompleted | None = None
+        self.interrupt_calls = 0
 
     def background_work(self) -> BackgroundWork:
         return self.background
@@ -104,9 +107,23 @@ class _ScriptedHarnessSession:
                 return
             yield item
 
-    async def interrupt(self, *, turn_id: str | None = None) -> object:
-        del turn_id
-        return None
+    async def interrupt(self, *, turn_id: str | None = None) -> CancelReport | None:
+        self.interrupt_calls += 1
+        terminal = self.interrupt_terminal
+        if terminal is None:
+            return None
+        self._queue.put_nowait(terminal)
+        await asyncio.sleep(0)
+        return CancelReport(
+            turn_id=turn_id or terminal.turn_id,
+            interrupt_ms=1.0,
+            settled=True,
+            observed=(),
+            remaining=(),
+            waited_ms=0.0,
+            cli_pid=None,
+            cli_alive=True,
+        )
 
     async def close(self, *, reason: str = "closed") -> None:
         del reason
@@ -599,8 +616,16 @@ async def test_host_steers_and_presents_provider_wake_without_a_graph(
         host.notify_inbound(agent_id)
         second = await asyncio.wait_for(submissions.get(), 5)
         assert 0 < first.accepted_input_watermark < second.accepted_input_watermark
-        session._queue.put_nowait(settled("foreground"))
-        await asyncio.wait_for(run, 5)
+        session.interrupt_terminal = settled("foreground")
+        stop = insert_inbound_message(
+            db_conn, agent_id, "stop", "user", kind="interrupt", bus=event_bus, database=database
+        )
+        host.notify_inbound(agent_id)
+        await asyncio.wait_for(run, 6)
+        assert session.interrupt_calls == 1
+        assert db_conn.execute(
+            "SELECT status FROM inbound_messages WHERE id=%s", (stop,)
+        ).fetchone() == ("done",)
 
         session._queue.put_nowait(TurnStarted("provider-wake", TurnOrigin.HARNESS, (), 1))
         session._queue.put_nowait(settled("provider-wake"))
@@ -609,7 +634,8 @@ async def test_host_steers_and_presents_provider_wake_without_a_graph(
         assert not graph.entered.is_set()
         assert submissions.empty()
         assert db_conn.execute(
-            "SELECT content, status FROM inbound_messages WHERE agent_id=%s ORDER BY id",
+            "SELECT content, status FROM inbound_messages "
+            "WHERE agent_id=%s AND kind='chat' ORDER BY id",
             (agent_id,),
         ).fetchall() == [("initial", "done"), ("steer", "done")]
     finally:
