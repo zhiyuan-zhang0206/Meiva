@@ -17,7 +17,7 @@ import uuid
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import psutil
@@ -40,8 +40,6 @@ from base.sessions.pty.paths import service_socket_path
 from base.sessions.pty.tests.legacy_service import legacy_fence_proxy
 from base.sessions.pty.tests.pty_service import DelayedNewProxy, PtyServiceProcess
 from base.sessions.tests.poll_until import poll_until
-from gateway.agents.transfer.router import CutoverConflictError, commit_cutover_blocking
-from gateway.agents.transfer.transfer_plan import AgentTransferSnapshot
 from gateway.cluster.process_boot import LOADED_IMAGE
 from gateway.schemas.models import HarnessAvailability, HarnessModelOption
 from gateway.tests.auth.gateway_config import (
@@ -50,18 +48,13 @@ from gateway.tests.auth.gateway_config import (
     gateway_test_config,
 )
 from gateway.tests.support.runner_ops.local_runner import local_runner
+from gateway.tests.support.runner_ops.ops_stub import RunnerOps
 from gateway.tests.upload_delivery.support import serving_gateway
-from ops.agent_transfer.archive_io import (
-    abort_target_workspace,
-    pack_workspace,
-    stage_and_activate_workspace,
-)
 from ops.agent_transfer.budget import (
     WORKSPACE_TRANSFER_BYTES_SETTING,
     WORKSPACE_TRANSFER_FILES_SETTING,
 )
 from ops.agent_transfer.limits import workspace_transfer_limits_from_read_model
-from ops.rpc_schemas import TransferAgentRequest
 
 _WORKSPACE_WRITER = Path(__file__).with_name("child_workspace_writer.py")
 
@@ -72,6 +65,8 @@ class TwoRunnerCluster:
     home_a: Path
     home_b: Path
     source_pty: PtyServiceProcess
+    runner_a: RunnerOps
+    runner_b: RunnerOps
 
 
 @pytest.fixture
@@ -80,13 +75,14 @@ def two_runners(
     database: Database,
     config_authority: ConfigAuthority,
     model_catalog: ModelCatalog,
+    expanded_transfer_schema: None,
 ) -> Generator[TwoRunnerCluster]:
     temp_root = tempfile.TemporaryDirectory(prefix="pty-")
     root = Path(temp_root.name)
-    home_a = root / "a"
-    home_b = root / "b"
-    home_a.mkdir()
-    home_b.mkdir()
+    home_a = root / "a" / "home"
+    home_b = root / "runner-b" / "home"
+    home_a.mkdir(parents=True)
+    home_b.mkdir(parents=True)
     pty_services: list[PtyServiceProcess] = []
 
     machine_a = MachineFacts.of(
@@ -128,7 +124,7 @@ def two_runners(
                     image=LOADED_IMAGE,
                     unit_home=home_a,
                     gateway_access=access,
-                ),
+                ) as runner_a,
                 local_runner(
                     db_conn,
                     database=database,
@@ -139,13 +135,15 @@ def two_runners(
                     image=LOADED_IMAGE,
                     unit_home=home_b,
                     gateway_access=access,
-                ),
+                ) as runner_b,
             ):
                 yield TwoRunnerCluster(
                     client=client,
                     home_a=home_a,
                     home_b=home_b,
                     source_pty=pty_services[0],
+                    runner_a=runner_a,
+                    runner_b=runner_b,
                 )
     finally:
         for service in reversed(pty_services):
@@ -154,7 +152,7 @@ def two_runners(
         temp_root.cleanup()
 
 
-def _seed_native_agent(
+def seed_transfer_agent(
     conn: psycopg.Connection,
     *,
     machine: str = "runner-a",
@@ -284,7 +282,7 @@ def test_transfer_idling_agent_moves_workspace_and_resurrects_on_target(
     two_runners: TwoRunnerCluster,
     db_conn: psycopg.Connection,
 ) -> None:
-    agent_id = _seed_native_agent(db_conn, machine="runner-a", status="idling")
+    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="idling")
 
     ws_a = paths.workspace_path(two_runners.home_a, agent_id)
     (ws_a / "reports").mkdir(parents=True)
@@ -307,6 +305,7 @@ def test_transfer_idling_agent_moves_workspace_and_resurrects_on_target(
             "to_machine": "runner-b",
             "source": "user",
             "message": "Relocating Output owner to company-mini",
+            "operation_key": "idling-transfer",
         },
     )
     assert resp.status_code == 200, resp.text
@@ -334,11 +333,11 @@ def test_transfer_terminated_agent_without_workspace_resurrects_on_target(
     two_runners: TwoRunnerCluster,
     db_conn: psycopg.Connection,
 ) -> None:
-    agent_id = _seed_native_agent(db_conn, machine="runner-a", status="terminated")
+    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="terminated")
 
     resp = two_runners.client.post(
         f"/api/agents/{agent_id}/transfer",
-        json={"to_machine": "runner-b"},
+        json={"to_machine": "runner-b", "operation_key": "terminated-transfer"},
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["agent_status"] == "idling"
@@ -369,7 +368,7 @@ def test_transfer_fails_closed_when_a_live_pty_outlives_an_unreachable_service(
     two_runners: TwoRunnerCluster,
     db_conn: psycopg.Connection,
 ) -> None:
-    agent_id = _seed_native_agent(db_conn, machine="runner-a", status="idling")
+    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="idling")
     counter, writer_pid = _start_workspace_writer(two_runners, agent_id)
     db_conn.execute(
         "INSERT INTO agent_shell_ttls (agent_id, session_id, expires_at) "
@@ -393,7 +392,7 @@ def test_transfer_fails_closed_when_a_live_pty_outlives_an_unreachable_service(
         before_export = int(counter.read_text(encoding="utf-8"))
         response = two_runners.client.post(
             f"/api/agents/{agent_id}/transfer",
-            json={"to_machine": "runner-b"},
+            json={"to_machine": "runner-b", "operation_key": "pty-down"},
         )
 
         assert response.status_code == 503, response.text
@@ -415,14 +414,14 @@ def test_transfer_refuses_running_agents(
     two_runners: TwoRunnerCluster,
     db_conn: psycopg.Connection,
 ) -> None:
-    running_id = _seed_native_agent(db_conn, machine="runner-a", status="running")
+    running_id = seed_transfer_agent(db_conn, machine="runner-a", status="running")
     ws_running = paths.workspace_path(two_runners.home_a, running_id)
     ws_running.mkdir(parents=True)
     (ws_running / "keep.txt").write_text("still running", encoding="utf-8")
 
     r_run = two_runners.client.post(
         f"/api/agents/{running_id}/transfer",
-        json={"to_machine": "runner-b"},
+        json={"to_machine": "runner-b", "operation_key": "running-transfer"},
     )
     assert r_run.status_code == 409
     assert "currently running" in r_run.json()["detail"]
@@ -447,7 +446,7 @@ def test_transfer_reports_an_external_session_whose_transcript_cannot_move(
             )
         ],
     )
-    codex_id = _seed_native_agent(db_conn, machine="runner-a", status="idling", harness="codex")
+    codex_id = seed_transfer_agent(db_conn, machine="runner-a", status="idling", harness="codex")
     db_conn.execute(
         "UPDATE agents_meta SET birth_config = %s WHERE id = %s",
         (Jsonb({"llm_model": "gpt-6.1-sol"}), codex_id),
@@ -480,7 +479,7 @@ def test_transfer_reports_an_external_session_whose_transcript_cannot_move(
 
     resp = two_runners.client.post(
         f"/api/agents/{codex_id}/transfer",
-        json={"to_machine": "runner-b"},
+        json={"to_machine": "runner-b", "operation_key": "missing-codex-transcript"},
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["status"] == "transferred"
@@ -498,23 +497,23 @@ def test_transfer_refuses_invalid_or_paused_targets(
     two_runners: TwoRunnerCluster,
     db_conn: psycopg.Connection,
 ) -> None:
-    settled_id = _seed_native_agent(db_conn, machine="runner-a", status="idling")
+    settled_id = seed_transfer_agent(db_conn, machine="runner-a", status="idling")
 
     r_same = two_runners.client.post(
         f"/api/agents/{settled_id}/transfer",
-        json={"to_machine": "runner-a"},
+        json={"to_machine": "runner-a", "operation_key": "same-agent"},
     )
     assert r_same.status_code == 409 and "already on machine" in r_same.json()["detail"]
 
     r_unknown = two_runners.client.post(
         f"/api/agents/{settled_id}/transfer",
-        json={"to_machine": "ghost-box"},
+        json={"to_machine": "ghost-box", "operation_key": "invalid-agent"},
     )
     assert r_unknown.status_code == 404
 
     r_missing_agent = two_runners.client.post(
         "/api/agents/999999/transfer",
-        json={"to_machine": "runner-b"},
+        json={"to_machine": "runner-b", "operation_key": "missing-agent"},
     )
     assert r_missing_agent.status_code == 404
 
@@ -522,64 +521,9 @@ def test_transfer_refuses_invalid_or_paused_targets(
     db_conn.commit()
     r_paused = two_runners.client.post(
         f"/api/agents/{settled_id}/transfer",
-        json={"to_machine": "runner-b"},
+        json={"to_machine": "runner-b", "operation_key": "paused-agent"},
     )
     assert r_paused.status_code == 409 and "paused" in r_paused.json()["detail"]
-
-
-def test_cutover_cas_conflict_aborts_target_and_keeps_source_intact(
-    two_runners: TwoRunnerCluster,
-    db_conn: psycopg.Connection,
-    config_authority: ConfigAuthority,
-) -> None:
-    agent_id = _seed_native_agent(db_conn, machine="runner-a", status="idling")
-    ws_a = paths.workspace_path(two_runners.home_a, agent_id)
-    ws_a.mkdir(parents=True)
-    (ws_a / "important.txt").write_text("do-not-lose", encoding="utf-8")
-    limits = workspace_transfer_limits_from_read_model(config_authority)
-
-    manifest, bundle = pack_workspace(
-        home=two_runners.home_a,
-        agent_id=agent_id,
-        transfer_id="99" * 16,
-        source_machine="runner-a",
-        killed_shell_sessions=[],
-        limits=limits,
-    )
-    stage_and_activate_workspace(
-        home=two_runners.home_b,
-        agent_id=agent_id,
-        transfer_id="99" * 16,
-        bundle_bytes=bundle,
-        limits=limits,
-    )
-    assert paths.workspace_path(two_runners.home_b, agent_id).is_dir()
-
-    snapshot = AgentTransferSnapshot(
-        agent_id=agent_id,
-        from_machine="runner-a",
-        status="idling",
-    )
-
-    db_conn.execute("UPDATE agents_meta SET status = 'running' WHERE id = %s", (agent_id,))
-    db_conn.commit()
-
-    with pytest.raises(CutoverConflictError, match="status changed"):
-        commit_cutover_blocking(
-            two_runners.client.app.state.db_pool,
-            snapshot=snapshot,
-            body=TransferAgentRequest(to_machine="runner-b"),
-            manifest=manifest,
-        )
-
-    abort_target_workspace(home=two_runners.home_b, agent_id=agent_id, transfer_id="99" * 16)
-    assert not paths.workspace_path(two_runners.home_b, agent_id).exists()
-    assert (ws_a / "important.txt").read_text(encoding="utf-8") == "do-not-lose"
-    meta_after = db_conn.execute(
-        "SELECT machine, status FROM agents_meta WHERE id = %s",
-        (agent_id,),
-    ).fetchone()
-    assert meta_after == ("runner-a", "running")
 
 
 def test_transfer_refuses_an_over_budget_workspace_and_reports_both_axes(
@@ -588,7 +532,7 @@ def test_transfer_refuses_an_over_budget_workspace_and_reports_both_axes(
     config_authority: ConfigAuthority,
 ) -> None:
     limits = workspace_transfer_limits_from_read_model(config_authority)
-    agent_id = _seed_native_agent(db_conn, machine="runner-a", status="terminated")
+    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="terminated")
     ws_a = paths.workspace_path(two_runners.home_a, agent_id)
     ws_a.mkdir(parents=True)
     for index in range(limits.max_files + 1):
@@ -596,7 +540,7 @@ def test_transfer_refuses_an_over_budget_workspace_and_reports_both_axes(
 
     resp = two_runners.client.post(
         f"/api/agents/{agent_id}/transfer",
-        json={"to_machine": "runner-b"},
+        json={"to_machine": "runner-b", "operation_key": "workspace-budget"},
     )
 
     assert resp.status_code == 413, resp.text
@@ -626,16 +570,25 @@ def test_self_transfer_appointment_has_no_submission_wake(
     db_conn: psycopg.Connection,
     status: str,
 ) -> None:
-    agent_id = _seed_native_agent(db_conn, machine="runner-a", status=status)
+    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status=status)
     before = db_conn.execute(
         "SELECT count(*) FROM inbound_messages WHERE agent_id=%s", (agent_id,)
     ).fetchone()
     answer = two_runners.client.post(
         f"/api/agents/{agent_id}/transfer",
         params={"at": "+60s"},
-        json={"source": f"agent:{agent_id}", "to_machine": "runner-b", "message": "moving"},
+        json={
+            "source": f"agent:{agent_id}",
+            "to_machine": "runner-b",
+            "message": "moving",
+            "operation_key": "transfer-appointment",
+        },
     )
     assert answer.status_code == 200, answer.text
+    schedule_id = answer.json()["schedule_id"]
+    schedule = two_runners.client.get(f"/api/schedules/{schedule_id}")
+    assert schedule.status_code == 200, schedule.text
+    assert "--operation-key=transfer-appointment" in schedule.json()["script"]
     db_conn.commit()
     assert (
         db_conn.execute(
@@ -648,13 +601,63 @@ def test_self_transfer_appointment_has_no_submission_wake(
     ).fetchone() == ("runner-a", status)
 
 
+@pytest.mark.parametrize("relative", [False, True])
+def test_transfer_appointment_replays_original_schedule(
+    two_runners: TwoRunnerCluster, db_conn: psycopg.Connection, relative: bool
+) -> None:
+    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="terminated")
+    at = "+60s" if relative else (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+    url = f"/api/agents/{agent_id}/transfer"
+    body = {
+        "source": f"agent:{agent_id}",
+        "to_machine": "runner-b",
+        "operation_key": "appointment-retry",
+    }
+    with ThreadPoolExecutor(max_workers=2) as clients:
+        submissions = [
+            clients.submit(two_runners.client.post, url, params={"at": at}, json=body)
+            for _ in range(2)
+        ]
+        first, retry = (submission.result() for submission in submissions)
+    assert first.status_code == 200, first.text
+    assert retry.status_code == 200, retry.text
+    assert retry.json() == first.json()
+
+    moved = two_runners.client.post(url, json={**body, "operation_key": "move-before-retry"})
+    assert moved.status_code == 200, moved.text
+    after_move = two_runners.client.post(url, params={"at": at}, json=body)
+    assert after_move.status_code == 200, after_move.text
+    assert after_move.json() == first.json()
+
+    changed = two_runners.client.post(url, params={"at": "+61s"}, json=body)
+    assert changed.status_code == 409, changed.text
+    assert "different" in changed.json()["detail"]
+    assert db_conn.execute(
+        "SELECT count(*) FROM schedules WHERE name LIKE %s", (f"transfer-{agent_id}-%",)
+    ).fetchone() == (1,)
+
+
+@pytest.mark.parametrize("at", [None, "+60s"])
+def test_transfer_requires_a_caller_operation_key(
+    two_runners: TwoRunnerCluster, db_conn: psycopg.Connection, at: str | None
+) -> None:
+    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="terminated")
+    response = two_runners.client.post(
+        f"/api/agents/{agent_id}/transfer",
+        params={"at": at} if at is not None else None,
+        json={"source": f"agent:{agent_id}", "to_machine": "runner-b"},
+    )
+    assert response.status_code == 422, response.text
+    assert "operation_key" in response.text
+
+
 @pytest.mark.parametrize("status", ["idling", "terminated"])
 def test_scheduled_restart_fire_wakes_target_with_restart_note(
     two_runners: TwoRunnerCluster,
     db_conn: psycopg.Connection,
     status: str,
 ) -> None:
-    agent_id = _seed_native_agent(db_conn, machine="runner-a", status=status)
+    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status=status)
     answer = two_runners.client.post(
         f"/api/agents/{agent_id}/restart/scheduled-attempt",
         json={
@@ -679,8 +682,8 @@ def test_scheduled_native_restart_claim_during_validation_notifies_both_actors(
     two_runners: TwoRunnerCluster,
     db_conn: psycopg.Connection,
 ) -> None:
-    target = _seed_native_agent(db_conn, machine="runner-a", status="idling")
-    caller = _seed_native_agent(db_conn, machine="runner-a", status="idling")
+    target = seed_transfer_agent(db_conn, machine="runner-a", status="idling")
+    caller = seed_transfer_agent(db_conn, machine="runner-a", status="idling")
     db_conn.execute("UPDATE agents_meta SET status='running' WHERE id=%s", (target,))
 
     def blocked_validation() -> bool:
@@ -729,7 +732,7 @@ def test_scheduled_native_restart_claim_during_validation_notifies_both_actors(
 def test_legacy_export_refuses_cutover_before_a_delayed_allocation(
     two_runners: TwoRunnerCluster, db_conn: psycopg.Connection
 ) -> None:
-    agent_id = _seed_native_agent(db_conn, machine="runner-a", status="terminated")
+    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="terminated")
     workspace = paths.workspace_path(two_runners.home_a, agent_id)
     workspace.mkdir(parents=True)
     counter, pidfile = workspace / "live-writes", workspace / "writer.pid"
@@ -765,7 +768,8 @@ def test_legacy_export_refuses_cutover_before_a_delayed_allocation(
                         )
                     assert delayed.accepted.wait(timeout=5)
                     response = two_runners.client.post(
-                        f"/api/agents/{agent_id}/transfer", json={"to_machine": "runner-b"}
+                        f"/api/agents/{agent_id}/transfer",
+                        json={"to_machine": "runner-b", "operation_key": "legacy-pty"},
                     )
                     assert response.status_code == 409, response.text
                     assert "atomic shell fence" in response.text

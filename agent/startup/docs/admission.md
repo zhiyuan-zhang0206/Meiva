@@ -1,8 +1,15 @@
 # Hosted Runtime Admission
 
-`agent/ownership/hosted.py:admit_hosted_runtime()` grants execution to the local
-agent host with one `UPDATE` of the agent's row (machine, status running/idling): it
-writes the host boot as `runtime_owner` and keeps or mints the `runtime_generation`.
+`agent/ownership/hosted.py:admit_hosted_runtime()` locks the local agent's runnable
+placement before writing the host boot as `runtime_owner` and keeping or minting
+the `runtime_generation`. A transferred placement requires a committed, ready,
+launched result for the current agent, machine and revision. The host checks the
+matching local ready marker under the same per-agent lock used by the transfer
+runner and holds that lock through admission commit. Lock contention leaves the
+inbound for the next durable wake scan. Admission marks a turn running before it
+starts, so a subsequent transfer must wait for an eligible placement or drain the
+source host before sealing. Agents on the pre-transfer schema use their original
+placement fields.
 The context carries that admitted identity through the entire turn. A terminal
 status, another home machine or an open circuit breaker cannot
 be bypassed by a delayed wake. A host that is exiting refuses new turns in process

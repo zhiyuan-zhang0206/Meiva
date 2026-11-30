@@ -7,18 +7,17 @@ every write compares both.
 
 The protection is the single host: root holds one agent-host per machine and home
 (a flock and a stop-before-start order), and the daemon takes its own flock, so no
-second host admits the same agent. An agent's `machine` is written at birth and the
-host only admits rows of its own machine. There is no per-agent lease, no resource
-evidence, no predecessor proof and no refusal record.
+second host admits the same agent. An agent's `machine` is set at birth and changes
+through cross-machine transfer. The host only admits rows placed on its machine.
 
 ## Admission
 
-`admit_hosted_runtime()` is the circuit breaker and one
+`admit_hosted_runtime()` checks the circuit breaker and locks the current placement before its
 `UPDATE` that claims this machine's `running` or `idling` row. It sets `running`,
 the host boot as `runtime_owner` and `last_admission_at`; the generation survives
 while the same boot admits again and is minted (`gen_random_uuid()`) otherwise, so
-a new boot, or a restart that cleared the identity, starts a new incarnation. The
-only refusals are a terminated agent, a row of another machine and an open breaker.
+a new boot, or a restart that cleared the identity, starts a new incarnation.
+Transferred agents also require the current launch record and matching local ready marker.
 An executed restart leaves the row unowned and unadmitted: a host that crashed
 mid-turn restarts, admits the agent again and runs any command still pending. A host
 that is exiting refuses new turns in process (`TurnScheduler.stop_admission`).

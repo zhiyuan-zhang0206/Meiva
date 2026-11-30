@@ -1,9 +1,10 @@
-exports = ["bundle_store.py", "dependencies.py", "harness_precheck.py", "router.py", "transfer_plan.py"]
+exports = ["authority.py", "bundle_store.py", "dependencies.py", "harness_precheck.py", "router.py"]
 
 [uses]
 "harness_precheck.py" = ["rows.py"]
 "dependencies.py" = ["bundle_store.py"]
-"router.py" = ["dependencies.py", "harness_precheck.py", "rows.py", "transfer_plan.py"]
+"router.py" = ["authority.py", "dependencies.py", "harness_precheck.py", "rows.py", "scheduled.py", "transfer_plan.py"]
+"scheduled.py" = ["authority.py"]
 "tests" = ["bundle_store.py", "harness_precheck.py", "transfer_plan.py"]
 
 [purity]

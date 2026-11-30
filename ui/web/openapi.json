@@ -18081,12 +18081,19 @@
               }
             ],
             "title": "Message"
+          },
+          "operation_key": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Operation Key"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "to_machine"
+          "to_machine",
+          "operation_key"
         ],
         "title": "TransferAgentRequest"
       },
@@ -18139,6 +18146,18 @@
             },
             "type": "array",
             "title": "Harnesses Not Transferred"
+          },
+          "transfer_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transfer Id"
           }
         },
         "additionalProperties": false,

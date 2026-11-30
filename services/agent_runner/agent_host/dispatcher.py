@@ -177,7 +177,8 @@ class TurnScheduler:
         self._closed = False
         self._stopping = False
         self._planned_stop = False
-        self._restart_required = False
+        self._restart_required_agents: set[int] = set()
+        self._draining: set[int] = set()
 
     @property
     def active_agents(self) -> frozenset[int]:
@@ -187,7 +188,7 @@ class TurnScheduler:
     @property
     def restart_required(self) -> bool:
         """True when refused turn cancellation requires daemon restart."""
-        return self._restart_required
+        return bool(self._restart_required_agents)
 
     def task_for(self, agent_id: int) -> asyncio.Task[None] | None:
         return self._tasks.get(agent_id)
@@ -223,7 +224,12 @@ class TurnScheduler:
 
         During a turn, its pending flag makes that turn loop.
         """
-        if self._closed or self._stopping:
+        if (
+            self._closed
+            or self._stopping
+            or agent_id in self._draining
+            or agent_id in self._restart_required_agents
+        ):
             return None
         self._pending.add(agent_id)
         if agent_id not in self._tasks:
@@ -287,7 +293,7 @@ class TurnScheduler:
                 event="host_turn_stall_uncancellable",
                 agent_id=agent_id,
             )
-            self._restart_required = True
+            self._restart_required_agents.add(agent_id)
         except TurnStallTimeoutError:
             # The no-progress stall guard aborted the invocation cleanly (it
             # DID unwind): the task ends, the runtime was dropped by run_turn,
@@ -354,6 +360,25 @@ class TurnScheduler:
         ):
             self._start(agent_id)
         return task.done()
+
+    async def drain_transfer_source(
+        self, agent_id: int, *, retire_runtime: Callable[[int], Awaitable[None]]
+    ) -> bool:
+        # meiva:link gateway/agents/docs/agent-transfer.md
+        if agent_id in self._draining or agent_id in self._restart_required_agents:
+            return False
+        self._draining.add(agent_id)
+        self._pending.discard(agent_id)
+        try:
+            _ = await self.cancel_turn(agent_id)
+            task = self._tasks.get(agent_id)
+            if (task is not None and not task.done()) or agent_id in self._restart_required_agents:
+                return False
+            async with asyncio.timeout(self._cancel_unwind_timeout_s):
+                await retire_runtime(agent_id)
+            return True
+        finally:
+            self._draining.discard(agent_id)
 
     async def aclose(self) -> None:
         """Cancel every turn task and wait, BOUNDED, for them to unwind.

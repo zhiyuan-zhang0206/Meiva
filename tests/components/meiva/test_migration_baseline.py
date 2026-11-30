@@ -12,6 +12,7 @@ from psycopg import sql
 
 from base.cluster.machine import MachineIdentityReader
 from base.config import settings
+from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR
 from base.deploy.schema.migrations import (
     apply_pending_migrations,
@@ -62,8 +63,9 @@ def test_fresh_schema_sql_bootstrap_is_baselined(machine_identity: MachineIdenti
                     migrations_dir=MIGRATIONS_DIR,
                     home=resolve_meiva_home(),
                 )
-            ) == required_migration_set(migrations_dir=MIGRATIONS_DIR) - set(
-                schema_sql_stamped_migration_names()
+            ) == required_migration_set(migrations_dir=MIGRATIONS_DIR) - (
+                set(schema_sql_stamped_migration_names())
+                | {marker.name for marker in FORWARD_MIGRATIONS}
             )
         with psycopg.connect(url) as conn:
             assert (

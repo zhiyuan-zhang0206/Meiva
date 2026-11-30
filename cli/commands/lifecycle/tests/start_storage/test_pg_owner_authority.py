@@ -41,6 +41,7 @@ from base.cluster.dataplane.pg_admin import (
     pg_admin_url,
 )
 from base.cluster.dataplane.pg_tools import pg_tool
+from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR
 from base.deploy.schema.migrations import apply_pending_migrations, required_migration_set
 from base.host.db_authority.model import GATEWAY_GROUP, RUNNER_GROUP, Groups
@@ -259,7 +260,8 @@ def test_authority_matches_owner_login_privileges_and_is_idempotent(plane: Plane
     assert after_birth == _snapshot(plane.admin_on(legacy), legacy)
     assert _foreign_owned(plane.admin_on(current), current) == []
     assert _prepared_state(plane.admin_on(current)) == (
-        required_migration_set(migrations_dir=MIGRATIONS_DIR),
+        required_migration_set(migrations_dir=MIGRATIONS_DIR)
+        - {marker.name for marker in FORWARD_MIGRATIONS},
         _vector_available(plane),
     )
 

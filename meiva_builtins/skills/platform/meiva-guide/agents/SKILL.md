@@ -41,7 +41,7 @@ An **agent** is a running AI process — you are one. The lifecycle verbs:
   `send_message` when you do not need the running turn to stop.
 - `resurrect` — wake a `terminated` agent with its full conversation state
   intact (must include a `prompt` telling it why it was woken).
-- `transfer` (CLI only: `meiva agents transfer <id> --to <machine> --message "..."`
+- `transfer` (CLI only: `meiva agents transfer <id> --to <machine> --operation-key KEY --message "..."`
   or `--no-message`) — move an `idling` or `terminated` native agent and its
   workspace directory to another machine. Immediate transfers require a quiescent
   target; use `--at` below to schedule a future attempt, including for yourself.
@@ -175,13 +175,14 @@ scheduled agent lifecycle implementation (PR B). Check the deployed
 before using them.
 
 ```bash
-meiva agents transfer <id> --to <machine> --message "Move after this turn" --at +60s --source agent:<caller_id>
+meiva agents transfer <id> --to <machine> --operation-key <key> --message "Move after this turn" --at +60s --source agent:<caller_id>
 meiva agents restart <id> -m "Switch after this turn; handoff: <path>" --config '{"harness": "codex", "llm_model": "<model>", "reasoning_effort": "<effort>"}' --at +60s --source agent:<caller_id>
 ```
 
 `--at` accepts relative times such as `+60s` / `+10m` or an ISO-8601 timestamp,
 and requires explicit `--source`. Immediate calls retain their existing behavior.
 Submission validates non-status prerequisites and returns `schedule_id` and `run_at`.
+For transfer, retain the key before sending and reuse it with the original options to recover the receipt.
 At that time, the operation makes one attempt and requires `idling` or `terminated`;
 a still-running target causes failure and an outcome notice so the actors can coordinate.
 

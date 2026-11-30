@@ -478,6 +478,7 @@ def test_agents_transfer_posts_and_renders_summary(
             "files_transferred": 14,
             "bytes_transferred": 4096,
             "killed_shell_sessions": [0, 2],
+            "transfer_id": "01" * 16,
         },
     )
     assert (
@@ -491,6 +492,8 @@ def test_agents_transfer_posts_and_renders_summary(
             "user",
             "--message",
             "Move Output owner to company-mini",
+            "--operation-key",
+            "move-2697",
         )
         == 0
     )
@@ -499,8 +502,10 @@ def test_agents_transfer_posts_and_renders_summary(
         "to_machine": "company-mini",
         "source": "user",
         "message": "Move Output owner to company-mini",
+        "operation_key": "move-2697",
     }
-    out = capsys.readouterr().out
+    captured = capsys.readouterr()
+    out = captured.out
     assert "agent 2697 transfer: macmini -> company-mini (idling, 14 file(s), 4096 B)" in out
     assert "killed 2 shell session(s): 0, 2" in out
 
@@ -520,11 +525,7 @@ def test_agents_transfer_no_message_and_error_body(
             "killed_shell_sessions": [],
         },
     )
-    assert wire.run("agents", "transfer", "2697", "--to", "company-mini", "--no-message") == 0
-    assert seen["json"] == {"to_machine": "company-mini"}
-    assert "macmini -> company-mini (terminated, 0 file(s), 0 B)" in capsys.readouterr().out
-
-    wire.respond("post", {"detail": "agent 2697 is currently running on 'macmini'"}, 409)
+    key = "move-no-message"
     assert (
         wire.run(
             "agents",
@@ -533,13 +534,99 @@ def test_agents_transfer_no_message_and_error_body(
             "--to",
             "company-mini",
             "--no-message",
+            "--operation-key",
+            key,
+        )
+        == 0
+    )
+    assert seen["json"] == {"to_machine": "company-mini", "operation_key": key}
+    assert "macmini -> company-mini (terminated, 0 file(s), 0 B)" in capsys.readouterr().out
+
+    refused = wire.respond("post", {"detail": "agent 2697 is currently running on 'macmini'"}, 409)
+    assert (
+        wire.run(
+            "agents",
+            "transfer",
+            "2697",
+            "--to",
+            "company-mini",
+            "--no-message",
+            "--operation-key",
+            key,
             expect="http",
             status=409,
             path="/api/agents/2697/transfer",
         )
         == 0
     )
-    assert "currently running" in capsys.readouterr().err
+    assert refused["json"] == seen["json"]
+    err = capsys.readouterr().err
+    assert "currently running" in err
+
+
+def test_scheduled_transfer_attempt_sends_the_existing_key(wire: PublicGateway) -> None:
+    seen = wire.respond(
+        "post",
+        {
+            "agent_id": 42,
+            "from_machine": "runner-a",
+            "to_machine": "runner-b",
+            "agent_status": "idling",
+            "files_transferred": 0,
+            "bytes_transferred": 0,
+            "transfer_id": "ab" * 16,
+        },
+    )
+    assert (
+        wire.run(
+            "agents",
+            "transfer",
+            "42",
+            "--scheduled-attempt",
+            "--to",
+            "runner-b",
+            "--source",
+            "agent:42",
+            "--no-message",
+            "--operation-key=appointment-key",
+        )
+        == 0
+    )
+    assert seen["url"] == f"{wire.url}/api/agents/42/transfer/scheduled-attempt"
+    assert seen["json"] == {
+        "to_machine": "runner-b",
+        "source": "agent:42",
+        "operation_key": "appointment-key",
+    }
+
+
+def test_legacy_transfer_appointment_uses_its_schedule_identity(wire: PublicGateway) -> None:
+    seen = wire.respond("post", {"detail": "scheduled target was running"}, 409)
+    for _ in range(2):
+        assert (
+            wire.run(
+                "agents",
+                "transfer",
+                "42",
+                "--to",
+                "runner-b",
+                "--no-message",
+                "--scheduled-attempt",
+                schedule_id=123,
+                expect="http",
+                status=409,
+                path="/api/agents/42/transfer/scheduled-attempt",
+            )
+            == 0
+        )
+        assert seen["json"]["operation_key"] == "legacy-transfer-schedule:123"
+
+
+def test_transfer_requires_an_operation_key_before_http(
+    wire: PublicGateway, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert wire.run("agents", "transfer", "42", "--to", "runner-b", "--no-message") == 2
+    assert "--operation-key KEY" in capsys.readouterr().err
 
 
 def test_agents_transfer_parser_requires_target_and_message_choice(
@@ -552,6 +639,7 @@ def test_agents_transfer_parser_requires_target_and_message_choice(
         ["agents", "transfer", "2697", "--to", "   ", "--no-message"],
         ["agents", "transfer", "2697", "--to", "company-mini"],
         ["agents", "transfer", "2697", "--to", "company-mini", "--message", "  "],
+        ["agents", "transfer", "2697", "--to", "company-mini", "--no-message", "--operation-key="],
         [
             "agents",
             "transfer",
@@ -576,7 +664,7 @@ def test_scheduled_lifecycle_wire(
     wire: PublicGateway, capsys: pytest.CaptureFixture[str], action: str
 ) -> None:
     seen = wire.respond("post", {"schedule_id": 123, "run_at": "2026-11-18T00:00:00+00:00"})
-    extra = ["--to", "runner-b"] if action == "transfer" else []
+    extra = ["--to", "runner-b", "--operation-key", "move-later"] if action == "transfer" else []
     assert (
         wire.run(
             "agents",
@@ -594,10 +682,12 @@ def test_scheduled_lifecycle_wire(
     )
     assert seen["params"] == {"at": "+60s"}
     assert seen["json"]["source"] == "agent:42"
+    if action == "transfer":
+        assert seen["json"]["operation_key"] == "move-later"
     assert "schedule_id=123" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("action", ["transfer", "restart"])
 def test_scheduled_lifecycle_needs_explicit_source(wire: PublicGateway, action: str) -> None:
-    extra = ["--to", "runner-b"] if action == "transfer" else []
+    extra = ["--to", "runner-b", "--operation-key", "move-later"] if action == "transfer" else []
     assert wire.run("agents", action, "42", "--at", "+60s", "--message", "wrap up", *extra) == 2

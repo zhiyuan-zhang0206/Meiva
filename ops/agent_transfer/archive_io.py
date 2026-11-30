@@ -1,6 +1,6 @@
 # meiva:note
 # Deterministic workspace archive packing, safe symlink-aware extraction without `extractall`,
-# post-extraction disk verification, and atomic staging/activation swaps under `<home>/workspaces`.
+# and post-extraction disk verification.
 # meiva:link gateway/agents/docs/agent-transfer.md
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 
 from base import paths
+from base.host.atomic_io import fsync_parent
 from ops.agent_transfer.budget import (
     WORKSPACE_TRANSFER_BYTES_SETTING,
     WorkspaceTransferLimits,
@@ -24,7 +25,6 @@ from ops.agent_transfer.budget import (
 from ops.agent_transfer.bundle_plan import (
     SYMLINK_NORMALIZED_MODE,
     check_workspace_limits,
-    decode_bundle,
     encode_bundle,
     validate_relpath,
     verify_disk_snapshot,
@@ -40,18 +40,6 @@ from ops.rpc_schemas.transfer import (
 )
 
 _READ_CHUNK_BYTES = 1024 * 1024
-
-
-def _staging_dir(workspaces: Path, agent_id: int, transfer_id: str) -> Path:
-    return workspaces / f".incoming-{agent_id}-{transfer_id}"
-
-
-def _backup_dir(workspaces: Path, agent_id: int, transfer_id: str) -> Path:
-    return workspaces / f".pre-transfer-{agent_id}-{transfer_id}"
-
-
-def _retired_dir(workspaces: Path, agent_id: int, transfer_id: str) -> Path:
-    return workspaces / f".retired-{agent_id}-{transfer_id}"
 
 
 # meiva:note
@@ -428,12 +416,14 @@ def _extract_regular_member(
                     f"tar file {expected.relpath!r} exceeds manifest size {expected.size}"
                 )
             digest.update(chunk)
-            out.write(chunk)
-    if written != expected.size or digest.hexdigest() != expected.sha256:
-        raise WorkspaceTransferCorruptError(
-            f"tar file {expected.relpath!r} failed size or sha256 verification"
-        )
-    dest.chmod(expected.mode & 0o777)
+            _ = out.write(chunk)
+        if written != expected.size or digest.hexdigest() != expected.sha256:
+            raise WorkspaceTransferCorruptError(
+                f"tar file {expected.relpath!r} failed size or sha256 verification"
+            )
+        out.flush()
+        os.fchmod(out.fileno(), expected.mode & 0o777)
+        os.fsync(out.fileno())
 
 
 def _extract_one_member(
@@ -465,10 +455,12 @@ def _extract_one_member(
     raise WorkspaceTransferCorruptError(f"unsupported tar member kind for {expected.relpath!r}")
 
 
-def _extract_tar_to_stage(
+def extract_verified_workspace(
     tar_bytes: bytes,
     manifest: WorkspaceBundleManifest,
     stage_dir: Path,
+    *,
+    limits: WorkspaceTransferLimits,
 ) -> None:
     expected_by_path = {entry.relpath: entry for entry in manifest.entries}
     pending_dir_modes: list[tuple[Path, int]] = []
@@ -488,7 +480,14 @@ def _extract_tar_to_stage(
             _extract_one_member(archive, member, expected, stage_dir, pending_dir_modes)
 
     for dir_path, mode in reversed(pending_dir_modes):
-        dir_path.chmod(mode)
+        fd = os.open(dir_path, os.O_RDONLY)
+        try:
+            os.fchmod(fd, mode)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    verify_disk_snapshot(manifest.entries, scan_workspace_tree(stage_dir, limits=limits))
+    fsync_parent(stage_dir / "entry")
 
 
 # meiva:note
@@ -503,59 +502,6 @@ def prepare_target_workspace(*, home: Path, agent_id: int, transfer_id: str) -> 
     return ws_dir, (ws_dir.exists() or ws_dir.is_symlink())
 
 
-# meiva:note
-# Decode `bundle_bytes`, extract into a private staging directory under `<home>/workspaces`, rescan
-# the extracted tree on disk and verify every entry against the manifest, then atomically swap into
-# `<home>/workspaces/<agent_id>` (preserving any prior target directory at `.pre-transfer-...` so an
-# abort can restore it cleanly).
-def stage_and_activate_workspace(
-    *,
-    home: Path,
-    agent_id: int,
-    transfer_id: str,
-    bundle_bytes: bytes,
-    limits: WorkspaceTransferLimits,
-) -> WorkspaceBundleManifest:
-    manifest, tar_bytes = decode_bundle(
-        bundle_bytes,
-        expected_agent_id=agent_id,
-        expected_transfer_id=transfer_id,
-        limits=limits,
-    )
-    workspaces = paths.workspaces_root(home=home)
-    workspaces.mkdir(parents=True, exist_ok=True)
-    stage_dir = _staging_dir(workspaces, agent_id, transfer_id)
-    backup_dir = _backup_dir(workspaces, agent_id, transfer_id)
-    final_dir = paths.workspace_path(home, agent_id)
-
-    if stage_dir.exists() or stage_dir.is_symlink():
-        shutil.rmtree(stage_dir)
-    if backup_dir.exists() or backup_dir.is_symlink():
-        shutil.rmtree(backup_dir)
-
-    stage_dir.mkdir(mode=0o755)
-    try:
-        _extract_tar_to_stage(tar_bytes, manifest, stage_dir)
-        actual_entries = scan_workspace_tree(stage_dir, limits=limits)
-        verify_disk_snapshot(manifest.entries, actual_entries)
-
-        backed_up = False
-        if final_dir.exists() or final_dir.is_symlink():
-            final_dir.replace(backup_dir)
-            backed_up = True
-        try:
-            stage_dir.replace(final_dir)
-        except BaseException:
-            if backed_up and backup_dir.exists() and not final_dir.exists():
-                backup_dir.replace(final_dir)
-            raise
-    except BaseException:
-        if stage_dir.exists() or stage_dir.is_symlink():
-            shutil.rmtree(stage_dir, ignore_errors=True)
-        raise
-    return manifest
-
-
 def _remove_path(path: Path) -> bool:
     if path.is_symlink() or path.is_file():
         path.unlink(missing_ok=True)
@@ -566,40 +512,14 @@ def _remove_path(path: Path) -> bool:
     return False
 
 
-# meiva:note
-# Post-cutover cleanup on either `source` (retire `<home>/workspaces/<agent_id>`) or `target`
-# (remove any `.pre-transfer-<agent_id>-<transfer_id>` backup directory).
-def finalize_workspace(*, home: Path, agent_id: int, transfer_id: str, role: str) -> bool:
-    workspaces = paths.workspaces_root(home=home)
-    if not workspaces.exists():
-        return False
-    if role == "target":
-        stage_removed = _remove_path(_staging_dir(workspaces, agent_id, transfer_id))
-        backup_removed = _remove_path(_backup_dir(workspaces, agent_id, transfer_id))
-        return stage_removed or backup_removed
-    if role == "source":
-        final_dir = paths.workspace_path(home, agent_id)
-        retired_dir = _retired_dir(workspaces, agent_id, transfer_id)
-        _remove_path(retired_dir)
-        if final_dir.exists() or final_dir.is_symlink():
-            final_dir.replace(retired_dir)
-            return _remove_path(retired_dir)
-        return False
-    raise ValueError(f"unknown finalize role: {role!r}")
-
-
-# meiva:note
-# Roll back a staged/activated target workspace when the gateway's Postgres cutover CAS fails,
-# restoring any `.pre-transfer-<agent_id>-<transfer_id>` directory that existed beforehand.
-def abort_target_workspace(*, home: Path, agent_id: int, transfer_id: str) -> bool:
-    workspaces = paths.workspaces_root(home=home)
-    if not workspaces.exists():
-        return False
-    _remove_path(_staging_dir(workspaces, agent_id, transfer_id))
-    final_dir = paths.workspace_path(home, agent_id)
-    backup_dir = _backup_dir(workspaces, agent_id, transfer_id)
-    _remove_path(final_dir)
-    if backup_dir.exists() or backup_dir.is_symlink():
-        backup_dir.replace(final_dir)
-        return True
-    return False
+def retire_source_workspace(*, home: Path, agent_id: int, transfer_id: str) -> bool:
+    workspace = paths.workspace_path(home, agent_id)
+    retired = workspace.with_name(f".retired-{agent_id}-{transfer_id}")
+    cleaned = _remove_path(retired)
+    if workspace.exists() or workspace.is_symlink():
+        _ = workspace.replace(retired)
+        fsync_parent(retired)
+        cleaned = _remove_path(retired)
+    if cleaned:
+        fsync_parent(retired)
+    return cleaned

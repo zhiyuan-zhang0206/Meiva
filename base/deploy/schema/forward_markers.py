@@ -27,7 +27,27 @@ class ForwardMigration:
     index: ConcurrentIndex | None = None
 
 
-FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = ()
+RUNTIME_TRANSFER_MARKER = "20261129T221252_runtime-transfer-fence"
+
+FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
+    ForwardMigration(
+        name="20261129T221252_runtime-transfer-fence",
+        dependencies=frozenset({RESET_ANCHOR}),
+        sql_sha256="e1b18402003b9bd2a716c36940a26986a143d3c57787bca80739850ce5e4ec87",
+        compatible_release=None,
+        verify=(
+            "SELECT to_regclass('public.runtime_transfer_results') IS NOT NULL "
+            "AND to_regclass('public.runtime_transfer_one_prepared') IS NOT NULL "
+            "AND to_regclass('public.runtime_transfer_one_claim') IS NOT NULL "
+            "AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.agents_meta'::regclass "
+            "AND attname = 'transfer_revision' AND atttypid = 'int8'::regtype AND attnotnull) "
+            "AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.agents_meta'::regclass "
+            "AND attname = 'workspace_generation' AND atttypid = 'text'::regtype) "
+            "AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.agents_meta'::regclass "
+            "AND tgname = 'guard_runtime_transfer_placement' AND tgenabled = 'O')"
+        ),
+    ),
+)
 
 
 def forward_by_name(manifest: tuple[ForwardMigration, ...]) -> dict[str, ForwardMigration]:

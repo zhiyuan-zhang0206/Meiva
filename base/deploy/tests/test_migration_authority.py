@@ -30,7 +30,11 @@ from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config import settings
 from base.deploy.schema.migration_layout import BASELINE_NAME, MIGRATIONS_DIR
-from base.deploy.schema.migrations import MigrationAuthorityMismatch, apply_pending_migrations
+from base.deploy.schema.migrations import (
+    MigrationAuthorityMismatch,
+    applied_migration_names,
+    apply_pending_migrations,
+)
 
 # This host is the gateway of the DB under test in the "matching" cases.
 _GATEWAY = ("gateway-host", "/Users/meiva/.meiva")
@@ -52,16 +56,15 @@ def _clean_units_and_synthetic(db_conn: None) -> Iterator[None]:
     Tests with a synthetic checkout seed its baseline and leave the real
     checkout's migration history for the no-op test.
     """
-    from base.deploy.schema.migrations import required_migration_set
-
-    required = sorted(required_migration_set(migrations_dir=MIGRATIONS_DIR))
+    with psycopg.connect(settings.data_plane.db_url, autocommit=True) as conn:
+        applied = sorted(applied_migration_names(conn))
 
     def _clear() -> None:
         with psycopg.connect(settings.data_plane.db_url, autocommit=True) as conn:
             conn.execute("DELETE FROM machine_units")
             conn.execute("DELETE FROM schema_migrations WHERE name = %s", (_SYN,))
             conn.execute("DROP TABLE IF EXISTS syn_authority_t")
-            for name in required:
+            for name in applied:
                 conn.execute(
                     "INSERT INTO schema_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING",
                     (name,),

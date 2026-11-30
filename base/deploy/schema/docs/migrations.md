@@ -129,7 +129,7 @@ digest as literal strings so CI can verify the same identity at two revisions.
 Publish the manifest in the compatibility release with
 `compatible_release=None`, then pin that release's exact SHA in the build that
 will run the explicit apply. Every release allowed to start after apply retains the manifest
-entry and can verify the resulting schema. The manifest is initially empty.
+entry and can verify the resulting schema.
 
 The ordinary start applier defers manifest entries even if the checkout carries
 their SQL. Schema startup and fleet readiness accept each applied forward marker
