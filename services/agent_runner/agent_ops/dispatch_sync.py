@@ -10,6 +10,7 @@ from typing import Literal
 
 from psycopg_pool import ConnectionPool
 
+from base.agents.history.runtime_locators import RECORD_BODY_CAPABILITY, RECORD_BODY_WIRE_VERSION
 from base.agents.to_user import ToUserLimits, ToUserReadRequest, read_ongoing
 from base.agents.to_user.limits import to_user_limits_from_read_model
 from base.cluster.machine import MachineIdentityReader
@@ -28,7 +29,7 @@ from ops.agent_transfer import WorkspaceTransferLimits
 from ops.agent_transfer.limits import workspace_transfer_limits_from_read_model
 from ops.agent_transfer.operations import TransferRunner
 from ops.cluster import operations as cluster
-from ops.harness_timeline import read_harness_timeline
+from ops.harness_timeline import read_harness_body_batch, read_harness_timeline
 from ops.rpc_schemas import (
     AgentSkillViewPayload,
     ConfigAuditReadPayload,
@@ -107,15 +108,16 @@ def dispatch_sync(
         case "upload-receive-v2":
             return _upload_arm(payload, pool, receiver=receiver)
         case "status_probe":
-            return OpStatus.COMPLETED, cluster.cluster_status_op(
+            return OpStatus.COMPLETED, _status_result(
+                payload,
                 db,
                 pool,
                 image=image,
                 local_machine=local_machine,
                 home=home,
-                agent_host_pidfile=agent_host.pidfile,
+                agent_host=agent_host,
                 host=host,
-            ).model_dump(mode="json")
+            )
         case "config_read":
             return OpStatus.COMPLETED, host_config.config_read_op(
                 authority=authority, local_machine=local_machine.name(), host=host, home=home
@@ -159,11 +161,18 @@ def dispatch_sync(
             | "shell_capture"
             | "schedule_capture"
             | "agent_skill_view"
-            | "harness_timeline_read"
             | "harness_fork_locator"
+            | "harness_timeline_read"
         ):
             return OpStatus.COMPLETED, _agent_arm(
-                kind, payload, pool, home=home, now=now, environ=host.environ, unread=unread
+                kind,
+                payload,
+                pool,
+                home=home,
+                now=now,
+                environ=host.environ,
+                local_machine=local_machine,
+                unread=unread,
             )
         case (
             "workspace_transfer_seal"
@@ -191,6 +200,61 @@ def dispatch_sync(
             return unknown_kind(kind)
 
 
+def _status_result(
+    payload: dict[str, object],
+    db: Database,
+    pool: ConnectionPool | None,
+    *,
+    image: LoadedCommit,
+    local_machine: MachineIdentityReader,
+    home: Path,
+    agent_host: ServiceEndpoint,
+    host: Host,
+) -> dict[str, object]:
+    if payload == {RECORD_BODY_CAPABILITY: True}:
+        versions = [RECORD_BODY_WIRE_VERSION] if "agent-runner" in local_machine.role() else []
+        return {RECORD_BODY_CAPABILITY: versions}
+    return cluster.cluster_status_op(
+        db,
+        pool,
+        image=image,
+        local_machine=local_machine,
+        home=home,
+        agent_host_pidfile=agent_host.pidfile,
+        host=host,
+    ).model_dump(mode="json")
+
+
+def _timeline_result(
+    payload: dict[str, object],
+    pool: ConnectionPool | None,
+    *,
+    home: Path,
+    environ: Mapping[str, str],
+    unread: UnreadRows,
+    local_machine: MachineIdentityReader,
+) -> dict[str, object]:
+    if pool is None:
+        raise RuntimeError("Reading a harness timeline requires the native DB pool")
+    request = HarnessTimelineReadRequest.model_validate(payload)
+    if request.body_batch is not None:
+        return read_harness_body_batch(
+            request,
+            pool=pool,
+            home=home,
+            environ=environ,
+            unread=unread,
+            machine=local_machine.name(),
+        ).model_dump(mode="json")
+    return read_harness_timeline(
+        request,
+        pool=pool,
+        home=home,
+        environ=environ,
+        unread=unread,
+    ).model_dump(mode="json")
+
+
 def _agent_arm(
     kind: str,
     payload: dict[str, object],
@@ -199,6 +263,7 @@ def _agent_arm(
     home: Path,
     now: datetime,
     environ: Mapping[str, str],
+    local_machine: MachineIdentityReader,
     unread: UnreadRows,
 ) -> dict[str, object]:
 
@@ -231,15 +296,14 @@ def _agent_arm(
             result = ForkLocatorResult(locator=locator)
             return result.model_dump(mode="json")
         case "harness_timeline_read":
-            if pool is None:
-                raise RuntimeError("Reading a harness timeline requires the native DB pool")
-            return read_harness_timeline(
-                HarnessTimelineReadRequest.model_validate(payload),
-                pool=pool,
+            return _timeline_result(
+                payload,
+                pool,
                 home=home,
                 environ=environ,
                 unread=unread,
-            ).model_dump(mode="json")
+                local_machine=local_machine,
+            )
         case "shell_capture":
             sc = ShellCapturePayload.model_validate(payload)
             return cluster.shell_capture_op(

@@ -9,16 +9,34 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from hashlib import sha256
 from pathlib import Path
+from uuid import UUID
 
 import psycopg
 import pytest
 import zstandard
 from psycopg_pool import ConnectionPool
 
+from base.agents.history.runtime_locators import (
+    RecordBodyBatch,
+    RecordBodyLocator,
+    anchor_digest,
+    source_key,
+)
+from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
+from base.agents.history.transcript_timeline.record.read import (
+    read_sealed_record_bodies,
+    read_window,
+)
 from base.db import create_agent
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
-from base.lm.harness.session.transcript.record_file import UnreadRows
+from base.lm.harness.session.transcript.record_file import (
+    RecordFile,
+    UnreadRows,
+    ZstdRecordFile,
+    extend_jsonl_anchor,
+)
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.paths import harness_sessions_dir, workspace_dir
@@ -188,3 +206,74 @@ def test_a_compressed_rollout_is_read_when_the_plain_file_is_not_there(
     )
 
     assert window == expected and window.items
+
+
+def test_compressed_batch_reads_multiple_cold_anchors_in_one_pass(tmp_path: Path) -> None:
+    plain = tmp_path / ROLLOUT
+    _ = plain.write_bytes(FIXTURE.read_bytes())
+    file = RecordFile(plain)
+    end = file.complete_end()
+    block = file.sealed_rows(0, end)
+    assert block is not None
+    start_anchor = sha256(b"").hexdigest()
+    seal_anchor = extend_jsonl_anchor(start_anchor, FIXTURE.read_bytes()[:end])
+    rows = {row.offset: row for row in block.rows}
+    policy = ReplyPolicy(False, "naive")
+    unread = UnreadRows()
+    legacy = read_window(
+        file,
+        harness="codex",
+        limit=50,
+        before=None,
+        anchor=None,
+        policy=policy,
+        render_tool=format_tool_use,
+        load_sent=lambda _until, _wanted: {},
+        unread=unread,
+    )
+    expected = [item for item in legacy.timeline_items if item.kind == "agent_chat"][:2]
+    assert len(expected) == 2
+    locators: list[RecordBodyLocator] = []
+    for i, item in enumerate(expected, 1):
+        offset, ordinal = (int(part) for part in item.item_id[1:].split("."))
+        row = rows[offset]
+        locators.append(
+            RecordBodyLocator(
+                seq=str(i),
+                source_key=source_key(1, THREAD, item.item_id, "reply"),
+                start=offset,
+                end=row.end,
+                block=ordinal,
+                anchor=anchor_digest(row.row),
+            )
+        )
+    batch = RecordBodyBatch(
+        wire_version=1,
+        agent_id=1,
+        epoch=0,
+        harness="codex",
+        session_id=THREAD,
+        binding_id=UUID(int=1),
+        binding_revision=0,
+        placement_revision=0,
+        record_revision="r1",
+        floor=0,
+        sealed_end=end,
+        seal_anchor=seal_anchor,
+        locators=tuple(locators),
+    )
+    packed = plain.with_suffix(".jsonl.zst")
+    _ = packed.write_bytes(zstandard.ZstdCompressor().compress(FIXTURE.read_bytes()))
+    archive = ZstdRecordFile(packed)
+    selected = read_sealed_record_bodies(
+        archive,
+        batch,
+        start_anchor=start_anchor,
+        policy=policy,
+        render_tool=format_tool_use,
+        load_sent=lambda _until, _wanted: {},
+        unread=unread,
+    )
+    assert list(selected.values()) == expected
+    assert archive.stream_passes == 1
+    assert archive.bytes_read == end

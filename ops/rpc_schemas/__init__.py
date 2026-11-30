@@ -29,7 +29,6 @@ from base.api_contracts.agent_contract import (
     ShellKillMode,
 )
 from base.api_contracts.caller_identity import CallerIdentity, is_caller_source
-from base.api_contracts.op_envelope import OpEnvelope as OpEnvelope
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
@@ -41,9 +40,11 @@ from ops.rpc_schemas.harness_timeline import (
     HarnessTimelineReadRequest as HarnessTimelineReadRequest,
 )
 from ops.rpc_schemas.harness_timeline import HarnessTimelineWindow as HarnessTimelineWindow
+from ops.rpc_schemas.harness_timeline import RecordBodyBatchResult as RecordBodyBatchResult
 from ops.rpc_schemas.harness_timeline import RecordQuoteEvidence as RecordQuoteEvidence
 from ops.rpc_schemas.harness_timeline import RecordUnreadable as RecordUnreadable
 from ops.rpc_schemas.messages import AgentMessageIn as AgentMessageIn
+from ops.rpc_schemas.op_envelope import OpEnvelope as OpEnvelope
 from ops.rpc_schemas.terminate import TerminateAgentRequest as TerminateAgentRequest
 from ops.rpc_schemas.terminate import TerminateAgentResponse as TerminateAgentResponse
 from ops.rpc_schemas.transfer import TransferAgentRequest as TransferAgentRequest

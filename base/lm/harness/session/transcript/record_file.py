@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from hashlib import sha256
-from io import BufferedReader, RawIOBase
+from io import BufferedReader, FileIO, RawIOBase
 from os import fstat
 from pathlib import Path
 from typing import override
@@ -38,6 +38,14 @@ _CHUNK_BYTES = 64 * 1024
 _STREAM_CHUNK_BYTES = 1024 * 1024
 
 
+def extend_jsonl_anchor(anchor: str, data: bytes) -> str:
+    # meiva:link base/agents/history/docs/range-read-contracts.md
+    digest = bytes.fromhex(anchor)
+    for line in data.split(b"\n")[:-1]:
+        digest = sha256(digest + sha256(line + b"\n").digest()).digest()
+    return digest.hex()
+
+
 @dataclass(frozen=True, slots=True)
 class FileRow:
     offset: int
@@ -52,6 +60,7 @@ class Block:
     rows: tuple[FileRow, ...]
     file_id: tuple[int, int] | None = None
     matches_prefix: bool = False
+    unavailable_offsets: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +100,30 @@ class RecordFile:
     def prepare_reading(self, offset: int) -> None:
         self._read_budget = self.bytes_read + MAX_BLOCK_BYTES
         self.prepare_anchor(offset)
+
+    def sealed_rows(
+        self, floor: int, end: int, *, anchors: tuple[str, str] | None = None
+    ) -> Block | None:
+        low = max(0, floor - 1)
+        if end - low > MAX_BLOCK_BYTES:
+            raise RecordReadBudgetError("The sealed record extent exceeds the read budget")
+        data = self._sealed_bytes(low, end)
+        if floor:
+            if data[:1] != b"\n":
+                return None
+            data = data[1:]
+        if len(data) != end - floor or not data.endswith(b"\n"):
+            return None
+        if anchors is not None and extend_jsonl_anchor(anchors[0], data) != anchors[1]:
+            return None
+        return Block(floor, end, _file_rows(floor, data))
+
+    def _sealed_bytes(self, low: int, end: int) -> bytes:
+        with self._path.open("rb", buffering=0) as handle:
+            return self._read_from(handle, low, end)
+
+    def enrich_sealed_rows(self, block: Block) -> Block:
+        return block
 
     @contextmanager
     def quote_row(self, offset: int, *, inbound: bool) -> Generator[QuoteRow | None]:
@@ -199,7 +232,7 @@ class RecordFile:
         with self._path.open("rb") as handle:
             return self._read_from(handle, low, end)
 
-    def _read_from(self, handle: BufferedReader, low: int, end: int) -> bytes:
+    def _read_from(self, handle: BufferedReader | FileIO, low: int, end: int) -> bytes:
         if self._read_budget is not None and self.bytes_read + end - low > self._read_budget:
             raise RecordReadBudgetError("The record reading window exceeds its byte budget")
         _ = handle.seek(low)
@@ -347,6 +380,21 @@ class ZstdRecordFile(RecordFile):
         self._complete_record_end = 0
         self.compressed_bytes_read = 0
         self.stream_passes = 0
+
+    @override
+    def _sealed_bytes(self, low: int, end: int) -> bytes:
+        # meiva:link base/agents/history/docs/range-read-contracts.md
+        if end > MAX_BLOCK_BYTES:
+            raise RecordReadBudgetError("The archive prefix exceeds the decompression budget")
+        with (
+            self._path.open("rb") as handle,
+            zstandard.ZstdDecompressor().stream_reader(handle, read_across_frames=True) as reader,
+        ):
+            self.stream_passes += 1
+            data = reader.read(end)
+            self.bytes_read += len(data)
+            self.compressed_bytes_read += handle.tell()
+        return data[low:]
 
     def prepare(self, before: int | None) -> None:
         self._prepare(before, inclusive=False)

@@ -10,16 +10,27 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterator
 from typing import Any, Literal
+from uuid import UUID
 
 import psycopg
 import pytest
+from pydantic import ValidationError
 from starlette.requests import Request
 
+from base.agents.history.runtime_locators import (
+    RECORD_BODY_CAPABILITY,
+    RecordBodyBatch,
+    RecordBodyLocator,
+    source_key,
+)
 from base.agents.history.timeline_item import TimelineItem
+from base.api_contracts.runtime_event import RuntimeBodyState
+from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db import create_agent
-from gateway.agents.history.record_timeline import record_items_of
+from gateway.agents.history.record_timeline import fetch_record_body_batch, record_items_of
 from gateway.tests.auth.gateway_config import GatewayTestClient, gateway_test_client
 from ops.cluster.rpc import ClusterOpUnreachable
+from ops.rpc_schemas import RecordBodyBatchResult
 
 # meiva:note
 # The shipped default of `GatewaySettings.timeline_read_timeout_seconds` (used by callers that share
@@ -36,8 +47,10 @@ class ScriptedRunner:
         *,
         on_dispatch: Callable[[], None] | None = None,
         expected_timeout_s: float = DEFAULT_READ_TIMEOUT_S,
+        batch_answer: dict[str, object] | None = None,
     ) -> None:
         self.answer = answer
+        self.batch_answer = batch_answer
         self.on_dispatch = on_dispatch
         self.expected_timeout_s = expected_timeout_s
         self.calls: list[tuple[str, str, dict[str, object]]] = []
@@ -63,6 +76,8 @@ class ScriptedRunner:
         ), "the configured deadline, never retried"
         if self.on_dispatch is not None:
             self.on_dispatch()
+        if self.batch_answer is not None and kind == "harness_timeline_read":
+            return self.batch_answer
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
@@ -529,3 +544,66 @@ def test_inclusive_quote_uses_canonical_activity_status(
         "SELECT count(*) FROM inbound_messages WHERE agent_id = %s", (agent,)
     ).fetchone()
     assert row is not None and row[0] == (0 if status == "running" else 1)
+
+
+@pytest.mark.parametrize("support", ["old", "unsupported", "offline", "current", "unknown_reply"])
+def test_runtime_body_batch_requires_an_explicit_runner_capability(
+    client: GatewayTestClient, support: str
+) -> None:
+    agent = 43
+    key = source_key(agent, "session", "entity", "reply")
+    batch = RecordBodyBatch(
+        wire_version=1,
+        agent_id=agent,
+        epoch=0,
+        harness="claude_code",
+        session_id="session",
+        binding_id=UUID(int=1),
+        binding_revision=0,
+        placement_revision=0,
+        record_revision="revision",
+        floor=0,
+        sealed_end=100,
+        seal_anchor="a" * 64,
+        locators=(
+            RecordBodyLocator(seq="1", source_key=key, start=0, end=100, block=0, anchor="a" * 64),
+        ),
+    )
+    capabilities: dict[str, dict[str, object] | Exception] = {
+        "old": {"machine_name": "runner"},
+        "unsupported": {RECORD_BODY_CAPABILITY: [2, True]},
+        "offline": ClusterOpUnreachable("offline"),
+        "current": {RECORD_BODY_CAPABILITY: [1]},
+        "unknown_reply": {RECORD_BODY_CAPABILITY: [1]},
+    }
+    result = RecordBodyBatchResult.from_batch(batch, RuntimeBodyState.REVISION_PENDING)
+    raw: dict[str, object] = result.model_dump(mode="json")
+    if support == "unknown_reply":
+        raw["wire_version"] = 2
+    runner = ScriptedRunner(
+        capabilities[support], expected_timeout_s=READ_TIMEOUT_S, batch_answer=raw
+    )
+    client.app.state.rpc = runner
+    request = Request({"type": "http", "app": client.app})
+    if support == "unknown_reply":
+        with pytest.raises(ValidationError):
+            _ = asyncio.run(
+                fetch_record_body_batch(
+                    request, batch, machine="runner", mode=UserDeliveryMode.NAIVE
+                )
+            )
+    else:
+        matched = asyncio.run(
+            fetch_record_body_batch(request, batch, machine="runner", mode=UserDeliveryMode.NAIVE)
+        )
+        if support in ("old", "unsupported"):
+            assert matched is None
+        elif support == "offline":
+            assert matched == RecordBodyBatchResult.from_batch(batch, RuntimeBodyState.OFFLINE)
+        else:
+            assert matched == result
+    assert [kind for _, kind, _ in runner.calls] == (
+        ["status_probe", "harness_timeline_read"]
+        if support in ("current", "unknown_reply")
+        else ["status_probe"]
+    )

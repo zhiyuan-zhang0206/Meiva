@@ -29,18 +29,20 @@ from base.agents.history.checkpoint import (
     load_checkpoint_messages,
     load_checkpoint_messages_segment,
 )
-from base.agents.history.checkpoint_postgres_walks import (
+from base.agents.history.checkpoint_segment import checkpoint_quote_exists
+from base.agents.history.delta_read_compat import wrap_saver_reads_with_delta_reconstruction
+from base.agents.history.postgres.checkpoint_postgres_walks import (
     HistoryAsyncPostgresSaver as AsyncPostgresSaver,
 )
-from base.agents.history.checkpoint_postgres_walks import HistoryPostgresSaver as PostgresSaver
-from base.agents.history.checkpoint_postgres_walks import (
+from base.agents.history.postgres.checkpoint_postgres_walks import (
+    HistoryPostgresSaver as PostgresSaver,
+)
+from base.agents.history.postgres.checkpoint_postgres_walks import (
     PrivateSurface,
     installed_private_surface,
     surface_of,
     verify_private_surface,
 )
-from base.agents.history.checkpoint_segment import checkpoint_quote_exists
-from base.agents.history.delta_read_compat import wrap_saver_reads_with_delta_reconstruction
 from base.config import settings
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
@@ -410,7 +412,7 @@ def test_the_installed_private_surface_is_the_one_this_adapter_reads() -> None:
             "writes_sort_key, asks _get_overwrite and drives three BasePostgresSaver methods, so a "
             "release that renames or reshapes any of them turns a replay into a mis-cut reset long "
             "after the saver was built. A red run here means the dependency moved: re-derive "
-            "PrivateSurface in base/agents/history/checkpoint_postgres_walks.py and re-check the "
+            "PrivateSurface in base/agents/history/postgres/checkpoint_postgres_walks.py and re-check the "
             "pyproject cap on langgraph-checkpoint-postgres. "
             f"refusal={refusal}"
         )

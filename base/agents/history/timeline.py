@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, assert_never
 
@@ -123,26 +123,17 @@ def build_timeline_items(
     inputs: TimestampPolicy,
     start: int = 0,
     segment_prefix: str = "",
+    sealed_positions: Collection[int] | None = None,
 ) -> tuple[list[TimelineItem], int]:
     items: list[TimelineItem] = []
     sdk_by_id = sdk_calls_by_tool_call_id(messages, start)
     msg_count = len(messages)
-    for msg_idx, msg in enumerate(messages[start:], start=start):
-        if isinstance(msg, SystemMessage):
-            raw_content = message_content(msg)
-            items.append(
-                _system_prompt_item(
-                    msg_idx, raw_content if isinstance(raw_content, str) else str(raw_content)
-                )
-            )
-            continue
-        raw_content = message_content(msg)
-        kwargs = read_meiva_kwargs(msg)
-        if kwargs.get("meiva_msg_type") == MeivaMsgType.INBOUND:
-            items.append(_inbound_item(msg_idx, raw_content, kwargs))
-        else:
-            items.extend(_message_items(msg, msg_idx, kwargs, sdk_by_id, inputs))
+    positions = range(start, msg_count) if sealed_positions is None else sorted(sealed_positions)
+    for msg_idx in positions:
+        items.extend(_project_message(messages[msg_idx], msg_idx, sdk_by_id, inputs))
     _add_source_coordinates(items, messages)
+    if sealed_positions is not None:
+        return items, msg_count
     for item in items:
         msg_idx, _ = (int(part.removeprefix("h")) for part in item.item_id.split("."))
         msg = messages[msg_idx]
@@ -154,6 +145,23 @@ def build_timeline_items(
             for item in items
         ]
     return items, msg_count
+
+
+def _project_message(
+    message: BaseMessage,
+    position: int,
+    sdk_by_id: dict[str, list[SdkCall]],
+    inputs: TimestampPolicy,
+) -> list[TimelineItem]:
+    content = message_content(message)
+    if isinstance(message, SystemMessage):
+        return [
+            _system_prompt_item(position, content if isinstance(content, str) else str(content))
+        ]
+    kwargs = read_meiva_kwargs(message)
+    if kwargs.get("meiva_msg_type") == MeivaMsgType.INBOUND:
+        return [_inbound_item(position, content, kwargs)]
+    return _message_items(message, position, kwargs, sdk_by_id, inputs)
 
 
 def _add_source_coordinates(items: list[TimelineItem], messages: Sequence[BaseMessage]) -> None:

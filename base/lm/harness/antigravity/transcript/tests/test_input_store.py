@@ -233,3 +233,26 @@ def test_an_orphan_far_behind_never_takes_a_later_row_and_is_not_scanned(tmp_pat
     assert scanned.bytes_read == twin.bytes_read
     snapshot = [(r.offset, r.row) for r in RecordFile(record).rows_after(0).rows]
     assert resolve_inputs(snapshot, load_ledger(ledger), scan_bytes=300)[tail] == "new"
+
+
+def test_sealed_input_matching_uses_only_the_verified_rows(tmp_path: Path) -> None:
+    path = tmp_path / "record.jsonl"
+    mib = 1024 * 1024
+    prefix = b"{}" + b" " * (15 * mib - 3) + b"\n"
+    line = (json.dumps(request("inside the seal")) + "\n").encode()
+    tail = b"{}" + b" " * (5 * mib - 3) + b"\n"
+    _ = path.write_bytes(prefix + line + tail)
+    record_sent_input(
+        inputs_path(path),
+        key="input",
+        min_offset=len(prefix),
+        text_sha256=text_sha256("inside the seal"),
+        image_count=0,
+    )
+
+    file = AntigravityRecordFile(path)
+    end = len(prefix) + len(line)
+    sealed = file.sealed_rows(0, end)
+    assert sealed is not None
+    assert file.enrich_sealed_rows(sealed).rows[-1].row[ROW_KEY] == "input"
+    assert file.bytes_read == end

@@ -26,11 +26,11 @@ from psycopg import AsyncConnection, AsyncCursor
 from psycopg.rows import DictRow
 from psycopg_pool import AsyncConnectionPool
 
-from base.agents.history.checkpoint_postgres_walks import HistoryAsyncPostgresSaver
 from base.agents.history.delta_read_compat import (
     bind_checkpoint_incarnation,
     checkpoint_incarnation,
 )
+from base.agents.history.postgres.checkpoint_postgres_walks import HistoryAsyncPostgresSaver
 from base.agents.incarnation.write_lease import lock_owner, lock_runtime_writer
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_mapping, object_of

@@ -4,10 +4,20 @@ import hashlib
 import json
 from datetime import datetime
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
+from base.agents.history.runtime_locators import (
+    RecordBodyBatch,
+    RecordBodyLocator,
+    anchor_digest,
+    source_key,
+)
+from base.agents.history.timeline_item import TimelineItem
+from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
 from base.agents.history.transcript_timeline.record.harness import reply_key
+from base.agents.history.transcript_timeline.record.read import read_sealed_record_bodies
 from base.agents.history.transcript_timeline.tests.support import window, write
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
 from base.lm.harness.antigravity.transcript.input_store import (
@@ -30,6 +40,7 @@ from base.lm.harness.session.transcript.record_file import (
     FileRow,
     RecordReadBudgetError,
     UnreadRows,
+    extend_jsonl_anchor,
 )
 from base.log import logger
 
@@ -281,3 +292,59 @@ def test_antigravity_quote_reads_the_ledger_only_for_inputs(tmp_path: Path) -> N
         assert assistant is not None and assistant.row.row["content"] == "assistant"
     with pytest.raises(RecordReadBudgetError), file.quote_row(len(message), inbound=True):
         pytest.fail("the quote reader must refuse an over-budget input ledger")
+
+
+def test_sealed_batch_excludes_a_rewritten_row_at_the_same_coordinates(tmp_path: Path) -> None:
+    raw = rows()
+    file = write(tmp_path / "record.jsonl", "".join(json.dumps(r) + "\n" for r in raw))
+    end = file.complete_end()
+    block = file.sealed_rows(0, end)
+    assert block is not None
+    start_anchor = hashlib.sha256(b"").hexdigest()
+    seal_anchor = extend_jsonl_anchor(start_anchor, (tmp_path / "record.jsonl").read_bytes()[:end])
+    item = next(
+        item
+        for item in window(file, harness="antigravity").timeline_items
+        if item.kind == "agent_chat"
+    )
+    first = block.rows[0]
+    locator = RecordBodyLocator(
+        seq="1",
+        source_key=source_key(1, "session", "row-1", "reply"),
+        start=first.offset,
+        end=first.end,
+        block=int(item.item_id.split(".")[1]),
+        anchor=anchor_digest(first.row),
+    )
+    batch = RecordBodyBatch(
+        wire_version=1,
+        agent_id=1,
+        epoch=0,
+        harness="antigravity",
+        session_id="session",
+        binding_id=UUID(int=1),
+        binding_revision=0,
+        placement_revision=0,
+        record_revision="r1",
+        floor=0,
+        sealed_end=end,
+        seal_anchor=seal_anchor,
+        locators=(locator,),
+    )
+
+    def read() -> dict[str, TimelineItem]:
+        return read_sealed_record_bodies(
+            file,
+            batch,
+            start_anchor=start_anchor,
+            policy=ReplyPolicy(False, "naive"),
+            render_tool=format_tool_use,
+            load_sent=lambda _until, _wanted: {},
+            unread=UnreadRows(),
+        )
+
+    assert read()["1"].payload == item.payload
+    raw[0]["content"] = "forged"
+    _ = write(tmp_path / "record.jsonl", "".join(json.dumps(r) + "\n" for r in raw))
+    assert file.complete_end() == end
+    assert not read()

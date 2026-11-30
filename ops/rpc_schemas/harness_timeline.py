@@ -8,13 +8,18 @@ from pydantic import (
     model_validator,
 )
 
-from base.agents.history.timeline_item import TimelineItem
+from base.agents.history.runtime_locators import (
+    RecordBodyBatch,
+    RecordBodyWireVersion,
+)
+from base.agents.history.timeline_item import ResolvedTimelineBody, TimelineItem
 from base.api_contracts.reading import (
     MAX_READING_LOCATOR_LENGTH,
     ReadingDirection,
     ReadingUnavailableReason,
     decode_reading_locator,
 )
+from base.api_contracts.runtime_event import RuntimeBodyState
 
 
 def _missing_reading_metadata(value: object) -> bool:
@@ -50,6 +55,7 @@ class HarnessTimelineReadRequest(BaseModel):
     delivery_mode: str | None
     floor: int | None = Field(default=None, ge=0)
     session_id: str | None = Field(default=None, min_length=1, max_length=256)
+    body_batch: RecordBodyBatch | None = Field(default=None, exclude_if=_missing_reading_metadata)
 
     @model_validator(mode="after")
     def validate_selector(self) -> Self:
@@ -66,6 +72,7 @@ class HarnessTimelineReadRequest(BaseModel):
                 self.anchor_item_id,
                 self.reading_locator,
                 self.quote_identity,
+                self.body_batch,
             )
         )
         if selectors > 1:
@@ -76,6 +83,16 @@ class HarnessTimelineReadRequest(BaseModel):
             raise ValueError("A reading locator and direction are required together")
         if self.reading_locator is not None:
             _ = decode_reading_locator(self.reading_locator)
+        return self
+
+    @model_validator(mode="after")
+    def validate_batch_scope(self) -> Self:
+        if self.body_batch is not None and (
+            self.floor is not None
+            or self.session_id is not None
+            or (self.agent_id, self.harness) != (self.body_batch.agent_id, self.body_batch.harness)
+        ):
+            raise ValueError("The body batch must supply the complete record scope")
         return self
 
     def wire_payload(self) -> dict[str, object]:
@@ -124,3 +141,22 @@ class HarnessTimelineWindow(BaseModel):
     unreadable: RecordUnreadable | None = Field(default=None, exclude_if=_missing_reading_metadata)
     older_cursor: str | None = Field(default=None, exclude_if=_missing_reading_metadata)
     newer_cursor: str | None = Field(default=None, exclude_if=_missing_reading_metadata)
+
+
+class RecordBodyBatchResult(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    wire_version: RecordBodyWireVersion
+    bodies: tuple[ResolvedTimelineBody, ...]
+
+    @classmethod
+    def from_batch(
+        cls,
+        batch: RecordBodyBatch,
+        missing: RuntimeBodyState,
+        items: dict[str, TimelineItem] | None = None,
+    ) -> Self:
+        return cls(
+            wire_version=batch.wire_version,
+            bodies=ResolvedTimelineBody.for_locators(batch.locators, missing, items),
+        )

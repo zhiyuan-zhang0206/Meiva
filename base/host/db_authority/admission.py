@@ -28,3 +28,8 @@ def admission_inputs(home: Path) -> tuple[frozenset[str] | None, frozenset[str]]
         api = capability.api
         return frozenset({api.gateway, token_digest(api.token)}), frozenset()
     return None, frozenset(acceptance(home).values())
+
+
+def gateway_admission_digest(home: Path) -> str | None:
+    capability = load_unit_capability(home)
+    return capability.api.gateway if capability is not None else acceptance(home).get("gateway")

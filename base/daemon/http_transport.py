@@ -15,6 +15,7 @@ import math
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import BinaryIO
 
 from opentelemetry.trace import SpanKind, StatusCode, Tracer
@@ -40,6 +41,7 @@ RouteAnswer = (
     tuple[int, bytes | FileBody, str] | tuple[int, bytes | FileBody, str, Mapping[str, str]]
 )
 ServedRoute = Callable[[bytes], Awaitable[RouteAnswer]]
+BearerRoute = Callable[[str | None, bytes], Awaitable[RouteAnswer]]
 _MAX_BODY_BYTES = 64 * 1024
 _FIELD_NAME = re.compile(rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 _MAX_LENGTH_DIGITS = 18
@@ -135,6 +137,7 @@ class _Request:
 @dataclass(frozen=True, slots=True)
 class _Served:
     routes: Mapping[tuple[str, str], ServedRoute]
+    bearer_routes: Mapping[tuple[str, str], BearerRoute]
     health_response: Callable[[], tuple[int, bytes]]
     auth_digests: frozenset[str] | None
     body_limits: Mapping[tuple[str, str], int]
@@ -258,10 +261,11 @@ async def _routed_response(
     if route == ("GET", "/healthz"):
         status, healthz_body = served.health_response()
         return _response(status, healthz_body, "application/json")
-    if route not in served.routes:
+    if route not in served.routes and route not in served.bearer_routes:
         return _response(404, b"", "text/plain")
+    authorization = _header_value(request.header_lines, b"authorization")
     if served.auth_digests is not None and not verify_bearer_digest(
-        _header_value(request.header_lines, b"authorization"), served.auth_digests
+        authorization, served.auth_digests
     ):
         return _json_response(401, {"error": "unauthorized"})
     limit = served.body_limits.get(route, _MAX_BODY_BYTES)
@@ -269,7 +273,9 @@ async def _routed_response(
         message = f"body too large: {request.content_length} > {limit}"
         return _json_response(400, {"error": message})
     if served.tracer is None:
-        return await _dispatch_with_slot(reader, request.content_length, route, served)
+        return await _dispatch_with_slot(
+            reader, request.content_length, route, served, authorization
+        )
     carrier = {
         key.decode("ascii"): value
         for key in (b"traceparent", b"tracestate")
@@ -283,7 +289,9 @@ async def _routed_response(
         record_exception=False,
         set_status_on_exception=False,
     ) as span:
-        response = await _dispatch_with_slot(reader, request.content_length, route, served)
+        response = await _dispatch_with_slot(
+            reader, request.content_length, route, served, authorization
+        )
         span.set_attribute("http.response.status_code", response.status)
         span.set_attribute("http.response.body.size", response.length)
         if response.status >= 500:
@@ -292,15 +300,21 @@ async def _routed_response(
 
 
 async def _dispatch_with_slot(
-    reader: asyncio.StreamReader, length: int, route: tuple[str, str], served: _Served
+    reader: asyncio.StreamReader,
+    length: int,
+    route: tuple[str, str],
+    served: _Served,
+    authorization: str | None,
 ) -> _Response:
+    bearer_route = served.bearer_routes.get(route)
+    handler = served.routes[route] if bearer_route is None else partial(bearer_route, authorization)
     gate = served.body_slots.get(route)
     if gate is None:
-        return await _read_and_dispatch(reader, length, served.routes[route], route)
+        return await _read_and_dispatch(reader, length, handler, route)
     if gate.locked():
         return _json_response(503, {"error": "route is busy"})
     async with gate:
-        return await _read_and_dispatch(reader, length, served.routes[route], route)
+        return await _read_and_dispatch(reader, length, handler, route)
 
 
 async def _read_and_dispatch(
@@ -424,6 +438,7 @@ async def start_daemon_http(
     port: int,
     health_response: Callable[[], tuple[int, bytes]],
     extra_routes: Mapping[tuple[str, str], ServedRoute] | None = None,
+    bearer_routes: Mapping[tuple[str, str], BearerRoute] | None = None,
     auth_digests: frozenset[str] | None = None,
     body_limits: Mapping[tuple[str, str], int] | None = None,
     body_slots: Mapping[tuple[str, str], asyncio.Semaphore] | None = None,
@@ -435,6 +450,7 @@ async def start_daemon_http(
     server: asyncio.Server | None = None
     served = _Served(
         routes=dict(extra_routes) if extra_routes else {},
+        bearer_routes=dict(bearer_routes or {}),
         health_response=health_response,
         auth_digests=auth_digests,
         body_limits=dict(body_limits or {}),

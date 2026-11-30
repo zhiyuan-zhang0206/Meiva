@@ -8,14 +8,17 @@ importers keep working.
 
 from __future__ import annotations
 
-from typing import Literal
+from collections.abc import Mapping, Sequence
+from typing import Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from base.agents.history.runtime_locators import BodyIdentity
 from base.agents.messages.image_dimensions import ImageDimensions
 from base.agents.messages.inbound_images import TimelineUploadFile
 from base.agents.messages.quote import Quote
 from base.agents.sdk.tally import SdkCall
+from base.api_contracts.runtime_event import RuntimeBodyState
 
 
 def _omitted_when_none(value: object) -> bool:
@@ -130,6 +133,35 @@ class TimelineItem(BaseModel):
     # elsewhere). Read from the AIMessage's meiva_code_ms_by_block (keyed by code
     # block_idx). Drives the detail-block chip "Wrote code for Xs".
     code_elapsed_ms: int | None = None
+
+
+class ResolvedTimelineBody(BodyIdentity):
+    body_state: RuntimeBodyState
+    item: TimelineItem | None = None
+
+    @model_validator(mode="after")
+    def check_body(self) -> Self:
+        if (self.body_state is RuntimeBodyState.AVAILABLE) != (self.item is not None):
+            raise ValueError("Only available results carry timeline items")
+        return self
+
+    @classmethod
+    def for_locators(
+        cls,
+        locators: Sequence[BodyIdentity],
+        missing: RuntimeBodyState,
+        items: Mapping[str, TimelineItem] | None = None,
+    ) -> tuple[Self, ...]:
+        found = items or {}
+        return tuple(
+            cls(
+                seq=locator.seq,
+                source_key=locator.source_key,
+                body_state=RuntimeBodyState.AVAILABLE if locator.seq in found else missing,
+                item=found.get(locator.seq),
+            )
+            for locator in locators
+        )
 
 
 class ReadingWindow(BaseModel):

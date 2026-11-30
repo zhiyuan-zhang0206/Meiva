@@ -5,11 +5,12 @@ exports = ["agent_transfer", "agents", "cluster", "cluster_status", "harness_tim
 "agents" = ["rpc_schemas"]
 "cluster" = ["cluster_status", "rpc_schemas"]
 "cluster_status" = ["rpc_schemas"]
-"harness_timeline.py" = ["rpc_schemas"]
+"harness_timeline.py" = ["rpc_schemas", "runtime_timeline.py"]
 "host_config.py" = ["rpc_schemas"]
 "inventory" = ["rpc_schemas"]
 "lifecycle" = ["agents", "cluster", "cluster_status", "rpc_schemas", "tests"]
 "pty_close_notices" = ["cluster_status", "rpc_schemas", "tests"]
+"runtime_timeline.py" = ["rpc_schemas"]
 "tests" = ["cluster", "cluster_status", "harness_timeline.py", "host_config.py", "rpc_schemas", "to_user.py"]
 "upload_delivery" = ["tests"]
 
