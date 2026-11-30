@@ -223,20 +223,7 @@ async def test_seal_preserves_original_usage_and_ledger_commit_survives_lost_ack
     tmp_path: Path,
 ) -> None:
     case = usage_case
-    if case.harness == "meiva":
-        checkpoint = await _native_seal(aops_pool, case)
-        assert db_conn.execute(
-            "SELECT DISTINCT native_checkpoint_id FROM agent_runtime_usage_receipts WHERE agent_id=%s",
-            (case.agent,),
-        ).fetchall() == [(checkpoint,)]
-    else:
-        seal_id = await _external_seal(aops_pool, case, tmp_path / "parent.jsonl")
-        assert db_conn.execute(
-            "SELECT DISTINCT u.seal_id,u.generation FROM agent_runtime_usage_receipts u "
-            "JOIN runtime_source_seals s USING(binding_id,seal_id) WHERE u.agent_id=%s",
-            (case.agent,),
-        ).fetchall() == [(seal_id, "7")]
-
+    await _assert_sealed_source(db_conn, aops_pool, case, tmp_path)
     first, second = _usage_effects(db_conn, case.agent)
     receipts = db_conn.execute(
         "SELECT payload FROM agent_runtime_usage_receipts WHERE agent_id=%s AND payload IS NOT NULL",
@@ -251,32 +238,7 @@ async def test_seal_preserves_original_usage_and_ledger_commit_survives_lost_ack
     settle = UsageSettlement(read, real_write, _CLUSTER)
     assert not await reconcile_usage_effect(aops_pool, settle, first)
 
-    def commit_then_exit(entry: UsageLedgerEntry) -> bool:
-        assert real_write(entry)
-        raise _ProcessExitedError
-
-    with pytest.raises(_ProcessExitedError):
-        _ = await reconcile_usage_effect(
-            aops_pool, UsageSettlement(read, commit_then_exit, _CLUSTER), second
-        )
-    assert _ledger_count(db_conn, case.agent) == 1
-    assert _cursor(db_conn, case.agent) == (2, 0)
-
-    def unexpected_write(_entry: UsageLedgerEntry) -> bool:
-        raise AssertionError("the original ledger row already exists")
-
-    def mismatched_price(key: str) -> UsageLedgerEntry:
-        booking = read(key)
-        assert booking is not None
-        return replace(booking, cost_usd=Decimal("0.0063"))
-
-    conflicting = UsageSettlement(mismatched_price, unexpected_write, _CLUSTER)
-    with pytest.raises(TimelineConflictError):
-        _ = await reconcile_usage_effect(aops_pool, conflicting, second)
-    assert _cursor(db_conn, case.agent) == (2, 0)
-
-    restarted = UsageSettlement(read, unexpected_write, _CLUSTER)
-    assert await reconcile_usage_effect(aops_pool, restarted, second)
+    restarted = await _assert_commit_and_restart(aops_pool, db_conn, settle, second)
 
     original = _entry(case, 0)
     if case.harness == "meiva":
@@ -289,16 +251,79 @@ async def test_seal_preserves_original_usage_and_ledger_commit_survives_lost_ack
         assert _cursor(db_conn, case.agent) == (2, 0)
     assert await reconcile_usage_effect(aops_pool, settle, first)
     assert await reconcile_usage_effect(aops_pool, restarted, first)
+    _assert_settled_watermarks(db_conn, case, restarted, (first, second))
+
+
+def _assert_settled_watermarks(
+    db_conn: psycopg.Connection,
+    case: _Case,
+    restarted: UsageSettlement,
+    effects: tuple[UsageEffect, UsageEffect],
+) -> None:
+    first, second = effects
     assert _cursor(db_conn, case.agent) == (2, 2)
     assert _ledger_count(db_conn, case.agent) == 2
-    assert read(first.business_key) == original
-    assert read(second.business_key) == _entry(case, 1)
+    assert restarted.read(first.business_key) == _entry(case, 0)
+    assert restarted.read(second.business_key) == _entry(case, 1)
     if case.harness == "meiva":
         assert db_conn.execute(
             "SELECT last_no,contiguous_acked FROM agent_runtime_effect_cursors "
             "WHERE agent_id=%s AND kind='publication'",
             (case.agent,),
         ).fetchone() == (2, 0)
+
+
+async def _assert_commit_and_restart(
+    aops_pool: AsyncConnectionPool,
+    db_conn: psycopg.Connection,
+    settle: UsageSettlement,
+    second: UsageEffect,
+) -> UsageSettlement:
+    def unexpected_write(_entry: UsageLedgerEntry) -> bool:
+        raise AssertionError("the original ledger row already exists")
+
+    def commit_then_exit(entry: UsageLedgerEntry) -> bool:
+        assert settle.write(entry)
+        raise _ProcessExitedError
+
+    with pytest.raises(_ProcessExitedError):
+        _ = await reconcile_usage_effect(
+            aops_pool, UsageSettlement(settle.read, commit_then_exit, _CLUSTER), second
+        )
+    assert _ledger_count(db_conn, second.agent_id) == 1
+    assert _cursor(db_conn, second.agent_id) == (2, 0)
+
+    def mismatched_price(key: str) -> UsageLedgerEntry:
+        booking = settle.read(key)
+        assert booking is not None
+        return replace(booking, cost_usd=Decimal("0.0063"))
+
+    conflicting = UsageSettlement(mismatched_price, unexpected_write, _CLUSTER)
+    with pytest.raises(TimelineConflictError):
+        _ = await reconcile_usage_effect(aops_pool, conflicting, second)
+    assert _cursor(db_conn, second.agent_id) == (2, 0)
+
+    restarted = UsageSettlement(settle.read, unexpected_write, _CLUSTER)
+    assert await reconcile_usage_effect(aops_pool, restarted, second)
+    return restarted
+
+
+async def _assert_sealed_source(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, case: _Case, tmp_path: Path
+) -> None:
+    if case.harness == "meiva":
+        checkpoint = await _native_seal(aops_pool, case)
+        assert db_conn.execute(
+            "SELECT DISTINCT native_checkpoint_id FROM agent_runtime_usage_receipts WHERE agent_id=%s",
+            (case.agent,),
+        ).fetchall() == [(checkpoint,)]
+    else:
+        seal_id = await _external_seal(aops_pool, case, tmp_path / "parent.jsonl")
+        assert db_conn.execute(
+            "SELECT DISTINCT u.seal_id,u.generation FROM agent_runtime_usage_receipts u "
+            "JOIN runtime_source_seals s USING(binding_id,seal_id) WHERE u.agent_id=%s",
+            (case.agent,),
+        ).fetchall() == [(seal_id, "7")]
 
 
 def _usage_effects(conn: psycopg.Connection, agent: int) -> list[UsageEffect]:

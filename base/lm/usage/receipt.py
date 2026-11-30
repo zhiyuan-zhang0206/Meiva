@@ -576,6 +576,12 @@ class UsageReceiptRuntime:
         self._staging: UsageReceiptStaging | None = None
         self._delivery: UsageReceiptDelivery | None = None
 
+    def commit_usage(self, entry: UsageLedgerEntry) -> bool:
+        """Submit a verified private receipt to the canonical ledger owner."""
+        if entry.cluster != self._ledger.cluster:
+            raise ValueError("Usage receipt belongs to a different cluster")
+        return self._ledger.write_usage_row(entry)
+
     def start(self) -> None:
         with self._lock:
             if self._owners == 0:

@@ -126,11 +126,12 @@ async def _stage_sealed_usage(
             for entry in captured.values():
                 _ = fallback.schedule(entry, fallback.write, lambda: None)
 
-    task = asyncio.create_task(persist(), name=f"usage-receipt-{agent_id}")
     resources = ctx.hosted_resources
     if resources is not None and resources.service is not None:
-        resources.service.retain_task(resources, task)
-    await asyncio.shield(task)
+        task = resources.service.watch(persist(), name=f"usage-receipt-{agent_id}")
+        await asyncio.shield(task)
+    else:
+        await persist()
     return True
 
 

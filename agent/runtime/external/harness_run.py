@@ -99,7 +99,7 @@ class ForegroundRun:
         state: ForegroundInput,
         publisher: AgentEventPublisher,
         *,
-        session_id: Callable[[], str | None],
+        open_usage: Callable[[TurnStarted], Awaitable[None]],
         check_completed_record: Callable[[], Awaitable[HarnessSetupError | None]],
         stall_seconds: float,
         keys_with_recorded_output: Callable[[Sequence[str]], Awaitable[frozenset[str]]]
@@ -109,11 +109,9 @@ class ForegroundRun:
     ) -> None:
         if stall_seconds <= 0:
             raise ValueError(f"stall_seconds must be positive, got {stall_seconds!r}")
-        self._ctx = ctx
-        self._agent_id = agent_id
-        self._bridge = bridge
+        self._ctx, self._agent_id, self._bridge = ctx, agent_id, bridge
         self._projector = projector
-        self._session_id = session_id
+        self._open_usage = open_usage
         self._check_completed_record = check_completed_record
         self._recovery = DeliveryRecovery(
             ctx,
@@ -368,10 +366,7 @@ class ForegroundRun:
         match event:
             case TurnStarted(turn_id=turn_id, keys=keys):
                 self._reply_watermarks.opening[turn_id] = frozenset(keys)
-                if self._ctx.stage_external_usage is not None:
-                    await harness_activity.stage_open_usage(
-                        self._ctx, self._agent_id, self._bridge.model, event, self._session_id()
-                    )
+                await self._open_usage(event)
             case AssistantText(turn_id=turn_id, text=text):
                 await self._on_assistant_text(turn_id, text)
             case InputInContext(key=key, turn_id=turn_id):
@@ -490,8 +485,7 @@ class ForegroundRun:
                 delivered = await self._deliver_ready()
             except PoolTimeout as exc:
                 # meiva:note
-                # PoolTimeout comes from borrowing a connection, before any reservation SQL ran, so there
-                # is nothing to undo: the same attempt is made after a short wait.
+                # The pool borrow timed out before reservation SQL, so retry the same attempt.
                 # meiva:link agent/graph/docs/harness-foreground.md
                 logger.warning(
                     "harness delivery could not borrow a database connection",
@@ -604,8 +598,7 @@ class ForegroundRun:
         return self.fg.quiet and not self._settling and not self._reading and not waiting
 
     # meiva:note
-    # Inputs known not to have reached the session go back to the queue and synthetic inputs
-    # go back to the front of the pending ones, to be delivered when a session can.
+    # Requeue undelivered inputs and prepend their synthetic inputs for the next delivery.
     # meiva:link agent/graph/docs/harness-foreground.md
     async def _take_back(self, batch: Sequence[Handed], keys: frozenset[str] | None) -> None:
         work = self._continuation_work
@@ -621,8 +614,7 @@ class ForegroundRun:
         self._restore_folded(handed)
 
     # meiva:note
-    # A refused, lost or untaken wake input is handed over again with what rode in it: the synthetic
-    # inputs go back in front of the pending ones and fold into the next wake input the same way.
+    # Prepend the synthetic inputs so they fold into the next wake input.
     def _restore_folded(self, handed: Sequence[Handed]) -> None:
         for entry in reversed(handed):
             self._synthetic[:0] = self._folded.pop(entry.key, ())
@@ -770,9 +762,7 @@ class ForegroundRun:
         self._last_heard = self._clock.monotonic()
 
     # meiva:note
-    # What the harness stored itself is waited for only while there is something that makes it deliver:
-    # once the recovery turn is over and every other input is settled, what is still missing is asked
-    # about once more instead of waited for.
+    # Ask once about retained inputs when the resumed foreground has settled.
     def _ready_to_recheck(self) -> bool:
         if (
             self._continuation_work is not None

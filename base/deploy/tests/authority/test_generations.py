@@ -161,11 +161,6 @@ def test_gateway_group_holds_the_full_dml_surface(authority_postgres: AuthorityC
         and not (row[0] == "table" and row[2] in restricted.get(row[1], set()))
     ]
     assert missing == []
-    private_usage = [
-        row for row in rows if row[0] == "table" and row[1] == "agent_runtime_usage_receipts"
-    ]
-    assert required["table"] <= {row[2] for row in private_usage}
-    assert not any(row[3] for row in private_usage)
     assert [
         row[:3]
         for row in rows

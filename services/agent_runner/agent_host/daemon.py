@@ -646,8 +646,18 @@ async def run(
                         home=home,
                     ),
                     "timeline_heads": timeline_heads.run(),
-                    "timeline_usage": run_usage_worker(
-                        db, local_machine, cluster=home.name, interval=wait_s
+                    **(
+                        {
+                            "timeline_usage": run_usage_worker(
+                                db,
+                                local_machine,
+                                cluster=home.name,
+                                interval=wait_s,
+                                write=usage_receipts.commit_usage,
+                            )
+                        }
+                        if usage_receipts is not None
+                        else {}
                     ),
                     "timeline_publications": run_publication_worker(
                         db,

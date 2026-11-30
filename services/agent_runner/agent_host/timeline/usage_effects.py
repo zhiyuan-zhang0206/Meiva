@@ -14,7 +14,7 @@ from base.api_contracts.usage import UsageLedgerEntry, UsageLedgerWriteError
 from base.db import Database
 from base.db.rows import aquery_all
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
-from base.db.usage_ledger import read_usage_row, same_sealed_usage, usage_writer
+from base.db.usage_ledger import read_usage_row, same_sealed_usage
 from base.lm.usage.receipt import decode_receipt
 from base.log import logger
 
@@ -44,17 +44,27 @@ class UsageSettlement:
             original = self.read(receipt.business_key)
         if original is None:
             return False
-        if (
-            original.call_id != receipt.business_key
-            or original.agent_id != receipt.agent_id
-            or original.cluster != self.cluster
-            or (original.source or "meiva") != receipt.harness
-            or receipt.model not in (original.model, original.requested_model)
-            or original.usage_kind != "agent"
-            or (frozen is not None and not same_sealed_usage(original, frozen))
+        if not _original_call(receipt, original, self.cluster) or (
+            frozen is not None and not same_sealed_usage(original, frozen)
         ):
             raise TimelineConflictError("Ledger usage conflicts with its sealed call evidence")
         return True
+
+
+def _original_call(receipt: StagedUsage, entry: UsageLedgerEntry, cluster: str) -> bool:
+    return (
+        entry.call_id,
+        entry.agent_id,
+        entry.cluster,
+        entry.source or "meiva",
+        entry.usage_kind,
+    ) == (
+        receipt.business_key,
+        receipt.agent_id,
+        cluster,
+        receipt.harness,
+        "agent",
+    ) and receipt.model in (entry.model, entry.requested_model)
 
 
 async def reconcile_usage_effect(
@@ -117,7 +127,14 @@ async def _reconcile_page(
     return (0, 0)
 
 
-async def run_usage_worker(db: Database, machine: str, *, cluster: str, interval: float) -> None:
+async def run_usage_worker(
+    db: Database,
+    machine: str,
+    *,
+    cluster: str,
+    interval: float,
+    write: Callable[[UsageLedgerEntry], bool],
+) -> None:
     ledger_pool = db.pool(min_size=0, max_size=1, timeout=interval)
     try:
         async with db.async_pool(
@@ -125,7 +142,7 @@ async def run_usage_worker(db: Database, machine: str, *, cluster: str, interval
         ) as pool:
             settle = UsageSettlement(
                 partial(read_usage_row, ledger_pool.connection),
-                usage_writer(ledger_pool.connection),
+                write,
                 cluster,
             )
             after = (0, 0)

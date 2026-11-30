@@ -86,6 +86,11 @@ def _raise_retry_budget_exhausted(attempt: int, policy: RetryPolicy) -> NoReturn
     )
 
 
+def _native_usage_scope(ctx: MeivaContext) -> tuple[str, int] | None:
+    turn = ctx.native_turn
+    return (str(turn.lease_id), turn.turn) if ctx.seal_native_usage and turn is not None else None
+
+
 async def _finalize_turn_observability(
     publisher: AgentEventPublisher,
     agent_id: int,
@@ -426,9 +431,7 @@ async def _llm_node_impl(
         ctx.require_agent().brain.llm_model,
         catalog=ctx.require_catalog(),
         now=ctx.require_clock().now(),
-        usage_scope=(str(ctx.native_turn.lease_id), ctx.native_turn.turn)
-        if ctx.seal_native_usage and ctx.native_turn is not None
-        else None,
+        usage_scope=_native_usage_scope(ctx),
     )
 
     await capture_reply(ctx, agent_id, final_msg)
