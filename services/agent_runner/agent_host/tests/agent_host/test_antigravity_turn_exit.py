@@ -172,7 +172,7 @@ async def _expire_evidence_after_eof(session: AgySession, cwd: Path, timers: Tur
     transport = session._transport
     assert transport is not None
     try:
-        _ = await transport._stdout_ended.wait()
+        await transport.acp.wait_stdout_end()
         assert transport.confirmed_background_wait()
         timers.advance(2)
     finally:

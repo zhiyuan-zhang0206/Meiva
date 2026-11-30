@@ -17,7 +17,7 @@ exports = ["antigravity", "base_session.py", "bridge.py", "cancel.py", "claude",
 "process.py" = []
 "registration.py" = []
 "registry.py" = ["session"]
-"session" = ["engine.py", "events.py", "faults.py"]
+"session" = ["engine.py", "events.py", "faults.py", "process.py"]
 "wiring.py" = ["antigravity", "base_session.py", "bridge.py", "claude", "codex", "delivery", "events.py", "handoff.py", "registration.py", "registry.py", "session"]
 "tests" = ["__init__.py", "pump.py", "antigravity", "base_session.py", "cancel.py", "claude", "codex", "delivery", "engine.py", "events.py", "faults.py", "handoff.py", "process.py", "registration.py", "registry.py", "session", "wiring.py"]
 

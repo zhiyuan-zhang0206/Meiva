@@ -3,21 +3,16 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
-import json
-import signal
-from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.host.boundary.untyped import object_of
 from base.host.env.harness_binaries import resolve_harness_binary
-from base.lm.harness.antigravity.acp import validate_envelope
 from base.lm.harness.antigravity.config import (
     MINIMUM_ACP_VERSION,
     AntigravityConfig,
-    require_acp_version,
+    require_steering_version,
 )
 from base.lm.harness.antigravity.rpc import (
     LIVE_SUBMIT_TIMEOUT_SECONDS,
@@ -39,28 +34,21 @@ from base.lm.harness.antigravity.transcript.window import session_file
 from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
 from base.lm.harness.events import SessionFailed, StreamEnd, StreamEndReason
 from base.lm.harness.process import (
-    READ_CHUNK_BYTES,
     ChildProbe,
-    ProcessFamily,
-    PsutilChildProbe,
     WaitClock,
-    drain_pipe,
-    iter_lines,
-    stderr_lines,
     wait_gone,
 )
-from base.lm.harness.session import SessionClosedError
+from base.lm.harness.session.acp.transport import (
+    MAX_FRAME_BYTES,
+    AcpTransport,
+    StreamEndError,
+)
+from base.lm.harness.session.acp.transport import (
+    TransportClosedError as TransportClosedError,
+)
 from base.log import logger
 
-# meiva:note
-# Chunked reads accept large tool results beyond StreamReader's separator limit.
-# The frame ceiling bounds memory if a child never terminates a line.
-# meiva:link base/lm/harness/antigravity/docs/antigravity.md
-MAX_FRAME_BYTES = 256 * 1024 * 1024
-
-
 CANCEL_POLL_SECONDS = 0.02
-STDERR_TAIL_LINES = 40
 
 
 def _permission_outcome(params: dict[str, object]) -> dict[str, object]:
@@ -73,16 +61,6 @@ def _permission_outcome(params: dict[str, object]) -> dict[str, object]:
                     if isinstance(option_id, str):
                         return {"outcome": {"outcome": "selected", "optionId": option_id}}
     return {"outcome": {"outcome": "cancelled"}}
-
-
-class TransportClosedError(RuntimeError):
-    pass
-
-
-class StreamEndError(SessionClosedError):
-    def __init__(self, stream_end: StreamEnd, detail: str) -> None:
-        super().__init__(detail)
-        self.stream_end = stream_end
 
 
 type WaitKey = tuple[str | None, int, int]
@@ -111,9 +89,7 @@ class AgyTransport:
             raise ValueError("an ACP transport requires a process generation ID")
         self._config = config
         self._clock = clock
-        self._max_frame_bytes = max_frame_bytes
         self._environ = dict(environ)
-        self._owner_uid = owner_uid
         self._process_marker = ("MEIVA_AGY_GEN_ID", generation_id)
         csrf_seed = self._environ.get("MEIVA_HARNESS_HANDLE") or str(config.cwd)
         self._csrf_token = (
@@ -122,28 +98,22 @@ class AgyTransport:
         )
         self._environ["ANTIGRAVITY_SERVER_CSRF_TOKEN"] = self._csrf_token
         self._environ[self._process_marker[0]] = self._process_marker[1]
-        self._process: asyncio.subprocess.Process | None = None
-        self._stdio: asyncio.SubprocessTransport | None = None
-        self._family: ProcessFamily | None = None
-        self._returncode: int | None = None
-        self.close_isolated: bool | None = None
+        self.acp = AcpTransport(
+            cwd=config.cwd,
+            environ=self._environ,
+            owner_uid=owner_uid,
+            process_marker=self._process_marker,
+            clock=clock,
+            settle_seconds=config.cancel_settle_seconds,
+            request_seconds=config.startup_request_seconds,
+            harness="antigravity",
+            executable_label="agy",
+            max_frame_bytes=max_frame_bytes,
+        )
+        self._close_lock = asyncio.Lock()
+        self._closing = False
         self._agent_id: int | None = None
         self._spawn_ms = 0.0
-        self._queue: asyncio.Queue[dict[str, object] | None] = asyncio.Queue()
-        self._tasks = asyncio.TaskGroup()
-        self._tasks_entered = False
-        self._pumps: list[asyncio.Task[None]] = []
-        self._stderr: deque[str] = deque(maxlen=STDERR_TAIL_LINES)
-        self._conversation_id: str | None = None
-        self._request_id = 0
-        self._setup: dict[int, asyncio.Future[dict[str, object]]] = {}
-        self._live_request: int | None = None
-        self._close_lock = asyncio.Lock()
-        self._session_ready = False
-        self._stdout_ended = asyncio.Event()
-        self._eof_at: float | None = None
-        self._closing = False
-        self._stream_end: tuple[StreamEndReason, str] | None = None
         self._rpc_server: AntigravityServer | None = None
         self._last_live_descendant: tuple[str, str] | None = None
         self._background_epoch = 0
@@ -170,16 +140,28 @@ class AgyTransport:
 
     @property
     def pid(self) -> int | None:
-        return self._process.pid if self._process is not None else None
+        return self.acp.pid
 
     @property
     def alive(self) -> bool:
-        return self._process is not None and self._process.returncode is None
+        return self.acp.alive
 
-    # meiva:note
-    # The exit status of the CLI child, same three states as everywhere else: None
-    # while it runs or when no child was ever started, 0 normal, non-zero abnormal.
-    # The session records it on close, after this process has been reaped.
+    @property
+    def returncode(self) -> int | None:
+        return self.acp.returncode
+
+    @property
+    def conversation_id(self) -> str | None:
+        return self.acp.conversation_id
+
+    @property
+    def stdout_ended(self) -> bool:
+        return self.acp.stdout_ended
+
+    @property
+    def close_isolated(self) -> bool | None:
+        return self.acp.close_isolated
+
     def stream_failure(self, error: BaseException, *, generation: int) -> SessionFailed:
         end = (
             error.stream_end
@@ -190,76 +172,34 @@ class AgyTransport:
             str(error), replace(end, generation=generation, exit_code=self.returncode)
         )
 
-    @property
-    def returncode(self) -> int | None:
-        return self._returncode if self._process is None else self._process.returncode
-
-    @property
-    def conversation_id(self) -> str | None:
-        return self._conversation_id
-
-    @property
-    def stderr_tail(self) -> tuple[str, ...]:
-        return tuple(self._stderr)
-
     async def start(self, *, agent_id: int | None = None) -> None:
-        if self._process is not None:
-            raise RuntimeError("transport already started")
         started = self._clock.monotonic()
         self._agent_id = agent_id
-        argv = self._config.command()
-        loop = asyncio.get_running_loop()
-        protocol = asyncio.subprocess.SubprocessStreamProtocol(limit=READ_CHUNK_BYTES, loop=loop)
-        io, _ = await loop.subprocess_exec(
-            lambda: protocol,
-            *argv,
-            cwd=str(self._config.cwd),
-            env=self._environ,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
+        await self.acp.start(
+            self._config.command(),
+            secrets=(self._csrf_token, self._environ.get("MEIVA_HARNESS_HANDLE", "")),
+            on_stderr=self._log_stderr,
         )
-        process = asyncio.subprocess.Process(io, protocol, loop)
-        self._process = process
-        self._stdio = io
-        self._family = ProcessFamily(
-            process.pid, PsutilChildProbe(), uid=self._owner_uid, marker=self._process_marker
-        )
-        if process.stdout is None or process.stderr is None:
-            raise RuntimeError("agy stdio pipes are not available")
-        if not self._tasks_entered:
-            _ = await self._tasks.__aenter__()
-            self._tasks_entered = True
-            self._watchdog_tasks = await asyncio.TaskGroup().__aenter__()
-        self._pumps = [
-            self._tasks.create_task(self._pump_stdout(process.stdout)),
-            self._tasks.create_task(self._pump_stderr(process.stderr, agent_id=agent_id)),
-        ]
-
+        self._watchdog_tasks = await asyncio.TaskGroup().__aenter__()
         self._spawn_ms = (self._clock.monotonic() - started) * 1000
+
+    def _log_stderr(self, text: str) -> None:
+        if self._agent_id is not None:
+            logger.info(
+                "antigravity stderr: {}", text, agent_id=self._agent_id, harness="antigravity"
+            )
 
     async def open_session(self, *, resume: str | None) -> str:
         opening = self._clock.monotonic()
         try:
-            initialized = await self._request(
-                "initialize", {"protocolVersion": 1, "clientCapabilities": {}}
-            )
+            initialized = await self.acp.initialize()
         except (TransportClosedError, OSError) as exc:
             raise await self._startup_error(exc) from exc
-        require_acp_version(initialized)
+        require_steering_version(initialized)
         initialized_at = self._clock.monotonic()
-        params: dict[str, object] = {"cwd": str(self._config.cwd), "mcpServers": []}
-        if resume is not None:
-            params["sessionId"] = resume
-        result = await self._request("session/load" if resume else "session/new", params)
-        # session/load can omit sessionId and sends historical updates before the response.
-        session_id = result.get("sessionId", resume)
-        if not isinstance(session_id, str) or not session_id or (resume and session_id != resume):
-            raise RuntimeError("agy returned an unexpected ACP session id")
-        self._conversation_id = session_id
+        session_id = await self.acp.open_session(resume=resume)
         opened_at = self._clock.monotonic()
-        _ = await self._request(
+        _ = await self.acp.request(
             "session/set_model", {"sessionId": session_id, "modelId": self._config.model}
         )
         configured_at = self._clock.monotonic()
@@ -278,55 +218,17 @@ class AgyTransport:
         return session_id
 
     async def _startup_error(self, error: BaseException) -> TransportClosedError:
-        process = self._require_process()
-        with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(self._config.cancel_settle_seconds):
-                await process.wait()
-                _ = await asyncio.wait(self._pumps)
+        await self.acp.wait_for_exit()
         minimum = ".".join(map(str, MINIMUM_ACP_VERSION))
-        stderr = "\n".join(self.stderr_tail)
+        stderr = "\n".join(self.acp.stderr_tail)
         return TransportClosedError(
-            f"agy ACP startup failed (requires agy {minimum} or later, exit={process.returncode}): "
+            f"agy ACP startup failed (requires agy {minimum} or later, exit={self.returncode}): "
             f"{error}\n{stderr}"
-        )
-
-    async def _request(self, method: str, params: dict[str, object]) -> dict[str, object]:
-        request_id = self.next_request_id()
-        future: asyncio.Future[dict[str, object]] = asyncio.get_running_loop().create_future()
-        self._setup[request_id] = future
-        if method in ("session/load", "session/new"):
-            self._live_request = request_id
-        try:
-            async with asyncio.timeout(self._config.startup_request_seconds):
-                self._write({"id": request_id, "method": method, "params": params})
-                await self.flush()
-                response = await future
-        finally:
-            del self._setup[request_id]
-        result = response.get("result")
-        if not is_object_dict(result):
-            raise RuntimeError(f"agy ACP {method} failed: {response.get('error')!r}")
-        return result
-
-    def next_request_id(self) -> int:
-        self._request_id += 1
-        return self._request_id
-
-    def prompt(
-        self, request_id: int, blocks: list[dict[str, str]], *, before_write: Callable[[], None]
-    ) -> None:
-        self._write(
-            {
-                "id": request_id,
-                "method": "session/prompt",
-                "params": {"sessionId": self._conversation_id, "prompt": blocks},
-            },
-            before_write=before_write,
         )
 
     def cancel(self) -> None:
         self.invalidate_background_wait()
-        self._write({"method": "session/cancel", "params": {"sessionId": self._conversation_id}})
+        self.acp.cancel()
 
     async def report_cancel(
         self,
@@ -360,44 +262,14 @@ class AgyTransport:
         )
 
     def reject_permission(self, request_id: int | str, params: dict[str, object]) -> None:
-        self._write({"id": request_id, "result": _permission_outcome(params)})
-
-    def respond_error(self, request_id: int | str) -> None:
-        self._write({"id": request_id, "error": {"code": -32601, "message": "Method not found"}})
-
-    def _write(
-        self, payload: dict[str, object], *, before_write: Callable[[], None] | None = None
-    ) -> None:
-        stream = self._require_process().stdin
-        if stream is None or stream.is_closing() or not self.alive or self.stdout_ended:
-            raise TransportClosedError("agy ACP stream is closed")
-        data = (json.dumps({"jsonrpc": "2.0", **payload}) + "\n").encode()
-        if before_write is not None:
-            before_write()
-        stream.write(data)
-
-    async def flush(self) -> None:
-        stream = self._require_process().stdin
-        if stream is None:
-            raise TransportClosedError("agy stdin is missing")
-        await stream.drain()
+        self.acp.respond(request_id, _permission_outcome(params))
 
     async def flush_prompt(self) -> None:
         async with asyncio.timeout(self._config.prompt_write_seconds):
-            await self.flush()
-
-    def buffered_events(self) -> tuple[dict[str, object], ...]:
-        frames: list[dict[str, object]] = []
-        while not self._queue.empty():
-            frame = self._queue.get_nowait()
-            if frame is None:
-                self._queue.put_nowait(None)
-                break
-            frames.append(frame)
-        return tuple(frames)
+            await self.acp.flush()
 
     def _timing_record(self, conversation_id: str | None = None) -> Path | None:
-        target = conversation_id or self._conversation_id
+        target = conversation_id or self.conversation_id
         if not target or not self._environ.get("HOME"):
             return None
         return session_file(self._environ, target)
@@ -430,7 +302,7 @@ class AgyTransport:
         self._background_sample = self._parent_sample = None
 
     def _wait_key(self) -> WaitKey:
-        return self._conversation_id, self._request_id, self._background_epoch
+        return self.conversation_id, self.acp.request_id, self._background_epoch
 
     def _current_sample(
         self, sample: WaitSample | None, key: WaitKey, *, at: float | None = None
@@ -589,15 +461,13 @@ class AgyTransport:
         return True
 
     async def _rpc_target(self, conversation_id: str | None) -> tuple[AntigravityServer, str]:
-        process = self._require_process()
-        if process.returncode is not None:
-            raise TransportClosedError("agy is not running")
-        target_conversation = conversation_id or self._conversation_id
-        if process.returncode is not None or not target_conversation:
+        pid = self.pid
+        target_conversation = conversation_id or self.conversation_id
+        if pid is None or not self.alive or not target_conversation:
             raise TransportClosedError("agy is not running")
         server = self._rpc_server
         if server is None:
-            server = await self._discover_rpc_server(process.pid)
+            server = await self._discover_rpc_server(pid)
             self._rpc_server = server
         return server, target_conversation
 
@@ -616,8 +486,7 @@ class AgyTransport:
         raise TransportClosedError("agy is not running")
 
     def observe_children(self) -> None:
-        if self._family is not None:
-            self._family.observe()
+        self.acp.observe_children()
 
     async def close(self, *, broken: bool = False, agent_id: int | None = None) -> None:
         async with self._close_lock:
@@ -629,171 +498,24 @@ class AgyTransport:
                     self._watchdog_tasks = None
                     _ = await tasks.__aexit__(None, None, None)
             finally:
-                await self._close_process(broken=broken, agent_id=agent_id)
-
-    async def _close_process(self, *, broken: bool, agent_id: int | None) -> None:
-        process, io, family = self._process, self._stdio, self._family
-        try:
-            if process is not None and io is not None:
                 try:
-                    if family is not None:
-                        family.observe()
-                    if not broken:
-                        await self._request_exit(process)
+                    await self.acp.close(broken=broken, agent_id=agent_id)
                 finally:
-                    stdin = io.get_pipe_transport(0)
-                    if isinstance(stdin, asyncio.WriteTransport) and not stdin.is_closing():
-                        stdin.abort()
-                    io.close()
-                    try:
-                        if family is not None:
-                            family.observe_session(include_marked=broken)
-                            family.kill()
-                    finally:
-                        await self._close_streams(process)
-        finally:
-            if family is not None:
-                observed_root = await family.settle(
-                    harness="antigravity",
-                    include_marked=broken,
-                    agent_id=agent_id,
-                    timeout=self._config.cancel_settle_seconds,
-                    clock=self._clock,
-                    poll_seconds=CANCEL_POLL_SECONDS,
-                )
-                self.close_isolated = (
-                    True if observed_root and self._returncode is not None else None
-                )
-                self._family = None
+                    self._rpc_server = None
+                    self._last_live_descendant = None
+                    self.invalidate_background_wait()
 
-    async def _request_exit(self, process: asyncio.subprocess.Process) -> None:
-        if process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                process.send_signal(signal.SIGINT)
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(process.wait(), timeout=self._config.cancel_settle_seconds)
-
-    async def _close_streams(self, process: asyncio.subprocess.Process) -> None:
-        try:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(process.wait(), timeout=self._config.cancel_settle_seconds)
-        finally:
-            for pump in self._pumps:
-                pump.cancel()
-            self._pumps = []
-            if self._tasks_entered:
-                self._tasks_entered = False
-                with contextlib.suppress(ExceptionGroup):
-                    await self._tasks.__aexit__(None, None, None)
-            self._returncode = process.returncode
-            self._process = None
-            self._stdio = None
-            self._rpc_server = None
-            self._last_live_descendant = None
-            self.invalidate_background_wait()
-            self._queue.put_nowait(None)
-
-    async def events(self) -> AsyncIterator[dict[str, object]]:
-        while True:
-            item = await self._queue.get()
-            if item is None:
-                return
-            yield item
-
-    @property
-    def stdout_ended(self) -> bool:
-        return self._stdout_ended.is_set()
-
-    async def watch_stdout(self) -> bool:
-        if self.stdout_ended:
-            return False
-        if self.alive:
-            return True
-        try:
-            await asyncio.wait_for(self._stdout_ended.wait(), self._config.cancel_settle_seconds)
-        except TimeoutError:
-            self._stream_end = (
-                StreamEndReason.PROCESS_ERROR,
-                f"agy process exited ({self.returncode}) with stdout still open",
-            )
-            self._queue.put_nowait(None)
-        return False
+    def events(self) -> AsyncIterator[dict[str, object]]:
+        return self.acp.events()
 
     async def stream_end(self, *, parked_turn_id: str | None) -> StreamEndError:
-        reason, detail = self._stream_end or (
-            StreamEndReason.PROCESS_ERROR,
-            "agy ACP stream closed without EOF",
-        )
-        if reason is not StreamEndReason.CLEAN_EOF:
-            return StreamEndError(StreamEnd(reason), detail)
+        eof_at = self.acp.eof_at
         parked = (
-            parked_turn_id
-            if self._eof_at is not None and self.confirmed_background_wait(at=self._eof_at)
-            else None
+            parked_turn_id is not None
+            and eof_at is not None
+            and self.confirmed_background_wait(at=eof_at)
         )
-        process = self._require_process()
-        if process.returncode is None:
-            with contextlib.suppress(TimeoutError):
-                _ = await asyncio.wait_for(process.wait(), self._config.cancel_settle_seconds)
-        if (code := process.returncode) == 0:
-            return StreamEndError(StreamEnd(reason, parked), detail)
-        return StreamEndError(
-            StreamEnd(StreamEndReason.PROCESS_ERROR), f"{detail} (process exit code: {code})"
-        )
-
-    async def _pump_stdout(self, stream: asyncio.StreamReader) -> None:
-        try:
-            async for line in iter_lines(stream, max_frame_bytes=self._max_frame_bytes):
-                if not line.strip():
-                    continue
-                event = object_of(json.loads, line)
-                self._route(event)
-        except ValueError as exc:
-            detail = f"invalid ACP frame: {exc}"
-            self._stderr.append(detail)
-            self._stream_end = (StreamEndReason.PROTOCOL_ERROR, detail)
-        except (TransportClosedError, OSError) as exc:
-            self._stream_end = (StreamEndReason.PROCESS_ERROR, f"agy ACP stream failed: {exc}")
-        else:
-            self._eof_at = self._clock.monotonic()
-            self._stream_end = (StreamEndReason.CLEAN_EOF, "agy ACP stream ended")
-        finally:
-            self._stdout_ended.set()
-            for future in self._setup.values():
-                if not future.done():
-                    detail = self._stream_end[1] if self._stream_end else "agy ACP stream closed"
-                    future.set_exception(TransportClosedError(detail))
-            self._queue.put_nowait(None)
-        await drain_pipe(stream)
-
-    def _route(self, payload: object) -> None:
-        event = validate_envelope(payload)
-        request_id = event.get("id")
-        method = event.get("method")
-        if method is None and type(request_id) is int:
-            setup = self._setup.get(request_id)
-            if setup is not None:
-                if not setup.done():
-                    if request_id == self._live_request and "result" in event:
-                        self._session_ready = True
-                    setup.set_result(event)
-                return
-        if self._session_ready:
-            self._queue.put_nowait(event)
-        elif method is not None and isinstance(request_id, (int, str)):
-            self.respond_error(request_id)
-
-    async def _pump_stderr(self, stream: asyncio.StreamReader, *, agent_id: int | None) -> None:
-        with contextlib.suppress(OSError):
-            secrets = (self._csrf_token, self._environ.get("MEIVA_HARNESS_HANDLE", ""))
-            async for text in stderr_lines(stream, secrets=secrets):
-                self._stderr.append(text)
-                if agent_id is not None:
-                    logger.info(
-                        "antigravity stderr: {}", text, agent_id=agent_id, harness="antigravity"
-                    )
-
-    def _require_process(self) -> asyncio.subprocess.Process:
-        if self._process is None:
-            raise TransportClosedError("agy transport is not started")
-        return self._process
+        end = await self.acp.stream_end()
+        if parked and end.stream_end.reason is StreamEndReason.CLEAN_EOF:
+            return StreamEndError(StreamEnd(StreamEndReason.CLEAN_EOF, parked_turn_id), str(end))
+        return end

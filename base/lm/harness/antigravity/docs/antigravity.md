@@ -235,7 +235,7 @@ Timing refresh updates the timing sidecar independently.
 After draining frames queued before stdout EOF, the session seals any matching
 positive sample that was still valid at EOF. A naturally observed exit code
 of zero then permits the graph to settle that parked turn. Invalid JSON-RPC
-envelopes produce a protocol error. Notifications with a valid envelope and
+envelopes produce a protocol error in the shared [ACP transport](../../session/acp/README.md). Notifications with a valid envelope and
 an unknown method retain the existing compatibility behavior.
 
 The parent transcript provides the parent's `invoke_subagent` call and result
