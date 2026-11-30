@@ -630,19 +630,9 @@ def agent_host_proc(
                 managed_proc(cmd, env=env, label="agent-host", log_path=str(log_path))
             )
             try:
-                wait_for_port(
-                    "127.0.0.1",
-                    agent_host_health_port,
-                    timeout=30.0,
-                    process=proc,
-                    label="agent-host",
-                )
+                wait_for_port("127.0.0.1", agent_host_health_port, process=proc, label="agent-host")
             except RuntimeError as e:
-                code = proc.poll()
-                state = f"exited with code {code}" if code is not None else "still running"
-                raise RuntimeError(
-                    f"{e}; agent-host daemon {state}; log tail:\n{proc_log_tail(str(log_path))}"
-                ) from e
+                raise RuntimeError(f"{e}\n{proc_log_tail(str(log_path))}") from e
             # Direct-process fixture gate: this suite does not prove root custody.
             Path(gateway_proc).write_text("ready\n")
 
@@ -699,9 +689,7 @@ def ops_proc(gateway_proc: str, agent_host_health_reservation: PortReservation) 
 
 
 @pytest.fixture
-def spawned_agent(
-    ops_proc: None, agent_host_proc: Callable[[], None], truncated_db: None
-) -> Iterator[int]:
+def spawned_agent(ops_proc: None, agent_host_proc: object, truncated_db: None) -> Iterator[int]:
     """Allocate an idle agent via the gateway; the host runs it when work arrives."""
     resp = post_spawn(GATEWAY_URL, {"spawner": "user"}, timeout=30.0)
     resp.raise_for_status()

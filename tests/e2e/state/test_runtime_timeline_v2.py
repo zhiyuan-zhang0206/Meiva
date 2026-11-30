@@ -119,7 +119,8 @@ def test_native_timeline_catches_up_when_final_redis_hint_is_lost(
     tail = gateway_get(history + f"?after_seq={reply['seq']}", timeout=5).json()
     assert int(tail["head_seq"]) > int(reply["seq"])
     assert any(
-        (item.get("body") or {}).get("text") == "Legacy writer input" for item in tail["items"]
+        item["kind"] == "input" and item["body"]["text"] == "Legacy writer input"
+        for item in tail["items"]
     )
 
 
