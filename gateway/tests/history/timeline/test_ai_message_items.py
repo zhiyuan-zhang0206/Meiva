@@ -200,6 +200,7 @@ class TestAiMessageItems:
             NoteTag.HEARTBEAT,
             NoteTag.LIFECYCLE_TERMINATE,
             NoteTag.LIFECYCLE_RESTART,
+            NoteTag.LIFECYCLE_RELEASE,
             NoteTag.LIFECYCLE_INTERRUPT,
             NoteTag.LIFECYCLE_RESURRECT,
             NoteTag.LIFECYCLE_FORK,

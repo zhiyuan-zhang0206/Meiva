@@ -13,7 +13,6 @@ import argparse
 import json
 import sys
 from dataclasses import dataclass
-from functools import partial
 from typing import Literal
 
 from base.host.boundary.options import options
@@ -573,20 +572,30 @@ def _add_message_choice(*parsers: argparse.ArgumentParser) -> None:
         )
 
 
-def _add_visibility_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    from cli.commands.agents.visibility import cmd_release, cmd_visibility
+def _h_agents_visibility(args: argparse.Namespace) -> int:
+    from cli.commands.agents.visibility import cmd_visibility
 
-    for name, visible in (("hide", False), ("unhide", True)):
+    return cmd_visibility(args)
+
+
+def _h_agents_release(args: argparse.Namespace) -> int:
+    from cli.commands.agents.visibility import cmd_release
+
+    return cmd_release(args)
+
+
+def _add_visibility_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    for name in ("hide", "unhide"):
         parser = sub.add_parser(name, help=f"{name} an agent in the user's sidebar")
         parser.add_argument("agent_id", type=int)
-        parser.set_defaults(func=partial(cmd_visibility, visible=visible))
+        parser.set_defaults(func=_h_agents_visibility)
 
     release = sub.add_parser("release", help="reclaim a live agent's runtime resources")
     release.add_argument("agent_id", type=int)
     release.add_argument("--hide", action="store_true", help="also hide the agent in the sidebar")
     release.add_argument("--message", type=_nonblank_message, help="note for the agent's next turn")
     _add_source_argument(release)
-    release.set_defaults(func=cmd_release)
+    release.set_defaults(func=_h_agents_release)
 
 
 def _add_compact_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
