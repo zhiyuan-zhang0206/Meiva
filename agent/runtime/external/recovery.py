@@ -5,14 +5,20 @@ from agent.db import ClaimedInbound
 from agent.preparation.inbound import is_human_wake_item
 from base.agents.context import MeivaContext
 from base.agents.messages.harness_input_key import recorded_input_key, row_input_key
+from base.agents.messages.inbound import EXTERNAL_STDIN_CONTINUATION
 from base.lm.harness.engine import TurnEngine
 from base.lm.harness.session.evidence.model import (
-    AbsentInSealedSegment,
     ConfirmedOutput,
     OutputEvidence,
 )
 from base.log import logger
 
+from .continuations import (
+    ContinuationWork,
+    due_continuation,
+    reserve_continuation,
+    seal_continuation,
+)
 from .harness_foreground import (
     RESUME_AFTER_RESTART,
     HaltedInputs,
@@ -24,19 +30,16 @@ from .harness_foreground import (
     split_reconciled_for_halt,
 )
 from .harness_inbox import (
-    CONTINUATION_FIELD,
     RESERVATION_FIELD,
     CommitNotification,
     apply_reconciled,
     claimed_deliverable,
     commit_reconciled,
     defer_reconciliation,
-    is_deferred,
     is_passive,
     mark_unconfirmed,
     reconcile_handed,
     requeue_handed,
-    reserve_continuation,
     settle_halted_turn,
 )
 
@@ -45,7 +48,11 @@ from .harness_inbox import (
 class RecoveryAdoption:
     keep: tuple[Handed, ...] = ()
     resume: tuple[Handed, str] | None = None
-    stdin_continuation: bool = False
+    continuation: ContinuationWork | None = None
+
+    @property
+    def stdin_continuation(self) -> bool:
+        return self.continuation is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +68,7 @@ class HaltedAttempt:
     unsettled: tuple[Handed, ...]
     reason: str
     record_breaker: bool
+    keep_session: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +79,7 @@ class DeliveryRecovery:
     on_commit: CommitNotification
     direct: bool
     evidence: RecoveryEvidence
+    continuation_timeout_seconds: float
 
     async def _reconcile_retired(self, unsettled: Sequence[Handed]) -> Reconciled | None:
         try:
@@ -84,7 +93,9 @@ class DeliveryRecovery:
                 where="retire",
             )
             return None
-        return await reconcile_handed(self.bridge, self.agent_id, unsettled, where="after_failure")
+        return await reconcile_handed(
+            self.bridge, self.agent_id, unsettled, where="after_failure", direct=self.direct
+        )
 
     async def _apply(self, plan: Reconciled) -> list[int]:
         return await apply_reconciled(
@@ -116,7 +127,12 @@ class DeliveryRecovery:
         plan = None
         if attempt.unsettled:
             try:
-                plan = await self._reconcile_retired(attempt.unsettled)
+                if attempt.keep_session:
+                    plan = await reconcile_handed(
+                        self.bridge, self.agent_id, attempt.unsettled, where="halted", direct=True
+                    )
+                else:
+                    plan = await self._reconcile_retired(attempt.unsettled)
             except Exception:
                 logger.opt(exception=True).warning(
                     "could not read the harness record for a halted turn",
@@ -125,40 +141,31 @@ class DeliveryRecovery:
                     where="after_halted_turn",
                     keys=[item.key for item in attempt.unsettled],
                 )
+        if self.direct:
+            return await self._strict_halt(attempt, plan)
         record, absent = split_reconciled_for_halt(attempt.unsettled, plan)
         keys = list(dict.fromkeys(item.key for item in (*attempt.committed, *record)))
-        output = self.evidence.output
-        if output is not None:
-            return await self._sealed_halt(attempt, record, absent, await output(keys))
         legacy = self.evidence.legacy_output
         confirmed = await legacy(keys) if keys and legacy is not None else frozenset[str]()
         return partition_halted_inputs(
             attempt.committed, attempt.taken_back, record, absent, confirmed
         )
 
-    async def _sealed_halt(
-        self,
-        attempt: HaltedAttempt,
-        record: Sequence[Handed],
-        absent: Sequence[Handed],
-        evidence: dict[str, OutputEvidence],
-    ) -> HaltedInputs:
-        confirmed = frozenset(
-            key for key, proof in evidence.items() if isinstance(proof, ConfirmedOutput)
-        )
-        sealed = confirmed | {
-            key for key, proof in evidence.items() if isinstance(proof, AbsentInSealedSegment)
-        }
+    async def _strict_halt(self, attempt: HaltedAttempt, plan: Reconciled | None) -> HaltedInputs:
+        keys = list(dict.fromkeys(item.key for item in (*attempt.committed, *attempt.unsettled)))
+        output = self.evidence.output
+        evidence = await output(keys) if keys and output is not None else {}
+        answered = tuple(key for key in keys if isinstance(evidence.get(key), ConfirmedOutput))
+        in_context = {item.key for item in plan.commit} if plan is not None else set[str]()
+        confirmed = in_context | set(answered)
+        commit = tuple(item for item in attempt.unsettled if item.key in confirmed)
         await defer_reconciliation(
-            self.ctx, self.agent_id, [item for item in record if item.key not in sealed]
+            self.ctx,
+            self.agent_id,
+            [item for item in attempt.unsettled if item.key not in confirmed],
         )
-        return partition_halted_inputs(
-            [item for item in attempt.committed if item.key in sealed],
-            attempt.taken_back,
-            [item for item in record if item.key in sealed],
-            absent,
-            confirmed,
-        )
+        requeue = tuple(item for item in attempt.taken_back if item.key not in confirmed)
+        return HaltedInputs(requeue, commit, answered)
 
     async def halt(self, attempt: HaltedAttempt) -> HaltedSettlement:
         decision = await self._halt_inputs(attempt)
@@ -188,6 +195,11 @@ class DeliveryRecovery:
         return ready
 
     async def adopt_claimed(self) -> RecoveryAdoption:
+        if self.direct and (due := await due_continuation(self.ctx, self.agent_id)) is not None:
+            work, expired = due
+            adopted = await self._recover_continuation(work, expired=expired)
+            if adopted is not None:
+                return adopted
         claimed = await claimed_deliverable(
             self.ctx, self.agent_id, direct=self.direct, include_deferred=True
         )
@@ -200,7 +212,9 @@ class DeliveryRecovery:
                 for row in rows
             ]
         )
-        plan = await reconcile_handed(self.bridge, self.agent_id, handed, where="session_start")
+        plan = await reconcile_handed(
+            self.bridge, self.agent_id, handed, where="session_start", direct=self.direct
+        )
         if plan is None:
             if self.direct:
                 await defer_reconciliation(self.ctx, self.agent_id, handed)
@@ -208,36 +222,64 @@ class DeliveryRecovery:
                 _ = await mark_unconfirmed(self.ctx, self.agent_id, handed, self.on_commit)
             return RecoveryAdoption()
         _ = await self._apply(plan)
-        deferred = {row.id for row in rows if is_deferred(row)}
-        keep = tuple(item for item in plan.keep if not deferred.intersection(item.row_ids))
-        return await self._continuation(rows, keep, tuple(plan.commit))
-
-    async def _continuation(
-        self,
-        rows: Sequence[ClaimedInbound],
-        keep: tuple[Handed, ...],
-        committed: tuple[Handed, ...],
-    ) -> RecoveryAdoption:
-        if not self.direct or not keep:
-            settled = (*committed, *keep)
+        if not self.direct:
+            settled = (*plan.commit, *plan.keep)
             if not settled:
                 return RecoveryAdoption()
             newest = max((row for item in settled for row in item.row_ids), default=0)
             resume = (Handed(f"reconciled-resume-{newest}", None), RESUME_AFTER_RESTART)
-            return RecoveryAdoption(keep, resume)
-        marked = {row.id for row in rows if (row.payload or {}).get(CONTINUATION_FIELD)}
-        fresh = tuple(item for item in keep if not marked.intersection(item.row_ids))
-        old = tuple(item for item in keep if marked.intersection(item.row_ids))
-        await defer_reconciliation(self.ctx, self.agent_id, old)
+            return RecoveryAdoption(plan.keep, resume)
+        marked = {row.id for row in rows if (row.payload or {}).get(EXTERNAL_STDIN_CONTINUATION)}
+        fresh = tuple(item for item in plan.keep if not marked.intersection(item.row_ids))
+        await defer_reconciliation(
+            self.ctx, self.agent_id, [item for item in plan.keep if item not in fresh]
+        )
         if not fresh:
             return RecoveryAdoption()
-        key = await reserve_continuation(self.ctx, self.agent_id, fresh)
-        return RecoveryAdoption(
-            fresh, (Handed(key, None), RESUME_AFTER_RESTART), stdin_continuation=True
+        work = await reserve_continuation(
+            self.ctx, self.agent_id, fresh, timeout_seconds=self.continuation_timeout_seconds
         )
+        return _advance_queue(work, fresh)
+
+    async def _recover_continuation(
+        self, work: ContinuationWork, *, expired: bool
+    ) -> RecoveryAdoption | None:
+        plan = await reconcile_handed(
+            self.bridge, self.agent_id, work.cohort, where="resume_continuation", direct=True
+        )
+        if work.state == "planned" and not expired and plan is not None and plan.keep:
+            return _advance_queue(work, plan.keep)
+        await self._seal(work, plan)
+        return None
+
+    async def finish_continuation(self, work: ContinuationWork) -> None:
+        plan = await reconcile_handed(
+            self.bridge, self.agent_id, work.cohort, where="after_continuation", direct=True
+        )
+        await self._seal(work, plan)
+
+    async def _seal(self, work: ContinuationWork, plan: Reconciled | None) -> None:
+        confirmed = plan.commit if plan is not None else ()
+        verdicts = dict.fromkeys((item.key for item in work.cohort), "unknown")
+        if plan is not None:
+            verdicts.update(
+                dict.fromkeys((item.key for item in plan.keep), "persisted_undelivered")
+            )
+            verdicts.update(dict.fromkeys((item.key for item in confirmed), "in_context"))
+        answers = await reconcile_handed(
+            self.bridge,
+            self.agent_id,
+            (Handed(work.key, None),),
+            where="continuation_receipt",
+            direct=True,
+        )
+        verdicts[work.key] = "in_context" if answers is not None and answers.commit else "unknown"
+        await seal_continuation(self.ctx, self.agent_id, work, confirmed, verdicts, self.on_commit)
 
     async def recheck(self, kept: Sequence[Handed]) -> None:
-        plan = await reconcile_handed(self.bridge, self.agent_id, kept, where="after_resume")
+        plan = await reconcile_handed(
+            self.bridge, self.agent_id, kept, where="after_resume", direct=self.direct
+        )
         if plan is None:
             if self.direct:
                 await defer_reconciliation(self.ctx, self.agent_id, kept)
@@ -246,6 +288,10 @@ class DeliveryRecovery:
             return
         _ = await self._apply(plan)
         await defer_reconciliation(self.ctx, self.agent_id, plan.keep)
+
+
+def _advance_queue(work: ContinuationWork, keep: tuple[Handed, ...]) -> RecoveryAdoption:
+    return RecoveryAdoption(keep, (Handed(work.key, None), RESUME_AFTER_RESTART), work)
 
 
 def _handed_of(row: ClaimedInbound) -> Handed:

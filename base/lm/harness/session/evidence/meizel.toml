@@ -1,4 +1,4 @@
-exports = ["entries.py", "fork.py", "model.py", "record.py"]
+exports = ["continuation.py", "entries.py", "fork.py", "model.py", "record.py"]
 
 [uses]
 "continuation.py" = ["model.py"]

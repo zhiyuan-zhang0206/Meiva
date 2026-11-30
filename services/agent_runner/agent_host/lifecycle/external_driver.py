@@ -12,15 +12,19 @@ from agent.preparation.external_context import build_grounded_handoff
 from agent.preparation.inbound import is_human_wake_item
 from agent.preparation.prompt.context_notes import ongoing_context
 from agent.runtime.external.harness_inbox import (
-    EXTERNAL_LIFECYCLE_INBOUND_KINDS,
     claimed_deliverable,
+    due_continuation_row,
     peek_head_batch,
 )
 from agent.runtime.external.session import run_external_turn
 from agent.runtime.external.turn_input import ForegroundInput
 from base.agents.context import MeivaContext
 from base.agents.epochs.extent import extent_reader_at
-from base.agents.messages.inbound import InboundKind, InterruptReason
+from base.agents.messages.inbound import (
+    EXTERNAL_LIFECYCLE_INBOUND_KINDS,
+    InboundKind,
+    InterruptReason,
+)
 from base.db.protocols import AsyncPool
 from base.deploy.lifecycle.host_exit_message import HOST_RESTART_SOURCE
 from base.events.live.projection import Error
@@ -107,6 +111,7 @@ async def _foreground_input(
         or claimed
         or inputs.harness_inputs
         or ctx.require_harness_bridge().has_unpresented_turn
+        or await due_continuation_row(ctx, agent_id) is not None
     ):
         return None
     return replace(

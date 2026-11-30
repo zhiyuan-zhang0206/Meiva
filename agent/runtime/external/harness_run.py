@@ -13,6 +13,11 @@ from agent.preparation.external import TurnFacts, prepare_external, record_exter
 from agent.runtime.control import (
     ModelInterruptedError,
 )
+from agent.runtime.external.continuations import (
+    ContinuationWork,
+    dispatch_continuation,
+    record_continuation_receipt,
+)
 from agent.runtime.external.harness_activity import stage_fault_usage, stage_turn_usage
 from agent.runtime.external.harness_foreground import (
     Commit,
@@ -29,6 +34,7 @@ from agent.runtime.external.harness_foreground import (
 from agent.runtime.external.harness_inbox import (
     accepted_watermark,
     commit_handed,
+    defer_reconciliation,
     harness_reply_correction,
     mark_input_group,
     recovery_notes_first,
@@ -62,6 +68,7 @@ from base.lm.harness import (
     HarnessNotDeliveredError,
     HarnessSetupError,
     InputInContext,
+    InputLost,
     TextBlock,
     TurnCompleted,
     completed_turn,
@@ -122,8 +129,10 @@ class ForegroundRun:
             self._inbound_committed,
             state.direct,
             RecoveryEvidence(output_evidence, keys_with_recorded_output),
+            continuation_timeout_seconds=stall_seconds,
         )
         self._continuation: tuple[Handed, str] | None = None
+        self._continuation_work: ContinuationWork | None = None
         self.protocol = TurnProtocol(
             explicit_visibility=ctx.require_agent().prompt.user_delivery_mode == "prefix",
             non_human_wake=state.non_human_wake,
@@ -199,12 +208,17 @@ class ForegroundRun:
         return [{"key": handed.key, "prompt": prompt} for handed, prompt in self._synthetic]
 
     async def settle_halted_turn(
-        self, *, turn_id: str | None, reason: str, record_breaker: bool = True
+        self,
+        *,
+        turn_id: str | None,
+        reason: str,
+        record_breaker: bool = True,
+        keep_session: bool = False,
     ) -> HaltedSettlement:
         committed = pop_committed_for_halt(self._committed_by_turn, turn_id)
         taken_back, self._taken_back_for_abort = self._taken_back_for_abort, ()
         attempt = HaltedAttempt(
-            tuple(committed), taken_back, self._unsettled(), reason, record_breaker
+            tuple(committed), taken_back, self._unsettled(), reason, record_breaker, keep_session
         )
         return await self._recovery.halt(attempt)
 
@@ -225,6 +239,7 @@ class ForegroundRun:
         adoption = await self._recovery.adopt_claimed()
         if adoption.stdin_continuation:
             self._continuation = adoption.resume
+            self._continuation_work = adoption.continuation
         elif adoption.resume is not None and not self._synthetic:
             self._synthetic.append(adoption.resume)
         if adoption.keep:
@@ -233,10 +248,15 @@ class ForegroundRun:
             self._bridge.adopt(list(self._kept))
 
     async def _recheck_kept(self) -> None:
-        kept = tuple(item for item in self.fg.handed if item.key in self._kept)
+        work = self._continuation_work
+        keys = self._kept | ({work.key} if work else set())
+        if work is None:
+            await self._recovery.recheck(tuple(item for item in self.fg.handed if item.key in keys))
+        else:
+            await self._recovery.finish_continuation(work)
+            self._continuation_work = None
         self._kept = set()
-        self.fg = self.fg.withdraw(frozenset(item.key for item in kept))
-        await self._recovery.recheck(kept)
+        self.fg = self.fg.withdraw(frozenset(keys))
 
     async def execute(self) -> None:
         if self._direct:
@@ -269,10 +289,10 @@ class ForegroundRun:
                         _ = self._background_probe.cancel()
         finally:
             subscription.close()
-        if outcome is not None:
-            raise outcome
-        if self._failure is not None:
-            raise self._failure
+        if (failure := outcome or self._failure) is not None:
+            if self._continuation_work is not None and isinstance(failure, HarnessClosedError):
+                await self._recheck_kept()
+            raise failure
 
     async def _read(self, subscription: EventSubscription) -> None:
         try:
@@ -334,7 +354,7 @@ class ForegroundRun:
             case _:
                 pass
         for settlement in settlements:
-            await self._settle(settlement)
+            await self._settle(settlement, lost=isinstance(event, InputLost))
             self._settling.remove(settlement.handed)
         self._changed.set()
 
@@ -377,7 +397,22 @@ class ForegroundRun:
                 self._projector.post_terminal(partial(self._publisher.emit, done))
                 await persist_last_active(self._ctx, self._agent_id, turn.text)
 
-    async def _settle(self, settlement: Settlement) -> None:
+    async def _settle(self, settlement: Settlement, *, lost: bool) -> None:
+        work = self._continuation_work
+        if work is not None and settlement.handed.key == work.key:
+            await record_continuation_receipt(
+                self._ctx,
+                self._agent_id,
+                work,
+                turn=settlement.turn_id if isinstance(settlement, Commit) else None,
+                generation=self.fg.generation,
+            )
+            return
+        if self._direct and lost:
+            await defer_reconciliation(self._ctx, self._agent_id, (settlement.handed,))
+            return
+        if self._direct and isinstance(settlement, Requeue) and settlement.handed.key in self._kept:
+            return
         match settlement:
             case Commit(handed=handed, turn_id=turn_id):
                 self._committed_by_turn.setdefault(turn_id, []).append(handed)
@@ -402,6 +437,9 @@ class ForegroundRun:
     async def _deliver_until_quiet(self, tasks: asyncio.TaskGroup) -> None:
         while self._failure is None:
             self._changed.clear()
+            if self._ready_to_recheck():
+                await self._recheck_kept()
+                continue
             if self._handoff_after_requeue:
                 if await self._settle_before_handoff(tasks):
                     return
@@ -423,10 +461,9 @@ class ForegroundRun:
                 self._backoff_until = asyncio.get_running_loop().time() + POOL_RETRY_SECONDS
                 continue
             if delivered:
-                self._resumed = self._resumed or bool(self._kept)
-                continue
-            if self._ready_to_recheck():
-                await self._recheck_kept()
+                self._resumed = (
+                    self._resumed or bool(self._kept) or self._continuation_work is not None
+                )
                 continue
             backoff = self._backoff_until - asyncio.get_running_loop().time()
             if self._nothing_left() and backoff <= 0:
@@ -547,7 +584,12 @@ class ForegroundRun:
     # go back to the front of the pending ones, to be delivered when a session can.
     # meiva:link agent/graph/docs/harness-foreground.md
     async def _take_back(self, batch: Sequence[Handed], keys: frozenset[str] | None) -> None:
-        handed = [entry for entry in batch if keys is None or entry.key in keys]
+        work = self._continuation_work
+        handed = [
+            entry
+            for entry in batch
+            if (keys is None or entry.key in keys) and (work is None or entry.key != work.key)
+        ]
         self._taken_back_for_abort = (*self._taken_back_for_abort, *handed)
         self.fg = self.fg.withdraw(frozenset(h.key for h in handed))
         await requeue_handed(self._ctx, self._agent_id, handed)
@@ -637,9 +679,29 @@ class ForegroundRun:
         if self._continuation is not None:
             entry, prompt = self._continuation
             self._continuation = None
+            work = self._continuation_work
+            if work is None:
+                raise RuntimeError("continuation has no durable dispatch record")
+            if not await dispatch_continuation(self._ctx, self._agent_id, work):
+                await self._recheck_kept()
+                return True
             self._prompts[entry.key] = prompt
             self._begin_delivery([entry])
-            await self._submit([HarnessInput.of(entry.key, prompt)])
+            try:
+                await self._submit([HarnessInput.of(entry.key, prompt)])
+            except HarnessNotDeliveredError as exc:
+                if exc.keys is None or entry.key in exc.keys:
+                    await record_continuation_receipt(
+                        self._ctx,
+                        self._agent_id,
+                        work,
+                        turn=None,
+                        generation=self.fg.generation,
+                        not_written=True,
+                    )
+                    self.fg = self.fg.withdraw(frozenset((entry.key,)))
+                    self._continuation_work = None
+                raise
             return True
         reserved = await self._reserve()
         if reserved is None:
@@ -711,12 +773,19 @@ class ForegroundRun:
     # once the recovery turn is over and every other input is settled, what is still missing is asked
     # about once more instead of waited for.
     def _ready_to_recheck(self) -> bool:
+        if (
+            self._continuation_work is not None
+            and self._continuation is None
+            and self._clock.now() >= self._continuation_work.deadline
+        ):
+            return True
         return (
-            any(h.key in self._kept for h in self.fg.handed)
+            bool(self._continuation_work or any(h.key in self._kept for h in self.fg.handed))
             and self._resumed
             and not self._synthetic
             and not self._settling
             and not self.fg.turns
+            and (self._subscription is None or not self._subscription.unread)
             and all(h.key in self._kept for h in self.fg.handed)
         )
 

@@ -92,32 +92,44 @@ input, `IN_CONTEXT`, `PERSISTED_UNDELIVERED`, `NOT_FOUND` or `UNKNOWN`; `plan_re
 | no record exists (no session record, file gone) | consumed as unconfirmed (event `harness_reconcile_failed`) |
 | a record exists but could not be read (I/O, an interface change) | stays `claimed` and the error propagates; the next wake reconciles again |
 
-Antigravity reads ACP delivery receipts from the conversation transcript and retains the legacy
-queue reader for inputs already stored by older sessions. An absent receipt has an unknown outcome.
-The JSONL readers skip an unterminated partial final line and surface malformed complete lines as errors.
+The hosted External runtime settles inputs from provider-native keys or a receipt
+bound to the original transport request and session. Claude Code echoes its
+client message UUID and Codex reports the client ID on the parent user item.
+Antigravity's native queue payload and read index establish receipt and delivery.
+A successful ACP response establishes context only for its own request. The
+transcript's legacy explicit key marker can confirm old input delivery when the
+source is intact. Text/media matches, offsets and the old sidecar's heuristic
+bindings may help render history. Those matches carry no delivery or output
+authority.
 
-There are two entry points, both in `ForegroundRun`:
+A claimed hosted input with an indeterminate result retains its original key
+and reconciliation status. The result of a complete record scan that omits a
+key, or a sealed segment that contains no output, is insufficient to create a
+replacement. An explicit transport refusal or proven unwritten input may be
+sent again. A halted turn preserves every confirmed input and records the
+breaker alongside any proven handbacks. The compatibility Graph path retains
+its existing verdict treatment until retired.
 
-- **A run that fails or is interrupted** (`retire_unconfirmed`). It retires the session first, so a CLI that
-  still held an input in a queue of its own cannot take it later and "not found" is final; then it reconciles
-  the inputs it had handed over. When the session cannot be retired the record is not asked and the inputs are
-  consumed as unconfirmed.
-- **The start of a run** (`_adopt_claimed`). After the session is up (resumed, with a higher generation), every
-  claimed deliverable row that this run did not hand over is an orphan of an earlier process (a crash, an abort,
-  a host restart) and is reconciled before anything new is delivered. The claim also enters the turn for such
-  an orphan when the queue is empty, and the host's pending scan wakes an idling external agent that holds one,
-  so a message is not stranded until the next one arrives.
+On an Antigravity queue receipt, the hosted writer freezes the original cohort
+and stores one independent stdin continuation under its own key and attempt.
+Its journal sits on one original inbound row, with the continuation reference
+on the rest of the cohort. The old and expanded schemas share this payload
+contract. The scanner and foreground loader use the same ready predicate. The
+host takes custody using the active owner fence, changes `planned` to
+`dispatching`, then writes the synthetic prompt. Explicit unwritten evidence
+can return that same attempt to `planned`. Lost receipts leave the attempt in
+`dispatching` or `unknown` until the next evidence check. The original payloads
+stay in the provider queue throughout.
 
-What the agent is told. An input settled as in the context lost the turn it was in with the process, and the
-harness will not continue it by itself, so a recovery input is added (`reconciled-resume-<id>`: the process was
-restarted and the turn was interrupted, continue), unless another recovery input (a restart or resurrect note, a
-harness switch's `context-reset-…`) is already on its way. It is also what makes an adopted Antigravity input
-arrive: agy delivers its queue before the next stdin input, and the trajectory poll can only attribute that
-input to a turn while one of ours is running. Once that turn is over and every other input is settled, an adopted
-input that has still not appeared is asked about once more: gone means `NOT_FOUND` (back to the queue, delivered
-in this run), still stored means it stays claimed and is marked `harness_reconcile_deferred`, so neither the claim
-nor the pending scan wakes the agent for it again; the next run that starts reconciles it once more (and settles
-it if it is in the context by then).
+A terminal or closed stream can trigger the final check. The normal foreground
+stall budget also bounds the recovery deadline so a new owner can discover and
+recheck an ambiguous dispatch with an empty inbox. The final check writes the
+original verdicts and one `checked` seal in the same transaction. Claimed
+inputs still waiting or unproven keep their original key without another
+automatic continuation. When the record later changes, record recovery stages
+a check of the original attempt in the transaction advancing the source cursor.
+That check stays visible to the cold inbox scanner until the owner can settle
+the attempt or defer it again.
 
 Order after a restart: the recovery input (`control-…`, `context-reset-…`, hook notes, `reconciled-resume-…`) is
 the front of the first batch, then the rows in their original queue order, returned ones included; a pending

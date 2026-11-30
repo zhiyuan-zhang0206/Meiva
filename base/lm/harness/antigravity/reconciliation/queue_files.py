@@ -1,17 +1,16 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_of
-from base.lm.harness.antigravity.reconciliation.judge import QueuedMessage, judge
-from base.lm.harness.antigravity.reconciliation.payload import client_message_id
+from base.lm.harness.antigravity.reconciliation.queue_evidence import queue_snapshot
 from base.lm.harness.antigravity.trajectory import AgyInterfaceError
-from base.lm.harness.antigravity.transcript.input_store import received_keys
-from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot, transcript_path
-from base.lm.harness.delivery import Reconciliation, home_in
+from base.lm.harness.antigravity.transcript.input_store import verified_received_keys
+from base.lm.harness.antigravity.transcript.snapshot import transcript_path
+from base.lm.harness.delivery import Reconciliation, ReconciliationUnavailableError, home_in
+from base.lm.harness.session.evidence.model import Indeterminate
+from base.lm.harness.session.evidence.record import read_record
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 
 
 # meiva:note
@@ -42,72 +41,50 @@ def queue_dir(home: Path, conversation_id: str) -> Path:
     )
 
 
-def read_queue(home: Path, conversation_id: str) -> list[QueuedMessage] | None:
-    directory = queue_dir(home, conversation_id)
-    if not directory.is_dir():
-        return None
-    delivered = _read_ids(directory / "read.json")
-    waiting = _waiting_ids(directory / "undelivered")
-    messages: list[QueuedMessage] = []
-    for path in sorted(directory.glob("*-*.json")):
-        parsed = object_of(json.loads, path.read_text())
-        if not is_object_dict(parsed):
-            raise AgyInterfaceError(f"{path}: a queued message has no stepPayload")
-        if "stepPayload" not in parsed:
-            sender = parsed.get("sender")
-            if (
-                isinstance(parsed.get("content"), str)
-                and isinstance(sender, str)
-                and sender
-                and sender != "user"
-            ):
-                continue
-        payload = parsed.get("stepPayload")
-        if not isinstance(payload, str):
-            raise AgyInterfaceError(f"{path}: a queued message has no stepPayload")
-        message_id = path.stem
-        messages.append(
-            QueuedMessage(
-                client_message_id=client_message_id(payload),
-                delivered=message_id in delivered,
-                undelivered=message_id in waiting,
-            )
-        )
-    return messages
-
-
 def reconcile_inputs(
     home: Path, conversation_id: str, keys: Sequence[str]
 ) -> dict[str, Reconciliation] | None:
-    messages = read_queue(home, conversation_id)
-    return None if messages is None else {key: judge(messages, key) for key in keys}
+    directory = queue_dir(home, conversation_id)
+    if not directory.is_dir():
+        return None
+    receipts = queue_snapshot(directory, max_bytes=MAX_BLOCK_BYTES)
+    answers = dict.fromkeys(keys, Reconciliation.UNKNOWN)
+    if isinstance(receipts, Indeterminate):
+        return answers
+    for key in keys:
+        if (receipt := receipts.get(key)) is not None:
+            answers[key] = (
+                Reconciliation.IN_CONTEXT
+                if receipt.delivered
+                else Reconciliation.PERSISTED_UNDELIVERED
+            )
+    return answers
 
 
 def reconcile_acp_inputs(
     home: Path, conversation_id: str, keys: Sequence[str]
 ) -> dict[str, Reconciliation] | None:
+    try:
+        return _reconcile_acp_inputs(home, conversation_id, keys)
+    except (OSError, ValueError, AgyInterfaceError) as exc:
+        raise ReconciliationUnavailableError(str(exc)) from exc
+
+
+def _reconcile_acp_inputs(
+    home: Path, conversation_id: str, keys: Sequence[str]
+) -> dict[str, Reconciliation] | None:
     path = transcript_path(conversation_id, home=home)
     if path is None:
         return reconcile_inputs(home, conversation_id, keys)
-    received = received_keys(TranscriptSnapshot.read(path).rows, keys)
+    record = read_record(path, max_bytes=MAX_BLOCK_BYTES)
+    received = (
+        set[str]()
+        if isinstance(record, Indeterminate)
+        else verified_received_keys((row.fields for row in record.rows), keys)
+    )
     confirmed = {key: Reconciliation.IN_CONTEXT for key in keys if key in received}
     missing = [key for key in keys if key not in confirmed]
     if not missing:
         return confirmed
     old = reconcile_inputs(home, conversation_id, missing)
     return {**confirmed, **(old or dict.fromkeys(missing, Reconciliation.UNKNOWN))}
-
-
-def _read_ids(path: Path) -> frozenset[str]:
-    if not path.is_file():
-        return frozenset()
-    parsed = object_of(json.loads, path.read_text())
-    if not is_object_dict(parsed):
-        raise AgyInterfaceError(f"{path}: read.json is not an object")
-    return frozenset(parsed)
-
-
-def _waiting_ids(directory: Path) -> frozenset[str]:
-    if not directory.is_dir():
-        return frozenset()
-    return frozenset(entry.name.removesuffix(".json") for entry in directory.iterdir())

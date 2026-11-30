@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from os import fsencode, scandir
 from pathlib import Path
 from uuid import UUID
@@ -40,14 +41,27 @@ def inspect_antigravity_queue(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class QueueReceipt:
+    message_id: str
+    delivered: bool
+
+
 def _delivery(directory: Path, message_id: UUID, key: str, budget: int) -> bool | Indeterminate:
     try:
-        return _scan_queue(directory, str(message_id), key, budget)
+        receipts = queue_snapshot(directory, max_bytes=budget)
     except (OSError, ValueError, AgyInterfaceError, RecursionError):
         return Indeterminate("unreadable")
+    if isinstance(receipts, Indeterminate):
+        return receipts
+    receipt = receipts.get(key)
+    if receipt is None or receipt.message_id != str(message_id):
+        return Indeterminate("ambiguous")
+    return receipt.delivered
 
 
-def _scan_queue(directory: Path, message_id: str, key: str, budget: int) -> bool | Indeterminate:
+def queue_snapshot(directory: Path, *, max_bytes: int) -> dict[str, QueueReceipt] | Indeterminate:
+    budget = max_bytes
     index_path = directory / "read.json"
     paths = {
         directory: file_signature(directory.stat()),
@@ -68,19 +82,18 @@ def _scan_queue(directory: Path, message_id: str, key: str, budget: int) -> bool
     if any(directory / f"{stem}.json" not in paths for stem in delivered):
         return Indeterminate("ambiguous")
     budget -= len(index)
-    matches: list[str] = []
+    matches: dict[str, list[QueueReceipt]] = {}
     for path in paths.keys() - {directory, index_path}:
         message = read_bytes(path, budget)
         if isinstance(message, Indeterminate):
             return message
         budget -= len(message)
-        if _message_key(message, directory.parent.parent.name, path.stem) == key:
-            matches.append(path.stem)
+        key = _message_key(message, directory.parent.parent.name, path.stem)
+        if key is not None:
+            matches.setdefault(key, []).append(QueueReceipt(path.stem, path.stem in delivered))
     if any(file_signature(path.stat()) != signature for path, signature in paths.items()):
         return Indeterminate("source_changed")
-    if matches != [message_id]:
-        return Indeterminate("ambiguous")
-    return message_id in delivered
+    return {key: receipts[0] for key, receipts in matches.items() if len(receipts) == 1}
 
 
 def _message_key(message: bytes, session: str, message_id: str) -> str | None:
@@ -88,14 +101,15 @@ def _message_key(message: bytes, session: str, message_id: str) -> str | None:
     payload = fields.get("stepPayload")
     sender = fields.get("sender")
     if isinstance(payload, str):
+        key = client_message_id(payload)
         if (
             sender != "user"
             or fields.get("recipient") != session
             or fields.get("id") != message_id
-            or str(UUID(message_id)) != message_id
+            or not _valid_message_id(message_id)
         ):
-            raise ValueError("Inconsistent queued user message identity")
-        return client_message_id(payload)
+            raise AgyInterfaceError("Inconsistent queued user message identity")
+        return key
     if (
         "stepPayload" not in fields
         and isinstance(fields.get("content"), str)
@@ -104,4 +118,11 @@ def _message_key(message: bytes, session: str, message_id: str) -> str | None:
         and sender != "user"
     ):
         return None
-    raise ValueError("Malformed queued message")
+    raise AgyInterfaceError("Malformed queued message stepPayload")
+
+
+def _valid_message_id(value: str) -> bool:
+    try:
+        return str(UUID(value)) == value
+    except ValueError:
+        return False

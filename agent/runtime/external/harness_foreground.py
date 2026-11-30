@@ -285,21 +285,23 @@ class Reconciled:
 
 
 def plan_reconciliation(
-    handed: Sequence[Handed], answers: Mapping[str, Reconciliation]
+    handed: Sequence[Handed], answers: Mapping[str, Reconciliation], *, direct: bool = False
 ) -> Reconciled:
     missing = [h.key for h in handed if h.key not in answers]
-    if missing:
+    if missing and not direct:
         raise ValueError(f"the harness gave no reconciliation answer for {missing}")
     commit: list[Handed] = []
     requeue: list[Handed] = []
     keep: list[Handed] = []
     unknown: list[Handed] = []
     for entry in handed:
-        match answers[entry.key]:
+        match answers.get(entry.key, Reconciliation.UNKNOWN):
             case Reconciliation.IN_CONTEXT:
                 commit.append(entry)
-            case Reconciliation.NOT_FOUND:
+            case Reconciliation.NOT_FOUND if not direct:
                 requeue.append(entry)
+            case Reconciliation.NOT_FOUND:
+                unknown.append(entry)
             case Reconciliation.PERSISTED_UNDELIVERED:
                 keep.append(entry)
             case Reconciliation.UNKNOWN:

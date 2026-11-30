@@ -248,10 +248,11 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         )
 
     async def reconcile(self, keys: Sequence[str]) -> dict[str, Reconciliation]:
-        unwritten = {key: Reconciliation.NOT_FOUND for key in keys if self._unwritten(key)}
-        unresolved = [key for key in keys if key not in unwritten]
-        persisted = await super().reconcile(unresolved) if unresolved else {}
-        return {**persisted, **unwritten}
+        contextual = set(keys).intersection(self._ledger.keys_in(InputPhase.IN_CONTEXT))
+        known = dict.fromkeys(contextual, Reconciliation.IN_CONTEXT)
+        unknown = [key for key in keys if key not in known and not self._unwritten(key)]
+        persisted = await super().reconcile(unknown) if unknown else {}
+        return {**dict.fromkeys(keys, Reconciliation.NOT_FOUND), **persisted, **known}
 
     async def _dispatch(
         self, entry: HarnessInput, prepare: InputPreparation | None
@@ -579,12 +580,11 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         result = response.get("result")
         reason = result.get("stopReason") if is_object_dict(result) else None
         transcript = self._transcript()
-        rows = transcript.rows
         self._ack_inputs(turn, transcript)
         key = turn.requests.pop(request)
         if not isinstance(reason, str) or reason not in STOP_REASONS or not is_object_dict(result):
             error = f"agy ACP prompt failed: {response.get('error', reason)!r}"
-            self._apply(self._ledger.rejected(key, error))
+            self._apply(self._ledger.lost(key))
             if request == turn.latest:
                 if turn.requests:
                     turn.latest = max(turn.requests)
@@ -593,12 +593,12 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             return
         if (usage := PromptUsage.from_result(result.get("usage"))) is not None:
             turn.reports[request] = usage
-        if request != turn.latest:
-            return
         if reason != "cancelled":
             self._ack_input(turn, key)
+        if request != turn.latest:
+            return
         if (projection := self._projection) is None:
-            self._finish_turn(turn, reason, rows)
+            self._finish_turn(turn, reason, transcript.rows)
         else:
             turn.record_stop(reason, projection)
             turn.stop_deadline = self._monotonic() + self.config.background_reply_seconds

@@ -63,6 +63,33 @@ class InboundKind(StrEnum):
     HEARTBEAT = "heartbeat"
 
 
+DELIVERABLE_INBOUND_KINDS = (
+    InboundKind.CHAT.value,
+    InboundKind.SYSTEM_NOTE.value,
+    InboundKind.HEARTBEAT.value,
+)
+EXTERNAL_LIFECYCLE_INBOUND_KINDS = (InboundKind.FORK.value, InboundKind.RESURRECT.value)
+EXTERNAL_INBOUND_KINDS = (*DELIVERABLE_INBOUND_KINDS, *EXTERNAL_LIFECYCLE_INBOUND_KINDS)
+
+EXTERNAL_ATTEMPT_EPOCH = "external_attempt_epoch"
+EXTERNAL_DEFERRED = "harness_reconcile_deferred"
+EXTERNAL_LATE_RECORD_CHECK = "external_late_record_check"
+EXTERNAL_STDIN_CONTINUATION = "external_stdin_continuation"
+EXTERNAL_CONTINUATION_WORK = "external_stdin_continuation_work"
+
+
+def external_continuation_ready(alias: LiteralString) -> LiteralString:
+    work = f"{alias}.payload->'external_stdin_continuation_work'"
+    return (
+        f"({work}->>'state'='planned' OR ("  # noqa: S608
+        f"{work}->>'state' IN ('dispatching','receipt','unknown') AND "
+        f"({work}->>'deadline')::timestamptz <= statement_timestamp())) "
+        f"AND EXISTS (SELECT 1 FROM agent_harness_epochs e WHERE e.agent_id={alias}.agent_id "
+        f"AND e.ended_at IS NULL AND e.seq=({work}->>'epoch')::int "
+        f"AND e.session_id IS NOT DISTINCT FROM {work}->>'session')"
+    )
+
+
 # Only these pending-work kinds can trigger automatic resurrection.
 WakeTriggerKind = Literal[
     InboundKind.CHAT, InboundKind.COMPACT_REQUEST, InboundKind.SYSTEM_NOTE, InboundKind.HEARTBEAT

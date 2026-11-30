@@ -303,7 +303,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         try:
             await client.query(_one_message(user_message(entry)))
         except Exception:
-            self._apply(self._ledger.rejected(entry.key, "the write to the CLI failed"))
+            self._apply(self._ledger.lost(entry.key))
             raise
         self._apply(self._ledger.received(entry.key, AckSignal.WEAK))
 

@@ -7,8 +7,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Sequence
 from typing import LiteralString, Protocol
 
@@ -27,9 +25,21 @@ from base.agents.messages.harness_input_key import (
     HANDED_KEYS_FIELD,
     INPUT_KEY_FIELD,
 )
-from base.agents.messages.inbound import PASSIVE_INBOUND_KEY, InboundKind, not_passive_inbound
+from base.agents.messages.inbound import (
+    DELIVERABLE_INBOUND_KINDS,
+    EXTERNAL_ATTEMPT_EPOCH,
+    EXTERNAL_CONTINUATION_WORK,
+    EXTERNAL_DEFERRED,
+    EXTERNAL_INBOUND_KINDS,
+    EXTERNAL_LATE_RECORD_CHECK,
+    PASSIVE_INBOUND_KEY,
+    InboundKind,
+    external_continuation_ready,
+    not_passive_inbound,
+)
 from base.agents.messages.kwargs import NoteTag
 from base.agents.recovery.breaker import record_harness_halt
+from base.db.protocols import AsyncConnectionLike
 from base.db.rows import IdRow, aquery_all
 from base.db.transaction import async_write_transaction
 from base.lm.harness import ReconciliationUnavailableError
@@ -37,17 +47,7 @@ from base.lm.harness.engine import TurnEngine
 from base.log import logger
 
 RESERVATION_FIELD = "external_reserved_before_send"
-CONTINUATION_FIELD = "external_stdin_continuation"
 INPUT_WATERMARK_FIELD = "external_input_watermark"
-
-DELIVERABLE_INBOUND_KINDS = (
-    InboundKind.CHAT.value,
-    InboundKind.SYSTEM_NOTE.value,
-    InboundKind.HEARTBEAT.value,
-)
-
-EXTERNAL_LIFECYCLE_INBOUND_KINDS = (InboundKind.FORK.value, InboundKind.RESURRECT.value)
-EXTERNAL_INBOUND_KINDS = (*DELIVERABLE_INBOUND_KINDS, *EXTERNAL_LIFECYCLE_INBOUND_KINDS)
 
 
 def delivery_kinds(*, direct: bool) -> list[str]:
@@ -158,16 +158,35 @@ async def claimed_deliverable(
                 "SELECT {columns} FROM inbound_messages "
                 "WHERE agent_id=%(agent)s AND status='claimed' AND kind = ANY(%(kinds)s) "
                 "AND payload->>'native_claim_lease' IS NULL "
-                "AND (%(deferred)s OR COALESCE(payload->>'harness_reconcile_deferred', '') = '') "
+                "AND (%(include_deferred)s OR NOT COALESCE(payload ? %(deferred)s, false) "
+                "OR (%(direct)s AND payload ? %(late_check)s)) "
                 "ORDER BY created_at ASC, id ASC"
             ).format(columns=sql.SQL(_COLUMNS)),
             {
                 "agent": agent_id,
                 "kinds": delivery_kinds(direct=direct),
-                "deferred": include_deferred,
+                "include_deferred": include_deferred,
+                "direct": direct,
+                "deferred": EXTERNAL_DEFERRED,
+                "late_check": EXTERNAL_LATE_RECORD_CHECK,
             },
         )
         return [ClaimedInbound.from_row(row) for row in await cursor.fetchall()]
+
+
+async def due_continuation_row(ctx: MeivaContext, agent_id: int) -> tuple[object, ...] | None:
+    if (pool := ctx.ops_pool) is None:
+        return None
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            sql.SQL(
+                "SELECT m.payload->%s, (m.payload->%s->>'deadline')::timestamptz "
+                "<= statement_timestamp() FROM inbound_messages m "
+                "WHERE m.agent_id=%s AND {ready} ORDER BY m.id LIMIT 1"
+            ).format(ready=sql.SQL(external_continuation_ready("m"))),
+            (EXTERNAL_CONTINUATION_WORK, EXTERNAL_CONTINUATION_WORK, agent_id),
+        )
+        return await cursor.fetchone()
 
 
 async def reserve_head_batch(
@@ -238,25 +257,50 @@ async def commit_handed(
 # acknowledgement. The row may already have been settled by the run that was failing (a write that
 # finished as the failure struck), so only a row still claimed is updated.
 async def commit_reconciled(
-    ctx: MeivaContext, agent_id: int, handed: Sequence[Handed], *, direct: bool = False
+    ctx: MeivaContext,
+    agent_id: int,
+    handed: Sequence[Handed],
+    *,
+    direct: bool = False,
+    connection: AsyncConnectionLike | None = None,
 ) -> None:
     pool = ctx.ops_pool
-    ids = [i for h in handed for i in h.row_ids]
-    if pool is None or not ids:
+    if not any(entry.row_ids for entry in handed):
         return
-    async with async_write_transaction(pool) as conn:
-        await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
-        _ = await aquery_all(
-            conn,
-            IdRow,
-            "UPDATE inbound_messages SET status='done' "
+    if connection is not None:
+        await _commit_reconciled(connection, ctx, agent_id, handed, direct=direct)
+    elif pool is not None:
+        async with async_write_transaction(pool) as conn:
+            await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
+            await _commit_reconciled(conn, ctx, agent_id, handed, direct=direct)
+
+
+async def _commit_reconciled(
+    conn: AsyncConnectionLike,
+    ctx: MeivaContext,
+    agent_id: int,
+    handed: Sequence[Handed],
+    *,
+    direct: bool,
+) -> None:
+    for entry in handed:
+        rows = await conn.execute(
+            "UPDATE inbound_messages SET status='done', payload=payload-%s-%s "
             "WHERE agent_id=%s AND id=ANY(%s) AND kind=ANY(%s) AND status='claimed' "
-            "RETURNING id",
-            (agent_id, ids, list(EXTERNAL_INBOUND_KINDS)),
+            "AND (NOT %s OR payload->>%s=%s) RETURNING id",
+            (
+                EXTERNAL_LATE_RECORD_CHECK,
+                EXTERNAL_DEFERRED,
+                agent_id,
+                list(entry.row_ids),
+                list(EXTERNAL_INBOUND_KINDS),
+                direct,
+                INPUT_KEY_FIELD,
+                entry.key,
+            ),
         )
-        if direct:
-            for entry in handed:
-                await confirm_external(ctx, agent_id, attempt_id=entry.key, connection=conn)
+        if direct and await rows.fetchone() is not None:
+            await confirm_external(ctx, agent_id, attempt_id=entry.key, connection=conn)
 
 
 # meiva:note
@@ -362,7 +406,9 @@ async def mark_input_group(
         updated = await conn.execute(
             "UPDATE inbound_messages SET payload = COALESCE(payload, '{}'::jsonb) "
             "- %s || jsonb_build_object(%s::text, %s::text) "
-            "|| CASE WHEN %s THEN jsonb_build_object(%s::text, %s::bigint) ELSE '{}'::jsonb END "
+            "|| CASE WHEN %s THEN jsonb_build_object(%s::text, %s::bigint, %s::text, "
+            "(SELECT seq FROM agent_harness_epochs WHERE agent_id=%s AND ended_at IS NULL)) "
+            "ELSE '{}'::jsonb END "
             "WHERE agent_id=%s AND id=ANY(%s) AND status='claimed'",
             (
                 RESERVATION_FIELD,
@@ -371,6 +417,8 @@ async def mark_input_group(
                 direct,
                 INPUT_WATERMARK_FIELD,
                 watermark,
+                EXTERNAL_ATTEMPT_EPOCH,
+                agent_id,
                 agent_id,
                 list(row_ids),
             ),
@@ -430,12 +478,17 @@ async def retire_unconfirmed(
 # may let it be delivered again.
 # meiva:link agent/graph/docs/harness-foreground.md
 async def reconcile_handed(
-    bridge: TurnEngine, agent_id: int, handed: Sequence[Handed], *, where: str
+    bridge: TurnEngine,
+    agent_id: int,
+    handed: Sequence[Handed],
+    *,
+    where: str,
+    direct: bool = False,
 ) -> Reconciled | None:
     keys = [h.key for h in handed]
     try:
-        plan = plan_reconciliation(handed, await bridge.reconcile(keys))
-    except ReconciliationUnavailableError as exc:
+        plan = plan_reconciliation(handed, await bridge.reconcile(keys), direct=direct)
+    except (ReconciliationUnavailableError, ValueError, OSError) as exc:
         logger.warning(
             "the harness has no durable record to reconcile its inputs against",
             event="harness_reconcile_failed",
@@ -495,7 +548,10 @@ async def apply_reconciled(
     if plan.requeue:
         await requeue_handed(ctx, agent_id, plan.requeue)
     if plan.unknown:
-        return await mark_unconfirmed(ctx, agent_id, plan.unknown, on_commit)
+        if direct:
+            await defer_reconciliation(ctx, agent_id, plan.unknown)
+        else:
+            return await mark_unconfirmed(ctx, agent_id, plan.unknown, on_commit)
     return []
 
 
@@ -512,9 +568,9 @@ async def defer_reconciliation(ctx: MeivaContext, agent_id: int, handed: Sequenc
         await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
         _ = await conn.execute(
             "UPDATE inbound_messages SET payload = COALESCE(payload, '{}'::jsonb) "
-            "|| jsonb_build_object('harness_reconcile_deferred', true) "
+            "- %s || jsonb_build_object(%s::text, true) "
             "WHERE agent_id=%s AND id=ANY(%s) AND status='claimed'",
-            (agent_id, ids),
+            (EXTERNAL_LATE_RECORD_CHECK, EXTERNAL_DEFERRED, agent_id, ids),
         )
 
 
@@ -542,10 +598,6 @@ def is_passive(row: ClaimedInbound) -> bool:
     return bool(row.payload and row.payload.get(PASSIVE_INBOUND_KEY) is True)
 
 
-def is_deferred(row: ClaimedInbound) -> bool:
-    return bool(row.payload and row.payload.get("harness_reconcile_deferred") is True)
-
-
 # meiva:note
 # The correction input for a reply that broke the delivery contract, or None.
 #
@@ -567,27 +619,3 @@ async def harness_reply_correction(
         return None
     note = note or reply_visibility_note(ctx.require_clock().now(), inputs=ctx.timestamp_policy())
     return Handed(f"{key}:visibility-correction", None), render_message(note)
-
-
-async def reserve_continuation(ctx: MeivaContext, agent_id: int, cohort: Sequence[Handed]) -> str:
-    pool = ctx.ops_pool
-    if pool is None or not cohort:
-        raise ValueError("a continuation requires an owned, claimed cohort")
-    keys = tuple(item.key for item in cohort)
-    rows = [row_id for item in cohort for row_id in item.row_ids]
-    digest = hashlib.sha256(json.dumps(keys).encode()).hexdigest()
-    key = f"reconciled-resume-{digest}"
-    async with async_write_transaction(pool) as conn:
-        await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
-        updated = await aquery_all(
-            conn,
-            IdRow,
-            "UPDATE inbound_messages SET payload = COALESCE(payload, '{}'::jsonb) "
-            "|| jsonb_build_object(%s::text, %s::text) "
-            "WHERE agent_id=%s AND id=ANY(%s) AND status='claimed' "
-            "AND NOT COALESCE(payload ? %s, false) RETURNING id",
-            (CONTINUATION_FIELD, key, agent_id, rows, CONTINUATION_FIELD),
-        )
-        if len(updated) != len(rows):
-            raise RuntimeError(f"continuation custody changed for agent {agent_id}")
-    return key
