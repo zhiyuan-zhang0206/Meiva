@@ -9,7 +9,7 @@ from functools import partial
 from psycopg_pool import PoolTimeout
 
 from agent.db import ClaimedInbound
-from agent.preparation.external import TurnFacts, prepare_external
+from agent.preparation.external import TurnFacts, prepare_external, record_external_assistant_reply
 from agent.runtime.control import (
     ModelInterruptedError,
 )
@@ -131,6 +131,7 @@ class ForegroundRun:
         self._publisher = publisher
         self._baseline = state.user_delivery_baseline
         self._direct = state.direct
+        self._recorded_assistant_reply = False
         self.fg = Foreground()
         self._synthetic: list[tuple[Handed, str]] = []
         self._prompts: dict[str, str] = {}
@@ -324,6 +325,7 @@ class ForegroundRun:
                 if text.strip():
                     if self.fg.can_wait_on_background and not self._settling:
                         self._answered_watermark = self._accepted_watermark
+                    await self._record_assistant_reply()
                     await persist_last_active(self._ctx, self._agent_id, text)
             case InputInContext(key=key, turn_id=turn_id):
                 self._turn_inputs.setdefault(turn_id, []).append(key)
@@ -336,9 +338,16 @@ class ForegroundRun:
             self._settling.remove(settlement.handed)
         self._changed.set()
 
+    async def _record_assistant_reply(self) -> None:
+        if self._direct and not self._recorded_assistant_reply:
+            await record_external_assistant_reply(self._ctx, self._agent_id)
+            self._recorded_assistant_reply = True
+
     async def _on_turn_completed(self, event: TurnCompleted) -> None:
         turn = completed_turn(event, "".join(self._streamed.pop(event.turn_id, [])))
         self.protocol.completed(turn)
+        if turn.text.strip() and not turn.is_error:
+            await self._record_assistant_reply()
         try:
             await stage_turn_usage(self._ctx, self._agent_id, self._bridge.model, turn)
         finally:
@@ -615,7 +624,6 @@ class ForegroundRun:
                         (row.content for row in chats if row.source.startswith("agent:")),
                         None,
                     ),
-                    has_assistant_reply=self.protocol.has_activity,
                     compacted=self._bridge.context_compacted,
                 ),
             )

@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from functools import partial
+from typing import Literal
 
 from pydantic import TypeAdapter
 
@@ -15,6 +16,7 @@ from base.api_contracts.preparation import (
     HookDelta,
     HookPayload,
     HookState,
+    HookUpdate,
     PreparationHook,
 )
 from base.db.protocols import AsyncConnectionLike
@@ -23,10 +25,11 @@ from base.paths import workspace_dir
 from .calls import dispatch_call, observation
 from .legacy import LegacyPreparationSeed as LegacyPreparationSeed
 from .legacy import import_legacy_preparation as import_legacy_preparation
-from .model import Attempt, Call, PlannedHook, State
+from .model import Activation, Attempt, Call, PlannedHook, State
 from .model import TurnFacts as TurnFacts
 from .skill import SKILL_HOOK, SKILL_RECALL, fits_rank_inputs
-from .store import Store, preparation_transaction
+from .store import Store
+from .store import preparation_transaction as preparation_transaction
 
 type Hooks = dict[tuple[str, str], PreparationHook]
 type Dispatch = Callable[[HookCallPlan], Awaitable[HookPayload | None]]
@@ -107,6 +110,8 @@ async def _claim_call(
 ) -> HookCallPlan | None:
     async with preparation_transaction(ctx, agent_id) as store:
         attempt = await _require_attempt(store, attempt_id)
+        if attempt.confirmed:
+            return None
         planned = attempt.planned[hook_index]
         call = planned.calls[call_index]
         if call.phase in ("result", "fallback", "skipped"):
@@ -141,6 +146,8 @@ async def _run_call(
     result = await dispatch(plan)
     async with preparation_transaction(ctx, agent_id) as store:
         attempt = await _require_attempt(store, attempt_id)
+        if attempt.confirmed:
+            return
         call = attempt.planned[hook_index].calls[call_index]
         if call.phase != "dispatching":
             return
@@ -188,7 +195,7 @@ async def _run_calls(
 
 async def _prepare_deltas(store: Store, attempt_id: str, hooks: Hooks) -> Attempt:
     attempt = await _require_attempt(store, attempt_id)
-    if attempt.deltas is not None:
+    if attempt.confirmed or attempt.deltas is not None:
         return attempt
     deltas: list[HookDelta] = []
     for planned in attempt.planned:
@@ -230,6 +237,45 @@ async def _apply_effects(ctx: MeivaContext, agent_id: int, attempt: Attempt, hoo
             await asyncio.to_thread(hook.apply_effect, workspace, effect)
 
 
+class ExternalPreparationImportRequiredError(ValueError):
+    pass
+
+
+async def _activate(store: Store) -> State:
+    state = await store.state()
+    if state.activation is not None:
+        return state
+    prior = await store.previous_state()
+    source_kind: Literal["checkpoint", "prior_epoch", "birth"]
+    if state.imported_from is not None:
+        source_kind = "checkpoint"
+        source_id = state.imported_from
+    elif prior is not None and (history := prior[1]) is not None and history.activation is not None:
+        epoch = prior[0]
+        state = replace(history, imported_from=None, activation=None)
+        source_kind = "prior_epoch"
+        source_id = str(epoch)
+    elif prior is None and await store.birth_recorded():
+        source_kind = "birth"
+        source_id = "v1"
+    else:
+        raise ExternalPreparationImportRequiredError(
+            f"External preparation for agent {store.agent_id}, epoch {store.epoch} "
+            "requires a frozen historical import before the provider can start"
+        )
+    ready = replace(
+        state,
+        activation=Activation(source_kind, source_id, await store.unresolved_attempts()),
+    )
+    await store.write_state(ready)
+    return ready
+
+
+async def activate_external_preparation(ctx: MeivaContext, agent_id: int) -> None:
+    async with preparation_transaction(ctx, agent_id) as store:
+        _ = await _activate(store)
+
+
 async def prepare_external(
     ctx: MeivaContext,
     agent_id: int,
@@ -244,13 +290,18 @@ async def prepare_external(
     if not attempt_id:
         raise ValueError("External preparation requires a stable input attempt ID")
     async with preparation_transaction(ctx, agent_id) as store:
+        state = await _activate(store)
         attempt = await store.attempt(attempt_id)
+        if not turn.has_assistant_reply and state.has_assistant_reply:
+            turn = replace(turn, has_assistant_reply=True)
     if attempt is None:
         facts = [await observation(ctx, agent_id, plugin, hook, turn) for plugin, hook in hooks]
         async with preparation_transaction(ctx, agent_id) as store:
             attempt = await _start_attempt(
                 ctx, store, attempt_id, hooks, facts, compacted=turn.compacted
             )
+    if attempt.confirmed:
+        return None
     if attempt.deltas is None:
         run = dispatch if dispatch is not None else partial(dispatch_call, ctx)
         await _run_calls(ctx, agent_id, attempt_id, attempt, run)
@@ -271,7 +322,11 @@ async def confirm_external(
         return
     async with preparation_transaction(ctx, agent_id, connection) as store:
         attempt = await store.attempt(attempt_id)
-        if attempt is None or attempt.confirmed:
+        if attempt is None:
+            return
+        if attempt.confirmed:
+            if attempt.deltas is not None:
+                await store.write_attempt(attempt_id, attempt.confirm())
             return
         if attempt.deltas is None:
             raise ValueError(f"External preparation {attempt_id} has not been prepared")
@@ -280,7 +335,13 @@ async def confirm_external(
         for delta in attempt.deltas:
             key = (delta.base.plugin, delta.base.hook)
             current = states.get(key, delta.base)
-            states[key] = hook_state_after(current, delta)
+            verified = hook_state_after(delta.base, delta)
+            if verified.settled is None:
+                raise RuntimeError("confirmed hook state is missing its receipt")
+            compacted = replace(verified, settled=replace(verified.settled, update=HookUpdate()))
+            if current != compacted:
+                _ = hook_state_after(current, delta)
+            states[key] = compacted
         await store.write_state(
             replace(
                 state,
@@ -288,4 +349,11 @@ async def confirm_external(
                 hooks=tuple(states.values()),
             )
         )
-        await store.write_attempt(attempt_id, replace(attempt, confirmed=True))
+        await store.write_attempt(attempt_id, attempt.confirm())
+
+
+async def record_external_assistant_reply(ctx: MeivaContext, agent_id: int) -> None:
+    async with preparation_transaction(ctx, agent_id) as store:
+        state = await store.state()
+        if not state.has_assistant_reply:
+            await store.write_state(replace(state, has_assistant_reply=True))

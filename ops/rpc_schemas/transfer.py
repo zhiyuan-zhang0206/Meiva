@@ -124,6 +124,15 @@ class HarnessTransferPayload(BaseModel):
 
 # meiva:note
 # Header manifest embedded inside a framed `MEIVA_WS_V1` workspace export stream.
+class PreparationJournalFile(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    epoch: int = Field(ge=0)
+    name: str = Field(pattern=r"^[0-9a-f]{64}\.json$")
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    content_b64: str
+
+
 class WorkspaceBundleManifest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -141,6 +150,9 @@ class WorkspaceBundleManifest(BaseModel):
         default_factory=list[HarnessTransferPayload]
     )
     harnesses_not_transferred: list[str] = Field(default_factory=list[str])
+    preparation_journal: list[PreparationJournalFile] = Field(
+        default_factory=list[PreparationJournalFile]
+    )
 
 
 class WorkspaceTransferPreparePayload(BaseModel):

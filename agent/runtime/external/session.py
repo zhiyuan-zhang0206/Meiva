@@ -6,6 +6,10 @@ from dataclasses import dataclass
 from functools import partial
 
 from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
+from agent.preparation.external import (
+    ExternalPreparationImportRequiredError,
+    activate_external_preparation,
+)
 from agent.runtime.control import ModelInterruptedError
 from agent.runtime.external.harness_inbox import restart_owed, settle_stale_interrupts
 from agent.runtime.external.harness_interrupt import (
@@ -299,6 +303,11 @@ async def run_external_turn(
     *,
     timeline: HarnessTimeline | None = None,
 ) -> ExternalTurnResult:
+    if state.direct:
+        try:
+            await activate_external_preparation(ctx, agent_id)
+        except ExternalPreparationImportRequiredError as exc:
+            raise HarnessTurnHaltedError(str(exc), reason="preparation_import_required") from exc
     bridge = ctx.require_harness_bridge()
     ctx.turn_progress.mark(agent_id)
     session_id = _session_of(ctx, agent_id, ctx.harness.value)

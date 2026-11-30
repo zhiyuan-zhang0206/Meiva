@@ -1,12 +1,15 @@
 # meiva:link base/lm/harness/docs/fork.md
 
+import json
 from dataclasses import dataclass
 from datetime import datetime
+from uuid import UUID
 
 import psycopg
 
 from base.db.rows import query_one
 from base.deploy.schema.forward_markers import EXTERNAL_FORK_BIRTH
+from base.host.boundary.untyped import object_of
 
 
 @dataclass(frozen=True)
@@ -21,6 +24,19 @@ class ForkPlacement:
 class ExternalForkSource:
     placement: ForkPlacement
     locator: str
+
+
+LEGACY_PROVIDER_FORK_PREFIX = "provider-fork-v1:"
+
+
+def decode_legacy_provider_fork(value: str | None) -> tuple[UUID, str, str] | None:
+    if value is None or not value.startswith(LEGACY_PROVIDER_FORK_PREFIX):
+        return None
+    match object_of(json.loads, value.removeprefix(LEGACY_PROVIDER_FORK_PREFIX)):
+        case [str() as operation, str() as machine, str() as locator] if machine and locator:
+            return UUID(operation), machine, locator
+        case _:
+            raise ValueError("invalid historical provider fork source")
 
 
 @dataclass(frozen=True)

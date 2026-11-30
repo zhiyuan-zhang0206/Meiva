@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from contextlib import contextmanager
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -9,9 +10,9 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 import meiva.agents
+from base.agents.birth.fork_source import decode_legacy_provider_fork
 from base.api_contracts.agent_contract import (
     ForkHarnessMismatch,
-    ForkSourceEmpty,
     Harness,
     HarnessBilling,
 )
@@ -201,13 +202,23 @@ def test_sdk_rejects_antigravity_before_birth(
     assert len(wire.distinct()) == 2
 
 
-def test_sdk_external_fork_waits_for_provider_birth_schema(
+@pytest.mark.parametrize(
+    ("harness", "model", "effort"),
+    [
+        (Harness.CODEX, "gpt-6-astra", "ultra"),
+        (Harness.CLAUDE_CODE, "claude-sonnet-5-5", "high"),
+    ],
+)
+def test_sdk_external_fork_keeps_pinned_source_across_birth_expansion(
     db_conn: psycopg.Connection,
     wire: AppTransport,
     runner: RunnerOps,
+    harness: Harness,
+    model: str,
+    effort: str,
 ) -> None:
     source = sdk(
-        config={"harness": "codex", "llm_model": "gpt-6-astra", "reasoning_effort": "ultra"},
+        config={"harness": harness.value, "llm_model": model, "reasoning_effort": effort},
         idempotency_key="before-provider-schema",
     )
     _checkpoint(db_conn, source)
@@ -218,27 +229,56 @@ def test_sdk_external_fork_waits_for_provider_birth_schema(
         ).fetchone()
         assert marker is not None
     try:
-        with (
-            _checkpoint_tables_unavailable(db_conn),
-            pytest.raises(ForkSourceEmpty, match="external fork birth requires"),
-        ):
-            _ = sdk(fork_from=source, config=None, idempotency_key="deferred-fork")
+        with _checkpoint_tables_unavailable(db_conn):
+            legacy_children = [
+                sdk(fork_from=source, config=None, idempotency_key=f"legacy-{i}") for i in range(2)
+            ]
+            assert (
+                sdk(fork_from=source, config=None, idempotency_key="legacy-0") == legacy_children[0]
+            )
     finally:
         with db_conn.transaction():
             _ = db_conn.execute(
                 "INSERT INTO schema_migrations (name, applied_at) VALUES (%s, %s)",
                 (EXTERNAL_FORK_BIRTH, marker[0]),
             )
-    with db_conn.transaction():
-        assert db_conn.execute("SELECT count(*) FROM agents").fetchone() == (1,)
-    assert runner.payloads("harness_fork_locator") == []
-    assert len(wire.distinct()) == 2
     with _checkpoint_tables_unavailable(db_conn):
-        child = sdk(fork_from=source, config=None, idempotency_key="deferred-fork")
-    assert _harness(db_conn, child) == Harness.CODEX.value
-    assert runner.payloads("harness_fork_locator") == [
-        {"agent_id": source, "harness": Harness.CODEX.value}
-    ]
+        expanded_children = [
+            sdk(fork_from=source, config=None, idempotency_key=f"expanded-{i}") for i in range(2)
+        ]
+        assert sdk(fork_from=source, config=None, idempotency_key="legacy-0") == legacy_children[0]
+        assert (
+            sdk(fork_from=source, config=None, idempotency_key="expanded-0") == expanded_children[0]
+        )
+    assert len(set(legacy_children + expanded_children)) == 4
+    rows = db_conn.execute(
+        "SELECT id, fork_source_checkpoint_id, fork_source_machine, "
+        "fork_source_locator, fork_clone_op_id FROM agents_meta WHERE fork_source_agent_id = %s",
+        (source,),
+    ).fetchall()
+    operations: set[UUID] = set()
+    for child, checkpoint, stored_machine, stored_locator, stored_operation in rows:
+        if child in legacy_children:
+            source_fact = decode_legacy_provider_fork(checkpoint)
+            assert source_fact is not None
+            assert stored_machine is stored_locator is stored_operation is None
+            operation, machine, locator = source_fact
+        else:
+            assert child in expanded_children and checkpoint is None
+            operation, machine, locator = stored_operation, stored_machine, stored_locator
+        assert machine == "local-test"
+        assert locator == "source-provider-session"
+        assert isinstance(operation, UUID)
+        operations.add(operation)
+    assert len(operations) == 4
+    assert all(
+        _harness(db_conn, child) == harness.value for child in legacy_children + expanded_children
+    )
+    assert (
+        runner.payloads("harness_fork_locator")
+        == [{"agent_id": source, "harness": harness.value}] * 4
+    )
+    assert len(wire.distinct()) == 5
 
 
 @pytest.mark.parametrize(

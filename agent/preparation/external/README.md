@@ -31,23 +31,47 @@ the panel observation alone.
 
 ## Schema and historical import
 
-The forward migration adds the shared preparation store. An existing schema
-without the marker still starts and runs turns. It uses an atomically replaced,
-machine-local journal under the harness sessions directory. Placement stays on
-the owning machine to retain that old-schema journal across Host restarts. Enabling
-the marker lets the PostgreSQL owner adopt a matching journal record on first use.
-On the expanded schema the DB is authoritative for subsequent state changes.
+The forward migration adds the shared preparation store. Before it applies,
+the same agent/epoch records live in an atomically replaced local journal under
+`harness/sessions/preparation-v1`. A transfer carries and verifies the sealed
+journal, including the current state and unconfirmed provider-call receipts.
+The expanded store reads a matching local journal record when no PostgreSQL
+record exists and owns subsequent writes.
 
-A terminated External agent with no active writer can receive a normalized
-`LegacyPreparationSeed` from an authorized offline read of its frozen legacy
-checkpoint. The seed carries the checkpoint ID, agent, epoch, and compact
-version. Supported channels include memory window and injected paths, the
-user-panel write pending flag, reminder state, and the skill window, read and
-offered identifiers. The import checks the current epoch and refuses to replace
-an existing preparation state. Subsequent confirmations retain the source ID.
-The caller owns the writable transaction and the frozen source export. This API
-does not read checkpoints, activate the cutover, import private plugin schemas,
-or derive provider delivery attempts from historical Graph state.
+A confirmation on the expanded schema shares the inbox transaction. It writes
+the applied hook versions and replaces the temporary preparation with a receipt
+containing the original call keys, input and result digests, outcomes and
+usage uncertainty. On the pre-expansion layout each journal file has its own
+atomic replacement. A later SQL rollback leaves completed file confirmations
+committed. Re-entry checks the same call key and the last applied hook receipt,
+so it can finish the inbox acknowledgment without repeating a provider call or
+applying a hook delta again.
+
+The first direct provider foreground requires an activation receipt for the
+current agent and epoch. New births carry a versioned birth record. A return to
+a previously activated harness can seed from that epoch. A historical agent
+without either proof remains available for lifecycle control and its provider
+foreground waits for a frozen import.
+
+A normalized `LegacyPreparationSeed` names the agent, epoch, checkpoint,
+compact version and the supported memory, panel and skill channels. It also
+records whether the frozen parent history contains an assistant reply.
+An export can use a null checkpoint ID for a checked-empty agent. Private or
+unknown plugin state requires review before a normalized seed is supplied.
+Run the offline importer against the selected database using the source
+runner's home and a seed exported while that agent is terminated:
+
+```sh
+python -m scripts.host_ops.import_external_preparation --home /path/to/meiva seed.json
+```
+
+The command reads `MEIVA_DB_URL` from the environment. It verifies the frozen
+checkpoint under the owner lock and rejects an empty seed when the provider
+registry still has a session. Import works on both layouts and records the
+source, versioned state and original unresolved inbox attempt identities in the
+current epoch. After a verified import the next admitted wake can use the seed.
+Assistant replies observed by the foreground are persisted separately from
+reasoning and tool activity in that epoch's preparation state.
 
 Provider SDK attachment validates its registration and loads the pinned
 configuration directly from the agent metadata. Native attachment state and

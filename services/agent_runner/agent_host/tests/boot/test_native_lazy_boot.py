@@ -7,7 +7,12 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
+from base.agents.model.birth_config import (
+    EXTERNAL_PREPARATION_BIRTH_VERSION,
+    EXTERNAL_PREPARATION_BIRTH_VERSION_KEY,
+)
 from base.db import create_agent
 
 
@@ -63,8 +68,14 @@ def test_host_settles_external_inbox_wakes_without_graph_access(
         agent_id = create_agent(db_conn)
         agents.append(agent_id)
         _ = db_conn.execute(
-            "INSERT INTO agents_meta (id, machine, harness, status) VALUES (%s, %s, %s, 'idling')",
-            (agent_id, machine, harness),
+            "INSERT INTO agents_meta (id, machine, harness, status, birth_config) "
+            "VALUES (%s, %s, %s, 'idling', %s)",
+            (
+                agent_id,
+                machine,
+                harness,
+                Jsonb({EXTERNAL_PREPARATION_BIRTH_VERSION_KEY: EXTERNAL_PREPARATION_BIRTH_VERSION}),
+            ),
         )
         _ = db_conn.execute(
             "INSERT INTO agent_harness_epochs (agent_id, seq, harness, switched_by) "

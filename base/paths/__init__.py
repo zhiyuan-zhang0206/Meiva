@@ -256,6 +256,10 @@ def harness_sessions_dir(*, home: Path) -> Path:
     return _root(home) / "harness" / "sessions"
 
 
+def external_preparation_journal_dir(*, home: Path) -> Path:
+    return harness_sessions_dir(home=home) / "preparation-v1"
+
+
 # meiva:note
 # Where the bridge registers a live external session (`RegistrationStore`): one
 # document per agent, written by the controller, read by the crash sweep and by an

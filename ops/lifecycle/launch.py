@@ -8,7 +8,6 @@ from collections.abc import Mapping, Sequence
 
 from psycopg_pool import ConnectionPool
 
-from base.agents.birth.fork_source import external_fork_birth_applied
 from base.agents.birth.harness import LAUNCHABLE_HARNESSES, resolve_birth_harness
 from base.agents.birth.spawn import latest_checkpoint_id
 from base.agents.inbox.wake import publish_inbound_wake
@@ -91,11 +90,7 @@ def spawn_prechecks_blocking(
     probed_models: Sequence[ProbedHarnessModel] | None = None,
     expected_harness: Harness | None = None,
 ) -> str | None:
-    """Validate the model and pin a checkpoint only for a Native fork.
-
-    External forks need the provider birth fields. A missing forward marker
-    defers new External forks while the rest of the pre-expansion schema works.
-    """
+    """Validate the model and pin a checkpoint only for a Native fork."""
     from base.agents.model.model_config import validate_spawn_model_config
 
     with db_pool.connection() as conn, conn.cursor() as cur:
@@ -115,11 +110,7 @@ def spawn_prechecks_blocking(
             harness=effective_harness,
             probed_models=probed_models,
         )
-        if body.fork_from is None:
-            return None
-        if effective_harness is not Harness.MEIVA:
-            if not external_fork_birth_applied(conn):
-                raise ForkSourceEmpty("external fork birth requires the applied forward migration")
+        if body.fork_from is None or effective_harness is not Harness.MEIVA:
             return None
         fork_checkpoint = latest_checkpoint_id(cur, body.fork_from)
     if fork_checkpoint is None:

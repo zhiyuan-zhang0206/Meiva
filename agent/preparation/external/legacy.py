@@ -1,15 +1,18 @@
 # meiva:link agent/preparation/external/README.md
 
+from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
+from typing import Literal
 
-from pydantic import BaseModel, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
 from base.agents.incarnation.write_lease import lock_owner
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.preparation import HookState
 from base.db.protocols import AsyncConnectionLike
 
-from .model import State
+from .model import Activation, State
 from .store import Store, active_preparation_epoch
 
 
@@ -31,13 +34,16 @@ class LegacySkills(BaseModel):
 
 
 class LegacyPreparationSeed(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     agent_id: int = Field(gt=0)
     epoch: int = Field(ge=0)
-    checkpoint_id: str = Field(min_length=1)
+    checkpoint_id: str | None = Field(min_length=1)
     compact_version: int = Field(ge=0)
     memory: LegacyMemory | None = None
     panel: LegacyPanel | None = None
     skills: LegacySkills | None = None
+    has_assistant_reply: bool = False
 
     def state(self) -> State:
         hooks: list[HookState] = []
@@ -82,7 +88,13 @@ class LegacyPreparationSeed(BaseModel):
                     },
                 )
             )
-        return State(self.compact_version, tuple(hooks), self.checkpoint_id)
+        if self.checkpoint_id is None and (
+            self.compact_version or hooks or self.has_assistant_reply
+        ):
+            raise ValueError("a nonempty historical preparation seed requires its checkpoint ID")
+        return State(
+            self.compact_version, tuple(hooks), self.checkpoint_id, self.has_assistant_reply
+        )
 
 
 async def import_legacy_preparation(
@@ -96,16 +108,30 @@ async def import_legacy_preparation(
     if Harness(row.harness) is Harness.MEIVA:
         raise ValueError("legacy preparation import requires an External agent")
     epoch, expanded = await active_preparation_epoch(conn, seed.agent_id)
-    if not expanded or epoch != seed.epoch:
-        raise ValueError("legacy preparation seed requires the current expanded External epoch")
-    store = Store(conn, agent_id=seed.agent_id, epoch=epoch, postgres=True, local=journal_root)
+    if epoch != seed.epoch:
+        raise ValueError("legacy preparation seed requires the current External epoch")
+    store = Store(conn, agent_id=seed.agent_id, epoch=epoch, postgres=expanded, local=journal_root)
     state = await store.state()
+    source_kind: Literal["checkpoint", "empty_history"] = (
+        "checkpoint" if seed.checkpoint_id is not None else "empty_history"
+    )
+    source_id = seed.checkpoint_id or "frozen"
     incoming = seed.state()
-    if state.imported_from == seed.checkpoint_id:
-        if state != incoming:
-            raise ValueError("legacy preparation checkpoint contents disagree with its receipt")
-        return False
-    if state != State():
+    digest = sha256(TypeAdapter(State).dump_json(incoming)).hexdigest()
+    if state.activation is not None:
+        if (state.activation.source_kind, state.activation.source_id) == (source_kind, source_id):
+            if state.activation.source_digest != digest:
+                raise ValueError("legacy preparation contents disagree with its frozen receipt")
+            return False
+        raise ValueError("legacy preparation already has an activation receipt")
+    if state != State() and state != incoming:
         raise ValueError("legacy preparation cannot replace an existing preparation state")
-    await store.write_state(incoming)
+    await store.write_state(
+        replace(
+            incoming,
+            activation=Activation(
+                source_kind, source_id, await store.unresolved_attempts(), digest
+            ),
+        )
+    )
     return True

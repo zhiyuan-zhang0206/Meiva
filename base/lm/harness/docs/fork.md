@@ -30,14 +30,13 @@ External birth copies no graph checkpoints, publications or input ledger.
 
 The `20261128T155000_external-fork-birth` forward marker enables explicit fork
 sources. Startup and ordinary apply accept the pre-expansion schema and
-preserve existing checkpoint pairs. New External forks return a conflict
-until the marker is applied. A new fork always pins a provider locator.
-On the expanded schema the four persisted
-forms are plain birth, checkpoint pair from a historical writer, explicit
-Native checkpoint fork, and explicit External provider fork. Historical
-External pairs still use the provider registry at first start. Their stored
-checkpoint is lineage evidence only. Explicit External rows pin the provider
-session and machine at birth even if the source later changes harness.
+preserve existing checkpoint pairs. Until the marker applies, new External
+births store a versioned provider-source envelope in the historical paired
+field. The envelope carries the same pinned locator, source machine and unique
+clone operation as the expanded columns. Existing historical External pairs
+without an envelope still use the provider registry at first start. An
+expanded reader supports both formats after migration. The first actual copy
+still proves the context cut independently of how birth stored its locator.
 See [forward migrations](../../../deploy/schema/docs/migrations.md#forward-migrations-during-a-mixed-version-rollout).
 
 ## First provider clone

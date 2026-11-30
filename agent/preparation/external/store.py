@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 
@@ -10,13 +11,18 @@ from pydantic import TypeAdapter
 
 from base.agents.context import MeivaContext
 from base.agents.incarnation.write_lease import lock_runtime_writer
+from base.agents.messages.harness_input_key import recorded_input_key
+from base.agents.model.birth_config import (
+    EXTERNAL_PREPARATION_BIRTH_VERSION,
+    EXTERNAL_PREPARATION_BIRTH_VERSION_KEY,
+)
 from base.db.protocols import AsyncConnectionLike
 from base.db.transaction import async_write_transaction
 from base.deploy.schema.forward_markers import EXTERNAL_PREPARATION_MARKER
 from base.host.atomic_io import write_bytes_atomic
-from base.paths import harness_sessions_dir
+from base.paths import external_preparation_journal_dir
 
-from .model import Attempt, State
+from .model import Attempt, State, UnresolvedInput
 
 _STATE = TypeAdapter(State)
 _ATTEMPT = TypeAdapter(Attempt)
@@ -85,6 +91,64 @@ class Store:
     async def write_state(self, state: State) -> None:
         await self._write("state", state, _STATE)
 
+    async def birth_recorded(self) -> bool:
+        if self.epoch != 0:
+            return False
+        if self.conn is None:
+            return True
+        cur = await self.conn.execute(
+            "SELECT m.birth_config -> %s::text = to_jsonb(%s::integer) "
+            "AND (birth.harness IS NULL OR birth.harness = m.harness) "
+            "FROM agents_meta m LEFT JOIN agent_harness_epochs birth "
+            "ON birth.agent_id=m.id AND birth.seq=0 WHERE m.id=%s",
+            (
+                EXTERNAL_PREPARATION_BIRTH_VERSION_KEY,
+                EXTERNAL_PREPARATION_BIRTH_VERSION,
+                self.agent_id,
+            ),
+        )
+        return await cur.fetchone() == (True,)
+
+    async def unresolved_attempts(self) -> tuple[UnresolvedInput, ...]:
+        if self.conn is None:
+            return ()
+        cur = await self.conn.execute(
+            "SELECT id, payload, claimed_at FROM inbound_messages "
+            "WHERE agent_id=%s AND status='claimed' ORDER BY id",
+            (self.agent_id,),
+        )
+        rows = TypeAdapter(tuple[tuple[int, dict[str, object] | None, datetime | None], ...])
+        return tuple(
+            UnresolvedInput(row, recorded_input_key(row, payload), claimed_at)
+            for row, payload, claimed_at in rows.validate_python(await cur.fetchall())
+        )
+
+    async def previous_state(self) -> tuple[int, State | None] | None:
+        if self.conn is None or not self.epoch:
+            return None
+        cur = await self.conn.execute(
+            "SELECT previous.seq, previous.session_id IS NOT DISTINCT FROM current.session_id "
+            "FROM agent_harness_epochs current JOIN agent_harness_epochs previous "
+            "ON current.agent_id = previous.agent_id AND current.harness = previous.harness "
+            "WHERE current.agent_id=%s AND current.seq=%s AND previous.seq < current.seq "
+            "ORDER BY previous.seq DESC LIMIT 1",
+            (self.agent_id, self.epoch),
+        )
+        row = await cur.fetchone()
+        if row is None:
+            return None
+        epoch, same_session = TypeAdapter(tuple[int, bool]).validate_python(row)
+        if not same_session:
+            return epoch, None
+        prior = Store(
+            self.conn,
+            agent_id=self.agent_id,
+            epoch=epoch,
+            postgres=self.postgres,
+            local=self.local.parent.parent,
+        )
+        return epoch, await prior.state()
+
     async def attempt(self, attempt_id: str) -> Attempt | None:
         return await self._read("attempt:" + attempt_id, _ATTEMPT)
 
@@ -93,7 +157,7 @@ class Store:
 
 
 async def _store(ctx: MeivaContext, agent_id: int, conn: AsyncConnectionLike | None) -> Store:
-    local = harness_sessions_dir(home=ctx.require_meiva_home()) / "preparation-v1"
+    local = external_preparation_journal_dir(home=ctx.require_meiva_home())
     if conn is None:
         return Store(conn, agent_id=agent_id, epoch=0, postgres=False, local=local)
     incarnation = ctx.original_incarnation

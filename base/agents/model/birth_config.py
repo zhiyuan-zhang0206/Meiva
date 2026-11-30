@@ -39,6 +39,10 @@ def resolve_birth_config(
     return stamped
 
 
+EXTERNAL_PREPARATION_BIRTH_VERSION_KEY = "external_preparation_birth_version"
+EXTERNAL_PREPARATION_BIRTH_VERSION = 1
+
+
 HARNESS_MODEL_SELECTION_KEY = "harness_model_selection"
 HARNESS_MODEL_SELECTION_VERSION = 1
 
