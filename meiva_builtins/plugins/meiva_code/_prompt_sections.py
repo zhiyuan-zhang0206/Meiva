@@ -14,7 +14,7 @@ from base.lm.catalog import ModelCatalog
 
 def coding_tools_section(slices: AgentSlices, *, catalog: ModelCatalog) -> str:
     del catalog
-    from agent.graph.prompt.live import (
+    from agent.preparation.prompt.live import (
         effective_sdk_disable,
         effective_sdk_expand,
         fence_sdk_stub,

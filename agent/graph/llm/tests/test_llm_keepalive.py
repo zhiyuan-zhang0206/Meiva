@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessageChunk, AnyMessage
 from agent.graph._callbacks import RedisStreamHandler
 from agent.graph.llm._stream import consume_llm
 from agent.graph.llm.tests.llm_support import end_turn_chunk
-from agent.graph.llm_errors import LLMStreamStallTimeoutError
+from agent.llm.errors import LLMStreamStallTimeoutError
 from base.agents.observation.turn_progress import TurnProgress
 from base.config.tests.configuration import defaults
 from base.events.live.tests.live_capture import LiveEvents

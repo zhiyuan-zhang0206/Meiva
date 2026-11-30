@@ -8,7 +8,6 @@ from collections.abc import Mapping, Sequence
 
 from psycopg_pool import ConnectionPool
 
-from base.agents.birth.fork_source import external_fork_birth_applied
 from base.agents.birth.harness import LAUNCHABLE_HARNESSES, resolve_birth_harness
 from base.agents.birth.spawn import latest_checkpoint_id
 from base.agents.inbox.wake import publish_inbound_wake
@@ -89,15 +88,14 @@ def spawn_prechecks_blocking(
     keys: ProviderKeys,
     authority: ConfigAuthority,
     probed_models: Sequence[ProbedHarnessModel] | None = None,
+    expected_harness: Harness | None = None,
 ) -> str | None:
-    """Sync spawn pre-checks — via to_thread: model-config validation (may read
-    provider API keys) + fork checkpoint lookup. Returns the fork checkpoint
-    (None for a plain spawn)."""
+    """Validate the model and pin a checkpoint only for a Native fork."""
     from base.agents.model.model_config import validate_spawn_model_config
 
     with db_pool.connection() as conn, conn.cursor() as cur:
         effective_harness_str = resolve_birth_harness(
-            cur, body.harness, body.fork_from, spawner=body.spawner
+            cur, expected_harness or body.harness, body.fork_from, spawner=body.spawner
         )
         effective_harness = Harness(effective_harness_str)
         validate_spawn_model_config(
@@ -112,9 +110,7 @@ def spawn_prechecks_blocking(
             harness=effective_harness,
             probed_models=probed_models,
         )
-        if body.fork_from is None:
-            return None
-        if effective_harness is not Harness.MEIVA and external_fork_birth_applied(conn):
+        if body.fork_from is None or effective_harness is not Harness.MEIVA:
             return None
         fork_checkpoint = latest_checkpoint_id(cur, body.fork_from)
     if fork_checkpoint is None:

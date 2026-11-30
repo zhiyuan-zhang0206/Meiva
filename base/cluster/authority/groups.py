@@ -111,7 +111,14 @@ def _grant_gateway(conn: Conn, owner: str, gateway: str) -> None:
     _grant(conn, default + "EXECUTE ON ROUTINES TO {}", owner, gateway)
 
 
-def _grant_record_recovery(conn: Conn, runner: str) -> None:
+def _grant_runtime_tables(conn: Conn, runner: str) -> None:
+    if conn.execute(
+        "SELECT to_regclass('public.runtime_external_preparation') IS NOT NULL"
+    ).fetchone() == (True,):
+        _grant(
+            conn, "GRANT SELECT, INSERT, UPDATE ON {} TO {}", "runtime_external_preparation", runner
+        )
+
     if conn.execute(
         "SELECT to_regclass('public.runtime_record_bindings') IS NOT NULL"
     ).fetchone() == (True,):
@@ -141,7 +148,7 @@ def _grant_runner(conn: Conn, owner: str, runner: str) -> None:
     for privileges, tables in _RUNNER_TABLE_GRANTS:
         for table in tables:
             _grant(conn, f"GRANT {privileges} ON {{}} TO {{}}", table, runner)
-    _grant_record_recovery(conn, runner)
+    _grant_runtime_tables(conn, runner)
     # meiva:note
     # The runner writes one column of the delivery log — the mark that its live
     # event was published — so that write is granted by column. A table-wide

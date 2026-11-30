@@ -16,13 +16,6 @@ import pytest
 from langgraph.runtime import Runtime
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.claim.harness_foreground import (
-    Commit,
-    Foreground,
-    Handed,
-    plan_reconciliation,
-)
-from agent.graph.claim.harness_inbox import claimed_deliverable, recovery_notes_first
 from agent.graph.claim.harness_turn import harness_turn_node
 from agent.graph.claim.node import claim_node
 from agent.graph.claim.tests.claim_support import make_runtime, scalar, scalar_int
@@ -46,8 +39,15 @@ from agent.graph.claim.tests.harness_support import (
 )
 from agent.graph.claim.tests.test_harness_turn import config
 from agent.graph.claim.tests.test_harness_turn import hosted_resources as hosted_resources
-from agent.graph.llm_errors import FatalLLMStreamError, HarnessTurnHaltedError
+from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
 from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.harness_foreground import (
+    Commit,
+    Foreground,
+    Handed,
+    plan_reconciliation,
+)
+from agent.runtime.external.harness_inbox import claimed_deliverable, recovery_notes_first
 from agent.state import AgentState
 from base.agents.messages.lifecycle_text import interrupt_note
 from base.agents.recovery.breaker import HALT_REASON_TURN_STALLED

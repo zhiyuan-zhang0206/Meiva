@@ -50,7 +50,7 @@ failures remain reported errors with exit status 1.
 
 The durable host scan only wakes agents; it never cancels a running turn. A turn
 that stops making progress is aborted by the in-graph stall guard
-(`stall_guard.py`, driven by the monotonic turn-progress clock), not by the
+(`invocation/stall_guard.py`, driven by the monotonic turn-progress clock), not by the
 dispatcher. The wake subscription reconnects after a failure, and after ten
 consecutive failures without one completed read the dispatcher raises and the
 daemon exits, leaving the restart decision to the supervisor's bounded budget.
@@ -62,7 +62,7 @@ the scan does not rewrite state or manufacture messages.
 Host replacement still respects the ownership lease even when a predecessor's
 exact process has exited. Normal cancellation also retains the shield around
 runtime initialization and cleanup because those paths contain side-effecting
-threads. Foreground graph invocations (`stall_guard.py`) hold their `ainvoke`
+threads. Foreground graph invocations (`invocation/stall_guard.py`) hold their `ainvoke`
 task in `HostedServiceResources` while running; settled invocation aborts
 (`FatalLLMStreamError`, `FatalProviderError`, `CompactionFailedError`, and
 exhausted transient provider retries converted via `PendingTurnFailure.from_invocation_error`)

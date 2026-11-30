@@ -16,14 +16,14 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 
 from agent.graph.hooks.compact import auto_compact_will_fire
-from agent.graph.prompt.context_notes import (
+from agent.graph.recall.memory_recall import PassiveRecall, passive_memory_recall
+from agent.hooks import Hook
+from agent.messages import tail_has_recallable_inbound
+from agent.preparation.prompt.context_notes import (
     RANK_CLUSTER_MEMORY,
     RANK_INHERITED_MEMORY,
     RANK_PER_AGENT_MEMORY,
 )
-from agent.graph.recall.memory_recall import PassiveRecall, passive_memory_recall
-from agent.hooks import Hook
-from agent.messages import tail_has_recallable_inbound
 from agent.state import AgentState, MemoryState
 from base.agents.context import MeivaContext
 from base.host.env.agent_slices import AgentSlices

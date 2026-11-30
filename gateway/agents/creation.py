@@ -369,9 +369,8 @@ async def create_and_launch_agent(
         effective_harness=effective_harness,
         probed_models=probed_models,
     )
-    # fork_checkpoint resolution stays gateway-side: LangGraph checkpoints are
-    # append-only and "latest" drifts under concurrent writes, so the gateway
-    # resolves an explicit id before creating the row.
+    # Pin Native checkpoints and External provider sessions before creating
+    # the child. A later retry reads the committed birth receipt above.
     fork_checkpoint = await asyncio.to_thread(
         spawn_prechecks_blocking,
         body,
@@ -380,9 +379,10 @@ async def create_and_launch_agent(
         keys=keys,
         authority=authority,
         probed_models=probed_models,
+        expected_harness=effective_harness,
     )
     external_fork = None
-    if body.fork_from is not None and fork_checkpoint is None:
+    if body.fork_from is not None and effective_harness is not Harness.MEIVA:
         external_fork = await prepare_external_fork(
             body.fork_from,
             harness=effective_harness,
@@ -552,7 +552,7 @@ def spawn_preflight_blocking(
     if body.fork_from is not None:
         with pool.connection() as conn, conn.cursor() as cur:
             resolve_birth_harness(
-                cur, body.harness, body.fork_from, spawner=body.spawner, machine=target
+                cur, target_harness, body.fork_from, spawner=body.spawner, machine=target
             )
         tail_skills = _validate_fork_config(pool, body)
     # Settle a withdrawn llm_model BEFORE the overlay is stored or forwarded —

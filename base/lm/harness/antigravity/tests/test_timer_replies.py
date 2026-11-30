@@ -157,7 +157,9 @@ async def test_timer_expiry_preserves_lost_work_and_reload_projection(tmp_path: 
 
 async def test_unverified_background_tail_cannot_hold_foreground_completion(tmp_path: Path) -> None:
     harness = await start(
-        tmp_path, extra_args=("--test-missing-background-planner",), reply_seconds=2
+        tmp_path,
+        extra_args=("--test-missing-background-planner", "--test-receipt=overlap-first:first"),
+        reply_seconds=2,
     )
     try:
         await harness.session.deliver([HarnessInput.of("timer", "background")])
@@ -201,7 +203,12 @@ async def test_expired_detached_timer_leaves_steered_foreground_alive(
     registry = FileSessionRegistry(tmp_path / "registry")
     harness = await start(
         tmp_path,
-        extra_args=("--test-overlap", "--test-four-minute-timer", "--test-early-command-result"),
+        extra_args=(
+            "--test-overlap",
+            "--test-four-minute-timer",
+            "--test-early-command-result",
+            "--test-receipt=steer:steer",
+        ),
         clock=clock,
         registry=registry,
     )
@@ -247,7 +254,11 @@ async def test_idle_expiry_recycles_before_dispatch_and_fences_the_old_timer(
     tmp_path: Path, early_hub: bool
 ) -> None:
     args = ("--test-overlap", "--test-early-hub") if early_hub else ("--test-overlap",)
-    harness = await start(tmp_path, extra_args=args, reply_seconds=0.25)
+    harness = await start(
+        tmp_path,
+        extra_args=(*args, "--test-receipt=hold:first", "--test-receipt=steer:steer"),
+        reply_seconds=0.25,
+    )
     try:
         await harness.session.deliver([HarnessInput.of("timer", "background")])
         await harness.wait_for_type(TurnCompleted)

@@ -4,7 +4,7 @@
 # prompt lost a section could not learn it, correct it, or open the member on demand.
 from __future__ import annotations
 
-from agent.graph.prompt.context_notes import sdk_expand_note
+from agent.preparation.prompt.context_notes import sdk_expand_note
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.kwargs import NoteTag

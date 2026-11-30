@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import hashlib
 import json
-import re
 import signal
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
@@ -15,7 +14,11 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness.antigravity.acp import validate_envelope
-from base.lm.harness.antigravity.config import MINIMUM_ACP_VERSION, AntigravityConfig
+from base.lm.harness.antigravity.config import (
+    MINIMUM_ACP_VERSION,
+    AntigravityConfig,
+    require_acp_version,
+)
 from base.lm.harness.antigravity.rpc import (
     LIVE_SUBMIT_TIMEOUT_SECONDS,
     AntigravityServer,
@@ -34,7 +37,7 @@ from base.lm.harness.antigravity.trajectory import (
 )
 from base.lm.harness.antigravity.transcript.window import session_file
 from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
-from base.lm.harness.events import StreamEnd, StreamEndReason
+from base.lm.harness.events import SessionFailed, StreamEnd, StreamEndReason
 from base.lm.harness.process import (
     READ_CHUNK_BYTES,
     ChildProbe,
@@ -50,10 +53,8 @@ from base.lm.harness.session import SessionClosedError
 from base.log import logger
 
 # meiva:note
-# A single NDJSON line can carry a large tool result or accumulated turn state;
-# chunked 64 KiB reads assemble lines without `StreamReader.readline()`'s 8 MiB
-# separator limit while capping one frame at 256 MiB so an unterminated stream
-# from a wedged child cannot grow memory without bound.
+# Chunked reads accept large tool results beyond StreamReader's separator limit.
+# The frame ceiling bounds memory if a child never terminates a line.
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 MAX_FRAME_BYTES = 256 * 1024 * 1024
 
@@ -90,6 +91,7 @@ type WaitKey = tuple[str | None, int, int]
 @dataclass(frozen=True, slots=True)
 class WaitSample:
     key: WaitKey
+    observed: float
     expires: float
     confirmed: bool
 
@@ -124,6 +126,7 @@ class AgyTransport:
         self._stdio: asyncio.SubprocessTransport | None = None
         self._family: ProcessFamily | None = None
         self._returncode: int | None = None
+        self.close_isolated: bool | None = None
         self._agent_id: int | None = None
         self._spawn_ms = 0.0
         self._queue: asyncio.Queue[dict[str, object] | None] = asyncio.Queue()
@@ -177,6 +180,16 @@ class AgyTransport:
     # The exit status of the CLI child, same three states as everywhere else: None
     # while it runs or when no child was ever started, 0 normal, non-zero abnormal.
     # The session records it on close, after this process has been reaped.
+    def stream_failure(self, error: BaseException, *, generation: int) -> SessionFailed:
+        end = (
+            error.stream_end
+            if isinstance(error, StreamEndError)
+            else StreamEnd(StreamEndReason.PROTOCOL_ERROR)
+        )
+        return SessionFailed(
+            str(error), replace(end, generation=generation, exit_code=self.returncode)
+        )
+
     @property
     def returncode(self) -> int | None:
         return self._returncode if self._process is None else self._process.returncode
@@ -234,7 +247,7 @@ class AgyTransport:
             )
         except (TransportClosedError, OSError) as exc:
             raise await self._startup_error(exc) from exc
-        self._require_acp_version(initialized)
+        require_acp_version(initialized)
         initialized_at = self._clock.monotonic()
         params: dict[str, object] = {"cwd": str(self._config.cwd), "mcpServers": []}
         if resume is not None:
@@ -276,22 +289,6 @@ class AgyTransport:
             f"agy ACP startup failed (requires agy {minimum} or later, exit={process.returncode}): "
             f"{error}\n{stderr}"
         )
-
-    def _require_acp_version(self, initialized: dict[str, object]) -> None:
-        if initialized.get("protocolVersion") != 1:
-            raise RuntimeError("agy does not support ACP protocol version 1")
-        info = initialized.get("agentInfo")
-        version = info.get("version") if is_object_dict(info) else None
-        match = (
-            re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:\+.+)?", version)
-            if isinstance(version, str)
-            else None
-        )
-        if match is None or tuple(map(int, match.groups())) < MINIMUM_ACP_VERSION:
-            minimum = ".".join(map(str, MINIMUM_ACP_VERSION))
-            raise RuntimeError(
-                f"lossless ACP steering requires agy {minimum} or later, got {version!r}"
-            )
 
     async def _request(self, method: str, params: dict[str, object]) -> dict[str, object]:
         request_id = self.next_request_id()
@@ -437,43 +434,52 @@ class AgyTransport:
 
     def _current_sample(
         self, sample: WaitSample | None, key: WaitKey, *, at: float | None = None
-    ) -> bool | None:
+    ) -> WaitSample | None:
         now = self._clock.monotonic() if at is None else at
-        if sample is None or sample.key != key or now >= sample.expires:
-            return None
-        return sample.confirmed
+        return (
+            sample
+            if sample is not None and sample.key == key and sample.observed <= now < sample.expires
+            else None
+        )
 
     def confirmed_background_wait(self, *, at: float | None = None) -> bool:
-        return self._current_sample(self._background_sample, self._wait_key(), at=at) is True
+        sample = self._current_sample(self._background_sample, self._wait_key(), at=at)
+        return sample is not None and sample.confirmed
 
     async def foreground_idle(self) -> bool:
-        return await self._sample_wait(scheduled_until=None)
+        return await self.foreground_idle_sample() is not None
+
+    async def foreground_idle_sample(self) -> WaitSample | None:
+        sample = await self._sample_wait(scheduled_until=None)
+        return sample if sample is not None and sample.confirmed else None
 
     async def background_wait(self, scheduled_until: Callable[[], float | None]) -> bool:
-        return await self._sample_wait(scheduled_until=scheduled_until)
+        sample = await self._sample_wait(scheduled_until=scheduled_until)
+        return sample is not None and sample.confirmed
 
-    async def _sample_wait(self, *, scheduled_until: Callable[[], float | None] | None) -> bool:
-        key = self._wait_key()
-        tasks = self._watchdog_tasks
+    async def _sample_wait(
+        self, *, scheduled_until: Callable[[], float | None] | None
+    ) -> WaitSample | None:
+        key, tasks = self._wait_key(), self._watchdog_tasks
         if tasks is None:
-            return False
+            return None
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(LIVE_SUBMIT_TIMEOUT_SECONDS):
                 for _ in range(2):
                     if not self._probe_current(key):
-                        return False
+                        return None
                     sample = (
                         self._parent_sample if scheduled_until is None else self._background_sample
                     )
-                    if (confirmed := self._current_sample(sample, key)) is not None:
-                        return confirmed
+                    if (current := self._current_sample(sample, key)) is not None:
+                        return current
                     if self._wait_probe is None or self._wait_probe.done():
                         self._wait_probe = tasks.create_task(self._probe_wait(key, scheduled_until))
                         _ = await asyncio.wait((self._wait_probe,))
                         break
                     _ = await asyncio.wait((self._wait_probe,))
         sample = self._parent_sample if scheduled_until is None else self._background_sample
-        return self._probe_current(key) and self._current_sample(sample, key) is True
+        return self._current_sample(sample, key) if self._probe_current(key) else None
 
     # meiva:link base/lm/harness/antigravity/docs/antigravity.md
     async def _probe_wait(
@@ -503,21 +509,24 @@ class AgyTransport:
                     "Unexpected Antigravity trajectory probe failure"
                 )
         if scheduled_until is not None and self._probe_current(key):
-            expires = (
-                min(until, self._sample_expiry()) if until is not None else self._sample_expiry()
+            observed = self._clock.monotonic()
+            expires = observed + self._config.background_wait_probe_interval_seconds
+            self._background_sample = WaitSample(
+                key,
+                observed,
+                min(until, expires) if until is not None else expires,
+                until is not None,
             )
-            self._background_sample = WaitSample(key, expires, until is not None)
 
     def _probe_current(self, key: WaitKey) -> bool:
         return (
             not self._closing and self.alive and not self.stdout_ended and key == self._wait_key()
         )
 
-    def _sample_expiry(self) -> float:
-        return self._clock.monotonic() + self._config.background_wait_probe_interval_seconds
-
     def _remember_parent(self, key: WaitKey, *, idle: bool) -> None:
-        self._parent_sample = WaitSample(key, self._sample_expiry(), idle)
+        observed = self._clock.monotonic()
+        expires = observed + self._config.background_wait_probe_interval_seconds
+        self._parent_sample = WaitSample(key, observed, expires, idle)
         if not idle:
             self._background_sample = None
 
@@ -644,13 +653,16 @@ class AgyTransport:
                         await self._close_streams(process)
         finally:
             if family is not None:
-                await family.settle(
+                observed_root = await family.settle(
                     harness="antigravity",
                     include_marked=broken,
                     agent_id=agent_id,
                     timeout=self._config.cancel_settle_seconds,
                     clock=self._clock,
                     poll_seconds=CANCEL_POLL_SECONDS,
+                )
+                self.close_isolated = (
+                    True if observed_root and self._returncode is not None else None
                 )
                 self._family = None
 

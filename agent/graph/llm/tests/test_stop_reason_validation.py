@@ -16,7 +16,8 @@ from agent.graph.llm.tests.llm_support import (
     llm_runtime,
     published_payloads,
 )
-from agent.graph.llm_errors import (
+from agent.graph.llm_stream.chunk import assemble_final_message, validate_stop_reason
+from agent.llm.errors import (
     FatalLLMStreamError,
     LLMRetryExhaustedError,
     LLMStreamCorruptedError,
@@ -25,7 +26,6 @@ from agent.graph.llm_errors import (
     LLMStreamUnexpectedStopReasonError,
     retry_exhausted_error,
 )
-from agent.graph.llm_stream.chunk import assemble_final_message, validate_stop_reason
 from agent.state import AgentState
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus

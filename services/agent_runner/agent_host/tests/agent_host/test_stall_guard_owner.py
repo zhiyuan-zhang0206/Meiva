@@ -8,7 +8,7 @@ import pytest
 from langchain_core.exceptions import ModelConnectionError
 
 from agent.graph.hooks.compact import CompactionFailedError
-from agent.graph.llm_errors import (
+from agent.llm.errors import (
     FatalProviderError,
     LLMStreamCorruptedError,
     LLMStreamTruncatedError,
@@ -16,11 +16,9 @@ from agent.graph.llm_errors import (
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.native_process.turn_identity import HostedServiceResources
+from services.agent_runner.agent_host.invocation.stall_guard import run_invocation_with_stall_guard
 from services.agent_runner.agent_host.runtime import StallTiming
-from services.agent_runner.agent_host.stall_guard import (
-    HostRestartRequiredError,
-    run_invocation_with_stall_guard,
-)
+from services.agent_runner.agent_host.stall_guard import HostRestartRequiredError
 
 # meiva:note
 # A guard that sees a turn make progress, so only the unwind bound is exercised here.

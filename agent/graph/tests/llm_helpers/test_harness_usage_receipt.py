@@ -11,7 +11,6 @@ import psycopg
 import pytest
 from langgraph.runtime import Runtime
 
-from agent.graph.claim.harness_activity import stage_turn_usage
 from agent.graph.claim.harness_turn import harness_turn_node
 from agent.graph.claim.tests.harness_support import (
     FakeEngine,
@@ -26,8 +25,9 @@ from agent.graph.claim.tests.harness_support import (
 )
 from agent.graph.claim.tests.harness_support import harness_runtime as harness_runtime
 from agent.graph.claim.tests.harness_support import hosted_resources as hosted_resources
-from agent.graph.llm_errors import FatalLLMStreamError
+from agent.llm.errors import FatalLLMStreamError
 from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.harness_activity import stage_turn_usage
 from agent.state import AgentState
 from base.agents.context import MeivaContext
 from base.api_contracts.usage import (

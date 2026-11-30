@@ -27,8 +27,8 @@ from psycopg_pool import AsyncConnectionPool
 from agent.graph import llm_node
 from agent.graph.interrupt.tests.queued_commands import queue_command
 from agent.graph.llm.tests.llm_support import ScriptedModel, sink_publisher
-from agent.graph.prompt.system_prompt import capture_meiva_overview, get_meiva_overview
 from agent.graph.tests.node_output import messages_of, typed_events
+from agent.preparation.prompt.system_prompt import capture_meiva_overview, get_meiva_overview
 from agent.state import AgentState
 from base.agents.context import MeivaContext
 from base.agents.tests.langgraph_views import command_update
@@ -420,7 +420,7 @@ def test_validate_stop_reason_unexpected_carries_stop_reason_and_output_tokens()
     Truncated subclass path — the unexpected parent class path is uncovered.
     """
     from agent.graph.llm.node import validate_stop_reason
-    from agent.graph.llm_errors import LLMStreamUnexpectedStopReasonError
+    from agent.llm.errors import LLMStreamUnexpectedStopReasonError
 
     msg = AIMessage(
         content="",
@@ -611,7 +611,7 @@ async def test_llm_node_permanent_provider_error_fails_fast_with_structured_fiel
     `llm_provider_error` log lands error_class=permanent / status=400 / fatal=True.
     The retry loop excludes FatalProviderError, so the agent idles instead of
     burning the ~16-min backoff budget and dying."""
-    from agent.graph.llm_errors import FatalProviderError
+    from agent.llm.errors import FatalProviderError
 
     fake_llm = ScriptedModel(scripts=[[FakeProviderStatusError(400)]])
     state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
@@ -664,7 +664,7 @@ class FakeAnthropicError(anthropic.APIStatusError):
 
 def fatal(error_type: str | None, configured: str) -> bool:
     """`is_fatal_provider_error_type` for an error of `error_type` under a configured fatal set."""
-    from agent.graph.llm_errors import is_fatal_provider_error_type
+    from agent.llm.errors import is_fatal_provider_error_type
 
     body = {"error": {"type": error_type, "message": "m"}}
     policy = LlmCallPolicy(configured)

@@ -14,7 +14,7 @@ from agent.graph.hooks.compact import (
     compact_failure_note,
     describe_failure,
 )
-from agent.graph.llm_errors import (
+from agent.llm.errors import (
     FatalLLMStreamError,
     FatalProviderError,
     HarnessTurnHaltedError,
@@ -115,7 +115,7 @@ def _model_vendor(ctx: MeivaContext) -> str | None:
     """Vendor key of this turn's model — the account a failure bills to.
 
     The classifier stamps the same read onto the ``llm_provider_error`` log's
-    ``vendor`` field (`agent/graph/llm_errors.py`), so the human-facing
+    ``vendor`` field (`agent/llm/errors.py`), so the human-facing
     reports and the machine event name the same account: a DeepSeek balance
     rejection stays ``vendor=deepseek`` even when it surfaced through the
     anthropic-compat path (``provider=anthropic`` — the 2026-09-18 billing

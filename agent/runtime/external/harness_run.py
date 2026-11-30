@@ -8,86 +8,79 @@ from functools import partial
 
 from psycopg_pool import PoolTimeout
 
-from agent import state as _state
 from agent.db import ClaimedInbound
-from agent.graph.claim._dispatch import is_human_wake_item, prepare_steered_inbound
-from agent.graph.claim.harness_activity import stage_fault_usage, stage_turn_usage
-from agent.graph.claim.harness_foreground import (
-    RESUME_AFTER_RESTART,
+from agent.preparation.external import record_external_assistant_reply
+from agent.runtime.control import ModelInterruptedError
+from agent.runtime.external.continuations import (
+    ContinuationWork,
+    dispatch_continuation,
+    record_continuation_receipt,
+)
+from agent.runtime.external.harness_activity import stage_fault_usage, stage_turn_usage
+from agent.runtime.external.harness_foreground import (
     Commit,
     Foreground,
     HaltedSettlement,
     Handed,
-    Reconciled,
     Requeue,
     Settlement,
     TurnProtocol,
+    WakePlan,
     event_generation,
-    group_handed_rows,
-    partition_halted_inputs,
-    plan_wake,
     pop_committed_for_halt,
-    split_reconciled_for_halt,
 )
-from agent.graph.claim.harness_inbox import (
-    apply_reconciled,
-    claimed_deliverable,
+from agent.runtime.external.harness_inbox import (
+    accepted_watermark,
     commit_handed,
-    commit_reconciled,
     defer_reconciliation,
     harness_reply_correction,
-    is_deferred,
-    is_passive,
     mark_input_group,
-    mark_unconfirmed,
-    reconcile_handed,
     recovery_notes_first,
     requeue_handed,
     reserve_head_batch,
     settle_halted_turn,
 )
-from agent.graph.claim.harness_interrupt import TimelineNotifications, probe_foreground_idle
-from agent.graph.claim.harness_render import (
-    native_images,
-    render_messages,
-    skipped_images_note,
+from agent.runtime.external.harness_interrupt import (
+    TimelineNotifications,
+    current_stall_proof,
+    probe_foreground_idle,
+    probe_foreground_stall,
+    sample_background_wait,
 )
-from agent.graph.claim.turn_stamp import persist_last_active
-from agent.graph.hooks.node import HOOK_NOTES_KEY
-from agent.graph.hooks.question_context import read_agent_open_questions
-from agent.graph.interrupt import (
-    ModelInterruptedError,
-)
-from agent.graph.prompt.compaction import ONGOING_COMPACT_REMINDER
-from agent.graph.prompt.context_notes import ongoing_context
+from agent.runtime.external.harness_prompt import compaction_note, prepare_prompt, render_wake
+from agent.runtime.external.recovery import DeliveryRecovery, HaltedAttempt, RecoveryEvidence
+from agent.runtime.external.reply_watermarks import ReplyWatermarks
+from agent.runtime.external.turn_input import ForegroundInput
+from agent.runtime.turn_stamp import persist_last_active
 from base.agents.context import MeivaContext
-from base.agents.messages.harness_input_key import recorded_input_key, row_input_key
-from base.agents.questions.render import reinjection_text
+from base.agents.messages.harness_input_key import row_input_key
+from base.api_contracts.agent_contract import ResumeState, SubmissionBatch
 from base.events.live.projection import LLMDone
 from base.events.live.publisher import AgentEventPublisher
 from base.lm.harness import (
     AssistantText,
-    BackgroundWaitReporting,
     BridgeEvent,
     EventSubscription,
+    HarnessBridge,
     HarnessClosedError,
+    HarnessInput,
     HarnessNotDeliveredError,
     HarnessSetupError,
-    ImageBlock,
     InputInContext,
+    InputLost,
+    SessionFailed,
     TurnCompleted,
+    TurnStarted,
     completed_turn,
     fault_of_event,
 )
-from base.lm.harness.engine import TurnEngine
+from base.lm.harness.engine import RuntimeSession, TurnEngine
+from base.lm.harness.session.evidence.model import OutputEvidence
 from base.log import logger
 from base.telemetry.tracing import link_inbox_input
 
 # meiva:note
-# Delivery is woken by the host's inbound wake, so the queue is not polled while a turn runs. The
-# fallback only bounds the cost of a lost wake. After a refusal (Antigravity refuses an input for a
-# conversation that is just starting or just ending) the same input is not sent again by this run.
-# The run waits for the foreground and a short backoff, then the next invocation owns the retry.
+# The fallback covers a lost inbound wake. After a provider refusal the next invocation retries.
 # meiva:link agent/graph/docs/harness-turn.md
 DELIVERY_FALLBACK_SECONDS = 15.0
 REDELIVER_BACKOFF_SECONDS = 2.0
@@ -95,11 +88,7 @@ POOL_RETRY_SECONDS = 1.0
 
 
 # meiva:note
-# One invocation's foreground: deliver the inbox, settle what the harness reports.
-#
-# Two tasks share it, both on one event loop and both yielding only at awaits: the event reader folds
-# each event into the pure `Foreground` and writes its settlements, and the delivery loop hands the head
-# of the inbox over when it can and decides when the invocation may end.
+# The reader settles provider events. The delivery loop owns new submissions and foreground exit.
 class ForegroundRun:
     def __init__(
         self,
@@ -107,12 +96,14 @@ class ForegroundRun:
         agent_id: int,
         bridge: TurnEngine,
         projector: TimelineNotifications,
-        state: _state.AgentState,
+        state: ForegroundInput,
         publisher: AgentEventPublisher,
         *,
         check_completed_record: Callable[[], Awaitable[HarnessSetupError | None]],
         stall_seconds: float,
         keys_with_recorded_output: Callable[[Sequence[str]], Awaitable[frozenset[str]]]
+        | None = None,
+        output_evidence: Callable[[Sequence[str]], Awaitable[dict[str, OutputEvidence]]]
         | None = None,
     ) -> None:
         if stall_seconds <= 0:
@@ -122,19 +113,29 @@ class ForegroundRun:
         self._bridge = bridge
         self._projector = projector
         self._check_completed_record = check_completed_record
-        self._keys_with_recorded_output = keys_with_recorded_output
+        self._recovery = DeliveryRecovery(
+            ctx,
+            agent_id,
+            bridge,
+            self._inbound_committed,
+            state.direct,
+            RecoveryEvidence(output_evidence, keys_with_recorded_output),
+            continuation_timeout_seconds=stall_seconds,
+        )
+        self._continuation: tuple[Handed, str] | None = None
+        self._continuation_work: ContinuationWork | None = None
         self.protocol = TurnProtocol(
             explicit_visibility=ctx.require_agent().prompt.user_delivery_mode == "prefix",
             non_human_wake=state.non_human_wake,
         )
         self._publisher = publisher
         self._baseline = state.user_delivery_baseline
+        self._direct = state.direct
+        self._recorded_assistant_reply = False
         self.fg = Foreground()
         self._synthetic: list[tuple[Handed, str]] = []
         self._prompts: dict[str, str] = {}
         self._folded: dict[str, tuple[tuple[Handed, str], ...]] = {}
-        self._images: dict[str, tuple[ImageBlock, ...]] = {}
-        self._inline_image_text: dict[str, str] = {}
         for raw in state.harness_inputs:
             key, prompt = str(raw["key"]), str(raw["prompt"])
             if not prompt.strip():
@@ -142,6 +143,8 @@ class ForegroundRun:
             self._synthetic.append((Handed(key, None), prompt))
         self.last_key = f"inbound-turn-{agent_id}"
         self.interrupted = False
+        self._terminal_turns: dict[tuple[int, str], bool] = {}
+        self._stop_requested = False
         self._correcting = False
         self._turn_ended = False
         self._streamed: dict[str, list[str]] = {}
@@ -153,9 +156,7 @@ class ForegroundRun:
         self._handoff_after_requeue = False
         self._failure: Exception | None = None
         # meiva:note
-        # Inputs the harness has settled whose settlement is not yet written. They are no longer in `fg`, but
-        # they are still unsettled as far as the database goes: the invocation must not end (nor a cancelled
-        # write be forgotten) while one is in flight.
+        # Provider-confirmed inputs still block foreground exit until their settlement is durable.
         # meiva:link agent/graph/docs/harness-foreground.md
         self._settling: list[Handed] = []
         self._kept: set[str] = set()
@@ -165,7 +166,13 @@ class ForegroundRun:
         self._clock = ctx.require_clock()
         self._stall_seconds = stall_seconds
         self._last_heard = 0.0
+        self._accepted_watermark = 0
+        self._reply_watermarks = ReplyWatermarks()
         self._background_probe: asyncio.Task[None] | None = None
+
+    @property
+    def hosted(self) -> bool:
+        return self._direct
 
     def _unsettled(self) -> tuple[Handed, ...]:
         return (*self.fg.handed, *self._settling)
@@ -184,110 +191,45 @@ class ForegroundRun:
                     and self.fg.can_wait_on_background
                     and self.fg.turns == frozenset((parked_turn_id,))
                 )
-                or (not self.fg.turns and self._turn_ended)
+                or (not self.fg.turns and (self._turn_ended or not self._turn_inputs))
             )
         )
+
+    @property
+    def _answered_watermark(self) -> int:
+        return self._reply_watermarks.answered
+
+    def stop_foreground(self) -> str | None:
+        self._stop_requested = True
+        self._changed.set()
+        return next(iter(self.fg.turns)) if len(self.fg.turns) == 1 else None
+
+    def terminal_turn(self, turn_id: str, generation: int) -> bool | None:
+        return self._terminal_turns.get((generation, turn_id))
 
     def pending_inputs(self) -> list[dict[str, str]]:
         return [{"key": handed.key, "prompt": prompt} for handed, prompt in self._synthetic]
 
-    async def _reconcile_halted_unsettled(
-        self, unsettled: Sequence[Handed]
-    ) -> tuple[list[Handed], list[Handed]]:
-        if not unsettled:
-            return [], []
-        try:
-            plan = await self._reconcile_after_failure(unsettled)
-        except Exception:
-            logger.opt(exception=True).warning(
-                "could not read the harness's record for a halted turn; requeuing inputs",
-                event="harness_reconcile_failed",
-                agent_id=self._agent_id,
-                keys=[h.key for h in unsettled],
-                where="after_halted_turn",
-            )
-            return list(unsettled), []
-        return split_reconciled_for_halt(unsettled, plan)
-
-    # meiva:note
-    # Refuse to requeue inputs whose persisted transcript already has assistant text or tool call.
-    async def settle_halted_turn(self, *, turn_id: str | None, reason: str) -> HaltedSettlement:
+    async def settle_halted_turn(
+        self,
+        *,
+        turn_id: str | None,
+        reason: str,
+        record_breaker: bool = True,
+        keep_session: bool = False,
+    ) -> HaltedSettlement:
         committed = pop_committed_for_halt(self._committed_by_turn, turn_id)
-        taken_back = self._taken_back_for_abort
-        self._taken_back_for_abort = ()
-        in_record, absent = await self._reconcile_halted_unsettled(self._unsettled())
-        candidate_keys = list(dict.fromkeys(h.key for h in (*committed, *in_record)))
-        answered: frozenset[str] = (
-            await self._keys_with_recorded_output(candidate_keys)
-            if candidate_keys and self._keys_with_recorded_output is not None
-            else frozenset()
+        taken_back, self._taken_back_for_abort = self._taken_back_for_abort, ()
+        attempt = HaltedAttempt(
+            tuple(committed), taken_back, self._unsettled(), reason, record_breaker, keep_session
         )
-        decision = partition_halted_inputs(committed, taken_back, in_record, absent, answered)
-        for entry in decision.commit_answered:
-            await commit_reconciled(self._ctx, self._agent_id, [entry])
-            self._inbound_committed(human_input=entry.human)
-        requeued = await settle_halted_turn(
-            self._ctx, self._agent_id, decision.to_requeue, reason=reason
-        )
-        withdrawn = frozenset(h.key for h in decision.to_requeue) | frozenset(
-            decision.answered_keys
-        )
-        if withdrawn:
-            self.fg = self.fg.withdraw(withdrawn)
-            self._settling = [h for h in self._settling if h.key not in withdrawn]
-        return HaltedSettlement(requeued=requeued, answered_in_record=decision.answered_keys)
+        return await self._recovery.halt(attempt)
 
     async def record_halt(self, *, reason: str) -> None:
         _ = await settle_halted_turn(self._ctx, self._agent_id, (), reason=reason)
 
-    # meiva:note
-    # The invocation failed or was interrupted with inputs handed over and unsettled. The session is
-    # retired first, so a CLI that still held an input in a queue of its own can no longer take it
-    # later; then the harness's durable record decides each input: in the context (settled like an
-    # acknowledgement), absent (back to the queue, delivered again in its original order), stored and
-    # still to be delivered by the harness itself or beyond the record's knowledge. When the record
-    # does not exist, or the session cannot be retired, nothing is guessed and the inputs are consumed
-    # with the uncertainty marker. A failure to read an existing record (I/O, an interface change)
-    # leaves the rows claimed: the next wake reconciles them again. Returns the inbox rows consumed
-    # with the marker, the only ones a lost-turn note may name.
-    # meiva:link agent/graph/docs/harness-foreground.md
     async def retire_unconfirmed(self) -> list[int]:
-        unsettled = self._unsettled()
-        if not unsettled:
-            return []
-        try:
-            plan = await self._reconcile_after_failure(unsettled)
-        except Exception:
-            logger.opt(exception=True).warning(
-                "could not read the harness's record; the inputs stay claimed to be reconciled "
-                "at the next wake",
-                event="harness_reconcile_failed",
-                agent_id=self._agent_id,
-                keys=[h.key for h in unsettled],
-                where="after_failure",
-            )
-            return []
-        if plan is None:
-            return await mark_unconfirmed(
-                self._ctx, self._agent_id, unsettled, self._inbound_committed
-            )
-        return await self._apply(plan)
-
-    async def _reconcile_after_failure(self, unsettled: Sequence[Handed]) -> Reconciled | None:
-        try:
-            await self._bridge.retire(reason="inputs handed to a failed run need reconciling")
-        except Exception:
-            logger.opt(exception=True).warning(
-                "could not retire the harness session before reconciling its inputs",
-                event="harness_reconcile_failed",
-                agent_id=self._agent_id,
-                keys=[h.key for h in unsettled],
-                where="retire",
-            )
-            return None
-        return await reconcile_handed(
-            self._bridge, self._agent_id, unsettled, where="after_failure"
-        )
+        return await self._recovery.retire_unconfirmed(self._unsettled())
 
     def _inbound_committed(self, *, human_input: bool = False) -> None:
         if human_input:
@@ -296,73 +238,38 @@ class ForegroundRun:
             partial(self._projector.sink.inbound_committed, human_input=human_input)
         )
 
-    async def _apply(self, plan: Reconciled) -> list[int]:
-        marked = await apply_reconciled(self._ctx, self._agent_id, plan, self._inbound_committed)
-        if plan.requeue:
-            self._changed.set()
-        return marked
-
-    # meiva:note
-    # The first thing a run does after the session is up: inputs an earlier process handed to the
-    # harness and left claimed (a crash, an abort, a restart) are reconciled before anything new is
-    # delivered. Absent ones return to the queue at their original position and are sent in order
-    # behind the recovery input. Ones the record shows in the context are settled, and because the
-    # turn they were in died with the process, a note says so (unless another recovery input is
-    # already on its way): without it the agent would have a message, no reply and nothing to prompt
-    # one. Ones the harness stored itself are adopted and the same note makes the CLI deliver its
-    # queue; if one has still not appeared when that turn is done, it is reconciled once more and, if
-    # the record still has it undelivered, left claimed and marked so it does not wake the agent again.
-    # Without a record, they are consumed with the uncertainty marker. An unreadable record leaves
-    # them claimed and fails the run, to be retried at the next wake.
-    # meiva:link agent/graph/docs/harness-foreground.md
     async def _adopt_claimed(self) -> None:
-        rows = await claimed_deliverable(self._ctx, self._agent_id, include_deferred=True)
-        if not rows:
-            return
-        handed = self._grouped(rows)
-        plan = await reconcile_handed(self._bridge, self._agent_id, handed, where="session_start")
-        if plan is None:
-            _ = await mark_unconfirmed(self._ctx, self._agent_id, handed, self._inbound_committed)
-            return
-        deferred = {r.id for r in rows if is_deferred(r)}
-        keep = tuple(h for h in plan.keep if not deferred.intersection(h.row_ids))
-        _ = await self._apply(plan)
-        self._queue_resume_note((*plan.commit, *keep))
-        if keep:
-            self.fg = self.fg.hand(keep)
-            self._kept = {h.key for h in keep}
-            self._bridge.adopt([h.key for h in keep])
-
-    # meiva:note
-    # Claimed rows as the inputs they were handed over as: rows marked with the same input key are
-    # one input again (a batch handed over as one), every other row is its own.
-    def _grouped(self, rows: Sequence[ClaimedInbound]) -> list[Handed]:
-        return group_handed_rows(
-            [
-                (recorded_input_key(r.id, r.payload), self._handed_of(r)[0], is_passive(r))
-                for r in rows
-            ]
-        )
-
-    def _queue_resume_note(self, settled: Sequence[Handed]) -> None:
-        if not settled or self._synthetic:
-            return
-        newest = max((i for h in settled for i in h.row_ids), default=0)
-        self._synthetic.append((Handed(f"reconciled-resume-{newest}", None), RESUME_AFTER_RESTART))
+        adoption = await self._recovery.adopt_claimed()
+        if adoption.stdin_continuation:
+            self._continuation = adoption.resume
+            self._continuation_work = adoption.continuation
+        elif adoption.resume is not None and not self._synthetic:
+            self._synthetic.append(adoption.resume)
+        if adoption.keep:
+            self.fg = self.fg.hand(adoption.keep)
+            self._kept = {item.key for item in adoption.keep}
+            self._bridge.adopt(list(self._kept))
 
     async def _recheck_kept(self) -> None:
-        kept = tuple(h for h in self.fg.handed if h.key in self._kept)
+        work = self._continuation_work
+        keys = self._kept | ({work.key} if work else set[str]())
+        if work is None:
+            await self._recovery.recheck(tuple(item for item in self.fg.handed if item.key in keys))
+        else:
+            await self._recovery.finish_continuation(work)
+            self._continuation_work = None
         self._kept = set()
-        self.fg = self.fg.withdraw(frozenset(h.key for h in kept))
-        plan = await reconcile_handed(self._bridge, self._agent_id, kept, where="after_resume")
-        if plan is None:
-            _ = await mark_unconfirmed(self._ctx, self._agent_id, kept, self._inbound_committed)
-            return
-        _ = await self._apply(plan)
-        await defer_reconciliation(self._ctx, self._agent_id, plan.keep)
+        self.fg = self.fg.withdraw(frozenset(keys))
 
     async def execute(self) -> None:
-        subscription = await self._bridge.subscribe()
+        if self._direct:
+            self._accepted_watermark = await accepted_watermark(self._ctx, self._agent_id)
+        bridge = self._bridge
+        subscription = (
+            await bridge.updates(ResumeState(self._accepted_watermark))
+            if self._direct and isinstance(bridge, RuntimeSession)
+            else await bridge.subscribe()
+        )
         self._subscription = subscription
         self._last_heard = self._clock.monotonic()
         self.fg = replace(self.fg, generation=self._bridge.generation)
@@ -385,10 +292,10 @@ class ForegroundRun:
                         _ = self._background_probe.cancel()
         finally:
             subscription.close()
-        if outcome is not None:
-            raise outcome
-        if self._failure is not None:
-            raise self._failure
+        if (failure := outcome or self._failure) is not None:
+            if self._continuation_work is not None and isinstance(failure, HarnessClosedError):
+                await self._recheck_kept()
+            raise failure
 
     async def _read(self, subscription: EventSubscription) -> None:
         try:
@@ -412,14 +319,33 @@ class ForegroundRun:
             self._changed.set()
 
     def _advance_foreground(self, event: BridgeEvent) -> tuple[Settlement, ...]:
-        self.fg, settlements = self.fg.on_event(event)
+        reply_current = True
+        if self._direct and isinstance(event, AssistantText):
+            reply_current = self._apply_reply_watermark(event)
+        self.fg, settlements = self.fg.on_event(event, reply_current=reply_current)
         self._settling.extend(s.handed for s in settlements)
-        if isinstance(event, AssistantText) and event.text.strip():
+        if not self._direct and isinstance(event, AssistantText) and event.text.strip():
             _ = self._committed_by_turn.pop(event.turn_id, None)
         return settlements
 
+    def _apply_reply_watermark(self, reply: AssistantText) -> bool:
+        if not reply.text.strip() or self._unsettled() or reply.turn_id not in self.fg.turns:
+            return False
+        return self._reply_watermarks.apply(
+            reply,
+            self._turn_inputs.get(reply.turn_id, ()),
+            process_generation=self.fg.generation,
+            accepted=self._accepted_watermark,
+        )
+
     async def _on_event(self, event: BridgeEvent) -> None:
-        if self.fg.is_stale(event):
+        wrong_end_generation = (
+            isinstance(event, SessionFailed)
+            and event.stream_end is not None
+            and event.stream_end.generation > 0
+            and event.stream_end.generation != self._bridge.generation
+        )
+        if wrong_end_generation or self.fg.is_stale(event):
             logger.info(
                 "dropped a frame of an earlier harness process",
                 event="harness_event_stale",
@@ -436,10 +362,10 @@ class ForegroundRun:
         if self.protocol.observe(event):
             self._projector.post(partial(self._projector.sink.on_event, event))
         match event:
+            case TurnStarted(turn_id=turn_id, keys=keys):
+                self._reply_watermarks.opening[turn_id] = frozenset(keys)
             case AssistantText(turn_id=turn_id, text=text):
-                self._streamed.setdefault(turn_id, []).append(text)
-                if text.strip():
-                    await persist_last_active(self._ctx, self._agent_id, text)
+                await self._on_assistant_text(turn_id, text)
             case InputInContext(key=key, turn_id=turn_id):
                 self._turn_inputs.setdefault(turn_id, []).append(key)
             case TurnCompleted():
@@ -447,13 +373,30 @@ class ForegroundRun:
             case _:
                 pass
         for settlement in settlements:
-            await self._settle(settlement)
+            await self._settle(settlement, lost=isinstance(event, InputLost))
             self._settling.remove(settlement.handed)
         self._changed.set()
 
+    async def _on_assistant_text(self, turn_id: str, text: str) -> None:
+        self._streamed.setdefault(turn_id, []).append(text)
+        if not text.strip():
+            return
+        if not self._direct and self.fg.can_wait_on_background and not self._settling:
+            self._reply_watermarks.answered = self._accepted_watermark
+        await self._record_assistant_reply()
+        await persist_last_active(self._ctx, self._agent_id, text)
+
+    async def _record_assistant_reply(self) -> None:
+        if self._direct and not self._recorded_assistant_reply:
+            await record_external_assistant_reply(self._ctx, self._agent_id)
+            self._recorded_assistant_reply = True
+
     async def _on_turn_completed(self, event: TurnCompleted) -> None:
+        _ = self._reply_watermarks.opening.pop(event.turn_id, None)
         turn = completed_turn(event, "".join(self._streamed.pop(event.turn_id, [])))
         self.protocol.completed(turn)
+        if turn.text.strip() and not turn.is_error:
+            await self._record_assistant_reply()
         try:
             await stage_turn_usage(self._ctx, self._agent_id, self._bridge.model, turn)
         finally:
@@ -476,6 +419,7 @@ class ForegroundRun:
                 self.protocol.has_delivered_output = False
                 self._taken_back_for_abort = ()
             self._turn_ended = True
+            self._terminal_turns[(event.generation, turn.turn_id)] = turn.interrupted
             if turn.interrupted:
                 self.interrupted = True
             else:
@@ -483,11 +427,26 @@ class ForegroundRun:
                 self._projector.post_terminal(partial(self._publisher.emit, done))
                 await persist_last_active(self._ctx, self._agent_id, turn.text)
 
-    async def _settle(self, settlement: Settlement) -> None:
+    async def _settle(self, settlement: Settlement, *, lost: bool) -> None:
+        work = self._continuation_work
+        if work is not None and settlement.handed.key == work.key:
+            await record_continuation_receipt(
+                self._ctx,
+                self._agent_id,
+                work,
+                turn=settlement.turn_id if isinstance(settlement, Commit) else None,
+                generation=self.fg.generation,
+            )
+            return
+        if self._direct and lost:
+            await defer_reconciliation(self._ctx, self._agent_id, (settlement.handed,))
+            return
+        if self._direct and isinstance(settlement, Requeue) and settlement.handed.key in self._kept:
+            return
         match settlement:
             case Commit(handed=handed, turn_id=turn_id):
                 self._committed_by_turn.setdefault(turn_id, []).append(handed)
-                await commit_handed(self._ctx, self._agent_id, [handed])
+                await commit_handed(self._ctx, self._agent_id, [handed], direct=self._direct)
                 self._inbound_committed(human_input=handed.human)
             case Requeue(handed=handed, reason=reason):
                 logger.info(
@@ -508,6 +467,11 @@ class ForegroundRun:
     async def _deliver_until_quiet(self, tasks: asyncio.TaskGroup) -> None:
         while self._failure is None:
             self._changed.clear()
+            if self._ready_to_recheck():
+                await self._recheck_kept()
+                continue
+            if self._stop_requested and self._foreground_quiet():
+                return
             if self._handoff_after_requeue:
                 if await self._settle_before_handoff(tasks):
                     return
@@ -529,10 +493,7 @@ class ForegroundRun:
                 self._backoff_until = asyncio.get_running_loop().time() + POOL_RETRY_SECONDS
                 continue
             if delivered:
-                self._resumed = self._resumed or bool(self._kept)
-                continue
-            if self._ready_to_recheck():
-                await self._recheck_kept()
+                self._resumed = any((self._resumed, self._kept, self._continuation_work))
                 continue
             backoff = self._backoff_until - asyncio.get_running_loop().time()
             if self._nothing_left() and backoff <= 0:
@@ -544,27 +505,12 @@ class ForegroundRun:
             )
 
     async def _settle_before_handoff(self, tasks: asyncio.TaskGroup) -> bool:
-        if self._ready_to_recheck():
-            await self._recheck_kept()
-            return False
         backoff = self._backoff_until - asyncio.get_running_loop().time()
         if self._foreground_quiet() and backoff <= 0:
             _ = await self._queue_correction()
             return True
         await self._wait_for_change(tasks, backoff if backoff > 0 else DELIVERY_FALLBACK_SECONDS)
         return False
-
-    async def _sample_background_wait(self) -> None:
-        bridge = self._bridge
-        if not isinstance(bridge, BackgroundWaitReporting):
-            return
-        try:
-            _ = await bridge.waiting_on_background(self.fg.turns)
-        except Exception:
-            logger.opt(exception=True).warning(
-                "agent {agent_id}: background work could not be confirmed for EOF settlement",
-                agent_id=self._agent_id,
-            )
 
     def _stall_silence(self) -> float:
         if self._failure is not None or self._foreground_quiet():
@@ -579,36 +525,66 @@ class ForegroundRun:
                 heard = max(heard, floor)
         return now - heard
 
-    # meiva:link agent/graph/docs/harness-foreground.md
-    async def _wait_for_change(self, tasks: asyncio.TaskGroup, timeout: float) -> None:
-        foreground = self.fg
+    async def _confirmed_stall_window(self, foreground: Foreground, accepted: int) -> float | None:
+        if (
+            not foreground.can_wait_on_background
+            or self._settling
+            or self._answered_watermark != accepted
+        ):
+            return None
         budget = max(0.0, self._stall_seconds - self._stall_silence())
-        idle = (
-            foreground.can_wait_on_background
-            and not self._settling
-            and await probe_foreground_idle(
+        if self._direct:
+            proof = await probe_foreground_stall(
+                self._bridge,
+                foreground.turns,
+                self._changed,
+                self._agent_id,
+                accepted_input_watermark=accepted,
+                timeout=budget,
+            )
+            now = self._clock.monotonic()
+            if (
+                proof is None
+                or self.fg is not foreground
+                or self._failure is not None
+                or not current_stall_proof(
+                    proof, self._bridge, foreground.turns, self._accepted_watermark, now=now
+                )
+            ):
+                return None
+            self._last_heard = max(self._last_heard, proof.observed_monotonic)
+            return proof.expires_monotonic - now
+        if (
+            await probe_foreground_idle(
                 self._bridge, foreground.turns, self._changed, self._agent_id, timeout=budget
             )
             and self.fg is foreground
             and self._failure is None
-        )
-        if idle:
+        ):
+            return DELIVERY_FALLBACK_SECONDS
+        return None
+
+    async def _wait_for_change(self, tasks: asyncio.TaskGroup, timeout: float) -> None:
+        foreground = self.fg
+        accepted = self._accepted_watermark
+        window = await self._confirmed_stall_window(foreground, accepted)
+        if window is not None:
+            timeout = min(timeout, window)
             if self._background_probe is None or self._background_probe.done():
-                self._background_probe = tasks.create_task(self._sample_background_wait())
+                self._background_probe = tasks.create_task(
+                    sample_background_wait(self._bridge, self.fg.turns, self._agent_id)
+                )
         else:
             timeout = self.fg.bound_stall_wait(
                 timeout=timeout, silent=self._stall_silence(), stall_seconds=self._stall_seconds
             )
         with suppress(TimeoutError):
             _ = await asyncio.wait_for(self._changed.wait(), timeout)
-        if idle and self.fg is foreground:
+        if window is not None and not self._direct and self.fg is foreground:
             self._last_heard = self._clock.monotonic()
 
     # meiva:note
-    # The invocation may end only when nothing is in flight: no input handed over and unsettled, no turn
-    # running, no event read but not yet written, and none still waiting to be read. A turn the CLI began
-    # on its own while the agent was idle reaches the invocation as events already queued on its
-    # subscription, so an empty `fg` alone does not mean there is nothing to present.
+    # An empty foreground can still have unread events, including a provider-originated turn.
     # meiva:link agent/graph/docs/harness-foreground.md
     def _nothing_left(self) -> bool:
         return self._foreground_quiet() and not self._synthetic
@@ -622,7 +598,12 @@ class ForegroundRun:
     # go back to the front of the pending ones, to be delivered when a session can.
     # meiva:link agent/graph/docs/harness-foreground.md
     async def _take_back(self, batch: Sequence[Handed], keys: frozenset[str] | None) -> None:
-        handed = [entry for entry in batch if keys is None or entry.key in keys]
+        work = self._continuation_work
+        handed = [
+            entry
+            for entry in batch
+            if (keys is None or entry.key in keys) and (work is None or entry.key != work.key)
+        ]
         self._taken_back_for_abort = (*self._taken_back_for_abort, *handed)
         self.fg = self.fg.withdraw(frozenset(h.key for h in handed))
         await requeue_handed(self._ctx, self._agent_id, handed)
@@ -637,13 +618,11 @@ class ForegroundRun:
             self._synthetic[:0] = self._folded.pop(entry.key, ())
 
     # meiva:note
-    # Reserve the head of the inbox, unless a refusal is still backing off. A refusal can be folded in
-    # while the reservation runs; what was just reserved is then handed back unsent, so the refused
-    # inputs keep their place ahead of anything newer.
+    # A refusal can arrive during reservation. Release the unsent reservation to preserve FIFO.
     # meiva:link agent/graph/docs/harness-turn.md
     async def _reserve(self) -> list[ClaimedInbound] | None:
-        rows = await reserve_head_batch(self._ctx, self._agent_id)
-        if asyncio.get_running_loop().time() < self._backoff_until:
+        rows = await reserve_head_batch(self._ctx, self._agent_id, direct=self._direct)
+        if self._stop_requested or asyncio.get_running_loop().time() < self._backoff_until:
             await self._give_back(rows)
             return None
         for item in rows:
@@ -655,45 +634,6 @@ class ForegroundRun:
             self._ctx, self._agent_id, [Handed(row_input_key(r.id, r.payload), r.id) for r in rows]
         )
 
-    def _handed_of(self, item: ClaimedInbound) -> tuple[Handed, str]:
-        messages = prepare_steered_inbound(self._ctx, item)
-        text = render_messages(messages)
-        images, skipped = native_images(messages)
-        if skipped:
-            text = f"{text}\n\n{skipped_images_note(skipped)}"
-        entry = Handed(
-            row_input_key(item.id, item.payload), item.id, human=is_human_wake_item(item)
-        )
-        self._images[entry.key] = images
-        self._inline_image_text.pop(entry.key, None)
-        if images and not skipped:
-            self._inline_image_text[entry.key] = render_messages(messages, inline_images=True)
-        return entry, text
-
-    async def _render(self, rows: Sequence[ClaimedInbound]) -> list[tuple[Handed, str]]:
-        try:
-            return [self._handed_of(item) for item in rows]
-        except Exception:
-            await self._give_back(rows)
-            raise
-
-    # meiva:note
-    # After the CLI compacted its own context, the next input also lists the agent's unanswered questions
-    # (read from the database). An external CLI has no moment before its compaction, so this is the only
-    # place they are shown to it; an agent with none gets no text.
-    # meiva:link base/lm/harness/docs/harness.md
-    async def _compaction_note(self) -> str:
-        if not self._bridge.context_compacted:
-            return ""
-        questions = reinjection_text(
-            await read_agent_open_questions(self._ctx, self._agent_id),
-            source="read from the database, not from your summary",
-        )
-        ongoing = ongoing_context(self._ctx, self._agent_id)
-        return "\n\n".join(
-            filter(None, (questions, ongoing, ONGOING_COMPACT_REMINDER if ongoing else ""))
-        )
-
     def _begin_delivery(self, handed: Sequence[Handed]) -> None:
         if not self.awaiting_reply:
             self.protocol.has_delivered_output = False
@@ -701,53 +641,115 @@ class ForegroundRun:
         self.fg = self.fg.hand(tuple(handed))
         self._last_heard = self._clock.monotonic()
 
+    async def _submit(self, inputs: Sequence[HarnessInput], *, compaction_note: str = "") -> None:
+        bridge = self._bridge
+        if self._stop_requested:
+            raise HarnessNotDeliveredError("a durable interrupt has stopped new submissions")
+        if self._direct and isinstance(bridge, RuntimeSession):
+            batch = SubmissionBatch(tuple(inputs), self._accepted_watermark)
+            await bridge.submit(batch, compaction_note=compaction_note)
+        else:
+            await bridge.deliver(inputs, compaction_note=compaction_note)
+
     async def _deliver_ready(self) -> bool:
-        if asyncio.get_running_loop().time() < self._backoff_until:
+        if self._stop_requested or asyncio.get_running_loop().time() < self._backoff_until:
             return False
+        if self._continuation is not None:
+            entry, prompt = self._continuation
+            self._continuation = None
+            work = self._continuation_work
+            if work is None:
+                raise RuntimeError("continuation has no durable dispatch record")
+            if not await dispatch_continuation(self._ctx, self._agent_id, work):
+                await self._recheck_kept()
+                return True
+            self._prompts[entry.key] = prompt
+            self._begin_delivery([entry])
+            try:
+                await self._submit([HarnessInput.of(entry.key, prompt)])
+            except HarnessNotDeliveredError as exc:
+                if exc.keys is None or entry.key in exc.keys:
+                    await record_continuation_receipt(
+                        self._ctx,
+                        self._agent_id,
+                        work,
+                        turn=None,
+                        generation=self.fg.generation,
+                        not_written=True,
+                    )
+                    self.fg = self.fg.withdraw(frozenset((entry.key,)))
+                    self._continuation_work = None
+                raise
+            return True
         reserved = await self._reserve()
         if reserved is None:
             return False
         rows = recovery_notes_first(reserved)
         synthetic, self._synthetic = self._synthetic, []
-        rendered = await self._render(rows)
-        plan = plan_wake(
-            synthetic,
-            [
-                (entry, text, is_passive(row))
-                for row, (entry, text) in zip(rows, rendered, strict=True)
-            ],
-            self._images,
-            inline_image_text=self._inline_image_text,
-            hook_notes_key=HOOK_NOTES_KEY,
-        )
-        handed, inputs, settled_now, group = (
-            list(plan.handed),
-            list(plan.inputs),
-            list(plan.settled_now),
-            plan.group,
-        )
+        try:
+            plan = render_wake(self._ctx, rows, synthetic)
+        except Exception:
+            await self._give_back(rows)
+            raise
+        return await self._deliver_plan(rows, plan)
+
+    async def _accept_plan(self, plan: WakePlan) -> None:
+        if self._direct:
+            for entry in plan.handed:
+                watermark = await mark_input_group(
+                    self._ctx, self._agent_id, entry.row_ids, entry.key, direct=True
+                )
+                self._reply_watermarks.submitted[entry.key] = watermark
+                self._accepted_watermark = max(self._accepted_watermark, watermark)
+        elif (group := plan.group) is not None:
+            _ = await mark_input_group(self._ctx, self._agent_id, group.row_ids, group.key)
+
+    async def _deliver_plan(self, rows: Sequence[ClaimedInbound], plan: WakePlan) -> bool:
+        handed, inputs = plan.handed, list(plan.inputs)
         self._prompts.update(plan.prompts)
         if plan.folded:
-            self._folded[plan.handed[0].key] = plan.folded
-        if not handed and not settled_now:
+            self._folded[handed[0].key] = plan.folded
+        if not handed and not plan.settled_now:
             return False
-        if settled_now:
-            await commit_handed(self._ctx, self._agent_id, settled_now)
+        if plan.settled_now:
+            await commit_handed(self._ctx, self._agent_id, plan.settled_now)
             self._inbound_committed()
         await requeue_handed(self._ctx, self._agent_id, plan.held)
         if not handed:
             return True
-        compaction_note = await self._compaction_note()
+        compact = (
+            await compaction_note(self._ctx, self._agent_id)
+            if self._bridge.context_compacted
+            else ""
+        )
+        if (
+            self._direct
+            and rows
+            and handed[0].row_ids
+            and not self._unsettled()
+            and not self.fg.turns
+        ):
+            inputs[0] = await prepare_prompt(
+                self._ctx, self._agent_id, rows, inputs[0], compacted=self._bridge.context_compacted
+            )
+        await self._accept_plan(plan)
+        await self._deliver_inputs(handed, inputs, compaction_note=compact)
+        return True
+
+    async def _deliver_inputs(
+        self, handed: Sequence[Handed], inputs: Sequence[HarnessInput], *, compaction_note: str
+    ) -> None:
         self._begin_delivery(handed)
-        if group is not None:
-            await mark_input_group(self._ctx, self._agent_id, group.row_ids, group.key)
         self._projector.post(
             partial(self._projector.sink.note_input_keys, [item.key for item in inputs])
         )
         try:
-            await self._bridge.deliver(inputs, compaction_note=compaction_note)
+            await self._submit(inputs, compaction_note=compaction_note)
         except HarnessNotDeliveredError as exc:
             await self._take_back(handed, exc.keys)
+            if isinstance(self._bridge, HarnessBridge) and self._bridge.auth_retirement_pending:
+                self._handoff_after_requeue = True
+                return
             raise
         except (HarnessClosedError, HarnessSetupError, ModelInterruptedError):
             raise
@@ -756,19 +758,25 @@ class ForegroundRun:
                 f"{self._ctx.harness.value} could not take the input: {exc}"
             ) from exc
         self._last_heard = self._clock.monotonic()
-        return True
 
     # meiva:note
     # What the harness stored itself is waited for only while there is something that makes it deliver:
     # once the recovery turn is over and every other input is settled, what is still missing is asked
     # about once more instead of waited for.
     def _ready_to_recheck(self) -> bool:
+        if (
+            self._continuation_work is not None
+            and self._continuation is None
+            and self._clock.now() >= self._continuation_work.deadline
+        ):
+            return True
         return (
-            any(h.key in self._kept for h in self.fg.handed)
+            bool(self._continuation_work or any(h.key in self._kept for h in self.fg.handed))
             and self._resumed
             and not self._synthetic
             and not self._settling
             and not self.fg.turns
+            and (self._subscription is None or not self._subscription.unread)
             and all(h.key in self._kept for h in self.fg.handed)
         )
 

@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 from base import telemetry
 from base.agents.birth.creation_identity import record_creation_snapshot, recover_birth
 from base.agents.birth.fork_source import (
+    LEGACY_PROVIDER_FORK_PREFIX,
     ExternalForkSource,
     external_fork_birth_applied,
     fork_placement,
@@ -25,6 +26,8 @@ from base.agents.inbox.insert import insert_spawn_prompt_in_transaction
 from base.agents.incarnation.visibility import hide_at_birth
 from base.agents.labels import spawn_prompt_with_label
 from base.agents.model.birth_config import (
+    EXTERNAL_PREPARATION_BIRTH_VERSION,
+    EXTERNAL_PREPARATION_BIRTH_VERSION_KEY,
     HARNESS_MODEL_SELECTION_KEY,
     HARNESS_MODEL_SELECTION_VERSION,
     resolve_birth_config,
@@ -306,6 +309,9 @@ def _resolve_birth_overlay(
         raise InvalidModelConfig(str(exc)) from exc
     if harness_enum is not Harness.MEIVA:
         birth_config[HARNESS_MODEL_SELECTION_KEY] = HARNESS_MODEL_SELECTION_VERSION
+        birth_config[EXTERNAL_PREPARATION_BIRTH_VERSION_KEY] = EXTERNAL_PREPARATION_BIRTH_VERSION
+    else:
+        birth_config.pop(EXTERNAL_PREPARATION_BIRTH_VERSION_KEY, None)
     return config, birth_config
 
 
@@ -323,10 +329,8 @@ def _insert_fork_history(
             copy_checkpoint_chain(cur, fork_from, fork_checkpoint, new_id)
         # meiva:note
         # An external harness agent's conversation is its CLI session, which the new
-        # agent clones on its first start. The graph checkpoints of the source hold no
-        # conversation (and may sit mid-turn, with a pending input), so they are not
-        # copied: the fork starts a fresh graph and reads its timeline from the cloned
-        # CLI record once started.
+        # agent clones on its first start. The child reads its timeline from the
+        # cloned CLI record and does not copy checkpoint state from the source.
         # meiva:link base/lm/harness/docs/fork.md
         # The copied history reads as the source agent's identity to the new
         # process. INSERT a kind='fork' lifecycle inbound in THIS transaction
@@ -385,7 +389,7 @@ def _insert_meta(
         json.dumps(config) if config else None,
         json.dumps(birth_config, sort_keys=True),
     )
-    if external_fork is not None:
+    if external_fork is not None and expanded:
         return query_one(
             conn,
             _LaunchAttemptRow,
@@ -400,6 +404,24 @@ def _insert_meta(
                 external_fork.placement.harness,
                 external_fork.placement.machine,
                 external_fork.locator,
+            ),
+        )
+    if external_fork is not None:
+        return query_one(
+            conn,
+            _LaunchAttemptRow,
+            "INSERT INTO agents_meta (id, spawner, born_spawner, fork_source_agent_id, "
+            "fork_source_checkpoint_id, status, machine, harness, config_overlay, birth_config, "
+            "last_launch_attempt_id) VALUES (%s,%s,%s,%s,"
+            "%s || jsonb_build_array(gen_random_uuid(), %s::text, %s::text)::text,"
+            "'idling',%s,%s,%s::jsonb,%s::jsonb,gen_random_uuid()) "
+            "RETURNING last_launch_attempt_id",
+            (
+                *common[:4],
+                LEGACY_PROVIDER_FORK_PREFIX,
+                external_fork.placement.machine,
+                external_fork.locator,
+                *common[5:],
             ),
         )
     row = query_one(
@@ -422,14 +444,17 @@ def _validate_external_source(
     source_id: int | None,
     harness: str,
     source: ExternalForkSource,
-    *,
-    expanded: bool,
+    target_machine: str,
 ) -> None:
-    if not expanded or source_id is None:
-        raise ForkSourceEmpty("external fork birth requires the applied forward migration")
+    if source_id is None or not source.locator:
+        raise ForkSourceEmpty("external fork birth requires a verified provider source")
     if harness not in (Harness.CLAUDE_CODE, Harness.CODEX):
         raise ForkHarnessMismatch("a provider session locator requires an external fork harness")
-    if source.placement != fork_placement(conn, source_id):
+    if (
+        source.placement.machine != target_machine
+        or source.placement.harness != harness
+        or source.placement != fork_placement(conn, source_id)
+    ):
         raise ForkHarnessMismatch(f"fork source agent {source_id} changed placement or harness")
 
 
@@ -485,7 +510,7 @@ def insert_agent_birth(
     born_harness = resolve_birth_harness(cur, harness, fork_from, spawner=spawner, machine=machine)
     expanded = fork_from is not None and external_fork_birth_applied(conn)
     if external_fork is not None:
-        _validate_external_source(conn, fork_from, born_harness, external_fork, expanded=expanded)
+        _validate_external_source(conn, fork_from, born_harness, external_fork, target_machine)
     new_id = _insert_agent_identity(conn, label)
     config, birth_config = _resolve_birth_overlay(
         cur,

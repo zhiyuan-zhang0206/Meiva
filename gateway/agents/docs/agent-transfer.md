@@ -58,7 +58,8 @@ decision, both runners retain what they have and a retry uses the same key.
    workspace exists. Import pulls the framed `MEIVA_WS_V1` bundle through the
    gateway, checks its digest against the sealed source export, extracts it in
    ticket-specific staging and verifies the extracted tree against the
-   manifest. For declared Codex SQLite rows, staging verifies the destination's
+   manifest. The manifest also binds any machine-local External preparation
+   journal by agent, epoch and file digest. For declared Codex SQLite rows, staging verifies the destination's
    primary keys and writable columns and commits the relocated writes in a
    temporary SQLite snapshot so that deferred foreign keys are checked. The
    runner holds a write reservation on the live store while taking the snapshot.
@@ -75,7 +76,8 @@ decision, both runners retain what they have and a retry uses the same key.
 4. Under the target claim, promote checks the local generation and the staged
    digest. A durable local journal tracks the workspace swap and restored
    harness components. The runner backs up an existing active workspace under
-   this ticket, verifies the replacement, and restores carried registry and
+   this ticket, verifies the replacement, and restores the preparation journal
+   and carried registry and
    provider data, including Codex rollout, index and SQLite session data. Each
    declared Codex history table replaces the transferred session's rows and
    verifies the resulting row set. Deletes precede inserts because Codex's

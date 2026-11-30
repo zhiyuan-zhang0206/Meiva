@@ -1,0 +1,4 @@
+exports = ["control", "external", "turn_stamp.py"]
+
+[uses]
+"external" = ["control", "turn_stamp.py"]

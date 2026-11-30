@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import os
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -317,6 +317,18 @@ def _seed_conversation(db_conn: psycopg.Connection) -> int:
     return agent_id
 
 
+@pytest.fixture
+def source_with_prod_roles(db_conn: psycopg.Connection) -> Iterator[None]:
+    try:
+        _grant_prod_roles(db_conn)
+        yield
+    finally:
+        db_conn.rollback()
+        with db_conn.transaction():
+            _ = db_conn.execute("DROP TABLE IF EXISTS public.adhoc_admin_owned")
+
+
+@pytest.mark.usefixtures("source_with_prod_roles")
 @pytest.mark.skipif(
     not restore_drill.has_pg_tool("pg_dump", home=meiva_home()), reason="needs native pg_dump"
 )
@@ -333,7 +345,6 @@ def test_run_drill_restores_an_encrypted_artifact_into_throwaway_postgres(
     # The test DB carries the prod role set (meiva_main / meiva_runner / grafana_ro / zzy with
     # grants, plus a zzy-owned ad-hoc table) so the dump exercises the same restore path that failed
     # in production on 2026-08-27 and 2026-09-21.
-    _grant_prod_roles(db_conn)
     with db_conn.cursor() as cur:
         cur.execute(
             "SELECT rolname, rolcanlogin FROM pg_roles WHERE rolname = ANY(%s) ORDER BY rolname",

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from services.agent_runner.agent_host.invocation.failure_shapes import (
+from services.agent_runner.agent_host.lifecycle.context_driver.failure_shapes import (
     cleanup_failure,
     sole_invocation_error,
 )

@@ -27,7 +27,6 @@ from typing import Protocol, Self
 from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
 from base.agents.context.external_attachment.identity import AttachmentCodec, IdentitySource
-from base.agents.context.external_attachment.state_schema import BaseAgentState
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.log import logger
 from base.telemetry import Event
@@ -79,8 +78,10 @@ def _deliver_telemetry_before_detach(*, clients: _TelemetryClients) -> None:
         )
 
 
-class ExternalAttachment:
-    def __init__(self, *, identity: IdentitySource, codec: AttachmentCodec[BaseAgentState]) -> None:
+class ExternalAttachment[StateT]:
+    def __init__(
+        self, *, identity: IdentitySource, codec: AttachmentCodec[StateT] | None = None
+    ) -> None:
         self.identity = identity
         self._codec = codec
         self._closed = False
@@ -90,8 +91,8 @@ class ExternalAttachment:
         self._prior_context: MeivaContext | None = None
         self._bound = False
         self._own_clients: ClientSet | None = None
-        self._state_cls: type[BaseAgentState]
-        self._state: BaseAgentState | None = None
+        self._state_cls: type[StateT]
+        self._state: StateT | None = None
 
     def open(self, prior_context: MeivaContext | None) -> None:
         self._prior_context = prior_context
@@ -108,9 +109,17 @@ class ExternalAttachment:
 
     def _initialize(self) -> None:
         self._prepare()
-        state, overlay, birth = self._codec.load_snapshot(self.identity.agent_id())
+        if self._codec is not None:
+            state, overlay, birth = self._codec.load_snapshot(self.identity.agent_id())
+            self._resolve_config(overlay, birth)
+            self._load_plugin_state(state, self._codec)
+        self._validate()
+        self._open_event_participant()
+        if self._state is not None:
+            self._set_state(self._state)
+
+    def _load_plugin_state(self, state: StateT, codec: AttachmentCodec[StateT]) -> None:
         self._state_cls = type(state)
-        self._resolve_config(overlay, birth)
         lease = self.identity.require()
         applied = self._applied_version(state, lease)
         deltas = lease["plugin_delta"]
@@ -119,13 +128,8 @@ class ExternalAttachment:
         for encoded in deltas[applied:]:
             if not is_object_dict(encoded):
                 raise TypeError("an external lease plugin delta entry must be an object")
-            self._codec.apply_plugin_delta(
-                state, self._codec.decode_plugin_delta(encoded, self._state_cls)
-            )
-        self._validate()
-        self._open_event_participant()
+            codec.apply_plugin_delta(state, codec.decode_plugin_delta(encoded, self._state_cls))
         self._state = state
-        self._set_state(state)
 
     def _prepare(self) -> None:
         raise NotImplementedError
@@ -135,13 +139,13 @@ class ExternalAttachment:
     ) -> None:
         raise NotImplementedError
 
-    def _applied_version(self, _state: BaseAgentState, lease: Mapping[str, object]) -> int:
+    def _applied_version(self, _state: StateT, lease: Mapping[str, object]) -> int:
         applied = lease["applied_version"]
         if not isinstance(applied, int):
             raise TypeError(f"an external lease applied_version must be an int: {applied!r}")
         return applied
 
-    def _set_state(self, state: BaseAgentState) -> None:
+    def _set_state(self, state: StateT) -> None:
         raise NotImplementedError
 
     def _state_update(self) -> object:
@@ -160,8 +164,10 @@ class ExternalAttachment:
         with self._call_lock:
             self._closing = True
 
-    def native_snapshot(self) -> BaseAgentState:
+    def native_snapshot(self) -> StateT:
         self._validate()
+        if self._codec is None:
+            raise RuntimeError("this attachment has no Native state")
         snapshot, _overlay, _birth = self._codec.load_snapshot(self.identity.agent_id())
         return snapshot
 
@@ -185,6 +191,8 @@ class ExternalAttachment:
         if self._closing and not allow_closing:
             raise RuntimeError("external attachment is closing")
         self._validate()
+        if self._codec is None:
+            return
         raw_update = self._state_update()
         if not is_object_dict(raw_update):
             raise TypeError("external plugin state update must be a dict")

@@ -12,9 +12,9 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from agent.graph.prompt.capabilities import RecallCandidate
 from agent.graph.recall.skill_recall import peer_gate_passes, recall_skills
 from agent.messages import InboundTimes, inbound_message
+from agent.preparation.prompt.capabilities import RecallCandidate
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices

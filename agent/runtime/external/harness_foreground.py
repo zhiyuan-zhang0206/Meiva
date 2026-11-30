@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 
-from agent.graph.claim.harness_render import fit_input_images, skipped_images_note
+from agent.runtime.external.harness_render import fit_input_images, skipped_images_note
 from base.agents.messages.reply_intent import parse_reply_visibility
 from base.lm.harness import (
     AssistantText,
@@ -29,6 +29,8 @@ from base.lm.harness import (
     ReasoningDelta,
     ReasoningText,
     Reconciliation,
+    SessionFailed,
+    StreamEnd,
     TextBlock,
     TextDelta,
     ToolResult,
@@ -114,8 +116,8 @@ Settlement = Commit | Requeue
 #   `ReasoningDelta`, `ReasoningText`) re-arms `awaiting_reply_turns` so multi-step turns that emit
 #   commentary before tools never lose the stall watchdog;
 # - a non-empty `AssistantText` clears `awaiting_reply_turns` and marks `replied_turns` only when
-#   `turn_id` is open and no unacknowledged `handed` input is in flight (isolating old replies from
-#   concurrently steered inputs);
+#   `turn_id` is open, no `handed` input is in flight and the caller proved this reply covers
+#   the turn's latest accepted input;
 # - `can_wait_on_background` records reply settlement. The stall and EOF paths use it together
 #   with their respective live adapter evidence.
 @dataclass(frozen=True, slots=True)
@@ -172,7 +174,9 @@ class Foreground:
     def withdraw(self, keys: frozenset[str]) -> Foreground:
         return replace(self, handed=tuple(h for h in self.handed if h.key not in keys))
 
-    def on_event(self, event: BridgeEvent) -> tuple[Foreground, tuple[Settlement, ...]]:
+    def on_event(
+        self, event: BridgeEvent, *, reply_current: bool = True
+    ) -> tuple[Foreground, tuple[Settlement, ...]]:
         if self.is_stale(event):
             return self, ()
         match event:
@@ -201,7 +205,7 @@ class Foreground:
                 | ReasoningText(turn_id=turn_id)
             ):
                 return self._rearm(turn_id), ()
-            case AssistantText(turn_id=turn_id, text=text) if text.strip():
+            case AssistantText(turn_id=turn_id, text=text) if text.strip() and reply_current:
                 return self._mark_replied(turn_id), ()
             case InputRejected(key=key, reason=reason):
                 return self._settle(key, lambda h: Requeue(h, reason))
@@ -262,6 +266,8 @@ def event_generation(event: BridgeEvent) -> int | None:
             | InputLost(generation=generation)
             | TurnStarted(generation=generation)
             | TurnCompleted(generation=generation)
+            | AssistantText(generation=generation)
+            | SessionFailed(stream_end=StreamEnd(generation=generation))
             | InterruptConfirmed(generation=generation)
         ):
             return generation
@@ -285,21 +291,23 @@ class Reconciled:
 
 
 def plan_reconciliation(
-    handed: Sequence[Handed], answers: Mapping[str, Reconciliation]
+    handed: Sequence[Handed], answers: Mapping[str, Reconciliation], *, direct: bool = False
 ) -> Reconciled:
     missing = [h.key for h in handed if h.key not in answers]
-    if missing:
+    if missing and not direct:
         raise ValueError(f"the harness gave no reconciliation answer for {missing}")
     commit: list[Handed] = []
     requeue: list[Handed] = []
     keep: list[Handed] = []
     unknown: list[Handed] = []
     for entry in handed:
-        match answers[entry.key]:
+        match answers.get(entry.key, Reconciliation.UNKNOWN):
             case Reconciliation.IN_CONTEXT:
                 commit.append(entry)
-            case Reconciliation.NOT_FOUND:
+            case Reconciliation.NOT_FOUND if not direct:
                 requeue.append(entry)
+            case Reconciliation.NOT_FOUND:
+                unknown.append(entry)
             case Reconciliation.PERSISTED_UNDELIVERED:
                 keep.append(entry)
             case Reconciliation.UNKNOWN:

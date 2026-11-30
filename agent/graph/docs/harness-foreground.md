@@ -4,7 +4,7 @@ One path hands inbox rows to an external harness, idle or mid-turn. The head of 
 notes and heartbeats, contiguous, stopping before the first row of any other kind) is reserved as `claimed`,
 rendered, and handed to the engine with `deliver()` after the invocation has subscribed to the session's
 events. Whether the harness starts a turn for it or the running turn absorbs it is the harness's decision; the
-graph learns what happened only from events. Control kinds (restart, terminate, interrupt, resurrect, fork,
+foreground driver learns what happened from provider events. Control kinds (restart, terminate, interrupt, resurrect, fork,
 compaction) are barriers: nothing behind one is delivered until the claim has dispatched it, and nothing is
 delivered at all while a restart or terminate is pending. A batch made only of passive notes is not handed
 over: it waits and goes along with the next input that is not passive. That holds after the empty rows settle too: a
@@ -38,7 +38,7 @@ the row. The next `harness_turn` invocation makes the next delivery attempt, so 
 at a turn boundary is asked once per run rather than in an in-process loop. Settlement is per input (a wake's rows are one input): a delivery of several
 inputs may be partly in context and partly returned.
 
-The graph invocation (`harness_turn`) stays for as long as there is something to settle: it ends only when no
+The hosted foreground driver stays for as long as there is something to settle: it ends only when no
 input is handed over and unsettled and no turn is running. Claude Code runs an input that missed the last
 tool boundary as a turn of its own about a second after the original turn, so the invocation is still there
 when that input's ACK 2 arrives; there is no window in which an acknowledgement has nobody to write it. New
@@ -66,12 +66,12 @@ so a message followed by a stop is delivered first and the stop is taken when it
 failure of the invocation first gives every input handed over an explicit outcome (reconciled, or consumed as unconfirmed, as below)
 and then raises.
 
-An interrupt targets the foreground. The graph continues reading activity until the
+An interrupt targets the foreground. The driver continues reading activity until the
 executor reports the terminal outcome. A normal finish that races an interrupt
 remains a normal finish. The interrupt request does not retire a healthy session
 or stop independent background work. A provider that lacks scoped cancellation
 reports it as unavailable and the foreground continues. Restart and terminate
-remain separate lifecycle commands and can still interrupt a graph invocation.
+remain separate lifecycle commands and can still interrupt a hosted foreground.
 
 ## Inputs handed over and never acknowledged
 
@@ -80,8 +80,8 @@ its context. Such a row is delivered again only when the harness's own durable r
 Codex's rollout, Antigravity's message-queue files) shows it is not there, and nothing is guessed when the record
 cannot tell. Re-delivering a row the record already holds would not be a harmless duplicate: Claude Code drops a
 user message whose uuid its session already holds, after echoing it (see [halted turns](#halted-turns) below). `bridge.reconcile(keys)` reads the record once and answers, per
-input, `IN_CONTEXT`, `PERSISTED_UNDELIVERED`, `NOT_FOUND` or `UNKNOWN`; `plan_reconciliation` (pure, in
-`claim/harness_foreground.py`) turns the answers into one decision per input:
+input, `IN_CONTEXT`, `PERSISTED_UNDELIVERED`, `NOT_FOUND` or `UNKNOWN`. The standalone Graph compatibility
+path interprets those answers as follows:
 
 | Record says | The row |
 |---|---|
@@ -92,32 +92,46 @@ input, `IN_CONTEXT`, `PERSISTED_UNDELIVERED`, `NOT_FOUND` or `UNKNOWN`; `plan_re
 | no record exists (no session record, file gone) | consumed as unconfirmed (event `harness_reconcile_failed`) |
 | a record exists but could not be read (I/O, an interface change) | stays `claimed` and the error propagates; the next wake reconciles again |
 
-Antigravity reads ACP delivery receipts from the conversation transcript and retains the legacy
-queue reader for inputs already stored by older sessions. An absent receipt has an unknown outcome.
-The JSONL readers skip an unterminated partial final line and surface malformed complete lines as errors.
+The hosted External runtime settles inputs from provider-native keys or a receipt
+bound to the original transport request and session. An acknowledgement can
+only invalidate timers observed before that request, so a terminal receipt
+preserves timers created while its prompt was running. Claude Code echoes its
+client message UUID and Codex reports the client ID on the parent user item.
+Antigravity's native queue payload and read index establish receipt and delivery.
+A successful ACP response establishes context only for its own request. The
+transcript's legacy explicit key marker can confirm old input delivery when the
+source is intact. Text/media matches, offsets and the old sidecar's heuristic
+bindings may help render history. Those matches carry no delivery or output
+authority.
 
-There are two entry points, both in `ForegroundRun`:
+A claimed hosted input with an indeterminate result retains its original key
+and reconciliation status. The result of a complete record scan that omits a
+key, or a sealed segment that contains no output, is insufficient to create a
+replacement. An explicit transport refusal or proven unwritten input may be
+sent again. A halted turn preserves every confirmed input and records the
+breaker alongside any proven handbacks. The compatibility Graph path retains
+its existing verdict treatment until retired.
 
-- **A run that fails or is interrupted** (`retire_unconfirmed`). It retires the session first, so a CLI that
-  still held an input in a queue of its own cannot take it later and "not found" is final; then it reconciles
-  the inputs it had handed over. When the session cannot be retired the record is not asked and the inputs are
-  consumed as unconfirmed.
-- **The start of a run** (`_adopt_claimed`). After the session is up (resumed, with a higher generation), every
-  claimed deliverable row that this run did not hand over is an orphan of an earlier process (a crash, an abort,
-  a host restart) and is reconciled before anything new is delivered. The claim also enters the turn for such
-  an orphan when the queue is empty, and the host's pending scan wakes an idling external agent that holds one,
-  so a message is not stranded until the next one arrives.
+On an Antigravity queue receipt, the hosted writer freezes the original cohort
+and stores one independent stdin continuation under its own key and attempt.
+Its journal sits on one original inbound row, with the continuation reference
+on the rest of the cohort. The old and expanded schemas share this payload
+contract. The scanner and foreground loader use the same ready predicate. The
+host takes custody using the active owner fence, changes `planned` to
+`dispatching`, then writes the synthetic prompt. Explicit unwritten evidence
+can return that same attempt to `planned`. Lost receipts leave the attempt in
+`dispatching` or `unknown` until the next evidence check. The original payloads
+stay in the provider queue throughout.
 
-What the agent is told. An input settled as in the context lost the turn it was in with the process, and the
-harness will not continue it by itself, so a recovery input is added (`reconciled-resume-<id>`: the process was
-restarted and the turn was interrupted, continue), unless another recovery input (a restart or resurrect note, a
-harness switch's `context-reset-…`) is already on its way. It is also what makes an adopted Antigravity input
-arrive: agy delivers its queue before the next stdin input, and the trajectory poll can only attribute that
-input to a turn while one of ours is running. Once that turn is over and every other input is settled, an adopted
-input that has still not appeared is asked about once more: gone means `NOT_FOUND` (back to the queue, delivered
-in this run), still stored means it stays claimed and is marked `harness_reconcile_deferred`, so neither the claim
-nor the pending scan wakes the agent for it again; the next run that starts reconciles it once more (and settles
-it if it is in the context by then).
+A terminal or closed stream can trigger the final check. The normal foreground
+stall budget also bounds the recovery deadline so a new owner can discover and
+recheck an ambiguous dispatch with an empty inbox. The final check writes the
+original verdicts and one `checked` seal in the same transaction. Claimed
+inputs still waiting or unproven keep their original key without another
+automatic continuation. When the record later changes, record recovery stages
+a check of the original attempt in the transaction advancing the source cursor.
+That check stays visible to the cold inbox scanner until the owner can settle
+the attempt or defer it again.
 
 Order after a restart: the recovery input (`control-…`, `context-reset-…`, hook notes, `reconciled-resume-…`) is
 the front of the first batch, then the rows in their original queue order, returned ones included; a pending
@@ -147,19 +161,19 @@ is not detected; the facts above are the whole protection, and no process regist
 A harness turn that runs out of quota or stalls halts the agent. The foreground
 watchdog measures `harness_turn_stall_seconds` (default 900 seconds) from the last
 harness event or input handover. Events being written or waiting to be read count
-as progress. The graph invocation owns this deadline because the host's progress
+as progress. The external foreground driver owns this deadline because the host's progress
 tick measures host custody and `harness_turn` is exempt from the node stall probe.
 
 The live adapter can suspend the stall clock when every open turn has delivered
 an `AssistantText` reply and the foreground planner is idle
 (`ForegroundIdleReporting.foreground_idle()`). Antigravity samples the parent
 trajectory. An unavailable sample, a running planner or an unanswered input
-keeps the watchdog armed. The graph bounds the probe by the remaining stall
+keeps the watchdog armed. The driver bounds the probe by the remaining stall
 budget and checks elapsed silence after an inbound wake preempts the probe.
 A declared timer may extend the silence floor until the current input wave has
 a reply. Steer starts a fresh wave and releases the previous timer floor.
 
-For clean EOF settlement of an open turn, the graph requires a matching settled
+For clean EOF settlement of an open turn, the driver requires a matching settled
 reply, normal ACP EOF, exit code 0, and the adapter's still-valid confirmation
 of parked work at stream closure. Antigravity binds that confirmation to the
 process generation, prompt request, activity epoch and expiry. Foreground
@@ -170,28 +184,18 @@ Claude Code and Codex close turns with `TurnCompleted` and keep the watchdog
 armed while a turn is open. Idle TTL and LRU eviction read the session's
 independent [background work inventory](../../../base/lm/harness/docs/background-work.md).
 
-Both settle the same way (`harness_turn.py::_settle_halted_turn`, `harness_inbox.py::settle_halted_turn`): the
-session is retired (a stalled CLI cannot act on the inputs later), the turn's unanswered rows, those already marked
-done by an echo included, go back to `pending` with their handback counted (`harness_quota_retries` in the payload),
-and the recovery breaker halts the agent in the same transaction with the reason `quota_exhausted` or `turn_stalled`.
-The turn's Error event and the harness anomaly (`harness_quota_exhausted` / `harness_turn_stalled`)
-carry the failing turn's details. Grafana alerts on these events and on the delivery watchdog's
-fleet sample while a halt persists. `meiva agents ls` and `meiva agents get` show the current
-reason. Explicit operator restart or resurrection clears the halt before waking the agent. A new chat
-resumes the agent (`breaker.py::admit_pending_wake`); the handed-back rows ride with it. A stall or quota abort after
-the current input wave already delivered partial output (`has_delivered_output`) never requeues those side-effecting
-rows (`requeued_inbound_ids=()`) and still finishes flushing the timeline and trips the recovery breaker before
-raising `HarnessTurnHaltedError` (never stamping `last_turn_fatal_at` for the corpse reaper). Before requeuing any
-input when `has_delivered_output` is `False`, `harness_turn` also inspects the harness's persisted transcript record
-(single source of truth) backwards up to 4 MiB: any input whose `HumanInput` row is already followed by non-empty
-`AgentText` or `ToolCall` entries is never requeued (remaining `done`, or committed via
-`commit_reconciled` if still `claimed`, with a final timeline sink flush and `after_output=True` when nothing remains
-to requeue). Only inputs with no subsequent assistant text or tool call in the persisted transcript are safely
-handed back to `pending`. When an adapter knows
-an open turn in the current input wave is legitimately silent (for example, Antigravity's explicit timed
-`schedule(DurationSeconds=...)` tool called before any reply), `TurnEngine.silence_floor_monotonic()` supplies the
-per-turn monotonic floor so the foreground stall watchdog waits until past the timer's due time without reaching
-into any adapter's tools.
+The hosted halt reducer records the breaker and returns only inputs with transport
+proof of refusal or non-delivery. Verified context or output retains the original
+attempt. Indeterminate input stays claimed for reconciliation. The compatibility
+Graph path retains its former bounded transcript lookup and handback semantics.
+A handback preserves the previous key and gives the next attempt a new one.
+The turn's Error event and the harness anomaly (`harness_quota_exhausted` /
+`harness_turn_stalled`) carry the failure details. Grafana alerts on these events
+and on the delivery watchdog's fleet sample while a halt persists. Operator
+recovery and new user input enter through the recovery breaker. An adapter can
+give the stall watchdog a per-turn monotonic silence floor through
+`TurnEngine.silence_floor_monotonic()`. Antigravity exposes this floor when a
+verified provider schedule permits a quiet interval.
 
 A handed-back row is handed over again under a new key, `inbound-<id>-handback-<n>`
 (`base/agents/messages/harness_input_key.py`). Its first key is in the harness's record already, and Claude Code
@@ -203,6 +207,29 @@ on it (`harness_handed_keys`), so the timeline still finds the row under the ear
 
 Parent: [Harness turn](harness-turn.md).
 
+## Hosted provider handoff
+
+The inbox records a before-send reservation and then the actual provider input key under
+the lease. The PostgreSQL transaction ID allocated after the owner lock is the accepted
+watermark, so concurrent inbound row IDs and wall time do not set the order. The
+transport receives this cut before writing. Reconciliation can release a reservation
+whose send never started, keep a provider-owned queue entry, or preserve an unknown
+attempt. A separate, deterministic stdin continuation for a persisted cohort is
+fenced in its original inbox rows before dispatch.
+
+An Antigravity planner probe protects the same front-end slot only inside its original
+observation window for the current generation, turn and accepted cut. A reply cut
+clears on steer. The provider timer silence floor, clean EOF evidence and resident
+background custody are independently sampled. The slot remains held while the
+foreground proof applies.
+
+A foreground stop joins the original provider cancellation report even when a terminal
+event arrives first. Observed remaining processes trigger retirement, and authentication
+rejection records the durable recovery breaker independently of provider retirement.
+A handback after a halt requires independent proof that the provider could not
+have executed the original input. The inspector uses bounded input-keyed provider
+records. An unverifiable or oversized segment remains indeterminate.
+
 ## Timeline visibility
 
 All external harnesses read their timelines directly from the CLI's record
@@ -210,3 +237,16 @@ All external harnesses read their timelines directly from the CLI's record
 `inbound_messages` (`commit_handed`, `commit_reconciled`); no database timeline rows are written. Synthetic
 inputs that no inbox row names (a context reset, a recovery note, a visibility correction) are sent to the CLI
 without appearing as standalone user rows on the timeline.
+
+A hosted foreground reply covers the input cohort named by its opening turn
+and observed in context. An unanchored reply arriving after another input
+joins that turn preserves the last proven answered watermark. A provider can
+bind such a reply to explicit in-context input keys and the original process
+generation. An older generation's watermark and EOF observations are ignored.
+
+The interrupt watcher claims the original command and records its target
+before requesting a provider stop. The command completes on a matching terminal
+with an observed, settled foreground tree, or on proven isolation. A pending
+isolation check survives owner handoff. Cancel reports retain process identities
+and sweep results with command lines removed. Nonzero exits and unknown stream
+end causes are recorded as failures even after an interrupted terminal.

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 
@@ -14,18 +12,8 @@ from base.paths import workspace_dir
 from .preparation import (
     TO_DO_BETTER_FILENAME as TO_DO_BETTER_FILENAME,
 )
-from .preparation import (
-    self_evolution_compact_reminder,
-)
-
-
-# meiva:note
-# Seeding creates only a missing file and never overwrites one: a lesson recorded in an earlier session survives every restart.
-# meiva:link meiva_builtins/plugins/meiva_self_evolution/README.md
-def ensure_to_do_better(workspace: Path) -> None:
-    path = workspace / TO_DO_BETTER_FILENAME
-    if not path.exists():
-        path.touch()
+from .preparation import ensure_to_do_better as ensure_to_do_better
+from .preparation import self_evolution_compact_reminder
 
 
 class SeedToDoBetterHook(Hook):

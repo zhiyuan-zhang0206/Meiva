@@ -149,6 +149,7 @@ CREATE TABLE agents_meta (
     last_turn_fatal_reason    TEXT,                     -- sanitized, bounded summary of the most recent fatal turn error since the last completed turn, normal self-termination, or resurrect. Written alongside last_turn_fatal_at by stamp_turn_fatal; cleared by persist_last_active, self-terminate, and resurrect. NULL = no active fatal turn error.
     permanent_reject_streak    INTEGER NOT NULL DEFAULT 0 CHECK (permanent_reject_streak >= 0),  -- durable recovery breaker; see base/agents/recovery/breaker.py
     last_permanent_reject_reason TEXT,                   -- class of the latest rejection or harness halt
+    harness_auth_retirement    JSONB,                   -- original External process and credential revision pending authenticated recovery
     recovery_halted_at         TIMESTAMPTZ,              -- cutoff for a fresh chat to retry; NULL on legacy halts
     runtime_generation UUID,
     runtime_owner UUID,
@@ -284,6 +285,21 @@ COMMENT ON COLUMN agent_harness_epochs.reason IS
     'The restart message that asked for the switch, truncated for display; NULL when none was given.';
 
 -- Runtime record bindings and their independently sealed source watermarks
+CREATE TABLE runtime_external_preparation (
+    agent_id BIGINT NOT NULL REFERENCES public.agents_meta (id) ON DELETE CASCADE,
+    epoch INTEGER NOT NULL CHECK (epoch >= 0),
+    record_key TEXT NOT NULL,
+    document JSONB NOT NULL CHECK (jsonb_typeof(document) = 'object'),
+    PRIMARY KEY (agent_id, epoch, record_key)
+);
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'meiva_runner') THEN
+        GRANT SELECT, INSERT, UPDATE ON public.runtime_external_preparation TO meiva_runner;
+    END IF;
+END $$;
+
 CREATE TABLE runtime_record_bindings (
     binding_id UUID PRIMARY KEY,
     agent_id BIGINT NOT NULL,
@@ -1830,6 +1846,7 @@ INSERT INTO schema_migrations (name) VALUES ('20261123T184513_llm-usage-ledger')
 INSERT INTO schema_migrations (name) VALUES ('20261124T094903_llm-usage-ledger-price-only');
 INSERT INTO schema_migrations (name) VALUES ('20261125T062000_agent-harness-epochs');
 INSERT INTO schema_migrations (name) VALUES ('20261129T225515_runtime-record-bindings');
+INSERT INTO schema_migrations (name) VALUES ('20261130T012445_external-preparation');
 
 -- Keyed-operation receipts never expire into fresh effects (questions, publications' seen cursor,
 -- reply-suggestion feedback).

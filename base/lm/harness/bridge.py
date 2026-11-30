@@ -4,22 +4,26 @@ import asyncio
 import base64
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import suppress
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import Harness, ResumeState, SubmissionBatch
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.delivery import HarnessInput, Reconciliation, ReconciliationUnavailableError
 from base.lm.harness.engine import (
     BackgroundWaitReporting,
+    CloseEvidence,
+    CloseIsolationReporting,
     ContextDigestKeeping,
+    CredentialAuthority,
     DeferredInputDelivery,
     ForegroundIdleReporting,
+    ForegroundStallProof,
+    ForegroundStallReporting,
     HarnessSession,
-    HarnessTurn,
     SilenceFloorReporting,
     TimingRefreshing,
-    completed_turn,
 )
 from base.lm.harness.events import (
     BridgeEvent,
@@ -27,15 +31,11 @@ from base.lm.harness.events import (
     InputInContext,
     InputLost,
     InputRejected,
-    SessionClosed,
     SessionFailed,
-    SessionFaulted,
     SessionStarted,
-    StreamEnd,
     TurnCompleted,
-    TurnFaulted,
 )
-from base.lm.harness.faults import fault_message, session_recycle_reason
+from base.lm.harness.faults import session_recycle_reason
 from base.lm.harness.handoff import (
     ContextRefresh,
     Handoff,
@@ -43,6 +43,7 @@ from base.lm.harness.handoff import (
     RefreshContext,
     compaction_reminder,
 )
+from base.lm.harness.process import CloseResidueError
 from base.lm.harness.pump import EventPump, Subscription
 from base.lm.harness.registration import (
     ATTACHED,
@@ -60,72 +61,12 @@ from base.lm.harness.session import (
     LostBackgroundReporting,
     lost_work_note,
 )
+from base.lm.harness.session.failure import (
+    HarnessClosedError,
+    HarnessNotDeliveredError,
+    HarnessSetupError,
+)
 from base.log import logger
-
-
-class HarnessTurnFaultedError(RuntimeError):
-    def __init__(
-        self,
-        message: str,
-        *,
-        outcome: HarnessTurn | None = None,
-        turn_id: str | None = None,
-        retire_session: bool | None = None,
-        retire_reason: str | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.outcome = outcome
-        self.turn_id = turn_id if turn_id is not None else (outcome.turn_id if outcome else None)
-        self.retire_session = (
-            (outcome is None or retire_reason is not None)
-            if retire_session is None
-            else retire_session
-        )
-        self.retire_reason = (
-            retire_reason
-            if retire_reason is not None
-            else ("session unavailable" if self.retire_session else None)
-        )
-
-
-class HarnessClosedError(RuntimeError):
-    def __init__(self, message: str, *, stream_end: StreamEnd | None = None) -> None:
-        super().__init__(message)
-        self.stream_end = stream_end
-
-
-# meiva:note
-# The harness sent nothing for longer than the agent's `harness_turn_stall_seconds` while an input it
-# was handed or a turn it began was still unsettled. Nothing in the protocol ends such a wait: a CLI
-# that took an input without acting on it (Claude Code drops a user message whose uuid it already
-# holds, after echoing it) or hung mid-turn would hold the invocation forever, the agent showing as
-# running. The session is retired, so a CLI that is still alive cannot act on the inputs later.
-# meiva:link agent/graph/docs/harness-foreground.md
-class HarnessTurnStalledError(HarnessTurnFaultedError):
-    def __init__(self, message: str, *, silent_seconds: float, stall_seconds: float) -> None:
-        super().__init__(message, retire_session=True, retire_reason="turn stalled")
-        self.silent_seconds = silent_seconds
-        self.stall_seconds = stall_seconds
-
-
-# meiva:note
-# A turn that never got a session, or that the session refused to accept. It is a
-# different failure from a turn that died mid-flight: nothing was sent, so there is no
-# half-written transcript to reconcile — but from the graph's side both mean the same
-# thing, and both settle the turn as a reported abort rather than a host crash.
-# meiva:link base/lm/harness/docs/harness.md
-class HarnessSetupError(RuntimeError):
-    pass
-
-
-# meiva:note
-# The session could not take the batch: nothing was handed to the harness, so the inputs can go back to the
-# queue and be delivered again, unlike a failure after the hand-over, where whether they arrived is unknown.
-# meiva:link base/lm/harness/docs/delivery.md
-class HarnessNotDeliveredError(HarnessSetupError):
-    def __init__(self, message: str, *, keys: frozenset[str] | None = None) -> None:
-        super().__init__(message)
-        self.keys = keys
 
 
 class HarnessBridge:
@@ -181,6 +122,7 @@ class HarnessBridge:
         self._browser_caller: str | None = None
         self._registration_ttl = timedelta(seconds=registration_ttl_seconds)
         self._created_at: str | None = None
+        self._accepted_input_watermark = 0
         self._session: HarnessSession | None = None
         self._last_session: HarnessSession | None = None
         self._poisoned_session: HarnessSession | None = None
@@ -201,11 +143,30 @@ class HarnessBridge:
         self._digest: str | None = None
         self._closed = False
         self._close_error: BaseException | None = None
+        self.last_retirement: CloseEvidence | None = None
+        self.credential_authority: CredentialAuthority | None = None
+        self.credential_revision: str | None = None
         # meiva:note
         # The exit status of the session this bridge retired last (three states: None
         # while a session runs or none was ever started, 0 normal, non-zero abnormal).
         # Recorded on the agent row by the host at retirement (task #5616).
         self._exit_code: int | None = None
+
+    async def updates(self, state: ResumeState) -> Subscription:
+        self._accepted_input_watermark = state.accepted_input_watermark
+        return await self.subscribe()
+
+    async def submit(
+        self, batch: SubmissionBatch[HarnessInput], *, compaction_note: str = ""
+    ) -> None:
+        if batch.accepted_input_watermark < self._accepted_input_watermark:
+            raise ValueError("cannot submit below the accepted input watermark")
+        self._accepted_input_watermark = batch.accepted_input_watermark
+        inputs = tuple(
+            replace(item, accepted_input_watermark=batch.accepted_input_watermark)
+            for item in batch.inputs
+        )
+        await self.deliver(inputs, compaction_note=compaction_note)
 
     @property
     def model(self) -> str | None:
@@ -260,15 +221,19 @@ class HarnessBridge:
     def has_unpresented_turn(self) -> bool:
         return self._pump is not None and self._pump.has_unpresented_turn
 
+    @property
+    def auth_retirement_pending(self) -> bool:
+        return self._session is not None and self._session is self._poisoned_session
+
     async def ensure(self) -> HarnessSession:
         if self._close_error is not None:
             raise HarnessClosedError(
                 "the previous harness session could not close"
             ) from self._close_error
         if self._session is not None:
-            if self._session is not self._poisoned_session:
-                return self._session
-            await self._retire(self._session, self._poisoned_reason or "session requires recycle")
+            if self.auth_retirement_pending:
+                raise HarnessClosedError(self._poisoned_reason or "session requires retirement")
+            return self._session
         if self._closed:
             raise HarnessClosedError("this harness bridge is closed")
         handle = base64.urlsafe_b64encode(self._handle_rng.randbytes(32)).rstrip(b"=").decode()
@@ -284,6 +249,11 @@ class HarnessBridge:
             self._retire_registration()
             raise
         try:
+            self.credential_revision = (
+                await self.credential_authority.revision()
+                if self.credential_authority is not None
+                else None
+            )
             await session.start()
         except BaseException:
             await self._retire(session, "session start failed")
@@ -332,6 +302,7 @@ class HarnessBridge:
         await group.__aexit__(None, None, None)
 
     def _observe(self, event: BridgeEvent) -> None:
+        self._observe_session_status(event)
         if isinstance(event, SessionStarted):
             if event.model:
                 self._model = event.model
@@ -356,7 +327,20 @@ class HarnessBridge:
         elif isinstance(event, (InputRejected, InputLost)) and event.key == self._opening_key:
             self._opening_key = None
             self._pending_digests = {}
-        elif isinstance(event, TurnCompleted) and (reason := session_recycle_reason(event)):
+
+    def _observe_session_status(self, event: BridgeEvent) -> None:
+        if (
+            isinstance(event, SessionFailed)
+            and (end := event.stream_end) is not None
+            and end.exit_code is not None
+            and end.generation == self.generation
+        ):
+            self._exit_code = end.exit_code
+        elif (
+            isinstance(event, TurnCompleted)
+            and event.generation in (0, self.generation)
+            and (reason := session_recycle_reason(event))
+        ):
             self._poisoned_session = self._session
             self._poisoned_reason = reason
 
@@ -375,7 +359,8 @@ class HarnessBridge:
     # Watch the session's events from now on. Subscribe before handing anything to the session: the
     # subscription sees only what the pump reads after it exists.
     async def subscribe(self) -> Subscription:
-        await self._ensure_for_delivery()
+        if self._session is None:
+            await self._ensure_for_delivery()
         pump = self._pump
         if pump is None:
             raise HarnessClosedError("this harness bridge is closed")
@@ -591,6 +576,17 @@ class HarnessBridge:
             return False
         return await session.foreground_idle(turn_ids)
 
+    async def foreground_stall_proof(
+        self, turn_ids: Collection[str], *, accepted_input_watermark: int
+    ) -> ForegroundStallProof | None:
+        session = self._session
+        if not isinstance(session, ForegroundStallReporting):
+            return None
+        proof = await session.foreground_stall_proof(
+            turn_ids, accepted_input_watermark=accepted_input_watermark
+        )
+        return proof if self._session is session else None
+
     async def waiting_on_background(self, turn_ids: Collection[str]) -> bool:
         session = self._session
         if session is None or not isinstance(session, BackgroundWaitReporting):
@@ -611,6 +607,12 @@ class HarnessBridge:
         if session is None:
             return None
         return await session.interrupt(turn_id=None)
+
+    async def interrupt_target(self, turn_id: str, generation: int) -> object:
+        session = self._session
+        if session is None or session.generation != generation:
+            return None
+        return await session.interrupt(turn_id=turn_id)
 
     # meiva:note
     # The host's "there is new inbound for this agent" wake, carried to a graph invocation that is
@@ -667,15 +669,27 @@ class HarnessBridge:
             self._created_at = None
             await self._stop_pump()
         self._retire_registration()
+        generation, session_id = session.generation, session.session_id
+        isolated = None
+        residue: tuple[tuple[int, float | None], ...] = ()
         try:
             await session.close(reason=reason)
+            if isinstance(session, CloseIsolationReporting):
+                isolated = session.close_isolated
         except BaseException as error:
             self._close_error = error
+            if isinstance(error, CloseResidueError):
+                isolated, residue = False, tuple(sorted(error.remaining.items()))
             raise
-        # meiva:note
-        # Only a session that closed reports an exit status; a failed close leaves
-        # the field at None rather than inventing one.
-        self._exit_code = session.exit_code
+        finally:
+            # meiva:note
+            # Keep the process result observed before close when teardown cannot recover it.
+            # meiva:link base/lm/harness/docs/harness.md
+            if session.exit_code is not None:
+                self._exit_code = session.exit_code
+            self.last_retirement = CloseEvidence(
+                session_id, generation, isolated, self._exit_code, residue
+            )
 
     # meiva:note
     # Every row expires so a reused controller pid cannot inherit a crashed host's
@@ -726,42 +740,3 @@ class HarnessBridge:
             self._browser_caller = None
         if self._registrations is not None:
             self._registrations.delete(self._agent_id)
-
-
-# meiva:note
-# What an event means for whoever is waiting on the session, as the error it raises there, or None when
-# it is no failure. A turn that ended in error (and was not interrupted) or a failure that names a turn is
-# that turn's fault; a failure of the session itself or its closing is the session's, never a turn's
-# verdict, and no reader may infer a turn from it (#5663). `outcome` carries what a faulted turn
-# produced so its usage is still accounted.
-# meiva:link base/lm/harness/docs/attribution.md
-def fault_of_event(harness: Harness, event: BridgeEvent) -> Exception | None:
-    if isinstance(event, TurnCompleted):
-        if event.is_error and not event.interrupted:
-            outcome = completed_turn(event, "")
-            recycle_reason = session_recycle_reason(outcome)
-            return HarnessTurnFaultedError(
-                fault_message(harness.value, outcome),
-                outcome=outcome,
-                retire_session=recycle_reason is not None,
-                retire_reason=recycle_reason,
-            )
-        return None
-    if isinstance(event, TurnFaulted):
-        return HarnessTurnFaultedError(event.error, turn_id=event.turn_id)
-    if isinstance(event, SessionFailed):
-        return HarnessClosedError(
-            f"harness session failed: {event.error}", stream_end=event.stream_end
-        )
-    if isinstance(event, SessionClosed):
-        return HarnessClosedError(f"harness session closed: {event.reason}")
-    if isinstance(event, SessionFaulted):
-        # meiva:note
-        # The retired shape, emitted by an adapter that has not migrated yet. It splits the same way:
-        # naming a turn is turn-scoped, naming none is the session's own failure. It is checked last
-        # because the two events above are also instances of it.
-        # meiva:link base/lm/harness/docs/harness.md
-        if event.turn_id is None:
-            return HarnessClosedError(f"harness session failed: {event.error}")
-        return HarnessTurnFaultedError(event.error)
-    return None

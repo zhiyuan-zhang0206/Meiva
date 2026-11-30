@@ -5,6 +5,13 @@ from uuid import UUID
 
 from psycopg import AsyncConnection
 
+from base.agents.messages.harness_input_key import INPUT_KEY_FIELD
+from base.agents.messages.inbound import (
+    EXTERNAL_ATTEMPT_EPOCH,
+    EXTERNAL_DEFERRED,
+    EXTERNAL_INBOUND_KINDS,
+    EXTERNAL_LATE_RECORD_CHECK,
+)
 from base.db.rows import aquery_all
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.events.live.bus import EventBus
@@ -18,6 +25,7 @@ async def stage_refresh(
     conn: AsyncConnection, prepared: PreparedSource, fresh: tuple[SourceCandidate, ...]
 ) -> tuple[str, ...]:
     if fresh:
+        await _stage_input_checks(conn, prepared)
         _ = await conn.execute(
             """
             INSERT INTO runtime_record_refresh_intents (binding_id,source_kind,source_key)
@@ -31,6 +39,43 @@ async def stage_refresh(
             ),
         )
     return tuple(ref for ref in prepared.watermark.pending_refs if not ref.startswith("ledger:"))
+
+
+async def _stage_input_checks(conn: AsyncConnection, prepared: PreparedSource) -> None:
+    binding = prepared.binding
+    if binding.state != "active":
+        return
+    _ = await conn.execute(
+        """
+        UPDATE inbound_messages AS input
+        SET payload = input.payload || jsonb_build_object(
+            %s::text, jsonb_build_object(
+                'attempt', input.payload->>%s, 'binding', %s::uuid, 'cut', %s::bigint
+            )
+        )
+        FROM agent_harness_epochs AS epoch
+        WHERE input.agent_id=%s AND input.status='claimed' AND input.kind=ANY(%s)
+          AND input.payload->>'native_claim_lease' IS NULL
+          AND input.payload ? %s AND input.payload ? %s
+          AND epoch.agent_id=input.agent_id AND epoch.ended_at IS NULL
+          AND epoch.seq=%s AND epoch.session_id=%s AND epoch.harness=%s
+          AND COALESCE((input.payload->>%s)::integer, epoch.seq)=epoch.seq
+        """,
+        (
+            EXTERNAL_LATE_RECORD_CHECK,
+            INPUT_KEY_FIELD,
+            binding.binding_id,
+            prepared.batch.cut.position,
+            binding.agent_id,
+            list(EXTERNAL_INBOUND_KINDS),
+            EXTERNAL_DEFERRED,
+            INPUT_KEY_FIELD,
+            binding.epoch,
+            binding.session_id,
+            binding.harness,
+            EXTERNAL_ATTEMPT_EPOCH,
+        ),
+    )
 
 
 @dataclass(frozen=True)

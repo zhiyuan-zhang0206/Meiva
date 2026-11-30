@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 from functools import partial
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -141,3 +142,24 @@ def _release_reactive_exit() -> None:
 def reactive_exit() -> None:
     if "--test-reactive-exit=interrupt" in sys.argv:
         exit_reactive_prompt("interrupt")
+
+
+def native_input_receipt(text: str) -> str:
+    for argument in sys.argv[1:]:
+        if argument.startswith("--test-receipt="):
+            content, _, key = argument.removeprefix("--test-receipt=").partition(":")
+            if key and content == text:
+                digest = sha256(key.encode()).hexdigest()
+                return f"<!-- meiva-input:{digest} -->\n{text}"
+    return text
+
+
+def record_user_input(transcript: Path, text: str, *, written: bool) -> None:
+    if written:
+        record(
+            transcript,
+            {
+                "type": "USER_INPUT",
+                "content": f"<USER_REQUEST>\n{native_input_receipt(text)}\n</USER_REQUEST>",
+            },
+        )

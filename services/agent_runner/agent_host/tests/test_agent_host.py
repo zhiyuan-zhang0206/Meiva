@@ -8,6 +8,8 @@ import psycopg
 import pytest
 
 import meiva
+from agent.ownership.hosted import settle_hosted_runtime
+from base.api_contracts.agent_contract import Harness
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.db import create_agent
@@ -17,6 +19,7 @@ from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.paths import harness_sessions_dir, meiva_home
 from meiva.tests.fixtures.pin_agent import pin_agent, pin_no_identity
 from services.agent_runner.agent_host.host import AgentHost
+from services.agent_runner.agent_host.scheduling.wake_screening import read_stored_config
 from services.agent_runner.agent_host.tests.host_policy import assert_sdk_context, configured_policy
 from services.agent_runner.agent_host.tests.runtime.host_support import (
     Build,
@@ -209,15 +212,17 @@ async def test_host_recovers_an_opened_session_and_then_a_late_parent_return(
     db_conn.commit()
     provider, prefix, parent_reply = _recorded_open(tmp_path, session)
     registry = FileSessionRegistry(harness_sessions_dir(home=meiva_home()))
-    turn = asyncio.create_task(first.run_turn(agent_id))
+    stored = await read_stored_config(first._control_pool, agent_id)
+    assert stored is not None
+    incarnation = await first._claim_runtime(agent_id, stored.fingerprint)
+    assert incarnation is not None
     try:
-        await asyncio.wait_for(graph.entered.wait(), timeout=TURN_TIMEOUT_S)
+        assert await first._record_recovery.before_turn(incarnation, Harness.CODEX)
         binding_id = _launch_intent(db_conn, agent_id)
         await _provider_generation(tmp_path, registry, agent_id, session, 1)
+        assert await settle_hosted_runtime(first._control_pool, incarnation, bus=first._bus)
     finally:
-        _ = turn.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await turn
+        await first.aclose()
 
     idle = GatedGraph()
     idle.release.set()

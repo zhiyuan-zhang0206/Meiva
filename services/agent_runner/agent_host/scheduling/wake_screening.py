@@ -100,7 +100,8 @@ async def read_stored_config(
             "CASE WHEN m.fork->>'fork_source_harness' = m.harness "
             " THEN (m.fork->>'fork_clone_op_id')::uuid END AS fork_clone_op_id, "
             "m.fork->>'fork_source_locator' AS fork_source_locator, "
-            "m.fork->>'fork_source_machine' AS fork_source_machine "
+            "m.fork->>'fork_source_machine' AS fork_source_machine, "
+            "m.fork_source_checkpoint_id AS fork_source_checkpoint_id "
             "FROM stored m LEFT JOIN agent_harness_epochs birth "
             " ON birth.agent_id = m.id AND birth.seq = 0",
             (agent_id,),

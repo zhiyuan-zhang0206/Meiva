@@ -8,7 +8,15 @@ from pathlib import Path
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.antigravity.acp import content_text, prompt_blocks
 from base.lm.harness.antigravity.config import AntigravityConfig
-from base.lm.harness.antigravity.foreground import PromptTurn, PromptUsage, ToolUpdates
+from base.lm.harness.antigravity.foreground import (
+    OpenPrompt,
+    PromptTurn,
+    PromptUsage,
+    ToolUpdates,
+    confirm_background_wait,
+    observe_foreground_stall,
+    unwritten,
+)
 from base.lm.harness.antigravity.mapping import (
     IdleReplies,
     NativeReply,
@@ -22,7 +30,7 @@ from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.timing_refresh import TimingRefresh
 from base.lm.harness.antigravity.transcript.input_store import drop_input, log_prompt, settle_inputs
 from base.lm.harness.antigravity.transcript.snapshot import PrefixReader, TranscriptSnapshot
-from base.lm.harness.antigravity.transport import AgyTransport, StreamEndError, TransportClosedError
+from base.lm.harness.antigravity.transport import AgyTransport, TransportClosedError
 from base.lm.harness.base_session import (
     EVENT_STREAM_END,
     ActiveTurn,
@@ -38,6 +46,7 @@ from base.lm.harness.delivery import (
     Reconciliation,
     validated_batch,
 )
+from base.lm.harness.engine import ForegroundStallProof
 from base.lm.harness.events import (
     AckSignal,
     AssistantText,
@@ -195,8 +204,10 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             self._finish_close(reason)
 
     async def _close_transport(self, transport: AgyTransport, *, broken: bool = False) -> None:
-        await transport.close(broken=broken, agent_id=self.agent_id)
-        self._exit_code = transport.returncode
+        try:
+            await transport.close(broken=broken, agent_id=self.agent_id)
+        finally:
+            self._exit_code, self._close_isolated = transport.returncode, transport.close_isolated
 
     @property
     def cli_pid(self) -> int | None:
@@ -214,12 +225,12 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         try:
             await self._deliver_batch(batch, prepare)
         except SessionClosedError as exc:
-            unwritten = frozenset(entry.key for entry in batch if self._unwritten(entry.key))
-            if not unwritten:
+            unsent = frozenset(entry.key for entry in batch if unwritten(self._ledger, entry.key))
+            if not unsent:
                 raise
-            for key in unwritten:
+            for key in unsent:
                 self._apply(self._ledger.rejected(key, str(exc)))
-            raise InputsNotWrittenError(str(exc), unwritten) from exc
+            raise InputsNotWrittenError(str(exc), unsent) from exc
 
     async def _deliver_batch(
         self, batch: Sequence[HarnessInput], prepare: InputPreparation | None
@@ -230,20 +241,17 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 await self._flush_prompt(transport)
             if self._closed:
                 raise SessionClosedError("session is closed")
-            if self._transport_failed and (index + 1 < len(batch) or self._unwritten(entry.key)):
+            if self._transport_failed and (
+                index + 1 < len(batch) or unwritten(self._ledger, entry.key)
+            ):
                 raise SessionClosedError("agy ACP delivery stopped")
 
-    def _unwritten(self, key: str) -> bool:
-        return self._ledger.scope_of(key) is None and self._ledger.phase(key) in (
-            InputPhase.SENT,
-            InputPhase.REJECTED,
-        )
-
     async def reconcile(self, keys: Sequence[str]) -> dict[str, Reconciliation]:
-        unwritten = {key: Reconciliation.NOT_FOUND for key in keys if self._unwritten(key)}
-        unresolved = [key for key in keys if key not in unwritten]
-        persisted = await super().reconcile(unresolved) if unresolved else {}
-        return {**persisted, **unwritten}
+        contextual = set(keys).intersection(self._ledger.keys_in(InputPhase.IN_CONTEXT))
+        known = dict.fromkeys(contextual, Reconciliation.IN_CONTEXT)
+        unknown = [key for key in keys if key not in known and not unwritten(self._ledger, key)]
+        persisted = await super().reconcile(unknown) if unknown else {}
+        return {**dict.fromkeys(keys, Reconciliation.NOT_FOUND), **persisted, **known}
 
     async def _dispatch(
         self, entry: HarnessInput, prepare: InputPreparation | None
@@ -334,7 +342,10 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         if not starts_turn:
             self._schedules = self._schedules.release_silence_floor(turn.ticket.turn_id)
         request = transport.next_request_id()
-        turn.register_request(request, entry.key)
+        turn.prior_timers[entry.key] = self._schedules.timer_ids
+        turn.register_request(
+            request, entry.key, accepted_input_watermark=entry.accepted_input_watermark
+        )
         if self._projection is not None:
             self._projection.keys.append(entry.key)
         blocks = prompt_blocks(entry.blocks)
@@ -417,8 +428,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._projection = None
         self._idle_replies = IdleReplies(0, self.config.max_buffered_events)
         if error is not None:
-            stream_end = error.stream_end if isinstance(error, StreamEndError) else None
-            self._emit(SessionFailed(str(error), stream_end))
+            self._emit(transport.stream_failure(error, generation=self.generation))
             self._fail_prompt_turn(error)
         self._retirement = self._spawn(self._close_retired(transport, broken=error is not None))
 
@@ -569,12 +579,11 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         result = response.get("result")
         reason = result.get("stopReason") if is_object_dict(result) else None
         transcript = self._transcript()
-        rows = transcript.rows
         self._ack_inputs(turn, transcript)
         key = turn.requests.pop(request)
         if not isinstance(reason, str) or reason not in STOP_REASONS or not is_object_dict(result):
             error = f"agy ACP prompt failed: {response.get('error', reason)!r}"
-            self._apply(self._ledger.rejected(key, error))
+            self._apply(self._ledger.lost(key))
             if request == turn.latest:
                 if turn.requests:
                     turn.latest = max(turn.requests)
@@ -583,12 +592,12 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             return
         if (usage := PromptUsage.from_result(result.get("usage"))) is not None:
             turn.reports[request] = usage
-        if request != turn.latest:
-            return
         if reason != "cancelled":
             self._ack_input(turn, key)
+        if request != turn.latest:
+            return
         if (projection := self._projection) is None:
-            self._finish_turn(turn, reason, rows)
+            self._finish_turn(turn, reason, transcript.rows)
         else:
             turn.record_stop(reason, projection)
             turn.stop_deadline = self._monotonic() + self.config.background_reply_seconds
@@ -605,7 +614,9 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._adopted.discard(key)
         self._invalidate_background_wait()
         self._schedules = self._schedules.on_input(
-            turn.ticket.turn_id, monotonic_now=self._monotonic()
+            turn.ticket.turn_id,
+            monotonic_now=self._monotonic(),
+            prior_timers=turn.prior_timers.pop(key, frozenset[str]()),
         )
 
     def _finish_turn(self, turn: PromptTurn, reason: str, rows: list[dict[str, object]]) -> None:
@@ -760,30 +771,25 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             transport.invalidate_background_wait()
 
     async def foreground_idle(self, turn_ids: Collection[str]) -> bool:
-        return await self._probe_open_prompt(turn_ids, require_work=False)
+        return await self.foreground_stall_proof(turn_ids) is not None
+
+    async def foreground_stall_proof(
+        self, turn_ids: Collection[str], *, accepted_input_watermark: int | None = None
+    ) -> ForegroundStallProof | None:
+        return await observe_foreground_stall(
+            self._open_prompt, turn_ids, self.generation, accepted_input_watermark
+        )
 
     async def waiting_on_background(self, turn_ids: Collection[str]) -> bool:
-        return await self._probe_open_prompt(turn_ids, require_work=True)
+        return await confirm_background_wait(self._open_prompt, turn_ids, self._wait_until)
 
-    async def _probe_open_prompt(self, turn_ids: Collection[str], *, require_work: bool) -> bool:
-        t, turn = self._live_transport(), self._prompt_turn
-        if t is None or turn is None or not turn.open_for_wait_probe:
-            return False
-        if set(turn_ids) != {turn.ticket.turn_id}:
-            return False
-        waiting = (
-            await t.background_wait(
-                lambda: self._schedules.confirmed_wait_until(
-                    turn.ticket.turn_id,
-                    now=self._clock.now().timestamp(),
-                    monotonic_now=self._monotonic(),
-                )
-            )
-            if require_work
-            else await t.foreground_idle()
+    def _wait_until(self, turn_id: str) -> float | None:
+        return self._schedules.confirmed_wait_until(
+            turn_id, now=self._clock.now().timestamp(), monotonic_now=self._monotonic()
         )
-        current = self._prompt_turn is turn and self._transport is t
-        return waiting and current and turn.open_for_wait_probe
+
+    def _open_prompt(self) -> OpenPrompt:
+        return self._live_transport(), self._prompt_turn
 
     def request_timing_refresh(self) -> None:
         transport = self._live_transport()

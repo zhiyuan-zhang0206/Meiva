@@ -25,6 +25,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from base import paths
+from base.agents.birth.fork_source import LEGACY_PROVIDER_FORK_PREFIX
 from base.agents.lifecycle import release_browser_pages
 from base.cluster.machine import GatewayAccess, gateway_api_base, gateway_auth_headers
 from base.db import Database
@@ -34,6 +35,7 @@ from base.events.live.bus import EventBus
 from base.host.net.http_dial import get as http_get
 from base.lm.harness.registry import FileSessionRegistry
 from ops.agent_transfer.archive_io import (
+    import_preparation_journal,
     pack_workspace,
     preflight_workspace_budget,
     prepare_target_workspace,
@@ -104,9 +106,12 @@ def _verify_export_fence(
             _ExportFence,
             "SELECT machine, status, session_index, "
             "CASE WHEN to_jsonb(m)->>'fork_source_kind' = 'external' "
-            "THEN to_jsonb(m)->>'fork_source_harness' END AS fork_harness "
+            "THEN to_jsonb(m)->>'fork_source_harness' "
+            "WHEN starts_with(m.fork_source_checkpoint_id, %s) THEN "
+            "  (SELECT harness FROM agent_harness_epochs WHERE agent_id=m.id AND seq=0) "
+            "END AS fork_harness "
             "FROM agents_meta m WHERE id = %s",
-            (request.agent_id,),
+            (LEGACY_PROVIDER_FORK_PREFIX, request.agent_id),
         )
         if fence is None:
             raise WorkspaceTransferConflictError(f"agent {request.agent_id} does not exist")
@@ -462,6 +467,7 @@ def promote_workspace_op(
                     agent_id=payload.agent_id,
                 )
                 local.record_harness(ticket.transfer_id, harness_transfer.harness)
+        import_preparation_journal(runner.home, manifest)
         local.mark_ready(ticket.transfer_id)
 
 

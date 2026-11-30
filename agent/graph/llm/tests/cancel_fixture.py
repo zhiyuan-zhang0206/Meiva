@@ -17,12 +17,12 @@ class _CancelCursor:
     async def fetchone(self) -> object:
         await self._event.wait()
         if self._event.reason is InterruptReason.RESTART:
-            row = ("restart", "user")
+            row = (1, "restart", "user")
         elif self._event.reason is InterruptReason.SYSTEM:
-            row = ("interrupt", "agent:0")
+            row = (1, "interrupt", "agent:0")
         else:
-            row = ("interrupt", "user")
-        async with FakeAsyncConnection(("kind", "source"), [row]).cursor(
+            row = (1, "interrupt", "user")
+        async with FakeAsyncConnection(("command_id", "kind", "source"), [row]).cursor(
             row_factory=self._row_factory
         ) as cursor:
             return await cursor.fetchone()

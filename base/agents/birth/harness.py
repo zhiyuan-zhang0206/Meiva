@@ -11,6 +11,13 @@ from typing import NamedTuple
 
 import psycopg
 
+from base.agents.birth.harness_credentials import (
+    ANTIGRAVITY_SESSION_FILE,
+    credential_revision,
+    credential_value_present,
+    nested_credential,
+    read_credential_json,
+)
 from base.agents.birth.harness_model_probe import (
     ModelProber,
     probe_cli_models,
@@ -165,26 +172,6 @@ def resolve_birth_harness(
     return _require_launchable(source, fork_from, launchable).value
 
 
-def _read_json(path: Path) -> object | None:
-    try:
-        return object_of(json.loads, path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-
-
-def _has_value(mapping: object, key: str) -> bool:
-    if not is_object_dict(mapping):
-        return False
-    return bool(mapping.get(key))
-
-
-def _nested(value: object, key: str) -> dict[str, object] | None:
-    if not is_object_dict(value):
-        return None
-    inner = value.get(key)
-    return inner if is_object_dict(inner) else None
-
-
 def _epoch_ms(value: object) -> datetime | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -243,12 +230,14 @@ def _renewable_credential(
 
 def _claude_credentials(record: object, *, now: datetime) -> _LoginEvidence:
     where = "~/.claude/.credentials.json"
-    oauth = _nested(record, "claudeAiOauth")
+    oauth = nested_credential(record, "claudeAiOauth")
     if oauth is None:
         return _LoginEvidence(signed_in=None, detail=f"{where} is unreadable")
-    if not _has_value(oauth, "accessToken") and not _has_value(oauth, "refreshToken"):
+    if not credential_value_present(oauth, "accessToken") and not credential_value_present(
+        oauth, "refreshToken"
+    ):
         return _LoginEvidence(signed_in=False, detail=f"{where} holds no token")
-    if _has_value(oauth, "refreshToken"):
+    if credential_value_present(oauth, "refreshToken"):
         return _session_deadline(
             _epoch_ms(oauth.get("refreshTokenExpiresAt")), where=where, now=now
         )
@@ -266,10 +255,10 @@ def _claude_code_login(home: Path, *, now: datetime, environ: Mapping[str, str])
     claude_dir = Path(config_dir) if config_dir else home / ".claude"
     credentials = claude_dir / ".credentials.json"
     if credentials.is_file():
-        return _claude_credentials(_read_json(credentials), now=now)
+        return _claude_credentials(read_credential_json(credentials), now=now)
     claude_json = (claude_dir / ".claude.json") if config_dir else (home / ".claude.json")
-    account = _read_json(claude_json)
-    if _has_value(account, "oauthAccount"):
+    account = read_credential_json(claude_json)
+    if credential_value_present(account, "oauthAccount"):
         return _LoginEvidence(
             signed_in=None,
             detail="~/.claude.json names the account that signed in but stores no token, and "
@@ -294,14 +283,16 @@ def _codex_login(home: Path, *, environ: Mapping[str, str]) -> _LoginEvidence:
     auth = (Path(codex_dir_env) if codex_dir_env else home / ".codex") / "auth.json"
     if not auth.is_file():
         return _LoginEvidence(signed_in=None, detail=f"no {where}")
-    record = _read_json(auth)
+    record = read_credential_json(auth)
     if not is_object_dict(record):
         return _LoginEvidence(signed_in=None, detail=f"{where} is unreadable")
     data = record
-    if _has_value(data, "OPENAI_API_KEY"):
+    if credential_value_present(data, "OPENAI_API_KEY"):
         return _LoginEvidence(signed_in=True, detail=f"an API key is stored in {where}")
-    tokens = _nested(data, "tokens")
-    holds_token = _has_value(tokens, "access_token") or _has_value(tokens, "refresh_token")
+    tokens = nested_credential(data, "tokens")
+    holds_token = credential_value_present(tokens, "access_token") or credential_value_present(
+        tokens, "refresh_token"
+    )
     if tokens is None or not holds_token:
         return _LoginEvidence(signed_in=False, detail=f"{where} holds no credentials")
     refreshed = data.get("last_refresh")
@@ -316,14 +307,11 @@ def _codex_login(home: Path, *, environ: Mapping[str, str]) -> _LoginEvidence:
 # required". Reading it would report that machine available, so the probe asks for the
 # CLI's own file and nothing else.
 # meiva:link base/agents/docs/harness/harness.md
-_ANTIGRAVITY_SESSION_FILE = ".gemini/antigravity-cli/antigravity-oauth-token"
-
-
 def _antigravity_session(record: object, where: str) -> _LoginEvidence:
-    token = _nested(record, "token")
+    token = nested_credential(record, "token")
     if token is None:
         return _LoginEvidence(signed_in=None, detail=f"{where} is unreadable")
-    if not _has_value(token, "access_token"):
+    if not credential_value_present(token, "access_token"):
         return _LoginEvidence(signed_in=False, detail=f"{where} holds no access token")
     return _renewable_credential(
         _iso_timestamp(token.get("expiry")), where=where, credential="access token"
@@ -338,11 +326,13 @@ def _antigravity_session(record: object, where: str) -> _LoginEvidence:
 # is `unknown`.
 # meiva:link base/agents/docs/harness/harness.md
 def _antigravity_login(home: Path) -> _LoginEvidence:
-    token_file = home / _ANTIGRAVITY_SESSION_FILE
+    token_file = home / ANTIGRAVITY_SESSION_FILE
     if token_file.is_file():
-        return _antigravity_session(_read_json(token_file), f"~/{_ANTIGRAVITY_SESSION_FILE}")
+        return _antigravity_session(
+            read_credential_json(token_file), f"~/{ANTIGRAVITY_SESSION_FILE}"
+        )
     return _LoginEvidence(
-        signed_in=None, detail=f"no Antigravity session file found at ~/{_ANTIGRAVITY_SESSION_FILE}"
+        signed_in=None, detail=f"no Antigravity session file found at ~/{ANTIGRAVITY_SESSION_FILE}"
     )
 
 
@@ -753,3 +743,31 @@ def probe_local_harnesses(
         else probed_external[harness]
         for harness in Harness
     ]
+
+
+def verify_harness_login(harness: Harness, *, home: Path, environ: Mapping[str, str]) -> bool:
+    if harness is Harness.MEIVA:
+        return False
+    path_env = environ.get("PATH")
+    binary, _ = locate_harness_binary(_BINARIES[harness], home=home, path_env=path_env)
+    if binary is None:
+        return False
+    cli_env = _cli_environment(environ, home=home, path_env=path_env)
+    if _cli_login(harness, binary, environment=cli_env).signed_in is not True:
+        return False
+    return harness is not Harness.CODEX or (
+        probe_codex_status(binary, home=home, environment=cli_env).signed_in is True
+    )
+
+
+def verified_credential_revision(
+    harness: Harness, *, home: Path, environ: Mapping[str, str], previous: str
+) -> str | None:
+    revision = credential_revision(harness, home=home, environ=environ)
+    if revision is None or revision == previous or harness is Harness.MEIVA:
+        return None
+    if not verify_harness_login(harness, home=home, environ=environ):
+        return None
+    return (
+        revision if credential_revision(harness, home=home, environ=environ) == revision else None
+    )

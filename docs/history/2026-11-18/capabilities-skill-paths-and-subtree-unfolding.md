@@ -1,7 +1,7 @@
 # Capabilities skill paths and subtree unfolding
 
 `meiva.help(meiva.skills)` already rendered each skill's description and `SKILL.md`
-path, while `agent/graph/prompt/capabilities.py` maintained a separate index
+path, while `agent/preparation/prompt/capabilities.py` maintained a separate index
 formatter that omitted the file path and instructed agents to call
 `meiva.help(meiva.skills.<path>)` first. On external harnesses (`claude_code`,
 `codex`, `antigravity`), resolving that path cost a 5-15s Python SDK cold start,
@@ -12,7 +12,7 @@ always-on index.
 
 `base.packages.skills.names:skill_md_path` now provides the single `SKILL.md`
 path projection shared by `meiva.skills.skill_proxies` (`meiva.help`) and
-`agent.graph.prompt.capabilities` (`# Capabilities`, `new_skills` drift notes,
+`agent.preparation.prompt.capabilities` (`# Capabilities`, `new_skills` drift notes,
 and `skill_recall` notes), and top-level `meiva.help(meiva.skills)` reports
 `Sub-skills: <N>` on root skills. Publishing `meiva-workflow` or `meiva-goal`
 into user-global CLI directories (`~/.claude/skills`, `~/.codex/skills`) was

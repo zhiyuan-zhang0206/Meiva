@@ -88,17 +88,7 @@ def test_sdk_ask_takes_a_list_of_questions_and_each_can_be_closed(
 
 
 @contextmanager
-def registered_harness(agent_id: int, db_url: str) -> Generator[HarnessAttachment]:
-    from langgraph.checkpoint.base import empty_checkpoint
-    from langgraph.checkpoint.postgres import PostgresSaver
-
-    with PostgresSaver.from_conn_string(db_url) as saver:
-        saver.put(
-            config={"configurable": {"thread_id": str(agent_id), "checkpoint_ns": ""}},
-            checkpoint=empty_checkpoint(),
-            metadata={"source": "input", "step": 1, "parents": {}},
-            new_versions={},
-        )
+def registered_harness(agent_id: int) -> Generator[HarnessAttachment]:
     pin_agent(None, owns_loop=False)
     context = process_context.current_context()
     handle = secrets.token_urlsafe(32)
@@ -140,7 +130,7 @@ def assert_isolated_worktree_sources() -> None:
 
 @pytest.mark.parametrize("external", [False, True], ids=["native", "registered-harness"])
 def test_ui_first_batch_is_persisted_for_the_admitted_caller(
-    db_conn: psycopg.Connection, db_url: str, external: bool
+    db_conn: psycopg.Connection, external: bool
 ) -> None:
     assert_isolated_worktree_sources()
     agent_id = create_agent(db_conn)
@@ -156,7 +146,7 @@ def test_ui_first_batch_is_persisted_for_the_admitted_caller(
     ]
     with ExitStack() as stack:
         if external:
-            attachment = stack.enter_context(registered_harness(agent_id, db_url))
+            attachment = stack.enter_context(registered_harness(agent_id))
             assert attachment.agent_id == agent_id
         else:
             pin_agent(agent_id)

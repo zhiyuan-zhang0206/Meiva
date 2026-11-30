@@ -43,9 +43,24 @@ def publish(
     mode: UserDeliveryMode,
     created_at: datetime,
 ) -> UserMessage:
+    message, _ = record_publication(
+        conn, agent_id, source_key, body, mode=mode, created_at=created_at
+    )
+    return message
+
+
+def record_publication(
+    conn: Connection,
+    agent_id: int,
+    source_key: str,
+    body: PublishMessage,
+    *,
+    mode: UserDeliveryMode,
+    created_at: datetime,
+) -> tuple[UserMessage, bool]:
     had_unread = has_unseen(conn, agent_id)
     with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
+        _ = cur.execute(
             "INSERT INTO agent_publications (agent_id, source_key, mode, content, "
             "suggestions, created_at) VALUES (%s,%s,%s,%s,%s,%s) "
             "ON CONFLICT (agent_id, source_key) DO NOTHING",
@@ -59,7 +74,7 @@ def publish(
             ),
         )
         inserted = cur.rowcount == 1
-        cur.execute(
+        _ = cur.execute(
             sql.SQL("SELECT {} FROM agent_publications WHERE agent_id=%s AND source_key=%s").format(
                 sql.SQL(COLUMNS)
             ),
@@ -76,7 +91,7 @@ def publish(
         stage_unread_delivery(
             conn, agent_id, normalize_last_message_text(body.content), had_unread=had_unread
         )
-    return message
+    return message, inserted
 
 
 # meiva:note

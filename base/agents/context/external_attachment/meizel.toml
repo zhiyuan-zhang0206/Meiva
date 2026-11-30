@@ -2,7 +2,7 @@ exports = ["core.py", "nodes.py", "plugin_state_codec.py", "state_channels.py", 
 
 [uses]
 "__init__.py" = ["core.py", "identity.py"]
-"core.py" = ["identity.py", "state_schema.py"]
+"core.py" = ["identity.py"]
 "identity.py" = []
 "plugin_state_codec.py" = ["state_schema.py"]
 "state_channels.py" = ["nodes.py"]

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from agent.startup import notify_desktop_permissions_at_startup
+from agent.preparation.desktop_permissions import notify_desktop_permissions_at_startup
 from base.host.converge.accessibility import (
     AccessibilityState,
     AccessibilityStatus,

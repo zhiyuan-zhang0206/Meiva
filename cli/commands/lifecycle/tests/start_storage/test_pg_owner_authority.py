@@ -41,7 +41,7 @@ from base.cluster.dataplane.pg_admin import (
     pg_admin_url,
 )
 from base.cluster.dataplane.pg_tools import pg_tool
-from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS
+from base.deploy.schema.forward_markers import EXTERNAL_PREPARATION_MARKER, FORWARD_MIGRATIONS
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR
 from base.deploy.schema.migrations import apply_pending_migrations, required_migration_set
 from base.deploy.schema.tests.migration_support import schema_sql_stamped_migration_names
@@ -259,6 +259,12 @@ def test_authority_matches_owner_login_privileges_and_is_idempotent(plane: Plane
 
     after_birth = _snapshot(plane.admin_on(current), current)
     assert after_birth == _snapshot(plane.admin_on(legacy), legacy)
+    preparation = {
+        privilege
+        for table, privilege in after_birth["runner_effective"]
+        if table == "runtime_external_preparation"
+    }
+    assert preparation == {"SELECT", "INSERT", "UPDATE"}
     assert _foreign_owned(plane.admin_on(current), current) == []
     unstamped_forward = {marker.name for marker in FORWARD_MIGRATIONS} - set(
         schema_sql_stamped_migration_names()
@@ -273,6 +279,20 @@ def test_authority_matches_owner_login_privileges_and_is_idempotent(plane: Plane
     assert _provision_by_authority(plane, current) is False
     assert plane.migrate(current) == []
     assert _snapshot(plane.admin_on(current), current) == after_birth
+
+
+def test_runner_group_convergence_accepts_schema_before_external_preparation(plane: Plane) -> None:
+    identity = "meiva_before_external_preparation"
+    assert _provision_by_authority(plane, identity)
+    with psycopg.connect(plane.admin_on(identity)) as conn:
+        _ = conn.execute("DROP TABLE public.runtime_external_preparation")
+        _ = conn.execute(
+            "DELETE FROM schema_migrations WHERE name = %s", (EXTERNAL_PREPARATION_MARKER,)
+        )
+
+    before = _snapshot(plane.admin_on(identity), identity)
+    _grant_groups(plane, identity)
+    assert _snapshot(plane.admin_on(identity), identity) == before
 
 
 # meiva:note

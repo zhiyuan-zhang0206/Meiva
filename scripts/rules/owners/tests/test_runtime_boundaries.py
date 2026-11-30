@@ -8,6 +8,7 @@ from base.host.proc import run_bounded
 from scripts.rules.owners import decisions, runtime_boundaries
 
 _CLAIM = "agent/graph/claim/"
+_EXTERNAL = "agent/runtime/external/"
 _ADMISSION = "gateway/message_admission/"
 _HISTORY = "base/agents/history/"
 _USAGE = "base/lm/usage/"
@@ -32,15 +33,33 @@ _TABLE = decisions.decision_table(allowances.parse(_POLICY)[0])
 @pytest.mark.parametrize(
     ("src", "dst", "names", "repair"),
     [
-        (_CLAIM + "harness_run.py", _HISTORY + "timeline.py", (), "ReadTimelineSink"),
+        (_EXTERNAL + "harness_run.py", _HISTORY + "timeline.py", (), "ReadTimelineSink"),
         (
-            _CLAIM + "harness_turn.py",
-            _CLAIM + "harness_read_sink.py",
+            _EXTERNAL + "session.py",
+            "agent/graph/__init__.py",
+            ("build_graph",),
+            "independent of the native graph",
+        ),
+        (
+            "agent/runtime/control/_watch.py",
+            "agent/graph/__init__.py",
+            ("build_graph",),
+            "independent of the native graph",
+        ),
+        (
+            "agent/preparation/external/__init__.py",
+            "agent/checkpoint.py",
+            ("AgentGraph",),
+            "independent of the native graph",
+        ),
+        (
+            _EXTERNAL + "session.py",
+            _EXTERNAL + "harness_read_sink.py",
             ("SessionFileLookup",),
             "ReadTimelineSink",
         ),
         (
-            _CLAIM + "harness_interrupt.py",
+            _EXTERNAL + "harness_interrupt.py",
             _HISTORY + "transcript_timeline/record/read.py",
             (),
             "ReadTimelineSink",
@@ -65,7 +84,7 @@ _TABLE = decisions.decision_table(allowances.parse(_POLICY)[0])
             "base/db/usage_ledger.py",
         ),
         (
-            _CLAIM + "harness_activity.py",
+            _EXTERNAL + "harness_activity.py",
             _USAGE + "__init__.py",
             ("log_usage_fields",),
             "usage receipts",
@@ -92,13 +111,13 @@ def test_forbidden_dependencies_point_to_the_replacement(
 @pytest.mark.parametrize(
     ("src", "dst", "names"),
     [
-        (_CLAIM + "harness_turn.py", _CLAIM + "harness_read_sink.py", ("ReadTimelineSink",)),
+        (_EXTERNAL + "session.py", _EXTERNAL + "harness_read_sink.py", ("ReadTimelineSink",)),
         (
-            _CLAIM + "harness_turn.py",
+            _EXTERNAL + "session.py",
             _HISTORY + "transcript_timeline/record/harness.py",
             ("session_file",),
         ),
-        (_CLAIM + "harness_read_sink.py", _HISTORY + "timeline_item.py", ("TimelineItem",)),
+        (_EXTERNAL + "harness_read_sink.py", _HISTORY + "timeline_item.py", ("TimelineItem",)),
         (
             _ADMISSION + "quote_source.py",
             _HISTORY + "transcript_timeline/__init__.py",
@@ -117,7 +136,7 @@ def test_forbidden_dependencies_point_to_the_replacement(
             ("log_usage_from_message",),
         ),
         (
-            _CLAIM + "harness_activity.py",
+            _EXTERNAL + "harness_activity.py",
             _USAGE + "receipt.py",
             ("log_receipted_usage_fields",),
         ),
@@ -141,7 +160,7 @@ def test_boundary_contracts_remain_available(src: str, dst: str, names: tuple[st
             "usage-ledger-reprice",
         ),
         (
-            _CLAIM + "harness_activity.py",
+            _EXTERNAL + "harness_activity.py",
             "enqueue(ledger.write_usage_row)",
             "usage-ledger-writer",
         ),
@@ -320,7 +339,7 @@ def test_unrelated_mirror_paths_and_text_pass(source: str) -> None:
     "source",
     [
         "sink = ReadTimelineSink()\nif isinstance(sink, ReadTimelineSink):\n    sink._overlay.retire_all()",
-        "from agent.graph.claim.harness_read_sink import ReadTimelineSink as Sink\n"
+        "from agent.runtime.external.harness_read_sink import ReadTimelineSink as Sink\n"
         "alias = sink = Sink()\nalias._overlay.retire_all()",
         "projector.sink._projector.reset()",
         "sink = ReadTimelineSink(); sink._overlay.retire_all()",
@@ -329,19 +348,19 @@ def test_unrelated_mirror_paths_and_text_pass(source: str) -> None:
     ],
 )
 def test_claim_cannot_reach_sink_private_state(source: str) -> None:
-    path = _CLAIM + "harness_turn.py"
+    path = _EXTERNAL + "session.py"
     assert runtime_boundaries.access_errors(path, ast.parse(source))
 
 
 def test_claim_can_send_public_sink_notifications() -> None:
-    path = _CLAIM + "harness_turn.py"
+    path = _EXTERNAL + "session.py"
     source = (
         "sink = ReadTimelineSink()\nsink.on_event(event)\nprojector.sink.finish()\nother._overlay"
     )
     assert runtime_boundaries.access_errors(path, ast.parse(source)) == []
     assert (
         runtime_boundaries.access_errors(
-            _CLAIM + "harness_read_sink.py", ast.parse("self._overlay.retire_all()")
+            _EXTERNAL + "harness_read_sink.py", ast.parse("self._overlay.retire_all()")
         )
         == []
     )

@@ -1,7 +1,7 @@
 # Invocation Publisher Ownership
 
 `AgentHost._drive_turns` creates one `AgentEventPublisher` for each admitted
-invocation. `invocation.driver.drive_context` enters the `TaskGroup` passed to
+invocation. `lifecycle.context_driver.drive_context` enters the `TaskGroup` passed to
 `publisher.start(tasks)` and closes the publisher before leaving that group.
 Worker completion is joined on success, failure and cancellation; an unexpected
 pipeline, command-result or pool-disconnect exception reaches the invocation as

@@ -5,9 +5,11 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import os
+import re
 import shutil
 import stat
 import tarfile
@@ -15,7 +17,7 @@ from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 
 from base import paths
-from base.host.atomic_io import fsync_parent
+from base.host.atomic_io import fsync_parent, write_bytes_atomic
 from ops.agent_transfer.budget import (
     WORKSPACE_TRANSFER_BYTES_SETTING,
     WorkspaceTransferLimits,
@@ -33,8 +35,10 @@ from ops.agent_transfer.errors import (
     WorkspaceTransferCorruptError,
     WorkspaceTransferTooLargeError,
 )
+from ops.agent_transfer.preparation_manifest import preparation_journal_bytes
 from ops.rpc_schemas.transfer import (
     HarnessTransferPayload,
+    PreparationJournalFile,
     WorkspaceBundleManifest,
     WorkspaceManifestEntry,
 )
@@ -196,8 +200,94 @@ def scan_workspace_tree(
     return entries
 
 
+_PREPARATION_RECORD = re.compile(r"[0-9a-f]{64}\.json")
+
+
+def _journal_root(home: Path, agent_id: int) -> Path:
+    root = paths.external_preparation_journal_dir(home=home)
+    for directory in (root.parent.parent, root.parent, root, root / str(agent_id)):
+        _ = _workspace_root(directory)
+    return root / str(agent_id)
+
+
+def _journal_records(root: Path) -> list[tuple[int, Path]]:
+    if not root.exists():
+        return []
+    records: list[tuple[int, Path]] = []
+    for directory in sorted(root.iterdir()):
+        if not directory.name.isascii() or not directory.name.isdecimal():
+            raise WorkspaceTransferCorruptError("invalid preparation journal epoch")
+        epoch = int(directory.name)
+        if str(epoch) != directory.name:
+            raise WorkspaceTransferCorruptError("noncanonical preparation journal epoch")
+        _ = _workspace_root(directory)
+        for path in sorted(directory.iterdir()):
+            if _PREPARATION_RECORD.fullmatch(path.name):
+                if not stat.S_ISREG(path.lstat().st_mode):
+                    raise WorkspaceTransferCorruptError("preparation journal record is not a file")
+                records.append((epoch, path))
+    return records
+
+
+def _collect_preparation_journal(
+    home: Path,
+    agent_id: int,
+    *,
+    entries: int,
+    total_bytes: int,
+    limits: WorkspaceTransferLimits,
+) -> list[PreparationJournalFile]:
+    records: list[PreparationJournalFile] = []
+    for epoch, path in _journal_records(_journal_root(home, agent_id)):
+        entries += 1
+        if entries > limits.max_files:
+            raise over_budget_during_walk_error(limits, entries=entries, bytes_read=total_bytes)
+        digest, data = _sha256_and_bytes(
+            path,
+            relpath=f"{epoch}/{path.name}",
+            max_remaining=limits.max_bytes - total_bytes,
+            limits=limits,
+        )
+        total_bytes += len(data)
+        records.append(
+            PreparationJournalFile(
+                epoch=epoch,
+                name=path.name,
+                sha256=digest,
+                content_b64=base64.b64encode(data).decode("ascii"),
+            )
+        )
+    return records
+
+
+def import_preparation_journal(home: Path, manifest: WorkspaceBundleManifest) -> None:
+    root = _journal_root(home, manifest.agent_id)
+    existing = {(epoch, path.name): path for epoch, path in _journal_records(root)}
+    for entry in manifest.preparation_journal:
+        data = preparation_journal_bytes(entry)
+        path = root / str(entry.epoch) / entry.name
+        _ = existing.pop((entry.epoch, entry.name), None)
+        path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        write_bytes_atomic(path, data, mode=0o600, sync_parent=True)
+        fsync_parent(path.parent)
+    for path in existing.values():
+        path.unlink(missing_ok=True)
+        fsync_parent(path)
+    expected = {(entry.epoch, entry.name): entry.sha256 for entry in manifest.preparation_journal}
+    for epoch, path in _journal_records(root):
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if expected.pop((epoch, path.name), None) != digest:
+            raise WorkspaceTransferCorruptError("promoted preparation journal digest changed")
+    if expected:
+        raise WorkspaceTransferCorruptError("promoted preparation journal record is missing")
+    if root.exists():
+        fsync_parent(root)
+
+
 def _empty_workspace_bundle(
     *,
+    home: Path,
     agent_id: int,
     transfer_id: str,
     source_machine: str,
@@ -222,6 +312,9 @@ def _empty_workspace_bundle(
         killed_shell_sessions=killed_shell_sessions,
         harness_transfers=list(harness_transfers),
         harnesses_not_transferred=list(harnesses_not_transferred),
+        preparation_journal=_collect_preparation_journal(
+            home, agent_id, entries=0, total_bytes=0, limits=limits
+        ),
     )
     return manifest, encode_bundle(manifest, tar_bytes, limits=limits)
 
@@ -311,6 +404,7 @@ def pack_workspace(
     ws_dir = paths.workspace_path(home, agent_id)
     if _workspace_root(ws_dir) is None:
         return _empty_workspace_bundle(
+            home=home,
             agent_id=agent_id,
             transfer_id=transfer_id,
             source_machine=source_machine,
@@ -365,6 +459,9 @@ def pack_workspace(
         killed_shell_sessions=killed_shell_sessions,
         harness_transfers=list(harness_transfers),
         harnesses_not_transferred=list(harnesses_not_transferred),
+        preparation_journal=_collect_preparation_journal(
+            home, agent_id, entries=len(entries), total_bytes=checked_bytes, limits=limits
+        ),
     )
     return manifest, encode_bundle(manifest, tar_bytes, limits=limits)
 

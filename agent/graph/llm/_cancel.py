@@ -24,7 +24,7 @@ from agent.graph.interrupt import (
     interruptible_model,
     subscribe_interrupt,
 )
-from agent.graph.llm_errors import (
+from agent.llm.errors import (
     LLMStreamError,
     classify_and_log_provider_error,
 )

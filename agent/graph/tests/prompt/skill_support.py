@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
-from agent.graph.prompt.skill_selection import SkillView
+from agent.preparation.prompt.skill_selection import SkillView
 from base.packages.skills import skills_in
 
 

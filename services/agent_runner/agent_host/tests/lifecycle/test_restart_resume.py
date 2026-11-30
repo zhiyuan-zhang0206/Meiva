@@ -41,7 +41,6 @@ from base.native_process.stop_timing import INTERRUPT_POLL_S
 from services.agent_runner.agent_host.invocation import (
     InvocationHooks,
     PendingWorkResult,
-    TurnCheckpoints,
     finish_completed_invocation,
 )
 from services.agent_runner.agent_host.runtime import StallTiming
@@ -326,7 +325,7 @@ async def test_committed_restart_with_lost_ack_still_schedules_inline_resume(
     try:
         outcome = await finish_completed_invocation(
             faults,
-            TurnCheckpoints(host.checkpointer, host.host._graph),
+            await host.host._get_native_checkpoints(),
             agent_id,
             MeivaContext(original_incarnation=incarnation),
             PendingWorkResult(

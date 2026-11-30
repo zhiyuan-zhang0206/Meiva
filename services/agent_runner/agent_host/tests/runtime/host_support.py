@@ -24,6 +24,10 @@ from redis.asyncio.client import PubSub
 
 from agent.db import claim_inbound_batch
 from base.agents.context import MeivaContext
+from base.agents.model.birth_config import (
+    EXTERNAL_PREPARATION_BIRTH_VERSION,
+    EXTERNAL_PREPARATION_BIRTH_VERSION_KEY,
+)
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine import MachineIdentityReader
@@ -97,7 +101,14 @@ class Row:
         self.status = status
         self.harness = harness
         self.overlay = overlay
-        self.birth = birth
+        self.birth = (
+            birth
+            if harness == "meiva"
+            else {
+                EXTERNAL_PREPARATION_BIRTH_VERSION_KEY: EXTERNAL_PREPARATION_BIRTH_VERSION,
+                **(birth or {}),
+            }
+        )
 
 
 # meiva:note

@@ -17,20 +17,22 @@ from agent.graph.claim.tests.harness_support import (
     ProbeTimers,
     RuntimeFixture,
     config,
+    input_key,
     insert_row,
     row_status,
     wait_until,
-    with_virtual_clock,
 )
 from agent.graph.claim.tests.harness_support import harness_runtime as harness_runtime
 from agent.graph.claim.tests.harness_support import hosted_resources as hosted_resources
-from agent.graph.llm_errors import FatalLLMStreamError, HarnessTurnHaltedError
+from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
 from agent.ownership.tests.ownership_support import agent_row
 from agent.state import AgentState
 from agent.turn.runloop import handle_fatal_llm_error
 from base.agents.context import MeivaContext
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import clock_over
+from base.config.tests.configuration import defaults
+from base.host.env.agent_slices import AgentSlices
 from base.lm.harness import (
     HarnessBridge,
     HarnessClosedError,
@@ -82,8 +84,18 @@ async def _reactive_turn(
         controller_pid=roots.controller_pid,
     )
     base = runtime(None, agent_id=agent_id)
-    ctx = replace(base.context, harness=Harness.ANTIGRAVITY, harness_bridge=bridge)
-    rt = with_virtual_clock(Runtime(context=ctx), timers)
+    agent = AgentSlices.resolve(
+        {"harness_turn_stall_seconds": 900.0},
+        default_reader=defaults(general__message_timestamps=False),
+    )
+    ctx = replace(
+        base.context,
+        harness=Harness.ANTIGRAVITY,
+        harness_bridge=bridge,
+        agent=agent,
+        clock_factory=lambda: clock,
+    )
+    rt = Runtime(context=ctx)
     turn = asyncio.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
     try:
         yield session, bridge, rt.context, turn
@@ -118,13 +130,19 @@ async def test_open_antigravity_turn_exit_uses_current_evidence_and_exit_reason(
     loguru_records: LogRecords,
 ) -> None:
     agent_id = agent_row(db_conn)
-    inbound = insert_row(db_conn, agent_id, "chat", "user", "run the background job")
+    prompt = "run the background job"
+    inbound = insert_row(db_conn, agent_id, "chat", "user", prompt)
     timers = TurnTimers()
     write_live_child(tmp_path)
     async with (
         asyncio.timeout(10),
         _reactive_turn(
-            tmp_path, harness_runtime, agent_id, timers, f"--test-reactive-exit={mode}"
+            tmp_path,
+            harness_runtime,
+            agent_id,
+            timers,
+            f"--test-reactive-exit={mode}",
+            f"--test-receipt={prompt}:{input_key(inbound)}",
         ) as (session, bridge, ctx, turn),
     ):
         await wait_until(lambda: row_status(db_conn, inbound) == "done", "input in context")
@@ -204,7 +222,8 @@ async def test_empty_wakes_cannot_extend_stall_or_duplicate_a_blocked_parent_rpc
     harness_runtime: RuntimeFixture,
 ) -> None:
     agent_id = agent_row(db_conn)
-    inbound = insert_row(db_conn, agent_id, "chat", "user", "check the planner")
+    prompt = "check the planner"
+    inbound = insert_row(db_conn, agent_id, "chat", "user", prompt)
     timers = TurnTimers()
     async with (
         asyncio.timeout(15),
@@ -217,6 +236,7 @@ async def test_empty_wakes_cannot_extend_stall_or_duplicate_a_blocked_parent_rpc
             timers,
             "--test-reactive-tool-boundary",
             "--test-hold-reactive-tool",
+            f"--test-receipt={prompt}:{input_key(inbound)}",
             rpc_address=rpc.address,
         ) as (session, bridge, _, turn),
     ):

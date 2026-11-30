@@ -91,7 +91,7 @@ def __getattr__(name: str) -> object:
 
 # `InvalidConfigOverlay` is lazily bound via module __getattr__ —
 # any eager `from base.packages.plugins.config_registration import ...` in meiva.self triggers
-# agent.__init__ → agent.graph.prompt._base_prompt calling `meiva.help(...)`
+# agent.__init__ → agent.preparation.prompt._base_prompt calling `meiva.help(...)`
 # which reverse-accesses an meiva attribute, while meiva.__init__ is still
 # running line 91 `import meiva.self` and meiva.help isn't registered yet →
 # AttributeError. Lazy makes this import chain only resolve when the

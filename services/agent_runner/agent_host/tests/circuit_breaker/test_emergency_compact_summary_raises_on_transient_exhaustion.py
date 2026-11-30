@@ -13,10 +13,10 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.graph import llm_node
 from agent.graph.llm.tests.llm_support import ScriptedModel, end_turn_chunk, sink_publisher
-from agent.graph.llm_errors import FatalProviderError
 from agent.graph.tests.cancel_fixture import CancelPool, InterruptEvent
 from agent.graph.tests.test_llm_helpers import CONFIG as _LLM_CONFIG
 from agent.graph.tests.test_llm_helpers import make_runtime as _llm_make_runtime
+from agent.llm.errors import FatalProviderError
 from base.agents.context import MeivaContext
 from base.agents.tests.units import spawn_agent
 from base.clock import SYSTEM_TIMERS, Clock

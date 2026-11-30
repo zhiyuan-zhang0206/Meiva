@@ -19,7 +19,7 @@ from agent.graph.claim.tests.claim_support import (
     make_runtime,
     thread_config,
 )
-from agent.graph.llm_errors import (
+from agent.llm.errors import (
     FatalLLMStreamError,
     FatalProviderError,
     LLMStreamCorruptedError,

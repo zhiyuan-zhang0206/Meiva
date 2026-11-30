@@ -116,17 +116,21 @@ async def test_exit_abandons_a_wedged_watcher_within_the_bound_and_names_where_i
     pool = ParkedPool(release=release)
 
     started = asyncio.get_running_loop().time()
-    async with subscribe_interrupt(
-        pool.as_pool(), 1, resources=hosted_resources, poll_s=_POLL_S, exit_timeout_s=0.2
-    ):
-        await pool.parked.wait()
-    elapsed = asyncio.get_running_loop().time() - started
-    assert elapsed < 2.0, f"exit took {elapsed:.2f}s — the bounded handoff did not bound"
-    (abandoned,) = [m for m in loguru_records.messages("INFO") if "retained by its service" in m]
-    assert "wedged await chain" in abandoned
-    assert "in pending_interrupt_reason" in abandoned
+    try:
+        async with subscribe_interrupt(
+            pool.as_pool(), 1, resources=hosted_resources, poll_s=_POLL_S, exit_timeout_s=0.2
+        ):
+            await pool.parked.wait()
+        elapsed = asyncio.get_running_loop().time() - started
+        assert elapsed < 2.0, f"exit took {elapsed:.2f}s — the bounded handoff did not bound"
+        (abandoned,) = [
+            m for m in loguru_records.messages("INFO") if "retained by its service" in m
+        ]
+        assert "wedged await chain" in abandoned
+        assert "in pending_interrupt\n" in abandoned
+    finally:
+        release.set()
 
-    release.set()
     await asyncio.sleep(0.01)
     (fate,) = [m for m in loguru_records.messages() if "retained interrupt watcher" in m]
     assert "cancelled" in fate

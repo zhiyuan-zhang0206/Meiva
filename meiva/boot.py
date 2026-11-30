@@ -350,6 +350,7 @@ def _launch_facts(context: MeivaContext | None, env: Mapping[str, str]) -> Launc
 class _SlotFacts:
     installed: bool
     faces: bool
+    face_mode: FaceMode | None
     attempted: bool
     failed: bool
 
@@ -362,6 +363,7 @@ def _slot_facts() -> _SlotFacts:
     return _SlotFacts(
         installed=current is not None,
         faces=current is not None and current.faces,
+        face_mode=None if current is None else current.face_mode,
         attempted=isinstance(holder, Loading),
         failed=isinstance(holder, Loading) and holder.failure is not None,
     )
@@ -425,6 +427,8 @@ def ensure_plugins_loaded(
     else:
         context = process_context.bound_context()
     env = os.environ
+    external = context is not None and context.harness is not Harness.MEIVA
+    surface = surface or process_context.is_host_process()
     home = paths.meiva_home()
     # meiva:note
     # A process that uses the SDK without a boot seam — an operator's ad-hoc script, a one-shot
@@ -439,7 +443,7 @@ def ensure_plugins_loaded(
         LoadFacts(
             surface=surface,
             installed=state.installed,
-            faces=state.faces,
+            faces=state.faces and (not external or state.face_mode is FaceMode.EXTERNAL),
             attempted=state.attempted,
             failed=state.failed,
             config_supplied=config is not None,
@@ -447,7 +451,9 @@ def ensure_plugins_loaded(
             launched=launched_process(_launch_facts(context, env)),
         )
     )
-    if plan.step is not LoadStep.LOAD_SURFACE:
+    if plan.step is not LoadStep.LOAD_SURFACE and not (
+        plan.step is LoadStep.UPGRADE_FACES and external
+    ):
         settle_installed(plan.step, context, home=home)
         return
     if plan.prepare_launched:
@@ -630,8 +636,11 @@ def load_surface(inputs: LoadInputs) -> None:
             build_all_domains=inputs.config.complete_read_model,
             env_path=inputs.home / ".env",
         )
-        load_extensions(
+        external = inputs.context is not None and inputs.context.harness is not Harness.MEIVA
+        _ = load_extensions(
             surface=inputs.surface,
+            mode=FaceMode.EXTERNAL if external and not inputs.surface else None,
+            guard_surface=inputs.surface and (external or process_context.is_host_process()),
             home=inputs.home,
             catalog=inputs.catalog,
             provider_keys=inputs.provider_keys,
@@ -741,26 +750,6 @@ def bind_launched_context() -> MeivaContext | None:
     return launched
 
 
-# meiva:note
-# A provider harness runs the agent loop itself and exports a registration handle
-# instead of MEIVA_AGENT_ID, so every "is this an agent-launched child" test above
-# answers no. The attachment is made on the first read that needs an identity —
-# `meiva.context`, `meiva.self.AGENT_ID`, any `meiva.agents` call, a plugin namespace such as
-# `meiva.memory` — and never at import: attaching replays the agent's plugin-state
-# snapshot through the codec, which opens the database, and a provider runs a fresh
-# Python per tool call.
-#
-# Nothing caches the attempt here. A session that ended must not be retried on every
-# attribute read, and the SDK already owns that answer: a failed attach is recorded
-# in the install slot (`mark_load_failed`), whose readers raise it instead of
-# loading again. Two concurrent first reads cannot build two attachments either —
-# `ExternalAttachment.open` takes a process-wide non-blocking lock.
-#
-# `HarnessAttachError` is a `ContextOutsideProcessError` so the readers that
-# tolerate a missing context (`meiva.files` resolving a relative path,
-# `meiva.shell` choosing a working directory) keep their own fallback, while the
-# reads that need an identity report this reason. A cell that failed half-way
-# leaves a plugin surface with no identity behind it, so the failure drops it.
 # meiva:link meiva/self/harness/docs/harness-attach.md
 _HARNESS_HANDLE_ENV = "MEIVA_HARNESS_HANDLE"
 

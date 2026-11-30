@@ -3,13 +3,13 @@ from typing import cast
 
 import pytest
 
-from agent.graph.prompt.conversation import (
+from agent.preparation.prompt.conversation import (
     harness_user_reply_section,
     user_reply_section,
 )
-from agent.graph.prompt.live import LiveSdk, SectionInputs
-from agent.graph.prompt.skill_selection import SkillView
-from agent.graph.prompt.system_prompt import build_harness_system_prompt, build_system_prompt
+from agent.preparation.prompt.live import LiveSdk, SectionInputs
+from agent.preparation.prompt.skill_selection import SkillView
+from agent.preparation.prompt.system_prompt import build_harness_system_prompt, build_system_prompt
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
 from base.api_contracts.agent_contract import Harness
 from base.config.tests.configuration import defaults

@@ -368,6 +368,7 @@ async def claim_inbound_batch(
     *,
     lifecycle_only: bool = False,
     deliverable_by_harness: bool = False,
+    external_delivery_kinds: tuple[str, ...] = (),
     incarnation: RuntimeIncarnation | None,
 ) -> list[ClaimedInbound]:
     lease = incarnation.write_lease if incarnation is not None else None
@@ -418,10 +419,11 @@ async def claim_inbound_batch(
                 "  WHERE status = 'pending' AND agent_id = %s "
                 "  AND claimed_at IS NULL "
                 "  AND (NOT %s OR kind NOT IN ('restart','terminate')) "
+                "  AND NOT (kind = ANY(%s)) "
                 "  AND (NOT %s OR (kind NOT IN ('chat','system_note','heartbeat') AND NOT EXISTS ("
                 "    SELECT 1 FROM inbound_messages d WHERE d.agent_id = %s AND d.status = 'pending' "
                 "    AND {not_passive} "
-                "    AND d.kind IN ('chat','system_note','heartbeat') "
+                "    AND (d.kind IN ('chat','system_note','heartbeat') OR d.kind = ANY(%s)) "
                 "    AND (d.created_at, d.id) < (inbound_messages.created_at, inbound_messages.id)"
                 "  ))) "
                 "  ORDER BY created_at ASC, id ASC "
@@ -438,8 +440,10 @@ async def claim_inbound_batch(
                 native_lease,
                 agent_id,
                 runtime_owned,
+                list(external_delivery_kinds),
                 deliverable_by_harness,
                 agent_id,
+                list(external_delivery_kinds),
             ),
         )
         rows = await cur.fetchall()
@@ -622,6 +626,7 @@ async def has_pending_interrupt(pool: AsyncConnectionSource, agent_id: int) -> b
 # silently ignored abort would let a paused turn keep running.
 @dataclass(frozen=True)
 class PendingInterrupt:
+    command_id: int
     kind: str
     source: str
 
@@ -636,12 +641,19 @@ class PendingInterrupt:
 async def pending_interrupt_reason(
     pool: AsyncConnectionSource, agent_id: int, *, scope: InterruptScope = InterruptScope.ALL
 ) -> InterruptReason | None:
+    row = await pending_interrupt(pool, agent_id, scope=scope)
+    return None if row is None else row.reason
+
+
+async def pending_interrupt(
+    pool: AsyncConnectionSource, agent_id: int, *, scope: InterruptScope
+) -> PendingInterrupt | None:
     async with (
         pool.connection() as conn,
         conn.cursor(row_factory=class_row(PendingInterrupt)) as cur,
     ):
         await cur.execute(
-            "SELECT i.kind, i.source FROM inbound_messages i WHERE i.agent_id=%s "
+            "SELECT i.id AS command_id, i.kind, i.source FROM inbound_messages i WHERE i.agent_id=%s "
             "AND (i.source <> 'self' OR (%s AND i.kind='terminate' "
             "AND i.created_at <= clock_timestamp() - make_interval(secs => %s))) "
             "AND i.status='pending' AND (i.kind IN ('interrupt','terminate') "
@@ -658,5 +670,4 @@ async def pending_interrupt_reason(
                 scope is not InterruptScope.FOREGROUND,
             ),
         )
-        row = await cur.fetchone()
-    return None if row is None else row.reason
+        return await cur.fetchone()

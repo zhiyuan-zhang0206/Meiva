@@ -15,7 +15,11 @@ from psycopg import sql
 
 from base.config import settings
 from base.deploy.schema.forward_apply import apply_forward_sql
-from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS, RUNTIME_WRITE_LEASE_MARKER
+from base.deploy.schema.forward_markers import (
+    EXTERNAL_PREPARATION_MARKER,
+    FORWARD_MIGRATIONS,
+    RUNTIME_WRITE_LEASE_MARKER,
+)
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR, list_migration_files
 from base.deploy.schema.migrations import (
     BASELINE_NAME,
@@ -228,8 +232,15 @@ def restore_pre_split_names(conn: psycopg.Connection) -> None:
 @contextmanager
 def without_write_lease(conn: psycopg.Connection) -> Generator[None]:
     marker = next(entry for entry in FORWARD_MIGRATIONS if entry.name == RUNTIME_WRITE_LEASE_MARKER)
-    migration = dict(list_migration_files(migrations_dir=MIGRATIONS_DIR))[marker.name]
+    preparation = next(
+        entry for entry in FORWARD_MIGRATIONS if entry.name == EXTERNAL_PREPARATION_MARKER
+    )
+    migrations = dict(list_migration_files(migrations_dir=MIGRATIONS_DIR))
     with conn.transaction():
+        restore_preparation = preparation.name in applied_migration_names(conn)
+        if restore_preparation:
+            _ = conn.execute("DELETE FROM schema_migrations WHERE name=%s", (preparation.name,))
+            _ = conn.execute("DROP TABLE runtime_external_preparation")
         _ = conn.execute("DELETE FROM schema_migrations WHERE name=%s", (marker.name,))
         _ = conn.execute(
             "DROP TRIGGER agents_meta_clear_invalid_runtime_write_lease ON agents_meta"
@@ -244,5 +255,7 @@ def without_write_lease(conn: psycopg.Connection) -> Generator[None]:
     finally:
         conn.rollback()
         with conn.transaction():
-            apply_forward_sql(conn, marker, migration)
+            apply_forward_sql(conn, marker, migrations[marker.name])
+            if restore_preparation:
+                apply_forward_sql(conn, preparation, migrations[preparation.name])
             check_schema_version(conn, migrations_dir=MIGRATIONS_DIR)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from agent.graph.llm_stream.harness_overlay import LiveOverlay
+from agent.runtime.external.harness_overlay import LiveOverlay
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.project import ProjectedItem
 from base.host.boundary.json_values import is_object_dict

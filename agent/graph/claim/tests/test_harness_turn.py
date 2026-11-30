@@ -11,11 +11,8 @@ from langgraph.runtime import Runtime
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.claim.harness_activity import log_turn_usage
-from agent.graph.claim.harness_interrupt import interrupt_engine
 from agent.graph.claim.harness_render import pending_messages, render_messages
 from agent.graph.claim.harness_turn import harness_turn_node
-from agent.graph.claim.lost_turn import report_lost_turn
 from agent.graph.claim.tests.claim_support import scalar, scalar_int, timeline_items
 from agent.graph.claim.tests.harness_support import (
     FakeEngine,
@@ -34,8 +31,11 @@ from agent.graph.claim.tests.harness_support import (
     harness_runtime as harness_runtime,
 )
 from agent.graph.claim.tests.harness_support import hosted_resources as hosted_resources
-from agent.graph.llm_errors import FatalLLMStreamError
+from agent.llm.errors import FatalLLMStreamError
 from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.harness_activity import log_turn_usage
+from agent.runtime.external.harness_interrupt import interrupt_engine
+from agent.runtime.external.lost_turn import report_lost_turn
 from agent.state import AgentState
 from base.agents.context import MeivaContext
 from base.agents.history.timeline_item import TimelineItem

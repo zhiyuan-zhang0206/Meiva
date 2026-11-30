@@ -9,7 +9,6 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from agent.graph.claim._dispatch import fork_marker_text
-from agent.graph.claim.harness_read_sink import recorded_output_keys_in_file
 from agent.graph.claim.harness_turn import harness_turn_node
 from agent.graph.claim.tests.claim_support import make_runtime, snapshot_items, thread_config
 from agent.graph.claim.tests.cursor_fixture import fresh_snapshot_cursor as fresh_snapshot_cursor
@@ -26,8 +25,9 @@ from agent.graph.claim.tests.harness_support import (
 )
 from agent.graph.claim.tests.harness_support import harness_runtime as harness_runtime
 from agent.graph.claim.tests.harness_support import hosted_resources as hosted_resources
-from agent.graph.llm_errors import HarnessTurnHaltedError
+from agent.llm.errors import HarnessTurnHaltedError
 from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.harness_read_sink import recorded_output_keys_in_file
 from agent.state import AgentState
 from base.agents.messages.harness_input_key import HANDBACK_COUNT_FIELD, INPUT_KEY_FIELD
 from base.agents.recovery.breaker import HALT_REASON_TURN_STALLED
