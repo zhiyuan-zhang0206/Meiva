@@ -7,7 +7,7 @@ import psycopg
 import pytest
 
 from agent.graph.claim.node import claim_will_idle
-from agent.graph.llm_errors import FatalLLMStreamError
+from agent.llm.errors import FatalLLMStreamError
 from agent.state import AgentState
 from base.api_contracts.agent_contract import Harness
 from services.agent_runner.agent_host.tests.runtime.host_support import (

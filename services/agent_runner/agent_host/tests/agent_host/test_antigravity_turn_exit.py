@@ -24,7 +24,7 @@ from agent.graph.claim.tests.harness_support import (
 )
 from agent.graph.claim.tests.harness_support import harness_runtime as harness_runtime
 from agent.graph.claim.tests.harness_support import hosted_resources as hosted_resources
-from agent.graph.llm_errors import FatalLLMStreamError, HarnessTurnHaltedError
+from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
 from agent.ownership.tests.ownership_support import agent_row
 from agent.state import AgentState
 from agent.turn.runloop import handle_fatal_llm_error

@@ -2,7 +2,7 @@ exports = ["mapping.py", "reconciliation", "rpc.py", "session.py", "tests", "tim
 
 [uses]
 "acp.py" = []
-"foreground.py" = ["acp.py", "mapping.py", "subagents.py", "transcript"]
+"foreground.py" = ["acp.py", "mapping.py", "subagents.py", "transcript", "transport.py"]
 "__init__.py" = ["config.py", "handoff_rules.py", "rpc.py", "session.py", "transport.py"]
 "config.py" = ["schedules.py"]
 "handoff_rules.py" = []

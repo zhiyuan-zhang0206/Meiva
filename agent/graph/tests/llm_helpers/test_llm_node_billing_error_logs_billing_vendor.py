@@ -54,7 +54,7 @@ async def test_llm_node_billing_error_logs_billing_vendor_and_model(
     database_gate: ProcessDbGate,
 ) -> None:
     """Provider 402 logs the billing flag, vendor, and model for alert routing."""
-    from agent.graph.llm_errors import FatalProviderError
+    from agent.llm.errors import FatalProviderError
 
     fake_llm = ScriptedModel(scripts=[[FakeProviderStatusError(402)]])
     state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
@@ -90,7 +90,7 @@ async def test_llm_node_transient_provider_error_propagates_for_retry(
     """A TRANSIENT provider error (HTTP 500) is re-raised as-is — NOT wrapped in
     FatalProviderError — so the node's retry loop retries it. Fail-fast is
     reserved for permanent classes; a transient blip must keep retrying."""
-    from agent.graph.llm_errors import FatalProviderError
+    from agent.llm.errors import FatalProviderError
 
     fake_llm = ScriptedModel(scripts=[[FakeProviderStatusError(500)]])
     state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
@@ -114,7 +114,7 @@ async def test_llm_node_configured_fatal_error_type_fails_fast(
     a transient-nature status (429) still fails fast: retrying an overloaded engine
     in-turn is futile, so it becomes a FatalProviderError (error_class records the
     transient nature; fatal=True records the fail-fast action)."""
-    from agent.graph.llm_errors import FatalProviderError
+    from agent.llm.errors import FatalProviderError
 
     exc = FakeProviderStatusError(
         429, {"error": {"type": "engine_overloaded_error", "message": "overloaded"}}
@@ -180,7 +180,7 @@ async def test_retried_llm_node_records_total_retry_duration(
 
 def test_parse_provider_error_type_openai_shape() -> None:
     """OpenAI SDK errors carry body.error.type — extract it."""
-    from agent.graph.llm_errors import parse_provider_error_type
+    from agent.llm.errors import parse_provider_error_type
 
     exc = FakeOpenAIError(
         {
@@ -195,7 +195,7 @@ def test_parse_provider_error_type_openai_shape() -> None:
 
 def test_parse_provider_error_type_anthropic_shape() -> None:
     """Anthropic SDK errors use the same body.error.type shape."""
-    from agent.graph.llm_errors import parse_provider_error_type
+    from agent.llm.errors import parse_provider_error_type
 
     exc = FakeAnthropicError(
         {
@@ -210,14 +210,14 @@ def test_parse_provider_error_type_anthropic_shape() -> None:
 
 def test_parse_provider_error_type_no_body() -> None:
     """Exception without a body attribute returns None."""
-    from agent.graph.llm_errors import parse_provider_error_type
+    from agent.llm.errors import parse_provider_error_type
 
     assert parse_provider_error_type(ConnectionError("net")) is None
 
 
 def test_parse_provider_error_type_body_none() -> None:
     """Exception with body=None returns None."""
-    from agent.graph.llm_errors import parse_provider_error_type
+    from agent.llm.errors import parse_provider_error_type
 
     exc = FakeOpenAIError(None)
     assert parse_provider_error_type(exc) is None
@@ -225,7 +225,7 @@ def test_parse_provider_error_type_body_none() -> None:
 
 def test_parse_provider_error_type_body_not_dict() -> None:
     """Exception with body as a non-dict (string, list) returns None."""
-    from agent.graph.llm_errors import parse_provider_error_type
+    from agent.llm.errors import parse_provider_error_type
 
     exc = FakeOpenAIError("not a dict")  # type: ignore[arg-type]
     assert parse_provider_error_type(exc) is None
@@ -233,7 +233,7 @@ def test_parse_provider_error_type_body_not_dict() -> None:
 
 def test_parse_provider_error_type_no_error_key() -> None:
     """body without 'error' key returns None."""
-    from agent.graph.llm_errors import parse_provider_error_type
+    from agent.llm.errors import parse_provider_error_type
 
     exc = FakeOpenAIError({"status": "error"})
     assert parse_provider_error_type(exc) is None
@@ -241,7 +241,7 @@ def test_parse_provider_error_type_no_error_key() -> None:
 
 def test_parse_provider_error_type_error_not_dict() -> None:
     """body.error not a dict returns None."""
-    from agent.graph.llm_errors import parse_provider_error_type
+    from agent.llm.errors import parse_provider_error_type
 
     exc = FakeOpenAIError({"error": "server_error"})
     assert parse_provider_error_type(exc) is None
@@ -249,7 +249,7 @@ def test_parse_provider_error_type_error_not_dict() -> None:
 
 def test_parse_provider_error_type_no_type_key() -> None:
     """body.error without 'type' key returns None."""
-    from agent.graph.llm_errors import parse_provider_error_type
+    from agent.llm.errors import parse_provider_error_type
 
     exc = FakeOpenAIError({"error": {"message": "oops"}})
     assert parse_provider_error_type(exc) is None
@@ -257,7 +257,7 @@ def test_parse_provider_error_type_no_type_key() -> None:
 
 def test_parse_provider_error_type_empty_string() -> None:
     """body.error.type is an empty string — returns None (not a meaningful type)."""
-    from agent.graph.llm_errors import parse_provider_error_type
+    from agent.llm.errors import parse_provider_error_type
 
     exc = FakeOpenAIError({"error": {"type": ""}})
     assert parse_provider_error_type(exc) is None
@@ -280,7 +280,7 @@ def test_is_fatal_provider_error_type_empty_config() -> None:
 
 def test_is_fatal_provider_error_type_no_body() -> None:
     """Exception without body (generic exception) returns False."""
-    from agent.graph.llm_errors import is_fatal_provider_error_type
+    from agent.llm.errors import is_fatal_provider_error_type
 
     assert (
         is_fatal_provider_error_type(

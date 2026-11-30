@@ -35,11 +35,11 @@ from langgraph.runtime import Runtime
 
 from agent import state as _state
 from agent.graph.hooks.compact import auto_compact_will_fire
-from agent.graph.prompt.capabilities import new_skills_note_text
-from agent.graph.prompt.live import skill_view
-from agent.graph.prompt.skill_selection import index_drift, skill_identifiers
 from agent.hooks import Hook
 from agent.messages import NoteTag, system_note_message
+from agent.preparation.prompt.capabilities import new_skills_note_text
+from agent.preparation.prompt.live import skill_view
+from agent.preparation.prompt.skill_selection import index_drift, skill_identifiers
 from agent.state import CapabilitiesState
 from base.agents.context import MeivaContext
 from base.api_contracts.agent_contract import Harness

@@ -18,9 +18,6 @@ from langchain_core.messages import HumanMessage
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 
-from agent.graph.claim.harness_activity import log_turn_usage
-from agent.graph.claim.harness_foreground import TurnProtocol
-from agent.graph.claim.harness_read_sink import ReadTimelineSink
 from agent.graph.claim.harness_turn import harness_turn_node
 from agent.graph.claim.tests.claim_support import snapshot_items
 from agent.graph.claim.tests.harness_support import (
@@ -39,6 +36,9 @@ from agent.graph.claim.tests.harness_support import hosted_resources as hosted_r
 from agent.graph.claim.turn_end import settle_turn_end
 from agent.nodes import BEFORE_TURN, END
 from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.harness_activity import log_turn_usage
+from agent.runtime.external.harness_foreground import TurnProtocol
+from agent.runtime.external.harness_read_sink import ReadTimelineSink
 from agent.state import AgentState
 from base.agents.context import MeivaContext
 from base.agents.history.transcript_timeline.record.harness import session_file

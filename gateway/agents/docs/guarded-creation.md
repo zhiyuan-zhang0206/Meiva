@@ -29,11 +29,11 @@ use it, and every other creation entry (guarded drafts and the MCP tool) records
 
 The SDK requires a caller key for every creation or fork and always uses this
 path. The former `require_idempotency` mode flag has been removed. Forks use the
-existing birth owner: source checkpoint resolution occurs for first acceptance,
-then checkpoint copying, the fork marker, first prompt, immutable receipt and
-audit commit together. Same-key replay reads the retained child first and does
-not resolve or copy a later source checkpoint. See the SDK owner at
-`meiva/agents/docs/strong-creation.md`.
+existing birth owner. Native forks copy a pinned checkpoint chain during birth.
+External forks store the pinned provider session during birth and clone on
+first start. The fork marker, first prompt, immutable receipt and audit commit
+in the same birth transaction. Same-key replay reads the retained child first.
+See [keyed agent creation](../../../meiva/agents/docs/strong-creation.md).
 
 The gateway MCP tool `spawn_agent_guarded_v1` forwards to this route with the
 caller's key and credentials, so it shares the route's principal namespace and

@@ -19,7 +19,6 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from pathlib import Path
 from weakref import WeakValueDictionary
 
 from langchain_core.runnables import RunnableConfig
@@ -29,9 +28,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.checkpoint.serde.types import _DeltaSnapshot
 from psycopg_pool import AsyncConnectionPool
 
-from agent.startup.permission_notice import permission_notice
 from base.agents.history.delta_read_compat import checkpoint_incarnation
-from base.agents.to_user.delivery.ports import AskUser
 from base.host.boundary.untyped import object_mapping, object_of
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
@@ -451,64 +448,3 @@ async def consume_claimed_inbounds(
             agent_id=agent_id,
             consumed=consumed,
         )
-
-
-# meiva:note
-# The caller supplies the Ask effect; the SDK owns operation identity.
-async def notify_desktop_permissions_at_startup(home: Path, *, ask: AskUser) -> None:
-    # meiva:note
-    # Surface broken helper desktop permissions via meiva.ui.ask, once.
-    #
-    # The converge preflight writes independent Screen Recording and
-    # Accessibility status files. Each is atomically claimed, so concurrent
-    # starters may independently lose either claim. Unavailable claimed statuses
-    # share one notice; unreadable and available statuses are stale cleanup. If
-    # notify fails, every claimed fault is restored for the next startup to retry.
-    #
-    # Must run after SDK init so meiva.ui.ask is registered.
-    #
-
-    from base.host.converge.accessibility import AccessibilityStatus
-    from base.host.converge.accessibility import (
-        status_file_path as accessibility_status_file_path,
-    )
-    from base.host.converge.screen_capture import ScreenCaptureStatus
-    from base.host.converge.screen_capture import (
-        status_file_path as screen_capture_status_file_path,
-    )
-
-    claimed: list[tuple[Path, Path, ScreenCaptureStatus | AccessibilityStatus]] = []
-    for status_path, status_type in (
-        (screen_capture_status_file_path(home), ScreenCaptureStatus),
-        (accessibility_status_file_path(home), AccessibilityStatus),
-    ):
-        processing_path = status_path.with_suffix(".processing")
-        # Atomic claim: each concurrent starter can win only this status file.
-        try:
-            status_path.rename(processing_path)
-        except FileNotFoundError:
-            continue
-        status = status_type.from_file(processing_path)
-        if status is None or status.available:
-            processing_path.unlink(missing_ok=True)
-            continue
-        claimed.append((status_path, processing_path, status))
-
-    if not claimed:
-        return
-
-    notice = permission_notice([(status.headline, status.diagnostic) for _, _, status in claimed])
-
-    try:
-        ask([{"title": notice.title, "content": notice.content}])
-    except Exception:
-        logger.opt(exception=True).warning(
-            "Failed to post desktop permissions notification",
-            event="screen_capture_notify_failed",
-        )
-        # Restore every claim so the next agent startup retries the notification.
-        for status_path, processing_path, _ in claimed:
-            processing_path.rename(status_path)
-        return
-    for _, processing_path, _ in claimed:
-        processing_path.unlink(missing_ok=True)

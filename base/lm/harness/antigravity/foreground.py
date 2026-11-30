@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from itertools import combinations
 
 from base.host.boundary.json_values import is_object_dict
@@ -19,7 +20,9 @@ from base.lm.harness.antigravity.mapping import (
 )
 from base.lm.harness.antigravity.subagents import INVOKE_SUBAGENT
 from base.lm.harness.antigravity.transcript.input_store import received_keys
+from base.lm.harness.antigravity.transport import AgyTransport
 from base.lm.harness.base_session import ActiveTurn
+from base.lm.harness.engine import ForegroundStallProof
 from base.lm.harness.events import (
     AssistantText,
     ReasoningDelta,
@@ -31,6 +34,59 @@ from base.lm.harness.events import (
     Usage,
 )
 from base.log import logger
+
+type OpenPrompt = tuple[AgyTransport | None, PromptTurn | None]
+type OpenPromptReader = Callable[[], OpenPrompt]
+
+
+def _probe_target(
+    current: OpenPromptReader, turn_ids: Collection[str]
+) -> tuple[AgyTransport, PromptTurn] | None:
+    transport, turn = current()
+    if transport is None or turn is None or not turn.open_for_wait_probe:
+        return None
+    return (transport, turn) if set(turn_ids) == {turn.ticket.turn_id} else None
+
+
+def _probe_current(current: OpenPromptReader, transport: AgyTransport, turn: PromptTurn) -> bool:
+    current_transport, current_turn = current()
+    return current_transport is transport and current_turn is turn and turn.open_for_wait_probe
+
+
+async def observe_foreground_stall(
+    current: OpenPromptReader,
+    turn_ids: Collection[str],
+    generation: int,
+    accepted_input_watermark: int | None,
+) -> ForegroundStallProof | None:
+    if (target := _probe_target(current, turn_ids)) is None:
+        return None
+    transport, turn = target
+    watermark = turn.accepted_input_watermark
+    if accepted_input_watermark is not None and accepted_input_watermark != watermark:
+        return None
+    sample = await transport.foreground_idle_sample()
+    if sample is None or turn.accepted_input_watermark != watermark:
+        return None
+    session_id = transport.conversation_id
+    if session_id is None or not _probe_current(current, transport, turn):
+        return None
+    return ForegroundStallProof(
+        session_id, generation, turn.ticket.turn_id, watermark, sample.observed, sample.expires
+    )
+
+
+async def confirm_background_wait(
+    current: OpenPromptReader,
+    turn_ids: Collection[str],
+    scheduled_until: Callable[[str], float | None],
+) -> bool:
+    if (target := _probe_target(current, turn_ids)) is None:
+        return False
+    transport, turn = target
+    return await transport.background_wait(
+        partial(scheduled_until, turn.ticket.turn_id)
+    ) and _probe_current(current, transport, turn)
 
 
 def _tokens(value: object) -> int:
@@ -329,6 +385,7 @@ class PromptTurn:
     keys: list[str] = field(default_factory=list[str])
     requests: dict[int, str] = field(default_factory=dict[int, str])
     latest: int = 0
+    accepted_input_watermark: int = 0
     reports: dict[int, PromptUsage] = field(default_factory=dict[int, PromptUsage])
     finished: asyncio.Event = field(default_factory=asyncio.Event)
     interrupted: bool = False
@@ -367,7 +424,10 @@ class PromptTurn:
         if text:
             yield ReasoningText(self.ticket.turn_id, text)
 
-    def register_request(self, request: int, key: str) -> None:
+    def register_request(
+        self, request: int, key: str, *, accepted_input_watermark: int = 0
+    ) -> None:
+        self.accepted_input_watermark = max(self.accepted_input_watermark, accepted_input_watermark)
         self.keys.append(key)
         self.requests[request] = key
         self.latest = request

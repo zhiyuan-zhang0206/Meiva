@@ -26,13 +26,13 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from agent.graph._init_context import init_context_node
-from agent.graph.hooks.question_context import (
-    read_agent_open_questions,
-)
 from agent.graph.hooks.tests.scripted_model import closing_chunk
 from agent.graph.llm.tests.llm_support import ScriptedModel
 from agent.graph.tests.node_output import messages_of
 from agent.nodes import CLAIM
+from agent.preparation.question_context import (
+    read_agent_open_questions,
+)
 from agent.state import AgentState, CapabilitiesState, ContextReset
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity

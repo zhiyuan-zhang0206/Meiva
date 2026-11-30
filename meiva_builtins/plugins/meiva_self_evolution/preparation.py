@@ -1,3 +1,6 @@
+from contextlib import suppress
+from pathlib import Path
+
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 
@@ -17,3 +20,9 @@ def self_evolution_compact_reminder(slices: AgentSlices, *, catalog: ModelCatalo
     if not slices.read("agent", "workspace_in_system_prompt"):
         return ""
     return REMINDER
+
+
+def ensure_to_do_better(workspace: Path) -> None:
+    path = workspace / TO_DO_BETTER_FILENAME
+    with suppress(FileExistsError), path.open("x"):
+        pass

@@ -24,7 +24,7 @@ from agent.graph.llm.tests.llm_support import (
     end_turn_chunk,
     llm_runtime,
 )
-from agent.graph.llm_errors import (
+from agent.llm.errors import (
     FatalLLMStreamError,
     FatalProviderError,
     LLMStreamCorruptedError,

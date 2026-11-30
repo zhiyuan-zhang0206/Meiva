@@ -6,7 +6,7 @@ from typing import TypeGuard
 
 from langchain_core.messages import AIMessage, AIMessageChunk, message_chunk_to_message
 
-from agent.graph.llm_errors import (
+from agent.llm.errors import (
     LLMStreamCorruptedError,
     LLMStreamTruncatedError,
     LLMStreamUnexpectedStopReasonError,

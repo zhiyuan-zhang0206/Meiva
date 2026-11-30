@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 
-from agent.graph.claim.harness_render import fit_input_images, skipped_images_note
+from agent.runtime.external.harness_render import fit_input_images, skipped_images_note
 from base.agents.messages.reply_intent import parse_reply_visibility
 from base.lm.harness import (
     AssistantText,

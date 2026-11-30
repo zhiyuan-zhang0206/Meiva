@@ -17,7 +17,7 @@ from langchain_core.messages import AIMessageChunk, BaseMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 
-from agent.graph.llm_errors import FatalLLMStreamError
+from agent.llm.errors import FatalLLMStreamError
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
 
 OVERRIDE = f"{__name__}:build"

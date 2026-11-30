@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from agent.graph.prompt.system_prompt import build_system_prompt
+from agent.preparation.prompt.system_prompt import build_system_prompt
 from base.config import settings
 from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices

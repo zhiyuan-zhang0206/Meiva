@@ -284,6 +284,21 @@ COMMENT ON COLUMN agent_harness_epochs.reason IS
     'The restart message that asked for the switch, truncated for display; NULL when none was given.';
 
 -- Runtime record bindings and their independently sealed source watermarks
+CREATE TABLE runtime_external_preparation (
+    agent_id BIGINT NOT NULL REFERENCES public.agents_meta (id) ON DELETE CASCADE,
+    epoch INTEGER NOT NULL CHECK (epoch >= 0),
+    record_key TEXT NOT NULL,
+    document JSONB NOT NULL CHECK (jsonb_typeof(document) = 'object'),
+    PRIMARY KEY (agent_id, epoch, record_key)
+);
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'meiva_runner') THEN
+        GRANT SELECT, INSERT, UPDATE ON public.runtime_external_preparation TO meiva_runner;
+    END IF;
+END $$;
+
 CREATE TABLE runtime_record_bindings (
     binding_id UUID PRIMARY KEY,
     agent_id BIGINT NOT NULL,
@@ -1830,6 +1845,7 @@ INSERT INTO schema_migrations (name) VALUES ('20261123T184513_llm-usage-ledger')
 INSERT INTO schema_migrations (name) VALUES ('20261124T094903_llm-usage-ledger-price-only');
 INSERT INTO schema_migrations (name) VALUES ('20261125T062000_agent-harness-epochs');
 INSERT INTO schema_migrations (name) VALUES ('20261129T225515_runtime-record-bindings');
+INSERT INTO schema_migrations (name) VALUES ('20261130T012445_external-preparation');
 
 -- Keyed-operation receipts never expire into fresh effects (questions, publications' seen cursor,
 -- reply-suggestion feedback).

@@ -28,17 +28,6 @@ class InterruptEvent(asyncio.Event):
 
 
 # meiva:note
-# The state update of a node an interrupt ended: halted, and why when a restart did. The one
-# place that says a restart's interrupt leaves an unfinished turn halted
-# (`AgentState.interrupted_by_restart`). Cancel and terminate need no mark: the claim that
-# takes them decides what follows.
-def interrupt_halt(reason: InterruptReason) -> dict[str, bool]:
-    if reason is InterruptReason.RESTART:
-        return {"halted": True, "interrupted_by_restart": True}
-    return {"halted": True}
-
-
-# meiva:note
 # A model operation settled without a result; claim still owns the command.
 class ModelInterruptedError(Exception):
     def __init__(self, reason: InterruptReason) -> None:

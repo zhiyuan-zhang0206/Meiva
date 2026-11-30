@@ -84,7 +84,7 @@ plugin-mechanism-files = "reasons"
 
 [dynamic-attrs]
 "agent/execution/child.py" = "_LazyStateSlot forwards every attribute read and write to the agent state object it builds on first use; the names are the plugin-declared state fields, which exist only once the plugins have loaded"
-"agent/graph/prompt/live.py" = "walks the operator-configured expand paths (meiva.<namespace>.<member>) and the namespaces plugins registered on the live SDK tree; both name sets come from configuration and plugin loading"
+"agent/preparation/prompt/live.py" = "walks the operator-configured expand paths (meiva.<namespace>.<member>) and the namespaces plugins registered on the live SDK tree; both name sets come from configuration and plugin loading"
 "agent/state.py" = "plugin state handles read and write the graph-state channels named <plugin>__<field>; the fields come from each plugin's own declared state class, which exists only after the plugins load"
 "base/agents/context/clients.py" = "a lazy connection proxy that forwards every attribute to the connection it builds on first use; the names are whatever the driver exposes"
 "base/agents/context/external_attachment/plugin_state_codec.py" = "applies a plugin's state delta by plugin-declared field name; the state classes are built from plugin declarations at run time"
@@ -487,6 +487,9 @@ rule-inputs = [
 
 # type-checking (meizel.language.type_checking): files allowed an `if TYPE_CHECKING:` block.
 [type-checking.files]
+"services/agent_runner/agent_host/daemon.py" = "Daemon boot serves External turns before Native graph/saver initialization; these types are annotation-only until the first Native turn constructs the resources."
+"services/agent_runner/agent_host/host.py" = "The shared Host keeps Native graph/saver types annotation-only; the Native branch alone loads the implementations and External admissions never import them."
+"services/agent_runner/agent_host/stall_guard.py" = "The dispatcher reads the shared hosted failure types without loading Graph; the Native invocation alone uses the annotation-only Graph type."
 "agent/graph/__init__.py" = "PEP 562 lazy re-export: the node set is a heavy import on paths (the exec child) that never use the names; TYPE_CHECKING restores the real signatures for static checkers without putting them back on the import path (task #3585)."
 "agent/process_boot.py" = "Exec-child start path (task #3585): `agent/tests/execution/test_lazy_child_imports.py` probes that importing this module leaves the LM stack unloaded, while `boot_agent_scope` answers the caller's `AgentRuntime.llm` — the chat-model class is annotation-only here, and the model itself is built by `base.lm.factory` at that call site."
 "meiva_builtins/plugins/lm_alibaba/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; task #3633)."

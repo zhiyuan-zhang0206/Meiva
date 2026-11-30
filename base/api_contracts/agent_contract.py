@@ -697,3 +697,23 @@ class DrivenEventPublisher(Protocol):
 class DrivenContext(Protocol):
     @property
     def event_publisher(self) -> DrivenEventPublisher | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ResumeState:
+    accepted_input_watermark: int
+    answered_input_watermark: int = 0
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.answered_input_watermark <= self.accepted_input_watermark:
+            raise ValueError("runtime watermarks must form an ordered cut")
+
+
+@dataclass(frozen=True, slots=True)
+class SubmissionBatch[T]:
+    inputs: tuple[T, ...]
+    accepted_input_watermark: int
+
+    def __post_init__(self) -> None:
+        if not self.inputs or self.accepted_input_watermark < 0:
+            raise ValueError("runtime submission requires inputs and a valid watermark")

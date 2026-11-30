@@ -8,20 +8,20 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from agent.graph.prompt.capabilities import (
+from agent.graph.tests.prompt.skill_support import skill_view, write_skill
+from agent.preparation.prompt.capabilities import (
     NEW_SKILLS_MAX_ENTRIES,
     RecallCandidate,
     index_entry,
     new_skills_note_text,
     recall_candidates,
 )
-from agent.graph.prompt.skill_selection import (
+from agent.preparation.prompt.skill_selection import (
     index_drift,
     indexed_skill_identifiers,
     indexed_skills,
     skill_identifiers,
 )
-from agent.graph.tests.prompt.skill_support import skill_view, write_skill
 
 
 def test_drift_reports_only_what_appeared_since_the_snapshot(tmp_path: Path) -> None:
@@ -104,7 +104,7 @@ def test_recall_candidates_follow_the_inject_list_including_subtree_patterns(
 
 
 def test_recall_candidates_keep_up_to_500_chars_while_index_stays_at_300(tmp_path: Path) -> None:
-    from agent.graph.prompt.capabilities import capabilities_section
+    from agent.preparation.prompt.capabilities import capabilities_section
 
     mid_desc = "a" * 350 + " trigger-keyword"
     long_desc = "b" * 600

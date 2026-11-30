@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Awaitable, Collection, Mapping, Seque
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
+from base.api_contracts.agent_contract import ResumeState, SubmissionBatch
 from base.lm.harness.delivery import HarnessInput, InputPreparation, Reconciliation
 from base.lm.harness.events import BridgeEvent, TurnCompleted, Usage
 
@@ -130,6 +131,29 @@ class ForegroundIdleReporting(Protocol):
     def foreground_idle(self, turn_ids: Collection[str]) -> Awaitable[bool]: ...
 
 
+@dataclass(frozen=True, slots=True)
+class ForegroundStallProof:
+    session_id: str
+    generation: int
+    turn_id: str
+    accepted_input_watermark: int
+    observed_monotonic: float
+    expires_monotonic: float
+
+
+@runtime_checkable
+class ForegroundStallReporting(Protocol):
+    @property
+    def session_id(self) -> str | None: ...
+
+    @property
+    def generation(self) -> int: ...
+
+    def foreground_stall_proof(
+        self, turn_ids: Collection[str], *, accepted_input_watermark: int
+    ) -> Awaitable[ForegroundStallProof | None]: ...
+
+
 @runtime_checkable
 class BackgroundWaitReporting(Protocol):
     def waiting_on_background(self, turn_ids: Collection[str]) -> Awaitable[bool]: ...
@@ -198,3 +222,11 @@ class TurnEngine(Protocol):
     # would be a stale None rather than the truth.
     @property
     def exit_code(self) -> int | None: ...
+
+
+@runtime_checkable
+class RuntimeSession(TurnEngine, Protocol):
+    def updates(self, state: ResumeState) -> Awaitable[EventSubscription]: ...
+    def submit(
+        self, batch: SubmissionBatch[HarnessInput], *, compaction_note: str = ""
+    ) -> Awaitable[None]: ...

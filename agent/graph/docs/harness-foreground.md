@@ -4,7 +4,7 @@ One path hands inbox rows to an external harness, idle or mid-turn. The head of 
 notes and heartbeats, contiguous, stopping before the first row of any other kind) is reserved as `claimed`,
 rendered, and handed to the engine with `deliver()` after the invocation has subscribed to the session's
 events. Whether the harness starts a turn for it or the running turn absorbs it is the harness's decision; the
-graph learns what happened only from events. Control kinds (restart, terminate, interrupt, resurrect, fork,
+foreground driver learns what happened from provider events. Control kinds (restart, terminate, interrupt, resurrect, fork,
 compaction) are barriers: nothing behind one is delivered until the claim has dispatched it, and nothing is
 delivered at all while a restart or terminate is pending. A batch made only of passive notes is not handed
 over: it waits and goes along with the next input that is not passive. That holds after the empty rows settle too: a
@@ -38,7 +38,7 @@ the row. The next `harness_turn` invocation makes the next delivery attempt, so 
 at a turn boundary is asked once per run rather than in an in-process loop. Settlement is per input (a wake's rows are one input): a delivery of several
 inputs may be partly in context and partly returned.
 
-The graph invocation (`harness_turn`) stays for as long as there is something to settle: it ends only when no
+The hosted foreground driver stays for as long as there is something to settle: it ends only when no
 input is handed over and unsettled and no turn is running. Claude Code runs an input that missed the last
 tool boundary as a turn of its own about a second after the original turn, so the invocation is still there
 when that input's ACK 2 arrives; there is no window in which an acknowledgement has nobody to write it. New
@@ -66,12 +66,12 @@ so a message followed by a stop is delivered first and the stop is taken when it
 failure of the invocation first gives every input handed over an explicit outcome (reconciled, or consumed as unconfirmed, as below)
 and then raises.
 
-An interrupt targets the foreground. The graph continues reading activity until the
+An interrupt targets the foreground. The driver continues reading activity until the
 executor reports the terminal outcome. A normal finish that races an interrupt
 remains a normal finish. The interrupt request does not retire a healthy session
 or stop independent background work. A provider that lacks scoped cancellation
 reports it as unavailable and the foreground continues. Restart and terminate
-remain separate lifecycle commands and can still interrupt a graph invocation.
+remain separate lifecycle commands and can still interrupt a hosted foreground.
 
 ## Inputs handed over and never acknowledged
 
@@ -147,19 +147,19 @@ is not detected; the facts above are the whole protection, and no process regist
 A harness turn that runs out of quota or stalls halts the agent. The foreground
 watchdog measures `harness_turn_stall_seconds` (default 900 seconds) from the last
 harness event or input handover. Events being written or waiting to be read count
-as progress. The graph invocation owns this deadline because the host's progress
+as progress. The external foreground driver owns this deadline because the host's progress
 tick measures host custody and `harness_turn` is exempt from the node stall probe.
 
 The live adapter can suspend the stall clock when every open turn has delivered
 an `AssistantText` reply and the foreground planner is idle
 (`ForegroundIdleReporting.foreground_idle()`). Antigravity samples the parent
 trajectory. An unavailable sample, a running planner or an unanswered input
-keeps the watchdog armed. The graph bounds the probe by the remaining stall
+keeps the watchdog armed. The driver bounds the probe by the remaining stall
 budget and checks elapsed silence after an inbound wake preempts the probe.
 A declared timer may extend the silence floor until the current input wave has
 a reply. Steer starts a fresh wave and releases the previous timer floor.
 
-For clean EOF settlement of an open turn, the graph requires a matching settled
+For clean EOF settlement of an open turn, the driver requires a matching settled
 reply, normal ACP EOF, exit code 0, and the adapter's still-valid confirmation
 of parked work at stream closure. Antigravity binds that confirmation to the
 process generation, prompt request, activity epoch and expiry. Foreground
@@ -202,6 +202,28 @@ held 11 agents in a turn that never ended for 47 minutes, with every message beh
 on it (`harness_handed_keys`), so the timeline still finds the row under the earlier handover the record holds.
 
 Parent: [Harness turn](harness-turn.md).
+
+## Hosted provider handoff
+
+The inbox records a before-send reservation and then the actual provider input key under
+the lease. The PostgreSQL transaction ID allocated after the owner lock is the accepted
+watermark, so concurrent inbound row IDs and wall time do not set the order. The
+transport receives this cut before writing. Reconciliation can release a reservation
+whose send never started, keep a provider-owned queue entry, or preserve an unknown
+attempt. A separate, deterministic stdin continuation for a persisted cohort is
+fenced in its original inbox rows before dispatch.
+
+An Antigravity planner probe protects the same front-end slot only inside its original
+observation window for the current generation, turn and accepted cut. A reply cut
+clears on steer. The provider timer silence floor, clean EOF evidence and resident
+background custody are independently sampled. The slot remains held while the
+foreground proof applies.
+
+A foreground stop joins the original provider cancellation report even when a terminal
+event arrives first. Observed remaining processes trigger retirement, and authentication
+rejection records the durable recovery breaker independently of provider retirement.
+Sealed record evidence can permit a handback after a halt. The inspector uses bounded
+input-keyed provider records. An unverifiable or oversized segment remains indeterminate.
 
 ## Timeline visibility
 

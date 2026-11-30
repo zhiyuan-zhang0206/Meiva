@@ -11,8 +11,8 @@ handoff document alone: `import meiva` in a bare interpreter fails, because ever
 | look up | the handle resolves to one registration row; the plain value never touches disk |
 | boot | `open_attachment` reads the process once; config, machine, database, clients and clock come from `meiva/boot.py` |
 | prove | `require_live_registration`: the row is attached and unexpired at `now`, the machine matches, the caller's lineage holds the controller pid |
-| bind | a borrowed `ExternalLease` on the ambient context, pipeline and SDK state initialized |
-| close | flush the plugin delta, seal events, deliver telemetry, detach |
+| bind | a borrowed `ExternalLease` on the ambient context, pinned agent configuration, and graph-free SDK faces |
+| close | seal events, deliver telemetry, detach |
 
 The decisions are strict functions of values in `admission.py` (the row's shape is in
 `registration.py`); `attachment.py` and `store.py` are the shells. `open_attachment` reads
@@ -77,10 +77,8 @@ document cannot do it either, so the SDK makes the attachment itself — on the
 | `meiva.ui.ask`, `publish`, `close_question` | the context slot, followed by caller validation |
 | a plugin namespace (`meiva.memory`, …) | `boot.maybe_load_plugins_for_missing` |
 
-Attaching replays the agent's plugin-state snapshot through the codec, and that opens
-the database. Doing it at import would make every provider tool call that merely imports
-the SDK open a connection, so importing `meiva` stays what it is in every other process
-and keeps the SDK's import budget (#3816) intact.
+The first attached call opens the database to load pinned settings from agent
+metadata. Importing `meiva` keeps the SDK cold and preserves its import budget (#3816).
 
 File and shell calls reach the same read when they resolve a path against the agent's
 workspace (a relative path belongs to that workspace, not to `$HOME`), but they do not
@@ -115,11 +113,10 @@ runs on the row's machine, and the process descends from the controller pid
 recorded at start. A failed check raises `RegistrationError` at the call site; the
 attachment never degrades into one that writes anyway.
 
-**Plugin-state deltas are not persisted by this identity.** The harness does not
-write plugin state back: `merge_delta` records nothing, so a flush succeeds and
-changes nothing. A harness agent therefore starts from the snapshot the row's
-agent already has and leaves it untouched — deliberate, because the bridge owns
-the agent's durable state and two writers would race.
+**The External Host owns before-turn plugin state.** The SDK attachment
+binds identity, authorized SDK calls and pinned settings. The Host prepares
+notes and commits durable plugin deltas when the provider accepts input.
+See [External before-turn preparation](../../../../agent/preparation/external/README.md).
 
 **There is no capability gate.** A stored declaration is a record, not a check
 (user ruling, 2026-10-19), so an attached harness agent has the same rights as a

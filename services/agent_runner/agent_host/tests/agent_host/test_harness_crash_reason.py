@@ -17,6 +17,7 @@ from agent.graph.exec.tests.process_inputs import live_parent_facts
 from agent.ownership.hosted import admit_hosted_runtime, settle_hosted_runtime
 from base.agents.inbox.insert import insert_inbound_message
 from base.agents.observation.snapshot import select_one
+from base.agents.recovery.breaker import HALT_REASON_QUOTA_EXHAUSTED
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
@@ -36,7 +37,12 @@ from base.lm.harness import (
     Usage,
 )
 from base.lm.harness.registration import SecureRandom
-from base.lm.harness.session import BackgroundItem, BackgroundKind, BackgroundWork
+from base.lm.harness.session import (
+    BackgroundItem,
+    BackgroundKind,
+    BackgroundWork,
+    InputsNotWrittenError,
+)
 from base.packages.plugins.extensions import ExtensionRegistry
 from base.paths import workspace_dir
 from base.sessions.tests.poll_until import poll_until_async
@@ -49,6 +55,7 @@ from services.agent_runner.agent_host.scheduling.wake_screening import read_stor
 from services.agent_runner.agent_host.tests.host_policy import configured_policy
 from services.agent_runner.agent_host.tests.runtime.host_support import (
     BuildWith,
+    EventTap,
     GatedGraph,
     Rig,
     Row,
@@ -107,9 +114,11 @@ class _ScriptedHarnessSession:
         await self._queue.put(None)
 
 
-def _bridge_for(session: _ScriptedHarnessSession, agent_id: int) -> HarnessBridge:
+def _bridge_for(
+    session: _ScriptedHarnessSession, agent_id: int, harness: Harness = Harness.CLAUDE_CODE
+) -> HarnessBridge:
     return HarnessBridge(
-        Harness.CLAUDE_CODE,
+        harness,
         agent_id,
         lambda _handle: session,
         timestamp_prefix=lambda: "",
@@ -134,7 +143,7 @@ async def _pin_cached_bridge(
     host._runtimes[agent_id] = AgentRuntime(
         fingerprint=stored.fingerprint,
         llm=None,
-        harness=Harness.CLAUDE_CODE,
+        harness=bridge.harness,
         harness_bridge=bridge,
         incarnation=incarnation,
     )
@@ -475,4 +484,206 @@ async def test_host_retires_a_single_expired_bridge(
             assert (host.stats.cache_hits, host.stats.cache_misses) == (2, 1)
     finally:
         await scheduler.aclose()
+        await host.aclose()
+
+
+@pytest.mark.parametrize("harness", [Harness.ANTIGRAVITY, Harness.CODEX, Harness.CLAUDE_CODE])
+async def test_authentication_fault_blocks_admission_and_retires_original_session(
+    harness: Harness,
+    wired_with: BuildWith,
+    db_conn: psycopg.Connection[Any],
+    aops_pool: AsyncConnectionPool[Any],
+    event_bus: EventBus,
+    database: Database,
+) -> None:
+    agent_id = 701
+    graph = GatedGraph()
+    host, _, _ = wired_with({agent_id: Row(status="idling", harness=harness.value)}, graph)
+    submitted: list[HarnessInput] = []
+
+    def fail(inputs: Sequence[HarnessInput], events: asyncio.Queue[BridgeEvent | None]) -> None:
+        submitted.extend(inputs)
+        events.put_nowait(
+            TurnCompleted(
+                turn_id="auth-rejected",
+                session_id="sess-1",
+                text="",
+                subtype="success",
+                is_error=True,
+                interrupted=False,
+                stop_reason=None,
+                num_turns=1,
+                duration_ms=5,
+                usage=Usage(input_tokens=1, output_tokens=0),
+                cost_usd=None,
+                cumulative_cost_usd=None,
+                permission_denials=(),
+                api_error_status=401,
+                generation=1,
+            )
+        )
+
+    session = _ScriptedHarnessSession(on_deliver=fail)
+    await _pin_cached_bridge(host, aops_pool, agent_id, _bridge_for(session, agent_id, harness))
+    insert_inbound_message(
+        db_conn, agent_id, "original input", "user", bus=event_bus, database=database
+    )
+
+    try:
+        await asyncio.wait_for(host.run_turn(agent_id), 10)
+        assert session.closed
+        assert not graph.entered.is_set()
+        assert len(submitted) == 1
+        assert submitted[0].accepted_input_watermark > 0
+        assert db_conn.execute(
+            "SELECT status, last_permanent_reject_reason, last_turn_fatal_at "
+            "FROM agents_meta WHERE id=%s",
+            (agent_id,),
+        ).fetchone() == ("idling", "harness_authentication", None)
+        assert db_conn.execute(
+            "SELECT status, payload->>'harness_input_key', payload->>'harness_reconcile_deferred' "
+            "FROM inbound_messages WHERE agent_id=%s AND kind='chat'",
+            (agent_id,),
+        ).fetchone() == ("claimed", submitted[0].key, "true")
+    finally:
+        await host.aclose()
+
+
+@pytest.mark.parametrize("harness", [Harness.ANTIGRAVITY, Harness.CODEX, Harness.CLAUDE_CODE])
+async def test_host_steers_and_presents_provider_wake_without_a_graph(
+    harness: Harness,
+    wired_with: BuildWith,
+    db_conn: psycopg.Connection[Any],
+    aops_pool: AsyncConnectionPool[Any],
+    event_bus: EventBus,
+    database: Database,
+) -> None:
+    agent_id = 702
+    graph = GatedGraph()
+    host, _, _ = wired_with({agent_id: Row(status="idling", harness=harness.value)}, graph)
+    submissions: asyncio.Queue[HarnessInput] = asyncio.Queue()
+
+    def submit(inputs: Sequence[HarnessInput], events: asyncio.Queue[BridgeEvent | None]) -> None:
+        [input_] = inputs
+        if submissions.empty() and "initial" in input_.text:
+            events.put_nowait(TurnStarted("foreground", TurnOrigin.INPUT, (input_.key,), 1))
+        events.put_nowait(InputInContext(input_.key, "foreground", 1))
+        submissions.put_nowait(input_)
+
+    def settled(turn_id: str) -> TurnCompleted:
+        return TurnCompleted(
+            turn_id=turn_id,
+            session_id="sess-1",
+            text="",
+            subtype="success",
+            is_error=False,
+            interrupted=True,
+            stop_reason=None,
+            num_turns=1,
+            duration_ms=5,
+            usage=Usage(input_tokens=1, output_tokens=0),
+            cost_usd=None,
+            cumulative_cost_usd=None,
+            permission_denials=(),
+            generation=1,
+        )
+
+    session = _ScriptedHarnessSession(on_deliver=submit)
+    bridge = _bridge_for(session, agent_id, harness)
+    await _pin_cached_bridge(host, aops_pool, agent_id, bridge)
+    insert_inbound_message(db_conn, agent_id, "initial", "user", bus=event_bus, database=database)
+    run = asyncio.create_task(host.run_turn(agent_id))
+    try:
+        first = await asyncio.wait_for(submissions.get(), 5)
+        insert_inbound_message(db_conn, agent_id, "steer", "user", bus=event_bus, database=database)
+        host.notify_inbound(agent_id)
+        second = await asyncio.wait_for(submissions.get(), 5)
+        assert 0 < first.accepted_input_watermark < second.accepted_input_watermark
+        session._queue.put_nowait(settled("foreground"))
+        await asyncio.wait_for(run, 5)
+
+        session._queue.put_nowait(TurnStarted("provider-wake", TurnOrigin.HARNESS, (), 1))
+        session._queue.put_nowait(settled("provider-wake"))
+        await poll_until_async(lambda: bridge.has_unpresented_turn)
+        await asyncio.wait_for(host.run_turn(agent_id), 5)
+        assert not graph.entered.is_set()
+        assert submissions.empty()
+        assert db_conn.execute(
+            "SELECT content, status FROM inbound_messages WHERE agent_id=%s ORDER BY id",
+            (agent_id,),
+        ).fetchall() == [("initial", "done"), ("steer", "done")]
+    finally:
+        if not run.done():
+            run.cancel()
+            await asyncio.gather(run, return_exceptions=True)
+        await host.aclose()
+
+
+async def test_quota_abort_stops_and_alerts_then_a_new_message_resumes_the_agent(
+    tmp_path: Path,
+    wired_with: BuildWith,
+    db_conn: psycopg.Connection[Any],
+    aops_pool: AsyncConnectionPool[Any],
+    event_bus: EventBus,
+    event_tap: EventTap,
+    database: Database,
+) -> None:
+    agent_id = 703
+    graph = GatedGraph()
+    policy = configured_policy(harness_environ={"HOME": str(tmp_path)})
+    host, _, _ = wired_with(
+        {agent_id: Row(status="idling", harness="claude_code")}, graph, policy=policy
+    )
+
+    def quota(inputs: Sequence[HarnessInput], _: asyncio.Queue[BridgeEvent | None]) -> None:
+        raise InputsNotWrittenError(
+            "You've hit your limit · resets Nov 23", frozenset(item.key for item in inputs)
+        )
+
+    first = _ScriptedHarnessSession(on_deliver=quota)
+    second = _ScriptedHarnessSession(on_deliver=_succeed_deliver(tmp_path, host._home, agent_id))
+    sessions = iter((first, second))
+    bridge = HarnessBridge(
+        Harness.CLAUDE_CODE,
+        agent_id,
+        lambda _handle: next(sessions),
+        timestamp_prefix=lambda: "",
+        machine="this-box",
+        registration_ttl_seconds=60.0,
+        clock=system_clock(),
+        handle_rng=SecureRandom(seeded_rng(1)),
+        controller_pid=100,
+    )
+    await _pin_cached_bridge(host, aops_pool, agent_id, bridge)
+    input_id = insert_inbound_message(
+        db_conn, agent_id, "do the work", "user", bus=event_bus, database=database
+    )
+    try:
+        await asyncio.wait_for(host.run_turn(agent_id), 10)
+        assert first.closed and not graph.entered.is_set()
+        assert db_conn.execute(
+            "SELECT status, last_turn_fatal_at, permanent_reject_streak, "
+            "last_permanent_reject_reason, wake_suppressed_until FROM agents_meta WHERE id=%s",
+            (agent_id,),
+        ).fetchone() == ("idling", None, 1, HALT_REASON_QUOTA_EXHAUSTED, None)
+        assert db_conn.execute(
+            "SELECT status FROM inbound_messages WHERE id=%s", (input_id,)
+        ).fetchone() == ("pending",)
+        [error] = await event_tap.events("error")
+        assert "quota exhausted" in error["content"]
+        await asyncio.wait_for(host.run_turn(agent_id), 10)
+        assert bridge.session_id is None
+
+        insert_inbound_message(
+            db_conn, agent_id, "quota is reset, go on", "user", bus=event_bus, database=database
+        )
+        await asyncio.wait_for(host.run_turn(agent_id), 10)
+        assert db_conn.execute(
+            "SELECT permanent_reject_streak, last_permanent_reject_reason FROM agents_meta WHERE id=%s",
+            (agent_id,),
+        ).fetchone() == (0, None)
+        assert db_conn.execute(
+            "SELECT status FROM inbound_messages WHERE id=%s", (input_id,)
+        ).fetchone() == ("done",)
+    finally:
         await host.aclose()

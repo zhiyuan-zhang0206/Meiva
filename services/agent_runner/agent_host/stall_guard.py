@@ -24,25 +24,18 @@ hanging without ever completing a step — does not.
 from __future__ import annotations
 
 import asyncio
-from typing import Literal, TypedDict
+from typing import TYPE_CHECKING, Literal, TypedDict
 
-from langchain_core.runnables import RunnableConfig
-from langgraph.graph.state import CompiledStateGraph
-
-from agent.state import BaseAgentState
-from agent.turn.runloop import emit_error_event, is_settled_invocation_abort
 from base.agents.context import MeivaContext
 from base.log import logger
 from base.native_process.runtime_incarnation import StopRequest
 from base.native_process.turn_identity import HostedServiceResources, HostedTurnResources
-from services.agent_runner.agent_host.invocation import (
-    bind_native_turn,
-    finish_unwound_native_stop,
-    request_stalled_native_stop,
-)
 from services.agent_runner.agent_host.runtime import StallTiming
 
-_Graph = CompiledStateGraph[BaseAgentState, MeivaContext, BaseAgentState, BaseAgentState]
+if TYPE_CHECKING:
+    from langchain_core.runnables import RunnableConfig
+
+    from agent.checkpoint import AgentGraph
 
 
 class _InvocationDurability(TypedDict, total=False):
@@ -78,6 +71,8 @@ def _unwrap_invocation_result(
     scope: HostedTurnResources,
     invoke_task: asyncio.Task[dict[str, object]],
 ) -> dict[str, object]:
+    from agent.turn.runloop import is_settled_invocation_abort
+
     try:
         return invoke_task.result()
     except asyncio.CancelledError:
@@ -106,7 +101,7 @@ def _unwrap_invocation_result(
 # exactly the unwinding semantics it had before this guard existed — when
 # the graph task WAS the turn task.
 async def run_invocation_with_stall_guard(
-    graph: _Graph,
+    graph: AgentGraph,
     agent_id: int,
     ctx: MeivaContext,
     config: RunnableConfig,
@@ -114,6 +109,10 @@ async def run_invocation_with_stall_guard(
     *,
     timing: StallTiming,
 ) -> dict[str, object]:
+    from langgraph.graph.state import CompiledStateGraph
+
+    from services.agent_runner.agent_host.invocation import bind_native_turn
+
     ctx.turn_progress.reset(agent_id)
     scope = ctx.hosted_resources
     if scope is None:
@@ -209,6 +208,11 @@ async def _abort_stalled_invocation(
     unwind_timeout_s: float,
     stop: StopRequest | None = None,
 ) -> dict[str, object]:
+    from services.agent_runner.agent_host.invocation import (
+        finish_unwound_native_stop,
+        request_stalled_native_stop,
+    )
+
     stalled = stop is None
     if stalled:
         stop = await request_stalled_native_stop(ctx, agent_id, unwind_timeout_s)
@@ -243,6 +247,8 @@ async def _abort_stalled_invocation(
 
 
 def _emit_stall_abort(ctx: MeivaContext, agent_id: int, age_s: float) -> None:
+    from agent.turn.runloop import emit_error_event
+
     logger.error(
         "hosted turn for agent {agent_id} made no progress for "
         "{no_progress_s:.0f}s — aborting the invocation; the next wake "

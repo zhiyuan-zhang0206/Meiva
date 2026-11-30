@@ -8,7 +8,7 @@ import pytest
 from langchain_core.exceptions import ModelConnectionError
 
 from agent.graph.hooks.compact import CompactionFailedError
-from agent.graph.llm_errors import (
+from agent.llm.errors import (
     FatalProviderError,
     LLMStreamCorruptedError,
     LLMStreamTruncatedError,

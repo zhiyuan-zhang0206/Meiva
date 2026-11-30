@@ -89,15 +89,18 @@ def spawn_prechecks_blocking(
     keys: ProviderKeys,
     authority: ConfigAuthority,
     probed_models: Sequence[ProbedHarnessModel] | None = None,
+    expected_harness: Harness | None = None,
 ) -> str | None:
-    """Sync spawn pre-checks — via to_thread: model-config validation (may read
-    provider API keys) + fork checkpoint lookup. Returns the fork checkpoint
-    (None for a plain spawn)."""
+    """Validate the model and pin a checkpoint only for a Native fork.
+
+    External forks need the provider birth fields. A missing forward marker
+    defers new External forks while the rest of the pre-expansion schema works.
+    """
     from base.agents.model.model_config import validate_spawn_model_config
 
     with db_pool.connection() as conn, conn.cursor() as cur:
         effective_harness_str = resolve_birth_harness(
-            cur, body.harness, body.fork_from, spawner=body.spawner
+            cur, expected_harness or body.harness, body.fork_from, spawner=body.spawner
         )
         effective_harness = Harness(effective_harness_str)
         validate_spawn_model_config(
@@ -114,7 +117,9 @@ def spawn_prechecks_blocking(
         )
         if body.fork_from is None:
             return None
-        if effective_harness is not Harness.MEIVA and external_fork_birth_applied(conn):
+        if effective_harness is not Harness.MEIVA:
+            if not external_fork_birth_applied(conn):
+                raise ForkSourceEmpty("external fork birth requires the applied forward migration")
             return None
         fork_checkpoint = latest_checkpoint_id(cur, body.fork_from)
     if fork_checkpoint is None:

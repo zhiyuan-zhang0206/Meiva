@@ -323,10 +323,8 @@ def _insert_fork_history(
             copy_checkpoint_chain(cur, fork_from, fork_checkpoint, new_id)
         # meiva:note
         # An external harness agent's conversation is its CLI session, which the new
-        # agent clones on its first start. The graph checkpoints of the source hold no
-        # conversation (and may sit mid-turn, with a pending input), so they are not
-        # copied: the fork starts a fresh graph and reads its timeline from the cloned
-        # CLI record once started.
+        # agent clones on its first start. The child reads its timeline from the
+        # cloned CLI record and does not copy checkpoint state from the source.
         # meiva:link base/lm/harness/docs/fork.md
         # The copied history reads as the source agent's identity to the new
         # process. INSERT a kind='fork' lifecycle inbound in THIS transaction

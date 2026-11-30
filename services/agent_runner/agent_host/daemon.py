@@ -13,7 +13,7 @@
 #    the host does not delete their shared directory at startup.
 # 2. **Process-scope boot** — trace export precedes models and skills materialize
 #    once. Plugins load once (issue #170); new extensions require a host restart.
-# 3. **The shared data plane** — workload/control pools, checkpointer and graph.
+# 3. **The shared data plane** — workload and control pools. Native turns open the graph lazily.
 #    Recover predecessor forces only with durable resource-free exec evidence.
 # 4. **Healthz**, after boot, so a green probe means the host can take a turn.
 # 5. **The dispatcher**, after serving is ready, so subscribed wakes are not lost.
@@ -38,6 +38,7 @@ from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from base.agents.context.browser_identity import BrowserAuthority, serve_browser_authority
@@ -57,14 +58,14 @@ if __name__ == "__main__":
     _posture.bind_host_process()
 
 import psycopg
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
 
-from agent.graph.exec.process import ParentFacts
+from agent.execution.parent_facts import ParentFacts
 from agent.llm import execute_code
 from agent.ownership.hosted import settle_running_rows_at_start
 from base.agents.context.clients import ClientSet
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.usage import ScheduledUsageReceipt
 from base.clock import Clock
 from base.clock.ids import new_uuid
@@ -95,6 +96,7 @@ from base.lm.harness.registration import SecureRandom
 from base.lm.usage.receipt import UsageReceiptRuntime, UsageReceiptStore
 from base.native_process.code_version import CodeVersion
 from base.packages.composer_commands import CommandCatalog
+from base.packages.plugins.extensions import ExtensionRegistry
 from base.paths import logs_dir, run_dir
 from base.paths.home import resolve_meiva_home
 from meiva import skills as meiva_skills
@@ -122,7 +124,7 @@ from .lifecycle.configuration import (
     handoff_source,
     host_policy,
     initialize_logging,
-    load_installation,
+    load_host_installation,
     pool_bounds,
     relief_floor_bytes,
 )
@@ -133,13 +135,18 @@ from .lifecycle.graceful_exit import (
     write_exit_restart,
 )
 from .lifecycle.instance import take_instance_lock
-from .pooled_checkpoint import PooledPostgresSaver
 from .pools import build_control_pool, build_shared_pool
 from .pools import close_host_pools as close_host_pools
 from .process_shutdown import close_host_runtime
 from .process_shutdown import close_joined_host_pools as close_joined_host_pools
 from .process_shutdown import close_process_owners as close_process_owners
 from .stdout_log import rotate_stdout_log_forever, stdout_log_path
+
+if TYPE_CHECKING:
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+    from .invocation import TurnCheckpoints
+
 
 host_log = logging.getLogger("services.agent_runner.agent_host.daemon")
 
@@ -298,6 +305,8 @@ async def build_checkpointer(
     from agent.state import build_checkpoint_serde
     from base.agents.history.delta_read_compat import wrap_saver_reads_with_delta_reconstruction
 
+    from .pooled_checkpoint import PooledPostgresSaver
+
     checkpointer = PooledPostgresSaver.from_pool(
         pool,
         serde=build_checkpoint_serde(plugin_state_classes),
@@ -369,12 +378,36 @@ async def run_dispatcher_group(
         dispatch.close()
 
 
-def _state_gated_loader() -> Callable[..., object]:
-    """The plugin loader, given the agent kernel's plugin-state admission check."""
+def _validate_native_state(extensions: ExtensionRegistry) -> object:
     from agent.state import plugin_state_schema
-    from meiva.sdk_surface.extensions import load_extensions
 
-    return partial(load_extensions, validate_state=plugin_state_schema)
+    return plugin_state_schema(extensions)
+
+
+async def build_native_checkpoints(
+    pool: AsyncConnectionPool[psycopg.AsyncConnection],
+    extensions: Callable[[Harness], ExtensionRegistry],
+    *,
+    config: ConfigBoot,
+    owner: UUID,
+    machine: str,
+    parent: ParentFacts,
+    rng: random.Random,
+) -> TurnCheckpoints:
+    from agent.graph import build_graph  # pyright: ignore[reportUnknownVariableType]
+
+    from .invocation import TurnCheckpoints
+
+    registry = extensions(Harness.MEIVA)
+    saver = await build_checkpointer(
+        pool,
+        [cls for _, cls in registry.state_classes()],
+        checkpoint_interval=config.view.agent.checkpoint_interval,
+        expected_owner=owner,
+        machine=machine,
+        blob_cache_max_bytes=config.view.daemon.host_checkpoint_blob_cache_mb * 1024 * 1024,
+    )
+    return TurnCheckpoints(saver, build_graph(saver, registry, parent=parent, rng=rng))
 
 
 # meiva:note
@@ -498,7 +531,6 @@ async def run(
     endpoint = _endpoint(config, runtime=run_dir(home))
     _claim_pidfile(endpoint)
     clear_host_exit_message(home)
-    from agent.graph import build_graph  # pyright: ignore[reportUnknownVariableType]
     from agent.process_boot import init_process_scope, land_cluster_extensions, process_trace_config
     from base.telemetry.otlp.trace_readiness import PROCESS_RECORDING
 
@@ -538,23 +570,15 @@ async def run(
         await open_host_pools(workload_pool, control_pool)
         if clients is None:
             clients = clients_over(config, machine, lambda: db)
-        installation = load_installation(
+        installation, extensions = load_host_installation(
             config,
             clients=clients,
-            load_extensions=_state_gated_loader(),
             rng=rng,
             home=home,
             disabled_entries=disabled_entries,
+            validate_native_state=_validate_native_state,
         )
         runtime_owner = new_uuid(secure_rng)
-        checkpointer = await build_checkpointer(
-            workload_pool,
-            [cls for _plugin, cls in installation.registry.state_classes()],
-            checkpoint_interval=config.view.agent.checkpoint_interval,
-            expected_owner=runtime_owner,
-            machine=local_machine,
-            blob_cache_max_bytes=config.view.daemon.host_checkpoint_blob_cache_mb * 1024 * 1024,
-        )
         policy = host_policy(
             config,
             keys=installation.require_provider_keys(),
@@ -567,10 +591,13 @@ async def run(
         host = AgentHost(
             pool=workload_pool,
             control_pool=control_pool,
-            checkpointer=checkpointer,
-            graph=build_graph(
-                checkpointer,
-                installation.registry,
+            native_factory=partial(
+                build_native_checkpoints,
+                workload_pool,
+                extensions,
+                config=config,
+                owner=runtime_owner,
+                machine=local_machine,
                 parent=replace(read_parent_facts(), browser_authority=browser_authority),
                 rng=secure_rng,
             ),
@@ -586,7 +613,7 @@ async def run(
             policy=replace(policy, browser_authority=browser_authority),
             handoff_stamping=stamping,
             clients=clients,
-            extensions=installation.registry,
+            extensions_for=extensions,
             commands=CommandCatalog.system(
                 skills=partial(meiva_skills.names_under, home=home, environ=policy.environ),
                 home=home,

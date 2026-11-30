@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import binascii
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # meiva:note
 # One input handed to a harness foreground: our own id for it (`key`), its text and its images.
@@ -50,12 +50,15 @@ InputBlock = TextBlock | ImageBlock
 class HarnessInput:
     key: str
     blocks: tuple[InputBlock, ...]
+    accepted_input_watermark: int = 0
 
     def __post_init__(self) -> None:
         if not self.key.strip():
             raise ValueError("an input needs a key")
         if not self.blocks:
             raise ValueError("an input needs text or an image")
+        if self.accepted_input_watermark < 0:
+            raise ValueError("an input watermark cannot be negative")
 
     # meiva:note
     # One text block, then the images after it: the shape of a single message.
@@ -79,9 +82,9 @@ class HarnessInput:
     def with_lead_text(self, rewrite: Callable[[str], str]) -> HarnessInput:
         first = self.blocks[0]
         if isinstance(first, TextBlock):
-            return HarnessInput(self.key, (TextBlock(rewrite(first.text)), *self.blocks[1:]))
+            return replace(self, blocks=(TextBlock(rewrite(first.text)), *self.blocks[1:]))
         lead = rewrite("")
-        return HarnessInput(self.key, (*((TextBlock(lead),) if lead.strip() else ()), *self.blocks))
+        return replace(self, blocks=(*((TextBlock(lead),) if lead.strip() else ()), *self.blocks))
 
 
 type InputPreparation = Callable[[HarnessInput], HarnessInput]

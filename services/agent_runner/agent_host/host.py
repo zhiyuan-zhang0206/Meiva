@@ -1,39 +1,27 @@
 # meiva:note
-# Local agents share the graph, pools and checkpointer through an explicit turn context.
+# Local agents share admission and pools through an explicit turn context.
 # Cold admission consumes interrupted inputs; restart and terminate settle transactionally at the turn boundary.
 
 from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 import psycopg
-from langchain_core.runnables import RunnableConfig
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from langgraph.graph.state import CompiledStateGraph
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 from pydantic import BaseModel
 
-from agent.graph.node_log import flush_node_exit_aggregate
 from agent.ownership.hosted import explain_admission_refusal
-from agent.startup import consume_claimed_inbounds
-from agent.state import BaseAgentState
-from agent.turn.runloop import PendingTurnFailure, emit_error_event, graph_config
 from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
 from base.agents.context.identity import AgentIdentity
-from base.agents.epochs.extent import extent_reader_at
 from base.agents.epochs.read import read_native_slice
-from base.agents.history.delta_read_compat import (
-    recovery_reconstruction_scope,
-    retained_reconstruction,
-    seed_checkpoint_messages,
-)
 from base.agents.messages.timestamp_policy import TimestampSource
 from base.agents.observation.turn_progress import TurnProgress
 from base.api_contracts.agent_contract import Harness
@@ -58,16 +46,8 @@ from base.packages.composer_commands import CommandCatalog
 from base.packages.plugins.config_view import resolve_agent_plugin_pins
 from base.packages.plugins.extensions import EMPTY, ExtensionRegistry
 from base.paths import harness_registrations_dir, harness_sessions_dir, workspace_path
-from base.telemetry.tracing import turn_span
 from services.agent_runner.agent_host.dispatcher import TurnScheduler
-from services.agent_runner.agent_host.invocation import (
-    InvocationHooks,
-    PendingWorkResult,
-    TurnCheckpoints,
-    finish_completed_invocation,
-    finish_pending_failure,
-)
-from services.agent_runner.agent_host.invocation.driver import drive_context
+from services.agent_runner.agent_host.lifecycle.context_driver import drive_context
 from services.agent_runner.agent_host.lifecycle.personal_dream import (
     check_and_remind_personal_dream,
 )
@@ -111,10 +91,13 @@ from services.agent_runner.agent_host.settlement import (
 from services.agent_runner.agent_host.stall_guard import (
     HostRestartRequiredError,
     TurnStallTimeoutError,
-    run_invocation_with_stall_guard,
 )
 
-_HostGraph = CompiledStateGraph[BaseAgentState, MeivaContext, BaseAgentState, BaseAgentState]
+if TYPE_CHECKING:
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+    from agent.checkpoint import AgentGraph
+    from services.agent_runner.agent_host.invocation import TurnCheckpoints
 
 
 class AgentHost:
@@ -129,8 +112,10 @@ class AgentHost:
         *,
         pool: AsyncConnectionPool[psycopg.AsyncConnection],
         control_pool: AsyncConnectionPool[psycopg.AsyncConnection] | None = None,
-        checkpointer: AsyncPostgresSaver,
-        graph: _HostGraph,
+        checkpointer: AsyncPostgresSaver | None = None,
+        graph: AgentGraph | None = None,
+        native_factory: Callable[[], Awaitable[TurnCheckpoints]] | None = None,
+        extensions_for: Callable[[Harness], ExtensionRegistry] | None = None,
         machine: MachineIdentityReader,
         bus: EventBus,
         db: Database,
@@ -154,14 +139,24 @@ class AgentHost:
         self._cache_monotonic = policy.clock_factory().timers.monotonic
         self._handoff_stamping = handoff_stamping
         self._clients = clients if clients is not None else ClientSet(database=lambda: db)
-        self._extensions = extensions
+        self._extensions_for: Callable[[Harness], ExtensionRegistry] = (
+            extensions_for if extensions_for is not None else lambda _harness: extensions
+        )
         self._commands = commands
         self._plugin_configs = plugin_configs or {}
         self._pool = pool
         self._control_pool = control_pool if control_pool is not None else pool
-        self._checkpointer = checkpointer
-        self._graph = graph
-        self._peek_lock = asyncio.Lock()  # one optional interrupt peek at a time
+        self._native_factory = native_factory
+        self._native_lock = asyncio.Lock()
+        self._native_checkpoints: TurnCheckpoints | None = None
+        if native_factory is None:
+            from services.agent_runner.agent_host.invocation import TurnCheckpoints
+
+            if checkpointer is None or graph is None:
+                raise ValueError("provide a Native factory or an existing graph and saver")
+            self._native_checkpoints = TurnCheckpoints(checkpointer, graph)
+        elif checkpointer is not None or graph is not None:
+            raise ValueError("a Native factory owns the graph and saver")
         self._machine_identity = machine
         self._machine = machine.name()
         self._wake: Callable[[int], object] | None = None
@@ -268,34 +263,23 @@ class AgentHost:
                 return
             self.stats.turns_started += 1
             outcome = TurnOutcome(exited=False, crashed=False)
+            harness = Harness(stored.harness)
             try:
-                with recovery_reconstruction_scope(
-                    self._checkpointer, str(agent_id)
-                ) as reconstruction:
-                    checkpoints = TurnCheckpoints(self._checkpointer, self._graph).bind(
-                        reconstruction
-                    )
-                    await publish_agent_updated(self._bus, agent_id)
-                    slices = self._policy.resolve_slices(pins, plugin_pins, self._plugin_configs)
-                    runtime = await self._runtime_for(
-                        agent_id,
-                        stored.fingerprint,
-                        slices,
-                        incarnation=incarnation,
-                        checkpoints=checkpoints,
-                        harness=Harness(stored.harness),
-                        birth_config=stored.birth_config,
-                        fork_source=stored.pinned_fork or stored.fork_source_agent_id,
-                    )
-                    outcome = await self._drive_turns(
-                        agent_id,
-                        runtime,
-                        slices,
-                        incarnation=incarnation,
-                        resources=resources,
-                        checkpoints=checkpoints,
-                    )
-                    logger.debug("hosted turn finished for agent {agent_id}", agent_id=agent_id)
+                await publish_agent_updated(self._bus, agent_id)
+                slices = self._policy.resolve_slices(pins, plugin_pins, self._plugin_configs)
+                runtime = await self._runtime_for(
+                    agent_id,
+                    stored.fingerprint,
+                    slices,
+                    incarnation=incarnation,
+                    harness=harness,
+                    birth_config=stored.birth_config,
+                    fork_source=stored.pinned_fork or stored.fork_source_agent_id,
+                )
+                outcome = await self._drive_turns(
+                    agent_id, runtime, slices, incarnation=incarnation, resources=resources
+                )
+                logger.debug("hosted turn finished for agent {agent_id}", agent_id=agent_id)
             except asyncio.CancelledError:
                 # meiva:note
                 # A cancelled turn (stale-turn scan, cancel route, force terminate, shutdown)
@@ -412,13 +396,11 @@ class AgentHost:
         slices: AgentSlices,
         *,
         incarnation: RuntimeIncarnation,
-        checkpoints: TurnCheckpoints | None = None,
         harness: Harness = Harness.MEIVA,
         birth_config: Mapping[str, object] | None = None,
         fork_source: int | PinnedFork | None = None,
     ) -> AgentRuntime:
         """Build a cold/stale model from this turn's slices, or retain its cache."""
-        checkpoints = checkpoints or TurnCheckpoints(self._checkpointer, self._graph)
         return await cached_runtime(
             self._runtimes,
             self.stats,
@@ -428,7 +410,6 @@ class AgentHost:
             partial(
                 self._build_runtime,
                 incarnation=incarnation,
-                checkpoints=checkpoints,
                 harness=harness,
                 birth_config=birth_config,
                 fork_source=fork_source,
@@ -452,17 +433,19 @@ class AgentHost:
         slices: AgentSlices,
         *,
         incarnation: RuntimeIncarnation | None,
-        checkpoints: TurnCheckpoints | None = None,
         harness: Harness = Harness.MEIVA,
         birth_config: Mapping[str, object] | None = None,
         fork_source: int | PinnedFork | None = None,
     ) -> AgentRuntime:
         """Reconcile claimed inbounds, then prepare the model."""
-        checkpoints = checkpoints or TurnCheckpoints(self._checkpointer, self._graph)
         await self._sessions.join(agent_id)
-        await consume_claimed_inbounds(
-            self._pool, agent_id, incarnation=incarnation, unknown_execution=True
-        )
+        extensions = self._extensions_for(harness)
+        if harness is Harness.MEIVA:
+            from agent.startup import consume_claimed_inbounds
+
+            await consume_claimed_inbounds(
+                self._pool, agent_id, incarnation=incarnation, unknown_execution=True
+            )
         return await build_runtime(
             agent_id,
             fingerprint,
@@ -488,7 +471,7 @@ class AgentHost:
                 own_turn=self._wake_resumed,
                 timestamp_prefix=lambda: self._handoff_stamping.policy().prefix(),
             ),
-            contributions=tuple(hc for _, hc in self._extensions.harness_contributions(harness)),
+            contributions=tuple(hc for _, hc in extensions.harness_contributions(harness)),
             unsolicited=partial(self._report_unsolicited, incarnation),
         )
 
@@ -600,15 +583,7 @@ class AgentHost:
         *,
         incarnation: RuntimeIncarnation,
         resources: HostedTurnResources | None,
-        checkpoints: TurnCheckpoints | None = None,
     ) -> TurnOutcome:
-        checkpoints = checkpoints or TurnCheckpoints(self._checkpointer, self._graph)
-        if runtime.last_reconstruction is not None:
-            seed_checkpoint_messages(
-                checkpoints.reconstruction,
-                runtime.last_reconstruction[0],
-                runtime.last_reconstruction[1],
-            )
         event_publisher = AgentEventPublisher(
             self._bus.async_redis(),
             self._bus.channel,
@@ -631,10 +606,12 @@ class AgentHost:
             rng=self._policy.rng,
             bus=self._bus,
             agent=slices,
-            native_epoch_slice=await read_native_slice(
-                self._control_pool, agent_id, runtime.harness
+            native_epoch_slice=(
+                await read_native_slice(self._control_pool, agent_id, runtime.harness)
+                if runtime.harness is Harness.MEIVA
+                else None
             ),
-            extensions=self._extensions,
+            extensions=self._extensions_for(runtime.harness),
             commands=self._commands,
             turn_progress=self.turn_progress,
             host_exiting=self.exiting,
@@ -647,121 +624,62 @@ class AgentHost:
         )
         if not await self._record_recovery.before_turn(incarnation, runtime.harness):
             return TurnOutcome(exited=False, crashed=False)
-        invoke = partial(self._invoke_until_done, checkpoints=checkpoints)
-        outcome = await drive_context(agent_id, ctx, invoke)
-        await self._record_recovery.after_turn(incarnation)
-        runtime.last_reconstruction = (
-            retained_reconstruction(checkpoints.reconstruction)
-            if not outcome.crashed and not outcome.exited
-            else None
-        )
-        return outcome
+        if runtime.harness is Harness.MEIVA:
+            from services.agent_runner.agent_host.invocation.native import drive_native_turns
 
-    async def _invoke_native_graph(
-        self,
-        agent_id: int,
-        config: RunnableConfig,
-        ctx: MeivaContext,
-        initial: dict[str, object],
-        *,
-        graph: _HostGraph | None = None,
-    ) -> dict[str, object] | PendingTurnFailure:
-        try:
-            return await run_invocation_with_stall_guard(
-                graph if graph is not None else self._graph,
+            outcome = await drive_native_turns(
                 agent_id,
                 ctx,
-                config,
-                initial,
-                timing=self._policy.stall,
+                runtime,
+                await self._get_native_checkpoints(),
+                self._invoke_until_done,
             )
-        except Exception as exc:
-            pending = PendingTurnFailure.from_invocation_error(exc)
-            if pending is None:
-                raise
-            return pending
+        else:
+            from services.agent_runner.agent_host.lifecycle.external_driver import drive_external
+
+            outcome = await drive_context(
+                agent_id,
+                ctx,
+                partial(
+                    drive_external,
+                    control_pool=self._control_pool,
+                    drop_agent=self.drop_agent,
+                    wake_resumed=self._wake_resumed,
+                    join_session=self._sessions.join,
+                ),
+            )
+        await self._record_recovery.after_turn(incarnation)
+        return outcome
+
+    async def _get_native_checkpoints(self) -> TurnCheckpoints:
+        async with self._native_lock:
+            if self._native_checkpoints is None:
+                if self._native_factory is None:
+                    raise RuntimeError("the host has no Native runtime factory")
+                self._native_checkpoints = await self._native_factory()
+            return self._native_checkpoints
 
     async def _invoke_until_done(
-        self, agent_id: int, ctx: MeivaContext, *, checkpoints: TurnCheckpoints | None = None
+        self, agent_id: int, ctx: MeivaContext, checkpoints: TurnCheckpoints | None = None
     ) -> TurnOutcome:
-        """Invoke each work once; persistence failure never re-enters the graph."""
-        checkpoints = checkpoints or TurnCheckpoints(self._checkpointer, self._graph)
-        config = graph_config(
-            agent_id,
-            ["meiva", f"agent-{agent_id}", "hosted"],
-            {"agent_id": agent_id, "hosted": True},
-            ctx.require_agent().kernel.checkpoint_interval,
-            incarnation=ctx.original_incarnation,
-        )
-        turn = 0
-        while True:
-            turn += 1
-            with turn_span(agent_id=agent_id, turn=turn):
-                try:
-                    prepared = await self._invoke_graph(
-                        agent_id, ctx, config, checkpoints, fresh_input=turn == 1
-                    )
-                    if isinstance(prepared, PendingTurnFailure):
-                        return await finish_pending_failure(
-                            checkpoints.graph,
-                            checkpoints.saver,
-                            agent_id,
-                            ctx,
-                            config,
-                            prepared,
-                            planned_stop=self._stop is not None and self._stop.in_planned_stop(),
-                        )
-                    outcome = await finish_completed_invocation(
-                        self._control_pool,
-                        checkpoints,
-                        agent_id,
-                        ctx,
-                        PendingWorkResult(prepared),
-                        InvocationHooks(
-                            drop_agent=self.drop_agent,
-                            wake_resumed=self._wake_resumed,
-                            home=self._home,
-                            read_extent=extent_reader_at(self._home, self._policy.environ),
-                            join_session=self._sessions.join,
-                        ),
-                    )
-                    if outcome is not None:
-                        if outcome.completed_idle and turn <= 1:
-                            outcome.completed_idle = False
-                        return outcome
-                except Exception as exc:
-                    emit_error_event(
-                        ctx,
-                        agent_id,
-                        f"{type(exc).__name__}: {exc}",
-                        error_class=type(exc).__name__,
-                    )
-                    raise
-                finally:
-                    flush_node_exit_aggregate(agent_id)
+        from base.agents.epochs.extent import extent_reader_at
+        from services.agent_runner.agent_host.invocation import InvocationHooks
+        from services.agent_runner.agent_host.invocation.native import invoke_native_turns
 
-    async def _invoke_graph(
-        self,
-        agent_id: int,
-        ctx: MeivaContext,
-        config: RunnableConfig,
-        checkpoints: TurnCheckpoints,
-        *,
-        fresh_input: bool,
-    ) -> dict[str, object] | PendingTurnFailure:
-        return await self._invoke_native_graph(
+        return await invoke_native_turns(
             agent_id,
-            config,
             ctx,
-            {
-                **({"halted": True} if fresh_input else {}),
-                "turn_active": False,
-                "exit_requested": False,
-                "turn_idle": False,
-                "restart_requested": False,
-                "interrupted_by_restart": False,
-            },
-            graph=checkpoints.graph,
+            checkpoints=checkpoints or await self._get_native_checkpoints(),
+            pool=self._control_pool,
+            timing=self._policy.stall,
+            planned_stop=lambda: self._stop is not None and self._stop.in_planned_stop(),
+            hooks=InvocationHooks(
+                drop_agent=self.drop_agent,
+                wake_resumed=self._wake_resumed,
+                home=self._home,
+                read_extent=extent_reader_at(self._home, self._policy.environ),
+                join_session=self._sessions.join,
+            ),
         )
 
     @property

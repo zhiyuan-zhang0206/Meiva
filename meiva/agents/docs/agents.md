@@ -46,7 +46,7 @@
 
 ## Notes
 
-The runtime assigns each creation or fork an operation UID and reuses it when replaying the original execution. All SDK calls use the fixed keyed admission path. A fork copies the original resolved checkpoint and first prompt once; replay returns its committed child before inspecting later source state. See [Keyed agent creation](strong-creation.md). Ambiguous transport outcomes are retried automatically under the same UID and replay the original birth.
+The runtime assigns each creation or fork an operation UID and reuses it when replaying the original execution. All SDK calls use the fixed keyed admission path. A fork pins its original source and commits its first prompt once. Replay returns the committed child before inspecting later source state. See [Keyed agent creation](strong-creation.md). Ambiguous transport outcomes are retried automatically under the same UID and replay the original birth.
 
 **Harness.** Spawn selects the initial runtime loop. Restart can switch it, and
 resurrection uses the current harness. Details, value set and the local availability probe:

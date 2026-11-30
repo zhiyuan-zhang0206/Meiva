@@ -13,8 +13,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from agent.execution.parent_facts import ParentFacts as ParentFacts
 from agent.execution.protocol import ResultPayload
-from base.agents.context.browser_identity import BrowserAuthority
 from base.sessions.exec_host.child_environment import ChildExecution, build_child_environment
 
 from ._result import (
@@ -26,20 +26,6 @@ from ._result import (
     construct_exec_result,
     lifecycle_kind_from_name,
 )
-
-
-# meiva:note
-# What the parent process looks like at the moment it spawns a child. The composition root
-# reads these once (`daemon.read_parent_facts`); the launch plan and the editable-install guard
-# decide from the values.
-@dataclass(frozen=True)
-class ParentFacts:
-    environ: Mapping[str, str]
-    cwd: Path
-    executable: str
-    source_root: Path | None
-    editable_roots: tuple[Path, ...]
-    browser_authority: BrowserAuthority | None = None
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,8 @@
+exports = ["permission_notice.py"]
+
+[uses]
+"__init__.py" = ["permission_notice.py"]
+
+[purity]
+"__init__.py" = { mode = "off", why = "claims and acknowledges permission-status files and executes the Ask port using the notice selected by permission_notice.py" }
+"permission_notice.py" = "strict"

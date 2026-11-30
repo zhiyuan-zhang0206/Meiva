@@ -3,8 +3,8 @@
 An external process acting as a Meiva agent binds one borrowed identity into its
 own Python process. Two identities exist today: a **takeover lease** (a controller
 acting as an agent) and a **harness registration** (a provider runtime acting as
-an agent). They differ in how the identity is proved and where its plugin-state
-delta lives; they do not differ in what must happen around it.
+an agent). They share identity admission and cleanup. A Native-state
+attachment can also provide a codec for plugin-state replay and flush.
 
 This package owns that shared half:
 
@@ -12,9 +12,9 @@ This package owns that shared half:
 |---|---|---|
 | refuse | a host runtime, an already-attached process and an exec turn are refused | one process, one borrowed identity |
 | boot | config, machine, database and client set | an independent attachment owns its clients; a nested one reuses the bound context |
-| replay | load the agent snapshot, apply the identity's plugin deltas under `applied_version` | a takeover continues native plugin state instead of resetting it |
+| Native replay | load the agent snapshot, apply the identity's plugin deltas under `applied_version` | a takeover continues native plugin state instead of resetting it |
 | admit | every SDK call passes one gate that revalidates the identity | an expired lease or a closed registration stops the process at its next action |
-| flush | write the delta back under optimistic version control | two attachments cannot silently overwrite each other |
+| Native flush | write the delta back under optimistic version control | two attachments cannot silently overwrite each other |
 | close | close admission, seal, deliver telemetry, detach, restore the prior context | a later cleanup error never replaces the first failure; an attachment that reused a bound context's clients owns no producer and delivers nothing |
 
 ## Identity sources
@@ -35,7 +35,7 @@ kernel never degrades to "an attachment that writes anyway". `close()` runs the
 same three cleanups in the same order for every identity, and preserves the first
 exception while attaching later ones as notes.
 
-When an external attachment reads a historical checkpoint, it skips root values
+When the Native compatibility codec reads a historical checkpoint, it skips root values
 whose exact type is in the retired checkpoint registry. The current state schema
 has no consumer for these values. Supported state, including messages, still
 loads through the normal allowlist.

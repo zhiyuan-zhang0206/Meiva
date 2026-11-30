@@ -17,7 +17,6 @@ import psycopg
 import pytest
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.claim.harness_read_sink import ReadTimelineSink
 from agent.graph.claim.harness_turn import harness_turn_node
 from agent.graph.claim.tests.harness_support import (
     FakeEngine,
@@ -38,8 +37,9 @@ from agent.graph.claim.tests.harness_support import (
 from agent.graph.claim.tests.harness_support import harness_runtime as harness_runtime
 from agent.graph.claim.tests.test_harness_turn import config
 from agent.graph.claim.tests.test_harness_turn import hosted_resources as hosted_resources
-from agent.graph.llm_errors import HarnessTurnHaltedError
+from agent.llm.errors import HarnessTurnHaltedError
 from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.harness_read_sink import ReadTimelineSink
 from agent.state import AgentState
 from base.agents.context import MeivaContext
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use

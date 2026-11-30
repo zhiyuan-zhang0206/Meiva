@@ -9,13 +9,17 @@ from string import Formatter
 from meizel.api import Fact, lint_common
 
 _CLAIM = "agent/graph/claim/"
+_EXTERNAL = "agent/runtime/external/"
+_EXTERNAL_DRIVER = "services/agent_runner/agent_host/lifecycle/external_driver.py"
+_EXTERNAL_EXECUTION = (_EXTERNAL, "agent/preparation/", _EXTERNAL_DRIVER)
+_FOREGROUND = (_CLAIM, _EXTERNAL)
 _ADMISSION = "gateway/message_admission/"
 _QUOTE_SOURCE = _ADMISSION + "quote_source.py"
 _LEGACY_QUOTE = _ADMISSION + "legacy_quote.py"
 _LEGACY_VALIDATOR = "validate_legacy_quote"
 _HISTORY = "base/agents/history/"
 _TRANSCRIPT = _HISTORY + "transcript_timeline/"
-_SINK = _CLAIM + "harness_read_sink.py"
+_SINK = _EXTERNAL + "harness_read_sink.py"
 _USAGE = "base/lm/usage/"
 _LEDGER = "base/db/usage_ledger.py"
 
@@ -34,17 +38,22 @@ _NATIVE_SETTLEMENT_CALLERS = {
 
 def _claim_projection(fact: Fact) -> bool:
     if fact.dst == _SINK:
-        return fact.src != _CLAIM + "harness_turn.py" or fact.names != ("ReadTimelineSink",)
+        return fact.src != _EXTERNAL + "session.py" or fact.names != ("ReadTimelineSink",)
     if fact.src in {_SINK, _CLAIM + "_present.py"}:
         return False
-    if fact.dst == _TRANSCRIPT + "record/harness.py" and fact.src == _CLAIM + "harness_turn.py":
+    if fact.src == _EXTERNAL + "harness_overlay.py" and fact.dst == _TRANSCRIPT + "project.py":
+        return fact.names != ("ProjectedItem",)
+    if fact.dst == _TRANSCRIPT + "record/harness.py" and fact.src in {
+        _EXTERNAL + "session.py",
+        _EXTERNAL + "output_evidence.py",
+    }:
         return not fact.names or not _RECORD_LOCATION.issuperset(fact.names)
     if fact.dst == "base/events/live/projection.py":
         return bool(_PROJECTION_EVENTS.intersection(fact.names))
     return (
         fact.dst in _TIMELINE
         or fact.dst.startswith(_TRANSCRIPT)
-        or fact.dst == "agent/graph/llm_stream/harness_overlay.py"
+        or fact.dst == _EXTERNAL + "harness_overlay.py"
     )
 
 
@@ -75,12 +84,21 @@ def _direct_usage(fact: Fact) -> bool:
     return bool(sync_emitters.intersection(fact.names))
 
 
+def _native_external_dependency(fact: Fact) -> bool:
+    return fact.src.startswith(_EXTERNAL_EXECUTION) and (
+        fact.dst.startswith(("agent/graph/", "agent/startup/", "agent/runtime/native/"))
+        or fact.dst in {"agent/state.py", "agent/checkpoint.py"}
+    )
+
+
 def _repair(fact: Fact) -> str | None:
     if lint_common.is_test_path(fact.src):
         return None
     if fact.dst == _NATIVE_SETTLEMENT and _NATIVE_SETTLEMENT_CALLERS.get(fact.src) != fact.names:
         return "use the Native reservation, recovery or saver entry at its owning boundary"
-    if (fact.src.startswith(_CLAIM) or fact.dst == _SINK) and _claim_projection(fact):
+    if _native_external_dependency(fact):
+        return "keep external runtime and shared preparation independent of the native graph"
+    if (fact.src.startswith(_FOREGROUND) or fact.dst == _SINK) and _claim_projection(fact):
         return "keep timeline projection in the notification-only ReadTimelineSink"
     if (fact.src.startswith(_ADMISSION) or fact.dst == _LEGACY_QUOTE) and _admission_projection(
         fact
@@ -88,7 +106,7 @@ def _repair(fact: Fact) -> str | None:
         return "verify quote membership through the canonical source identity contracts in quote_source.py"
     if fact.dst == _LEDGER and {"insert_usage", "usage_writer"}.intersection(fact.names):
         return "keep ledger inserts in base/db/usage_ledger.py and submit usage receipts on request paths"
-    if fact.src.startswith((_CLAIM, "gateway/")) and _direct_usage(fact):
+    if fact.src.startswith((*_FOREGROUND, "gateway/")) and _direct_usage(fact):
         return "submit usage receipts through the service-owned staging runtime"
     return None
 
@@ -227,7 +245,7 @@ def _private_receiver(node: ast.AST, bindings: _Bindings) -> ast.expr | None:
 def _sink_lines(tree: ast.Module) -> set[int]:
     nodes = tuple(ast.walk(tree))
     constructors = (
-        _names_from(nodes, "agent.graph.claim.harness_read_sink", "ReadTimelineSink")
+        _names_from(nodes, "agent.runtime.external.harness_read_sink", "ReadTimelineSink")
         | _names_from(nodes, "harness_read_sink", "ReadTimelineSink")
         | {"ReadTimelineSink"}
     )
@@ -275,7 +293,7 @@ def _legacy_quote_lines(tree: ast.Module) -> set[int]:
 def access_errors(rel: str, tree: ast.Module) -> list[str]:
     if lint_common.is_test_path(rel):
         return []
-    if rel.startswith(_CLAIM) and rel != _SINK:
+    if rel.startswith(_FOREGROUND) and rel != _SINK:
         return [
             f"{rel}:{line}: use only the public notification methods of ReadTimelineSink."
             for line in sorted(_sink_lines(tree))

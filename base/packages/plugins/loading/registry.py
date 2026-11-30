@@ -115,6 +115,9 @@ def _guarded_contributions(
                 prepare=boundary.guard(name, hook.prepare),
                 plan=None if hook.plan is None else boundary.guard(name, hook.plan),
                 settle=None if hook.settle is None else boundary.guard(name, hook.settle),
+                apply_effect=(
+                    None if hook.apply_effect is None else boundary.guard(name, hook.apply_effect)
+                ),
             )
             for hook in contributions.preparation
         ),

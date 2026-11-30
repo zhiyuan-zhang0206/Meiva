@@ -14,7 +14,7 @@ from agent.graph.hooks.compact import (
     compact_failure_note,
     describe_failure,
 )
-from agent.graph.llm_errors import (
+from agent.llm.errors import (
     FatalLLMStreamError,
     FatalProviderError,
     HarnessTurnHaltedError,

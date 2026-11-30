@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from agent.graph.prompt.context_notes import FRAMEWORK_NOTES
+from agent.preparation.prompt.context_notes import FRAMEWORK_NOTES
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.clock import Clock

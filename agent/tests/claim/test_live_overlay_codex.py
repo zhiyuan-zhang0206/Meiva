@@ -7,8 +7,8 @@ from pathlib import Path
 import psycopg
 import zstandard
 
-from agent.graph.claim.harness_read_sink import ReadTimelineSink
 from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.harness_read_sink import ReadTimelineSink
 from base.agents.context import MeivaContext
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
 from base.agents.history.transcript_timeline.record.read import read_window

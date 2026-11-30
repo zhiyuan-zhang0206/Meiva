@@ -1,36 +1,28 @@
 # Harness turn
 
-`agent/graph/claim/harness_turn.py`, `base/lm/harness/bridge.py` run an external harness for Meiva. The claim node keeps owning the durable inbound queue, the lifecycle
-commands and the turn boundary; both native and external harnesses route from `claim` to `before_turn`, which then routes to `llm` (native) or `harness_turn` (external):
+The hosted external path is `AgentHost → drive_external → run_external_turn → HarnessBridge`.
+AgentHost admits each wake with the current placement and runtime write lease, then owns
+control and turn settlement. The provider bridge owns the CLI process and a single event
+pump, including events that start a Host wake with an empty inbox. Native graph and saver
+construction happens at the first Native turn.
 
-```
-claim → before_turn ──(native)───→ llm ↔ exec ──→ claim
-          └───────────(harness)──→ harness_turn ─→ claim
-```
-
-The rewrite from `llm` to `harness_turn` lives in `route_target`, while `before_turn` is shared by both runtimes. On an external harness the claim takes only control rows (and leaves chat, system notes and heartbeats in the inbox); when it finds none but the head of the inbox holds deliverable rows, it routes to `before_turn` with that head as a read-only view in `harness_view`. Pre-turn hooks (`SkillRecallHook`, `newly_installed_skills`, and plugin `before_turn` hooks) inspect those messages and turn any note they emit into a synthetic input in `harness_inputs` (`hook-notes-<row id>`; delivery puts its text after the wake's rows in the one input they are handed over as, so the harness's first request already holds the message; a wake with no row text merges the note and its other synthetic inputs into one input the same way); `state.messages` stays empty (`[]`) in the checkpoint. Control kinds that hand text to the harness (restart or resurrect notes, a fork marker) and a context reset's continuation are synthetic inputs too, keyed `control-<newest row id>` and `context-reset-...`. A compaction parks its destination in `ContextReset.resume` (`before_turn`) and `init_context` routes there so the post-reset turn also runs `before_turn` before entering `harness_turn`.
+The shared foreground loop and read notifications live under `agent/runtime/external/`.
+The historical graph entry wraps that loop for standalone graph callers during the
+compatibility window. The hosted external path uses the durable inbox and provider
+records for recovery. Existing graph checkpoints remain available through historical readers.
 
 ## Turn boundaries
 
-A **big turn** is one continuous stretch of foreground work from a wake until
-the executor hands control back or reaches a terminal outcome. The native graph
-executes the individual nodes. An external harness owns its loop, so the graph
-waits in one node for the same boundary. Meiva provides no configurable limit
-on the duration or model-call count of an external big turn. Operations such
-as process startup, transport writes, and shutdown retain their own bounds.
+A wake enters the external driver when the head of the inbox is deliverable, a previous
+handoff needs reconciliation, or the bridge observed a provider-initiated parent turn.
+Restart and terminate use the shared lifecycle owner, with the exact claimed row and
+incarnation. Fork and resurrect markers stay in the inbox until the provider confirms
+delivery. Unsupported compaction control is consumed at the inbox boundary.
 
-A **small turn** is one model call, its input, and the work it requests. Native
-Meiva owns those boundaries. External adapters may report a call or a per-call
-usage receipt, depending on the protocol. Text, reasoning, and tool events
-provide independently visible activity even when a model-call boundary is
-unobservable.
-
-A background command has its own lifecycle. If foreground work continues or
-waits for it, the big turn remains active. When foreground work hands control
-back, a later background completion can wake the agent through a new inbound
-and start another big turn.
-
-See [foreground input and cancellation](harness-foreground.md) for the execution contract.
+The driver uses graph-free handoff and prompt assembly. The External plugin registry is
+selected before loading faces. Preparation records share the original input key, and the
+provider's in-context event commits the corresponding hook delta with the row settlement
+when the forward marker is present.
 
 ## Record-read timeline (external harnesses)
 
@@ -102,7 +94,7 @@ in `FileSessionRegistry`.
 - `deliver(inputs)` ensures the session, puts the handoff (first input of a fresh session) or the
   compaction reminder (first input after the CLI compacted) in front of the first input, and hands the
   batch over; `subscribe()` returns the session's events from now on, so a caller subscribes first. The
-  bridge never waits for a turn: the graph reads events and decides. Inbound text omits per-turn visibility
+  bridge never waits for a turn: the hosted driver reads events and decides. Inbound text omits per-turn visibility
   injection; a reply that breaks the contract triggers a correction input inside the same invocation.
 - A session that faults or closes mid-turn retires itself and raises a fatal stream
   abort; the next inbound opens a fresh resumed session from the registry. Only a

@@ -13,12 +13,17 @@ from functools import partial
 from inspect import isawaitable
 from typing import Protocol
 
-from agent.graph.interrupt import interrupt_halt as interrupt_halt
-from agent.graph.interrupt import interruptible_model, subscribe_interrupt
+from agent.runtime.control import interruptible_model, subscribe_interrupt
 from base.agents.context import MeivaContext
 from base.agents.messages.inbound import InterruptScope
 from base.events.live.projection import Cancelled
-from base.lm.harness import BridgeEvent, ForegroundIdleReporting
+from base.lm.harness import (
+    BridgeEvent,
+    ForegroundIdleReporting,
+    ForegroundStallProof,
+    ForegroundStallReporting,
+)
+from base.lm.harness.cancel import CancelReport
 from base.lm.harness.engine import HarnessTurn, TurnEngine
 from base.log import logger
 
@@ -158,27 +163,87 @@ async def probe_foreground_idle(
     if not isinstance(bridge, ForegroundIdleReporting):
         return False
 
-    async def probe() -> bool:
+    return bool(
+        await _probe_until_changed(
+            partial(bridge.foreground_idle, turn_ids),
+            changed,
+            agent_id,
+            timeout=timeout,
+            wake_wins=False,
+        )
+    )
+
+
+async def probe_foreground_stall(
+    bridge: TurnEngine,
+    turn_ids: Collection[str],
+    changed: asyncio.Event,
+    agent_id: int,
+    *,
+    accepted_input_watermark: int,
+    timeout: float,
+) -> ForegroundStallProof | None:
+    if not isinstance(bridge, ForegroundStallReporting):
+        return None
+    return await _probe_until_changed(
+        partial(
+            bridge.foreground_stall_proof,
+            turn_ids,
+            accepted_input_watermark=accepted_input_watermark,
+        ),
+        changed,
+        agent_id,
+        timeout=timeout,
+    )
+
+
+def current_stall_proof(
+    proof: ForegroundStallProof,
+    bridge: TurnEngine,
+    turns: Collection[str],
+    accepted_input_watermark: int,
+    *,
+    now: float,
+) -> bool:
+    return (
+        isinstance(bridge, ForegroundStallReporting)
+        and proof.session_id == bridge.session_id
+        and proof.generation == bridge.generation
+        and proof.accepted_input_watermark == accepted_input_watermark
+        and set(turns) == {proof.turn_id}
+        and proof.observed_monotonic <= now < proof.expires_monotonic
+    )
+
+
+async def _probe_until_changed[T](
+    inspect: Callable[[], Awaitable[T]],
+    changed: asyncio.Event,
+    agent_id: int,
+    *,
+    timeout: float,
+    wake_wins: bool = True,
+) -> T | None:
+    async def probe() -> T | None:
         try:
-            return await bridge.foreground_idle(turn_ids)
+            return await inspect()
         except Exception:
             logger.opt(exception=True).warning(
                 "agent {agent_id}: parent planner state unavailable; keeping stall guard armed",
                 agent_id=agent_id,
             )
-            return False
+            return None
 
     async with asyncio.TaskGroup() as tasks:
-        idle = tasks.create_task(probe())
+        sample = tasks.create_task(probe())
         wake = tasks.create_task(changed.wait())
         done, _ = await asyncio.wait(
-            (idle, wake), timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+            (sample, wake), timeout=timeout, return_when=asyncio.FIRST_COMPLETED
         )
         _ = wake.cancel()
-        if idle not in done:
-            _ = idle.cancel()
-            return False
-    return idle.result()
+        if sample not in done or (wake_wins and wake in done):
+            _ = sample.cancel()
+            return None
+    return sample.result()
 
 
 async def await_foreground(
@@ -187,7 +252,7 @@ async def await_foreground(
     bridge: TurnEngine,
     projector: TimelineNotifications,
     execute: Callable[[], Awaitable[None]],
-) -> None:
+) -> CancelReport | None:
     resources = ctx.hosted_resources
     async with (
         subscribe_interrupt(
@@ -197,10 +262,13 @@ async def await_foreground(
             ctx.ops_pool, agent_id, resources=resources, scope=InterruptScope.FOREGROUND
         ) as interrupt,
     ):
+        report: CancelReport | None = None
 
         async def request_interrupt() -> None:
-            await interrupt.wait()
-            if error := await interrupt_engine(agent_id, bridge):
+            nonlocal report
+            observed, error = await interrupt_engine(agent_id, bridge)
+            report = observed
+            if error:
                 projector.post(
                     partial(
                         projector.sink.record_control,
@@ -210,11 +278,12 @@ async def await_foreground(
                 )
 
         async def go() -> None:
-            await _with_interrupt(execute, request_interrupt, agent_id)
+            await _with_interrupt(execute, interrupt, request_interrupt, agent_id)
 
         await interruptible_model(
             _ticking(ctx.turn_progress.mark, agent_id, go(), projector), lifecycle
         )
+        return report
 
 
 # meiva:note
@@ -225,20 +294,25 @@ async def await_foreground(
 # meiva:link agent/graph/docs/harness-turn.md
 async def _with_interrupt(
     execute: Callable[[], Awaitable[None]],
+    interrupt: asyncio.Event,
     request_interrupt: Callable[[], Coroutine[None, None, None]],
     agent_id: int,
 ) -> None:
+    async def watch() -> None:
+        await interrupt.wait()
+        await request_interrupt()
+
     outcome: BaseException | None = None
     async with asyncio.TaskGroup() as tasks:
-        interrupt_task = tasks.create_task(
-            request_interrupt(), name=f"harness-interrupt-{agent_id}"
-        )
+        interrupt_task = tasks.create_task(watch(), name=f"harness-interrupt-{agent_id}")
         try:
             await execute()
         except BaseException as error:
             outcome = error
         finally:
-            interrupt_task.cancel()
+            # meiva:link agent/graph/docs/harness-foreground.md
+            if not interrupt.is_set() or isinstance(outcome, asyncio.CancelledError):
+                _ = interrupt_task.cancel()
         if isinstance(outcome, asyncio.CancelledError):
             raise outcome
     if outcome is not None:
@@ -299,7 +373,9 @@ def announce_interrupt(ctx: MeivaContext, agent_id: int) -> None:
 # a failed turn. Process observations are diagnostics. The foreground ends only when the executor
 # reports a terminal outcome.
 # meiva:link agent/graph/docs/harness-turn.md
-async def interrupt_engine(agent_id: int, bridge: TurnEngine) -> str | None:
+async def interrupt_engine(
+    agent_id: int, bridge: TurnEngine
+) -> tuple[CancelReport | None, str | None]:
     try:
         report = await bridge.interrupt()
     except Exception as exc:
@@ -309,7 +385,7 @@ async def interrupt_engine(agent_id: int, bridge: TurnEngine) -> str | None:
             event="harness_interrupt_failed",
             body=f"interrupting agent {agent_id}'s harness turn raised: {exc!r}",
         )
-        return str(exc) or type(exc).__name__
+        return None, str(exc) or type(exc).__name__
     logger.info(
         "[{label}] {body}",
         label="harness",
@@ -319,4 +395,4 @@ async def interrupt_engine(agent_id: int, bridge: TurnEngine) -> str | None:
         settled=getattr(report, "settled", None),
         turn_id=getattr(report, "turn_id", None),
     )
-    return None
+    return report if isinstance(report, CancelReport) else None, None

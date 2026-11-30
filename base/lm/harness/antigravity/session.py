@@ -8,7 +8,14 @@ from pathlib import Path
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.antigravity.acp import content_text, prompt_blocks
 from base.lm.harness.antigravity.config import AntigravityConfig
-from base.lm.harness.antigravity.foreground import PromptTurn, PromptUsage, ToolUpdates
+from base.lm.harness.antigravity.foreground import (
+    OpenPrompt,
+    PromptTurn,
+    PromptUsage,
+    ToolUpdates,
+    confirm_background_wait,
+    observe_foreground_stall,
+)
 from base.lm.harness.antigravity.mapping import (
     IdleReplies,
     NativeReply,
@@ -38,6 +45,7 @@ from base.lm.harness.delivery import (
     Reconciliation,
     validated_batch,
 )
+from base.lm.harness.engine import ForegroundStallProof
 from base.lm.harness.events import (
     AckSignal,
     AssistantText,
@@ -334,7 +342,9 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         if not starts_turn:
             self._schedules = self._schedules.release_silence_floor(turn.ticket.turn_id)
         request = transport.next_request_id()
-        turn.register_request(request, entry.key)
+        turn.register_request(
+            request, entry.key, accepted_input_watermark=entry.accepted_input_watermark
+        )
         if self._projection is not None:
             self._projection.keys.append(entry.key)
         blocks = prompt_blocks(entry.blocks)
@@ -760,30 +770,25 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             transport.invalidate_background_wait()
 
     async def foreground_idle(self, turn_ids: Collection[str]) -> bool:
-        return await self._probe_open_prompt(turn_ids, require_work=False)
+        return await self.foreground_stall_proof(turn_ids) is not None
+
+    async def foreground_stall_proof(
+        self, turn_ids: Collection[str], *, accepted_input_watermark: int | None = None
+    ) -> ForegroundStallProof | None:
+        return await observe_foreground_stall(
+            self._open_prompt, turn_ids, self.generation, accepted_input_watermark
+        )
 
     async def waiting_on_background(self, turn_ids: Collection[str]) -> bool:
-        return await self._probe_open_prompt(turn_ids, require_work=True)
+        return await confirm_background_wait(self._open_prompt, turn_ids, self._wait_until)
 
-    async def _probe_open_prompt(self, turn_ids: Collection[str], *, require_work: bool) -> bool:
-        t, turn = self._live_transport(), self._prompt_turn
-        if t is None or turn is None or not turn.open_for_wait_probe:
-            return False
-        if set(turn_ids) != {turn.ticket.turn_id}:
-            return False
-        waiting = (
-            await t.background_wait(
-                lambda: self._schedules.confirmed_wait_until(
-                    turn.ticket.turn_id,
-                    now=self._clock.now().timestamp(),
-                    monotonic_now=self._monotonic(),
-                )
-            )
-            if require_work
-            else await t.foreground_idle()
+    def _wait_until(self, turn_id: str) -> float | None:
+        return self._schedules.confirmed_wait_until(
+            turn_id, now=self._clock.now().timestamp(), monotonic_now=self._monotonic()
         )
-        current = self._prompt_turn is turn and self._transport is t
-        return waiting and current and turn.open_for_wait_probe
+
+    def _open_prompt(self) -> OpenPrompt:
+        return self._live_transport(), self._prompt_turn
 
     def request_timing_refresh(self) -> None:
         transport = self._live_transport()

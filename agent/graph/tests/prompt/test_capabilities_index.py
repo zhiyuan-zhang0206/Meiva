@@ -7,12 +7,12 @@ from typing import cast
 
 import pytest
 
-from agent.graph.prompt.capabilities import McpServer, capabilities_section
-from agent.graph.prompt.live import LiveSdk, SectionInputs
-from agent.graph.prompt.sdk_scope import disabled_by_sdk_config
-from agent.graph.prompt.skill_selection import indexed_skill_identifiers
-from agent.graph.prompt.system_prompt import build_system_prompt, delegation_check_section
 from agent.graph.tests.prompt.skill_support import skill_view, write_skill
+from agent.preparation.prompt.capabilities import McpServer, capabilities_section
+from agent.preparation.prompt.live import LiveSdk, SectionInputs
+from agent.preparation.prompt.sdk_scope import disabled_by_sdk_config
+from agent.preparation.prompt.skill_selection import indexed_skill_identifiers
+from agent.preparation.prompt.system_prompt import build_system_prompt, delegation_check_section
 from base.config import FIELD_INFOS
 from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices

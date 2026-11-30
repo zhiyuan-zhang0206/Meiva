@@ -17,16 +17,16 @@ from typing import cast
 
 import pytest
 
-from agent.graph.prompt.live import (
+from agent.graph.tests.prompt.skill_support import write_skill
+from agent.preparation.prompt.live import (
     LiveSdk,
     SectionInputs,
     discover_all_namespaces,
     effective_sdk_expand,
 )
-from agent.graph.prompt.sdk_scope import CAPABILITY_SURFACES
-from agent.graph.prompt.skill_selection import SkillView
-from agent.graph.prompt.system_prompt import sdk_expand_section
-from agent.graph.tests.prompt.skill_support import write_skill
+from agent.preparation.prompt.sdk_scope import CAPABILITY_SURFACES
+from agent.preparation.prompt.skill_selection import SkillView
+from agent.preparation.prompt.system_prompt import sdk_expand_section
 from base.config import FIELD_INFOS, AgentSettings
 from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices
@@ -146,7 +146,7 @@ def test_member_of_a_capability_surface_is_refused(
     that renders it."""
     configured = ["*", "skills.gmail", "mcps.chrome"]
 
-    with caplog.at_level("WARNING", logger="agent.graph.prompt.system_prompt"):
+    with caplog.at_level("WARNING", logger="agent.preparation.prompt.system_prompt"):
         result = _expand(configured)
 
     assert "skills.gmail" not in result
@@ -204,7 +204,7 @@ def test_missing_unregistered_expand_path_warns(
     caplog: pytest.LogCaptureFixture, model_catalog: ModelCatalog
 ) -> None:
     """An unregistered missing path reaches the existing resolution warning."""
-    with caplog.at_level("WARNING", logger="agent.graph.prompt.live"):
+    with caplog.at_level("WARNING", logger="agent.preparation.prompt.live"):
         text = sdk_expand_section(
             SectionInputs(_slices(["missing_sdk_namespace"]), model_catalog, _live())
         )
@@ -216,7 +216,7 @@ def test_missing_unregistered_expand_path_warns(
 def test_disabled_expand_path_is_skipped_without_a_warning(
     caplog: pytest.LogCaptureFixture, model_catalog: ModelCatalog
 ) -> None:
-    with caplog.at_level("WARNING", logger="agent.graph.prompt.live"):
+    with caplog.at_level("WARNING", logger="agent.preparation.prompt.live"):
         text = sdk_expand_section(
             SectionInputs(
                 _slices(["missing_sdk_namespace"]),
@@ -304,7 +304,7 @@ def test_section_keeps_attach_for_media_capable_model(model_catalog: ModelCatalo
 def test_sdk_overview_and_expanded_stubs_are_fenced_python_code_blocks(
     model_catalog: ModelCatalog,
 ) -> None:
-    from agent.graph.prompt.system_prompt import get_meiva_overview
+    from agent.preparation.prompt.system_prompt import get_meiva_overview
 
     overview = get_meiva_overview()
     assert overview.startswith("# meiva\n\n```python\n")

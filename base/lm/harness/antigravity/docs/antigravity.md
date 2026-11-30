@@ -223,7 +223,10 @@ independently of ACP stdio. Transport closure cancels it and waits for all
 in-flight HTTP connections to close. A failed probe leaves ACP able to handle
 prompts.
 
-A sample is reused for up to two seconds within the same ACP prompt. A new
+A sample is reused for up to two seconds within the same ACP prompt. The
+foreground watchdog receives the original monotonic observation and expiry
+times, scoped to the provider session, process generation, turn and accepted
+input watermark. Reusing that observation keeps the original deadline. A new
 prompt, steer, parent ACP activity, prompt result, cancellation, or schedule
 change invalidates the sample. An in-flight result from an invalidated epoch
 is discarded. The watchdog remains armed while the parent state is unconfirmed.

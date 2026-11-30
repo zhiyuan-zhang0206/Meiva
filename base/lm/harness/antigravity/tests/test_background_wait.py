@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -28,11 +29,15 @@ class _ProbeTimers(ManualTimers):
         await asyncio.sleep(seconds)
 
 
-async def _start_wait(tmp_path: Path) -> tuple[Harness, list[str], ManualTimers]:
+async def _start_wait(
+    tmp_path: Path, *, watermark: int = 0
+) -> tuple[Harness, list[str], ManualTimers]:
     timers = _ProbeTimers()
     harness = await start(tmp_path, clock=clock_over(timers))
     try:
-        await harness.session.deliver([HarnessInput.of("wait", "reactive")])
+        await harness.session.deliver(
+            [replace(HarnessInput.of("wait", "reactive"), accepted_input_watermark=watermark)]
+        )
         reply = await harness.wait_for_type(AssistantText)
         return harness, [reply.turn_id], timers
     except BaseException:
@@ -61,6 +66,68 @@ async def test_foreground_idle_checks_only_the_live_parent(tmp_path: Path) -> No
         (control / "release-child").touch()
         await harness.stop()
     assert not await harness.session.foreground_idle(turns)
+
+
+async def test_foreground_stall_proof_keeps_original_time_and_scope_until_expiry(
+    tmp_path: Path,
+) -> None:
+    write_trajectory(tmp_path / "trajectory.json")
+    harness, turns, clock = await _start_wait(tmp_path, watermark=37)
+    session = harness.session
+    try:
+        proof = await session.foreground_stall_proof(turns, accepted_input_watermark=37)
+        assert proof is not None
+        assert proof.session_id == session.session_id
+        assert proof.generation == session.generation
+        assert proof.turn_id == turns[0]
+        assert proof.accepted_input_watermark == 37
+        assert proof.observed_monotonic == clock.monotonic()
+        assert proof.expires_monotonic > proof.observed_monotonic
+        assert await session.foreground_stall_proof(turns, accepted_input_watermark=38) is None
+        assert (
+            await session.foreground_stall_proof(["another-turn"], accepted_input_watermark=37)
+            is None
+        )
+        clock.advance((proof.expires_monotonic - clock.monotonic()) / 2)
+        assert await session.foreground_stall_proof(turns, accepted_input_watermark=37) == proof
+
+        write_trajectory(tmp_path / "trajectory.json", running=True)
+        clock.advance(proof.expires_monotonic - clock.monotonic())
+        assert await session.foreground_stall_proof(turns, accepted_input_watermark=37) is None
+        assert await session.foreground_stall_proof(turns, accepted_input_watermark=37) is None
+    finally:
+        await harness.stop()
+
+
+async def test_in_flight_probe_does_not_certify_a_same_generation_steer(
+    tmp_path: Path,
+) -> None:
+    write_trajectory(tmp_path / "trajectory.json")
+    harness, turns, _ = await _start_wait(tmp_path, watermark=37)
+    session = harness.session
+    control = tmp_path / "rpc-control"
+    control.mkdir()
+    (control / "block-conv-acp").touch()
+    generation = session.generation
+    pending = asyncio.create_task(
+        session.foreground_stall_proof(turns, accepted_input_watermark=37)
+    )
+    try:
+        await harness.wait_for_marker("rpc-control/seen-conv-acp")
+        await session.deliver(
+            [replace(HarnessInput.of("steer", "steer"), accepted_input_watermark=38)]
+        )
+        (control / "release-conv-acp").touch()
+        assert await pending is None
+        assert session.generation == generation
+        assert await session.foreground_stall_proof(turns, accepted_input_watermark=37) is None
+        proof = await session.foreground_stall_proof(turns, accepted_input_watermark=38)
+        assert proof is not None and proof.generation == generation
+        assert proof.accepted_input_watermark == 38
+    finally:
+        (control / "release-conv-acp").touch()
+        await harness.stop()
+        _ = await pending
 
 
 @pytest.mark.parametrize("activity", ["stdout", "schedule"])

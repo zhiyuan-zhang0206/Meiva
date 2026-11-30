@@ -3,43 +3,11 @@ import contextlib
 import faulthandler
 import sys
 from collections.abc import Collection, Generator
-from types import AsyncGeneratorType, CoroutineType, FrameType
 from typing import TextIO
 
+from agent.runtime.control.diagnostics import awaiter_chain_lines as awaiter_chain_lines
+
 from ._plan import StallConfig, stall_probe
-
-
-# meiva:note
-# The chain of awaited frames from a task's outermost coroutine down to the leaf it is suspended
-# on. `Task.get_stack()` stops at the outermost suspension point, which cannot name the blocked
-# call.
-# meiva:link agent/graph/docs/node-lifecycle.md
-def awaiter_chain_lines(task: asyncio.Task[object]) -> list[str]:
-    lines: list[str] = []
-    awaitable: object | None = task.get_coro()
-    while awaitable is not None:
-        frame = _frame_of(awaitable)
-        if frame is not None:
-            code = frame.f_code
-            lines.append(f'  File "{code.co_filename}", line {frame.f_lineno}, in {code.co_name}')
-        awaitable = _awaited_by(awaitable)
-    return lines
-
-
-def _frame_of(awaitable: object) -> FrameType | None:
-    if isinstance(awaitable, CoroutineType):
-        return awaitable.cr_frame
-    if isinstance(awaitable, AsyncGeneratorType):
-        return awaitable.ag_frame
-    return None
-
-
-def _awaited_by(awaitable: object) -> object | None:
-    if isinstance(awaitable, CoroutineType):
-        return awaitable.cr_await
-    if isinstance(awaitable, AsyncGeneratorType):
-        return awaitable.ag_await
-    return None
 
 
 def render_task_dump(tasks: Collection[asyncio.Task[object]]) -> str:

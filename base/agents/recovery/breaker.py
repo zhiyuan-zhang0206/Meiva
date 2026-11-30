@@ -42,7 +42,12 @@ PERMANENT_REJECT_REASON_BILLING: Final = "billing"
 # the agent's `harness_turn_stall_seconds`.
 HALT_REASON_QUOTA_EXHAUSTED: Final = "quota_exhausted"
 HALT_REASON_TURN_STALLED: Final = "turn_stalled"
-HARNESS_HALT_REASONS: Final = (HALT_REASON_QUOTA_EXHAUSTED, HALT_REASON_TURN_STALLED)
+HALT_REASON_HARNESS_AUTH: Final = "harness_authentication"
+HARNESS_HALT_REASONS: Final = (
+    HALT_REASON_QUOTA_EXHAUSTED,
+    HALT_REASON_TURN_STALLED,
+    HALT_REASON_HARNESS_AUTH,
+)
 
 _COUNT_REJECTED_TURN: LiteralString = (
     "UPDATE agents_meta SET permanent_reject_streak = permanent_reject_streak + 1, "

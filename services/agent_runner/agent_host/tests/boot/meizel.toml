@@ -1,0 +1,2 @@
+[uses]
+"test_native_lazy_boot.py" = ["native_lazy_probe.py"]

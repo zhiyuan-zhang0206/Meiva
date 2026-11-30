@@ -15,28 +15,28 @@ from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.runtime import Runtime
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.hooks.question_context import read_agent_open_questions
 from agent.graph.interrupt import (
     ModelInterruptedError,
     interrupt_halt,
     interruptible_model,
     subscribe_interrupt,
 )
-from agent.graph.llm_errors import FatalLLMStreamError, FatalProviderError
 from agent.graph.llm_stream.stream import stream_message
-from agent.graph.prompt.compaction import ONGOING_COMPACT_REMINDER, compact_contract
-from agent.graph.prompt.live import read_compact_doc
 from agent.hooks import Hook
 from agent.hooks.compact_anchor import SummaryText, closing_of, closing_request_of
 from agent.hooks.compact_anchor import compose_summary_message as compose_summary_message
 from agent.hooks.compact_events import emit_compact_finished, emit_compact_started
 from agent.hooks.history_dump import dump_history, history_dump_note
 from agent.hooks.understanding_chunks import await_snapshot, enqueue_closing_chunk
+from agent.llm.errors import FatalLLMStreamError, FatalProviderError
 from agent.messages import (
     NoteTag,
     system_note_message,
 )
 from agent.nodes import CLAIM, INIT_CONTEXT, NodeName
+from agent.preparation.prompt.compaction import ONGOING_COMPACT_REMINDER, compact_contract
+from agent.preparation.prompt.live import read_compact_doc
+from agent.preparation.question_context import read_agent_open_questions
 from agent.state import AgentState, CompactState, ContextReset
 from base.agents.context import MeivaContext, agent_id_from_config
 from base.agents.history.closing_request import ClosingRequest

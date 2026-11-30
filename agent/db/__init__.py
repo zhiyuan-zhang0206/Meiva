@@ -368,6 +368,7 @@ async def claim_inbound_batch(
     *,
     lifecycle_only: bool = False,
     deliverable_by_harness: bool = False,
+    external_delivery_kinds: tuple[str, ...] = (),
     incarnation: RuntimeIncarnation | None,
 ) -> list[ClaimedInbound]:
     lease = incarnation.write_lease if incarnation is not None else None
@@ -418,10 +419,11 @@ async def claim_inbound_batch(
                 "  WHERE status = 'pending' AND agent_id = %s "
                 "  AND claimed_at IS NULL "
                 "  AND (NOT %s OR kind NOT IN ('restart','terminate')) "
+                "  AND NOT (kind = ANY(%s)) "
                 "  AND (NOT %s OR (kind NOT IN ('chat','system_note','heartbeat') AND NOT EXISTS ("
                 "    SELECT 1 FROM inbound_messages d WHERE d.agent_id = %s AND d.status = 'pending' "
                 "    AND {not_passive} "
-                "    AND d.kind IN ('chat','system_note','heartbeat') "
+                "    AND (d.kind IN ('chat','system_note','heartbeat') OR d.kind = ANY(%s)) "
                 "    AND (d.created_at, d.id) < (inbound_messages.created_at, inbound_messages.id)"
                 "  ))) "
                 "  ORDER BY created_at ASC, id ASC "
@@ -438,8 +440,10 @@ async def claim_inbound_batch(
                 native_lease,
                 agent_id,
                 runtime_owned,
+                list(external_delivery_kinds),
                 deliverable_by_harness,
                 agent_id,
+                list(external_delivery_kinds),
             ),
         )
         rows = await cur.fetchall()

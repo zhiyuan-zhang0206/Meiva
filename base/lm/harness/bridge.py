@@ -4,10 +4,11 @@ import asyncio
 import base64
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import suppress
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import Harness, ResumeState, SubmissionBatch
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.delivery import HarnessInput, Reconciliation, ReconciliationUnavailableError
 from base.lm.harness.engine import (
@@ -15,6 +16,8 @@ from base.lm.harness.engine import (
     ContextDigestKeeping,
     DeferredInputDelivery,
     ForegroundIdleReporting,
+    ForegroundStallProof,
+    ForegroundStallReporting,
     HarnessSession,
     HarnessTurn,
     SilenceFloorReporting,
@@ -181,6 +184,7 @@ class HarnessBridge:
         self._browser_caller: str | None = None
         self._registration_ttl = timedelta(seconds=registration_ttl_seconds)
         self._created_at: str | None = None
+        self._accepted_input_watermark = 0
         self._session: HarnessSession | None = None
         self._last_session: HarnessSession | None = None
         self._poisoned_session: HarnessSession | None = None
@@ -206,6 +210,22 @@ class HarnessBridge:
         # while a session runs or none was ever started, 0 normal, non-zero abnormal).
         # Recorded on the agent row by the host at retirement (task #5616).
         self._exit_code: int | None = None
+
+    async def updates(self, state: ResumeState) -> Subscription:
+        self._accepted_input_watermark = state.accepted_input_watermark
+        return await self.subscribe()
+
+    async def submit(
+        self, batch: SubmissionBatch[HarnessInput], *, compaction_note: str = ""
+    ) -> None:
+        if batch.accepted_input_watermark < self._accepted_input_watermark:
+            raise ValueError("cannot submit below the accepted input watermark")
+        self._accepted_input_watermark = batch.accepted_input_watermark
+        inputs = tuple(
+            replace(item, accepted_input_watermark=batch.accepted_input_watermark)
+            for item in batch.inputs
+        )
+        await self.deliver(inputs, compaction_note=compaction_note)
 
     @property
     def model(self) -> str | None:
@@ -590,6 +610,17 @@ class HarnessBridge:
         if session is None or not isinstance(session, ForegroundIdleReporting):
             return False
         return await session.foreground_idle(turn_ids)
+
+    async def foreground_stall_proof(
+        self, turn_ids: Collection[str], *, accepted_input_watermark: int
+    ) -> ForegroundStallProof | None:
+        session = self._session
+        if not isinstance(session, ForegroundStallReporting):
+            return None
+        proof = await session.foreground_stall_proof(
+            turn_ids, accepted_input_watermark=accepted_input_watermark
+        )
+        return proof if self._session is session else None
 
     async def waiting_on_background(self, turn_ids: Collection[str]) -> bool:
         session = self._session

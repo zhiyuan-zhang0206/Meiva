@@ -7,17 +7,20 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Sequence
 from typing import LiteralString, Protocol
 
 from psycopg import sql
 
 from agent.db import CLAIM_ACQUIRE_TIMEOUT_CAP_S, ClaimedInbound
-from agent.graph.claim.harness_foreground import Handed, Reconciled, plan_reconciliation
-from agent.graph.claim.harness_render import render_message
-from agent.graph.hooks.user_delivery import delivery_end_reminder
+from agent.llm.user_delivery import delivery_end_reminder
 from agent.messages.reply_visibility import reply_visibility_note
 from agent.ownership.inbound import lock_inbound_owner
+from agent.preparation.external import confirm_external
+from agent.runtime.external.harness_foreground import Handed, Reconciled, plan_reconciliation
+from agent.runtime.external.harness_render import render_message
 from base.agents.context import MeivaContext
 from base.agents.messages.harness_input_key import (
     HANDBACK_COUNT_FIELD,
@@ -33,11 +36,23 @@ from base.lm.harness import ReconciliationUnavailableError
 from base.lm.harness.engine import TurnEngine
 from base.log import logger
 
+RESERVATION_FIELD = "external_reserved_before_send"
+CONTINUATION_FIELD = "external_stdin_continuation"
+INPUT_WATERMARK_FIELD = "external_input_watermark"
+
 DELIVERABLE_INBOUND_KINDS = (
     InboundKind.CHAT.value,
     InboundKind.SYSTEM_NOTE.value,
     InboundKind.HEARTBEAT.value,
 )
+
+EXTERNAL_LIFECYCLE_INBOUND_KINDS = (InboundKind.FORK.value, InboundKind.RESURRECT.value)
+EXTERNAL_INBOUND_KINDS = (*DELIVERABLE_INBOUND_KINDS, *EXTERNAL_LIFECYCLE_INBOUND_KINDS)
+
+
+def delivery_kinds(*, direct: bool) -> list[str]:
+    return list(EXTERNAL_INBOUND_KINDS if direct else DELIVERABLE_INBOUND_KINDS)
+
 
 _COLUMNS: LiteralString = (
     "id,agent_id,content,kind,source,payload,created_at,claimed_at,trace_context"
@@ -109,7 +124,9 @@ async def restart_owed(ctx: MeivaContext, agent_id: int) -> bool:
     return row is not None and row[0] is True
 
 
-async def peek_head_batch(ctx: MeivaContext, agent_id: int) -> list[ClaimedInbound]:
+async def peek_head_batch(
+    ctx: MeivaContext, agent_id: int, *, direct: bool = False
+) -> list[ClaimedInbound]:
     pool = ctx.ops_pool
     if pool is None:
         return []
@@ -119,7 +136,7 @@ async def peek_head_batch(ctx: MeivaContext, agent_id: int) -> list[ClaimedInbou
                 "SELECT {columns} FROM inbound_messages WHERE id IN ({head}) "
                 "ORDER BY created_at ASC, id ASC"
             ).format(columns=sql.SQL(_COLUMNS), head=sql.SQL(_HEAD_IDS)),
-            {"agent": agent_id, "kinds": list(DELIVERABLE_INBOUND_KINDS)},
+            {"agent": agent_id, "kinds": delivery_kinds(direct=direct)},
         )
         return [ClaimedInbound.from_row(row) for row in await cursor.fetchall()]
 
@@ -130,7 +147,7 @@ async def peek_head_batch(ctx: MeivaContext, agent_id: int) -> list[ClaimedInbou
 # record (`ForegroundRun` does, before it delivers anything).
 # meiva:link agent/graph/docs/harness-foreground.md
 async def claimed_deliverable(
-    ctx: MeivaContext, agent_id: int, *, include_deferred: bool
+    ctx: MeivaContext, agent_id: int, *, include_deferred: bool, direct: bool = False
 ) -> list[ClaimedInbound]:
     pool = ctx.ops_pool
     if pool is None:
@@ -146,14 +163,16 @@ async def claimed_deliverable(
             ).format(columns=sql.SQL(_COLUMNS)),
             {
                 "agent": agent_id,
-                "kinds": list(DELIVERABLE_INBOUND_KINDS),
+                "kinds": delivery_kinds(direct=direct),
                 "deferred": include_deferred,
             },
         )
         return [ClaimedInbound.from_row(row) for row in await cursor.fetchall()]
 
 
-async def reserve_head_batch(ctx: MeivaContext, agent_id: int) -> list[ClaimedInbound]:
+async def reserve_head_batch(
+    ctx: MeivaContext, agent_id: int, *, direct: bool = False
+) -> list[ClaimedInbound]:
     pool = ctx.ops_pool
     if pool is None:
         return []
@@ -163,10 +182,18 @@ async def reserve_head_batch(ctx: MeivaContext, agent_id: int) -> list[ClaimedIn
         await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
         cursor = await conn.execute(
             sql.SQL(
-                "UPDATE inbound_messages SET status='claimed', claimed_at=clock_timestamp() "
+                "UPDATE inbound_messages SET status='claimed', claimed_at=clock_timestamp(), "
+                "payload = CASE WHEN %(direct)s THEN "
+                "COALESCE(payload, '{{}}'::jsonb) || jsonb_build_object(%(reserved)s::text, true) "
+                "ELSE payload END "
                 "WHERE id IN ({head}) RETURNING {columns}"
             ).format(columns=sql.SQL(_COLUMNS), head=sql.SQL(_HEAD_IDS)),
-            {"agent": agent_id, "kinds": list(DELIVERABLE_INBOUND_KINDS)},
+            {
+                "agent": agent_id,
+                "kinds": delivery_kinds(direct=direct),
+                "direct": direct,
+                "reserved": RESERVATION_FIELD,
+            },
         )
         rows = await cursor.fetchall()
         if rows:
@@ -182,7 +209,9 @@ async def reserve_head_batch(ctx: MeivaContext, agent_id: int) -> list[ClaimedIn
 
 # meiva:note
 # ACK 2: the rows become done once the harness reports the input in its context.
-async def commit_handed(ctx: MeivaContext, agent_id: int, handed: Sequence[Handed]) -> None:
+async def commit_handed(
+    ctx: MeivaContext, agent_id: int, handed: Sequence[Handed], *, direct: bool = False
+) -> None:
     pool = ctx.ops_pool
     ids = [i for h in handed for i in h.row_ids]
     if pool is None or not ids:
@@ -195,17 +224,22 @@ async def commit_handed(ctx: MeivaContext, agent_id: int, handed: Sequence[Hande
             "UPDATE inbound_messages SET status='done' "
             "WHERE agent_id=%s AND id=ANY(%s) AND kind=ANY(%s) AND status='claimed' "
             "RETURNING id",
-            (agent_id, ids, list(DELIVERABLE_INBOUND_KINDS)),
+            (agent_id, ids, list(EXTERNAL_INBOUND_KINDS)),
         )
         if len(rows) != len(ids):
             raise RuntimeError(f"harness delivery claim changed for agent {agent_id}: {ids}")
+        if direct:
+            for entry in handed:
+                await confirm_external(ctx, agent_id, attempt_id=entry.key, connection=conn)
 
 
 # meiva:note
 # The harness's own record puts the input in the model's context, so it settles like an
 # acknowledgement. The row may already have been settled by the run that was failing (a write that
 # finished as the failure struck), so only a row still claimed is updated.
-async def commit_reconciled(ctx: MeivaContext, agent_id: int, handed: Sequence[Handed]) -> None:
+async def commit_reconciled(
+    ctx: MeivaContext, agent_id: int, handed: Sequence[Handed], *, direct: bool = False
+) -> None:
     pool = ctx.ops_pool
     ids = [i for h in handed for i in h.row_ids]
     if pool is None or not ids:
@@ -218,8 +252,11 @@ async def commit_reconciled(ctx: MeivaContext, agent_id: int, handed: Sequence[H
             "UPDATE inbound_messages SET status='done' "
             "WHERE agent_id=%s AND id=ANY(%s) AND kind=ANY(%s) AND status='claimed' "
             "RETURNING id",
-            (agent_id, ids, list(DELIVERABLE_INBOUND_KINDS)),
+            (agent_id, ids, list(EXTERNAL_INBOUND_KINDS)),
         )
+        if direct:
+            for entry in handed:
+                await confirm_external(ctx, agent_id, attempt_id=entry.key, connection=conn)
 
 
 # meiva:note
@@ -234,9 +271,9 @@ async def requeue_handed(ctx: MeivaContext, agent_id: int, handed: Sequence[Hand
         await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
         _ = await conn.execute(
             "UPDATE inbound_messages SET status='pending', claimed_at=NULL, "
-            "payload = payload - %s "
+            "payload = payload - %s - %s "
             "WHERE agent_id=%s AND id=ANY(%s) AND kind=ANY(%s) AND status='claimed'",
-            (INPUT_KEY_FIELD, agent_id, ids, list(DELIVERABLE_INBOUND_KINDS)),
+            (INPUT_KEY_FIELD, RESERVATION_FIELD, agent_id, ids, list(EXTERNAL_INBOUND_KINDS)),
         )
 
 
@@ -251,7 +288,12 @@ async def requeue_handed(ctx: MeivaContext, agent_id: int, handed: Sequence[Hand
 # resumes it with them (`base/agents/recovery/breaker.py::admit_pending_wake`). Returns the requeued
 # ids, in handed order.
 async def settle_halted_turn(
-    ctx: MeivaContext, agent_id: int, handed: Sequence[Handed], *, reason: str
+    ctx: MeivaContext,
+    agent_id: int,
+    handed: Sequence[Handed],
+    *,
+    reason: str,
+    record_breaker: bool = True,
 ) -> tuple[int, ...]:
     pool = ctx.ops_pool
     if pool is None:
@@ -292,29 +334,67 @@ async def settle_halted_turn(
                     ids,
                     [keys[i] for i in ids],
                     agent_id,
-                    list(DELIVERABLE_INBOUND_KINDS),
+                    list(EXTERNAL_INBOUND_KINDS),
                 ),
             )
             requeued_set = {row.id for row in rows}
             requeued_ids = tuple(row_id for row_id in ids if row_id in requeued_set)
-        await record_harness_halt(conn, agent_id, reason)
+        if record_breaker:
+            await record_harness_halt(conn, agent_id, reason)
     return requeued_ids
 
 
 async def mark_input_group(
-    ctx: MeivaContext, agent_id: int, row_ids: Sequence[int], key: str
-) -> None:
+    ctx: MeivaContext, agent_id: int, row_ids: Sequence[int], key: str, *, direct: bool = False
+) -> int:
     pool = ctx.ops_pool
-    if pool is None:
-        return
+    if pool is None or not row_ids:
+        return 0
     async with async_write_transaction(pool) as conn:
         await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
-        _ = await conn.execute(
+        watermark = 0
+        if direct:
+            # meiva:link agent/graph/docs/harness-foreground.md
+            row = await (await conn.execute("SELECT pg_current_xact_id()::text::bigint")).fetchone()
+            if row is None or not isinstance(row[0], int):
+                raise RuntimeError("could not allocate an external input watermark")
+            watermark = row[0]
+        updated = await conn.execute(
             "UPDATE inbound_messages SET payload = COALESCE(payload, '{}'::jsonb) "
-            "|| jsonb_build_object(%s::text, %s::text) "
+            "- %s || jsonb_build_object(%s::text, %s::text) "
+            "|| CASE WHEN %s THEN jsonb_build_object(%s::text, %s::bigint) ELSE '{}'::jsonb END "
             "WHERE agent_id=%s AND id=ANY(%s) AND status='claimed'",
-            (INPUT_KEY_FIELD, key, agent_id, list(row_ids)),
+            (
+                RESERVATION_FIELD,
+                INPUT_KEY_FIELD,
+                key,
+                direct,
+                INPUT_WATERMARK_FIELD,
+                watermark,
+                agent_id,
+                list(row_ids),
+            ),
         )
+        if updated.rowcount != len(row_ids):
+            raise RuntimeError(f"input group claim changed for agent {agent_id}")
+    return watermark
+
+
+async def accepted_watermark(ctx: MeivaContext, agent_id: int) -> int:
+    pool = ctx.ops_pool
+    if pool is None:
+        return 0
+    async with pool.connection() as conn:
+        row = await (
+            await conn.execute(
+                "SELECT COALESCE(MAX((payload->>%s)::bigint),0) "
+                "FROM inbound_messages WHERE agent_id=%s AND payload ? %s",
+                (INPUT_WATERMARK_FIELD, agent_id, INPUT_WATERMARK_FIELD),
+            )
+        ).fetchone()
+    if row is None or not isinstance(row[0], int):
+        raise RuntimeError("could not read the external input watermark")
+    return row[0]
 
 
 # meiva:note
@@ -337,7 +417,7 @@ async def retire_unconfirmed(
             IdRow,
             "UPDATE inbound_messages SET status='done' "
             "WHERE agent_id=%s AND id=ANY(%s) AND kind=ANY(%s) AND status='claimed' RETURNING id",
-            (agent_id, ids, list(DELIVERABLE_INBOUND_KINDS)),
+            (agent_id, ids, list(EXTERNAL_INBOUND_KINDS)),
         )
         return sorted(row.id for row in rows)
 
@@ -383,7 +463,7 @@ async def reconcile_handed(
     return plan
 
 
-class _CommitNotification(Protocol):
+class CommitNotification(Protocol):
     def __call__(self, *, human_input: bool = False) -> None: ...
 
 
@@ -391,7 +471,7 @@ class _CommitNotification(Protocol):
 # Notify the foreground after retiring an uncertain input so record readers can
 # see the committed settlement.
 async def mark_unconfirmed(
-    ctx: MeivaContext, agent_id: int, handed: Sequence[Handed], on_commit: _CommitNotification
+    ctx: MeivaContext, agent_id: int, handed: Sequence[Handed], on_commit: CommitNotification
 ) -> list[int]:
     marked = await retire_unconfirmed(ctx, agent_id, handed)
     on_commit()
@@ -402,10 +482,15 @@ async def mark_unconfirmed(
 # Reconciled inputs enter the same settlement path as acknowledged ones. Notify
 # after each write so any earlier successful commit is visible if a later one fails.
 async def apply_reconciled(
-    ctx: MeivaContext, agent_id: int, plan: Reconciled, on_commit: _CommitNotification
+    ctx: MeivaContext,
+    agent_id: int,
+    plan: Reconciled,
+    on_commit: CommitNotification,
+    *,
+    direct: bool = False,
 ) -> list[int]:
     for entry in plan.commit:
-        await commit_reconciled(ctx, agent_id, [entry])
+        await commit_reconciled(ctx, agent_id, [entry], direct=direct)
         on_commit(human_input=entry.human)
     if plan.requeue:
         await requeue_handed(ctx, agent_id, plan.requeue)
@@ -482,3 +567,27 @@ async def harness_reply_correction(
         return None
     note = note or reply_visibility_note(ctx.require_clock().now(), inputs=ctx.timestamp_policy())
     return Handed(f"{key}:visibility-correction", None), render_message(note)
+
+
+async def reserve_continuation(ctx: MeivaContext, agent_id: int, cohort: Sequence[Handed]) -> str:
+    pool = ctx.ops_pool
+    if pool is None or not cohort:
+        raise ValueError("a continuation requires an owned, claimed cohort")
+    keys = tuple(item.key for item in cohort)
+    rows = [row_id for item in cohort for row_id in item.row_ids]
+    digest = hashlib.sha256(json.dumps(keys).encode()).hexdigest()
+    key = f"reconciled-resume-{digest}"
+    async with async_write_transaction(pool) as conn:
+        await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
+        updated = await aquery_all(
+            conn,
+            IdRow,
+            "UPDATE inbound_messages SET payload = COALESCE(payload, '{}'::jsonb) "
+            "|| jsonb_build_object(%s::text, %s::text) "
+            "WHERE agent_id=%s AND id=ANY(%s) AND status='claimed' "
+            "AND NOT COALESCE(payload ? %s, false) RETURNING id",
+            (CONTINUATION_FIELD, key, agent_id, rows, CONTINUATION_FIELD),
+        )
+        if len(updated) != len(rows):
+            raise RuntimeError(f"continuation custody changed for agent {agent_id}")
+    return key

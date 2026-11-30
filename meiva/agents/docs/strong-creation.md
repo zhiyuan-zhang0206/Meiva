@@ -5,11 +5,11 @@ the UID for transport retries and when the runtime replays the original
 `execute_code` invocation. See
 [Execution and write replay](../../../agent/graph/exec/docs/process.md).
 
-A fork resolves the source checkpoint during its first acceptance and copies
-that chain, the fork marker and its first prompt in the birth transaction.
-The immutable receipt commits in that transaction too. Replay returns that
-child before mutable source/config/checkpoint validation: a later source
-checkpoint, removed source checkpoint or changed defaults cannot replace it.
+A Native fork pins a source checkpoint and copies its chain in the birth
+transaction. External forks pin a provider session and clone it on the first
+start. Both births commit the fork marker, first prompt and immutable receipt.
+Replay returns that child before checking mutable source state or defaults.
+See [External fork lifecycle](../../../base/lm/harness/docs/fork.md).
 
 ## Fixed admission
 

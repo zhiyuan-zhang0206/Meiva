@@ -320,7 +320,7 @@ def test_unrelated_mirror_paths_and_text_pass(source: str) -> None:
     "source",
     [
         "sink = ReadTimelineSink()\nif isinstance(sink, ReadTimelineSink):\n    sink._overlay.retire_all()",
-        "from agent.graph.claim.harness_read_sink import ReadTimelineSink as Sink\n"
+        "from agent.runtime.external.harness_read_sink import ReadTimelineSink as Sink\n"
         "alias = sink = Sink()\nalias._overlay.retire_all()",
         "projector.sink._projector.reset()",
         "sink = ReadTimelineSink(); sink._overlay.retire_all()",

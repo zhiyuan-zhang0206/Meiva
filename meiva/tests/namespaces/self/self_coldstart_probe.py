@@ -8,6 +8,33 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Sequence
+from importlib.abc import MetaPathFinder
+from importlib.machinery import ModuleSpec
+from types import ModuleType
+
+
+class _GraphImportGuard(MetaPathFinder):
+    def __init__(self) -> None:
+        self.attempts: list[str] = []
+
+    def find_spec(
+        self,
+        fullname: str,
+        path: Sequence[str] | None = None,
+        target: ModuleType | None = None,
+    ) -> ModuleSpec | None:
+        if fullname.startswith(
+            (
+                "agent.graph",
+                "langgraph",
+                "base.agents.context.external_attachment.plugin_state_codec",
+                "base.agents.context.external_attachment.state_schema",
+            )
+        ):
+            self.attempts.append(fullname)
+            raise ImportError(f"External SDK attempted to import {fullname}")
+        return None
 
 
 def _invoke(mode: str) -> object:
@@ -64,6 +91,9 @@ def main() -> None:
         "installed_at_import": installed() is not None,
     }
 
+    guard = _GraphImportGuard()
+    if len(sys.argv) > 3:
+        sys.meta_path.insert(0, guard)
     try:
         report["result"] = _invoke(mode)
     except SystemExit as exc:
@@ -72,6 +102,10 @@ def main() -> None:
         report["error"] = type(exc).__name__
         report["message"] = str(exc)
 
+    report["graph_import_attempts"] = guard.attempts
+    report["graph_modules"] = sorted(
+        n for n in sys.modules if n.startswith(("agent.graph", "langgraph"))
+    )
     report["bound_after"] = process_context.bound_context() is not None
     report["installed_after"] = installed() is not None
     print("REPORT " + json.dumps(report))

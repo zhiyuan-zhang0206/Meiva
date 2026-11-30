@@ -4,7 +4,7 @@ from datetime import datetime
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
-from agent.graph.llm_errors import FatalLLMStreamError
+from agent.llm.errors import FatalLLMStreamError
 from agent.messages import system_note_message
 from base.agents.context import MeivaContext
 from base.agents.history.timeline import ai_message_items

@@ -90,6 +90,7 @@ type WaitKey = tuple[str | None, int, int]
 @dataclass(frozen=True, slots=True)
 class WaitSample:
     key: WaitKey
+    observed: float
     expires: float
     confirmed: bool
 
@@ -437,43 +438,52 @@ class AgyTransport:
 
     def _current_sample(
         self, sample: WaitSample | None, key: WaitKey, *, at: float | None = None
-    ) -> bool | None:
+    ) -> WaitSample | None:
         now = self._clock.monotonic() if at is None else at
-        if sample is None or sample.key != key or now >= sample.expires:
-            return None
-        return sample.confirmed
+        return (
+            sample
+            if sample is not None and sample.key == key and sample.observed <= now < sample.expires
+            else None
+        )
 
     def confirmed_background_wait(self, *, at: float | None = None) -> bool:
-        return self._current_sample(self._background_sample, self._wait_key(), at=at) is True
+        sample = self._current_sample(self._background_sample, self._wait_key(), at=at)
+        return sample is not None and sample.confirmed
 
     async def foreground_idle(self) -> bool:
-        return await self._sample_wait(scheduled_until=None)
+        return await self.foreground_idle_sample() is not None
+
+    async def foreground_idle_sample(self) -> WaitSample | None:
+        sample = await self._sample_wait(scheduled_until=None)
+        return sample if sample is not None and sample.confirmed else None
 
     async def background_wait(self, scheduled_until: Callable[[], float | None]) -> bool:
-        return await self._sample_wait(scheduled_until=scheduled_until)
+        sample = await self._sample_wait(scheduled_until=scheduled_until)
+        return sample is not None and sample.confirmed
 
-    async def _sample_wait(self, *, scheduled_until: Callable[[], float | None] | None) -> bool:
-        key = self._wait_key()
-        tasks = self._watchdog_tasks
+    async def _sample_wait(
+        self, *, scheduled_until: Callable[[], float | None] | None
+    ) -> WaitSample | None:
+        key, tasks = self._wait_key(), self._watchdog_tasks
         if tasks is None:
-            return False
+            return None
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(LIVE_SUBMIT_TIMEOUT_SECONDS):
                 for _ in range(2):
                     if not self._probe_current(key):
-                        return False
+                        return None
                     sample = (
                         self._parent_sample if scheduled_until is None else self._background_sample
                     )
-                    if (confirmed := self._current_sample(sample, key)) is not None:
-                        return confirmed
+                    if (current := self._current_sample(sample, key)) is not None:
+                        return current
                     if self._wait_probe is None or self._wait_probe.done():
                         self._wait_probe = tasks.create_task(self._probe_wait(key, scheduled_until))
                         _ = await asyncio.wait((self._wait_probe,))
                         break
                     _ = await asyncio.wait((self._wait_probe,))
         sample = self._parent_sample if scheduled_until is None else self._background_sample
-        return self._probe_current(key) and self._current_sample(sample, key) is True
+        return self._current_sample(sample, key) if self._probe_current(key) else None
 
     # meiva:link base/lm/harness/antigravity/docs/antigravity.md
     async def _probe_wait(
@@ -503,21 +513,24 @@ class AgyTransport:
                     "Unexpected Antigravity trajectory probe failure"
                 )
         if scheduled_until is not None and self._probe_current(key):
-            expires = (
-                min(until, self._sample_expiry()) if until is not None else self._sample_expiry()
+            observed = self._clock.monotonic()
+            expires = observed + self._config.background_wait_probe_interval_seconds
+            self._background_sample = WaitSample(
+                key,
+                observed,
+                min(until, expires) if until is not None else expires,
+                until is not None,
             )
-            self._background_sample = WaitSample(key, expires, until is not None)
 
     def _probe_current(self, key: WaitKey) -> bool:
         return (
             not self._closing and self.alive and not self.stdout_ended and key == self._wait_key()
         )
 
-    def _sample_expiry(self) -> float:
-        return self._clock.monotonic() + self._config.background_wait_probe_interval_seconds
-
     def _remember_parent(self, key: WaitKey, *, idle: bool) -> None:
-        self._parent_sample = WaitSample(key, self._sample_expiry(), idle)
+        observed = self._clock.monotonic()
+        expires = observed + self._config.background_wait_probe_interval_seconds
+        self._parent_sample = WaitSample(key, observed, expires, idle)
         if not idle:
             self._background_sample = None
 

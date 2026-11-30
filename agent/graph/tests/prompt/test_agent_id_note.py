@@ -12,13 +12,13 @@ from langchain_core.messages import HumanMessage
 from psycopg import OperationalError
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.prompt.context_notes import (
+from agent.preparation.prompt.context_notes import (
     agent_id_note,
     machine_clause,
     own_label,
     workspace_facts,
 )
-from agent.graph.prompt.note_text import (
+from agent.preparation.prompt.note_text import (
     RuntimeSelection,
     Workspace,
     agent_id_text,

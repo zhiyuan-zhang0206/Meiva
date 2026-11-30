@@ -35,13 +35,14 @@ import psutil
 from base.agents.context import MeivaContext
 from base.agents.context.clients import DatabaseFactory
 from base.agents.context.external_attachment import ExternalAttachment
-from base.agents.context.external_attachment.state_schema import BaseAgentState
 from base.agents.context.identity import AgentIdentity, ExternalLease
 from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.cluster.machine import MachineIdentityReader
 from base.config import ConfigBoot
 from base.config.agent_pins import resolve_agent_config_pins
+from base.db.rows import query_one
+from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_slices import PluginConfigView
 from base.log import guard_default_logging
 from base.packages.plugins.config_view import resolve_agent_plugin_pins
@@ -121,6 +122,12 @@ def process_lineage(pid: int) -> ProcessLineage:
 # boot of the process around it, this process's pid and the clock that dates each admission. The
 # pid does not change; the instant and the lineage are asked again at every SDK call.
 @dataclass(frozen=True, slots=True)
+class _StoredConfig:
+    overlay: object
+    birth: object
+
+
+@dataclass(frozen=True, slots=True)
 class HarnessInputs:
     handle: str
     registration: HarnessRegistration
@@ -130,7 +137,7 @@ class HarnessInputs:
     clock: Clock
 
 
-class HarnessAttachment(ExternalAttachment):
+class HarnessAttachment(ExternalAttachment[None]):
     def __init__(self, inputs: HarnessInputs) -> None:
         self.handle = inputs.handle
         self.session_id = inputs.registration.external_session_id
@@ -142,7 +149,7 @@ class HarnessAttachment(ExternalAttachment):
         self._database: DatabaseFactory = inputs.boot.database
         self._pid = inputs.pid
         self._clock = inputs.clock
-        super().__init__(identity=_RegistrationIdentity(self), codec=_RegistrationCodec(self))
+        super().__init__(identity=_RegistrationIdentity(self))
         boot = self._boot
         match boot:
             case OwnedBoot():
@@ -154,15 +161,34 @@ class HarnessAttachment(ExternalAttachment):
         self.open(inputs.bound)
 
     def _prepare(self) -> None:
-        from base.agents.context.external_attachment import plugin_state_codec
-
         self._require_registration()
         self._bind_borrowed_context()
         initialize_external(
             process_context.current_context(),
             self._boot,
-            validate_state=plugin_state_codec.plugin_state_schema,
+            validate_state=None,
         )
+        self._resolve_config(*self._read_config())
+
+    def _read_config(
+        self,
+    ) -> tuple[Mapping[str, object] | None, Mapping[str, object] | None]:
+        with self._database().connect(autocommit=True) as conn:
+            row = query_one(
+                conn,
+                _StoredConfig,
+                "SELECT config_overlay AS overlay, birth_config AS birth "
+                "FROM agents_meta WHERE id = %s",
+                (self.agent_id,),
+            )
+        if row is None:
+            raise LookupError(f"agent {self.agent_id} not found")
+        overlay, birth = row.overlay, row.birth
+        if not (overlay is None or is_object_dict(overlay)):
+            raise ValueError("agents_meta.config_overlay is not a JSON object")
+        if not (birth is None or is_object_dict(birth)):
+            raise ValueError("agents_meta.birth_config is not a JSON object")
+        return overlay, birth
 
     def _require_registration(self) -> HarnessRegistration:
         return require_live_registration(
@@ -227,26 +253,11 @@ class HarnessAttachment(ExternalAttachment):
             ),
         )
 
-    def _set_state(self, state: BaseAgentState) -> None:
-        process_context.set_state(state)
-        process_context.set_state_update({})
-
-    def _state_update(self) -> object:
-        return process_context.get_state_update()
-
-    def _clear_state_update(self) -> None:
-        update = process_context.get_state_update()
-        if isinstance(update, dict):
-            update.clear()
-
     def _restore_prior_context(self) -> None:
         if self._bound and self._prior_context is not None:
             process_context.bind_context(self._prior_context)
         elif self._bound:
             process_context.unbind_context()
-
-    def _unbind_exec_turn(self) -> None:
-        process_context.unbind_exec_turn()
 
     def close(self) -> None:
         super().close()
@@ -278,47 +289,6 @@ class _RegistrationIdentity:
     def merge_delta(self, encoded: dict[str, str], *, expected_version: int) -> int:
         del encoded, expected_version
         return 0
-
-
-class _RegistrationCodec:
-    def __init__(self, attachment: HarnessAttachment) -> None:
-        self._attachment = attachment
-
-    def load_snapshot(
-        self, agent_id: int
-    ) -> tuple[BaseAgentState, Mapping[str, object] | None, Mapping[str, object] | None]:
-        from base.agents.context.external_attachment import plugin_state_codec
-
-        return plugin_state_codec.load_snapshot(
-            agent_id,
-            database=self._attachment._database(),
-            home=process_context.current_context().require_meiva_home(),
-        )
-
-    def plugin_state_schema(self, state: BaseAgentState) -> object:
-        from base.agents.context.external_attachment import plugin_state_codec
-
-        del state
-        return plugin_state_codec.plugin_state_schema
-
-    def encode_plugin_delta(
-        self, update: Mapping[str, object], state_cls: type[BaseAgentState]
-    ) -> dict[str, str]:
-        from base.agents.context.external_attachment import plugin_state_codec
-
-        return plugin_state_codec.encode_plugin_delta(dict(update), state_cls)
-
-    def decode_plugin_delta(
-        self, encoded: Mapping[str, object], state_cls: type[BaseAgentState]
-    ) -> Mapping[str, object]:
-        from base.agents.context.external_attachment import plugin_state_codec
-
-        return plugin_state_codec.decode_plugin_delta(encoded, state_cls)
-
-    def apply_plugin_delta(self, state: BaseAgentState, delta: Mapping[str, object]) -> None:
-        from base.agents.context.external_attachment import plugin_state_codec
-
-        plugin_state_codec.apply_plugin_delta(state, dict(delta))
 
 
 def resolve_registration(

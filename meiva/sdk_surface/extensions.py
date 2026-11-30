@@ -73,6 +73,7 @@ def load_extensions(
     *,
     surface: bool = False,
     mode: FaceMode | None = None,
+    guard_surface: bool = False,
     home: Path,
     **options: Unpack[LoadExtensionsOptions],
 ) -> LoadedExtensions:
@@ -93,7 +94,11 @@ def load_extensions(
         sdk_install.uninstall(retaining_sampling=carried.sampling)
 
     loaded = import_faces(
-        mode=selected, report=report, validate_state=options.get("validate_state"), home=home
+        mode=selected,
+        report=report,
+        validate_state=options.get("validate_state"),
+        guard_surface=guard_surface,
+        home=home,
     )
     if selected is FaceMode.EXTERNAL:
         sdk_install.uninstall(retaining_sampling=carried.sampling)
@@ -103,6 +108,7 @@ def load_extensions(
             loaded.registry,
             report,
             face_mode=selected,
+            guard_surface=guard_surface,
             config_images=loaded.config_images,
             catalog=options.get("catalog"),
             provider_keys=options.get("provider_keys"),

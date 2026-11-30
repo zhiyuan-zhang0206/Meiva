@@ -205,7 +205,7 @@ async def test_compact_reminder_silent_when_no_conversation(
 async def test_compact_contract_reaches_request_without_resident_self(
     meiva_compact_loaded: tuple[type[AgentState], Hook],
 ) -> None:
-    from agent.graph.prompt.system_prompt import build_system_prompt
+    from agent.preparation.prompt.system_prompt import build_system_prompt
     from meiva.self import compact
 
     contract = compact.__doc__
