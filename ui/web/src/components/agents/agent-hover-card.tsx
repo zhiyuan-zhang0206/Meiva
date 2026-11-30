@@ -21,7 +21,7 @@ import {
 } from "react";
 
 import { formatRelativeTime } from "@/lib/agents/sidebar";
-import type { AgentRow, PublicAgentStatus } from "@/lib/contracts/types";
+import { displayAgentStatus, type AgentRow, type DisplayAgentStatus } from "@/lib/contracts/types";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { cn } from "@/lib/format/utils";
 import { harnessLabel } from "@/lib/harness/harness";
@@ -32,18 +32,11 @@ import { useAgentAttention } from "@/lib/agents/use-agent-attention";
 export const AGENT_HOVER_OPEN_DELAY_MS = 400;
 export const AGENT_HOVER_WARMUP_MS = 300;
 
-export const STATUS_DOT: Record<PublicAgentStatus, string> = {
-  running: "bg-muted-foreground",
-  idling: "bg-[#427C6E]",
-  terminated: "bg-destructive",
-};
-
 type AgentRowKey = Parameters<ReturnType<typeof useTranslations<"agentRow">>>[0];
 
-const STATUS_LABEL_KEY: Record<PublicAgentStatus, AgentRowKey> = {
-  running: "statusRunning",
+const STATUS_LABEL_KEY: Record<DisplayAgentStatus, AgentRowKey> = {
+  running: "statusWorking",
   idling: "statusIdling",
-  terminated: "statusTerminated",
 };
 
 interface HoverWarmupCoordinator {
@@ -258,16 +251,8 @@ export function AgentHoverCard({
 
         <div className="mt-1.5 space-y-1 text-[11px]">
           <p className={cn("items-center gap-1.5 text-muted-foreground", MIN_W_0, FLEX)}>
-            {!offline && agent.status === "terminated" ? (
-              <span
-                className={cn(
-                  "size-1.5 rounded-full shrink-0",
-                  STATUS_DOT[agent.status],
-                )}
-              />
-            ) : null}
             <span className="text-popover-foreground">
-              {offline ? t("statusOffline") : t(STATUS_LABEL_KEY[agent.status])}
+              {offline ? t("statusOffline") : t(STATUS_LABEL_KEY[displayAgentStatus(agent.status)])}
             </span>
             <span aria-hidden>·</span>
             <span>{harnessLabel(agent.harness)}</span>

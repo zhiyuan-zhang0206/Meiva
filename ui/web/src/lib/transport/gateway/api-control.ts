@@ -28,7 +28,6 @@ import type {
   AnswerQuestionsResult,
   QuestionItem,
   RestartAgentResponse,
-  ResurrectAgentResponse,
   RetryLaunchAccepted,
   ScheduleCreate,
   ScheduleDraftResponse,
@@ -43,7 +42,6 @@ import type {
   SpawnedAgent,
   StatsDashboard,
   SystemStatus,
-  TerminateAgentResponse,
   ToUserDocument,
   OngoingDocument,
   UiContributionsResponse,
@@ -76,12 +74,6 @@ export function createControlApi(http: Http) {
       .then((response) => http.decoded(response, confirmDraftReceipt));
 
   return {
-    terminateAgent: (agentId: number, force = false): Promise<TerminateAgentResponse> => {
-      return f(
-        `/api/agents/${agentId}/terminate`,
-        force ? postJson({ force: true }) : postInit,
-      ).then(ok<TerminateAgentResponse>);
-    },
 
     restartAgent: (
       agentId: number,
@@ -90,15 +82,6 @@ export function createControlApi(http: Http) {
       return f(`/api/agents/${agentId}/restart`, postJson(body)).then(ok<RestartAgentResponse>);
     },
 
-    resurrectAgent: (
-      agentId: number,
-      prompt?: string,
-    ): Promise<ResurrectAgentResponse> => {
-      return f(
-        `/api/agents/${agentId}/resurrect`,
-        postJson(prompt !== undefined ? { prompt } : {}),
-      ).then(ok<ResurrectAgentResponse>);
-    },
 
     patchAgentLabel: (agentId: number, label: string): Promise<void> => {
       return f(`/api/agents/${agentId}`, patchJson({ label })).then(http.accepted);

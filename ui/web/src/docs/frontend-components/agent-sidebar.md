@@ -67,11 +67,13 @@ row permanently).
 ## Show all agents
 
 The eye toggle persists its state under the existing `display.show_terminated`
-user setting. It reveals hidden live rows and loads historical rows into the
-same tree, with **Load more agents** advancing through the directory in bounded
-pages. Hidden and historical titles use a muted color. The separate search
-overlay queries the full directory by label or ID (including `#ID`), independent
-of the toggle. Theme and appearance are configured in Control → Settings.
+user setting. The default tree shows agents with sidebar visibility enabled,
+including historical cards from the directory. The eye toggle also shows
+hidden agents, whose titles use a muted color. **Load more agents** advances
+through bounded directory pages. The separate search overlay queries the full
+directory by label or ID (including `#ID`), independent of the toggle. Historical
+cards show Idle and accept new messages through the ordinary composer. Theme
+and appearance are configured in Control → Settings.
 
 ## Create popover
 

@@ -55,22 +55,21 @@ function makeAgent(over: Partial<AgentRow> & { agent_id: number }): AgentRow {
 }
 
 describe("FleetView", () => {
-  it("shows active/total counts and the graph surface", () => {
+  it("shows working/total counts and the graph surface", () => {
     const agents: AgentRow[] = [
       makeAgent({ agent_id: 1, label: "lead", status: "idling" }),
       makeAgent({ agent_id: 2, spawner: "agent:1", label: "worker" }),
       makeAgent({ agent_id: 3, spawner: "agent:1", status: "terminated" }),
     ];
     wrap(<FleetView navigate={navigate} />, { agents });
-    // 2 alive (idling + running), 1 terminated
-    expect(screen.getByText("2 active · 3 total")).toBeTruthy();
+    expect(screen.getByText("1 working · 3 total")).toBeTruthy();
     expect(screen.getByLabelText("Agent graph legend")).toBeTruthy();
   });
 
-  it("shows 0 active · 0 total when there are no agents", () => {
+  it("shows 0 working · 0 total when there are no agents", () => {
     const agents: AgentRow[] = [];
     wrap(<FleetView navigate={navigate} />, { agents });
-    expect(screen.getByText("0 active · 0 total")).toBeTruthy();
+    expect(screen.getByText("0 working · 0 total")).toBeTruthy();
   });
 
   it("root fills the pane width (flex-1) regardless of content (task #1066)", () => {

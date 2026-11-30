@@ -142,11 +142,11 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("GraphView lineage, hover, and empty states", () => {
-  it("shows rendered-set counts and the empty state when every node is terminated", async () => {
+  it("shows rendered-set counts and the empty state for an empty payload", async () => {
     renderGraph(<GraphView selectedAgentId={null} onSelectAgent={vi.fn()} navigate={navigate} />, {
       graph: {
-        nodes: [node(1, { status: "terminated" }), node(2, { status: "terminated" })],
-        edges: [edge(1, 2, "spawn")],
+        nodes: [],
+        edges: [],
         snapshot_at: null,
       },
     });
@@ -312,7 +312,7 @@ describe("GraphView lineage, hover, and empty states", () => {
     const card = screen.getByRole("tooltip");
     expect(card.textContent).toContain("alpha");
     expect(card.textContent).toContain("Agent #1");
-    expect(card.textContent).toContain("Running");
+    expect(card.textContent).toContain("Working");
     expect(card.textContent).toContain("Activity score: 12.35M");
 
     // meiva:note

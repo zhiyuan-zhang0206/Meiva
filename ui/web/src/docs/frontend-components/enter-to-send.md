@@ -27,7 +27,7 @@ Uniform, because they are all "type a message, send it":
   (`components/conversation/composer-helpers.tsx`) — the conversation composer.
   Inside an open slash-command dropdown the same rule decides whether Enter
   selects the command or sends the draft.
-- `components/agents/agent-prompt-dialog.tsx` — the fork / resurrect prompt: a
+- `components/agents/agent-prompt-dialog.tsx` — the fork prompt: a
   prompt is a message to an agent.
 
 `components/ui/auto-expand-textarea.tsx` applies the rule for every

@@ -107,7 +107,6 @@ interface Props {
   filesUploading?: boolean;
   focusToken?: number;
   agentId?: number | null;
-  agentTerminated?: boolean;
   maxWidthCss?: string;
   suggestions?: readonly string[] | null;
   suggestionOfferId?: number | null;
@@ -127,7 +126,6 @@ export function Composer({
   filesUploading = false,
   focusToken,
   agentId = null,
-  agentTerminated = false,
   maxWidthCss,
   suggestions = null,
   suggestionOfferId = null,
@@ -590,7 +588,7 @@ export function Composer({
               data-lpignore="true"
               placeholder={
                 suggestionPlaceholder ??
-                (agentTerminated ? t("composerPlaceholderResurrect") : t("composerPlaceholder"))
+                t("composerPlaceholder")
               }
               value={value}
               onChange={(e) => {
