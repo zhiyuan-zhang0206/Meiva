@@ -63,31 +63,33 @@ export function BackgroundWorkSections({ inspect, onWorkerNavigate }: {
 
   return (
     <>
-      <Section
-        icon={<Bot className="size-3" aria-hidden />}
-        title={t("sectionSubagents")}
-        focusTarget="subagents"
-        badge={String(subagentCount)}
-      >
-        {subagentCount > 0 && (
-          <ul className="space-y-1">
-            {activeWorkers.map((worker) => <MeivaWorkerRow key={worker.id} worker={worker} now={now} onNavigate={onWorkerNavigate} />)}
-            {cliSubagents.map(renderTask)}
-          </ul>
-        )}
-        {subagentProbeFailed && <p className="text-muted-foreground">{t("subagentTasksUnavailable")}</p>}
-        {!subagentProbeFailed && subagentCount === 0 && <p className="text-muted-foreground">{t("noSubagents")}</p>}
-      </Section>
-      <Section
-        icon={<SquareTerminal className="size-3" aria-hidden />}
-        title={t("sectionBackgroundShells")}
-        focusTarget="shells"
-        badge={String(shells.length)}
-      >
-        {shells.length > 0 && <ul className="space-y-1">{shells.map(renderTask)}</ul>}
-        {!shellsAvailable && <p className="text-muted-foreground">{t("shellTasksUnavailable")}</p>}
-        {shellsAvailable && shells.length === 0 && <p className="text-muted-foreground">{t("noBackgroundShells")}</p>}
-      </Section>
+      {(subagentCount > 0 || subagentProbeFailed) && (
+        <Section
+          icon={<Bot className="size-3" aria-hidden />}
+          title={t("sectionSubagents")}
+          focusTarget="subagents"
+          badge={String(subagentCount)}
+        >
+          {subagentCount > 0 && (
+            <ul className="space-y-1">
+              {activeWorkers.map((worker) => <MeivaWorkerRow key={worker.id} worker={worker} now={now} onNavigate={onWorkerNavigate} />)}
+              {cliSubagents.map(renderTask)}
+            </ul>
+          )}
+          {subagentProbeFailed && <p className="text-muted-foreground">{t("subagentTasksUnavailable")}</p>}
+        </Section>
+      )}
+      {(shells.length > 0 || !shellsAvailable) && (
+        <Section
+          icon={<SquareTerminal className="size-3" aria-hidden />}
+          title={t("sectionBackgroundShells")}
+          focusTarget="shells"
+          badge={String(shells.length)}
+        >
+          {shells.length > 0 && <ul className="space-y-1">{shells.map(renderTask)}</ul>}
+          {!shellsAvailable && <p className="text-muted-foreground">{t("shellTasksUnavailable")}</p>}
+        </Section>
+      )}
     </>
   );
 }
