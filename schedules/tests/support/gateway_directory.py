@@ -103,7 +103,6 @@ def _row(spec: AgentRowSpec) -> dict[str, object]:
         "spawned_at": _STAMP,
         "last_active_at": _STAMP,
         "last_inbound_at": _STAMP,
-        "heartbeat_paused_until": None,
     }
 
 

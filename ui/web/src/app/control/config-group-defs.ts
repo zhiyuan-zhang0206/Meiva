@@ -81,11 +81,7 @@ export const GROUP_ENV_VARS: Record<string, string[]> = {
     "MEIVA_NODE_STALL_DUMP_SECONDS",
     "MEIVA_DB_POOL_ACQUIRE_TIMEOUT_SECONDS",
   ],
-  "config-daemon-heartbeat": [
-    "MEIVA_HEARTBEAT_ENABLED",
-    "MEIVA_HEARTBEAT_INTERVAL_SECONDS",
-    "MEIVA_HEARTBEAT_IDLE_THRESHOLD_SECONDS",
-  ],
+
   "config-daemon-events": [
     "MEIVA_EVENTS_MAINTENANCE_INTERVAL_SECONDS",
   ],

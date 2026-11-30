@@ -94,7 +94,6 @@ function ag(agent_id: number, overrides: Partial<AgentRowType> = {}): AgentRowTy
     liveness_state: "online",
     has_pending_question: false,
     has_unread_user_messages: false,
-    heartbeat_paused_until: null,
     ...overrides,
   };
 }
@@ -493,7 +492,6 @@ describe("AgentRow single-line truncation and hover peek card", () => {
               spawner: "agent:42",
               spawned_at: "2026-05-07T00:00:00Z",
               last_active_at: "2026-05-07T02:55:00Z",
-              heartbeat_paused_until: "2026-05-07T05:30:00Z",
             })}
             depth={0}
             ancestorsIsLast={[]}
@@ -519,7 +517,6 @@ describe("AgentRow single-line truncation and hover peek card", () => {
     expect(card.textContent).toContain("Spawned 3h ago");
     expect(card.textContent).toContain("Spawned by #42");
     expect(card.textContent).not.toContain("awaiting reply");
-    expect(card.textContent).toContain("Heartbeat paused until");
 
     fireEvent.mouseLeave(row);
     expect(screen.queryByTestId("agent-hover-card")).toBeNull();

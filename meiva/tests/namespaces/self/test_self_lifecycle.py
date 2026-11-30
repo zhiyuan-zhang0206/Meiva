@@ -18,7 +18,6 @@ import meiva
 from base.agents.context.identity import ExternalLease
 from base.agents.lifecycle import AgentRestart, AgentTermination, SystemHalt
 from base.agents.tests.units import spawn_agent
-from base.clock.tests.fakes import system_clock
 from base.cluster import inbound_channel
 from base.cluster.machine import MachineIdentityReader
 from base.config import settings
@@ -126,51 +125,6 @@ def test_restart_without_an_overlay_queues_a_bare_restart_row(
         "llm_model": "deepseek-flash",
         "reasoning_effort": "max",
     }
-
-
-@pytest.mark.usefixtures("sdk_model_owner")
-def test_pause_heartbeat_logs_the_pause_and_sets_the_agents_paused_until(
-    redis_url: str,
-    db_conn: psycopg.Connection[Any],
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    agent_id = _spawned(model_catalog, config_authority, database_gate, machine_identity)
-
-    meiva.self.pause_heartbeat(90)
-
-    logged = db_conn.execute(
-        "SELECT duration_s FROM heartbeat_pause_log WHERE agent_id = %s", (agent_id,)
-    ).fetchall()
-    assert logged == [(90.0,)]
-    paused = db_conn.execute(
-        "SELECT heartbeat_paused_until > now() + interval '60 seconds' FROM agents_meta "
-        "WHERE id = %s",
-        (agent_id,),
-    ).fetchone()
-    assert paused == (True,)
-
-
-@pytest.mark.usefixtures("sdk_model_owner")
-def test_pause_heartbeat_above_the_agents_limit_writes_nothing(
-    redis_url: str,
-    db_conn: psycopg.Connection[Any],
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    agent_id = _spawned(model_catalog, config_authority, database_gate, machine_identity)
-
-    with pytest.raises(ValueError, match="at most"):
-        meiva.self.pause_heartbeat(10**9)
-
-    count = db_conn.execute(
-        "SELECT count(*) FROM heartbeat_pause_log WHERE agent_id = %s", (agent_id,)
-    ).fetchone()
-    assert count == (0,)
 
 
 # meiva:note
@@ -349,47 +303,3 @@ def test_compact_publishes_the_notice_text_of_its_summary(
     assert request.role == "compact_request"
     assert request.content == f"[compact requested, {len(summary)} chars]"
     assert "Progress" not in request.content
-
-
-@pytest.mark.usefixtures("sdk_model_owner")
-def test_pause_heartbeat_routes_its_event_to_the_contexts_pipeline_when_unbound(
-    redis_url: str,
-    db_conn: psycopg.Connection[Any],
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    from base.agents.context.clients import ClientSet
-    from base.db import Database
-    from base.telemetry.delivery.pipeline import EventPipeline
-    from base.telemetry.delivery.receipts import DrainStatus, Event
-    from base.telemetry.delivery.state import process_state
-
-    agent_id = _spawned(model_catalog, config_authority, database_gate, machine_identity)
-    written: list[Event] = []
-    pipeline = EventPipeline(now=system_clock().now, writer=written.extend, batch_size=1)
-
-    def build_pipeline() -> EventPipeline:
-        return pipeline
-
-    def build_db() -> Database:
-        return Database.from_settings(gate=database_gate)
-
-    clients = ClientSet(
-        database=build_db,
-        pipeline_factory=build_pipeline,
-    )
-    pin_agent(agent_id, clients=clients, machine=machine_identity)
-    prior_pipeline = process_state["pipeline"]
-    process_state["pipeline"] = None
-    try:
-        meiva.self.pause_heartbeat(120)
-        assert clients.sync_events(timeout=2).status is DrainStatus.COMPLETED
-        paused_events = [ev for ev in written if ev.event_name == "heartbeat_paused"]
-        assert len(paused_events) == 1
-        assert paused_events[0].agent_id == agent_id
-        assert paused_events[0].attributes["duration_s"] == 120.0
-    finally:
-        process_state["pipeline"] = prior_pipeline
-        clients.close(pipeline_timeout=2)

@@ -260,7 +260,6 @@ def test_cold_external_harness_self_family_attaches_lazily_without_prior_agent_i
             for mode in (
                 "restart",
                 "restart_switch",
-                "pause_heartbeat",
                 "set_label",
                 "compact",
                 "attach",
@@ -268,26 +267,23 @@ def test_cold_external_harness_self_family_attaches_lazily_without_prior_agent_i
             )
         }
 
-    for mode in ("restart", "restart_switch", "pause_heartbeat", "set_label", "terminate"):
+    for mode in ("restart", "restart_switch", "set_label", "terminate"):
         _assert_cold_attached(reports[mode])
         assert "error" not in reports[mode], reports[mode]
 
     assert "applied after the current turn ends, not now" in reports["restart"]["result"]
     assert "your harness becomes 'antigravity'" in reports["restart_switch"]["result"]
-    assert (reports["pause_heartbeat"]["result"], reports["set_label"]["result"]) == ("ok", "ok")
+    assert reports["set_label"]["result"] == "ok"
     assert reports["terminate"]["exit_code"] == 0
     _assert_native_only_refused(reports["compact"], "claude_code")
     _assert_native_only_refused(reports["attach"], "claude_code")
 
-    pause_rows = db_conn.execute(
-        "SELECT duration_s FROM heartbeat_pause_log WHERE agent_id = %s", (agent_id,)
-    ).fetchall()
     terminate_rows = db_conn.execute(
         "SELECT source, content, payload FROM inbound_messages "
         "WHERE agent_id = %s AND kind = 'terminate'",
         (agent_id,),
     ).fetchall()
-    assert (pause_rows, terminate_rows) == ([(90.0,)], [("self", "", None)])
+    assert terminate_rows == [("self", "", None)]
     assert seen == [
         (
             "POST",
@@ -360,7 +356,6 @@ def test_cold_live_registration_with_db_failure_surfaces_harness_attach_error_no
         "restart",
         "restart_switch",
         "terminate",
-        "pause_heartbeat",
         "set_label",
         "compact",
         "attach",
@@ -394,11 +389,8 @@ def test_unbound_non_agent_process_still_refuses_self_lifecycle_actions(
     assert "agent id is unset" in report["message"]
 
 
-@pytest.mark.parametrize("mode", ["pause_heartbeat", "set_label"])
-def test_unbound_non_agent_process_refuses_identity_before_settings(
-    tmp_path: Path, mode: str
-) -> None:
-    report = _run_probe(mode, home=tmp_path)
+def test_unbound_non_agent_process_refuses_identity_before_settings(tmp_path: Path) -> None:
+    report = _run_probe("set_label", home=tmp_path)
     assert report["bound_before"] is False
     assert report["error"] == "RuntimeError", report
     assert "no established agent identity" in report["message"]

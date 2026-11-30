@@ -6,7 +6,7 @@ import asyncio
 import logging
 import time as time_mod
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
@@ -31,8 +31,7 @@ from gateway.http.config import (
 )
 from gateway.inspect import _metrics, neighbors
 from gateway.inspect._cache import InspectCacheFullError, InspectQueryCache
-from gateway.inspect._heartbeat import HeartbeatCadence, HeartbeatState
-from gateway.inspect._live import db_rows_blocking, project_heartbeat
+from gateway.inspect._live import db_rows_blocking
 from gateway.inspect.background_tasks import (
     SubagentInspection,
     list_subagents,
@@ -44,7 +43,6 @@ from gateway.inspect.schemas import (
     AgentInspectLive,
     AgentInspectStatistics,
     BackgroundTaskUnavailable,
-    HeartbeatLastPause,
     NeighborRow,
     NeighborsResponse,
     ShellTaskDetail,
@@ -55,36 +53,12 @@ from gateway.schemas.stats import StatsWindowHours
 from ops.cluster import rpc as cluster_rpc
 from ops.cluster.rpc import RpcClient
 from ops.rpc_schemas import ShellInfo
-from services.wake.heartbeat import JITTER_SPAN_S
 
 router = APIRouter()
 _log = logging.getLogger(__name__)
 _shell_probe_failures = metrics.get_meter(__name__).create_counter(
     "meiva.inspect.shell_probe.failures", unit="{failure}"
 )
-
-_HEARTBEAT_PAUSE_LOOKBACK = timedelta(hours=24)
-
-
-def _heartbeat_last_pause(
-    pool: ConnectionPool, agent_id: int, *, now: datetime
-) -> HeartbeatLastPause | None:
-    """Read the newest recent committed pause from the indexed durable trail.
-
-    ``meiva.self.pause_heartbeat`` inserts this row in the same transaction as
-    the pause deadline. The fixed 24-hour display horizon is unchanged;
-    current-state reads never depend on telemetry delivery or Loki health.
-    """
-    with pool.connection() as conn:
-        return query_one(
-            conn,
-            HeartbeatLastPause,
-            "SELECT created_at AS at, duration_s FROM heartbeat_pause_log "
-            "WHERE agent_id = %s AND created_at >= %s "
-            "ORDER BY created_at DESC, id DESC LIMIT 1",
-            (agent_id, now - _HEARTBEAT_PAUSE_LOOKBACK),
-        )
-
 
 # Per-op probe deadline for the inspector's shell list. The panel polls every
 # 5s; a reachable runner answers a shell_probe in milliseconds, and an
@@ -281,8 +255,7 @@ async def get_background_task(
 # meiva:note
 # Cheap current-state half of the inspector panel.
 #
-# Reads the current projection and recent committed heartbeat pause
-# from Postgres and probes shells on the owning runner. It performs no log
+# Reads the current projection from Postgres and probes shells on the owning runner. It performs no log
 # queries. Unknown agents return 404; shell probe failures report
 # shells_available=False. No part of this response is cached.
 async def _meiva_workers(request: Request, agent_id: int) -> list[MeivaWorker]:
@@ -310,13 +283,11 @@ async def get_agent_inspect_live(
     agent_id: int, request: Request, owner: _SubagentOwner
 ) -> AgentInspectLive:
     pool = gateway_state(request).db_pool
-    heartbeat = gateway_config(request).heartbeat
     db = await asyncio.to_thread(db_rows_blocking, pool, agent_id)
-    shells, last_pause, subagents, workers = await asyncio.gather(
+    shells, subagents, workers = await asyncio.gather(
         _probe_agent_shells(
             gateway_state(request).db, agent_id, db.machine, pool, rpc=gateway_rpc(request)
         ),
-        asyncio.to_thread(_heartbeat_last_pause, pool, agent_id, now=gateway_clock(request).now()),
         list_subagents(owner, agent_id, db.machine, timeout_s=_SHELL_PROBE_TIMEOUT_S),
         _meiva_workers(request, agent_id),
     )
@@ -333,31 +304,13 @@ async def get_agent_inspect_live(
         schedules=db.schedules,
         observation=db.observation,
         config_overlay=db.config_overlay,
-        heartbeat=project_heartbeat(
-            HeartbeatState(
-                agent_id=agent_id,
-                status=db.status,
-                last_active_at=db.last_active_at,
-                last_heartbeat_at=db.last_heartbeat_at,
-                paused_until=db.paused_until,
-                pending_inbound=db.pending_inbound,
-                backoff_level=db.backoff_level,
-            ),
-            HeartbeatCadence(
-                idle_threshold_s=int(heartbeat.idle_threshold_seconds),
-                interval_s=int(heartbeat.interval_seconds),
-                jitter_span_s=JITTER_SPAN_S,
-                backoff_max_interval_s=int(heartbeat.backoff_max_interval_seconds),
-            ),
-            last_pause,
-        ),
     )
 
 
 # meiva:note
 # Read only the selected agent's window-dependent statistics.
 #
-# Current state, runner shells, and heartbeat history are owned by
+# Current state and runner shells are owned by
 # ``/inspect/live`` and are never fetched here. Persisted reads share only
 # in-flight work and have database and admission deadlines. The requested
 # window is preserved; unavailable historical coverage is explicit.

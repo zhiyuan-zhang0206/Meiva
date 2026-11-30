@@ -146,8 +146,7 @@ DEFAULT_ENTRIES: tuple[EntryPoint, ...] = (
     EntryPoint("meiva.agents", "spawn or message another agent, or read the one that briefed you"),
     EntryPoint(
         "meiva.self",
-        "pause your heartbeat while waiting (`pause_heartbeat`), or end your process when your "
-        "role is complete (`terminate`)",
+        "restart or end your process when your role is complete (`terminate`)",
     ),
 )
 

@@ -18,7 +18,6 @@ const detail: Required<WireAgentRow> = {
   label: "detail row", machine: "test-host", supports_vision: true,
   liveness_state: "unknown", last_probe_at: "2026-09-01T00:00:00Z",
   availability, observation: null, questions_awaiting_response: [],
-    heartbeat_paused_until: null,
   has_unread_user_messages: false,
   harness_exit_code: null, harness_exit_at: null,
   last_turn_fatal_at: null, last_turn_fatal_reason: null,
@@ -32,7 +31,7 @@ const wireCard: Required<WireAgentCard> = {
   label: "card", machine: "test-host", supports_vision: true, liveness_state: "unknown",
   llm_model: "claude-opus-4-8", reasoning_effort: "high",
   availability, observation: { runtime_owner: "unknown" }, has_pending_question: false,
-    has_unread_user_messages: false, heartbeat_paused_until: null,
+  has_unread_user_messages: false,
   harness_exit_code: null, harness_exit_at: null,
 };
 function card(overrides: Partial<WireAgentCard>): Required<WireAgentCard> {

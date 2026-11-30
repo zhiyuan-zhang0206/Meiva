@@ -1,12 +1,11 @@
 exports = ["shell_activity.py", "neighbors.py", "router.py", "schemas.py"]
 
 [uses]
-"_live.py" = ["_heartbeat.py", "schemas.py"]
+"_live.py" = ["schemas.py"]
 "_metrics.py" = ["schemas.py"]
 "background_tasks.py" = ["schemas.py"]
-"router.py" = ["shell_activity.py", "_cache.py", "_heartbeat.py", "_live.py", "_metrics.py", "background_tasks.py", "neighbors.py", "schemas.py"]
-"tests" = ["_cache.py", "_heartbeat.py", "_live.py", "_metrics.py", "router.py", "schemas.py"]
+"router.py" = ["shell_activity.py", "_cache.py", "_live.py", "_metrics.py", "background_tasks.py", "neighbors.py", "schemas.py"]
+"tests" = ["_cache.py", "_live.py", "_metrics.py", "router.py", "schemas.py"]
 
 [purity]
 "__init__.py" = "strict"
-"_heartbeat.py" = "strict"

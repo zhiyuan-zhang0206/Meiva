@@ -4,7 +4,7 @@
 #
 # The sends are not tested here. What matters is the ladder -- one wake at the first silent round,
 # a report once the silence passes its interval, an escalation only after that report, a widening
-# interval between repeats -- that a declared pause is not silence, and that a reading the round
+# interval between repeats -- that an old turn alone is not silence, and that a reading the round
 # could not take is carried as blind instead of passing for healthy.
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ _NOW = datetime(2026, 10, 28, 7, 53, tzinfo=UTC)
 _NOTICE = Notice(
     kind="report",
     subject=f"{_DUTY.agent_id} test duty",
-    judgement="sessions=0; active=200m",
+    judgement="sessions=0",
     reading="sessions=0 active=200m",
     target=_LEAD,
     text="4242 has been silent for 200m",
@@ -86,7 +86,7 @@ def test_a_duty_with_sessions_and_a_recent_turn_is_alive() -> None:
 
 def test_zero_sessions_wakes_at_the_first_silent_round() -> None:
     plan = _plan(_SILENT, WatchState(), now=5000.0)
-    assert plan.reasons == ("sessions=0", "active=200m")
+    assert plan.reasons == ("sessions=0",)
     assert [action.kind for action in plan.actions] == ["wake"]
     assert plan.actions[0].target == _DUTY.agent_id
     assert plan.state.silent_since == 5000.0
@@ -110,15 +110,15 @@ def test_a_wake_holds_its_cooldown_and_the_ladder_climbs() -> None:
     assert "[escalate-to-user]" in escalate.actions[0].text
 
 
-def test_a_declared_pause_is_not_silence_but_a_dead_fleet_still_is() -> None:
-    paused = Observation("idling", 3, 400.0, 120.0)
-    assert silent_reasons(_DUTY, paused) == ()
-    assert _plan(paused, WatchState(), now=2000.0).actions == ()
+def test_old_turn_alone_is_not_silence_but_a_missing_required_session_still_is() -> None:
+    idle = Observation("idling", 3, 400.0)
+    assert silent_reasons(_DUTY, idle) == ()
+    assert _plan(idle, WatchState(), now=2000.0).actions == ()
 
-    paused_without_sessions = Observation("idling", 0, 400.0, 120.0)
-    assert silent_reasons(_DUTY, paused_without_sessions) == ("sessions=0",)
+    idle_without_sessions = Observation("idling", 0, 400.0)
+    assert silent_reasons(_DUTY, idle_without_sessions) == ("sessions=0",)
     assert [
-        action.kind for action in _plan(paused_without_sessions, WatchState(), now=2000.0).actions
+        action.kind for action in _plan(idle_without_sessions, WatchState(), now=2000.0).actions
     ] == ["wake"]
 
 

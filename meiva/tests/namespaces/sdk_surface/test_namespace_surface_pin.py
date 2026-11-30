@@ -55,7 +55,6 @@ _SURFACE: dict[str, list[str]] = {
         "MachineSpec",
         "attach",
         "compact",
-        "pause_heartbeat",
         "restart",
         "set_label",
         "terminate",

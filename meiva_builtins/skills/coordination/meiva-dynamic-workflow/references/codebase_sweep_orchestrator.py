@@ -179,7 +179,6 @@ After writing, message no one — the file IS the handoff.
     show_progress(1, len(W1_TARGETS), len(W1_TARGETS), "spawned")
     launch_checkpoint(W1_FILES, "w1-scout")
     write_state({"wave": 1, "phase": "waiting", "next_wave": 2, "spawned": len(W1_TARGETS)})
-    meiva.self.pause_heartbeat(900)
     log("Waiting for all scouts...")
 
 
@@ -241,7 +240,6 @@ After writing, message no one — the file IS the handoff.
     show_progress(2, len(W2_FILES), len(W2_FILES), "spawned")
     launch_checkpoint(W2_FILES, "w2-verify")
     write_state({"wave": 2, "phase": "waiting", "next_wave": 3, "spawned": len(W2_FILES)})
-    meiva.self.pause_heartbeat(900)
     log(f"Waiting for {len(W2_FILES)} verifiers...")
 
 
@@ -276,7 +274,6 @@ After writing, message no one — the file IS the handoff.
     spawn(prompt, "report-writer", wave=3, role="writer")
     launch_checkpoint(["w3_draft.json"], "w3-draft", "10m")
     write_state({"wave": 3, "phase": "waiting", "next_wave": 4, "spawned": 1})
-    meiva.self.pause_heartbeat(600)
     log("Waiting for draft...")
 
 
@@ -325,7 +322,6 @@ After writing, message no one — the file IS the handoff.
     show_progress(4, len(W4_ROLES), len(W4_ROLES), "spawned")
     launch_checkpoint(W4_FILES, "w4-adversarial")
     write_state({"wave": 4, "phase": "waiting", "next_wave": 5, "spawned": len(W4_ROLES)})
-    meiva.self.pause_heartbeat(600)
     log("Waiting for adversarial reviews...")
 
 
@@ -382,7 +378,6 @@ Message no one — the file IS the handoff.
     else:
         log("  No feedback dispatched — no checkpoint to arm, go straight to wave 6")
     write_state({"wave": 5, "phase": "waiting", "next_wave": 6, "feedback_count": feedback_count})
-    meiva.self.pause_heartbeat(900)
     log(f"Waiting for {feedback_count} revisions...")
 
 
@@ -410,7 +405,6 @@ After writing, message no one — the file IS the handoff.
     spawn(prompt, "final-writer", wave=6, role="writer")
     launch_checkpoint(["w6_final.json"], "w6-final", "10m")
     write_state({"wave": 6, "phase": "waiting", "next_wave": 7, "spawned": 1})
-    meiva.self.pause_heartbeat(600)
     log("Waiting for final report...")
 
 
@@ -455,7 +449,6 @@ Message no one — the file IS the handoff.
     # wake-up. The publisher serves the UI itself and is never waited on.
     launch_checkpoint(["w7_review_a.json", "w7_review_b.json"], "w7-review")
     write_state({"wave": 7, "phase": "waiting", "next_wave": None, "spawned": 3})
-    meiva.self.pause_heartbeat(600)
     log("Waiting for reviews, then publisher serves report via UI.")
 
 

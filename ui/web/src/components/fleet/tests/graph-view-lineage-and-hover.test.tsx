@@ -66,7 +66,6 @@ function rosterRow(agent_id: number, over: Partial<AgentRow> = {}): AgentRow {
     liveness_state: "online",
     has_pending_question: false,
     has_unread_user_messages: false,
-    heartbeat_paused_until: null,
     ...over,
   };
 }

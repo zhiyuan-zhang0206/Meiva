@@ -37,7 +37,6 @@ def _agent() -> dict[str, JsonValue]:
         "spawned_at": "2026-11-01T01:00:00+00:00",
         "last_active_at": "2026-11-12T01:00:00+00:00",
         "last_inbound_at": "2026-11-12T00:50:00+00:00",
-        "heartbeat_paused_until": None,
         "harness_exit_code": None,
         "questions_awaiting_response": [{"id": 1}],
         "observation": None,
@@ -63,7 +62,6 @@ def test_get_prints_the_agent(capsys: pytest.CaptureFixture[str]) -> None:
         "spawned:           2026-11-01T01:00:00+00:00",
         "last active:       2026-11-12T01:00:00+00:00",
         "last inbound:      2026-11-12T00:50:00+00:00",
-        "heartbeat paused:  ",
         "harness exit code: ",
         "open questions:    1",
     ]

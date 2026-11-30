@@ -23,7 +23,6 @@ from meiva.self.lifecycle_plans import (
     HarnessFacts,
     compact_notice,
     harness_refusal,
-    heartbeat_pause_attributes,
     is_attached_controller,
     restart_overlay,
     stored_harness_refusal,
@@ -35,7 +34,7 @@ _NATIVE = HarnessFacts(
 _LEASE = ExternalLease(agent_id=9, validate=lambda: 9, config=lambda: None)
 
 
-@pytest.mark.parametrize("action", ["attach", "compact", "restart", "terminate", "pause_heartbeat"])
+@pytest.mark.parametrize("action", ["attach", "compact", "restart", "terminate"])
 def test_the_native_harness_may_take_every_action(action: str) -> None:
     assert harness_refusal(action, _NATIVE) is None
 
@@ -57,8 +56,8 @@ def test_the_attach_refusal_points_an_external_harness_to_its_own_read_tools() -
     assert "read tools" in refused
 
 
-@pytest.mark.parametrize("action", ["restart", "terminate", "pause_heartbeat"])
-def test_an_external_harness_may_still_restart_terminate_and_pause(action: str) -> None:
+@pytest.mark.parametrize("action", ["restart", "terminate"])
+def test_an_external_harness_may_still_restart_and_terminate(action: str) -> None:
     assert harness_refusal(action, replace(_NATIVE, context_harness="claude-code")) is None
 
 
@@ -244,8 +243,3 @@ def test_a_compaction_reports_only_the_length_of_its_summary() -> None:
     assert notice.audit_payload == {"compact_kind": "summary", "length": 30}
     assert notice.request_content == "[compact requested, 30 chars]"
     assert "abc" not in notice.request_content
-
-
-def test_the_pause_event_reports_whole_seconds() -> None:
-    assert heartbeat_pause_attributes(89.6) == {"duration_s": 90}
-    assert isinstance(heartbeat_pause_attributes(89.6)["duration_s"], int)

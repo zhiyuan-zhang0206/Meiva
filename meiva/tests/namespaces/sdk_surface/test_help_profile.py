@@ -146,7 +146,6 @@ def test_external_harness_profile_hides_attach_and_compact_but_not_restart_in_se
 
     self_help = _render_text(meiva.self, profile=profile)
     assert "def terminate(" in self_help
-    assert "def pause_heartbeat(" in self_help
     assert "AGENT_ID" in self_help
     assert "MACHINE_SPEC" in self_help
     assert "def restart(" in self_help
@@ -154,10 +153,7 @@ def test_external_harness_profile_hides_attach_and_compact_but_not_restart_in_se
     assert "def attach(" not in self_help
 
     overview_help = _render_text(meiva, profile=profile)
-    assert (
-        "Your own runtime: AGENT_ID, MACHINE_SPEC, pause_heartbeat, restart, terminate."
-        in overview_help
-    )
+    assert "Your own runtime: AGENT_ID, MACHINE_SPEC, restart, terminate." in overview_help
 
 
 def _declared_styles(repo_root: Path) -> set[str]:

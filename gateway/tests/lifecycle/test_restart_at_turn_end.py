@@ -182,7 +182,7 @@ def test_a_claude_code_agent_on_the_bare_fable_id_restarts_with_an_unrelated_ove
 
         answer = client.post(
             f"/api/agents/{agent_id}/restart",
-            json=_own(agent_id, config_overlay={"heartbeat_pause_max_seconds": 604800}),
+            json=_own(agent_id, config_overlay={"exec_timeout_seconds": 450}),
         )
 
     assert answer.status_code == 200, answer.text

@@ -164,7 +164,6 @@ async def test_external_harness_cold_start_establishes_handoff_and_standing_note
         for s in (
             f"# Role & Operating Context — Agent #{tid}",
             "meiva.self",
-            "pause_heartbeat",
             "# Custom Plugin Section",
             ongoing,
         )

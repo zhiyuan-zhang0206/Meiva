@@ -80,7 +80,6 @@ class Sandbox:
 @dataclass(frozen=True)
 class AgentKernel:
     checkpoint_interval: int
-    heartbeat_pause_max_seconds: float
 
 
 # meiva:note

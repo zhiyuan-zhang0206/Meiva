@@ -57,16 +57,22 @@ def test_a_local_candidate_carries_the_host_fields_of_a_changed_domain(
         meta.name: meta for meta in panel_metadata(authority=config_authority, home=meiva_home())
     }
     # meiva:note
-    # `delivery_watchdog_interval_seconds` and `heartbeat_enabled` share the daemon domain;
+    # `delivery_watchdog_interval_seconds` and `delivery_watchdog_enabled` share the daemon domain;
     # `ops_concurrency` does not.
-    assert FIELD_DOMAINS["delivery_watchdog_interval_seconds"] == FIELD_DOMAINS["heartbeat_enabled"]
-    assert FIELD_DOMAINS["ops_concurrency"] != FIELD_DOMAINS["heartbeat_enabled"]
+    assert (
+        FIELD_DOMAINS["delivery_watchdog_interval_seconds"]
+        == FIELD_DOMAINS["delivery_watchdog_enabled"]
+    )
+    assert FIELD_DOMAINS["ops_concurrency"] != FIELD_DOMAINS["delivery_watchdog_enabled"]
     plan = _plan(
-        host_body={"heartbeat_enabled": False, "ops_concurrency": 4},
+        host_body={"delivery_watchdog_enabled": False, "ops_concurrency": 4},
         cluster_writes={"delivery_watchdog_interval_seconds": 30},
     )
     local = write_plan.candidate_patch(plan, metas, FIELD_DOMAINS, local=True)
-    assert local.writes == {"delivery_watchdog_interval_seconds": 30, "heartbeat_enabled": False}
+    assert local.writes == {
+        "delivery_watchdog_interval_seconds": 30,
+        "delivery_watchdog_enabled": False,
+    }
     remote = write_plan.candidate_patch(plan, metas, FIELD_DOMAINS, local=False)
     assert remote.writes == {"delivery_watchdog_interval_seconds": 30}
 

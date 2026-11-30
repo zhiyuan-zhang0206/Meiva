@@ -8,38 +8,25 @@ from datetime import datetime
 from typing import NamedTuple
 
 from fastapi import HTTPException
-from psycopg import sql as pgsql
 from psycopg_pool import ConnectionPool
 
-from base.agents.messages.inbound import not_passive_inbound
 from base.agents.observation.evidence import AgentObservation, observation
 from base.api_contracts.agent_contract import AgentStatus, LivenessState
 from base.db.rows import query_all, query_one
 from base.host.boundary.json_values import is_object_dict
-from gateway.inspect._heartbeat import HeartbeatCadence, HeartbeatState, plan_heartbeat
-from gateway.inspect.schemas import HeartbeatInfo, HeartbeatLastPause, InspectorScheduleInfo
-from services.wake.heartbeat import STALE_PENDING_S
+from gateway.inspect.schemas import InspectorScheduleInfo
 
 
 class InspectDbRows(NamedTuple):
     """Live agents_meta fields that must never ride the aggregate TTL."""
 
-    # True only for a FRESH pending inbound (created within STALE_PENDING_S):
-    # a stale one no longer counts as "about to wake" — the daemon checks in on
-    # it anyway, so the panel projects next_at instead of heartbeat_pending.
-
     machine: str
     status: AgentStatus
-    last_active_at: datetime
-    last_heartbeat_at: datetime | None
     spawned_at: datetime
-    paused_until: datetime | None
-    pending_inbound: bool
     config_overlay: dict[str, object]
     liveness_state: LivenessState
     last_probe_at: datetime | None
     observation: AgentObservation
-    backoff_level: int
     schedules: list[InspectorScheduleInfo]
 
 
@@ -52,21 +39,10 @@ class _AgentLiveRow:
     config_overlay: Mapping[str, object] | None
     machine: str
     status: str
-    last_active_at: datetime
-    last_heartbeat_at: datetime | None
     spawned_at: datetime
-    paused_until: datetime | None
     liveness_state: str
     last_probe_at: datetime | None
     machine_probed_at: datetime | None
-    heartbeat_backoff_level: int | None
-
-
-# meiva:note
-# Whether a fresh pending inbound exists.
-@dataclass(frozen=True)
-class _PendingRow:
-    pending: bool
 
 
 # meiva:note
@@ -87,36 +63,21 @@ def _resolve_live_overlay(row: _AgentLiveRow) -> dict[str, object]:
 
 
 def db_rows_blocking(pool: ConnectionPool, agent_id: int) -> InspectDbRows:
-    """Read agents_meta and the fresh pending-inbound flag in one DB borrow."""
+    """Read the current agent state and its schedules in one DB borrow."""
     with pool.connection() as conn:
         row = query_one(
             conn,
             _AgentLiveRow,
-            "SELECT birth_config, config_overlay, machine, status, last_active_at, last_heartbeat_at, "
+            "SELECT birth_config, config_overlay, machine, status, "
             "       spawned_at, "
-            "       CASE WHEN heartbeat_paused_until > now() THEN heartbeat_paused_until END "
-            "         AS paused_until, "
             "       liveness_state, last_probe_at, "
             "       (SELECT mp.last_probe_at FROM machine_probe mp "
-            "        WHERE mp.machine_name = agents_meta.machine) AS machine_probed_at, "
-            "       heartbeat_backoff_level "
+            "        WHERE mp.machine_name = agents_meta.machine) AS machine_probed_at "
             "FROM agents_meta WHERE id = %s",
             (agent_id,),
         )
         if row is None:
             raise HTTPException(status_code=404, detail=f"agent {agent_id} not found")
-        pending_row = query_one(
-            conn,
-            _PendingRow,
-            pgsql.SQL(
-                "SELECT EXISTS (SELECT 1 FROM inbound_messages "
-                "WHERE agent_id = %s AND status = 'pending' "
-                "AND {not_passive} "
-                "AND created_at >= now() - make_interval(secs => %s)) AS pending"
-            ).format(not_passive=pgsql.SQL(not_passive_inbound())),
-            (agent_id, STALE_PENDING_S),
-        )
-        assert pending_row is not None  # noqa: S101 — EXISTS always returns one row
         schedules = query_all(
             conn,
             InspectorScheduleInfo,
@@ -139,34 +100,10 @@ def db_rows_blocking(pool: ConnectionPool, agent_id: int) -> InspectDbRows:
         return InspectDbRows(
             machine=row.machine,
             status=AgentStatus(row.status),
-            last_active_at=row.last_active_at,
-            last_heartbeat_at=row.last_heartbeat_at,
             spawned_at=row.spawned_at,
-            paused_until=row.paused_until,
-            pending_inbound=pending_row.pending,
             config_overlay=overlay,
             liveness_state=LivenessState(row.liveness_state),
             last_probe_at=row.last_probe_at,
             observation=observation(row.machine_probed_at),
-            backoff_level=int(row.heartbeat_backoff_level or 0),
             schedules=schedules,
         )
-
-
-# meiva:note
-# The inspector's heartbeat block: the daemon's projection (`plan_heartbeat`) plus the
-# configured interval and the latest recent committed row from heartbeat_pause_log.
-#
-# Every input comes from the request's fresh agents_meta projection; current heartbeat state
-# does not depend on historical statistics or logs.
-def project_heartbeat(
-    state: HeartbeatState, cadence: HeartbeatCadence, last_pause: HeartbeatLastPause | None
-) -> HeartbeatInfo:
-    plan = plan_heartbeat(state, cadence)
-    return HeartbeatInfo(
-        interval_s=cadence.interval_s,
-        next_at=plan.next_at,
-        paused_until=plan.paused_until,
-        heartbeat_pending=plan.heartbeat_pending,
-        last_pause=last_pause,
-    )

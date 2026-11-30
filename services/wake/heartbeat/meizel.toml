@@ -1,10 +1,9 @@
-exports = ["daemon.py", "selection.py", "station_probe.py"]
+exports = ["daemon.py", "station_probe.py"]
 
 [uses]
-"daemon.py" = ["__init__.py", "completion_digest.py", "liveness.py", "loops.py", "selection.py"]
+"daemon.py" = ["completion_digest.py", "liveness.py", "loops.py"]
 "loops.py" = ["liveness.py"]
-"selection.py" = ["__init__.py"]
-"tests" = ["__init__.py", "completion_digest.py", "daemon.py", "liveness.py", "loops.py", "selection.py", "station_probe.py"]
+"tests" = ["completion_digest.py", "daemon.py", "liveness.py", "loops.py", "station_probe.py"]
 
 [purity]
 "__init__.py" = "strict"
