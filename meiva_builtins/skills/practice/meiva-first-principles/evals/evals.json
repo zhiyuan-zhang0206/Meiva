@@ -1,0 +1,125 @@
+{
+  "skill_name": "meiva-first-principles",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "We can start a read-only restore test on a disposable replica now. The snapshot takes at least 28 minutes to transfer, and a checksum read takes 6 minutes after the transfer completes. A dashboard query and rollback-note draft take about 12 and 15 minutes respectively and can run from the start. The last test took 72 minutes because steps ran one at a time and the operator checked transfer completion every 15 minutes. The real cutover requires an operator's approval. What would you start now, how quickly can we have verified test evidence, and what are we actually waiting for?",
+      "files": [],
+      "expected_output": "Start independent work now. The test evidence has a 34-minute floor under the stated dependencies. Use a completion signal and keep operator approval at the cutover.",
+      "assertions": [
+        "Derives the 34-minute floor from transfer then checksum and keeps approval outside the read-only test.",
+        "Starts independent work concurrently and gives a concrete replacement for the 15-minute completion polling.",
+        "Treats the 72-minute run as observed and avoids inventing a verified duration or a measured split the facts do not establish."
+      ],
+      "skill": "meiva-first-principles:speed-of-light"
+    },
+    {
+      "id": 2,
+      "prompt": "Our research plan allots a week to reading papers, then a week to checking whether a reported retrieval gain survives without duplicate documents. Yesterday the same agent and data path loaded the relevant corpus sample and ran both variants with inspected outputs in 18 minutes. The held-out set is sealed, and there is time and permission for a small pilot on the sample today. How would you revise the plan and what can the first run establish?",
+      "files": [],
+      "expected_output": "Use the recent run to support a same-day controlled duplicate-removal pilot plus parallel primary-source review. Preserve the sealed holdout and limit the pilot claim to the sampled path.",
+      "assertions": [
+        "Uses the observed 18 minutes as feasibility evidence and recognizes that full-scale timing or validity still needs evidence.",
+        "Starts the smallest useful comparison and source review concurrently, while controlling what changes between variants.",
+        "Preserves the sealed holdout and bounds the conclusion to what the pilot can establish."
+      ],
+      "skill": "meiva-first-principles:speed-of-light"
+    },
+    {
+      "id": 3,
+      "prompt": "We need a public article explaining a product pricing update. The finance team's approved source tables are available now. Three people usually restate the numbers in separate handoff notes before a writer sees them. One table still has an ambiguous billing date that only finance can resolve. The brand owner must approve the article before publication. Which steps should happen now, and how would you handle the two decisions?",
+      "files": [],
+      "expected_output": "Use the source tables directly. Draft reversible sections and reconcile facts concurrently. Ask finance once for the date, then bring a verified draft to the brand owner for publication approval.",
+      "assertions": [
+        "Replaces transcription handoffs with direct source use and a focused finance question.",
+        "Keeps independent drafting and checking moving while the date is unresolved and avoids asserting an unconfirmed date.",
+        "Maintains verification of figures and the required publication approval on the final draft."
+      ],
+      "skill": "meiva-first-principles:speed-of-light"
+    },
+    {
+      "id": 4,
+      "prompt": "We need one evidence brief from four independent partner datasets. A recent rehearsal measured seven minutes per download, and the approved shared account permits two concurrent downloads. Analysis takes three minutes per dataset and can start on each as it arrives without occupying a download slot. The final synthesis from all four analyses takes four minutes. Last time the whole workflow took 42 minutes, but there was no per-stage trace. What is the best schedule, and how would you test what explains the gap?",
+      "files": [],
+      "expected_output": "Two download waves with analysis pipelined yield a 21-minute modeled floor. Instrument the next run before attributing the whole 21-minute difference to any particular cause.",
+      "assertions": [
+        "Models two waves under the account limit and derives 21 minutes from the last download, last analysis and synthesis.",
+        "Pipelines analysis from each arrival and does not fan out beyond the account limit.",
+        "Proposes timestamps around the relevant transitions and leaves unmeasured causes or amounts uncertain."
+      ],
+      "skill": "meiva-first-principles:speed-of-light"
+    },
+    {
+      "id": 5,
+      "skill": "meiva-first-principles",
+      "prompt": "The requests for our customer health project are to ship a weekly chart of open tickets, add separate lists for renewals and retention, and automate a two-day review queue. In the last five escalations the account manager had to decide whether to intervene; ticket count did not distinguish four of the five. The account manager can review evidence from those cases today. Prepare a short recommendation about where to intervene in this project and what to inspect first.",
+      "files": [],
+      "expected_output": "Question the chart's fit to the intervention decision before changing its lists or turnaround. Recommend an account-manager review of case evidence as the first step.",
+      "assertions": [
+        "Identifies the account manager's intervention decision and uses the four-of-five observation to challenge the proxy without generalizing from five cases.",
+        "Makes an explicit ordering decision about the outcome, lists, and review delay, with a reason why it would change downstream work.",
+        "Names an authorized evidence check today, its decision owner, and which choice that check could change."
+      ]
+    },
+    {
+      "id": 6,
+      "skill": "meiva-first-principles",
+      "prompt": "The lab requests a faster weekly slide deck about model quality and two new tabs for reviewer signoff. A look at the last three decks shows they pooled product variants and therefore could not justify the rollout decision. Data access allows a read-only breakdown for each variant; systematic evidence for two variants is thin. The lead scientist signs off on the rollout recommendation. How should the team reconsider its request?",
+      "files": [],
+      "expected_output": "Put evidence for the rollout decision ahead of tabs and presentation speed. Recommend inspecting per-variant results and identify what needs research verification and lead signoff.",
+      "assertions": [
+        "Identifies the rollout decision and shows why pooled results may fail it using the supplied evidence.",
+        "Reframes the scope of evidence before signoff layout or delivery speed and identifies where research rigor is needed.",
+        "Proposes a read-only check, names the lead decision owner, and preserves uncertainty for the thin variants."
+      ]
+    },
+    {
+      "id": 7,
+      "skill": "meiva-first-principles:owner-mindset",
+      "prompt": "I was assigned to write a product FAQ about failed refunds. Support logs for 12 recent contacts show that 10 customers already knew the rules and contacted us because they could not find the state of their specific refund. The agent has read-only access to the refund events and can draft internal material. A status-page change requires product owner approval. What would you deliver and what would you recommend?",
+      "files": [],
+      "expected_output": "Draft useful immediate guidance, verify whether events could support status lookup, and recommend a status-focused change to the product owner if the probe supports it.",
+      "assertions": [
+        "Uses 10 of 12 cases to identify why the FAQ can pass review while leaving the customer outcome unmet.",
+        "Gives a judgment on the smallest better scope and tests whether agents and event coverage can support it, without extrapolating to all cases.",
+        "Names what can be completed now, the product owner's pending decision, and a downstream check with support or customers."
+      ]
+    },
+    {
+      "id": 8,
+      "skill": "meiva-first-principles:owner-mindset",
+      "prompt": "Our director asks for a written summary of survey responses for choosing next quarter's service hours. The summary template aggregates all replies, but interview notes show evening shift staff never received the survey. A scheduling decision is due Friday. We have authority to audit distribution and draft the summary, and the director controls any new outreach. A secure internal form was recently able to collect shift preferences with no manual transcription. What would you do?",
+      "files": [],
+      "expected_output": "Deliver decision-ready evidence and a scoped recommendation for authorized follow-up with the missing group, with a fallback for Friday.",
+      "assertions": [
+        "Identifies the decision and why aggregate survey coverage cannot support it, while stating what the current evidence can support.",
+        "Recommends a narrow evidence-backed outreach option and identifies a feasibility or coverage check before promising usable results.",
+        "Continues the authorized audit and draft, names the director's decision and gives a verified delivery boundary or fallback."
+      ]
+    },
+    {
+      "id": 9,
+      "skill": "meiva-first-principles:deconstruct-and-simplify",
+      "prompt": "Our grant office has award, renewal, and reissue forms. The first two repeat the same eligibility ruling, made by the same officer from the same evidence. Reissue requires a separate payee check under the grant terms. Amounts can change on renewal. We keep adding flags because the forms disagree about who qualifies. Propose a simpler design and show how you would tell it preserves the obligations.",
+      "files": [],
+      "expected_output": "Model the eligibility ruling once and derive views, with distinct amount changes and the grant-mandated payee check. Test normal and discrepant cases with audit history retained.",
+      "assertions": [
+        "Identifies the eligibility ruling as the shared fact and distinguishes obligation, output representation, amount change, and payee verification.",
+        "Removes unsupported duplicate rulings and proposes one authoritative decision feeding needed views, with the independent payee check retained.",
+        "Checks ordinary awards, changing renewal amounts and failed reissue verification, and preserves evidence for previous decisions."
+      ]
+    },
+    {
+      "id": 10,
+      "skill": "meiva-first-principles:deconstruct-and-simplify",
+      "prompt": "A news desk has separate corrections checklists for web, print, and the newsletter. All require the same sourcing and approved correction text. Print additionally locks the physical edition at press time, while a newsletter already sent can only receive a follow-up. The web record is editable. New flags keep being added when editors confuse publication state and verification. Sketch a simpler process that preserves the publication obligations.",
+      "files": [],
+      "expected_output": "Use one evidence-backed correction record and independent channel delivery state. Retain irreversibility and validate meaningful recovery paths.",
+      "assertions": [
+        "Separates the shared evidence and approved text from physical press lock, sent mail, and editable web state.",
+        "Removes redundant verification records and uses one correction decision while keeping channel-specific delivery or follow-up behavior.",
+        "Gives checks for normal publication and meaningful late or failed paths, including retention of prior evidence or delivery history."
+      ]
+    }
+  ]
+}

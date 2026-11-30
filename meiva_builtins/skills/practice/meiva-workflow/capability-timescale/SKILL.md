@@ -95,3 +95,9 @@ or workload could alter the decision.
 A capability gain may justify a more ambitious option; an unresolved verification
 gap may justify less autonomy. Present either as a consequence of evidence,
 with remaining uncertainty visible.
+
+Carry the measured capability and limiting resources into
+[Speed of Light](../../meiva-first-principles/speed-of-light/SKILL.md) when the
+remaining decision is how to shorten the verified path to delivery. When the
+evidence instead changes which outcome is worth pursuing, use
+[Owner Mindset](../../meiva-first-principles/owner-mindset/SKILL.md).
