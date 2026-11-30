@@ -1,6 +1,8 @@
 from collections.abc import Sequence
+from dataclasses import replace
 
 from agent.db import ClaimedInbound
+from agent.preparation.external import TurnFacts, prepare_external
 from agent.preparation.inbound import is_human_wake_item, prepare_external_inbound
 from agent.preparation.prepare import HOOK_NOTES_KEY
 from agent.preparation.prompt.compaction import ONGOING_COMPACT_REMINDER
@@ -8,8 +10,9 @@ from agent.preparation.prompt.context_notes import ongoing_context
 from agent.preparation.question_context import read_agent_open_questions
 from base.agents.context import MeivaContext
 from base.agents.messages.harness_input_key import row_input_key
+from base.agents.messages.inbound import InboundKind
 from base.agents.questions.render import reinjection_text
-from base.lm.harness import ImageBlock
+from base.lm.harness import HarnessInput, ImageBlock, TextBlock
 
 from .harness_foreground import Handed, WakePlan, plan_wake
 from .harness_inbox import is_passive
@@ -50,3 +53,32 @@ async def compaction_note(ctx: MeivaContext, agent_id: int) -> str:
     return "\n\n".join(
         filter(None, (questions, ongoing, ONGOING_COMPACT_REMINDER if ongoing else ""))
     )
+
+
+async def prepare_prompt(
+    ctx: MeivaContext,
+    agent_id: int,
+    rows: Sequence[ClaimedInbound],
+    first: HarnessInput,
+    *,
+    compacted: bool,
+) -> HarnessInput:
+    chats = [row for row in reversed(rows) if row.kind == InboundKind.CHAT]
+    newest = tuple(row.content for row in chats)
+    note = await prepare_external(
+        ctx,
+        agent_id,
+        attempt_id=first.key,
+        turn=TurnFacts(
+            newest_text=newest,
+            recallable=bool(newest),
+            direct_skill_inbound=any(
+                row.source == "user" or row.source.startswith("schedule:") for row in chats
+            ),
+            peer_message=next(
+                (row.content for row in chats if row.source.startswith("agent:")), None
+            ),
+            compacted=compacted,
+        ),
+    )
+    return replace(first, blocks=(*first.blocks, TextBlock(note))) if note else first

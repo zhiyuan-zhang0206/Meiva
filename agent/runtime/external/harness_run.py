@@ -9,7 +9,7 @@ from functools import partial
 from psycopg_pool import PoolTimeout
 
 from agent.db import ClaimedInbound
-from agent.preparation.external import TurnFacts, prepare_external, record_external_assistant_reply
+from agent.preparation.external import record_external_assistant_reply
 from agent.runtime.control import (
     ModelInterruptedError,
 )
@@ -48,13 +48,12 @@ from agent.runtime.external.harness_interrupt import (
     probe_foreground_idle,
     probe_foreground_stall,
 )
-from agent.runtime.external.harness_prompt import compaction_note, render_wake
+from agent.runtime.external.harness_prompt import compaction_note, prepare_prompt, render_wake
 from agent.runtime.external.recovery import DeliveryRecovery, HaltedAttempt, RecoveryEvidence
 from agent.runtime.external.turn_input import ForegroundInput
 from agent.runtime.turn_stamp import persist_last_active
 from base.agents.context import MeivaContext
 from base.agents.messages.harness_input_key import row_input_key
-from base.agents.messages.inbound import InboundKind
 from base.api_contracts.agent_contract import ResumeState, SubmissionBatch
 from base.events.live.projection import LLMDone
 from base.events.live.publisher import AgentEventPublisher
@@ -69,7 +68,6 @@ from base.lm.harness import (
     HarnessSetupError,
     InputInContext,
     InputLost,
-    TextBlock,
     TurnCompleted,
     completed_turn,
     fault_of_event,
@@ -637,42 +635,6 @@ class ForegroundRun:
         else:
             await bridge.deliver(inputs, compaction_note=compaction_note)
 
-    async def _prepare_delivery(
-        self,
-        rows: Sequence[ClaimedInbound],
-        handed: Sequence[Handed],
-        inputs: list[HarnessInput],
-    ) -> None:
-        if (
-            self._direct
-            and rows
-            and handed[0].row_ids
-            and not self._unsettled()
-            and not self.fg.turns
-        ):
-            chats = [row for row in reversed(rows) if row.kind == InboundKind.CHAT]
-            newest = tuple(row.content for row in chats)
-            note = await prepare_external(
-                self._ctx,
-                self._agent_id,
-                attempt_id=handed[0].key,
-                turn=TurnFacts(
-                    newest_text=newest,
-                    recallable=bool(newest),
-                    direct_skill_inbound=any(
-                        row.source == "user" or row.source.startswith("schedule:") for row in chats
-                    ),
-                    peer_message=next(
-                        (row.content for row in chats if row.source.startswith("agent:")),
-                        None,
-                    ),
-                    compacted=self._bridge.context_compacted,
-                ),
-            )
-            if note:
-                first = inputs[0]
-                inputs[0] = replace(first, blocks=(*first.blocks, TextBlock(note)))
-
     async def _deliver_ready(self) -> bool:
         if asyncio.get_running_loop().time() < self._backoff_until:
             return False
@@ -743,7 +705,16 @@ class ForegroundRun:
             if self._bridge.context_compacted
             else ""
         )
-        await self._prepare_delivery(rows, handed, inputs)
+        if (
+            self._direct
+            and rows
+            and handed[0].row_ids
+            and not self._unsettled()
+            and not self.fg.turns
+        ):
+            inputs[0] = await prepare_prompt(
+                self._ctx, self._agent_id, rows, inputs[0], compacted=self._bridge.context_compacted
+            )
         await self._accept_plan(plan)
         await self._deliver_inputs(handed, inputs, compaction_note=compact)
         return True
