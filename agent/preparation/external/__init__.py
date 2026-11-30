@@ -4,7 +4,6 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from functools import partial
-from typing import Literal
 
 from pydantic import TypeAdapter
 
@@ -21,12 +20,14 @@ from base.api_contracts.preparation import (
     PreparationHook,
 )
 from base.db.protocols import AsyncConnectionLike
-from base.paths import workspace_dir
+from base.lm.harness.registry import FileSessionRegistry
+from base.log import logger
+from base.paths import harness_sessions_dir, workspace_dir
 
 from .calls import dispatch_call, observation
 from .legacy import LegacyPreparationSeed as LegacyPreparationSeed
 from .legacy import import_legacy_preparation as import_legacy_preparation
-from .model import Activation, Attempt, Call, PlannedHook, State
+from .model import Activation, ActivationSource, Attempt, Call, PlannedHook, State
 from .model import TurnFacts as TurnFacts
 from .skill import SKILL_HOOK, SKILL_RECALL, fits_rank_inputs
 from .store import Store
@@ -242,12 +243,12 @@ class ExternalPreparationImportRequiredError(ValueError):
     pass
 
 
-async def _activate(store: Store) -> State:
+async def _activate(store: Store, *, absent_provider: str | None = None) -> State:
     state = await store.state()
     if state.activation is not None:
         return state
     prior = await store.previous_state()
-    source_kind: Literal["checkpoint", "prior_epoch", "birth"]
+    source_kind: ActivationSource
     if state.imported_from is not None:
         source_kind = "checkpoint"
         source_id = state.imported_from
@@ -259,6 +260,9 @@ async def _activate(store: Store) -> State:
     elif prior is None and await store.birth_recorded():
         source_kind = "birth"
         source_id = "v1"
+    elif absent_provider is not None and await store.first_provider_epoch(absent_provider):
+        source_kind = "first_provider_epoch"
+        source_id = absent_provider
     else:
         raise ExternalPreparationImportRequiredError(
             f"External preparation for agent {store.agent_id}, epoch {store.epoch} "
@@ -272,11 +276,33 @@ async def _activate(store: Store) -> State:
     return ready
 
 
+async def _absent_provider(ctx: MeivaContext, agent_id: int) -> str | None:
+    incarnation = ctx.original_incarnation
+    lease = incarnation.write_lease if incarnation is not None else None
+    if ctx.ops_pool is None or (
+        lease is not None and (lease.epoch in (None, 0) or lease.session_id)
+    ):
+        return None
+    registry = FileSessionRegistry(harness_sessions_dir(home=ctx.require_meiva_home()))
+    harness = ctx.harness.value
+    try:
+        record = await asyncio.to_thread(registry.load, agent_id, harness=harness)
+    except (OSError, ValueError, TypeError):
+        logger.opt(exception=True).debug(
+            "could not verify the local provider registry for External preparation",
+            agent_id=agent_id,
+            harness=harness,
+        )
+        return None
+    return harness if record is None else None
+
+
 async def activate_external_preparation(ctx: MeivaContext, agent_id: int) -> None:
+    absent_provider = await _absent_provider(ctx, agent_id)
     blocked: ExternalPreparationImportRequiredError | None = None
     async with preparation_transaction(ctx, agent_id) as store:
         try:
-            _ = await _activate(store)
+            _ = await _activate(store, absent_provider=absent_provider)
         except ExternalPreparationImportRequiredError as exc:
             if store.conn is not None:
                 await record_harness_halt(store.conn, agent_id, HALT_REASON_PREPARATION_IMPORT)

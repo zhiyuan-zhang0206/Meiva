@@ -20,6 +20,7 @@ from agent.preparation.external import (
     record_external_assistant_reply,
 )
 from base.agents.context import MeivaContext
+from base.agents.epochs.write import SwitchFacts, harness_switch
 from base.agents.model.birth_config import (
     EXTERNAL_PREPARATION_BIRTH_VERSION,
     EXTERNAL_PREPARATION_BIRTH_VERSION_KEY,
@@ -31,6 +32,7 @@ from base.db import create_agent
 from base.db.transaction import async_write_transaction
 from base.deploy.schema.forward_markers import EXTERNAL_PREPARATION_MARKER
 from base.host.env.agent_slices import AgentSlices
+from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from base.packages.plugins.extensions import ExtensionRegistry
 from base.packages.plugins.loading import FaceMode
@@ -491,3 +493,65 @@ async def test_assistant_reply_receipt_is_shared_with_a_later_invocation(
     await record_external_assistant_reply(ctx, agent_id)
     async with preparation_transaction(replace(ctx), agent_id) as store:
         assert (await store.state()).has_assistant_reply
+
+
+@pytest.mark.parametrize(
+    ("birth_source", "previous_session", "activates"),
+    [
+        ("birth", False, True),
+        ("birth", True, False),
+        ("backfill", False, False),
+    ],
+    ids=["first-provider", "preexisting-provider", "unverified-history"],
+)
+async def test_preparation_activation_requires_a_proven_new_provider_after_switch(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    unit_home: Path,
+    birth_source: str,
+    previous_session: bool,
+    activates: bool,
+) -> None:
+    agent_id, ctx = _setup(db_conn, aops_pool, unit_home)
+    _ = db_conn.execute(
+        "UPDATE agents_meta SET harness='meiva', birth_config=NULL WHERE id=%s", (agent_id,)
+    )
+    _ = db_conn.execute(
+        "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by) "
+        "VALUES (%s,0,'meiva',%s)",
+        (agent_id, birth_source),
+    )
+    for statement, parameters in harness_switch(
+        agent_id,
+        SwitchFacts("codex", None, "user", None, leaving=None, arriving=None),
+    ):
+        _ = db_conn.execute(statement, parameters)
+    db_conn.commit()
+    if previous_session:
+        registry = FileSessionRegistry(harness_sessions_dir(home=unit_home))
+        registry.save(
+            SessionRecord(
+                agent_id=agent_id,
+                session_id="existing-target-session",
+                cwd=str(workspace_dir(agent_id, home=unit_home)),
+                model="",
+                created_at="2026-11-30T00:00:00Z",
+                updated_at="2026-11-30T00:00:00Z",
+                harness="codex",
+                generation=1,
+            )
+        )
+    if not activates:
+        with pytest.raises(ExternalPreparationImportRequiredError):
+            await activate_external_preparation(ctx, agent_id)
+        async with preparation_transaction(ctx, agent_id) as store:
+            assert (await store.state()).activation is None
+        return
+    await activate_external_preparation(ctx, agent_id)
+    async with preparation_transaction(ctx, agent_id) as store:
+        state = await store.state()
+        assert store.epoch == 1
+        assert state.activation is not None
+        assert state.activation.source_kind == "first_provider_epoch"
+        assert state.activation.source_id == "codex"
+        assert state.hooks == ()

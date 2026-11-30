@@ -109,9 +109,14 @@ class UnresolvedInput:
     claimed_at: datetime | None
 
 
+type ActivationSource = Literal[
+    "birth", "first_provider_epoch", "prior_epoch", "checkpoint", "empty_history"
+]
+
+
 @dataclass(frozen=True)
 class Activation:
-    source_kind: Literal["birth", "prior_epoch", "checkpoint", "empty_history"]
+    source_kind: ActivationSource
     source_id: str
     unresolved_attempts: tuple[UnresolvedInput, ...] = ()
     source_digest: str | None = None

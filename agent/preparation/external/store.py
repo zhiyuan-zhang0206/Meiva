@@ -109,6 +109,25 @@ class Store:
         )
         return await cur.fetchone() == (True,)
 
+    async def first_provider_epoch(self, harness: str) -> bool:
+        if self.conn is None or self.epoch == 0:
+            return False
+        cur = await self.conn.execute(
+            "SELECT EXISTS (SELECT 1 FROM agent_harness_epochs active "
+            "JOIN agent_harness_epochs birth ON birth.agent_id=active.agent_id "
+            "AND birth.seq=0 AND birth.switched_by='birth' "
+            "WHERE active.agent_id=%s AND active.seq=%s AND active.harness=%s "
+            "AND active.ended_at IS NULL AND active.switched_by IN ('self','user','operator') "
+            "AND active.session_id IS NULL AND active.source_start IS NULL "
+            "AND active.seq=(SELECT count(*) FROM agent_harness_epochs known "
+            "WHERE known.agent_id=active.agent_id AND known.seq<active.seq) "
+            "AND NOT EXISTS (SELECT 1 FROM agent_harness_epochs previous "
+            "WHERE previous.agent_id=active.agent_id AND previous.seq<active.seq "
+            "AND previous.harness=active.harness))",
+            (self.agent_id, self.epoch, harness),
+        )
+        return await cur.fetchone() == (True,)
+
     async def unresolved_attempts(self) -> tuple[UnresolvedInput, ...]:
         if self.conn is None:
             return ()
