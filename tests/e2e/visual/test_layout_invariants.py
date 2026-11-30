@@ -201,6 +201,14 @@ def test_inspector_scrollbar_hover_reveal(
         assert page.evaluate("matchMedia('(hover: hover)').matches")
         panel = page.locator('[data-testid="shared-inspector"]')
         expect(panel).to_be_visible()
+        expect(
+            panel.get_by_role("region", name="Sub-Agents", exact=True).get_by_text("No sub-agents")
+        ).to_be_visible()
+        expect(
+            panel.get_by_role("region", name="Background Shells", exact=True).get_by_role(
+                "link", name="Open shell monitor #1"
+            )
+        ).to_have_attribute("href", "/shell/1/1")
         expect(page.locator('[data-testid="timeline-surface"]')).to_be_visible()
         prefix = os.environ.get("MEIVA_SCROLLBAR_EVIDENCE_PREFIX")
         if prefix:

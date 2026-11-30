@@ -30,7 +30,7 @@ import {
   LivenessSection,
   SchedulesSection,
 } from "./inspector-live-sections";
-import { BackgroundTasksSection } from "./background-tasks-section";
+import { BackgroundWorkSections } from "./background-tasks-section";
 import { useApi } from "@/lib/transport/transport-context";
 
 function matchesInspectWindow(
@@ -111,7 +111,7 @@ export function InspectorPanel({ agentId, onWorkerNavigate }: {
     const section = liveData && scrollRef.current?.querySelector<HTMLElement>(
       `[data-inspector-section="${focusSection}"]`,
     );
-    if (!section && (liveQuery.isPending || liveQuery.fetchStatus !== "idle")) return;
+    if (!section?.querySelector("li") && (liveQuery.isPending || liveQuery.fetchStatus !== "idle")) return;
     section?.focus({ preventScroll: true });
     section?.scrollIntoView({ block: "nearest" });
     useStore.getState().setInspectorFocus(null);
@@ -153,7 +153,7 @@ export function InspectorPanel({ agentId, onWorkerNavigate }: {
             )}
             {liveData && (
               <>
-                <BackgroundTasksSection key={agentId} inspect={liveData} onWorkerNavigate={onWorkerNavigate} />
+                <BackgroundWorkSections key={agentId} inspect={liveData} onWorkerNavigate={onWorkerNavigate} />
                 <SchedulesSection inspect={liveData} />
               </>
             )}

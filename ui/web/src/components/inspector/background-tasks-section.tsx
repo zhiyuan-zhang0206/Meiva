@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, ChevronDown, ChevronRight, ExternalLink, ListTodo, SquareTerminal } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, ExternalLink, SquareTerminal } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useId, useState } from "react";
@@ -17,16 +17,7 @@ import { useWallNow } from "@/lib/transport/transport-context";
 import { MeivaWorkerRow } from "./meiva-worker-row";
 import { BackgroundTaskDetails } from "./background-task-details";
 
-const STATUS_LABEL = {
-  running: "taskRunning",
-  waiting: "taskWaiting",
-  completed: "taskCompleted",
-  failed: "taskFailed",
-  cancelled: "taskCancelled",
-  unknown: "taskUnknown",
-} as const;
-
-export function BackgroundTasksSection({ inspect, onWorkerNavigate }: {
+export function BackgroundWorkSections({ inspect, onWorkerNavigate }: {
   inspect: AgentInspectLive;
   onWorkerNavigate?: () => void;
 }) {
@@ -48,16 +39,17 @@ export function BackgroundTasksSection({ inspect, onWorkerNavigate }: {
       shell_session_id: inspectable ? shell.id : undefined,
     };
   }) : []);
-  if (selected !== undefined && !tasks.some((task) => task.task_id === selected)) {
-    setSelected(undefined);
-  }
   const subagentProbeFailed = work?.subagents_state === "offline";
   const workers = work?.meiva_workers ?? [];
   const activeWorkers = workers.filter((worker) => worker.active)
     .sort((a, b) => Number(b.status === "running") - Number(a.status === "running"));
-  const idleWorkers = workers.filter((worker) => !worker.active);
-  const shells = tasks.filter((task) => task.kind === "shell");
-  const cliSubagents = tasks.filter((task) => task.kind === "subagent");
+  const runningTasks = tasks.filter((task) => task.status === "running");
+  const shells = runningTasks.filter((task) => task.kind === "shell");
+  const cliSubagents = runningTasks.filter((task) => task.kind === "subagent");
+  const subagentCount = activeWorkers.length + cliSubagents.length;
+  if (selected !== undefined && !runningTasks.some((task) => task.task_id === selected)) {
+    setSelected(undefined);
+  }
   const renderTask = (task: BackgroundTask) => (
     <BackgroundTaskRow
       key={task.task_id}
@@ -70,40 +62,33 @@ export function BackgroundTasksSection({ inspect, onWorkerNavigate }: {
   );
 
   return (
-    <Section icon={<ListTodo className="size-3" aria-hidden />} title={t("sectionBackgroundTasks")}>
-      {tasks.length === 0 && workers.length === 0 && shellsAvailable && !subagentProbeFailed && (
-        <p className="text-muted-foreground">{t("noBackgroundTasks")}</p>
-      )}
-      {(workers.length > 0 || cliSubagents.length > 0 || subagentProbeFailed) && (
-        <div data-inspector-section="subagents" role="group" aria-label={t("backgroundSubagents")} tabIndex={-1} className="space-y-1 rounded-sm">
-          <h3 className="font-medium text-muted-foreground">{t("backgroundSubagents")}</h3>
-          {(activeWorkers.length > 0 || cliSubagents.length > 0) && (
-            <ul className="space-y-1">
-              {activeWorkers.map((worker) => <MeivaWorkerRow key={worker.id} worker={worker} now={now} onNavigate={onWorkerNavigate} />)}
-              {cliSubagents.map(renderTask)}
-            </ul>
-          )}
-          {idleWorkers.length > 0 && (
-            <details className="rounded border border-border">
-              <summary className="cursor-pointer px-2 py-1 text-muted-foreground hover:text-foreground">
-                {t("recentIdleWorkers", { count: idleWorkers.length })}
-              </summary>
-              <ul className="space-y-1 px-1 pb-1">
-                {idleWorkers.map((worker) => <MeivaWorkerRow key={worker.id} worker={worker} now={now} onNavigate={onWorkerNavigate} />)}
-              </ul>
-            </details>
-          )}
-          {subagentProbeFailed && <p className="text-muted-foreground">{t("subagentTasksUnavailable")}</p>}
-        </div>
-      )}
-      {(shells.length > 0 || !shellsAvailable) && (
-        <div data-inspector-section="shells" role="group" aria-label={t("backgroundShells")} tabIndex={-1} className="space-y-1 rounded-sm">
-          <h3 className="font-medium text-muted-foreground">{t("backgroundShells")}</h3>
-          {shells.length > 0 && <ul className="space-y-1">{shells.map(renderTask)}</ul>}
-          {!shellsAvailable && <p className="text-muted-foreground">{t("shellTasksUnavailable")}</p>}
-        </div>
-      )}
-    </Section>
+    <>
+      <Section
+        icon={<Bot className="size-3" aria-hidden />}
+        title={t("sectionSubagents")}
+        focusTarget="subagents"
+        badge={String(subagentCount)}
+      >
+        {subagentCount > 0 && (
+          <ul className="space-y-1">
+            {activeWorkers.map((worker) => <MeivaWorkerRow key={worker.id} worker={worker} now={now} onNavigate={onWorkerNavigate} />)}
+            {cliSubagents.map(renderTask)}
+          </ul>
+        )}
+        {subagentProbeFailed && <p className="text-muted-foreground">{t("subagentTasksUnavailable")}</p>}
+        {!subagentProbeFailed && subagentCount === 0 && <p className="text-muted-foreground">{t("noSubagents")}</p>}
+      </Section>
+      <Section
+        icon={<SquareTerminal className="size-3" aria-hidden />}
+        title={t("sectionBackgroundShells")}
+        focusTarget="shells"
+        badge={String(shells.length)}
+      >
+        {shells.length > 0 && <ul className="space-y-1">{shells.map(renderTask)}</ul>}
+        {!shellsAvailable && <p className="text-muted-foreground">{t("shellTasksUnavailable")}</p>}
+        {shellsAvailable && shells.length === 0 && <p className="text-muted-foreground">{t("noBackgroundShells")}</p>}
+      </Section>
+    </>
   );
 }
 
@@ -139,7 +124,7 @@ function BackgroundTaskRow({
         </span>
       </span>
       <span className="shrink-0 text-right text-[10.5px] text-muted-foreground">
-        <span className="block">{t(STATUS_LABEL[task.status])}</span>
+        <span className="block">{t("taskRunning")}</span>
         {duration != null && <span className="font-mono tabular-nums">{formatUptime(duration)}</span>}
       </span>
     </>

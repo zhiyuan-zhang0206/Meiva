@@ -54,7 +54,7 @@ describe("InspectorPanel desktop", () => {
     getAgentInspectStatistics.mockResolvedValue(fixture());
     render(<InspectorPanel agentId={1} />);
 
-    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
     const aside = screen.getByRole("complementary");
     const classes = aside.className.split(" ");
     expect(classes).toContain("flex");
@@ -72,7 +72,7 @@ describe("InspectorPanel desktop", () => {
     getAgentInspectStatistics.mockResolvedValue(fixture());
     render(<InspectorPanel agentId={1} />);
 
-    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
     fireEvent.keyDown(window, { key: "Escape" });
     expect(putSetting).not.toHaveBeenCalled();
   });
@@ -81,7 +81,7 @@ describe("InspectorPanel desktop", () => {
     getAgentInspectStatistics.mockResolvedValue(fixture());
     render(<InspectorPanel agentId={1} />);
 
-    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
     fireEvent.mouseDown(document.body);
     expect(putSetting).not.toHaveBeenCalled();
   });
@@ -104,7 +104,7 @@ describe("InspectorPanel mobile", () => {
     getAgentInspectStatistics.mockResolvedValue(fixture());
     render(<InspectorPanel agentId={1} />);
 
-    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
     const aside = screen.getByRole("complementary");
     expect(aside.className.split(" ")).toEqual(
       expect.arrayContaining(["h-full", "w-full", "flex"]),
@@ -144,7 +144,7 @@ describe("InspectorPanel mobile", () => {
       </>,
     );
 
-    await waitFor(() => expect(screen.getAllByText("Background Tasks")).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText("Background Shells")).toHaveLength(2));
     expect(getAgentInspectStatistics).toHaveBeenCalledOnce();
     expect(getAgentInspectLive).toHaveBeenCalledOnce();
   });
@@ -209,7 +209,7 @@ describe("InspectorPanel manual refresh", () => {
   it("the Activity refresh re-fires only the windowed statistics read", async () => {
     getAgentInspectStatistics.mockResolvedValue(fixture());
     render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
     const statsCallsAfterOpen = getAgentInspectStatistics.mock.calls.length;
     const liveCallsAfterOpen = getAgentInspectLive.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Refresh cost and activity" }));
@@ -258,11 +258,12 @@ describe("InspectorPanel section layout", () => {
       useTimelineStore.getState().applyTokenUsage(109_600, 0, 1_000_000, 374_000, 512_000);
     });
     render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
     await waitFor(() => expect(screen.getByText("Schedules")).toBeTruthy());
     await waitFor(() => expect(screen.getByText("Context")).toBeTruthy());
 
-    const shells = screen.getByText("Background Tasks");
+    const subagents = screen.getByRole("region", { name: "Sub-Agents" });
+    const shells = screen.getByRole("region", { name: "Background Shells" });
     const schedules = screen.getByText("Schedules");
     const liveness = screen.getByText("Liveness");
     const configOverlay = screen.getByText("Configuration");
@@ -271,7 +272,9 @@ describe("InspectorPanel section layout", () => {
     const activity = screen.getByText("Activity");
     const before = (first: Node, second: Node) =>
       first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING;
-    expect(before(runLink, shells)).toBeTruthy();
+    expect(before(runLink, subagents)).toBeTruthy();
+    expect(before(subagents, shells)).toBeTruthy();
+    expect(subagents.parentElement).toBe(shells.parentElement);
     expect(before(shells, schedules)).toBeTruthy();
     expect(before(schedules, liveness)).toBeTruthy();
     expect(before(liveness, configOverlay)).toBeTruthy();

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 import type { BackgroundTask } from "@/lib/contracts/types";
@@ -23,14 +23,18 @@ const shell: BackgroundTask = {
 };
 const child: BackgroundTask = {
   task_id: "subagent:docs", kind: "subagent", label: "Index docs", harness: "codex",
-  status: "completed", inspectable: true,
+  status: "running", inspectable: true,
 };
 
 beforeEach(async () => {
   await setupInspectorTest();
   getAgentInspectLive.mockImplementation((agentId) => Promise.resolve(liveFixture({
     agent_id: agentId,
-    background_work: { tasks: [shell, child], shells_available: true, subagents_state: "available" },
+    background_work: { tasks: [
+      shell, child,
+      { ...shell, task_id: "shell:6", shell_session_id: 6, label: "Closed shell", status: "completed" },
+      { ...child, task_id: "subagent:finished", label: "Finished child", status: "completed" },
+    ], shells_available: true, subagents_state: "available" },
   })));
 });
 afterEach(cleanupInspectorTest);
@@ -46,6 +50,11 @@ it("exposes the shell monitor before opening the requested output preview", asyn
   const childTrigger = screen.getByRole("button", { name: /Index docs/ });
   expect(trigger.closest("[data-inspector-section]")?.getAttribute("data-inspector-section")).toBe("shells");
   expect(childTrigger.closest("[data-inspector-section]")?.getAttribute("data-inspector-section")).toBe("subagents");
+  const shells = within(screen.getByRole("region", { name: "Background Shells" }));
+  expect(shells.getByText("1")).toBeTruthy();
+  expect(shells.getAllByRole("listitem")).toHaveLength(1);
+  expect(screen.queryByText("Closed shell")).toBeNull();
+  expect(screen.queryByText("Finished child")).toBeNull();
   const monitor = screen.getByRole("link", { name: "Open shell monitor #5" });
   expect(monitor.getAttribute("href")).toBe("/shell/1/5");
   expect(monitor.closest("li")).toBe(trigger.closest("li"));
@@ -161,7 +170,7 @@ it("cancels an in-flight child detail when the row is closed", async () => {
 });
 
 it.each(["available", "unsupported", "offline"] as const)(
-  "lists active worker links first and folds recent idle workers with CLI sub-agents %s",
+  "lists only active workers with CLI sub-agents %s",
   async (state) => {
     const worker = {
       id: 12, label: "Draft review", status: "idling" as const, harness: "codex" as const,
@@ -177,9 +186,11 @@ it.each(["available", "unsupported", "offline"] as const)(
 
     const active = await screen.findByRole("link", { name: /#25 · Build checks/ });
     expect(active.getAttribute("href")).toBe("/?agent_id=25");
-    const disclosure = screen.getByText("Recently idle (1)").closest("details");
-    expect(disclosure?.open).toBe(false);
-    expect(disclosure?.querySelector("a")?.getAttribute("href")).toBe("/?agent_id=12");
+    const section = within(screen.getByRole("region", { name: "Sub-Agents" }));
+    const count = state === "available" ? 2 : 1;
+    expect(section.getByText(String(count))).toBeTruthy();
+    expect(section.getAllByRole("listitem")).toHaveLength(count);
+    expect(screen.queryByText(/Draft review/)).toBeNull();
     expect(active.closest("ul")?.firstElementChild).toBe(active.closest("li"));
     expect(screen.queryByRole("button", { name: /Index docs/ }) !== null).toBe(state === "available");
     expect(screen.queryByText("Sub-agent status is unavailable") !== null).toBe(state === "offline");
