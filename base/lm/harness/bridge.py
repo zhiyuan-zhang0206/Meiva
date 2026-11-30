@@ -35,7 +35,6 @@ from base.lm.harness.events import (
     SessionStarted,
     TurnCompleted,
 )
-from base.lm.harness.failure import HarnessClosedError, HarnessNotDeliveredError, HarnessSetupError
 from base.lm.harness.faults import session_recycle_reason
 from base.lm.harness.handoff import (
     ContextRefresh,
@@ -61,6 +60,11 @@ from base.lm.harness.session import (
     InputsNotWrittenError,
     LostBackgroundReporting,
     lost_work_note,
+)
+from base.lm.harness.session.failure import (
+    HarnessClosedError,
+    HarnessNotDeliveredError,
+    HarnessSetupError,
 )
 from base.log import logger
 
@@ -217,15 +221,19 @@ class HarnessBridge:
     def has_unpresented_turn(self) -> bool:
         return self._pump is not None and self._pump.has_unpresented_turn
 
+    @property
+    def auth_retirement_pending(self) -> bool:
+        return self._session is not None and self._session is self._poisoned_session
+
     async def ensure(self) -> HarnessSession:
         if self._close_error is not None:
             raise HarnessClosedError(
                 "the previous harness session could not close"
             ) from self._close_error
         if self._session is not None:
-            if self._session is not self._poisoned_session:
-                return self._session
-            await self._retire(self._session, self._poisoned_reason or "session requires recycle")
+            if self.auth_retirement_pending:
+                raise HarnessClosedError(self._poisoned_reason or "session requires retirement")
+            return self._session
         if self._closed:
             raise HarnessClosedError("this harness bridge is closed")
         handle = base64.urlsafe_b64encode(self._handle_rng.randbytes(32)).rstrip(b"=").decode()
@@ -294,13 +302,7 @@ class HarnessBridge:
         await group.__aexit__(None, None, None)
 
     def _observe(self, event: BridgeEvent) -> None:
-        if (
-            isinstance(event, SessionFailed)
-            and (end := event.stream_end) is not None
-            and end.exit_code is not None
-            and end.generation == self.generation
-        ):
-            self._exit_code = end.exit_code
+        self._observe_session_status(event)
         if isinstance(event, SessionStarted):
             if event.model:
                 self._model = event.model
@@ -325,7 +327,20 @@ class HarnessBridge:
         elif isinstance(event, (InputRejected, InputLost)) and event.key == self._opening_key:
             self._opening_key = None
             self._pending_digests = {}
-        elif isinstance(event, TurnCompleted) and (reason := session_recycle_reason(event)):
+
+    def _observe_session_status(self, event: BridgeEvent) -> None:
+        if (
+            isinstance(event, SessionFailed)
+            and (end := event.stream_end) is not None
+            and end.exit_code is not None
+            and end.generation == self.generation
+        ):
+            self._exit_code = end.exit_code
+        elif (
+            isinstance(event, TurnCompleted)
+            and event.generation in (0, self.generation)
+            and (reason := session_recycle_reason(event))
+        ):
             self._poisoned_session = self._session
             self._poisoned_reason = reason
 
@@ -344,7 +359,8 @@ class HarnessBridge:
     # Watch the session's events from now on. Subscribe before handing anything to the session: the
     # subscription sees only what the pump reads after it exists.
     async def subscribe(self) -> Subscription:
-        await self._ensure_for_delivery()
+        if self._session is None:
+            await self._ensure_for_delivery()
         pump = self._pump
         if pump is None:
             raise HarnessClosedError("this harness bridge is closed")

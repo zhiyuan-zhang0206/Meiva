@@ -61,6 +61,7 @@ from base.lm.harness import (
     AssistantText,
     BridgeEvent,
     EventSubscription,
+    HarnessBridge,
     HarnessClosedError,
     HarnessInput,
     HarnessNotDeliveredError,
@@ -74,9 +75,7 @@ from base.lm.harness import (
     fault_of_event,
 )
 from base.lm.harness.engine import RuntimeSession, TurnEngine
-from base.lm.harness.session.evidence.model import (
-    OutputEvidence,
-)
+from base.lm.harness.session.evidence.model import OutputEvidence
 from base.log import logger
 from base.telemetry.tracing import link_inbox_input
 
@@ -748,6 +747,9 @@ class ForegroundRun:
             await self._submit(inputs, compaction_note=compaction_note)
         except HarnessNotDeliveredError as exc:
             await self._take_back(handed, exc.keys)
+            if isinstance(self._bridge, HarnessBridge) and self._bridge.auth_retirement_pending:
+                self._handoff_after_requeue = True
+                return
             raise
         except (HarnessClosedError, HarnessSetupError, ModelInterruptedError):
             raise

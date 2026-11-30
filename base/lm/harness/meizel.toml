@@ -1,10 +1,10 @@
 exports = ["antigravity", "base_session.py", "bridge.py", "cancel.py", "claude", "codex", "delivery", "engine.py", "faults.py", "handoff.py", "process.py", "registration.py", "registry.py", "session", "tests", "wiring.py"]
 
 [uses]
-"__init__.py" = ["bridge.py", "delivery", "engine.py", "events.py", "failure.py", "faults.py", "handoff.py", "registration.py", "registry.py", "session"]
+"__init__.py" = ["bridge.py", "delivery", "engine.py", "events.py", "faults.py", "handoff.py", "registration.py", "registry.py", "session"]
 "antigravity" = ["base_session.py", "cancel.py", "delivery", "engine.py", "events.py", "handoff.py", "process.py", "registry.py", "session"]
 "base_session.py" = ["delivery", "events.py", "process.py", "registry.py", "session"]
-"bridge.py" = ["base_session.py", "delivery", "engine.py", "events.py", "failure.py", "faults.py", "handoff.py", "process.py", "pump.py", "registration.py", "session"]
+"bridge.py" = ["base_session.py", "delivery", "engine.py", "events.py", "faults.py", "handoff.py", "process.py", "pump.py", "registration.py", "session"]
 "claude" = ["__init__.py", "base_session.py", "cancel.py", "delivery", "events.py", "faults.py", "process.py", "registry.py", "session"]
 "codex" = ["base_session.py", "cancel.py", "delivery", "events.py", "process.py", "registry.py", "session"]
 "cancel.py" = []
@@ -12,13 +12,12 @@ exports = ["antigravity", "base_session.py", "bridge.py", "cancel.py", "claude",
 "engine.py" = ["delivery", "events.py"]
 "pump.py" = ["events.py"]
 "events.py" = []
-"failure.py" = ["engine.py", "events.py", "faults.py"]
 "faults.py" = ["engine.py", "events.py"]
 "handoff.py" = []
 "process.py" = []
 "registration.py" = []
 "registry.py" = ["session"]
-"session" = ["events.py"]
+"session" = ["engine.py", "events.py", "faults.py"]
 "wiring.py" = ["antigravity", "base_session.py", "bridge.py", "claude", "codex", "delivery", "events.py", "handoff.py", "registration.py", "registry.py", "session"]
 "tests" = ["__init__.py", "pump.py", "antigravity", "base_session.py", "cancel.py", "claude", "codex", "delivery", "engine.py", "events.py", "faults.py", "handoff.py", "process.py", "registration.py", "registry.py", "session", "wiring.py"]
 
@@ -26,7 +25,6 @@ exports = ["antigravity", "base_session.py", "bridge.py", "cancel.py", "claude",
 "cancel.py" = "strict"
 "engine.py" = "strict"
 "events.py" = "strict"
-"failure.py" = "strict"
 "faults.py" = "strict"
 "handoff.py" = "strict"
 

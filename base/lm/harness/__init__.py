@@ -53,14 +53,6 @@ from base.lm.harness.events import (
     Usage,
     is_droppable,
 )
-from base.lm.harness.failure import (
-    HarnessClosedError,
-    HarnessNotDeliveredError,
-    HarnessSetupError,
-    HarnessTurnFaultedError,
-    HarnessTurnStalledError,
-    fault_of_event,
-)
 from base.lm.harness.faults import (
     fault_is_quota_exhaustion,
     format_fatal_reason,
@@ -87,6 +79,14 @@ from base.lm.harness.session import (
     BackgroundWork,
     BackgroundWorkReporting,
     encode_items,
+)
+from base.lm.harness.session.failure import (
+    HarnessClosedError,
+    HarnessNotDeliveredError,
+    HarnessSetupError,
+    HarnessTurnFaultedError,
+    HarnessTurnStalledError,
+    fault_of_event,
 )
 
 __all__ = [

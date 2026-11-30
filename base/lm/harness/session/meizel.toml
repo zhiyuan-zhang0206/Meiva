@@ -1,9 +1,10 @@
-exports = ["evidence", "transcript"]
+exports = ["evidence", "failure.py", "transcript"]
 
 [uses]
 "evidence" = ["transcript"]
 "__init__.py" = ["background.py", "turn.py", "vocabulary.py"]
 "background.py" = []
+"failure.py" = []
 "turn.py" = []
 "vocabulary.py" = []
 
@@ -11,5 +12,6 @@ exports = ["evidence", "transcript"]
 "." = "strict"
 "__init__.py" = "strict"
 "background.py" = "strict"
+"failure.py" = "strict"
 "turn.py" = "strict"
 "vocabulary.py" = "strict"

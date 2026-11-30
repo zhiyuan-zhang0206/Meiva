@@ -233,23 +233,21 @@ async def _persist_exit(ctx: MeivaContext, agent_id: int, bridge: TurnEngine) ->
         )
 
 
-async def _finish_harness_abort(
+async def _apply_transport_failure(
     ctx: MeivaContext,
     agent_id: int,
     bridge: TurnEngine,
-    projector: TimelineNotifications,
     run: ForegroundRun,
     exc: HarnessTurnFaultedError | HarnessClosedError | HarnessSetupError,
-) -> HarnessTurnHaltedError | None:
-    halt_reason = _halt_reason(exc)
-    auth_failure = run.hosted and _authentication_rejected(exc)
+    *,
+    auth_failure: bool,
+) -> None:
     auth_target = None
     if auth_failure:
-        halt_reason = HALT_REASON_HARNESS_AUTH
         if isinstance(bridge, HarnessBridge) and isinstance(exc, HarnessTurnFaultedError):
             auth_target = await begin_auth_retirement(ctx, agent_id, bridge, exc.turn_id)
         else:
-            await run.record_halt(reason=halt_reason)
+            await run.record_halt(reason=HALT_REASON_HARNESS_AUTH)
     if not isinstance(exc, HarnessTurnFaultedError) or exc.retire_session:
         reason = (
             exc.retire_reason
@@ -261,6 +259,21 @@ async def _finish_harness_abort(
             await _persist_exit(ctx, agent_id, bridge)
         if auth_target is not None and isinstance(bridge, HarnessBridge):
             await finish_auth_retirement(ctx, agent_id, auth_target, bridge, closed=closed)
+
+
+async def _finish_harness_abort(
+    ctx: MeivaContext,
+    agent_id: int,
+    bridge: TurnEngine,
+    projector: TimelineNotifications,
+    run: ForegroundRun,
+    exc: HarnessTurnFaultedError | HarnessClosedError | HarnessSetupError,
+) -> HarnessTurnHaltedError | None:
+    halt_reason = _halt_reason(exc)
+    auth_failure = run.hosted and _authentication_rejected(exc)
+    await _apply_transport_failure(ctx, agent_id, bridge, run, exc, auth_failure=auth_failure)
+    if auth_failure:
+        halt_reason = HALT_REASON_HARNESS_AUTH
     if halt_reason is not None and not run.protocol.has_delivered_output:
         return await _settle_halted_turn(ctx, agent_id, bridge, projector, run, exc, halt_reason)
 
