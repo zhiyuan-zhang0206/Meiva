@@ -105,7 +105,10 @@ returns visible with `supported: false`. A changed value publishes
 
 `POST /api/agents/{id}/release` forwards to the agent's home runner. Its agent
 host drains the turn, closes the resident runtime, fences existing PTY sessions
-and cancels schedules with `on_owner_terminate: cancel` before reporting success. The agent stays idling with its checkpoint and workspace. `hide` applies
-the visibility change in the same database transaction as schedule cancellation.
+and cancels schedules with `on_owner_terminate: cancel`. The release transaction
+settles pending and claimed inbound rows as `done` with
+`consumed_without_execution: true` and `released: true` in their audit payloads.
+The agent stays idling with its checkpoint, workspace and inbox history. New
+inbound can wake it. `hide` applies the visibility change in the same transaction.
 An optional message is passive and reaches the agent on a later wake. A
 terminated target returns 409.

@@ -70,6 +70,13 @@ async def release_resources(
         if body.hide:
             changed = await set_visibility_async(conn, agent_id, visible=False)
             visibility_supported = changed is not None
+        _ = await conn.execute(
+            "UPDATE inbound_messages SET status = 'done', "
+            "payload = COALESCE(payload, '{}'::jsonb) "
+            "|| jsonb_build_object('consumed_without_execution', true, 'released', true) "
+            "WHERE agent_id = %s AND status IN ('pending', 'claimed')",
+            (agent_id,),
+        )
         if body.message is not None:
             _ = await conn.execute(
                 "INSERT INTO inbound_messages (agent_id, content, kind, source, payload) "

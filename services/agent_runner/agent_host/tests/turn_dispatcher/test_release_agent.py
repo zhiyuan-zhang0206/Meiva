@@ -18,14 +18,12 @@ from ops.rpc_schemas import ReleaseAgentRequest, ReleaseAgentResponse
 from services.agent_runner.agent_host.dispatcher import TurnScheduler
 from services.agent_runner.agent_host.health_routes import release_agent_route
 from services.agent_runner.agent_host.lifecycle.release import release_resources
+from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
 
 
 def _seed(db_conn: psycopg.Connection) -> tuple[int, int]:
     target = agent_row(db_conn)
     existing_chat = insert(db_conn, target)
-    _ = db_conn.execute(
-        "UPDATE inbound_messages SET status = 'done' WHERE id = %s", (existing_chat,)
-    )
     _ = db_conn.execute("UPDATE agents_meta SET session_index = 1 WHERE id = %s", (target,))
     _ = db_conn.execute(
         "ALTER TABLE agents_meta ADD COLUMN display_to_user BOOLEAN NOT NULL DEFAULT TRUE"
@@ -56,8 +54,22 @@ def _check_retained_state(db_conn: psycopg.Connection, target: int, existing_cha
         (target,),
     ).fetchone() == ("Runtime resources released by agent:42. Clean up", "agent:42", "true")
     assert db_conn.execute(
-        "SELECT content FROM inbound_messages WHERE id = %s", (existing_chat,)
-    ).fetchone() == ("durable",)
+        "SELECT content, status, payload->>'consumed_without_execution', payload->>'released' "
+        "FROM inbound_messages WHERE id = %s",
+        (existing_chat,),
+    ).fetchone() == ("durable", "done", "true", "true")
+
+
+async def _wake_for_new_chat(
+    db_conn: psycopg.Connection,
+    pool: AsyncConnectionPool,
+    scheduler: TurnScheduler,
+    target: int,
+) -> None:
+    _ = insert(db_conn, target)
+    wakes = await scan_rows(pool, "claim-test")
+    assert wakes == [target]
+    _ = scheduler.wake(wakes[0])
 
 
 @pytest.mark.usefixtures("pty_service")
@@ -125,9 +137,9 @@ async def test_release_drains_turn_and_reclaims_resources_without_terminating(
         assert answer.killed_shell_ids == [0]
         assert len(answer.cancelled_schedule_ids) == 1
         assert gone(child)
+        assert await scan_rows(aops_pool, "claim-test") == []
         _check_retained_state(db_conn, target, existing_chat)
-        _ = insert(db_conn, target)
-        _ = scheduler.wake(target)
+        await _wake_for_new_chat(db_conn, aops_pool, scheduler, target)
         await asyncio.wait_for(resumed.wait(), timeout=2)
     finally:
         await stop_health_server(server)
@@ -135,3 +147,42 @@ async def test_release_drains_turn_and_reclaims_resources_without_terminating(
         db_conn.rollback()
         _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN display_to_user")
         db_conn.commit()
+
+
+@pytest.mark.usefixtures("pty_service")
+async def test_release_settles_claimed_inbox_before_visibility_expansion(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    event_bus: EventBus,
+    unit_home: Path,
+) -> None:
+    target = agent_row(db_conn)
+    existing_chat = insert(db_conn, target)
+    _ = db_conn.execute(
+        "UPDATE inbound_messages SET status = 'claimed', claimed_at = now(), "
+        "payload = jsonb_build_object('retained', 'original'::text) WHERE id = %s",
+        (existing_chat,),
+    )
+    db_conn.commit()
+
+    answer = await release_resources(
+        target,
+        ReleaseAgentRequest(hide=True),
+        pool=aops_pool,
+        bus=event_bus,
+        machine="claim-test",
+        home=unit_home,
+    )
+
+    assert answer.status == "idling"
+    assert answer.visibility_supported is False
+    assert db_conn.execute(
+        "SELECT content, status, claimed_at IS NOT NULL, payload FROM inbound_messages WHERE id = %s",
+        (existing_chat,),
+    ).fetchone() == (
+        "durable",
+        "done",
+        True,
+        {"retained": "original", "consumed_without_execution": True, "released": True},
+    )
+    assert await scan_rows(aops_pool, "claim-test") == []
