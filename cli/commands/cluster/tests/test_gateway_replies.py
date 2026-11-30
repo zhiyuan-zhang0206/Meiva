@@ -42,8 +42,8 @@ def test_a_pause_names_what_the_machine_is_hidden_from_and_no_rollout() -> None:
 
     assert lines[0] == "runner-a: PAUSED (since 2026-09-27T00:00:00)"
     assert lines[1] == (
-        "  agents terminated via the machine's ops server: 2; "
-        "force-marked in DB (machine unreachable): 1"
+        "  turns interrupted on the paused runner: 2; "
+        "turns fenced in the database (runner unreachable): 1"
     )
     assert "hidden from roster/probe/fan-out/spawn until resumed" in lines[2]
     assert "`meiva cluster resume runner-a`" in lines[2]

@@ -16,7 +16,7 @@ from psycopg.errors import QueryCanceled
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from base.agents.observation.roster import MeivaWorker, read_meiva_workers
-from base.api_contracts.agent_contract import AgentNotFound
+from base.api_contracts.agent_contract import AgentNotFound, AgentStatus
 from base.clock import Clock
 from base.db import Database
 from base.db.rows import query_one
@@ -434,7 +434,7 @@ def get_agent_neighbors(
                 """,
                 (ids,),
             )
-            label_status = {r[0]: (r[1], r[2]) for r in cur.fetchall()}
+            label_status = {r[0]: (r[1], AgentStatus(r[2])) for r in cur.fetchall()}
     neighbors_rows = [
         NeighborRow(
             agent_id=agent,

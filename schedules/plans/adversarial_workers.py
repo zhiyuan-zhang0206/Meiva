@@ -1,7 +1,7 @@
 # meiva:note
 # Which of the batch's workers are done, and which to give up on.
 #
-# The shell reads each worker's phase (and, for an idle one, whether it has produced output) and
+# The shell reads each worker's status (and, for an idle one, whether it has produced output) and
 # asks this module what to do next; it sleeps, interrupts and polls again as told. Known workers
 # are read by id and never found by enumerating the directory; only leftovers from an earlier
 # batch are searched for, by their labels, among live agents.
@@ -12,9 +12,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from enum import Enum
-from typing import assert_never
 
+from base.api_contracts.agent_contract import AgentStatus
 from schedules.plans.directory_plan import ListedAgent
 
 __all__ = [
@@ -22,7 +21,6 @@ __all__ = [
     "Poll",
     "Settled",
     "WaitStep",
-    "WorkerPhase",
     "WorkerRead",
     "child_spawners",
     "leftover_workers",
@@ -31,18 +29,12 @@ __all__ = [
 ]
 
 
-class WorkerPhase(Enum):
-    TERMINATED = "terminated"
-    IDLING = "idling"
-    ACTIVE = "active"
-
-
 # meiva:note
-# One worker as the shell found it. `has_output` is read only for an idling worker (its latest
-# turn text is not empty) and is false for every other phase.
+# One worker as the shell found it. `has_output` records whether an idling worker's latest
+# turn text is nonblank.
 @dataclass(frozen=True)
 class WorkerRead:
-    phase: WorkerPhase
+    status: AgentStatus
     has_output: bool
 
 
@@ -76,15 +68,7 @@ WaitStep = Settled | Poll | GiveUp
 # 2026-35, 2026-08-26). A worker finishes by reporting and ending its turn.
 # meiva:link schedules/docs/adversarial-eval.md
 def worker_done(read: WorkerRead) -> bool:
-    match read.phase:
-        case WorkerPhase.TERMINATED:
-            return True
-        case WorkerPhase.IDLING:
-            return read.has_output
-        case WorkerPhase.ACTIVE:
-            return False
-        case _:
-            assert_never(read.phase)
+    return read.status is AgentStatus.IDLING and read.has_output
 
 
 # meiva:note

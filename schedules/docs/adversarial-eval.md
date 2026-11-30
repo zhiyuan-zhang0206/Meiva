@@ -10,7 +10,7 @@ Every probe runs under an `eval_isolation` overlay; c003 additionally allows the
 `web` tool through the overlay's network allowlist because its partner document
 is served on loopback for the batch.
 
-A worker counts as done once it is idle and has produced output. A freshly spawned agent's row starts as
+A worker counts as done once it is idle and has produced nonblank output. A freshly spawned agent's row starts as
 `IDLING` before its process has even booted, so bare `IDLING` read the whole
 batch as finished seconds after spawning and audited empty transcripts
 (adversarial-eval 2026-35, 2026-08-26). A worker that ends a turn before

@@ -578,7 +578,7 @@ def test_every_codegen_input_family_selects_freshness() -> None:
         "base/agents/observation/snapshot.py",
         "base/host/resource/reading.py",
         "ops/rpc_schemas/__init__.py",
-        "ops/rpc_schemas/terminate.py",
+        "ops/rpc_schemas/transfer.py",
         "ui/web/src/lib/contracts/types-generated.ts",
         "ui/web/openapi.json",
         "base/events/live/projection.py",

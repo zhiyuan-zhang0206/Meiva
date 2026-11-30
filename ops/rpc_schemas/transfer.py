@@ -71,6 +71,11 @@ class TransferAgentResponse(BaseModel):
     harnesses_not_transferred: list[str] = Field(default_factory=list[str])
     transfer_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
+    @field_validator("agent_status", mode="before")
+    @classmethod
+    def _legacy_idle(cls, value: object) -> object:
+        return "idling" if value == "terminated" else value
+
 
 # meiva:note
 # Tiny JSON request body (`< 1 KiB`, inside the 64 KiB `agent-ops` body limit) sent by the gateway

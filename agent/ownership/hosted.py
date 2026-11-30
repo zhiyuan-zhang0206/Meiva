@@ -666,7 +666,7 @@ async def stamp_turn_fatal(
         applied = await cur.fetchone() is not None
     if applied:
         logger.info(
-            "hosted turn crashed — corpse marked for the reaper",
+            "hosted turn crashed — fatal timestamp recorded",
             event="host_turn_corpse_marked",
             agent_id=incarnation.agent_id,
             reason=sanitized,
@@ -675,7 +675,7 @@ async def stamp_turn_fatal(
 
 
 # meiva:note
-# Whether this agent's last hosted turn died and no completed turn has cleared the corpse marker
+# Whether this agent's last hosted turn died and no completed turn has cleared the fatal marker
 # since. A restart the exiting host wrote for a turn the process's death cut short reads it: the
 # next host takes that restart as an idle agent's, so the marker is the only durable record that
 # the turn was unfinished.
@@ -691,7 +691,7 @@ async def turn_crash_marked(pool: AsyncPool, agent_id: int) -> bool:
 
 
 # meiva:note
-# Close one hosted turn: stamp the corpse marker first, then settle.
+# Close one hosted turn: stamp the fatal marker first, then settle.
 #
 # The stamp is best-effort and independent of settlement (which may be
 # blocked by unsettled resources): the death evidence must land even when
@@ -717,7 +717,7 @@ async def settle_and_stamp_turn(
             stamp = await stamp_turn_fatal(pool, incarnation, reason=fatal_reason)
         except Exception:
             logger.opt(exception=True).warning(
-                "corpse marker stamp failed — the row stays alive-"
+                "fatal marker stamp failed — the row stays alive-"
                 "looking until a later stamp or a completed turn",
                 event="corpse_stamp_failed",
                 agent_id=incarnation.agent_id,

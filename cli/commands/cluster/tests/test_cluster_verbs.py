@@ -168,7 +168,10 @@ def test_pausing_posts_the_reason_and_prints_what_the_gateway_did(
     assert seen.body == {"reason": "disk swap"}
     out = capsys.readouterr().out
     assert "runner-a: PAUSED (since 2026-09-27T00:00:00) — disk swap" in out
-    assert "terminated via the machine's ops server: 3" in out
+    assert (
+        "turns interrupted on the paused runner: 3; "
+        "turns fenced in the database (runner unreachable): 1"
+    ) in out
 
 
 def test_pausing_without_a_reason_sends_an_empty_one(capsys: pytest.CaptureFixture[str]) -> None:

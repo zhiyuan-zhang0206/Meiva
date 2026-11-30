@@ -220,7 +220,9 @@ class TestRestart:
         assert resp.status_code == 200
         assert inbound_rows(db_conn, agent_id) == [("Zhiyuan reloading skill", "restart", "user")]
 
-    def test_restart_queues_config_overlay_for_the_host(self, db_conn: psycopg.Connection) -> None:
+    def test_restart_merges_config_overlay_and_records_it_in_the_inbound(
+        self, db_conn: psycopg.Connection
+    ) -> None:
         with gateway_test_client() as client:
             agent_id = spawn_via_http(client, {}).json()["id"]
             with db_conn.cursor() as cur:
@@ -240,15 +242,13 @@ class TestRestart:
         assert resp.status_code == 200
         with db_conn.cursor() as cur:
             cur.execute("SELECT config_overlay FROM agents_meta WHERE id = %s", (agent_id,))
-            assert cur.fetchone() == ({"reasoning_effort": "low"},)
+            assert cur.fetchone() == ({"reasoning_effort": "medium", "llm_model": "gpt-5.6-sol"},)
             cur.execute(
                 "SELECT payload FROM inbound_messages WHERE agent_id = %s AND kind = 'restart'",
                 (agent_id,),
             )
-            row = cur.fetchone()
-            assert row is not None
-            assert restart_transition_of(row[0]) == RestartTransition(
-                "meiva", {"llm_model": "gpt-5.6-sol", "reasoning_effort": "medium"}
+            assert cur.fetchone() == (
+                {"config_overlay": {"llm_model": "gpt-5.6-sol", "reasoning_effort": "medium"}},
             )
 
     def test_restart_settles_withdrawn_model_before_storing(
@@ -259,10 +259,6 @@ class TestRestart:
         model, catalog = withdrawn_model
         with gateway_test_client(catalog=catalog) as client:
             agent_id = spawn_via_http(client, {}).json()["id"]
-            before = db_conn.execute(
-                "SELECT config_overlay FROM agents_meta WHERE id=%s", (agent_id,)
-            ).fetchone()
-            db_conn.commit()
             resp = client.post(
                 f"/api/agents/{agent_id}/restart",
                 json={
@@ -273,19 +269,17 @@ class TestRestart:
         assert resp.status_code == 200, resp.text
         with db_conn.cursor() as cur:
             cur.execute("SELECT config_overlay FROM agents_meta WHERE id = %s", (agent_id,))
-            assert cur.fetchone() == before
+            assert cur.fetchone() == ({"llm_model": "deepseek-flash", "reasoning_effort": "max"},)
             cur.execute(
                 "SELECT payload FROM inbound_messages WHERE agent_id = %s AND kind = 'restart'",
                 (agent_id,),
             )
-            row = cur.fetchone()
-            assert row is not None
-            assert restart_transition_of(row[0]) == RestartTransition(
-                "meiva", {"llm_model": "deepseek-flash", "reasoning_effort": "max"}
+            assert cur.fetchone() == (
+                {"config_overlay": {"llm_model": "deepseek-flash", "reasoning_effort": "max"}},
             )
 
     @pytest.mark.parametrize("config_overlay", [None, {}])
-    def test_restart_empty_config_overlay_leaves_stored_values_untouched(
+    def test_restart_empty_config_overlay_keeps_legacy_restart_shape(
         self, db_conn: psycopg.Connection, config_overlay: dict[str, object] | None
     ) -> None:
         with gateway_test_client() as client:
@@ -309,9 +303,7 @@ class TestRestart:
                 "SELECT payload FROM inbound_messages WHERE agent_id = %s AND kind = 'restart'",
                 (agent_id,),
             )
-            row = cur.fetchone()
-            assert row is not None
-            assert restart_transition_of(row[0]) == RestartTransition("meiva", {})
+            assert cur.fetchone() == (None,)
 
     def test_restart_invalid_config_overlay_is_rejected_before_enqueue(
         self, db_conn: psycopg.Connection

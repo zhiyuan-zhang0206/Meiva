@@ -117,7 +117,7 @@ def test_the_agent_count_is_this_machines_retained_identities(db_conn: psycopg.C
         ("other-host", "idling"),
     )
 
-    assert count_local_agents(db_conn, local_machine="count-host") == 3
+    assert count_local_agents(db_conn, local_machine="count-host") == 4
 
 
 def test_a_snapshot_read_borrows_one_connection_for_the_count_and_the_schema(

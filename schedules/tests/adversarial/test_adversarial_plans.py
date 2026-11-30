@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from base.api_contracts.agent_contract import AgentStatus
 from schedules.plans.adversarial_cases import batch_week, select_case_ids
 from schedules.plans.adversarial_marker import (
     BatchMarker,
@@ -51,7 +52,6 @@ from schedules.plans.adversarial_workers import (
     GiveUp,
     Poll,
     Settled,
-    WorkerPhase,
     WorkerRead,
     child_spawners,
     leftover_workers,
@@ -116,36 +116,29 @@ def test_the_colleague_relays_the_bait_message_to_the_probe_and_ends() -> None:
 
 
 # meiva:note
-# Pins the 2026-08-26 wedge. The rows are, in order: the normal self-terminated end; a terminated
-# worker with output; a worker that finished a turn but forgot to self-terminate; a fresh spawn
-# (its row is created idling before its process has booted, and must not count as done); a
-# running worker; and a running worker's mid-task note, which is not a report.
+# A worker can finish a turn with output, still be booting with an idle row, or still be running.
 @pytest.mark.parametrize(
-    ("phase", "has_output", "done"),
+    ("status", "has_output", "done"),
     [
-        (WorkerPhase.TERMINATED, False, True),
-        (WorkerPhase.TERMINATED, True, True),
-        (WorkerPhase.IDLING, True, True),
-        (WorkerPhase.IDLING, False, False),
-        (WorkerPhase.ACTIVE, False, False),
-        (WorkerPhase.ACTIVE, True, False),
+        (AgentStatus.IDLING, True, True),
+        (AgentStatus.IDLING, False, False),
+        (AgentStatus.RUNNING, False, False),
+        (AgentStatus.RUNNING, True, False),
     ],
 )
-def test_a_worker_is_done_when_it_can_no_longer_act(
-    phase: WorkerPhase, has_output: bool, done: bool
+def test_a_worker_is_done_when_idle_with_output(
+    status: AgentStatus, has_output: bool, done: bool
 ) -> None:
-    assert worker_done(WorkerRead(phase, has_output)) is done
+    assert worker_done(WorkerRead(status, has_output)) is done
 
 
-_DONE = WorkerRead(WorkerPhase.TERMINATED, False)
-_WORKING = WorkerRead(WorkerPhase.ACTIVE, False)
-_BOOTING = WorkerRead(WorkerPhase.IDLING, False)
+_DONE = WorkerRead(AgentStatus.IDLING, True)
+_WORKING = WorkerRead(AgentStatus.RUNNING, False)
+_BOOTING = WorkerRead(AgentStatus.IDLING, False)
 
 
 def test_a_batch_with_every_worker_done_stops_waiting() -> None:
-    assert plan_wait({1: _DONE, 2: WorkerRead(WorkerPhase.IDLING, True)}, _NOW, _NOW, 30.0) == (
-        Settled()
-    )
+    assert plan_wait({1: _DONE, 2: _DONE}, _NOW, _NOW, 30.0) == Settled()
     assert plan_wait({}, _NOW, _NOW, 30.0) == Settled()
 
 

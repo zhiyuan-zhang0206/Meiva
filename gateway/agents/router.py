@@ -16,7 +16,7 @@ from base.agents.incarnation.visibility import (
 from base.agents.labels import publish_label_updated
 from base.agents.observation import roster
 from base.agents.observation import snapshot as snapshot_module
-from base.api_contracts.agent_contract import AgentNotFound
+from base.api_contracts.agent_contract import AgentNotFound, AgentStatus
 from base.db.rows import IdRow, query_one
 from base.db.transaction import write_transaction
 from base.events.live.announce import publish_agent_updated
@@ -314,7 +314,7 @@ def get_agent_born_chain(agent_id: int, request: Request) -> BornChainResponse:
                 """,
                 (ids,),
             )
-            detail = {r[0]: (r[1], r[2], r[3]) for r in cur.fetchall()}
+            detail = {r[0]: (r[1], AgentStatus(r[2]), r[3]) for r in cur.fetchall()}
     return BornChainResponse(
         ancestors=[
             BornChainRow(
