@@ -385,6 +385,7 @@ async def run_external_turn(
         projector,
         state,
         event_publisher,
+        session_id=session_id,
         check_completed_record=partial(_completed_record_error, ctx, agent_id, session_id),
         stall_seconds=ctx.require_agent().read("agent", "harness_turn_stall_seconds"),
         keys_with_recorded_output=recorded_output,

@@ -66,13 +66,10 @@ async def stage_turn_usage(
 
 
 async def stage_open_usage(
-    ctx: MeivaContext, agent_id: int, model: str | None, event: TurnStarted
+    ctx: MeivaContext, agent_id: int, model: str | None, event: TurnStarted, session_id: str | None
 ) -> None:
-    stage, bridge = ctx.stage_external_usage, ctx.harness_bridge
-    if stage is None or bridge is None or event.generation <= 0:
-        return
-    session_id = bridge.session_id
-    if session_id is None:
+    stage = ctx.stage_external_usage
+    if stage is None or session_id is None or event.generation <= 0:
         return
     pricing_model = _turn_pricing_model(ctx, model)
     identity = _usage_identity(ctx, agent_id, session_id, event.generation, event.turn_id)

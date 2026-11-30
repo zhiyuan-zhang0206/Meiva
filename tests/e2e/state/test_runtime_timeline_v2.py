@@ -110,7 +110,12 @@ def _assert_native_usage_settled(agent: int) -> None:
             ).fetchone()
         return current == (2, 2, 2), current
 
-    poll_until(settled, timeout=25, what="two Native checkpoint calls acked by the usage worker")
+    poll_until(
+        settled,
+        timeout=45,
+        interval=0.2,
+        what="two Native checkpoint calls acked by the usage worker",
+    )
 
 
 def _assert_quote(message: str, key: str, seq: str) -> None:

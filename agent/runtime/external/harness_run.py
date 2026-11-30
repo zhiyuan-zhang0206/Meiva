@@ -11,15 +11,11 @@ from psycopg_pool import PoolTimeout
 from agent.db import ClaimedInbound
 from agent.preparation.external import record_external_assistant_reply
 from agent.runtime.control import ModelInterruptedError
+from agent.runtime.external import harness_activity
 from agent.runtime.external.continuations import (
     ContinuationWork,
     dispatch_continuation,
     record_continuation_receipt,
-)
-from agent.runtime.external.harness_activity import (
-    stage_fault_usage,
-    stage_open_usage,
-    stage_turn_usage,
 )
 from agent.runtime.external.harness_foreground import (
     Commit,
@@ -103,6 +99,7 @@ class ForegroundRun:
         state: ForegroundInput,
         publisher: AgentEventPublisher,
         *,
+        session_id: Callable[[], str | None],
         check_completed_record: Callable[[], Awaitable[HarnessSetupError | None]],
         stall_seconds: float,
         keys_with_recorded_output: Callable[[Sequence[str]], Awaitable[frozenset[str]]]
@@ -116,6 +113,7 @@ class ForegroundRun:
         self._agent_id = agent_id
         self._bridge = bridge
         self._projector = projector
+        self._session_id = session_id
         self._check_completed_record = check_completed_record
         self._recovery = DeliveryRecovery(
             ctx,
@@ -360,7 +358,9 @@ class ForegroundRun:
             )
             return
         if (fault := fault_of_event(self._ctx.harness, event)) is not None:
-            await stage_fault_usage(self._ctx, self._agent_id, self._bridge.model, fault)
+            await harness_activity.stage_fault_usage(
+                self._ctx, self._agent_id, self._bridge.model, fault
+            )
             raise fault
         settlements = self._advance_foreground(event)
         if self.protocol.observe(event):
@@ -368,7 +368,10 @@ class ForegroundRun:
         match event:
             case TurnStarted(turn_id=turn_id, keys=keys):
                 self._reply_watermarks.opening[turn_id] = frozenset(keys)
-                await stage_open_usage(self._ctx, self._agent_id, self._bridge.model, event)
+                if self._ctx.stage_external_usage is not None:
+                    await harness_activity.stage_open_usage(
+                        self._ctx, self._agent_id, self._bridge.model, event, self._session_id()
+                    )
             case AssistantText(turn_id=turn_id, text=text):
                 await self._on_assistant_text(turn_id, text)
             case InputInContext(key=key, turn_id=turn_id):
@@ -403,7 +406,9 @@ class ForegroundRun:
         if turn.text.strip() and not turn.is_error:
             await self._record_assistant_reply()
         try:
-            await stage_turn_usage(self._ctx, self._agent_id, self._bridge.model, turn)
+            await harness_activity.stage_turn_usage(
+                self._ctx, self._agent_id, self._bridge.model, turn
+            )
         finally:
             self._projector.post(
                 partial(
