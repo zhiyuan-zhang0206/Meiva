@@ -2,6 +2,7 @@ import json
 from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
@@ -13,7 +14,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.hosted import admit_hosted_runtime
-from agent.runtime.external.harness_activity import stage_turn_usage
+from agent.runtime.external.harness_activity import TurnUsage, stage_turn_usage
 from base.agents.context import MeivaContext
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.usage import (
@@ -28,11 +29,11 @@ from base.api_contracts.usage import (
     UsageLedgerEntry,
     UsageReceiptSubmitter,
 )
-from base.clock.tests.fakes import system_clock
+from base.clock.tests.fakes import clock_at, system_clock
 from base.db import Database
 from base.db.usage_ledger import read_usage_row, usage_writer
 from base.lm.catalog import CatalogBuilder, ModelCatalog
-from base.lm.harness import Usage
+from base.lm.harness import TurnOrigin, TurnStarted, Usage
 from base.lm.harness.engine import HarnessTurn
 from base.lm.pricing.archive import load_archive
 from base.lm.pricing.usage_snapshot import UsagePricing
@@ -387,3 +388,183 @@ async def test_only_compatibility_can_write_legacy_sqlite_receipt(
     ).fetchone() == (0,)
     assert len(spool.pending(after=0, limit=1)) == (0 if fenced else 1)
     assert ledger_count(db_conn, case.agent) == 0
+
+
+@pytest.mark.parametrize("harness", ["codex", "antigravity", "claude_code"])
+@pytest.mark.parametrize("lose_callback", [False, True], ids=["live", "restart"])
+async def test_multistep_recovery_matches_terminal_callback(
+    harness: str,
+    lose_callback: bool,
+    aops_pool: AsyncConnectionPool,
+    db_conn: psycopg.Connection,
+    database: Database,
+    model_catalog: ModelCatalog,
+    tmp_path: Path,
+) -> None:
+    case = await create_usage_case(harness, db_conn, aops_pool, database)
+    path = tmp_path / "parent.jsonl"
+    _, opening = provider_turn_open(harness, "turn-2")
+    _ = path.write_text(_lines(opening))
+    scanner = await _scanner(aops_pool, case, path)
+    ledger = UsageLedger(
+        usage_writer(database.connect),
+        lambda: USAGE_MACHINE,
+        USAGE_CLUSTER,
+        lambda: uuid4().hex,
+    )
+    original = usage_entry(case, 0)
+    now = original.occurred_at
+    ctx = MeivaContext(
+        harness=Harness(harness),
+        catalog=replace(model_catalog, usage_ledger=lambda: ledger),
+        clock_factory=lambda: clock_at(now),
+        stage_external_usage=partial(stage_external_usage, aops_pool, case.incarnation),
+    )
+    usage = TurnUsage(ctx, case.agent, lambda: USAGE_MODEL, lambda: PROVIDER_SESSION)
+    await usage.opened(
+        TurnStarted(
+            "turn-2",
+            TurnOrigin.INPUT,
+            ("turn-2",),
+            7,
+            provider_turn_id="turn-2" if harness == "codex" else None,
+        )
+    )
+    (first,) = await scanner.prepare(case.incarnation, USAGE_MACHINE)
+    assert await scanner.store.seal(case.incarnation, first, uuid4(), reduce=reduce_without_effects)
+
+    with path.open("a") as stream:
+        _ = stream.write(_lines(*_multistep_rows(harness)))
+
+    steps = (Usage(201, 17), Usage(850, 13))
+    aggregate = sum(steps, Usage())
+    claude = harness == "claude_code"
+    units = ((aggregate, 2),) if claude else tuple((step, 1) for step in steps)
+    now += timedelta(minutes=1)
+    if not lose_callback:
+        await usage.finished(
+            HarnessTurn(
+                "turn-2",
+                "done",
+                aggregate,
+                None,
+                "success",
+                False,
+                False,
+                num_turns=2,
+                steps=() if claude else steps,
+                session_id=PROVIDER_SESSION,
+                generation=7,
+            )
+        )
+
+    (second,) = await scanner.prepare(case.incarnation, USAGE_MACHINE)
+    assert await scanner.store.seal(
+        case.incarnation, second, uuid4(), reduce=reduce_without_effects
+    )
+    await _settle_after_restart(
+        case,
+        aops_pool,
+        db_conn,
+        database,
+        ledger,
+        before_recovery=1 if lose_callback else len(units),
+    )
+    _assert_multistep_ledger(case, db_conn, database, ledger, model_catalog, units)
+
+
+async def _settle_after_restart(
+    case: UsageCase,
+    aops_pool: AsyncConnectionPool,
+    db_conn: psycopg.Connection,
+    database: Database,
+    ledger: UsageLedger,
+    *,
+    before_recovery: int,
+) -> None:
+    assert ledger_count(db_conn, case.agent) == 0
+    successor = await admit_hosted_runtime(
+        aops_pool, case.agent, USAGE_MACHINE, uuid4(), db=database
+    )
+    assert successor is not None and successor.write_lease != case.incarnation.write_lease
+
+    read = partial(read_usage_row, database.connect)
+    settle = UsageSettlement(read, ledger.write_usage_row, USAGE_CLUSTER)
+    async with database.async_pool(AsyncConnectionPool, min_size=0, max_size=1, timeout=2) as pool:
+        initial = usage_effects(db_conn, case.agent)
+        assert len(initial) == before_recovery
+        assert await reconcile_usage_effect(pool, settle, initial[0])
+        db_conn.commit()
+        for effect in usage_effects(db_conn, case.agent):
+            assert await reconcile_usage_effect(pool, settle, effect)
+            assert await reconcile_usage_effect(pool, settle, effect)
+
+
+def _assert_multistep_ledger(
+    case: UsageCase,
+    db_conn: psycopg.Connection,
+    database: Database,
+    ledger: UsageLedger,
+    model_catalog: ModelCatalog,
+    units: tuple[tuple[Usage, int], ...],
+) -> None:
+    original = usage_entry(case, 0)
+    assert ledger_count(db_conn, case.agent) == len(units)
+    price = UsagePricing.capture(
+        USAGE_MODEL, model_catalog.prices, ledger, original.occurred_at, original.occurred_at
+    )
+    for index, (step, calls) in enumerate(units):
+        expected = price.apply(
+            replace(
+                usage_entry(case, index),
+                requested_model=None,
+                provider=None,
+                provider_request_id=None,
+                calls=calls,
+                tokens_reasoning=0,
+                cache_read=None,
+                tokens_in=step.input_tokens,
+                tokens_out=step.output_tokens,
+            )
+        )
+        assert read_usage_row(database.connect, case.call(index)) == expected
+    assert db_conn.execute(
+        "SELECT last_no,contiguous_acked FROM agent_runtime_effect_cursors "
+        "WHERE agent_id=%s AND kind='usage'",
+        (case.agent,),
+    ).fetchone() == (len(units), len(units))
+
+
+def _multistep_rows(harness: str) -> tuple[dict[str, object], ...]:
+    terminal = _terminal_rows(harness, metered=True)
+    first_step: dict[str, object]
+    if harness == "codex":
+        first_step = {
+            **terminal[0],
+            "payload": {
+                "turn_id": "turn-2",
+                "response_id": "earlier-model-call",
+                "usage": {"input_tokens": 201, "output_tokens": 17},
+            },
+        }
+    elif harness == "claude_code":
+        first_step = {
+            **terminal[0],
+            "uuid": "earlier-reply",
+            "message": {
+                "role": "assistant",
+                "model": USAGE_MODEL,
+                "content": [{"type": "text", "text": "calling tool"}],
+                "id": "earlier-model-call",
+                "stop_reason": "tool_use",
+                "usage": {"input_tokens": 201, "output_tokens": 17},
+            },
+        }
+    else:
+        first_step = {
+            **terminal[0],
+            "input_tokens": 201,
+            "output_tokens": 17,
+            "tool_calls": [{"name": "document_lookup", "args": {}}],
+        }
+    return (first_step, *terminal)

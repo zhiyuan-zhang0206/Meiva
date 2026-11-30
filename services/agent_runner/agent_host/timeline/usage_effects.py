@@ -4,19 +4,33 @@ from dataclasses import dataclass, replace
 from functools import partial
 from uuid import UUID
 
+from psycopg import AsyncConnection
 from psycopg import Error as DatabaseError
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
-from base.agents.runtime_events.model import MAX_SEAL_EFFECTS, EffectKind, TimelineConflictError
-from base.agents.runtime_events.store import acknowledge
+from base.agents.runtime_events.model import (
+    MAX_SEAL_EFFECTS,
+    EffectIntent,
+    EffectKind,
+    TimelineConflictError,
+)
+from base.agents.runtime_events.store import acknowledge, append_usage_effects
 from base.agents.runtime_events.usage import (
     StagedUsage,
+    UsageOrigin,
     fetch_receipt,
+    freeze_usage,
     resolve_receipt,
+    seal_recovered_receipt,
     usage_schema,
 )
-from base.api_contracts.usage import UsageEvidenceStatus, UsageLedgerEntry, UsageLedgerWriteError
+from base.api_contracts.usage import (
+    UsageEvidence,
+    UsageEvidenceStatus,
+    UsageLedgerEntry,
+    UsageLedgerWriteError,
+)
 from base.db import Database
 from base.db.rows import aquery_all
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
@@ -122,10 +136,11 @@ async def _recover_receipt(
     if result is RecoveryStatus.MISSING:
         resolved = replace(receipt, status=UsageEvidenceStatus.MISSING.value)
     else:
-        if not _original_call(receipt, result, result.cluster):
+        entry = result[0]
+        if not _original_call(receipt, entry, entry.cluster):
             raise TimelineConflictError("Recovered usage belongs to a different call")
-        status = UsageEvidenceStatus.COMPLETE if result.complete else UsageEvidenceStatus.PARTIAL
-        resolved = replace(receipt, status=status.value, payload=encode_receipt(result))
+        status = UsageEvidenceStatus.COMPLETE if entry.complete else UsageEvidenceStatus.PARTIAL
+        resolved = replace(receipt, status=status.value, payload=encode_receipt(entry))
     async with async_write_transaction(pool) as conn:
         saved = await resolve_receipt(conn, resolved)
         if saved.status == UsageEvidenceStatus.MISSING:
@@ -137,7 +152,31 @@ async def _recover_receipt(
                 """,
                 (effect.agent_id, effect.effect_no, effect.receipt_digest),
             )
+        elif saved.payload is not None and isinstance(result, tuple):
+            await _append_recovered_steps(conn, saved, result[1:])
     return saved
+
+
+async def _append_recovered_steps[Row](
+    conn: AsyncConnection[Row], original: StagedUsage, entries: tuple[UsageLedgerEntry, ...]
+) -> None:
+    origin = UsageOrigin(
+        original.agent_id,
+        original.epoch,
+        original.harness,
+        original.session_id,
+        original.generation,
+        original.turn_id,
+    )
+    intents: list[EffectIntent] = []
+    for entry in entries:
+        evidence = UsageEvidence(entry.call_id, entry.model, UsageEvidenceStatus.COMPLETE, entry)
+        receipt = freeze_usage(
+            origin, evidence, record_key=original.record_key, pricing=original.pricing
+        )
+        if (intent := await seal_recovered_receipt(conn, original, receipt)) is not None:
+            intents.append(intent)
+    await append_usage_effects(conn, origin.agent_id, tuple(intents))
 
 
 async def _pending_usage(

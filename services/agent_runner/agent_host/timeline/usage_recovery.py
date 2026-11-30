@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from uuid import UUID
@@ -40,7 +40,7 @@ class RecoveryStatus(Enum):
     MISSING = "missing"
 
 
-type UsageRecovery = UsageLedgerEntry | RecoveryStatus
+type UsageRecovery = tuple[UsageLedgerEntry, ...] | RecoveryStatus
 _RECORD_REPLAY = ReadBudget(MAX_BLOCK_BYTES, 4096, MAX_BLOCK_BYTES)
 
 
@@ -69,7 +69,8 @@ async def recover_usage(
         return await _external_usage(pool, receipt)
     if checkpoint is None or receipt.pricing is None:
         return RecoveryStatus.MISSING
-    return await asyncio.to_thread(checkpoint, receipt) or RecoveryStatus.MISSING
+    recovered = await asyncio.to_thread(checkpoint, receipt)
+    return (recovered,) if recovered is not None else RecoveryStatus.MISSING
 
 
 def read_checkpoint_usage(
@@ -119,12 +120,19 @@ async def _external_usage(pool: AsyncConnectionSource, receipt: StagedUsage) -> 
     report = read_provider_usage(receipt.harness, rows)
     if not report.closed:
         return RecoveryStatus.MISSING if source.retired or more else RecoveryStatus.WAITING
-    suffix = receipt.business_key.rsplit(":", 1)[-1]
+    prefix, _, suffix = receipt.business_key.rpartition(":")
     index = int(suffix) if suffix.isascii() and suffix.isdecimal() else -1
     if not 0 <= index < len(report.units) or receipt.pricing is None:
         return RecoveryStatus.MISSING
+    price = UsagePricing.decode(receipt.pricing)
+    # meiva:link base/lm/usage/README.md
+    if index == 0:
+        return tuple(
+            _external_entry(replace(receipt, business_key=f"{prefix}:{step}"), price, tokens, calls)
+            for step, (tokens, calls) in enumerate(report.units)
+        )
     tokens, calls = report.units[index]
-    return _external_entry(receipt, UsagePricing.decode(receipt.pricing), tokens, calls)
+    return (_external_entry(receipt, price, tokens, calls),)
 
 
 async def _verified_rows(
@@ -182,8 +190,8 @@ def _external_entry(
             billing=harness_billing_of_source(receipt.harness).value,
             usage_kind="agent",
             model=receipt.model,
-            requested_model=receipt.model,
-            provider=vendor,
+            requested_model=None,
+            provider=price.provider,
             provider_request_id=None,
             calls=calls,
             complete=True,

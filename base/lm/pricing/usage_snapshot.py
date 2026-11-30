@@ -18,6 +18,7 @@ class UsagePricing:
     model: str
     price: ModelPrice | None
     plugin_price: bool
+    provider: str | None = None
 
     @classmethod
     def capture(

@@ -295,3 +295,24 @@ async def seal_external_receipts[Row](
     return tuple(
         row.intent() for row in sorted(rows, key=lambda row: (row.turn_id, row.business_key))
     )
+
+
+async def seal_recovered_receipt[Row](
+    conn: AsyncConnection[Row], original: StagedUsage, receipt: StagedUsage
+) -> EffectIntent | None:
+    stored = await stage_receipt(conn, receipt)
+    attached = await conn.execute(
+        """
+        UPDATE agent_runtime_usage_receipts child
+        SET binding_id=parent.binding_id,seal_id=parent.seal_id,record_start=parent.record_start
+        FROM agent_runtime_usage_receipts parent
+        WHERE child.receipt_id=%s AND child.seal_id IS NULL
+          AND parent.receipt_id=%s AND parent.seal_id IS NOT NULL
+          AND (child.agent_id,child.epoch,child.harness,child.session_id,child.generation,child.turn_id,
+               child.record_key,child.pricing)
+            = (parent.agent_id,parent.epoch,parent.harness,parent.session_id,parent.generation,
+               parent.turn_id,parent.record_key,parent.pricing)
+        """,
+        (stored.receipt_id, original.receipt_id),
+    )
+    return stored.intent() if attached.rowcount else None

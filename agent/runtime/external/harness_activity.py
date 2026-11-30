@@ -24,7 +24,7 @@ from base.lm.harness import HarnessTurnFaultedError, TurnOrigin, TurnStarted, Us
 from base.lm.harness.engine import HarnessTurn
 from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
 from base.lm.pricing.usage_snapshot import UsagePricing
-from base.lm.usage import UsageFields
+from base.lm.usage import UsageFields, vendor_of_model
 from base.lm.usage.receipt import log_receipted_usage_fields
 from base.log import logger
 
@@ -101,7 +101,10 @@ class TurnUsage:
         ledger = catalog.usage_ledger() if catalog.usage_ledger is not None else None
         now = self._ctx.require_clock().now()
         pricing = (
-            UsagePricing.capture(model, catalog.prices, ledger, now, now).encode()
+            replace(
+                UsagePricing.capture(model, catalog.prices, ledger, now, now),
+                provider=vendor_of_model(model, catalog=catalog),
+            ).encode()
             if ledger is not None
             else None
         )

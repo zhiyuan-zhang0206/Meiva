@@ -164,7 +164,14 @@ async def _stage_turn[Row](
             and evidence.entry is not None
             and snapshot.model == evidence.entry.model
         ):
-            booked = replace(evidence, entry=snapshot.apply(evidence.entry))
+            entry = replace(
+                evidence.entry,
+                occurred_at=snapshot.occurred_at,
+                machine=snapshot.machine,
+                cluster=snapshot.cluster,
+                provider=snapshot.provider,
+            )
+            booked = replace(evidence, entry=snapshot.apply(entry))
         frozen = freeze_usage(origin, booked, record_key=record_key, pricing=pricing)
         _ = await stage_receipt(conn, frozen)
 
