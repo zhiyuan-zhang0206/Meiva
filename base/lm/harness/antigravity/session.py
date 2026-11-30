@@ -15,6 +15,7 @@ from base.lm.harness.antigravity.foreground import (
     ToolUpdates,
     confirm_background_wait,
     observe_foreground_stall,
+    unwritten,
 )
 from base.lm.harness.antigravity.mapping import (
     IdleReplies,
@@ -224,12 +225,12 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         try:
             await self._deliver_batch(batch, prepare)
         except SessionClosedError as exc:
-            unwritten = frozenset(entry.key for entry in batch if self._unwritten(entry.key))
-            if not unwritten:
+            unsent = frozenset(entry.key for entry in batch if unwritten(self._ledger, entry.key))
+            if not unsent:
                 raise
-            for key in unwritten:
+            for key in unsent:
                 self._apply(self._ledger.rejected(key, str(exc)))
-            raise InputsNotWrittenError(str(exc), unwritten) from exc
+            raise InputsNotWrittenError(str(exc), unsent) from exc
 
     async def _deliver_batch(
         self, batch: Sequence[HarnessInput], prepare: InputPreparation | None
@@ -240,19 +241,15 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 await self._flush_prompt(transport)
             if self._closed:
                 raise SessionClosedError("session is closed")
-            if self._transport_failed and (index + 1 < len(batch) or self._unwritten(entry.key)):
+            if self._transport_failed and (
+                index + 1 < len(batch) or unwritten(self._ledger, entry.key)
+            ):
                 raise SessionClosedError("agy ACP delivery stopped")
-
-    def _unwritten(self, key: str) -> bool:
-        return self._ledger.scope_of(key) is None and self._ledger.phase(key) in (
-            InputPhase.SENT,
-            InputPhase.REJECTED,
-        )
 
     async def reconcile(self, keys: Sequence[str]) -> dict[str, Reconciliation]:
         contextual = set(keys).intersection(self._ledger.keys_in(InputPhase.IN_CONTEXT))
         known = dict.fromkeys(contextual, Reconciliation.IN_CONTEXT)
-        unknown = [key for key in keys if key not in known and not self._unwritten(key)]
+        unknown = [key for key in keys if key not in known and not unwritten(self._ledger, key)]
         persisted = await super().reconcile(unknown) if unknown else {}
         return {**dict.fromkeys(keys, Reconciliation.NOT_FOUND), **persisted, **known}
 
@@ -345,6 +342,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         if not starts_turn:
             self._schedules = self._schedules.release_silence_floor(turn.ticket.turn_id)
         request = transport.next_request_id()
+        turn.prior_timers[entry.key] = self._schedules.timer_ids
         turn.register_request(
             request, entry.key, accepted_input_watermark=entry.accepted_input_watermark
         )
@@ -616,7 +614,9 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._adopted.discard(key)
         self._invalidate_background_wait()
         self._schedules = self._schedules.on_input(
-            turn.ticket.turn_id, monotonic_now=self._monotonic()
+            turn.ticket.turn_id,
+            monotonic_now=self._monotonic(),
+            prior_timers=turn.prior_timers.pop(key, frozenset[str]()),
         )
 
     def _finish_turn(self, turn: PromptTurn, reason: str, rows: list[dict[str, object]]) -> None:

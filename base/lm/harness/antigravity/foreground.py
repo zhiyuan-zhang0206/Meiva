@@ -22,6 +22,7 @@ from base.lm.harness.antigravity.subagents import INVOKE_SUBAGENT
 from base.lm.harness.antigravity.transcript.input_store import received_keys
 from base.lm.harness.antigravity.transport import AgyTransport
 from base.lm.harness.base_session import ActiveTurn
+from base.lm.harness.delivery import DeliveryLedger, InputPhase
 from base.lm.harness.engine import ForegroundStallProof
 from base.lm.harness.events import (
     AssistantText,
@@ -37,6 +38,13 @@ from base.log import logger
 
 type OpenPrompt = tuple[AgyTransport | None, PromptTurn | None]
 type OpenPromptReader = Callable[[], OpenPrompt]
+
+
+def unwritten(ledger: DeliveryLedger, key: str) -> bool:
+    return ledger.scope_of(key) is None and ledger.phase(key) in (
+        InputPhase.SENT,
+        InputPhase.REJECTED,
+    )
 
 
 def _probe_target(
@@ -384,6 +392,7 @@ class PromptTurn:
     stop_deadline: float = 0.0
     keys: list[str] = field(default_factory=list[str])
     requests: dict[int, str] = field(default_factory=dict[int, str])
+    prior_timers: dict[str, frozenset[str]] = field(default_factory=dict)
     latest: int = 0
     accepted_input_watermark: int = 0
     reports: dict[int, PromptUsage] = field(default_factory=dict[int, PromptUsage])

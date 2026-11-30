@@ -93,7 +93,9 @@ path interprets those answers as follows:
 | a record exists but could not be read (I/O, an interface change) | stays `claimed` and the error propagates; the next wake reconciles again |
 
 The hosted External runtime settles inputs from provider-native keys or a receipt
-bound to the original transport request and session. Claude Code echoes its
+bound to the original transport request and session. An acknowledgement can
+only invalidate timers observed before that request, so a terminal receipt
+preserves timers created while its prompt was running. Claude Code echoes its
 client message UUID and Codex reports the client ID on the parent user item.
 Antigravity's native queue payload and read index establish receipt and delivery.
 A successful ACP response establishes context only for its own request. The
