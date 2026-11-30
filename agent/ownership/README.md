@@ -66,7 +66,11 @@ generation, owner and lease, executes the command and marks it done in **one
 transaction**: restart idles the row and releases its runtime identity, so the
 next admission mints a new generation; terminate writes `terminated`, keeps the
 generation and owner as historical identity and closes every open terminate of
-the agent. The applied command holds the release receipt, keyed by command ID
+the agent. Native admissions also close outstanding foreground interrupts for
+the departing lease, generation and admission timestamp under the same owner
+lock. A completed or terminated foreground uses `target_gone`, and a restart
+or forced revocation uses `fenced`. The first actual stop remains in its
+checkpoint and inbox receipt. The applied command holds the release receipt, keyed by command ID
 and the original lease. After an unknown commit it restores the harness switch,
 shell cutoff and ancestor notification that drive post-commit work. The
 lifecycle wrapper carries the command ID across a failed receipt connection

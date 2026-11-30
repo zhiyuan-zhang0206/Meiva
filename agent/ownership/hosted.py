@@ -24,6 +24,7 @@ from agent.ownership.hosted_receipts import (
     read_lifecycle_receipt,
     record_lifecycle_receipt,
 )
+from agent.ownership.inbound import close_admitted_native_stops
 from agent.ownership.lifecycle_plan import (
     AppliedLifecycle as AppliedLifecycle,
 )
@@ -305,6 +306,9 @@ async def _apply_lifecycle_locked(
         if sampled is None or sampled[:2] != (command, row.harness):
             return None
         extents = sampled[2]
+    await close_admitted_native_stops(
+        conn, incarnation, "fenced" if kind == "restart" else "target_gone"
+    )
     match kind:
         case "restart":
             switch = await _apply_restart_command(
@@ -647,6 +651,8 @@ async def settle_hosted_runtime(
             ),
         )
         changed = cur.rowcount == 1
+        if changed:
+            await close_admitted_native_stops(conn, incarnation, "target_gone")
         settled_event = (
             await record_audit_async(
                 conn,

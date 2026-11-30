@@ -58,6 +58,7 @@ from base.lm.harness import (
 )
 from base.lm.harness.antigravity.tests.support import sent_request
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
+from base.lm.harness.engine import TurnEngine
 from base.lm.harness.session.transcript.entries import InputRow
 from base.lm.harness.session.transcript.record_file import UnreadRows
 from base.native_process.turn_identity import HostedServiceResources
@@ -370,7 +371,7 @@ class ProbeTimers(ManualTimers):
         self._read.set()
         return super().monotonic()
 
-    async def advance_and_probe(self, engine: FakeEngine, seconds: float) -> None:
+    async def advance_and_probe(self, engine: TurnEngine, seconds: float) -> None:
         self.advance(seconds)
         self._read.clear()
         engine.notify_inbound()
