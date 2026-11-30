@@ -40,6 +40,10 @@ export {
   type NotificationEvent,
   type ReasoningDeltaEvent,
   type ReasoningStartEvent,
+  type RuntimeTimelinePage,
+  type RuntimeTimelineResponse,
+  type TimelineSignal,
+  type TimelineDraftEvent,
   type SystemEvent,
   type TimelineResponse,
   type TimelineSnapshotEvent,
@@ -443,4 +447,4 @@ export type {
 export type ClusterPluginsView = Schemas["ClusterPluginsView"];
 export type ClusterPluginSaved = Schemas["ClusterPluginSaved"];
 
-export { type Quote, isQuote } from "./types-quote";
+export { type Quote, isQuote, quoteRequest } from "./types-quote";

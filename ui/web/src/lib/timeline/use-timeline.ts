@@ -89,6 +89,8 @@ export interface UseTimelineResult {
    *  still shows send; accept this delay in exchange for "the message
    *  renders as a single envelope-wrap" cleanness. */
   turnActive: boolean;
+  runtimeCoordinates?: boolean;
+  loadAround?: (seq: string) => void;
   awaitingPickup: boolean;
   settlingIdle: boolean;
   snapshotRevision: number;
@@ -133,6 +135,7 @@ export function useTimeline(
   showError: (msg: string) => void,
   agentStatus?: string,
   agentHarness?: string,
+  enabled = true,
 ): UseTimelineResult {
   const api = useApi();
   const wallNow = useWallNow();
@@ -513,7 +516,7 @@ export function useTimeline(
     [showError, processConnectionEvent, requestReconcile],
   );
 
-  useAgentEventStream(onSystemEvent, onConnectionEvent, onSystemEventBatch);
+  useAgentEventStream(onSystemEvent, onConnectionEvent, onSystemEventBatch, enabled);
 
   // Scroll-up base window: display.timeline_history_page_base, read at runtime
   // from /api/config; the baked OLDER_BASE_LIMIT holds until the read lands.

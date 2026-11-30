@@ -496,7 +496,11 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             return
         name = ticket.provider_turn_id or ""
         self._ledger = self._ledger.bind_turn(name, ticket.turn_id).scoped(key, name)
-        self._emit(TurnStarted(ticket.turn_id, TurnOrigin.INPUT, (key,), self.generation))
+        self._emit(
+            TurnStarted(
+                ticket.turn_id, TurnOrigin.INPUT, (key,), self.generation, provider_turn_id=name
+            )
+        )
         self._apply(self._ledger.received(key, AckSignal.STRONG))
         for message, params in early:
             self._dispatch_notification(message, params)
@@ -652,6 +656,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
                 self.generation,
                 cause=HarnessCause.UNKNOWN,
                 detail="turn/started",
+                provider_turn_id=name,
             )
         )
 

@@ -29,6 +29,7 @@ import type {
   TokenUsageResponse,
   ReplySuggestionResponse,
 } from "../../contracts/types";
+import type { RuntimeTimelineResponse } from "../../contracts/types";
 import { projectAgentStatus } from "../../contracts/types";
 import { agentShellPath, backgroundTaskPath, commandsPath, inspectStatisticsPath, listAgentsPath } from "./routes/agent-routes";
 import { createControlApi } from "./api-control";
@@ -36,6 +37,7 @@ import { agentQuestionsPath } from "./routes/control-routes";
 import type { Http } from "./http";
 import { sendMessageWithReconciliation } from "./message-delivery";
 import { INSPECT_REQUEST_TIMEOUT_MS } from "./plans";
+import { runtimeTimelinePath, type RuntimeTimelineSelector } from "./runtime-timeline-route";
 import {
   runTimelineContextPath,
   runTimelineLinkContentPath,
@@ -75,6 +77,12 @@ export function createApi(http: Http) {
       return f(timelinePath(agentId, opts), { signal: opts?.signal }).then(ok<TimelineResponse>);
     },
 
+    getRuntimeTimeline: (
+      agentId: number, selector?: RuntimeTimelineSelector, signal?: AbortSignal,
+    ): Promise<RuntimeTimelineResponse> => {
+      return f(runtimeTimelinePath(agentId, selector), { signal }).then(ok<RuntimeTimelineResponse>);
+    },
+
     getTokenUsage: (agentId: number, signal?: AbortSignal): Promise<TokenUsageResponse> => {
       return f(`/api/agents/${agentId}/token-usage`, { signal }).then(ok<TokenUsageResponse>);
     },
@@ -88,8 +96,10 @@ export function createApi(http: Http) {
     getConversationSnapshot: (
       agentId: number,
       signal?: AbortSignal,
+      includeTimeline = true,
     ): Promise<ConversationSnapshotResponse> => {
-      return f(`/api/agents/${agentId}/conversation-snapshot`, { signal }).then(
+      const path = `/api/agents/${agentId}/conversation-snapshot`;
+      return f(includeTimeline ? path : `${path}?include_timeline=false`, { signal }).then(
         ok<ConversationSnapshotResponse>,
       );
     },

@@ -44,7 +44,9 @@ class ConversationSnapshotResponse(BaseModel):
     "/api/agents/{agent_id}/conversation-snapshot",
     dependencies=[Depends(deny_isolated_result_read)],
 )
-def get_conversation_snapshot(agent_id: int, request: Request) -> ConversationSnapshotResponse:
+def get_conversation_snapshot(
+    agent_id: int, request: Request, *, include_timeline: bool = True
+) -> ConversationSnapshotResponse:
     """Compose the three conversation reads in one round trip.
 
     Calls the functions the standalone routes are built from — no duplicated
@@ -57,7 +59,11 @@ def get_conversation_snapshot(agent_id: int, request: Request) -> ConversationSn
     source = None if harness != "meiva" else load_current_source(request, agent_id)
     messages = () if source is None else source.messages
     return ConversationSnapshotResponse(
-        timeline=head_timeline(agent_id, request, source),
+        timeline=(
+            head_timeline(agent_id, request, source)
+            if include_timeline
+            else TimelineResponse(items=[], msg_count=0, has_more=False)
+        ),
         token_usage=token_usage_response(agent_id, request, messages),
         pending=get_pending_messages(agent_id, request),
     )

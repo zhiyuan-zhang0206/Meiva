@@ -60,3 +60,27 @@ def test_active_timeline_scans_hidden_events_and_resets_outside_floor(
         visible = client.get(path + f"?after_seq={head - 1}").json()
         assert visible["head_seq"] == str(head)
         assert visible["items"][0]["body"] == {"type": "phase_changed", "phase": "idle"}
+
+
+def test_old_schema_without_the_index_keeps_the_legacy_route(db_conn: psycopg.Connection) -> None:
+    from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
+
+    agent = seed_agent(db_conn)
+    path = f"/api/agents/{agent}/timeline"
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "DELETE FROM schema_migrations WHERE name=%s", (RUNTIME_TIMELINE_INDEX,)
+        )
+        _ = db_conn.execute("ALTER TABLE agent_runtime_streams RENAME TO fixture_runtime_streams")
+    try:
+        with gateway_test_client() as client:
+            assert client.get(path + "/v2").json() == {"route": "legacy", "legacy_route": path}
+            assert client.get(path).is_success
+    finally:
+        with db_conn.transaction():
+            _ = db_conn.execute(
+                "ALTER TABLE fixture_runtime_streams RENAME TO agent_runtime_streams"
+            )
+            _ = db_conn.execute(
+                "INSERT INTO schema_migrations(name) VALUES (%s)", (RUNTIME_TIMELINE_INDEX,)
+            )

@@ -7,6 +7,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from opentelemetry.context import Context, attach, detach
 from opentelemetry.propagate import get_global_textmap
+from psycopg import Error as DatabaseError
+from psycopg_pool import PoolTimeout
 from starlette.datastructures import Headers
 from starlette.responses import Response
 from starlette.routing import compile_path
@@ -16,7 +18,11 @@ from base.agents.messages.inbound_provenance import TRUSTED_NETWORK_FACT
 from base.api_contracts.contracts import ALERT_AGENT_WEBHOOK_PATH
 from base.host.db_authority.model import AuthorityRefusedError
 from base.host.net.auth import cookie_name
-from gateway.http.auth.request_principal import cluster_credential
+from gateway.http.auth.request_principal import (
+    SESSION_CREDENTIAL_FACTS,
+    cluster_credential,
+    current_session_fact,
+)
 from gateway.http.auth.router import AuthAppState
 from gateway.http.auth.session_store import SessionTouchThrottle, touch_session
 from gateway.http.config import GatewayConfig, app_state_as, state_as
@@ -81,10 +87,10 @@ class TraceIngressApp(FastAPI):
             detach(token)
 
 
-async def _cookie_session(request: Request, secret: str) -> tuple[str, str] | None:
+async def _cookie_session(
+    request: Request, secret: str, *, fresh: bool = False
+) -> tuple[str, str] | None:
     state = state_as(request, AuthAppState)
-
-    from gateway.http.auth.request_principal import current_session_fact
 
     cookie_token = request.cookies.get(cookie_name())
     if not cookie_token:
@@ -99,8 +105,37 @@ async def _cookie_session(request: Request, secret: str) -> tuple[str, str] | No
         home=state.gateway_process.home,
         now=state.clock.now(),
         cache=state.machine_token_acceptance,
+        fresh=fresh,
     )
     return None if fact is None else (cookie_token, fact)
+
+
+# meiva:link gateway/http/auth/docs/web-sessions.md
+async def stream_credential_valid(request: Request) -> bool:
+    fact: str | None = getattr(request.state, "source_verified_by", None)
+    if fact is None:
+        return False
+    state = state_as(request, AuthAppState)
+    config = state.gateway_config
+    try:
+        if fact in SESSION_CREDENTIAL_FACTS:
+            session = await _cookie_session(request, config.cluster_secret, fresh=True)
+            return session is not None and session[1] == fact
+        if fact == TRUSTED_NETWORK_FACT:
+            return (
+                config.human_auth == "trusted_network"
+                and request_host(request.headers.get("Host")) in config.trusted_hosts
+            )
+        current = await asyncio.to_thread(
+            cluster_credential,
+            request.headers.get("Authorization"),
+            config.cluster_secret,
+            home=state.gateway_process.home,
+            cache=state.machine_token_acceptance,
+        )
+        return current == fact
+    except (AuthorityRefusedError, DatabaseError, OSError, PoolTimeout):
+        return False
 
 
 # meiva:note

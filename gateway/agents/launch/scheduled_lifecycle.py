@@ -14,9 +14,8 @@ from fastapi import HTTPException, Request
 
 from base.daemon.schedules.watcher import normalize_when, parse_timeout
 from base.db.rows import query_one
-from gateway.agents.state import post_agent_message
+from gateway.agents.state import GatewayMessageIn, post_agent_message
 from gateway.http.config import GatewayAppState, gateway_clock, gateway_state, state_as
-from ops.rpc_schemas import AgentMessageIn
 
 Action = Literal["transfer", "restart"]
 
@@ -103,7 +102,7 @@ def outcome_recipients(
 
 async def notify(request: Request, agent_id: int, content: str, source: str) -> None:
     await post_agent_message(
-        agent_id, AgentMessageIn(content=content, source=source), request, idempotency_key=None
+        agent_id, GatewayMessageIn(content=content, source=source), request, idempotency_key=None
     )
 
 

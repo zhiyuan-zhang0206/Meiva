@@ -218,3 +218,9 @@ export function readTimelineExpansion(key: string | undefined) {
 export function rememberTimelineExpansion(key: string | undefined, value: ReadingExpansion) {
   if (key) expansions.set(key, value);
 }
+
+
+export function runtimeReadingSequence(locator?: string): string | null {
+  const match = locator?.match(/^runtime:v2:([1-9][0-9]{0,18})$/);
+  return match?.[1] ?? null;
+}

@@ -2400,12 +2400,6 @@ export interface components {
             inbound_id?: number | null;
             duplicate: boolean;
         };
-        AgentMessageIn: {
-            content: string;
-            source: string;
-            completion_notice: boolean;
-            quote?: components["schemas"]["Quote"] | null;
-        };
         AgentMessagesResponse: {
             messages: {
                 [key: string]: unknown;
@@ -2884,6 +2878,13 @@ export interface components {
             edges: components["schemas"]["FleetGraphEdge"][];
             snapshot_at?: string | null;
         };
+        GatewayMessageIn: {
+            content: string;
+            source: string;
+            completion_notice: boolean;
+            quote?: components["schemas"]["Quote"] | null;
+            quote_v2?: components["schemas"]["QuoteV2"] | null;
+        };
         GuideDraftRequest: {
             nl: string;
         };
@@ -3320,6 +3321,12 @@ export interface components {
             author: string;
             created_at?: string | null;
             text: string;
+            source_seq?: string | null;
+        };
+        QuoteV2: {
+            source_key: string;
+            seq?: string | null;
+            selection: string;
         };
         ReadingWindow: {
             items: components["schemas"]["TimelineItem"][];
@@ -3921,7 +3928,18 @@ export interface components {
             head_seq: string;
             retention_floor: string;
             scanned_through: string;
+            active_epoch: number;
+            active_context_id: string;
+            active_turn_id: string | null;
+            phase: string;
+            older_before_seq: string | null;
+            fence: (string | null)[];
+            fence_after_seq: string | null;
             reset_window: boolean;
+            quote_eligible: string[];
+            rendered: {
+                [key: string]: components["schemas"]["TimelineItem"];
+            };
             items: components["schemas"]["RuntimeEventV2"][];
         };
         TimelineResponse: {
@@ -4025,6 +4043,7 @@ export interface components {
             file_ids: string[];
             text: string;
             quote?: components["schemas"]["Quote"] | null;
+            quote_v2?: components["schemas"]["QuoteV2"] | null;
         };
         UserDeliveryMode: "naive" | "prefix" | "sdk";
         UserMessage: {
@@ -5144,7 +5163,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AgentMessageIn"];
+                "application/json": components["schemas"]["GatewayMessageIn"];
             };
         };
         responses: {
@@ -5214,7 +5233,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AgentMessageIn"];
+                "application/json": components["schemas"]["GatewayMessageIn"];
             };
         };
         responses: {
@@ -5669,6 +5688,10 @@ export interface operations {
         parameters: {
             query?: {
                 after_seq?: string | null;
+                through_seq?: string | null;
+                before_seq?: string | null;
+                around_seq?: string | null;
+                fence_after_seq?: string | null;
                 limit?: number;
             };
             header?: never;
@@ -6750,7 +6773,9 @@ export interface operations {
     };
     get_conversation_snapshot_api_agents__agent_id__conversation_snapshot_get: {
         parameters: {
-            query?: never;
+            query?: {
+                include_timeline?: boolean;
+            };
             header?: never;
             path: {
                 agent_id: number;
@@ -7748,6 +7773,7 @@ export interface operations {
             query?: {
                 agents?: string | null;
                 channels?: string | null;
+                timeline?: "2" | null;
             };
             header?: never;
             path?: never;

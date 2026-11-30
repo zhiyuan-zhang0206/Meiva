@@ -114,6 +114,7 @@ class SourceCandidate:
     content_digest: str
     data: Mapping[str, object]
     source_offset: int | None = None
+    record_end: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,7 +263,9 @@ def _extend_verified_prefix(
 
 
 def _record_candidate(offset: int, row: Mapping[str, object], raw: bytes) -> SourceCandidate:
-    return SourceCandidate(str(offset), offset, sha256(raw).hexdigest(), row)
+    return SourceCandidate(
+        str(offset), offset, sha256(raw).hexdigest(), row, record_end=offset + len(raw)
+    )
 
 
 def _candidates(start: int, data: bytes, decode: CandidateDecoder) -> tuple[SourceCandidate, ...]:

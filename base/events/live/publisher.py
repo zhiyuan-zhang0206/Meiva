@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 
 import redis.asyncio as aredis
@@ -87,6 +87,7 @@ class AgentEventPublisher:
         publish_timeout: float = _DEFAULT_PUBLISH_TIMEOUT_S,
         drain_timeout: float = _DEFAULT_DRAIN_TIMEOUT_S,
         auth_retry: AuthRetry,
+        live_companion: Callable[[str, Callable[[str], None]], None] | None = None,
     ) -> None:
         self._redis = redis_async
         self._events_channel = events_channel
@@ -94,6 +95,7 @@ class AgentEventPublisher:
         self._publish_timeout = publish_timeout
         self._drain_timeout = drain_timeout
         self._auth_retry = auth_retry
+        self._live_companion = live_companion
         self._queue: asyncio.Queue[str] = asyncio.Queue(maxsize=maxsize)
         self._task: asyncio.Task[None] | None = None
         self._dropped = 0
@@ -110,6 +112,11 @@ class AgentEventPublisher:
         event to keep the newest (the live view is worth the most-recent
         state; the turn-end snapshot repairs the gap) and counts toward a
         rate-limited drop report."""
+        self._enqueue(payload)
+        if self._live_companion is not None:
+            self._live_companion(payload, self._enqueue)
+
+    def _enqueue(self, payload: str) -> None:
         try:
             self._queue.put_nowait(payload)
         except asyncio.QueueFull:

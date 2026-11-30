@@ -12,6 +12,7 @@ import {
   RELOAD_RESTORE_MAX_OLDER_PAGES,
   RELOAD_RESTORE_SEARCH_TIMEOUT_MS,
   type ReloadRestoreConfig,
+  runtimeReadingSequence,
 } from "../model/reading-position";
 import { findRowNode, offsetOf, READING_TOP_PX, readRowAnchor, sameRow, type RowRef, type ViewAnchor } from "./dom";
 import { initialGoal, PlacementMachine, type PlacementEffects, type PlacementInputs, type RevealDecision, type SearchBounds } from "./placement";
@@ -39,6 +40,7 @@ interface Args {
   loadingOlder: boolean;
   currentEpoch: number | null;
   onLoadOlder?: (origin: OlderLoadOrigin) => void;
+  onLoadAround?: (seq: string) => void;
   onCancelBackgroundLoadOlder?: () => boolean;
   reveal: RevealDecision;
   openingShown: RefObject<boolean>;
@@ -75,7 +77,7 @@ export interface Placement {
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
 export function usePlacement({
   threadKey, entryKey, reloadRestore, items, compactBuffer, loading, hasMoreOlder, loadingOlder, currentEpoch,
-  onLoadOlder, onCancelBackgroundLoadOlder, reveal, openingShown, anchor, filling,
+  onLoadOlder, onLoadAround, onCancelBackgroundLoadOlder, reveal, openingShown, anchor, filling,
 }: Args): Placement {
   const [machine] = useState(() => new PlacementMachine(initialGoal(readMemoryPlace(entryKey, threadKey), threadKey, reloadRestore), BOUNDS));
   const snapshot = useSyncExternalStore(machine.subscribe, machine.snapshot, machine.snapshot);
@@ -84,15 +86,21 @@ export function usePlacement({
     threadKey, reloadRestore, items, compactBuffer, loading, hasMoreOlder, loadingOlder, currentEpoch,
     canLoadOlder: Boolean(onLoadOlder), reveal, now: 0, filling,
   };
-  const live = useRef({ inputs, onLoadOlder, onCancelBackgroundLoadOlder });
+  const live = useRef({ inputs, onLoadOlder, onLoadAround, onCancelBackgroundLoadOlder });
   useLayoutEffect(() => {
-    live.current = { inputs, onLoadOlder, onCancelBackgroundLoadOlder };
+    live.current = { inputs, onLoadOlder, onLoadAround, onCancelBackgroundLoadOlder };
   });
   const current = useCallback((): PlacementInputs => ({ ...live.current.inputs, now: Date.now() }), []);
 
   const effects = useMemo<PlacementEffects>(() => ({
     place: anchor.place,
     loadOlder: () => live.current.onLoadOlder?.("background"),
+    loadAround: (locator) => {
+      const seq = runtimeReadingSequence(locator);
+      if (!seq || !live.current.onLoadAround) return false;
+      live.current.onLoadAround(seq);
+      return true;
+    },
     cancelOlder: () => { live.current.onCancelBackgroundLoadOlder?.(); },
     dropSessionPlace: () => writeSessionPlace(threadKey, live.current.inputs.reloadRestore, null, 0),
   }), [anchor, threadKey]);

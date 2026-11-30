@@ -19,6 +19,7 @@ from base.native_process.runtime_incarnation import (
     RuntimeIncarnation,
 )
 
+NATIVE_TIMELINE_TURN = "__meiva_native_timeline_turn"
 _FINAL_WRITES = "__meiva_native_final_writes"
 
 

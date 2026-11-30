@@ -3,13 +3,14 @@
 import asyncio
 import time
 from collections import OrderedDict
-from collections.abc import AsyncGenerator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from copy import copy
 from dataclasses import dataclass
-from typing import LiteralString, TypeGuard
+from typing import LiteralString, Protocol, TypeGuard
 from uuid import UUID
 
+from langchain_core.messages import BaseMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import (
     ChannelVersions,
@@ -27,11 +28,14 @@ from psycopg.rows import DictRow
 from psycopg_pool import AsyncConnectionPool
 
 from agent.runtime.native.seal import (
+    NATIVE_TIMELINE_TURN,
     final_checkpoint_writes,
     native_checkpoint_seal,
     save_with_native_seal,
 )
 from base.agents.history.delta_read_compat import (
+    areconstruct_delta_messages,
+    as_messages,
     bind_checkpoint_incarnation,
     checkpoint_incarnation,
 )
@@ -356,6 +360,22 @@ def _check_row_ownership(
         )
 
 
+class StageTimeline(Protocol):
+    async def __call__(
+        self,
+        conn: AsyncConnection[DictRow],
+        incarnation: RuntimeIncarnation,
+        checkpoint_id: str,
+        turn_number: int,
+        load_messages: Callable[[], Awaitable[list[BaseMessage]]],
+        *,
+        final: bool,
+    ) -> int | None: ...
+
+
+type PublishTimeline = Callable[[int, int], Awaitable[None]]
+
+
 class PooledPostgresSaver(HistoryAsyncPostgresSaver):
     """One logical saver, with independent connections for concurrent operations.
 
@@ -379,9 +399,13 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
         expected_owner: UUID | None = None,
         machine: str | None = None,
         blob_cache_max_bytes: int | None = None,
+        stage_timeline: StageTimeline | None = None,
+        publish_timeline: PublishTimeline | None = None,
     ) -> None:
         super().__init__(conn=conn, serde=serde)
         self._pool = conn
+        self._stage_timeline = stage_timeline
+        self._publish_timeline = publish_timeline
         self._expected_owner = expected_owner
         self._machine = machine
         cap = (
@@ -398,6 +422,8 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
         expected_owner: UUID | None = None,
         machine: str | None = None,
         blob_cache_max_bytes: int | None = None,
+        stage_timeline: StageTimeline | None = None,
+        publish_timeline: PublishTimeline | None = None,
     ) -> "PooledPostgresSaver":
         if not _is_dict_row_pool(pool):
             raise TypeError("expected DictRow pool")
@@ -407,6 +433,8 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
             expected_owner=expected_owner,
             machine=machine,
             blob_cache_max_bytes=blob_cache_max_bytes,
+            stage_timeline=stage_timeline,
+            publish_timeline=publish_timeline,
         )
 
     def _merge_cached_blobs(
@@ -617,7 +645,42 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
                     conn, lease, config, checkpoint, metadata, new_versions, seal
                 )
             )
-            return bind_checkpoint_incarnation(saved_config, incarnation)
+            head = await self._save_timeline(
+                conn,
+                saved_config,
+                checkpoint["id"],
+                incarnation,
+                configurable.get(NATIVE_TIMELINE_TURN),
+                final=seal is not None and seal.final,
+            )
+        if head is not None and self._publish_timeline is not None and incarnation is not None:
+            await self._publish_timeline(incarnation.agent_id, head)
+        return bind_checkpoint_incarnation(saved_config, incarnation)
+
+    async def _save_timeline(
+        self,
+        conn: AsyncConnection[DictRow],
+        config: RunnableConfig,
+        checkpoint_id: str,
+        incarnation: RuntimeIncarnation | None,
+        turn: object,
+        *,
+        final: bool,
+    ) -> int | None:
+        if self._stage_timeline is None or incarnation is None or not isinstance(turn, int):
+            return None
+
+        async def load() -> list[BaseMessage]:
+            reader = HistoryAsyncPostgresSaver(conn=conn, serde=self.serde)
+            checkpoint = await reader.aget_tuple(config)
+            if checkpoint is None:
+                raise RuntimeError("A native timeline checkpoint is missing in its own transaction")
+            await areconstruct_delta_messages(reader, checkpoint)
+            return as_messages(
+                object_mapping(checkpoint.checkpoint["channel_values"]).get("messages", [])
+            )
+
+        return await self._stage_timeline(conn, incarnation, checkpoint_id, turn, load, final=final)
 
     async def aput_writes(
         self,

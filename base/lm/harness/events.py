@@ -310,6 +310,7 @@ class TurnStarted:
     detail: str | None = None
     record_start: int | None = None
     record_reply: int | None = None
+    provider_turn_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

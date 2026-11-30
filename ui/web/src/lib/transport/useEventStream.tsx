@@ -6,16 +6,16 @@
 // Alerts have a separate domain provider. Frames may contain a single event or
 // a batch; batch consumers fold one frame in one state update.
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { trackTransport } from "./api-base";
 import { useFoldOwner } from "../fold/owner";
 import { createSseTimers, reopenIfClosed } from "./sse-lifecycle";
-import { classifySystemFrame, nextParseFailures, selectedAgentEvents } from "./sse-frames";
+import { classifySystemFrame, nextParseFailures, readTimelineSignal, selectedAgentEvents } from "./sse-frames";
 import { readyStateKind, type SseChannel } from "./stream/sse-plan";
 import { useStreamHub } from "./transport-context";
 import type { EventSourceHandle } from "./transport";
-import type { ConnectionEvent, SystemEvent } from "../contracts/types";
+import type { ConnectionEvent, SystemEvent, TimelineSignal } from "../contracts/types";
 
 export type { ConnectionEvent } from "../contracts/types";
 
@@ -68,6 +68,7 @@ interface Subscriber {
    * streamed). Subscribers without it keep the per-event contract. When
    * present, `system` is not called for that subscriber. */
   systemBatch?: (events: SystemEvent[]) => void;
+  timeline?: (event: TimelineSignal) => void;
 }
 
 export interface EventStreamContextValue {
@@ -75,6 +76,7 @@ export interface EventStreamContextValue {
     onSystem: (ev: SystemEvent) => void,
     onConnection: (ev: ConnectionEvent) => void,
     onSystemBatch?: (events: SystemEvent[]) => void,
+    onTimeline?: (event: TimelineSignal) => void,
   ) => () => void;
 }
 
@@ -98,6 +100,7 @@ function useSseConnection(
   channel: SseChannel,
   activeId: number | null,
   { authStatus, isVisible, reconnectNonce, bumpReconnect, mergedChannels }: SseRuntime,
+  timeline = false,
 ): SseConnectionResult {
   const subscribersRef = useRef<Set<Subscriber>>(new Set());
   const [sseOpen, setSseOpen] = useState(false);
@@ -114,7 +117,7 @@ function useSseConnection(
     }
     // meiva:note
     // Browser resources are acquired after commit, never during SSR or an abandoned render.
-    const transport = hub.transportFor(mergedChannels);
+    const transport = hub.transportFor(mergedChannels, timeline);
     if (!transport && path === null) return;
     const mode = hub.modeEventOnce();
     if (mode !== null) trackTransport("sse-transport", mode);
@@ -179,13 +182,17 @@ function useSseConnection(
         : frame.events;
       if (transport && channel === "systemAll" && events.length === 0) return;
 
+      const business = events.filter((event) => event.role !== "timeline_head" && event.role !== "timeline_draft");
+      const signals = timeline ? events.map(readTimelineSignal).filter((event) => event !== null) : [];
       // Isolate subscriber failures; batch subscribers receive one call per frame.
       for (const sub of subscribersRef.current) {
         try {
+          for (const event of signals) sub.timeline?.(event);
+          if (business.length === 0) continue;
           if (sub.systemBatch) {
-            sub.systemBatch(events);
+            sub.systemBatch(business);
           } else {
-            for (const event of events) {
+            for (const event of business) {
               sub.system(event);
             }
           }
@@ -243,7 +250,7 @@ function useSseConnection(
     // the local connect-failure backoff). subscribersRef / bumpReconnect are
     // stable identities included only to satisfy the lint.
   }, [path, channel, activeId, isVisible, mergedChannels, authStatus, reconnectNonce, retryNonce,
-    bumpReconnect, subscribersRef, hub]);
+    bumpReconnect, subscribersRef, hub, timeline]);
 
   const subscribe = useSubscribe(subscribersRef);
   const canConnect = authStatus === "authenticated" && isVisible;
@@ -255,11 +262,12 @@ function useSubscribe(
   subscribersRef: React.RefObject<Set<Subscriber>>,
 ): EventStreamContextValue["subscribe"] {
   return useCallback(
-    (onSystem, onConnection, onSystemBatch) => {
+    (onSystem, onConnection, onSystemBatch, onTimeline) => {
       const handler: Subscriber = {
         system: onSystem,
         conn: onConnection,
         systemBatch: onSystemBatch,
+        timeline: onTimeline,
       };
       subscribersRef.current.add(handler);
       return () => {
@@ -277,13 +285,15 @@ function useSubscribeEffect(
   onSystemEvent: (event: SystemEvent) => void,
   onConnectionEvent: (ev: ConnectionEvent) => void,
   onSystemBatch?: (events: SystemEvent[]) => void,
+  enabled = true,
 ): void {
   if (!ctx) {
     throw new Error(`${hookName} must be used inside <${providerName}>`);
   }
   useEffect(() => {
+    if (!enabled) return;
     return ctx.subscribe(onSystemEvent, onConnectionEvent, onSystemBatch);
-  }, [ctx, onSystemEvent, onConnectionEvent, onSystemBatch]);
+  }, [ctx, onSystemEvent, onConnectionEvent, onSystemBatch, enabled]);
 }
 
 // ---------------------------------------------------------------------------
@@ -369,16 +379,25 @@ export function useEventStream(
 export const AgentEventStreamContext = createContext<EventStreamContextValue | null>(null);
 
 /** The detailed feed belongs exclusively to the selected, visible agent. */
-export function AgentEventStreamProvider({ children }: { children: React.ReactNode }) {
+const TIMELINE_CHANNELS = ["systemAll"] as const;
+
+export function AgentEventStreamProvider({
+  children, timeline = false,
+}: { children: React.ReactNode; timeline?: boolean }) {
   const runtime = useSseRuntime();
   const { activeId, isVisible } = runtime;
   const path = isVisible && activeId !== null
     ? `/api/system/all?agents=${activeId}`
     : null;
-  const { subscribe } = useSseConnection(path, "systemAll", activeId, runtime);
+  const { subscribe } = useSseConnection(
+    path, "systemAll", activeId,
+    timeline ? { ...runtime, mergedChannels: TIMELINE_CHANNELS } : runtime,
+    timeline,
+  );
 
+  const value = useMemo(() => ({ subscribe }), [subscribe]);
   return (
-    <AgentEventStreamContext.Provider value={{ subscribe }}>
+    <AgentEventStreamContext.Provider value={value}>
       {children}
     </AgentEventStreamContext.Provider>
   );
@@ -394,6 +413,7 @@ export function useAgentEventStream(
   onSystemEvent: (event: SystemEvent) => void,
   onConnectionEvent: (ev: ConnectionEvent) => void,
   onSystemEventBatch?: (events: SystemEvent[]) => void,
+  enabled = true,
 ): void {
   const ctx = useContext(AgentEventStreamContext);
   useSubscribeEffect(
@@ -403,5 +423,22 @@ export function useAgentEventStream(
     onSystemEvent,
     onConnectionEvent,
     onSystemEventBatch,
+    enabled,
   );
+}
+
+
+const ignoreBusinessEvent = () => undefined;
+
+export function useTimelineSignals(
+  enabled: boolean,
+  onTimeline: (event: TimelineSignal) => void,
+  onConnection: (event: ConnectionEvent) => void,
+): void {
+  const ctx = useContext(AgentEventStreamContext);
+  useEffect(() => {
+    if (!enabled) return;
+    if (ctx === null) throw new Error("Timeline signals require the active-agent stream");
+    return ctx.subscribe(ignoreBusinessEvent, onConnection, undefined, onTimeline);
+  }, [ctx, enabled, onConnection, onTimeline]);
 }

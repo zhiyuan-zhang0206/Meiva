@@ -34,7 +34,7 @@ from redis.asyncio.client import PubSub
 from redis.exceptions import AuthenticationError, NoPermissionError
 
 from base.events.live.bus import EventBus
-from base.events.live.projection import EVENT_ADAPTER, Error, Event
+from base.events.live.projection import EVENT_ADAPTER, Error, Event, TimelineDraft, TimelineHead
 from base.events.live.redis_client import AuthRetryAsyncRedis, retry_auth_failures_async
 from base.events.live.redis_resilience import AuthRetry
 from gateway.events.sse_frames import (
@@ -70,8 +70,10 @@ def _error_payload(agent_id: int, exc: Exception) -> str:
 def _matches_filter(
     event: Event, agent_id: int, *, broadcast: bool, role_filter: frozenset[str] | None
 ) -> bool:
-    return (broadcast or event.agent_id == agent_id) and (
-        not role_filter or event.role in role_filter
+    return (
+        not isinstance(event, (TimelineHead, TimelineDraft))
+        and (broadcast or event.agent_id == agent_id)
+        and (not role_filter or event.role in role_filter)
     )
 
 
@@ -299,6 +301,8 @@ async def _drain_redis_messages(
         try:
             event = EVENT_ADAPTER.validate_json(raw)
         except ValidationError:
+            continue
+        if isinstance(event, (TimelineHead, TimelineDraft)):
             continue
         if agent_filter is not None and event.agent_id != 0 and event.agent_id not in agent_filter:
             continue

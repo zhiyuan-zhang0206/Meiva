@@ -83,6 +83,7 @@ from gateway.events import merged as merged_stream_router
 from gateway.events import metrics as metrics_router
 from gateway.events import router as events_router
 from gateway.events import system as system_router
+from gateway.events.timeline_heads import TimelineHeadsAppState, open_timeline_heads
 from gateway.extensions import inventory as inventory_router
 from gateway.extensions import packages as packages_router
 from gateway.extensions import plugin_ui as plugin_ui_router
@@ -124,6 +125,7 @@ from gateway.http.model_catalog import (
 from gateway.http.process import GatewayProcess
 from gateway.inspect import router as inspect_router
 from gateway.mcp_server import endpoint as mcp_server_endpoint
+from gateway.message_admission.quote_source import RuntimeQuoteAppState
 from gateway.routers import (
     commands as commands_router,
 )
@@ -172,6 +174,8 @@ class GatewayServerState(
     frontend_telemetry_router.FrontendTelemetryAppState,
     grafana_router.GrafanaAppState,
     loki_rows.LokiAppState,
+    TimelineHeadsAppState,
+    RuntimeQuoteAppState,
     insights_router.InsightsAppState,
     memory_router.MemoryAppState,
     cluster_router.HarnessAppState,
@@ -209,6 +213,7 @@ def _build_request_resources(
     app: FastAPI, process: GatewayProcess, releases: AsyncExitStack
 ) -> None:
     state = app_state_as(app, GatewayServerState)
+    state.resolve_runtime_quote_body = runtime_timeline_router.resolve_quote_body
 
     config = process.config
     machine_token_acceptance: AcceptanceCache = {}
@@ -335,6 +340,7 @@ async def lifespan(
             state.control_db_pool = control_db_pool
             releases.callback(control_db_pool.close)
 
+            state.timeline_heads = await open_timeline_heads(state.db, releases)
             _build_request_resources(app, process, releases)
 
             await sync_startup_schedules(

@@ -99,6 +99,8 @@ type TimelineViewState = Pick<
   | "compactBuffer"
   | "streamingCode"
   | "turnActive"
+  | "runtimeCoordinates"
+  | "loadAround"
   | "awaitingPickup"
   | "hasMoreOlder"
   | "loadingOlder"
@@ -651,7 +653,9 @@ function HomeContent({
     (send) => !projection.canonical.has(send.request.clientMessageId) &&
       (send.delivery.state === "sending" || send.delivery.state === "accepted"),
   );
-  const timelineWorking = workingStartedAt !== undefined || hasInFlightSend || (agentBusy && !awaitingPickup);
+  const timelineWorking = timeline.runtimeCoordinates
+    ? turnActive
+    : workingStartedAt !== undefined || hasInFlightSend || (agentBusy && !awaitingPickup);
   const composerMode: "disabled" | "idle" | "busy" =
     activeId == null ? "disabled" : agentBusy ? "busy" : "idle";
   const publications = useUserMessages(activeId);
@@ -764,6 +768,8 @@ function HomeContent({
             loadingOlder={loadingOlder}
             readerLoadingOlder={readerLoadingOlder}
             onLoadOlder={loadOlder}
+            onLoadAround={timeline.loadAround}
+            runtimeCoordinates={timeline.runtimeCoordinates}
             onCancelBackgroundLoadOlder={cancelBackgroundOlderLoad}
             retainedItemsMax={retainedItemsMax}
             loading={isLoading || (agentsLoading && activeId === null)}

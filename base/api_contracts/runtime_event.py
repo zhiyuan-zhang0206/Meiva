@@ -21,7 +21,9 @@ def _check_seq(value: str) -> str:
 Seq = Annotated[
     str, Field(strict=True, pattern=r"^(0|[1-9][0-9]{0,18})$"), AfterValidator(_check_seq)
 ]
-ConfirmedSeq = Annotated[Seq, Field(pattern=r"^[1-9][0-9]{0,18}$")]
+ConfirmedSeq = Annotated[
+    str, Field(strict=True, pattern=r"^[1-9][0-9]{0,18}$"), AfterValidator(_check_seq)
+]
 
 
 def require_integer_version(value: object) -> int:

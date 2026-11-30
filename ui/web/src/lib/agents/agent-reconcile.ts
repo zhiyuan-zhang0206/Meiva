@@ -242,7 +242,11 @@ export function createAgentReconcile(client: QueryClient, api: Pick<Api, "getCon
     // timestamp — two writes inside one millisecond must not conflate).
     const baseline = keysFor(agentId).map((key) => client.getQueryState(key)?.data);
     try {
-      const snapshot = await api.getConversationSnapshot(agentId, controller.signal);
+      const runtimeRoute = () => client.getQueryData(["runtime-timeline-route", agentId]) === "v2";
+      const includeTimeline = !runtimeRoute();
+      const snapshot = await (includeTimeline
+        ? api.getConversationSnapshot(agentId, controller.signal)
+        : api.getConversationSnapshot(agentId, controller.signal, false));
       if (controller.signal.aborted || entries.get(agentId) !== entry) return;
       const superseded = keysFor(agentId).some((key, index) => {
         const state = client.getQueryState(key);
@@ -255,7 +259,7 @@ export function createAgentReconcile(client: QueryClient, api: Pick<Api, "getCon
         entry.dirty = true;
         return;
       }
-      client.setQueryData(["timeline", agentId], snapshot.timeline);
+      if (includeTimeline && !runtimeRoute()) client.setQueryData(["timeline", agentId], snapshot.timeline);
       client.setQueryData(["token-usage", agentId], snapshot.token_usage);
       completeSnapshotRead(client, "pending", agentId, pendingSeq, true);
       client.setQueryData(["pending", agentId], snapshot.pending);

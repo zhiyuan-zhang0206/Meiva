@@ -94,6 +94,8 @@ _MINT_FACTS = {
     "runner": "machine_session:runner",
 }
 
+SESSION_CREDENTIAL_FACTS = frozenset(_MINT_FACTS.values())
+
 
 def session_key_path(home: Path) -> Path:
     return home / SESSION_KEY_NAME
@@ -270,6 +272,7 @@ def current_session_fact(
     home: Path,
     now: datetime,
     cache: AcceptanceCache | None = None,
+    fresh: bool = False,
 ) -> str | None:
     """The credential fact of a valid session whose minting credential is
     current (`user_session` / `machine_session:runner`), else None: the one
@@ -278,7 +281,7 @@ def current_session_fact(
     if mint is None:
         return None
     mints = session_mints(keys, passwords, secret, home=home, cache=cache)
-    if not sessions.is_valid(session_id, admitted=mints, now=now):
+    if not sessions.is_valid(session_id, admitted=mints, now=now, fresh=fresh):
         return None
     return mints[mint]
 

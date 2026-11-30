@@ -104,6 +104,20 @@ class GatewaySettings(EnvSettings):
         },
     )
 
+    sse_timeline_head_interval_seconds: float = Field(
+        title="Runtime timeline head probe interval (seconds)",
+        default=2.0,
+        ge=0.1,
+        alias="MEIVA_SSE_TIMELINE_HEAD_INTERVAL_SECONDS",
+        description="Probe committed heads independently of Redis traffic to recover a lost final hint.",
+        json_schema_extra={
+            "restart_required": "gateway",
+            "writable": True,
+            "sensitive": False,
+            "scope": "cluster-pinned",
+        },
+    )
+
     sse_channel_pending_limit: int = Field(
         title="Pending items per stream channel",
         default=1000,

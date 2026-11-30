@@ -6,11 +6,15 @@
 # meiva:link gateway/events/docs/sse/sse.md
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
 import time
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Coroutine, Sequence
+from contextlib import AsyncExitStack, aclosing
+from dataclasses import dataclass
+from functools import partial
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -19,10 +23,12 @@ from pydantic import ValidationError
 from redis.asyncio.client import PubSub
 
 from base import telemetry
+from base.api_contracts.runtime_event import MAX_SEQ
 from base.events.live.bus import EventBus
-from base.events.live.projection import EVENT_ADAPTER, GLOBAL_ROLES
+from base.events.live.projection import EVENT_ADAPTER, GLOBAL_ROLES, TimelineDraft, TimelineHead
 from base.events.live.redis_client import AuthRetryAsyncRedis, retry_auth_failures_async
 from base.events.live.redis_resilience import AuthRetry
+from gateway.agents.eval_guard import deny_isolated_result_read
 from gateway.events.sse import (
     REDIS_ACL_ERRORS,
     REDIS_IO_ERRORS,
@@ -30,7 +36,9 @@ from gateway.events.sse import (
     get_pubsub_message,
 )
 from gateway.events.sse_frames import SseCadence, parse_agent_ids, sse_frame, warm_frame
-from gateway.http.config import gateway_config, gateway_state
+from gateway.events.timeline_heads import MAX_AGENTS_PER_STREAM, TimelineFeed, TimelineHeadsAppState
+from gateway.http.auth.cluster_middleware import stream_credential_valid
+from gateway.http.config import gateway_config, gateway_state, state_as
 from gateway.http.middleware import runtime_metrics, stopping
 
 router = APIRouter()
@@ -173,6 +181,7 @@ def _route(
     payload: str,
     queues: dict[Channel, ChannelQueue],
     agent_filter: set[int] | None,
+    timeline: TimelineFeed | None,
 ) -> None:
     try:
         event = EVENT_ADAPTER.validate_json(payload)
@@ -180,6 +189,14 @@ def _route(
         queues[_EVENTS_SOURCE_OWNER].add_unparseable()
         return
     if agent_filter is not None and event.agent_id != 0 and event.agent_id not in agent_filter:
+        return
+    if isinstance(event, TimelineHead):
+        if timeline is not None:
+            timeline.hint(event)
+        return
+    if isinstance(event, TimelineDraft):
+        if timeline is not None and timeline.allows_draft(event):
+            queues["all"].add(payload)
         return
     if "all" in queues:
         queues["all"].add(payload)
@@ -194,6 +211,7 @@ async def _drain(
     queues: dict[Channel, ChannelQueue],
     agent_filter: set[int] | None,
     auth_retry: AuthRetry,
+    timeline: TimelineFeed | None,
 ) -> bool:
     if stopping.is_stopping() or await request.is_disconnected():
         return True
@@ -211,8 +229,38 @@ async def _drain(
         payload = msg["data"]
         if not isinstance(payload, str):
             continue
-        _route(payload, queues, agent_filter)
+        _route(payload, queues, agent_filter, timeline)
     return False
+
+
+async def _drain_result(reading: Coroutine[object, object, bool]) -> bool | Exception:
+    try:
+        return await reading
+    except REDIS_IO_ERRORS + REDIS_ACL_ERRORS as exc:
+        return exc
+
+
+async def _drain_frames(
+    reading: Coroutine[object, object, bool], timeline: TimelineFeed | None
+) -> AsyncGenerator[bytes | bool | Exception, None]:
+    if timeline is None:
+        yield await _drain_result(reading)
+        return
+    async with asyncio.TaskGroup() as group:
+        drain = group.create_task(_drain_result(reading))
+        try:
+            while not drain.done() or not timeline.frames.empty():
+                heads = group.create_task(timeline.frames.get())
+                await asyncio.wait((drain, heads), return_when=asyncio.FIRST_COMPLETED)
+                if heads.done():
+                    yield merged_frame("all", [event.model_dump_json() for event in heads.result()])
+                else:
+                    heads.cancel()
+            yield drain.result()
+        except GeneratorExit:
+            return
+        finally:
+            drain.cancel()
 
 
 # meiva:note
@@ -290,15 +338,13 @@ async def merged_event_stream(
     throttle_rate: float,
     pending_limit: int,
     cadence: SseCadence,
+    timeline: TimelineFeed | None = None,
 ) -> AsyncGenerator[bytes, None]:
     pubsub, client = open_pubsub(bus)
     queues: dict[Channel, ChannelQueue] = {
         channel: ChannelQueue(channel, pending_limit) for channel in channels
     }
     opened = time.monotonic()
-    data_frames = 0
-    total_events = 0
-    metrics_opened = False
     flush_interval = 1.0 / throttle_rate
     _log.info(
         "sse merged attach: channels=%s throttle_rate=%.1f/s pending_limit=%d",
@@ -306,9 +352,70 @@ async def merged_event_stream(
         throttle_rate,
         pending_limit,
     )
-    sources: list[tuple[str, list[Channel]]] = []
+    async with (
+        AsyncExitStack() as resources,
+        aclosing(
+            _merged_frames(
+                bus,
+                request,
+                channels,
+                agent_filter,
+                cadence,
+                timeline,
+                pubsub,
+                client,
+                queues,
+                opened,
+                flush_interval,
+                resources,
+            )
+        ) as frames,
+    ):
+        try:
+            async for frame in frames:
+                if timeline is not None and not await timeline.refresh_access():
+                    return
+                yield frame
+        except GeneratorExit:
+            return
+
+
+def _disconnect_frames(
+    queues: dict[Channel, ChannelQueue], *, result: bool | Exception
+) -> list[bytes]:
+    if isinstance(result, Exception):
+        _log.warning("sse merged pubsub read failed: %r", result)
+        return [
+            channel_error_frame(channel, f"event stream interrupted: {type(result).__name__}")
+            for channel in queues
+        ]
+    return []
+
+
+@dataclass
+class _StreamCounts:
+    frames: int = 0
+    events: int = 0
+
+
+async def _merged_frames(
+    bus: EventBus,
+    request: Request,
+    channels: Sequence[Channel],
+    agent_filter: set[int] | None,
+    cadence: SseCadence,
+    timeline: TimelineFeed | None,
+    pubsub: PubSub,
+    client: AuthRetryAsyncRedis,
+    queues: dict[Channel, ChannelQueue],
+    opened: float,
+    flush_interval: float,
+    resources: AsyncExitStack,
+) -> AsyncGenerator[bytes, None]:
+    counts = _StreamCounts()
+    metrics_opened = False
     try:
-        sources, errors = await attach_sources(bus, pubsub, channels)
+        _, errors = await attach_sources(bus, pubsub, channels)
         for channel, message in errors.items():
             yield channel_error_frame(channel, message)
         if len(errors) == len(channels):
@@ -316,46 +423,95 @@ async def merged_event_stream(
         runtime_metrics.sse_opened("merged")
         metrics_opened = True
 
+        if timeline is not None:
+            await resources.enter_async_context(timeline.running())
         yield b": stream open\n\n"
 
-        last_data_frame = time.monotonic()
-        last_comment = last_data_frame
-        while True:
-            try:
-                disconnected = await _drain(
-                    pubsub, request, flush_interval, queues, agent_filter, bus.auth_retry
-                )
-            except REDIS_IO_ERRORS + REDIS_ACL_ERRORS as exc:
-                _log.warning("sse merged pubsub read failed: %r", exc)
-                message = f"event stream interrupted: {type(exc).__name__}"
-                for channel in queues:
-                    yield channel_error_frame(channel, message)
-                return
-            if disconnected:
-                return
+        async with aclosing(
+            _stream_frames(
+                bus,
+                request,
+                pubsub,
+                agent_filter,
+                cadence,
+                timeline,
+                queues,
+                flush_interval,
+                counts,
+            )
+        ) as frames:
+            async for frame in frames:
+                yield frame
+    finally:
+        if metrics_opened:
+            runtime_metrics.sse_closed("merged")
+        await _finish(
+            pubsub,
+            client,
+            plan_sources(bus.channel, channels),
+            queues,
+            opened,
+            counts.frames,
+            counts.events,
+        )
 
-            now = time.monotonic()
-            frames, events_sent, due = flush_frames(queues, now)
-            for queue, count in due:
-                _report_drops(queue, count)
-            if frames:
-                for frame in frames:
-                    yield frame
-                data_frames += len(frames)
-                total_events += events_sent
-                last_data_frame = now
-                last_comment = now
-                continue
 
+async def _stream_frames(
+    bus: EventBus,
+    request: Request,
+    pubsub: PubSub,
+    agent_filter: set[int] | None,
+    cadence: SseCadence,
+    timeline: TimelineFeed | None,
+    queues: dict[Channel, ChannelQueue],
+    flush_interval: float,
+    counts: _StreamCounts,
+) -> AsyncGenerator[bytes, None]:
+    last_data_frame = last_comment = time.monotonic()
+    while timeline is None or not timeline.closed:
+        reading = _drain(
+            pubsub, request, flush_interval, queues, agent_filter, bus.auth_retry, timeline
+        )
+        async with aclosing(_drain_frames(reading, timeline)) as drained:
+            async for result in drained:
+                if isinstance(result, bytes):
+                    yield result
+                    continue
+                if result is not False:
+                    pending = _disconnect_frames(queues, result=result)
+                    break
+            else:
+                pending = None
+        if pending is not None:
+            for frame in pending:
+                yield frame
+            return
+
+        now = time.monotonic()
+        frames, events_sent, due = flush_frames(queues, now)
+        for queue, count in due:
+            _report_drops(queue, count)
+        if frames:
+            counts.frames += len(frames)
+            counts.events += events_sent
+            last_data_frame = last_comment = now
+            for frame in frames:
+                yield frame
+        else:
             frame, last_comment, last_data_frame = warm_frame(
                 now, last_comment, last_data_frame, cadence
             )
             if frame is not None:
                 yield frame
-    finally:
-        if metrics_opened:
-            runtime_metrics.sse_closed("merged")
-        await _finish(pubsub, client, sources, queues, opened, data_frames, total_events)
+
+
+async def _timeline_access(request: Request) -> bool:
+    if "caller" in request.query_params:
+        try:
+            await asyncio.to_thread(deny_isolated_result_read, request)
+        except HTTPException:
+            return False
+    return await stream_credential_valid(request)
 
 
 # meiva:note
@@ -369,17 +525,41 @@ async def get_merged_stream(
     request: Request,
     agents: str | None = None,
     channels: str | None = None,
+    timeline: Literal["2"] | None = None,
 ) -> StreamingResponse:
     sse = gateway_config(request).sse
+    selected_channels, selected_agents = parse_channels(channels), parse_agents(agents)
+    feed = None
+    if timeline is not None:
+        if (
+            "all" not in selected_channels
+            or selected_agents is None
+            or len(selected_agents) > MAX_AGENTS_PER_STREAM
+            or any(agent < 0 or agent > MAX_SEQ for agent in selected_agents)
+        ):
+            raise HTTPException(
+                422, "Timeline streaming requires a bounded agents filter and the all channel"
+            )
+        await asyncio.to_thread(deny_isolated_result_read, request)
+        watched = selected_agents - {0}
+        if watched:
+            feed = TimelineFeed(
+                watched,
+                state_as(request, TimelineHeadsAppState).timeline_heads,
+                interval=sse.timeline_head_interval_seconds,
+                monotonic=gateway_state(request).clock.monotonic,
+                authorize=partial(_timeline_access, request),
+            )
     return StreamingResponse(
         merged_event_stream(
             gateway_state(request).bus,
             request,
-            channels=parse_channels(channels),
-            agent_filter=parse_agents(agents),
+            channels=selected_channels,
+            agent_filter=selected_agents,
             throttle_rate=sse.throttle_rate,
             pending_limit=sse.channel_pending_limit,
             cadence=SseCadence(),
+            timeline=feed,
         ),
         media_type="text/event-stream",
         headers={

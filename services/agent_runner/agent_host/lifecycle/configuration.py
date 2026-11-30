@@ -76,6 +76,7 @@ def host_policy(
     daemon = config.view.daemon
     observability = config.view.observability
     return HostPolicy(
+        user_delivery_mode=config.view.agent.user_delivery_mode,
         harness_otlp=(
             HarnessOtlp(
                 f"http://127.0.0.1:{observability.harness_otlp_port}/meiva-harness",

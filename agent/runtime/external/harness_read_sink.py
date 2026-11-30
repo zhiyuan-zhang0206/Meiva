@@ -209,6 +209,8 @@ class ReadTimelineSink:
             return
         with self._log_projection_failure():
             self._overlay.on_event(event)
+            if self._ctx.observe_external_timeline is not None:
+                await self._ctx.observe_external_timeline(event, self._session_id())
         if isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS:
             await self._read_logged(anchor=event)
         self._dirty.set()
