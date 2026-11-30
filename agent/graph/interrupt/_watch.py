@@ -175,6 +175,8 @@ class _OwnedWatch:
                 await asyncio.wait({task}, timeout=max(0, deadline - loop.time()))
             except asyncio.CancelledError as error:
                 cancellation = error
+        if self.native_turn is not None and self.event.request is not None:
+            self.native_turn.settle_stop(self.event.request, effective=self.event.effect_confirmed)
         verdict = exit_verdict(
             unwound=task.done(), error=self.error, primary=primary, cancellation=cancellation
         )

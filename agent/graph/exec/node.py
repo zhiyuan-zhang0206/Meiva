@@ -299,6 +299,8 @@ async def run_agent_code(
             agent_id,
             timeout_seconds=ctx.require_agent().read("sandbox", "exec_node_timeout_seconds"),
         )
+        if isinstance(outcome[0], ExecCancelled):
+            cancel_event.effect_confirmed = True
     # Wall-clock surfaced on the code_output item ("ran in 1.3s"); cancel /
     # timeout still report the honest time-before-stop.
     exec_ms = round((time.monotonic() - exec_started) * 1000)
@@ -323,8 +325,8 @@ async def _remember_self_stop(turn: NativeTurn, kind: ExecLifecycleKind) -> None
     if kind == ExecLifecycleKind.SYSTEM_HALT or turn.first_stop is not None:
         return
     request = await turn.poll_stop("restart" if kind == ExecLifecycleKind.RESTART else "terminate")
-    if request is not None:
-        turn.accept_stop(request)
+    if request is not None and turn.accept_stop(request):
+        turn.settle_stop(request, effective=True)
 
 
 def _emit_exec_boot_failed(agent_id: int, crash: CrashFacts) -> None:

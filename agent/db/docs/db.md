@@ -29,7 +29,7 @@ or a blocked graph invocation.
   graph keeps its existing settlement path under the owner lock.
 - **Interrupt attribution** uses a typed stop ticket on Hosted Native. The Host
   reads eligible pending or already-claimed controls under the original writer
-  lock. Its invocation records the first accepted stop with the command ID,
+  lock. Its invocation records the first effective stop with the command ID,
   trusted source, target generation and turn, scope, and deadline. Lifecycle
   dispatch still acknowledges restart and terminate through their existing
   path. `pending_interrupt_reason` serves the standalone and external watchers.

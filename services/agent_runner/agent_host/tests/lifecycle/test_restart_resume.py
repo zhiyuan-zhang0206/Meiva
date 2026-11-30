@@ -9,7 +9,7 @@
 import asyncio
 import pathlib
 from collections.abc import Callable
-from functools import partial
+from textwrap import indent
 from uuid import uuid4
 
 import psutil
@@ -18,7 +18,6 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from psycopg import OperationalError
 
 from agent.db import claim_inbound_batch
-from agent.db.native_stop import read_stop_request
 from agent.ownership.hosted import admit_hosted_runtime
 from base.agents.birth.spawn import latest_checkpoint_id
 from base.agents.context import MeivaContext
@@ -32,7 +31,6 @@ from base.db.tests.lost_ack import AsyncLostAckPool
 from base.log.tests.log_records import LogRecords
 from base.native_process.runtime_incarnation import NATIVE_CHECKPOINT_METADATA, CheckpointSeal
 from base.native_process.stop_timing import INTERRUPT_POLL_S
-from base.native_process.turn_identity import NativeTurn
 from services.agent_runner.agent_host.invocation import (
     InvocationHooks,
     PendingWorkResult,
@@ -593,24 +591,29 @@ async def test_manual_compact_leaves_an_independently_reserved_chat_untouched(
 
 @pytest.mark.parametrize("first", ["self", "user"])
 async def test_interleaved_self_restart_and_user_stop_keep_first_attribution(
-    cluster: Cluster, first: str
+    cluster: Cluster, tmp_path: pathlib.Path, first: str
 ) -> None:
-    agent, _ = cluster.spawn(chat=None)
-    owner = await admit_hosted_runtime(
-        cluster.pool, agent, cluster.machine.name(), uuid4(), db=cluster.database
-    )
-    assert owner is not None and owner.write_lease is not None
-
-    poll = partial(read_stop_request, cluster.pool, owner, 1)
-    turn = NativeTurn(agent, owner.write_lease.id, 1, poll)
-    own = cluster.send(agent, "", kind="restart", source="self")
-    user = cluster.send(agent, "", kind="interrupt", source="user")
-    for source in (first, "self" if first == "user" else "user"):
-        request = await poll("restart" if source == "self" else None)
-        assert request is not None and request.source == source
-        assert turn.accept_stop(request)
-        assert not turn.accept_stop(request)
-    stop = turn.first_stop
-    assert stop is not None
-    assert stop.command_id == (own if first == "self" else user)
-    assert stop.reason is (InterruptReason.RESTART if first == "self" else InterruptReason.USER)
+    started, go, code = _waiting_code(tmp_path)
+    if first == "self":
+        code = (
+            "try:\n" + indent(code, "    ") + "except KeyboardInterrupt:\n"
+            "    from base.agents.lifecycle import AgentRestart\n"
+            "    raise AgentRestart()\n"
+        )
+    agent, _ = cluster.spawn(chat="go", steps=[Step(code=code)])
+    host = await cluster.host()
+    turn = host.start_turn(agent)
+    try:
+        await _until(started.exists)
+        own = cluster.send(agent, "", kind="restart", source="self")
+        user = cluster.send(agent, "", kind="interrupt", source="user")
+        await asyncio.wait_for(turn, 20)
+        stop = (await _seal(host, agent)).first_stop
+        assert stop is not None
+        assert stop.command_id == (own if first == "self" else user)
+        assert stop.source == first
+        assert stop.reason is (InterruptReason.RESTART if first == "self" else InterruptReason.USER)
+    finally:
+        go.write_text("go")
+        await asyncio.wait_for(turn, 20)
+        await host.close()

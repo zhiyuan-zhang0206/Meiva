@@ -14,6 +14,7 @@ class InterruptEvent(asyncio.Event):
         super().__init__()
         self.reason = InterruptReason.USER
         self.request: StopRequest | None = None
+        self.effect_confirmed = False
 
     def set_request(self, request: StopRequest) -> None:
         if not self.is_set():
@@ -77,6 +78,8 @@ async def interruptible_model[T](
     ):
         raise outcome
     if cancelled:
+        if isinstance(event, InterruptEvent):
+            event.effect_confirmed = True
         raise ModelInterruptedError(
             event.reason if isinstance(event, InterruptEvent) else InterruptReason.USER
         )

@@ -223,9 +223,13 @@ class NativeTurn:
         if request.command_id in self._seen_stops:
             return False
         self._seen_stops.add(request.command_id)
-        if self.first_stop is None:
-            self.first_stop = request
         return True
+
+    def settle_stop(self, request: StopRequest, *, effective: bool) -> None:
+        if not effective:
+            self._seen_stops.discard(request.command_id)
+        elif self.first_stop is None:
+            self.first_stop = request
 
     def checkpoint(self, *, final: bool) -> dict[str, object]:
         return CheckpointSeal(
