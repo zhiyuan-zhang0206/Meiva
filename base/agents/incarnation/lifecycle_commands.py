@@ -93,6 +93,21 @@ CLOSE_NATIVE_FOREGROUND_STOPS: LiteralString = (
 )
 
 
+# meiva:link agent/docs/agent-runtime/host-policy.md
+CONSUME_LEGACY_NATIVE_CLAIMS: LiteralString = (
+    "UPDATE inbound_messages i SET status='done', "
+    "payload=CASE WHEN %s THEN COALESCE(i.payload, '{}'::jsonb) "
+    "|| jsonb_build_object('consumed_without_execution', true) ELSE i.payload END "
+    "FROM agents_meta m WHERE m.id=%s AND i.agent_id=m.id AND m.harness='meiva' "
+    "AND to_jsonb(m)->>'write_lease_id' IS NULL "
+    "AND to_jsonb(m)->>'runtime_activation_version' IS NULL "
+    "AND i.status='claimed' AND i.payload->>'native_claim_lease' IS NULL "
+    "AND (i.kind='chat' OR (%s AND i.kind IN ('system_note', 'heartbeat'))) "
+    "RETURNING i.id, i.kind, i.content, "
+    "EXTRACT(EPOCH FROM (now() - i.created_at))::float8 AS age_s"
+)
+
+
 # meiva:note
 # Every open lifecycle command is closed by a resurrection, visibly (the payload
 # names the resurrect inbound that superseded it), never silently dropped: a
