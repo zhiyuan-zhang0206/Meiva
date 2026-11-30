@@ -20,14 +20,12 @@ from fastapi import APIRouter, HTTPException, Request
 from psycopg_pool import ConnectionPool
 
 from base.cluster import machines
-from base.db import Database
-from base.db.rows import query_one
-from base.events.live.bus import EventBus
+from base.db.rows import IdRow, query_all, query_one
+from base.db.transaction import write_transaction
 from base.log import logger
 from gateway.agents.launch import forward
 from gateway.cluster.schemas import MachinePauseRequest, MachinePauseResponse, MachineResumeResponse
 from gateway.http.config import gateway_rpc, gateway_state
-from ops.lifecycle import force_mark_terminated
 
 router = APIRouter()
 
@@ -55,78 +53,31 @@ def _read_machine_row(pool: ConnectionPool, name: str) -> tuple[bool, datetime |
     return True, row.paused_at, row.pause_reason
 
 
-def _list_agent_rows_for_pause_blocking(pool: ConnectionPool, name: str) -> list[tuple[int, bool]]:
-    """Lock every agent row on `name`, returning ``(id, was_live)``.
-
-    The pause latch is already committed before this sweep. Locking even rows
-    that look terminated is deliberate: a pre-latch resurrect may hold an
-    uncommitted terminated -> idling transition. ``FOR UPDATE`` waits for
-    it and rechecks the current row, so the subsequent force fence is ordered
-    after that resurrection. Already-terminated rows are included too: pause
-    is an explicit kill intent and must fence their older pending work.
-    """
-    with pool.connection() as conn, conn.cursor() as cur:
-        cur.execute(
-            "SELECT id, status FROM agents_meta WHERE machine = %s FOR UPDATE",
+def _running_agents(pool: ConnectionPool, name: str) -> list[int]:
+    with pool.connection() as conn:
+        rows = query_all(
+            conn,
+            IdRow,
+            "SELECT id FROM agents_meta WHERE machine=%s AND status='running'",
             (name,),
         )
-        return [(r[0], r[1] != "terminated") for r in cur.fetchall()]
+    return [row.id for row in rows]
 
 
-def _force_mark_terminated_blocking(
-    db: Database, bus: EventBus, pool: ConnectionPool, agent_id: int
-) -> None:
-    """Force-mark one agent row terminated in the shared DB — the fallback
-    when the machine's ops server could not take the force terminate (the
-    machine is already unreachable). Reuses the lifecycle primitive so the
-    fallback writes the same terminate inbound fence under the agent row lock;
-    the process is on the unreachable machine, so there is no local OS session
-    to kill."""
-    force_mark_terminated(db, bus, agent_id, pool, source="machine-pause")
+def _fence_unreachable_turn(pool: ConnectionPool, machine: str, agent_id: int) -> None:
+    with write_transaction(pool) as conn:
+        _ = conn.execute(
+            "UPDATE agents_meta SET status='idling', runtime_owner=NULL, runtime_generation=NULL "
+            "WHERE machine=%s AND id=%s AND status='running'",
+            (machine, agent_id),
+        )
 
 
 @router.post("/api/cluster/machines/{name}/pause", response_model=MachinePauseResponse)
 async def pause_cluster_machine(
     name: str, req: MachinePauseRequest, request: Request
 ) -> MachinePauseResponse:
-    """Temporarily pull a machine out of the cluster (`meiva cluster pause`).
-
-    The operator act sets an admission fence and sweeps the machine:
-
-    1. **Latch** — set `paused_at`/`pause_reason` first. Every resurrection
-       transaction (explicit, pending-work, controller, and retry) locks and
-       checks this latch before its agent row, so stale resurrection cannot
-       escape the sweep.
-    2. **Final sweep** — every agent row on the machine, including an already
-       terminated row, receives a newer force-terminate intent fence. A
-       pre-latch resurrection holding the agent row lock completes first, then
-       this sweep terminates its exact session; older pending work on a dead
-       row cannot reverse the pause either. Other existing-agent re-entry paths
-       (respawn/swap/revive) keep their established admission rules and are
-       caught when they hold or update an existing row before the final sweep.
-
-    The live rows are
-       force-terminated via the machine's own ops server (kill the process +
-       mark terminated in one op, source="machine-pause"): the machine is
-       about to be disconnected, so waiting for graceful turns is not worth
-       the non-determinism of an agent that may never claim. An agent whose
-       ops server is unreachable (the machine is already down) is force-marked
-       terminated in the shared DB — its process is on the departing host
-       anyway.
-    From the latch onward the machine vanishes from the roster / cluster panel /
-    agents' list_machines, `list_agent_runners()` drops it (no probe, no offline
-    alert, cluster fan-outs skip it) and ordinary spawns targeting it are refused (409).
-    The separate transaction race between the pause latch and creation of a
-    brand-new agent row is outside this resurrection boundary.
-
-    The expected absence is silent at the source: the latch removes the machine
-    from the liveness pass's targets, so it emits no `machine_probe_failed`
-    signal. Idempotent: pausing an already-paused machine re-runs the
-    termination sweep and returns the existing latch.
-
-    Refuses (400) to pause the gateway's own machine — the gateway host must
-    stay a cluster member for the cluster to answer anything.
-    """
+    """Pause machine admission and stop turns already running on it."""
     if name == gateway_state(request).machine.name():
         raise HTTPException(
             status_code=400,
@@ -142,41 +93,33 @@ async def pause_cluster_machine(
         machines.pause(gateway_state(request).db, name, reason=req.reason)
         exists, paused_at, pause_reason = await asyncio.to_thread(_read_machine_row, pool, name)
 
-    agent_rows = await asyncio.to_thread(_list_agent_rows_for_pause_blocking, pool, name)
+    agent_ids = await asyncio.to_thread(_running_agents, pool, name)
 
     terminated = force_marked = 0
-    for agent_id, was_live in agent_rows:
-        # The same lifecycle path the frontend/SDK terminate uses — the target
-        # machine's ops server runs post_agent_terminate in-process. A machine
-        # that is already unreachable raises; the agent's process is on the
-        # departing host anyway, so force-mark its row terminated in the DB.
+    for agent_id in agent_ids:
         try:
             await forward.enqueue_lifecycle(
                 gateway_state(request).db,
                 name,
-                f"/api/agents/{agent_id}/terminate",
-                {"force": True, "source": "machine-pause"},
+                f"/api/agents/{agent_id}/interrupt",
+                {},
                 config=gateway_state(request).gateway_config,
                 rpc=gateway_rpc(request),
             )
-            if was_live:
-                terminated += 1
+            terminated += 1
         except Exception:
             logger.opt(exception=True).warning(
-                "machine {} pause: terminating agent {} through the machine failed; "
-                "force-marking its row terminated",
+                "machine {} pause: stopping agent {} failed; fencing its active turn",
                 name,
                 agent_id,
             )
             await asyncio.to_thread(
-                _force_mark_terminated_blocking,
-                gateway_state(request).db,
-                gateway_state(request).bus,
+                _fence_unreachable_turn,
                 pool,
+                name,
                 agent_id,
             )
-            if was_live:
-                force_marked += 1
+            force_marked += 1
 
     return MachinePauseResponse(
         name=name,

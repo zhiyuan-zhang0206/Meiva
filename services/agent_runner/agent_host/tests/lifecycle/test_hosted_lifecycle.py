@@ -213,7 +213,7 @@ async def test_hosted_terminate_crash_leaves_no_half_applied_command(
         async def fail_observe(
             conn: psycopg.AsyncConnection, query: Any, *args: Any, **kwargs: Any
         ) -> Any:
-            if "UPDATE agents_meta SET status='terminated'" in str(query):
+            if "UPDATE agents_meta SET status='idling', runtime_generation=NULL" in str(query):
                 raise RuntimeError("injected apply crash")
             return await original_execute(conn, query, *args, **kwargs)
 
@@ -260,10 +260,8 @@ async def test_hosted_terminate_crash_leaves_no_half_applied_command(
             (inbound,),
         ).fetchone()
         # meiva:note
-        # The command closes together with the termination or not at all.
-        assert state == (
-            ("done", "terminated") if crash == "after_commit" else ("claimed", "running")
-        )
+        # The historical command and idle settlement commit atomically.
+        assert state == (("done", "idling") if crash == "after_commit" else ("claimed", "running"))
         db_conn.commit()
         if crash != "after_commit":
             assert await host._invoke_until_done(
@@ -285,7 +283,7 @@ async def test_hosted_terminate_crash_leaves_no_half_applied_command(
             "SELECT i.status,m.status FROM inbound_messages i JOIN agents_meta m "
             "ON m.id=i.agent_id WHERE i.id=%s",
             (inbound,),
-        ).fetchone() == ("done", "terminated")
+        ).fetchone() == ("done", "idling")
 
 
 async def test_pending_wake_scan_finds_a_claimed_command_without_pending_rows(
@@ -462,10 +460,10 @@ async def test_hosted_terminate_kills_shell_sessions_after_commit(
             model_catalog=model_catalog,
             database_gate=database_gate,
         )
-    assert kills == [(agent_id, "terminated")]
+    assert kills == [(agent_id, "idling")]
     assert db_conn.execute(
         "SELECT status FROM agents_meta WHERE id=%s", (agent_id,)
-    ).fetchone() == ("terminated",)
+    ).fetchone() == ("idling",)
 
 
 async def test_hosted_self_terminate_honors_a_queued_kill_request(
@@ -491,7 +489,7 @@ async def test_hosted_self_terminate_honors_a_queued_kill_request(
             model_catalog=model_catalog,
             database_gate=database_gate,
         )
-    assert kills == [(agent_id, "terminated")]
+    assert kills == [(agent_id, "idling")]
 
 
 async def test_hosted_failed_kill_still_applies_the_termination(
@@ -515,10 +513,10 @@ async def test_hosted_failed_kill_still_applies_the_termination(
             model_catalog=model_catalog,
             database_gate=database_gate,
         )
-    assert kills == [(agent_id, "terminated")]
+    assert kills == [(agent_id, "idling")]
     assert db_conn.execute(
         "SELECT status FROM agents_meta WHERE id=%s", (agent_id,)
-    ).fetchone() == ("terminated",)
+    ).fetchone() == ("idling",)
     assert any(
         record["level"].name == "ERROR" and "could not kill" in record["message"]
         for record in loguru_records

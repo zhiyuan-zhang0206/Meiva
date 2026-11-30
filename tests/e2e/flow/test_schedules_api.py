@@ -206,7 +206,7 @@ def test_draft_launches_a_writer_with_the_request_in_model_input(spawned_agent: 
             row = conn.execute("SELECT label FROM agents WHERE id = %s", (writer_id,)).fetchone()
         assert row == ("meiva-schedule-writer",)
     finally:
-        gateway_post(f"{GATEWAY_URL}/api/agents/{writer_id}/terminate", timeout=10.0)
+        gateway_post(f"{GATEWAY_URL}/api/agents/{writer_id}/release", timeout=10.0)
 
 
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.schedules:build")

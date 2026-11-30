@@ -9,7 +9,7 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, LiteralString, cast
 
 import httpx
 import psycopg
@@ -22,6 +22,7 @@ from base.clock.tests.manual_timers import ManualTimers
 from base.cluster.machine import GatewayApiBaseMissing
 from base.config import settings
 from base.db import Database
+from base.deploy.schema.migration_layout import MIGRATIONS_DIR
 from base.host.net.resilience import retry_sleep
 from base.host.net.tests.local_http import closed_port_url
 from base.host.proc import run_bounded
@@ -663,3 +664,58 @@ def test_loaded_skills_keeps_only_validated_loads(collect_mod: Any) -> None:
     ]
 
     assert collect_mod.loaded_skills(log_events) == ["a", "b"]
+
+
+@pytest.mark.parametrize("evidence", ["command", "audit"])
+def test_normalization_keeps_the_latest_historical_episode_complete(
+    collect_mod: Any, db_conn: psycopg.Connection, evidence: str
+) -> None:
+    now = datetime.now(UTC)
+    admitted = now - timedelta(hours=3)
+    terminated = now - timedelta(hours=2)
+    reawakened = now - timedelta(hours=1)
+    window = window_mod.Window(admitted, now)
+    with db_conn.cursor() as cur:
+        world.insert_agent(cur, 1)
+        world.insert_agent(cur, 2)
+        _ = cur.execute(
+            "UPDATE agents_meta SET status='terminated', termination_source='user', "
+            "last_message_text='Finished', last_admission_at=%s WHERE id=1",
+            (admitted,),
+        )
+        _ = cur.execute(
+            "UPDATE agents_meta SET status='idling', last_message_text='Finished' WHERE id=2"
+        )
+        if evidence == "command":
+            _ = cur.execute(
+                "INSERT INTO inbound_messages (agent_id, content, kind, source, status, created_at) "
+                "VALUES (1, '', 'terminate', 'user', 'done', %s), "
+                "(2, '', 'terminate', 'user', 'pending', %s)",
+                (terminated, terminated),
+            )
+        else:
+            _ = cur.execute(
+                "INSERT INTO audit_events "
+                "(event_uid, ts, agent_id, machine, process, event_name, level, source) "
+                "VALUES (1, %s, 1, 'test', 'runner', 'terminate', 'info', 'self')",
+                (terminated,),
+            )
+
+    def grade(agent_id: int, sample: Any = window) -> tuple[str, str]:
+        meta = collect_mod._meta_by_agent(db_conn, [agent_id], sample)[agent_id]
+        rec = _record(
+            meta=meta,
+            events=(("llm_usage", {"in_total": 10, "out_total": 15}), ("turn_end", {})),
+            transcript=({"type": "human", "content": "Finish the task"},),
+        )
+        return rec["evidence_grade"], rec["label"]
+
+    assert grade(1) == ("complete", "ok")
+    for suffix in ("agent-display-to-user.sql", "agent-status-normalization.sql"):
+        migration = next(MIGRATIONS_DIR.rglob(f"*_{suffix}"))
+        _ = db_conn.execute(cast(LiteralString, migration.read_text()))
+    assert grade(1) == ("complete", "ok")
+    assert grade(1, window_mod.Window(reawakened, now)) == ("partial", "unknown")
+    assert grade(2) == ("partial", "unknown")
+    _ = db_conn.execute("UPDATE agents_meta SET last_admission_at=%s WHERE id=1", (reawakened,))
+    assert grade(1) == ("partial", "unknown")

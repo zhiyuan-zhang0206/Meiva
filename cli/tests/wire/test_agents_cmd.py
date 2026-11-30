@@ -435,7 +435,7 @@ def test_agents_transfer_no_message_and_error_body(
         == 0
     )
     assert seen["json"] == {"to_machine": "company-mini", "operation_key": key}
-    assert "macmini -> company-mini (terminated, 0 file(s), 0 B)" in capsys.readouterr().out
+    assert "macmini -> company-mini (idling, 0 file(s), 0 B)" in capsys.readouterr().out
 
     refused = wire.respond("post", {"detail": "agent 2697 is currently running on 'macmini'"}, 409)
     assert (

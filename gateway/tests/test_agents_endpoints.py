@@ -415,117 +415,17 @@ def test_post_commit_malformed_launch_reply_carries_id_and_cors_headers(
     assert resp.headers["access-control-allow-credentials"] == "true"
 
 
-class TestTerminate:
-    def test_terminate_inserts_inbound_and_returns_enqueued(
-        self, db_conn: psycopg.Connection
-    ) -> None:
-        with gateway_test_client() as client:
-            agent_id = spawn_via_http(
-                client, {"config": {"llm_model": "deepseek-flash", "reasoning_effort": "max"}}
-            ).json()["id"]
-            resp = client.post(f"/api/agents/{agent_id}/terminate")
-        assert resp.status_code == 200
-        assert resp.json() == _ENQUEUED_AT_EXIT
-        assert inbound_rows(db_conn, agent_id) == [("", "terminate", "user")]
-
-    def test_terminate_already_terminated_is_noop(self, db_conn: psycopg.Connection) -> None:
-        with gateway_test_client() as client:
-            agent_id = spawn_via_http(
-                client, {"config": {"llm_model": "deepseek-flash", "reasoning_effort": "max"}}
-            ).json()["id"]
-            with db_conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE agents_meta SET status = 'terminated' WHERE id = %s", (agent_id,)
-                )
-            db_conn.commit()
-            resp = client.post(f"/api/agents/{agent_id}/terminate")
-        assert resp.status_code == 200
-        assert resp.json() == _ALREADY_TERMINATED_WITH_DEFERRED_SHELL_CLEANUP
-        assert inbound_rows(db_conn, agent_id) == []
-
-    def test_terminate_nonexistent_404(
-        self,
-        db_conn: psycopg.Connection,
-    ) -> None:
-        with gateway_test_client() as client:
-            resp = client.post("/api/agents/9999/terminate")
-        assert resp.status_code == 404
-        assert "does not exist" in resp.json()["detail"]
-
-    def test_terminate_force_commits_fence_and_returns_enqueued(
-        self, db_conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        with gateway_test_client() as client:
-            agent_id = spawn_via_http(
-                client, {"config": {"llm_model": "deepseek-flash", "reasoning_effort": "max"}}
-            ).json()["id"]
-            resp = client.post(f"/api/agents/{agent_id}/terminate", json={"force": True})
-        assert resp.status_code == 200
-        assert resp.json() == _ENQUEUED_WITH_DEFERRED_SHELL_CLEANUP
-
-        row = _agent_row(db_conn, agent_id)
-        assert row is not None and row[4] == "terminated"
-
-        assert inbound_rows(db_conn, agent_id) == [("", "terminate", "user")]
-
-    def test_terminate_force_with_custom_source(
-        self, db_conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        with gateway_test_client() as client:
-            agent_id = spawn_via_http(
-                client, {"config": {"llm_model": "deepseek-flash", "reasoning_effort": "max"}}
-            ).json()["id"]
-            resp = client.post(
-                f"/api/agents/{agent_id}/terminate",
-                json={"force": True, "source": "agent:42"},
-            )
-        assert resp.json() == _ENQUEUED_WITH_DEFERRED_SHELL_CLEANUP
-
-        rows = inbound_rows(db_conn, agent_id)
-        assert rows == [("", "terminate", "agent:42")]
-
-    def test_terminate_force_already_terminated_returns_already_terminated(
-        self, db_conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        with gateway_test_client() as client:
-            agent_id = spawn_via_http(
-                client, {"config": {"llm_model": "deepseek-flash", "reasoning_effort": "max"}}
-            ).json()["id"]
-            with db_conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE agents_meta SET status = 'terminated' WHERE id = %s",
-                    (agent_id,),
-                )
-            db_conn.commit()
-            with db_conn.cursor() as cur:
-                cur.execute(
-                    "SELECT status_changed_at FROM agents_meta WHERE id = %s",
-                    (agent_id,),
-                )
-                before = cur.fetchone()
-            resp = client.post(f"/api/agents/{agent_id}/terminate", json={"force": True})
-        assert resp.json() == _ENQUEUED_WITH_DEFERRED_SHELL_CLEANUP
-        with db_conn.cursor() as cur:
-            cur.execute(
-                "SELECT status_changed_at FROM agents_meta WHERE id = %s",
-                (agent_id,),
-            )
-            after = cur.fetchone()
-        assert before is not None and after is not None
-        assert after[0] == before[0]
-        assert inbound_rows(db_conn, agent_id) == [("", "terminate", "user")]
-
-    def test_terminate_force_nonexistent_404(
-        self, db_conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        with gateway_test_client() as client:
-            resp = client.post("/api/agents/9999/terminate", json={"force": True})
-        assert resp.status_code == 404
-        assert "does not exist" in resp.json()["detail"]
+@pytest.mark.parametrize("action", ["terminate", "kill", "resurrect"])
+def test_retired_agent_routes_are_unavailable(action: str, db_conn: psycopg.Connection) -> None:
+    with gateway_test_client() as client:
+        agent_id = spawn_via_http(client, {}).json()["id"]
+        response = client.post(f"/api/agents/{agent_id}/{action}")
+    assert response.status_code in {404, 405}
+    assert inbound_rows(db_conn, agent_id) == []
 
 
-class TestAutoResurrect:
-    def test_chat_to_terminated_agent_triggers_auto_resurrect(
+class TestInputDelivery:
+    def test_chat_to_legacy_terminated_agent_wakes_by_pending_input(
         self, db_conn: psycopg.Connection
     ) -> None:
         with gateway_test_client() as client:
@@ -539,8 +439,11 @@ class TestAutoResurrect:
             )
         assert resp.status_code == 201
         rows = inbound_rows(db_conn, agent_id)
-        assert ("", "resurrect", "system") in rows
-        assert ("resume your work", "chat", "user") in rows
+        assert resp.json()["status"] == "idling"
+        assert rows == [("resume your work", "chat", "user")]
+        assert db_conn.execute(
+            "SELECT status FROM agents_meta WHERE id = %s", (agent_id,)
+        ).fetchone() == ("idling",)
 
     def test_chat_to_alive_agent_no_resurrect(self, db_conn: psycopg.Connection) -> None:
         with gateway_test_client() as client:

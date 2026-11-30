@@ -64,8 +64,8 @@ def _add_chat(conn: psycopg.Connection, agent_id: int) -> None:
 
 class TestPendingInboundBackstop:
     # meiva:note
-    # The scan finds this machine's idling or running agents with pending chat.
-    async def test_stale_running_rows_qualified_by_the_scan(
+    # The scan finds pending chat on this machine, including rows with the legacy status.
+    async def test_pending_scan_includes_running_idle_and_legacy_rows(
         self, wired: Build, db_conn: psycopg.Connection
     ) -> None:
         host, _, _ = wired(
@@ -74,13 +74,14 @@ class TestPendingInboundBackstop:
                 23: Row(status="idling"),
                 30: Row(status="running", machine="some-other-box"),
                 31: Row(status="terminated"),
+                32: Row(status="terminated"),
                 40: Row(status="idling"),
             }
         )
         for agent_id in (17, 23, 30, 31):
             _add_chat(db_conn, agent_id)
 
-        assert sorted(await host.pending_inbound_wakes()) == [17, 23]
+        assert sorted(await host.pending_inbound_wakes()) == [17, 23, 31]
 
     # meiva:note
     # An idling agent on an external harness whose inbox still holds a row claimed for the harness

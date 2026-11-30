@@ -102,7 +102,7 @@ async def test_apply_restart_releases_the_runtime_and_closes_the_command_togethe
     assert not await settle_hosted_runtime(aops_pool, owner, bus=event_bus)
 
 
-async def test_apply_terminate_ends_the_agent_and_closes_every_open_terminate(
+async def test_apply_legacy_terminate_settles_idle_and_closes_every_open_terminate(
     db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, *, database_gate: ProcessDbGate
 ) -> None:
     agent_id = agent_row(db_conn)
@@ -116,9 +116,10 @@ async def test_apply_terminate_ends_the_agent_and_closes_every_open_terminate(
         kind="terminate", agent_id=agent_id, shell_cutoff=0
     )
     assert db_conn.execute(
-        "SELECT status,termination_source,runtime_generation FROM agents_meta WHERE id=%s",
+        "SELECT status,termination_source,runtime_generation,runtime_owner "
+        "FROM agents_meta WHERE id=%s",
         (agent_id,),
-    ).fetchone() == ("terminated", "user", owner.generation)
+    ).fetchone() == ("idling", None, None, None)
     assert [_status(db_conn, i) for i in (first, second, restart, chat)] == [
         "done",
         "done",
@@ -149,7 +150,7 @@ async def test_every_terminate_names_the_shell_cutoff(
             "UPDATE agents_meta SET session_index=session_index+1 WHERE id=%s "
             "RETURNING status, session_index-1",
             (agent_id,),
-        ).fetchone() == ("terminated", 7)
+        ).fetchone() == ("idling", 7)
 
 
 async def test_a_restart_applies_alone_and_leaves_the_shell_cleanup_to_the_later_terminate(

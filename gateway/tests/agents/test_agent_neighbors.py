@@ -177,7 +177,7 @@ def test_terminated_neighbor_included_with_status(db_conn: psycopg.Connection) -
 
     assert len(rows) == 1
     assert rows[0]["agent_id"] == dead
-    assert rows[0]["status"] == "terminated"
+    assert rows[0]["status"] == "idling"
 
 
 def test_limit_caps_result_count(db_conn: psycopg.Connection) -> None:
@@ -308,7 +308,7 @@ def test_ancestors_terminated_ancestor_included_with_status(db_conn: psycopg.Con
 
     assert len(rows) == 1
     assert rows[0]["agent_id"] == a
-    assert rows[0]["status"] == "terminated"
+    assert rows[0]["status"] == "idling"
 
 
 def test_ancestors_read_born_spawner_not_the_recorded_events(db_conn: psycopg.Connection) -> None:

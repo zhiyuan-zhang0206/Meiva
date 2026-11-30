@@ -289,6 +289,7 @@ _EVIDENCE_FIELDS = frozenset(
         "task_prompt_chars",
         "prompt_source",
         "final_output_chars",
+        "episode_closed",
         "terminal_status",
         "inbound_total",
         "inbound_claimed",
@@ -469,3 +470,28 @@ def test_record_inputs_do_not_interpret_unconsumed_audit_payloads(record: Any) -
     rendered = record.build_record(run)
     assert rendered["evidence"]["audit_events"] == 2
     assert rendered["compactions"] == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "logs", "output", "grade"),
+    [
+        ("idling", ("status_change",), "Finished", "partial"),
+        ("idling", ("status_change", "agent_release"), "Finished", "complete"),
+        ("idling", ("agent_release", "status_change"), "Still working", "partial"),
+        ("idling", ("status_change", "agent_release"), "", "partial"),
+        ("running", ("agent_release",), "Previous result", "partial"),
+        ("terminated", (), "Historical result", "complete"),
+    ],
+)
+def test_episode_boundary_uses_release_or_legacy_terminal_status(
+    record: Any, status: str, logs: tuple[str, ...], output: str, grade: str
+) -> None:
+    rec = record.build_record(
+        _run(
+            meta=record.AgentMeta("user", status, output),
+            inbounds=[_inbound("user", "Finish the task")],
+            events=[("llm_usage", {"in_total": 10, "out_total": 15}), ("turn_end", {})],
+            log_events=[(name, {}) for name in logs],
+        )
+    )
+    assert rec["evidence_grade"] == grade

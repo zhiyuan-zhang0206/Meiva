@@ -51,23 +51,6 @@ def cancel_turn_route(scheduler: TurnScheduler) -> RouteHandler:
     return handler
 
 
-# meiva:note
-# A `POST /prepare-harness-switch` handler: the agent's cached runtime is dropped before its harness
-# changes, so the next turn builds on the stored harness. The switch itself is shown by the epoch
-# table; nothing is written to the outgoing history.
-def prepare_harness_switch_route(host: AgentHost) -> RouteHandler:
-
-    async def handler(body: bytes) -> tuple[int, bytes, str]:
-        payload = _json_object(body)
-        agent_id = None if payload is None else payload.get("agent_id")
-        if type(agent_id) is not int or agent_id <= 0:
-            return 400, b'{"error":"positive agent_id required"}', "application/json"
-        host.drop_agent(agent_id)
-        return 200, b'{"ok":true}', "application/json"
-
-    return handler
-
-
 def drain_transfer_source_route(
     scheduler: TurnScheduler,
     *,

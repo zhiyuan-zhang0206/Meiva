@@ -199,8 +199,8 @@ def dispatch_without_rpc_key(
 
 def _launches(conn: psycopg.Connection, agent_id: int) -> list[tuple[object, ...]]:
     return conn.execute(
-        "SELECT id, source FROM inbound_messages WHERE agent_id = %s AND kind = 'resurrect' "
-        "ORDER BY id",
+        "SELECT id, source FROM inbound_messages WHERE agent_id = %s AND kind = 'chat' "
+        "AND starts_with(content, 'Cross-machine transfer from ') ORDER BY id",
         (agent_id,),
     ).fetchall()
 
@@ -452,6 +452,7 @@ def test_codex_staging_rejects_an_incompatible_sqlite_schema(
             _ = conn.execute(f"CREATE TABLE threads ({target_schema})")
 
     placement = _placement(db_conn, agent_id)
+    assert placement is not None
     response = cluster.client.post(
         f"/api/agents/{agent_id}/transfer",
         json={"to_machine": cluster.runner_b.name, "operation_key": "incompatible-store"},
@@ -459,7 +460,7 @@ def test_codex_staging_rejects_an_incompatible_sqlite_schema(
 
     assert response.status_code == 502, response.text
     assert detail in response.json()["detail"]
-    assert _placement(db_conn, agent_id) == placement
+    assert _placement(db_conn, agent_id) == (placement[0], "idling", *placement[2:])
     committed = db_conn.execute(
         "SELECT 1 FROM runtime_transfer_results WHERE agent_id = %s AND state = 'COMMITTED'",
         (agent_id,),
@@ -662,7 +663,7 @@ def test_aborted_cutover_retires_only_its_staging_on_repeated_abort(
     with pytest.raises(CutoverConflictError, match="became paused"):
         _ = commit_cutover_blocking(pool, ticket=ticket, body=body)
     placement = _placement(db_conn, agent_id)
-    assert placement == (cluster.runner_a.name, "terminated", 0, None, None, None)
+    assert placement == (cluster.runner_a.name, "idling", 0, None, None, None)
     assert _launches(db_conn, agent_id) == []
     stage = target.parent.parent / f".transfer-{agent_id}-{transfer_id}"
     assert stage.is_dir()

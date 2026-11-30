@@ -12,7 +12,6 @@ from pydantic import ValidationError
 
 from base import telemetry
 from base.agents.inbox.wake import publish_inbound_wake
-from base.agents.messages.inbound import InboundKind
 from base.agents.upload_delivery import source, staging
 from base.agents.upload_delivery.models import (
     CopyProof,
@@ -28,7 +27,6 @@ from base.events.live.bus import EventBus
 from gateway.http.middleware.stopping import is_stopping
 from gateway.upload_delivery.failure_plan import CopyFailure, receiver_failure, terminal_failure
 from ops.cluster.rpc import ClusterOpFailed, ClusterOpTargetAbsent, RpcClient
-from ops.lifecycle import resurrect_if_terminated
 
 _log = logging.getLogger(__name__)
 
@@ -161,15 +159,6 @@ class UploadRecovery:
         try:
             await publish_agent_updated(self.bus, agent_id)
             await self.native(publish_inbound_wake, self.db, self.bus, agent_id, str(inbound_id))
-            await resurrect_if_terminated(
-                self.db,
-                self.bus,
-                agent_id,
-                trigger_inbound_id=inbound_id,
-                trigger_inbound_kind=InboundKind.CHAT,
-                local_machine=self.machine.name(),
-                rpc=self.rpc,
-            )
         except Exception:
             _log.warning(
                 "upload inbound wake failed for agent=%s iid=%s; not retried",

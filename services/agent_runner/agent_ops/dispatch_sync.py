@@ -404,8 +404,6 @@ def _transfer_arm(
                 seal_source_op(
                     WorkspaceTransferSealPayload.model_validate(payload),
                     runner=runner,
-                    db=db,
-                    bus=bus,
                     host=local_agent_host(runner.home, health_port=agent_host.health_port),
                     host_pidfile=agent_host.pidfile,
                 )

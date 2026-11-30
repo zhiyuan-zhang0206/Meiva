@@ -113,7 +113,6 @@ from .exec_memory_guard import run_memory_guard_forever
 from .health_routes import (
     cancel_turn_route,
     drain_transfer_source_route,
-    prepare_harness_switch_route,
     release_agent_route,
     stats_route,
 )
@@ -629,7 +628,6 @@ async def run(
                         home=home,
                     ),
                     ("POST", "/release-agent"): release_agent_route(scheduler, host.release),
-                    ("POST", "/prepare-harness-switch"): prepare_harness_switch_route(host),
                 },
             ),
             serve_dispatch=run_dispatcher_group(

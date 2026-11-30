@@ -123,6 +123,23 @@ async def test_passive_notes_do_not_block_control_claims(
     assert row_status(db_conn, note) == "pending"
 
 
+async def test_harness_delivers_only_post_terminate_input(
+    db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
+) -> None:
+    agent = agent_row(db_conn)
+    old = insert_row(db_conn, agent, "chat", "user", "blocked backlog")
+    control = insert_row(db_conn, agent, "restart", "user", "")
+    cutoff = insert_row(db_conn, agent, "terminate", "user", "")
+    _ = db_conn.execute("UPDATE inbound_messages SET status='done' WHERE id=%s", (cutoff,))
+    new = insert_row(db_conn, agent, "chat", "user", "new task")
+    engine = FakeEngine()
+    rt = harness_runtime(engine, agent_id=agent)
+    _ = await harness_turn_node(AgentState(), rt, config(agent))
+    [[delivered]] = engine.delivered
+    assert delivered.key == input_key(new) and "blocked backlog" not in delivered.text
+    assert [row_status(db_conn, i) for i in (old, control, new)] == ["pending", "pending", "done"]
+
+
 async def test_passive_note_resurrect_chat_claim_leaves_delivery_pending(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,

@@ -19,7 +19,6 @@ from base.cluster import inbound_channel
 from base.db import Database, create_agent
 from base.events.live.bus import EventBus
 from base.native_process.runtime_incarnation import NATIVE_STOP_TARGET, NativeInterruptTarget
-from ops.cluster.rpc import RpcClient
 from ops.lifecycle import interrupt_hosted_turn_op
 from ops.lifecycle.delivery import InterruptDelivery, deliver_interrupt
 from ops.lifecycle.hosted_turn import LocalAgentHost
@@ -65,7 +64,6 @@ async def _interrupt(
     pool: ConnectionPool,
     database: Database,
     event_bus: EventBus,
-    rpc: RpcClient,
     agent_id: int,
     *,
     message: str | None,
@@ -79,8 +77,6 @@ async def _interrupt(
         message=message,
         source=source,
         provenance=None,
-        local_machine="test-machine",
-        rpc=rpc,
     )
 
 
@@ -89,12 +85,11 @@ async def test_a_native_interrupt_writes_the_note_then_the_message_and_no_contro
     interrupt_pool: ConnectionPool,
     database: Database,
     event_bus: EventBus,
-    rpc: RpcClient,
 ) -> None:
     agent_id = _agent(db_conn)
 
     delivery = await _interrupt(
-        interrupt_pool, database, event_bus, rpc, agent_id, message="stop, the plan changed"
+        interrupt_pool, database, event_bus, agent_id, message="stop, the plan changed"
     )
 
     assert (delivery.running, delivery.external) == (True, False)
@@ -109,7 +104,6 @@ async def test_a_leased_native_interrupt_durably_targets_the_current_admission(
     interrupt_pool: ConnectionPool,
     database: Database,
     event_bus: EventBus,
-    rpc: RpcClient,
 ) -> None:
     agent_id = _agent(db_conn)
     target = db_conn.execute(
@@ -124,7 +118,7 @@ async def test_a_leased_native_interrupt_durably_targets_the_current_admission(
     generation, lease_id, admission_at = target
 
     delivery = await _interrupt(
-        interrupt_pool, database, event_bus, rpc, agent_id, message="change tack"
+        interrupt_pool, database, event_bus, agent_id, message="change tack"
     )
 
     assert delivery.running and delivery.durable and not delivery.external
@@ -143,12 +137,11 @@ async def test_an_external_interrupt_adds_the_control_row_last_with_the_real_sou
     interrupt_pool: ConnectionPool,
     database: Database,
     event_bus: EventBus,
-    rpc: RpcClient,
 ) -> None:
     agent_id = _agent(db_conn, harness="claude_code")
 
     delivery = await _interrupt(
-        interrupt_pool, database, event_bus, rpc, agent_id, message="wait for me"
+        interrupt_pool, database, event_bus, agent_id, message="wait for me"
     )
 
     assert (delivery.running, delivery.external) == (True, True)
@@ -165,12 +158,11 @@ async def test_an_interrupt_of_an_idle_agent_is_a_plain_chat(
     interrupt_pool: ConnectionPool,
     database: Database,
     event_bus: EventBus,
-    rpc: RpcClient,
     harness: str,
 ) -> None:
     agent_id = _agent(db_conn, status="idling", harness=harness)
 
-    delivery = await _interrupt(interrupt_pool, database, event_bus, rpc, agent_id, message="hi")
+    delivery = await _interrupt(interrupt_pool, database, event_bus, agent_id, message="hi")
 
     assert delivery.running is False
     assert _rows(db_conn, agent_id) == [("chat", "agent:7", "hi", None)]
@@ -185,15 +177,12 @@ async def test_the_stop_button_leaves_a_passive_note_and_no_chat(
     interrupt_pool: ConnectionPool,
     database: Database,
     event_bus: EventBus,
-    rpc: RpcClient,
     harness: str,
     kinds: list[str],
 ) -> None:
     agent_id = _agent(db_conn, harness=harness)
 
-    await _interrupt(
-        interrupt_pool, database, event_bus, rpc, agent_id, message=None, source="user"
-    )
+    await _interrupt(interrupt_pool, database, event_bus, agent_id, message=None, source="user")
 
     rows = _rows(db_conn, agent_id)
     assert [kind for kind, _s, _c, _p in rows] == kinds
@@ -210,7 +199,6 @@ async def test_only_a_native_stop_publishes_a_wake_for_its_passive_note(
     interrupt_pool: ConnectionPool,
     database: Database,
     event_bus: EventBus,
-    rpc: RpcClient,
     harness: str,
     woken: bool,
 ) -> None:
@@ -220,9 +208,7 @@ async def test_only_a_native_stop_publishes_a_wake_for_its_passive_note(
     pubsub.subscribe(inbound_channel(agent_id, event_bus.channel))
     assert pubsub.get_message(timeout=2) is not None
 
-    await _interrupt(
-        interrupt_pool, database, event_bus, rpc, agent_id, message=None, source="user"
-    )
+    await _interrupt(interrupt_pool, database, event_bus, agent_id, message=None, source="user")
 
     woken_ids: set[str] = set()
     while (message := pubsub.get_message(timeout=0.5)) is not None:
@@ -245,12 +231,11 @@ async def test_the_stop_button_on_an_idle_agent_writes_nothing(
     interrupt_pool: ConnectionPool,
     database: Database,
     event_bus: EventBus,
-    rpc: RpcClient,
 ) -> None:
     agent_id = _agent(db_conn, status="idling")
 
     delivery = await _interrupt(
-        interrupt_pool, database, event_bus, rpc, agent_id, message=None, source="user"
+        interrupt_pool, database, event_bus, agent_id, message=None, source="user"
     )
 
     assert delivery.running is False
@@ -258,10 +243,10 @@ async def test_the_stop_button_on_an_idle_agent_writes_nothing(
 
 
 async def test_an_unknown_agent_is_refused_before_anything_is_written(
-    interrupt_pool: ConnectionPool, database: Database, event_bus: EventBus, rpc: RpcClient
+    interrupt_pool: ConnectionPool, database: Database, event_bus: EventBus
 ) -> None:
     with pytest.raises(AgentNotFound):
-        await _interrupt(interrupt_pool, database, event_bus, rpc, 987654, message="x")
+        await _interrupt(interrupt_pool, database, event_bus, 987654, message="x")
 
 
 # meiva:note
@@ -271,16 +256,15 @@ async def test_two_interrupts_of_one_target_keep_both_messages_in_a_stable_order
     interrupt_pool: ConnectionPool,
     database: Database,
     event_bus: EventBus,
-    rpc: RpcClient,
 ) -> None:
     agent_id = _agent(db_conn)
 
     await asyncio.gather(
         _interrupt(
-            interrupt_pool, database, event_bus, rpc, agent_id, message="first", source="agent:1"
+            interrupt_pool, database, event_bus, agent_id, message="first", source="agent:1"
         ),
         _interrupt(
-            interrupt_pool, database, event_bus, rpc, agent_id, message="second", source="agent:2"
+            interrupt_pool, database, event_bus, agent_id, message="second", source="agent:2"
         ),
     )
 

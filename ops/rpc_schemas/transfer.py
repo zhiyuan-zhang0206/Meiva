@@ -64,12 +64,17 @@ class TransferAgentResponse(BaseModel):
     from_machine: str
     to_machine: str
     status: Literal["transferred"] = "transferred"
-    agent_status: Literal["idling", "terminated"]
+    agent_status: Literal["idling"]
     files_transferred: int
     bytes_transferred: int
     killed_shell_sessions: list[int] = Field(default_factory=list[int])
     harnesses_not_transferred: list[str] = Field(default_factory=list[str])
     transfer_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+
+    @field_validator("agent_status", mode="before")
+    @classmethod
+    def _legacy_idle(cls, value: object) -> object:
+        return "idling" if value == "terminated" else value
 
 
 # meiva:note

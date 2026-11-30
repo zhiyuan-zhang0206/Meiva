@@ -71,6 +71,7 @@ Emit sites and consumers: see the comments at each emit point.
 | `fork` | agent forked from another | business | — | events |
 | `send_message` | message sent to an agent | business | — | events |
 | `terminate` | agent terminated | business | — | events |
+| `agent_release` | agent resources released by explicit operator action | business | — | events |
 | `restart` | agent restart initiated | business | — | events |
 | `interrupt` | running turn interrupted | business | — | events |
 | `resurrect` | terminated agent woken | business | — | events |
@@ -191,13 +192,8 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `host_turn_stall_uncancellable` | a stalled invocation that had been cancelled for the bounded unwind window REFUSED to unwind (blocked where asyncio cannot interrupt it — a C call). The host cannot fix this in-process: it signals a daemon restart so the supervisor recovers the turn from its checkpoint | anomaly | — | — | events |
 | `host_turn_corpse_marked` | a hosted turn crashed and the row was stamped with the corpse marker (last_turn_fatal_at) — the reaper terminates it once the grace window elapses unless a completed turn clears the mark first | anomaly | — | — | events |
 | `corpse_stamp_failed` | the corpse marker stamp failed after a hosted turn crash — the row keeps looking alive until a later stamp or a completed turn; the reaper cannot see this death | anomaly | — | — | events |
-| `corpse_reaper_terminated` | the corpse reaper terminated crash-marked idling rows past the grace window (termination_source='reaper') | anomaly | — | — | events |
-| `corpse_reaper_failed` | the beat's corpse reap pass failed — retried on the next beat; leases of healthy rows are unaffected (renewal runs first) | anomaly | — | — | events |
 | `host_database_beat_failed` | the agent host's database beat failed — the reaper leg timed out or the pool was unreachable; carries the consecutive failure count, the limit and whether this failure ends the host. One event per failure, and only from the beat: a log line that merely mentions the words is not this event; host-level, no agent_id: the beat belongs to the host process | anomaly | machine, pool, failures, limit, will_exit, error | — | events |
 | `host_database_beat_recovered` | the agent host's database beat succeeded again after failing; carries how many consecutive failures it cleared, so the retry result is on the record and not only implied by the absence of further failures; host-level, no agent_id: the beat belongs to the host process | noise | machine, pool, failures_cleared | — | events |
-| `corpse_reaper_publish_failed` | a reaped corpse's frontend snapshot publish failed — best-effort; the durable terminated flip already committed | noise | — | — | events |
-| `corpse_reaper_browser_release_failed` | a reaped corpse's browser-page release failed after its durable terminal transition; later lifecycle cleanup can retry it | anomaly | — | — | events |
-| `corpse_reaper_shell_cleanup_failed` | a reaped corpse's persistent-shell cleanup failed after its durable terminal transition; the TTL reaper retains and retries its rows | anomaly | — | — | events |
 | `host_turn_stall_aborted` | a hosted turn task ended after its no-progress abort: the invocation unwound and was dropped; the runtime was discarded by run_turn, so the next wake re-runs the startup reconcile before resuming from the checkpoint | anomaly | — | — | events |
 | `host_admission_wait_exceeded` | a hosted turn has queued at the host admission gate (MEIVA_HOST_MAX_CONCURRENT_TURNS) for at least MEIVA_HOST_ADMISSION_WAIT_ALERT_SECONDS — carries the agent, its current wait, the limit and the queue depth; reported once per wait episode. Queueing is the configured memory/runtime trade-off working, not an error; a wait this long means the queue is backing up (raise the limit or inspect the turns holding slots). The wait is exempt from stall cancellation — cancelling it would only re-queue it at the tail | anomaly | — | — | events |
 | `inbound_reconcile` | claimed inbounds consumed after interruption | noise | — | — | events |
@@ -212,8 +208,6 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `service_started` | gateway/daemon started | noise | name, pid | — | events |
 | `halt` | turn stopped (idle/compact/system) | noise | body | — | events |
 | `agent_spawned` | agent process started | observation | spawner, forked_from | — | events |
-| `agent_resurrected` | agent resurrected | observation | — | — | events |
-| `auto_resurrect_failed` | an automatic resurrect failed for a possibly transient reason; the triggering inbound stays queued for a later or manual resurrect | observation | — | — | events |
 | `wake_degraded` | RedisInboundListener wake path degraded (instant pub/sub wake off) | anomaly | — | — | events |
 | `wake_restored` | RedisInboundListener wake path recovered (clean consume restored instant wake) | noise | — | — | events |
 | `launch_failures` | this start could not read the launch-failure report, so the unlaunched sessions it recorded stay unreported to the rollout aftermath block | anomaly | — | — | events |

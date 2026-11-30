@@ -67,7 +67,7 @@ def test_precheck_accepts_idling_and_terminated_native_and_external_agents() -> 
                 )
             )
             assert isinstance(decision, TransferPlan)
-            assert decision.snapshot.status == status
+            assert decision.snapshot.status == "idling"
             assert decision.snapshot.harness == harness
             assert decision.to_machine == "company-mini"
 
@@ -161,7 +161,7 @@ def test_verify_cutover_cas_detects_concurrent_mutations() -> None:
     assert verify_cutover_cas(snap, _agent(status="terminated")) is None
     assert verify_cutover_cas(snap, None) is not None
     assert verify_cutover_cas(snap, _agent(status="running")) is not None
-    assert verify_cutover_cas(snap, _agent(status="idling")) is not None
+    assert verify_cutover_cas(snap, _agent(status="idling")) is None
     assert verify_cutover_cas(snap, _agent(status="terminated", machine="other")) is not None
     assert verify_cutover_cas(snap, _agent(status="terminated", harness="codex")) is not None
 

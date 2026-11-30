@@ -20,13 +20,16 @@ from functools import partial
 from pathlib import Path
 
 import httpx
-import psycopg
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from base import paths
 from base.agents.birth.fork_source import LEGACY_PROVIDER_FORK_PREFIX
+from base.agents.inbox.insert import emit_prepared_event, insert_inbound_message_in_transaction
+from base.agents.inbox.wake import publish_inbound_wake
+from base.agents.incarnation.visibility import normalize_legacy_status
 from base.agents.lifecycle import release_browser_pages
+from base.api_contracts.agent_contract import AgentStatus
 from base.cluster.machine import GatewayAccess, gateway_api_base, gateway_auth_headers
 from base.db import Database
 from base.db.rows import query_one
@@ -55,15 +58,12 @@ from ops.agent_transfer.harness_transfer import (
 )
 from ops.agent_transfer.local_generation import LockedWorkspaceGeneration, lock_workspace_generation
 from ops.agent_transfer.results import TransferResult, lock_placement
-from ops.agents.wake import resurrect_agent
 from ops.cluster_status import agent_shell_sessions, kill_agent_shells, kill_shell
-from ops.lifecycle import terminate_agent_op
 from ops.lifecycle.hosted_turn import (
     LocalAgentHost,
     TransferSourceDrainError,
     drain_transfer_source,
 )
-from ops.rpc_schemas import TerminateAgentRequest
 from ops.rpc_schemas.transfer import (
     TransferAgentResponse,
     WorkspaceExportRequest,
@@ -119,10 +119,9 @@ def _verify_export_fence(
             raise WorkspaceTransferConflictError(
                 f"agent {request.agent_id} is hosted on {fence.machine!r}, not {local_machine!r}"
             )
-        if fence.status != "terminated":
+        if AgentStatus(fence.status) != AgentStatus.IDLING:
             raise WorkspaceTransferConflictError(
-                f"agent {request.agent_id} status is {fence.status!r}; transfer requires "
-                "'terminated'"
+                f"agent {request.agent_id} status is {fence.status!r}; transfer requires 'idling'"
             )
         in_flight = conn.execute(
             "SELECT 1 FROM inbound_messages WHERE agent_id = %s "
@@ -137,7 +136,7 @@ def _verify_export_fence(
 
 
 # meiva:note
-# Verify the source fence is 'terminated', measure the workspace against the transfer ceilings,
+# Verify the source reservation and idle status, measure the workspace against the transfer ceilings,
 # fence local persistent shells, pack the workspace into a `MEIVA_WS_V1` bundle, and re-verify it.
 #
 # The measurement comes before the fence: a workspace over either ceiling is refused while the
@@ -229,46 +228,28 @@ def seal_source_op(
     payload: WorkspaceTransferSealPayload,
     *,
     runner: TransferRunner,
-    db: Database,
-    bus: EventBus,
     host: LocalAgentHost,
     host_pidfile: Path,
 ) -> None:
     with runner.claim(payload, "seal") as (_, ticket):
         if ticket.sealed:
             return
-        killed: list[int] = []
         drain = partial(
             drain_transfer_source, transfer_id=payload.transfer_id, host=host, pidfile=host_pidfile
         )
         try:
+            asyncio.run(drain(payload.agent_id))
             if ticket.needs_seal:
-                result = asyncio.run(
-                    terminate_agent_op(
-                        db,
-                        bus,
-                        payload.agent_id,
-                        TerminateAgentRequest(
-                            source=payload.source, force=True, kill_all_shell_sessions=True
-                        ),
-                        runner.pool,
-                        host=host,
-                        cancel_running_turn=drain,
-                    )
-                )
-                killed = result.shell_sessions.killed if result.shell_sessions else []
-            else:
-                asyncio.run(drain(payload.agent_id))
+                asyncio.run(release_browser_pages(payload.agent_id, home=runner.home))
         except TransferSourceDrainError as exc:
             raise WorkspaceTransferConflictError(str(exc)) from exc
         with write_transaction(runner.pool) as conn:
             placement = lock_placement(conn, payload.agent_id)
-            if placement.status != "terminated":
-                raise WorkspaceTransferConflictError("source is not terminated after writer drain")
+            if AgentStatus(placement.status) != AgentStatus.IDLING:
+                raise WorkspaceTransferConflictError("source is still running after writer drain")
             conn.execute(
-                "UPDATE runtime_transfer_results SET sealed = true, killed_shells = %s "
-                "WHERE transfer_id = %s",
-                (killed, payload.transfer_id),
+                "UPDATE runtime_transfer_results SET sealed = true WHERE transfer_id = %s",
+                (payload.transfer_id,),
             )
 
 
@@ -306,7 +287,7 @@ def export_workspace_bundle(
             placement = lock_placement(conn, request.agent_id)
             if (
                 not ticket.on_source(placement)
-                or placement.status != "terminated"
+                or AgentStatus(placement.status) != AgentStatus.IDLING
                 or placement.session_index != source_cut
             ):
                 raise WorkspaceTransferConflictError("Source cut changed during export")
@@ -496,20 +477,23 @@ def launch_transfer_op(
         if ticket.launched:
             return
 
-        def record_launch(conn: psycopg.Connection) -> None:
+        with write_transaction(runner.pool) as conn, conn.cursor() as cur:
+            placement = lock_placement(conn, payload.agent_id)
+            if not ticket.on_target(placement):
+                raise WorkspaceTransferConflictError("Target transfer placement changed")
             conn.execute(
                 "UPDATE runtime_transfer_results SET launched = true WHERE transfer_id = %s",
                 (ticket.transfer_id,),
             )
-
-        resurrect_agent(
-            db,
-            bus,
-            payload.agent_id,
-            resurrected_by=payload.source,
-            prompt=payload.prompt,
-            admit=record_launch,
-        )
+            normalize_legacy_status(conn, payload.agent_id)
+            inbound_id, event = insert_inbound_message_in_transaction(
+                cur,
+                payload.agent_id,
+                payload.prompt,
+                payload.source,
+            )
+        emit_prepared_event(event)
+        publish_inbound_wake(db, bus, payload.agent_id, str(inbound_id))
 
 
 def _cleanup_source_sessions_best_effort(

@@ -1,14 +1,13 @@
-exports = ["delivery.py", "events.py", "hosted_turn.py", "launch.py", "launch_reconcile.py", "termination.py"]
+exports = ["delivery.py", "events.py", "hosted_turn.py", "launch.py", "launch_reconcile.py"]
 
 [uses]
-"__init__.py" = ["deferred_restart.py", "events.py", "hosted_turn.py", "launch.py", "restart_row.py", "resurrect_gates.py", "resurrect_plan.py", "termination.py"]
+"__init__.py" = ["deferred_restart.py", "events.py", "hosted_turn.py", "launch.py"]
 "delivery.py" = ["__init__.py"]
 "launch.py" = ["launch_row.py"]
-"tests" = ["__init__.py", "delivery.py", "hosted_turn.py", "launch.py", "launch_row.py", "restart_row.py", "resurrect_plan.py", "termination.py"]
+"tests" = ["__init__.py", "delivery.py", "hosted_turn.py", "launch.py", "launch_row.py"]
 
 [purity]
 "launch_row.py" = "strict"
-"resurrect_plan.py" = "strict"
 
 [roots]
 "__init__.py" = { kinds = ["settings"], why = "Lifecycle op dispatch root reads the default model from settings; the local agent-host port it hands the stop gate arrives as a required number" }

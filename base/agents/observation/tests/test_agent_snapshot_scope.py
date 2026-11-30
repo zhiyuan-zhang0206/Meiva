@@ -76,6 +76,41 @@ def test_ancestor_closure_follows_fork_source_and_deduplicates_cycles(
     assert all(a.fork_source_agent_id == 1 for a in roster.agents)
 
 
+def test_expanded_visibility_keeps_legacy_and_hidden_rows_addressable(
+    model_catalog: ModelCatalog, db_conn: psycopg.Connection
+) -> None:
+    seed(
+        db_conn,
+        [(1, "user", "terminated"), (2, "agent:1", "running"), (3, "user", "idling")],
+    )
+    _ = db_conn.execute(
+        "ALTER TABLE agents_meta ADD COLUMN display_to_user BOOLEAN NOT NULL DEFAULT TRUE"
+    )
+    _ = db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = 3")
+
+    roster = select_roster(db_conn, catalog=model_catalog, default_model=settings.lm.llm_model)
+    assert [card.agent_id for card in roster.agents] == [2]
+    assert [ancestor.agent_id for ancestor in roster.ancestors] == [1]
+    for scope in ("live", "all"):
+        page = list_directory(
+            db_conn, scope=scope, catalog=model_catalog, default_model=settings.lm.llm_model
+        )
+        assert {card.agent_id: (card.status, card.display_to_user) for card in page.agents} == {
+            1: ("idling", False),
+            2: ("running", True),
+            3: ("idling", False),
+        }
+    hidden = list_directory(
+        db_conn, scope="terminated", catalog=model_catalog, default_model=settings.lm.llm_model
+    )
+    assert [card.agent_id for card in hidden.agents] == [3, 1]
+    detail = snapshot.select_one(
+        db_conn, 1, catalog=model_catalog, default_model=settings.lm.llm_model
+    )
+    assert detail is not None
+    assert (detail.status, detail.display_to_user) == ("idling", False)
+
+
 def test_directory_is_bounded_searchable_and_cursor_ordered(
     model_catalog: ModelCatalog, db_conn: psycopg.Connection
 ) -> None:
@@ -127,10 +162,9 @@ def test_directory_is_bounded_searchable_and_cursor_ordered(
             default_model=settings.lm.llm_model,
         ).agents
     ] == [2]
-    assert (
-        list_directory(db_conn, catalog=model_catalog, default_model=settings.lm.llm_model).agents
-        == []
-    )
+    live = list_directory(db_conn, catalog=model_catalog, default_model=settings.lm.llm_model)
+    assert [card.agent_id for card in live.agents] == list(range(7, 0, -1))
+    assert {(card.status, card.display_to_user) for card in live.agents} == {("idling", False)}
 
 
 def test_question_body_cannot_expand_roster_card(

@@ -13,6 +13,7 @@ A reader takes a missing grade in pre-evidence records as `None`.
 | `tokens_in`, `tokens_out`, `turns` | `llm_usage` totals, `turn_end` count |
 | `task_prompt_chars`, `prompt_source` | stripped prompt length and its `_task_prompt` branch |
 | `final_output_chars`, `terminal_status` | stripped last-message length; `agents_meta.status` |
+| `episode_closed` | explicit resource release after the last status transition, with a finished turn and final output |
 | `inbound_total`, `inbound_claimed` | chat inbounds; how many carry `claimed_at` |
 | `exec_ok`, `exec_failed` | exec event outcomes |
 
@@ -28,15 +29,14 @@ dead end; a real count needs a new table.
 1. `telemetry_events == 0` → `none` / `no_telemetry`
 2. `tokens_in + tokens_out == 0` (telemetry present) → `none` / `no_telemetry`
 3. `task_prompt_chars == 0` → `partial` / `no_task`
-4. `terminal_status != "terminated"` → `partial` / `no_terminal`
-5. otherwise → `complete`, no reason
+4. Neither an observed episode boundary nor a historical `terminated` status → `partial` / `no_terminal`
+5. Otherwise → `complete`, no reason
 
-Only `terminated` is a known outcome. `running` and `idling` are snapshots of a
-run that has not ended — the same agent may still repair its own error — so
-grading a snapshot as a finished episode is what produced the "never terminated"
-bucket; on existing samples about a quarter of records move from scored to
-unknown, which is the intent rather than a regression. `unknown_reason` is
-exactly `no_telemetry`, `no_task`, `no_terminal`, or None.
+A release can close a scored episode when the agent is idle and has a completed
+turn and a final response. A later status transition supersedes that observation
+on the same agent. Ordinary idle snapshots remain partial. The grade measures
+coverage, and the rubric judges the resulting episode.
+
 
 ## unknown label
 

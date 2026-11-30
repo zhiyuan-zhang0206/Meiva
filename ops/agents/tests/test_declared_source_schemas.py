@@ -4,9 +4,7 @@ from pydantic import BaseModel, ValidationError
 from ops.rpc_schemas import (
     LaunchAgentRequest,
     RestartAgentRequest,
-    ResurrectAgentRequest,
     SpawnAgentRequest,
-    TerminateAgentRequest,
 )
 
 _SCHEMAS: list[tuple[type[BaseModel], str, dict[str, object]]] = [
@@ -15,9 +13,7 @@ _SCHEMAS: list[tuple[type[BaseModel], str, dict[str, object]]] = [
         "prompt_source",
         {"prompt": "hello", "config": {"llm_model": "deepseek-flash"}},
     ),
-    (ResurrectAgentRequest, "resurrected_by", {}),
     (RestartAgentRequest, "source", {"message": "restarting"}),
-    (TerminateAgentRequest, "source", {"force": True}),
 ]
 
 
@@ -45,7 +41,7 @@ def test_malformed_declaration_is_rejected_before_dispatch(
 
 @pytest.mark.parametrize(
     ("schema", "extra"),
-    [(TerminateAgentRequest, {}), (RestartAgentRequest, {"message": "restarting"})],
+    [(RestartAgentRequest, {"message": "restarting"})],
 )
 @pytest.mark.parametrize("reason", ["machine-pause", "incident-operator", "self"])
 def test_legacy_lifecycle_audit_reason_is_not_chat_envelope_grammar(

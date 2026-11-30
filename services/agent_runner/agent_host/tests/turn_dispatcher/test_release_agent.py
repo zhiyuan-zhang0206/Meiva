@@ -150,14 +150,17 @@ async def test_release_drains_turn_and_reclaims_resources_without_terminating(
 
 
 @pytest.mark.usefixtures("pty_service")
+@pytest.mark.parametrize("status", ["idling", "terminated"])
 async def test_release_settles_claimed_inbox_before_visibility_expansion(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     event_bus: EventBus,
     unit_home: Path,
+    status: str,
 ) -> None:
     target = agent_row(db_conn)
     existing_chat = insert(db_conn, target)
+    _ = db_conn.execute("UPDATE agents_meta SET status = %s WHERE id = %s", (status, target))
     _ = db_conn.execute(
         "UPDATE inbound_messages SET status = 'claimed', claimed_at = now(), "
         "payload = jsonb_build_object('retained', 'original'::text) WHERE id = %s",
@@ -177,6 +180,9 @@ async def test_release_settles_claimed_inbox_before_visibility_expansion(
     assert answer.status == "idling"
     assert answer.visibility_supported is False
     assert db_conn.execute(
+        "SELECT status FROM agents_meta WHERE id = %s", (target,)
+    ).fetchone() == ("idling",)
+    assert db_conn.execute(
         "SELECT content, status, claimed_at IS NOT NULL, payload FROM inbound_messages WHERE id = %s",
         (existing_chat,),
     ).fetchone() == (
@@ -186,3 +192,7 @@ async def test_release_settles_claimed_inbox_before_visibility_expansion(
         {"retained": "original", "consumed_without_execution": True, "released": True},
     )
     assert await scan_rows(aops_pool, "claim-test") == []
+    assert db_conn.execute(
+        "SELECT event_name, source FROM audit_events WHERE agent_id=%s AND event_name='agent_release'",
+        (target,),
+    ).fetchall() == [("agent_release", "user")]

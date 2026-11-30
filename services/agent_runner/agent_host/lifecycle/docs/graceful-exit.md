@@ -171,3 +171,12 @@ turns a stop does.
 
 Why: [the decision](../../../../../docs/decisions/runtime/processes/2026-10-20-host-graceful-exit-writes-own-restart.md)
 and [the restart that interrupts and resumes](../../../../../docs/decisions/runtime/processes/2026-10-20-restart-interrupts-after-a-grace-and-resumes-by-a-note.md).
+
+
+## Historical external terminate
+
+The largest completed external `terminate` inbound ID fences older pending
+work. The pending wake scan, admission recheck and both runner delivery paths
+use that boundary. A historical self-terminate keeps unseen pending input
+eligible. The optional normalization migration settles blocked rows with
+`consumed_without_execution` while preserving their content and claim timestamp.

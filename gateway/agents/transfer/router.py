@@ -180,15 +180,13 @@ def _precheck_blocking(
         )
 
 
-def _guard_idling_pre_termination_blocking(pool: ConnectionSource, ticket: TransferResult) -> None:
+def _verify_reserved_idle_source(pool: ConnectionSource, ticket: TransferResult) -> None:
     with write_transaction(pool) as conn:
         agent_id = ticket.agent_id
         placement = lock_placement(conn, agent_id)
         current = require_result(conn, ticket.transfer_id, agent_id)
         if current.state != "PREPARED" or not current.on_source(placement):
             raise WorkspaceTransferConflictError("Source transfer reservation is no longer current")
-        if placement.status == "terminated":
-            return
         from_machine = ticket.from_machine
         agent = _query_agent_facts(conn, agent_id)
         if agent is None:
@@ -214,12 +212,6 @@ def _guard_idling_pre_termination_blocking(pool: ConnectionSource, ticket: Trans
         )
         if activity_refusal is not None:
             raise HTTPException(activity_refusal.status_code, activity_refusal.detail)
-
-        conn.execute(
-            "UPDATE agents_meta SET status = 'terminated', termination_source = 'user' "
-            "WHERE id = %s",
-            (agent_id,),
-        )
 
 
 async def _fetch_source_export(
@@ -324,7 +316,7 @@ def commit_cutover_blocking(
         snapshot = AgentTransferSnapshot(
             agent_id=agent_id,
             from_machine=ticket.from_machine,
-            status="terminated",
+            status="idling",
             harness=ticket.source_harness,
         )
         _require_cutover_target(conn, ticket.to_machine)
@@ -474,7 +466,7 @@ async def _prepare_cutover(
     if ticket.staging_digest is not None:
         return
     if not ticket.sealed or ticket.action == "seal":
-        await asyncio.to_thread(_guard_idling_pre_termination_blocking, deps.db_pool, ticket)
+        await asyncio.to_thread(_verify_reserved_idle_source, deps.db_pool, ticket)
         await _dispatch_transfer(
             deps,
             "workspace_transfer_seal",
@@ -739,7 +731,7 @@ async def get_staged_transfer_bundle(
     "/api/agents/{agent_id}/transfer",
     response_model=TransferAgentResponse,
     description=(
-        "Transfer a settled (`idling` or `terminated`) native Meiva or external-harness agent — "
+        "Transfer a settled (`idling`) native Meiva or external-harness agent — "
         "including its workspace directory, harness session state, and central placement — "
         "to another live `agent-runner` machine. "
         "Running agents and agents with in-flight commands or uploads are refused with HTTP 409."

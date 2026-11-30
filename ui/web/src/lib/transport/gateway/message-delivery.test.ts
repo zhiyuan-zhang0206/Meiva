@@ -55,7 +55,7 @@ describe("sendMessage", () => {
   });
 
   it("a definite refusal ends the send without a reconcile", async () => {
-    answer = () => ({ kind: "json", status: 409, body: { detail: "agent is terminated" } });
+    answer = () => ({ kind: "json", status: 409, body: { detail: "idempotency key already identifies another request" } });
     await expect(rig.api.sendMessage(3, "hello", "client-refused")).rejects.toMatchObject({ status: 409 });
     expect(gateway.requests).toHaveLength(1);
   });

@@ -6,7 +6,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 
-from base.agents.epochs.read import read_epochs
+from base.agents.incarnation.restart_transition import RestartTransition, restart_transition_of
 from base.api_contracts.agent_contract import Harness, HarnessBilling
 from base.api_contracts.idempotency import keyed_headers
 from base.lm.catalog import ModelCatalog
@@ -89,9 +89,7 @@ class TestSystemNote:
         assert payload == {"note_tag": "context", "delivery_resurrect": True}
         assert all(r[1] != "resurrect" for r in rows)
 
-    def test_system_note_to_terminated_agent_resurrects_when_requested(
-        self, db_conn: psycopg.Connection
-    ) -> None:
+    def test_system_note_is_delivered_to_a_legacy_agent(self, db_conn: psycopg.Connection) -> None:
         with gateway_test_client() as client:
             agent_id = spawn_via_http(client, {}).json()["id"]
             terminate_hosted(db_conn, agent_id)
@@ -102,10 +100,9 @@ class TestSystemNote:
             )
         assert resp.status_code == 201
         rows = inbound_rows(db_conn, agent_id)
-        assert ("", "resurrect", "system") in rows
-        assert any(kind == "system_note" for _, kind, _ in rows)
+        assert rows == [("Context was refreshed.", "system_note", "system")]
 
-    def test_system_note_to_terminated_agent_no_resurrect_when_denied(
+    def test_passive_system_note_is_queued_for_a_legacy_agent(
         self, db_conn: psycopg.Connection
     ) -> None:
         with gateway_test_client() as client:
@@ -123,7 +120,11 @@ class TestSystemNote:
         assert resp.status_code == 201
         rows = inbound_rows(db_conn, agent_id)
         assert rows == [("Context was refreshed.", "system_note", "system")]
-        assert all(r[1] != "resurrect" for r in rows)
+        row = db_conn.execute(
+            "SELECT payload->>'passive' FROM inbound_messages WHERE agent_id=%s",
+            (agent_id,),
+        ).fetchone()
+        assert row == ("true",)
 
     def test_system_note_unknown_tag_rejected_422(self, db_conn: psycopg.Connection) -> None:
         with gateway_test_client() as client:
@@ -320,192 +321,36 @@ class TestRestart:
         assert resp.status_code == 422
         assert inbound_rows(db_conn, agent_id) == []
 
-    def test_restart_already_terminated_is_noop(self, db_conn: psycopg.Connection) -> None:
+    def test_restart_is_queued_for_a_legacy_agent(self, db_conn: psycopg.Connection) -> None:
         with gateway_test_client() as client:
             agent_id = spawn_via_http(client, {}).json()["id"]
-            with db_conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE agents_meta SET status = 'terminated' WHERE id = %s", (agent_id,)
-                )
-            db_conn.commit()
-            resp = client.post(f"/api/agents/{agent_id}/restart", json={"message": "restarting"})
-        assert resp.status_code == 200
-        assert resp.json() == {"status": "already_terminated"}
-        assert inbound_rows(db_conn, agent_id) == []
+            terminate_hosted(db_conn, agent_id)
+            response = client.post(f"/api/agents/{agent_id}/restart", json={"message": "continue"})
+        assert response.status_code == 200, response.text
+        assert response.json() == {"status": "enqueued"}
+        assert inbound_rows(db_conn, agent_id) == [("continue", "restart", "user")]
+        assert db_conn.execute(
+            "SELECT status FROM agents_meta WHERE id = %s", (agent_id,)
+        ).fetchone() == ("idling",)
 
     def test_restart_nonexistent_404(self, db_conn: psycopg.Connection) -> None:
         with gateway_test_client() as client:
             resp = client.post("/api/agents/9999/restart", json={"message": "restarting"})
         assert resp.status_code == 404
 
-    def test_harness_switch_meiva_to_codex(self, db_conn: psycopg.Connection) -> None:
-        with gateway_test_client() as client:
-            _seed_restart_harnesses(client)
-            agent_id = spawn_via_http(client, {}).json()["id"]
-
-            resp = client.post(
-                f"/api/agents/{agent_id}/restart",
-                json={
-                    "message": "switching to codex",
-                    "config_overlay": {
-                        "harness": "codex",
-                        "llm_model": "gpt-6.1-sol",
-                        "reasoning_effort": "medium",
-                    },
-                },
-            )
-            assert resp.status_code == 200, resp.text
-            assert resp.json() == {"status": "enqueued"}
-
-            with db_conn.cursor() as cur:
-                cur.execute(
-                    "SELECT harness, birth_config, config_overlay, harness_configured_at "
-                    "FROM agents_meta WHERE id = %s",
-                    (agent_id,),
-                )
-                row = cur.fetchone()
-                assert row is not None
-                assert row[0] == "codex"
-                assert row[1].get("harness_model_selection") == 1
-                assert row[2].get("llm_model") == "gpt-6.1-sol"
-                assert row[2].get("reasoning_effort") == "medium"
-                assert "harness" not in row[2]
-                assert row[3] is not None
-            db_conn.commit()
-            first, second = read_epochs(db_conn, agent_id)
-            assert (first.harness, first.switched_by, first.ended_at is not None) == (
-                "meiva",
-                "birth",
-                True,
-            )
-            assert (second.seq, second.harness, second.model) == (1, "codex", "gpt-6.1-sol")
-            assert (second.switched_by, second.reason, second.ended_at) == (
-                "user",
-                "switching to codex",
-                None,
-            )
-
-    def test_harness_switch_codex_to_meiva(self, db_conn: psycopg.Connection) -> None:
-        from base import paths
-        from base.lm.harness.registry import FileSessionRegistry, SessionRecord
-
-        with gateway_test_client() as client:
-            _seed_restart_harnesses(client)
-            agent_id = spawn_via_http(client, {}).json()["id"]
-
-            resp = client.post(
-                f"/api/agents/{agent_id}/restart",
-                json={
-                    "message": "switching to codex",
-                    "config_overlay": {
-                        "harness": "codex",
-                        "llm_model": "gpt-6.1-sol",
-                        "reasoning_effort": "medium",
-                    },
-                },
-            )
-            assert resp.status_code == 200
-
-            sessions_dir = paths.harness_sessions_dir(home=client.app.state.gateway_process.home)
-            registry = FileSessionRegistry(sessions_dir)
-            registry.save(
-                SessionRecord(
-                    agent_id=agent_id,
-                    session_id="test",
-                    cwd="/w",
-                    model="gpt-6.1-sol",
-                    created_at="2026-11-01T00:00:00Z",
-                    updated_at="2026-11-01T00:00:00Z",
-                    harness="codex",
-                    generation=0,
-                )
-            )
-
-            resp2 = client.post(
-                f"/api/agents/{agent_id}/restart",
-                json={
-                    "message": "switching back to meiva",
-                    "config_overlay": {
-                        "harness": "meiva",
-                        "llm_model": "deepseek-flash",
-                        "reasoning_effort": "max",
-                    },
-                },
-            )
-            assert resp2.status_code == 200, resp2.text
-            assert resp2.json() == {"status": "enqueued"}
-            assert registry.load(agent_id, harness="codex") is not None
-
-            with db_conn.cursor() as cur:
-                cur.execute(
-                    "SELECT harness, config_overlay FROM agents_meta WHERE id = %s",
-                    (agent_id,),
-                )
-                row2 = cur.fetchone()
-                assert row2 is not None
-                assert row2[0] == "meiva"
-                assert row2[1].get("llm_model") == "deepseek-flash"
-
-    # meiva:note
-    # A terminated agent keeps its row, so a switch has nothing to settle first: the preconditions are
-    # about a live turn and an open lease, and a dead agent has neither.
-    def test_a_terminated_agent_switches_harness(self, db_conn: psycopg.Connection) -> None:
-        with gateway_test_client() as client:
-            _seed_restart_harnesses(client)
-            agent_id = spawn_via_http(client, {}).json()["id"]
-            with db_conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE agents_meta SET status = 'terminated' WHERE id = %s", (agent_id,)
-                )
-            db_conn.commit()
-
-            resp = client.post(
-                f"/api/agents/{agent_id}/restart",
-                json={
-                    "message": "switch while terminated",
-                    "config_overlay": {
-                        "harness": "codex",
-                        "llm_model": "gpt-6.1-sol",
-                        "reasoning_effort": "medium",
-                    },
-                },
-            )
-            assert resp.status_code == 200, resp.text
-            assert resp.json() == {"status": "enqueued"}
-
-            with db_conn.cursor() as cur:
-                cur.execute("SELECT harness FROM agents_meta WHERE id = %s", (agent_id,))
-                row = cur.fetchone()
-            assert row is not None and row[0] == "codex"
-
-    @pytest.mark.parametrize(
-        ("old_harness", "old_model"),
-        [("meiva", None), ("codex", "gpt-6.1-sol"), ("claude_code", "claude-opus-4-6")],
-    )
-    def test_external_restart_message_is_a_lifecycle_note(
-        self, db_conn: psycopg.Connection, old_harness: str, old_model: str | None
+    @pytest.mark.parametrize("legacy", [False, True])
+    def test_harness_switch_is_queued_for_the_host(
+        self, db_conn: psycopg.Connection, legacy: bool
     ) -> None:
         with gateway_test_client() as client:
             _seed_restart_harnesses(client)
             agent_id = spawn_via_http(client, {}).json()["id"]
-            if old_model is not None:
-                first = client.post(
-                    f"/api/agents/{agent_id}/restart",
-                    json={
-                        "message": "preparing the starting harness",
-                        "config_overlay": {
-                            "harness": old_harness,
-                            "llm_model": old_model,
-                            "reasoning_effort": "medium",
-                        },
-                    },
-                )
-                assert first.status_code == 200, first.text
-
-            resp = client.post(
+            if legacy:
+                terminate_hosted(db_conn, agent_id)
+            response = client.post(
                 f"/api/agents/{agent_id}/restart",
                 json={
-                    "message": "continue checking",
+                    "message": "switching to codex",
                     "config_overlay": {
                         "harness": "codex",
                         "llm_model": "gpt-6.1-sol",
@@ -513,24 +358,19 @@ class TestRestart:
                     },
                 },
             )
-            assert resp.status_code == 200, resp.text
-
-        expected = "continue checking"
-        if old_harness != "codex":
-            expected = (
-                f"[Harness switched from '{old_harness}' to 'codex' by user]\n"
-                "Nothing said before the switch is visible here; this message is the handoff."
-                "\n\n" + expected
-            )
-        with db_conn.cursor() as cur:
-            cur.execute(
-                "SELECT content, kind, source, payload FROM inbound_messages "
-                "WHERE agent_id = %s AND content LIKE %s",
-                (agent_id, "%continue checking"),
-            )
-            assert cur.fetchall() == [
-                (expected, "system_note", "user", {"note_tag": "lifecycle_restart"})
-            ]
+        assert response.status_code == 200, response.text
+        assert response.json() == {"status": "enqueued"}
+        assert db_conn.execute(
+            "SELECT status, harness FROM agents_meta WHERE id = %s", (agent_id,)
+        ).fetchone() == ("idling", "meiva")
+        row = db_conn.execute(
+            "SELECT kind, status, content, payload FROM inbound_messages WHERE agent_id = %s",
+            (agent_id,),
+        ).fetchone()
+        assert row is not None and row[:3] == ("restart", "pending", "switching to codex")
+        assert restart_transition_of(row[3]) == RestartTransition(
+            "codex", {"llm_model": "gpt-6.1-sol", "reasoning_effort": "medium"}
+        )
 
     def test_harness_switch_preconditions(self, db_conn: psycopg.Connection) -> None:
         with gateway_test_client() as client:
@@ -552,7 +392,7 @@ class TestRestart:
                 },
             )
             assert resp.status_code == 409
-            assert "Cannot restart agent in status 'running'" in resp.json()["detail"]
+            assert "Cannot restart a running" in resp.json()["detail"]
 
             with db_conn.cursor() as cur:
                 cur.execute("UPDATE agents_meta SET status = 'idling' WHERE id = %s", (agent_id,))
@@ -626,26 +466,22 @@ class TestRestart:
         with gateway_test_client() as client:
             _seed_restart_harnesses(client)
             agent_id = spawn_via_http(client, {}).json()["id"]
-            if old_model is not None:
-                switched = client.post(
-                    f"/api/agents/{agent_id}/restart",
-                    json={
-                        "message": "prepare external harness",
-                        "config_overlay": {
-                            "harness": old_harness,
-                            "llm_model": old_model,
-                            "reasoning_effort": "medium",
-                        },
-                    },
+            with db_conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE agents_meta SET harness=%s, config_overlay=%s::jsonb, session_index=1 "
+                    "WHERE id=%s",
+                    (
+                        old_harness,
+                        json.dumps({"llm_model": old_model}) if old_model else None,
+                        agent_id,
+                    ),
                 )
-                assert switched.status_code == 200, switched.text
-                with db_conn.cursor() as cur:
-                    cur.execute(
-                        "UPDATE agents_meta SET status = 'idling' WHERE id = %s",
-                        (agent_id,),
-                    )
-                db_conn.commit()
-
+                cur.execute(
+                    "INSERT INTO agent_shell_ttls (agent_id,session_id,expires_at) "
+                    "VALUES (%s,0,now()+interval '1 hour')",
+                    (agent_id,),
+                )
+            db_conn.commit()
             body: dict[str, object] = {"message": "restart keeping shells"}
             if restart_overlay is not None:
                 body["config_overlay"] = restart_overlay
@@ -653,14 +489,11 @@ class TestRestart:
             assert resp.status_code == 200, resp.text
             assert resp.json() == {"status": "enqueued"}
 
-        with db_conn.cursor() as cur:
-            cur.execute(
-                "SELECT payload FROM inbound_messages WHERE agent_id = %s AND kind = 'terminate'",
-                (agent_id,),
-            )
-            payloads = [row[0] for row in cur.fetchall()]
-        assert payloads
-        assert all(
-            not isinstance(payload, dict) or "kill_all_shell_sessions" not in payload
-            for payload in payloads
-        )
+        assert db_conn.execute(
+            "SELECT kind,status FROM inbound_messages WHERE agent_id=%s",
+            (agent_id,),
+        ).fetchall() == [("restart", "pending")]
+        assert db_conn.execute(
+            "SELECT session_id FROM agent_shell_ttls WHERE agent_id=%s",
+            (agent_id,),
+        ).fetchall() == [(0,)]

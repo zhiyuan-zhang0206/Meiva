@@ -198,12 +198,6 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
         Idempotency.NON_IDEMPOTENT,
         note="a repeat drains the current turn and records its optional note again",
     ),
-    ("POST", "/api/agents/{agent_id}/terminate"): RouteContract(
-        Idempotency.NON_IDEMPOTENT, note="termination is not bound to the observed incarnation"
-    ),
-    ("POST", "/api/agents/{agent_id}/resurrect"): RouteContract(
-        Idempotency.NON_IDEMPOTENT, note="resurrection is not bound to the observed incarnation"
-    ),
     ("POST", "/api/agents/{agent_id}/restart"): RouteContract(
         Idempotency.NON_IDEMPOTENT,
         note="a repeat dispatches another restart; HTTP intent has no durable receipt",

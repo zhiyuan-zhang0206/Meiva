@@ -277,7 +277,6 @@ def merge_liveness(pool: ConnectionPool) -> list[int]:
             "    END AS new_liveness_state, p.observed_at "
             "  FROM agents_meta a "
             "  JOIN probe p ON a.machine = p.machine_name "
-            "  WHERE a.status != 'terminated'"
             ") "
             "UPDATE agents_meta a "
             "SET liveness_state = d.new_liveness_state, "

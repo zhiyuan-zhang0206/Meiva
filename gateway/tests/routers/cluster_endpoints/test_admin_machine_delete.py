@@ -75,7 +75,7 @@ class TestAdminMachineDelete:
 
 
 class TestAgentMachineList:
-    def test_get_cluster_machines_returns_name_description_live(
+    def test_get_cluster_machines_returns_name_description_running(
         self,
         db_conn: psycopg.Connection,
         set_machine_identity: MachineIdentitySetter,
@@ -251,7 +251,7 @@ class TestAgentMachineList:
 
 
 class TestMachinePauseResume:
-    def test_pause_terminates_and_hides_from_roster(
+    def test_pause_preserves_idle_agents_and_hides_machine_from_roster(
         self,
         db_conn: psycopg.Connection,
         set_machine_identity: MachineIdentitySetter,
@@ -262,8 +262,7 @@ class TestMachinePauseResume:
         database_gate: ProcessDbGate,
         machine_identity: MachineIdentityReader,
     ) -> None:  # type: ignore[no-untyped-def]
-        """Pause terminates agents and hides the machine from the live roster
-        while keeping its registration info."""
+        """Pause keeps idle agents and machine registration while hiding the machine."""
         # identity carries agent-runner so spawn_agent works; the DB row for
         # the local host stays gateway-only (roster's local lightweight path)
         machine: MachineIdentityReader = set_machine_identity(role="agent-runner", name="test-host")
@@ -298,23 +297,23 @@ class TestMachinePauseResume:
         assert r.status_code == 200
         body = r.json()
         assert body["paused"] is True
-        assert body["terminated_agents"] == 2
+        assert body["terminated_agents"] == 0
         assert body["force_marked_agents"] == 0
         assert body["pause_reason"] == "\u4f11\u5047\u4e00\u5468"
         assert body["paused_at"] is not None
 
         with db_conn.cursor() as cur:
             cur.execute(  # pyright: ignore[reportUnknownMemberType]
-                "SELECT COUNT(*) FROM agents_meta WHERE machine = 'away' AND status != 'terminated'"
+                "SELECT COUNT(*) FROM agents_meta WHERE machine = 'away' AND status = 'running'"
             )
             live_row = _existing_row(cur)
-            (n_live,) = live_row  # pyright: ignore[reportUnknownMemberType]
+            (n_running,) = live_row  # pyright: ignore[reportUnknownMemberType]
             cur.execute(  # pyright: ignore[reportUnknownMemberType]
                 "SELECT gateway_url, role FROM machines WHERE name = 'away'"
             )
             machine_row = _existing_row(cur)
             gateway_url, role = machine_row  # pyright: ignore[reportUnknownMemberType]
-        assert n_live == 0
+        assert n_running == 0
         assert gateway_url == gateway_local_runner.url and role == [
             "agent-runner"
         ]  # registration kept
@@ -354,9 +353,7 @@ class TestMachinePauseResume:
         database_gate: ProcessDbGate,
         machine_identity: MachineIdentityReader,
     ) -> None:  # type: ignore[no-untyped-def]
-        """A machine whose ops server cannot take the graceful terminate (already
-        unreachable) gets its agent rows force-marked terminated in the shared
-        DB — pause must not leave agents 'running' on a machine that is leaving."""
+        """Pausing an unreachable machine settles its running rows and retains chat."""
         machine: MachineIdentityReader = set_machine_identity(role="agent-runner", name="test-host")
         seed_away_machine(db_conn)
         aid = seed_agent_on_machine(
@@ -372,6 +369,12 @@ class TestMachinePauseResume:
         old_chat_id = insert_inbound_message(
             db_conn, aid, "queued before pause", source="user", bus=event_bus, database=database
         )
+        _ = db_conn.execute(
+            "UPDATE agents_meta SET status='running', runtime_owner=gen_random_uuid(), "
+            "runtime_generation=gen_random_uuid() WHERE id=%s",
+            (aid,),
+        )
+        db_conn.commit()
 
         # meiva:note
         # The away machine registers no ops URL (`seed_away_machine`), so the graceful terminate
@@ -383,21 +386,13 @@ class TestMachinePauseResume:
         assert body["terminated_agents"] == 0
         assert body["force_marked_agents"] == 1
         with db_conn.cursor() as cur:
-            cur.execute("SELECT status, termination_source FROM agents_meta WHERE machine = 'away'")
-            status_row = cur.fetchone()
-            assert status_row is not None
-            status, source = status_row
-            cur.execute(  # pyright: ignore[reportUnknownMemberType]
-                "SELECT id FROM inbound_messages WHERE agent_id=%s AND kind='terminate' "
-                "ORDER BY id DESC LIMIT 1",
+            cur.execute(
+                "SELECT status, runtime_owner, runtime_generation FROM agents_meta WHERE id=%s",
                 (aid,),
             )
-            terminate_row = cur.fetchone()
-            assert terminate_row is not None
-            terminate_id = terminate_row[0]
-        assert status == "terminated"
-        assert source == "user"
-        assert old_chat_id < terminate_id
+            assert cur.fetchone() == ("idling", None, None)
+            cur.execute("SELECT kind, status FROM inbound_messages WHERE id=%s", (old_chat_id,))
+            assert cur.fetchone() == ("chat", "pending")
 
     def test_pause_unknown_machine_404(
         self, db_conn: psycopg.Connection, set_machine_identity: MachineIdentitySetter

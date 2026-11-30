@@ -20,6 +20,7 @@ from agent.preparation.external import confirm_external
 from agent.runtime.external.harness_foreground import Handed, Reconciled, plan_reconciliation
 from agent.runtime.external.harness_render import render_message
 from base.agents.context import MeivaContext
+from base.agents.incarnation.lifecycle_commands import after_external_terminate
 from base.agents.messages.harness_input_key import (
     HANDBACK_COUNT_FIELD,
     HANDED_KEYS_FIELD,
@@ -68,16 +69,19 @@ _COLUMNS: LiteralString = (
 # along with the next input that is not passive.
 # meiva:link agent/graph/docs/harness-turn.md
 _HEAD_ROWS: LiteralString = (
-    "SELECT m.id, m.payload FROM inbound_messages m "
+    "SELECT m.id, m.payload FROM inbound_messages m "  # noqa: S608
     "WHERE m.agent_id=%(agent)s AND m.status='pending' AND m.kind = ANY(%(kinds)s) "
+    f"  AND {after_external_terminate('m')} "
     "  AND NOT EXISTS ("
     "    SELECT 1 FROM inbound_messages b WHERE b.agent_id=%(agent)s AND b.status='pending' "
+    f"      AND {after_external_terminate('b')} "
     "      AND NOT (b.kind = ANY(%(kinds)s)) AND (b.created_at, b.id) <= (m.created_at, m.id)"
     "  ) "
     "  AND NOT EXISTS ("
     "    SELECT 1 FROM inbound_messages control WHERE control.agent_id=%(agent)s "
     "    AND control.status IN ('pending','claimed') "
-    "    AND control.kind IN ('restart','terminate')"
+    "    AND control.kind IN ('restart','terminate') "
+    f"    AND (control.status='claimed' OR {after_external_terminate('control')})"
     "  )"
 )
 
@@ -116,8 +120,9 @@ async def restart_owed(ctx: MeivaContext, agent_id: int) -> bool:
     async with pool.connection() as conn:
         row = await (
             await conn.execute(
-                "SELECT EXISTS (SELECT 1 FROM inbound_messages WHERE agent_id=%s "
-                "AND kind='restart' AND status IN ('pending','claimed'))",
+                "SELECT EXISTS (SELECT 1 FROM inbound_messages m WHERE agent_id=%s "  # noqa: S608
+                "AND kind='restart' AND status IN ('pending','claimed') "
+                f"AND (status='claimed' OR {after_external_terminate('m')}))",
                 (agent_id,),
             )
         ).fetchone()

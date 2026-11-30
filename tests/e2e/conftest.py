@@ -714,25 +714,7 @@ def spawned_agent(ops_proc: None, agent_host_proc: object, truncated_db: None) -
         yield agent_id
     finally:
         with contextlib.suppress(httpx.HTTPError):
-            gateway_post(f"{GATEWAY_URL}/api/agents/{agent_id}/terminate", timeout=5.0)
-            # Wait for the agent to finish exiting before this test's
-            # function-scoped gateway is torn down. The agent finalizes its
-            # own status via POST /api/agents/{id}/exited, which needs a live
-            # gateway — matching prod, where the gateway long outlives any
-            # single agent's exit. Without the wait, gateway_proc teardown
-            # kills the gateway mid-exit; the agent's /exited call then fails +
-            # network-retries, the process lingers holding DB connections, and
-            # that races the next test's spawn / the session-end
-            # pg_terminate_backend reap (manifests as a spawn 500).
-            terminate_deadline = time.monotonic() + 10.0
-            while time.monotonic() < terminate_deadline:
-                tr = gateway_get(f"{GATEWAY_URL}/api/agents/{agent_id}", timeout=2.0)
-                if (
-                    tr.status_code == 200
-                    and tr.json().get("status") == AgentStatus.TERMINATED.value
-                ):
-                    break
-                time.sleep(0.2)
+            gateway_post(f"{GATEWAY_URL}/api/agents/{agent_id}/release", timeout=5.0)
 
 
 @pytest.fixture

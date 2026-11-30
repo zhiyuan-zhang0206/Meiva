@@ -8,7 +8,7 @@ from base.api_contracts.contracts import ALERT_AGENT_WEBHOOK_PATH
 from gateway.alerts.notification_text import notification_text
 from gateway.alerts.schemas import AlertWebhookPayload
 from gateway.http.auth.webhook import authenticate_webhook
-from gateway.http.config import gateway_clock, gateway_rpc, gateway_state
+from gateway.http.config import gateway_clock, gateway_state
 from ops.agents import get_agent_status
 from ops.lifecycle.delivery import deliver_chat_inbound
 
@@ -40,7 +40,5 @@ async def post_agent_alert(
         prepare=lambda _conn: content,
         source="system:alertmanager",
         provenance=InboundProvenance(auth.source_verified_by, "alertmanager_webhook"),
-        local_machine=state.machine.name(),
-        rpc=gateway_rpc(request),
     )
     return Response(status_code=204)

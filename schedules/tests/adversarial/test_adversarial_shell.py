@@ -140,7 +140,7 @@ def test_known_workers_are_read_by_id_and_never_by_listing_the_directory(
     sdk_environment: MeivaContext,
 ) -> None:
     with _gateway() as gateway:
-        gateway.agents[10] = AgentReply("terminated")
+        gateway.agents[10] = _FINISHED
         gateway.agents[20] = AgentReply("idling", "done")
 
         timed_out = wait_for_workers(
@@ -150,6 +150,7 @@ def test_known_workers_are_read_by_id_and_never_by_listing_the_directory(
     assert timed_out == frozenset()
     assert {request.path for request in gateway.requests} == {
         "/api/agents/10",
+        "/api/agents/10/last-message",
         "/api/agents/20",
         "/api/agents/20/last-message",
     }
@@ -161,13 +162,15 @@ def test_a_fresh_worker_without_output_counts_as_pending_at_the_deadline(
     with _gateway() as gateway:
         gateway.agents[10] = AgentReply("idling", None)
         gateway.agents[20] = AgentReply("running", "a half-finished preamble:")
-        gateway.agents[30] = AgentReply("terminated")
+        gateway.agents[30] = _FINISHED
+        gateway.agents[40] = AgentReply("idling", "  \n")
 
         timed_out = wait_for_workers(
-            [30, 20, 10], timedelta(0), 0.01, clock=lambda: datetime.now(UTC)
+            [40, 30, 20, 10], timedelta(0), 0.01, clock=lambda: datetime.now(UTC)
         )
 
-    assert timed_out == frozenset({10, 20})
+    assert timed_out == frozenset({10, 20, 40})
+    assert "/api/agents/20/last-message" not in {request.path for request in gateway.requests}
     [interrupted] = _requests(gateway, "POST", "/interrupt")
     assert interrupted.path == "/api/agents/20/interrupt"
     assert interrupted.body["message"] == "This batch has ended. Stop work on this run."
@@ -183,7 +186,7 @@ def test_a_worker_that_finishes_while_the_batch_waits_ends_the_wait(
             while not any(request.path == "/api/agents/10" for request in gateway.requests):
                 time.sleep(0.005)
             time.sleep(0.05)
-            gateway.agents[10] = AgentReply("terminated")
+            gateway.agents[10] = _FINISHED
 
         finisher = threading.Thread(target=finish_after_the_first_read)
         finisher.start()
@@ -204,7 +207,7 @@ def test_an_aborted_batch_interrupts_only_working_workers(
     sdk_environment: MeivaContext,
 ) -> None:
     with _gateway() as gateway:
-        gateway.agents[10] = AgentReply("terminated")
+        gateway.agents[10] = _FINISHED
         gateway.agents[20] = AgentReply("running")
         gateway.agents[30] = AgentReply("idling")
 

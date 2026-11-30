@@ -1,6 +1,6 @@
 # Agent Cross-Machine Transfer
 
-`POST /api/agents/{id}/transfer` moves an idling or terminated agent and its
+`POST /api/agents/{id}/transfer` moves an idle agent and its
 runner-local workspace to another live agent runner. The CLI entry point is
 `meiva agents transfer ID --to MACHINE --operation-key KEY --no-message`. The destination's supported harness,
 effective model and reasoning effort are verified before a new transfer starts.
@@ -43,11 +43,11 @@ decision, both runners retain what they have and a retry uses the same key.
 ## Seal, publish and wake
 
 1. The gateway reserves the operation before contacting either runner. For an
-   idling source, the runner follows the force-termination path. A live source
-   host joins the agent's active turn and provider close before returning a
+   settled source, the prepared transfer reservation prevents new runtime
+   admission. The live host joins the agent's turn and provider close before returning a
    receipt bound to its PID and home. An offline source must have neither a
    live host PID nor a live provider controller registration. Source export
-   requires this drain, the terminated placement and an acknowledged
+   requires this drain, the reserved idle placement and an acknowledged
    atomic PTY fence at the source's `session_index`. This is the source cut
    for the current protocol. An unreachable or legacy PTY service cannot
    acknowledge the cutoff. The runner retains an immutable export under the
@@ -66,7 +66,7 @@ decision, both runners retain what they have and a retry uses the same key.
    The staging digest binds the raw bundle digest, transfer identity, both
    generation boundaries, source cut and relocation rules. This stage leaves
    the active workspace and provider state untouched.
-3. The cutover transaction checks the original placement, terminated status,
+3. The cutover transaction checks the original placement, idle status,
    source shell cut, matching staging digest, destination eligibility and
    blocking activity. It atomically marks the result `COMMITTED`, advances the
    placement revision, assigns the transfer ID as the destination workspace
@@ -88,8 +88,8 @@ decision, both runners retain what they have and a retry uses the same key.
    the local generation becomes ready and the target records readiness in
    PostgreSQL.
 5. Launch rechecks the ready local marker and current placement under its own
-   claim. A single transaction records the launch intent, sets the agent to
-   idling, and enqueues the resurrection marker and completion prompt. The
+   claim. A single transaction records the launch intent and enqueues the
+   completion prompt. The ordinary inbound signal wakes the destination. The
    destination host takes the same agent lock and verifies the current placement,
    durable launch identity and the local ready marker before acquiring ownership
    and building the runtime. A retry finds the durable launch result and avoids a duplicate wake

@@ -29,7 +29,10 @@ from services.wake.delivery_watchdog.daemon import (
     scan_once,
     select_stale_pending,
 )
-from services.wake.delivery_watchdog.dead_letter import dead_letter_stale_pending_terminated
+from services.wake.delivery_watchdog.dead_letter import (
+    dead_letter_stale_claimed,
+    dead_letter_stale_pending_resurrects,
+)
 
 _THRESHOLD_S = 30.0
 _DISPATCH_THRESHOLD_S = 1.0
@@ -212,14 +215,15 @@ class TestSelectStalePending:
         with db_conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO inbound_messages (agent_id, content, kind, source) "
-                "VALUES (%s, %s, 'terminate', 'system')",
-                (aid, "bye"),
+                "VALUES (%s, %s, 'restart', 'system')",
+                (aid, "restart requested"),
             )
             cur.execute(
                 "UPDATE inbound_messages SET created_at = now() - make_interval(secs => %s) "
-                "WHERE kind = 'terminate' AND agent_id = %s",
+                "WHERE kind = 'restart' AND agent_id = %s",
                 (_THRESHOLD_S + 5, aid),
             )
+        db_conn.commit()
         rows = select_stale_pending(pool, _THRESHOLD_S)
         assert [(r[0], r[2]) for r in rows] == [(old, f"#{aid}")] or [r[0] for r in rows] == [old]
 
@@ -311,8 +315,7 @@ class TestSelectStalePending:
         machine_identity: MachineIdentityReader,
     ) -> None:
         # meiva:note
-        # A peer's chat means the delivery auto-resurrect was supposed to run and
-        # did not: that is the stall this scan exists for.
+        # The legacy owner is idle and its unclaimed chat is a delivery stall.
         aid = terminated_agent(
             db_conn,
             model_catalog=model_catalog,
@@ -328,123 +331,6 @@ class TestSelectStalePending:
             source="agent:123",
         )
         assert [row[0] for row in select_stale_pending(pool, _THRESHOLD_S)] == [iid]
-
-    def test_terminated_owner_chat_before_terminate_command_is_not_a_stall(
-        self,
-        redis_url: str,
-        db_conn: psycopg.Connection,
-        pool: ConnectionPool,
-        *,
-        model_catalog: ModelCatalog,
-        config_authority: ConfigAuthority,
-        database_gate: ProcessDbGate,
-        machine_identity: MachineIdentityReader,
-    ) -> None:
-        # meiva:note
-        # `insert_termination_pair(message=...)` writes a pending chat row
-        # immediately followed by a `terminate` command (`m.id < terminate_id`).
-        # The turn-boundary claim executes only the terminate command and leaves
-        # the companion chat pending for a future life; because it is fenced by
-        # `TRIGGER_AFTER_KILL_COMMAND`, it is never resurrected and must not be
-        # reported as a delivery stall on daemon restart.
-        aid = terminated_agent(
-            db_conn,
-            model_catalog=model_catalog,
-            config_authority=config_authority,
-            database_gate=database_gate,
-            local_machine=machine_identity,
-        )
-        _insert_old_inbound(
-            db_conn,
-            aid,
-            age_s=_THRESHOLD_S + 5,
-            database_gate=database_gate,
-            source="agent:123",
-        )
-        with db_conn.cursor() as cur:
-            cur.execute(
-                "INSERT INTO inbound_messages (agent_id, content, kind, status, source, created_at) "
-                "VALUES (%s, 'bye', 'terminate', 'done', 'agent:123', "
-                "now() - make_interval(secs => %s))",
-                (aid, _THRESHOLD_S + 5),
-            )
-        db_conn.commit()
-        assert select_stale_pending(pool, _THRESHOLD_S) == []
-
-    def test_terminated_owner_chat_before_self_terminate_is_a_stall(
-        self,
-        redis_url: str,
-        db_conn: psycopg.Connection,
-        pool: ConnectionPool,
-        *,
-        model_catalog: ModelCatalog,
-        config_authority: ConfigAuthority,
-        database_gate: ProcessDbGate,
-        machine_identity: MachineIdentityReader,
-    ) -> None:
-        aid = terminated_agent(
-            db_conn,
-            model_catalog=model_catalog,
-            config_authority=config_authority,
-            database_gate=database_gate,
-            local_machine=machine_identity,
-        )
-        iid = _insert_old_inbound(
-            db_conn,
-            aid,
-            age_s=_THRESHOLD_S + 5,
-            database_gate=database_gate,
-            source="agent:123",
-        )
-        with db_conn.cursor() as cur:
-            cur.execute(
-                "INSERT INTO inbound_messages (agent_id, content, kind, status, source, created_at) "
-                "VALUES (%s, '', 'terminate', 'done', 'self', "
-                "now() - make_interval(secs => %s))",
-                (aid, _THRESHOLD_S + 4),
-            )
-        db_conn.commit()
-        assert [row[0] for row in select_stale_pending(pool, _THRESHOLD_S)] == [iid]
-
-    def test_terminated_owner_leftover_before_involuntary_death_is_not_a_stall(
-        self,
-        redis_url: str,
-        db_conn: psycopg.Connection,
-        pool: ConnectionPool,
-        *,
-        model_catalog: ModelCatalog,
-        config_authority: ConfigAuthority,
-        database_gate: ProcessDbGate,
-        machine_identity: MachineIdentityReader,
-    ) -> None:
-        # meiva:note
-        # A chat that arrived before an involuntary death (`termination_source != 'user'`
-        # and `created_at <= status_changed_at`) is excluded by the no-replay fence
-        # (`TRIGGER_AFTER_KILL_COMMAND`) and is never woken.
-        aid = idling_agent(
-            db_conn,
-            model_catalog=model_catalog,
-            config_authority=config_authority,
-            database_gate=database_gate,
-            local_machine=machine_identity,
-        )
-        _insert_old_inbound(
-            db_conn,
-            aid,
-            age_s=_THRESHOLD_S + 10,
-            database_gate=database_gate,
-            source="agent:123",
-        )
-        with db_conn.cursor() as cur:
-            cur.execute(
-                "UPDATE agents_meta SET status = 'terminated', "
-                "termination_source = 'reaper', "
-                "status_changed_at = now() - make_interval(secs => %s) "
-                "WHERE id = %s",
-                (_THRESHOLD_S + 5, aid),
-            )
-        db_conn.commit()
-        assert select_stale_pending(pool, _THRESHOLD_S) == []
 
     def test_idling_owner_system_notification_is_not_a_stall(
         self,
@@ -604,53 +490,41 @@ class TestScanOnce:
         assert attributes["inbound_id"] == iid
 
 
-def test_dead_letter_stale_pending_terminated_preserves_passive_lifecycle_notes(
-    redis_url: str,
+@pytest.mark.parametrize(
+    ("agent_status", "claimed_status"),
+    [("idling", "done"), ("terminated", "done"), ("running", "claimed")],
+)
+def test_dead_letter_applies_one_idle_claim_timeout_and_preserves_pending_work(
     db_conn: psycopg.Connection,
     pool: ConnectionPool,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
+    agent_status: str,
+    claimed_status: str,
 ) -> None:
-    aid = terminated_agent(
-        db_conn,
-        model_catalog=model_catalog,
-        config_authority=config_authority,
-        database_gate=database_gate,
-        local_machine=machine_identity,
+    agent = db_conn.execute("INSERT INTO agents DEFAULT VALUES RETURNING id").fetchone()
+    assert agent is not None
+    aid = agent[0]
+    _ = db_conn.execute("INSERT INTO agents_meta(id,status) VALUES(%s,%s)", (aid, agent_status))
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages(agent_id,content,kind,source,status,created_at,claimed_at) "
+        "VALUES (%s,'stale claim','chat','user','claimed',now() - interval '10 minutes', "
+        "now() - interval '10 minutes'), "
+        "(%s,'fresh claim','chat','user','claimed',now(),now()), "
+        "(%s,'pending work','chat','user','pending',now() - interval '10 minutes',NULL), "
+        "(%s,'legacy marker','resurrect','system','pending',now() - interval '10 minutes',NULL)",
+        (aid, aid, aid, aid),
     )
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind, source, payload, created_at) "
-            "VALUES (%s, 'plain note', 'system_note', 'system', "
-            '\'{"note_tag": "context"}\'::jsonb, now() - make_interval(secs => %s)) '
-            "RETURNING id",
-            (aid, _THRESHOLD_S + 60),
-        )
-        plain_row = cur.fetchone()
-        assert plain_row is not None
-        plain_id = int(plain_row[0])
-        cur.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind, source, payload, created_at) "
-            "VALUES (%s, 'passive restart note', 'system_note', 'system:restart', "
-            '\'{"note_tag": "lifecycle_restart", "passive": true}\'::jsonb, '
-            "now() - make_interval(secs => %s)) RETURNING id",
-            (aid, _THRESHOLD_S + 60),
-        )
-        passive_row = cur.fetchone()
-        assert passive_row is not None
-        passive_id = int(passive_row[0])
     db_conn.commit()
 
-    assert dead_letter_stale_pending_terminated(pool, _THRESHOLD_S) == 1
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "SELECT id, status FROM inbound_messages WHERE id = ANY(%s) ORDER BY id",
-            ([plain_id, passive_id],),
-        )
-        assert cur.fetchall() == [(plain_id, "done"), (passive_id, "pending")]
+    assert dead_letter_stale_claimed(pool, _THRESHOLD_S) == int(claimed_status == "done")
+    assert dead_letter_stale_pending_resurrects(pool, _THRESHOLD_S) == 1
+    assert db_conn.execute(
+        "SELECT content,status FROM inbound_messages WHERE agent_id = %s ORDER BY id", (aid,)
+    ).fetchall() == [
+        ("stale claim", claimed_status),
+        ("fresh claim", "claimed"),
+        ("pending work", "pending"),
+        ("legacy marker", "done"),
+    ]
 
 
 def test_delivery_stall_reports_only_chat_that_can_retry_a_halted_owner(
@@ -722,7 +596,7 @@ def test_delivery_stall_legacy_halt_without_stamp_keeps_timestamp_cutoff(
     assert [stall[0] for stall in select_stale_pending(pool, _THRESHOLD_S)] == [fresh[0]]
 
 
-def test_recovery_halt_sample_is_bounded_and_stops_after_recovery(
+def test_recovery_halt_sample_includes_legacy_rows_and_stops_after_recovery(
     db_conn: psycopg.Connection,
     pool: ConnectionPool,
     emitted_events: EmittedEvents,
@@ -743,12 +617,10 @@ def test_recovery_halt_sample_is_bounded_and_stops_after_recovery(
     observe_recovery_halts(pool)
     observe_recovery_halts(pool)
     events = emitted_events.named("recovery_breaker_active")
-    assert [event.attributes for event in events] == [{"count": 2}, {"count": 2}]
+    assert [event.attributes for event in events] == [{"count": 8}, {"count": 8}]
     assert all(event.agent_id is None for event in events)
 
-    _ = db_conn.execute(
-        "UPDATE agents_meta SET status='terminated',termination_source='reaper' WHERE id IN (1,2)"
-    )
+    _ = db_conn.execute("UPDATE agents_meta SET permanent_reject_streak=0 WHERE id BETWEEN 1 AND 8")
     db_conn.commit()
     observe_recovery_halts(pool)
     assert emitted_events.named("recovery_breaker_active") == events

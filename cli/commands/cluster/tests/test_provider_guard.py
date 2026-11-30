@@ -194,7 +194,7 @@ def test_agents_halted_by_a_stalled_harness_turn_are_counted_apart(
     assert halted_agents(48.0, database_factory=operator_database) == HaltedAgents(1, 1, 2)
 
 
-def test_terminated_agents_are_excluded_while_idling_and_running_agents_are_counted(
+def test_legacy_idling_and_running_agents_are_counted(
     db_conn: psycopg.Connection, operator_database: Callable[[], Database]
 ) -> None:
     streak = HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS
@@ -207,7 +207,7 @@ def test_terminated_agents_are_excluded_while_idling_and_running_agents_are_coun
         reason=HALT_REASON_TURN_STALLED,
         status="terminated",
     )
-    assert halted_agents(24.0, database_factory=operator_database) == HaltedAgents(0, 0, 0)
+    assert halted_agents(24.0, database_factory=operator_database) == HaltedAgents(1, 1, 1)
 
     _halt(db_conn, streak=streak, hours_ago=1, status="idling")
     _halt(db_conn, streak=streak, hours_ago=1, status="running")
@@ -220,7 +220,7 @@ def test_terminated_agents_are_excluded_while_idling_and_running_agents_are_coun
         status="running",
     )
 
-    assert halted_agents(24.0, database_factory=operator_database) == HaltedAgents(2, 1, 1)
+    assert halted_agents(24.0, database_factory=operator_database) == HaltedAgents(3, 2, 2)
 
 
 def test_a_database_that_cannot_be_queried_is_none_never_a_healthy_zero(

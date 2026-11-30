@@ -20,7 +20,6 @@ from schedules.plans.adversarial_workers import (
     GiveUp,
     Poll,
     Settled,
-    WorkerPhase,
     WorkerRead,
     child_spawners,
     leftover_workers,
@@ -42,22 +41,12 @@ POLL_SECONDS = 30.0
 BATCH_DEADLINE = timedelta(minutes=25)
 
 
-def _phase(status: AgentStatus) -> WorkerPhase:
-    match status:
-        case AgentStatus.TERMINATED:
-            return WorkerPhase.TERMINATED
-        case AgentStatus.IDLING:
-            return WorkerPhase.IDLING
-        case AgentStatus.RUNNING:
-            return WorkerPhase.ACTIVE
-        case _:
-            assert_never(status)
-
-
 def _read_worker(agent_id: int) -> WorkerRead:
-    phase = _phase(meiva.agents.get_status(agent_id))
-    has_output = phase is WorkerPhase.IDLING and bool(meiva.agents.get_last_message(agent_id))
-    return WorkerRead(phase, has_output)
+    status = meiva.agents.get_status(agent_id)
+    has_output = status is AgentStatus.IDLING and bool(
+        (meiva.agents.get_last_message(agent_id) or "").strip()
+    )
+    return WorkerRead(status, has_output)
 
 
 # meiva:note

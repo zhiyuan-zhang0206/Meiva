@@ -205,7 +205,7 @@ def test_compact_queues_one_request_for_the_agents_next_turn(
     ).fetchone() == (agent_id, "compact_request", "pending")
 
 
-def test_compact_refuses_a_terminated_agent_and_queues_nothing(
+def test_compact_queues_a_request_for_a_legacy_terminated_agent(
     _local_machine: MachineIdentityReader,
     gateway_local_runner: RunnerOps,
     db_conn: psycopg.Connection,
@@ -214,11 +214,14 @@ def test_compact_refuses_a_terminated_agent_and_queues_nothing(
         agent_id = spawn_via_http(client, {}).json()["id"]
         _set_agent(db_conn, agent_id, machine=gateway_local_runner.name, status="terminated")
         response = client.post(f"/api/agents/{agent_id}/compact")
-    assert response.status_code == 409
+    assert response.status_code == 200
     assert db_conn.execute(
-        "SELECT count(*) FROM inbound_messages WHERE agent_id = %s AND kind = 'compact_request'",
-        (agent_id,),
-    ).fetchone() == (0,)
+        "SELECT kind,status FROM inbound_messages WHERE id = %s",
+        (response.json()["inbound_id"],),
+    ).fetchone() == ("compact_request", "pending")
+    assert db_conn.execute(
+        "SELECT status FROM agents_meta WHERE id = %s", (agent_id,)
+    ).fetchone() == ("idling",)
 
 
 def test_compact_of_an_unknown_agent_is_404(_local_machine: MachineIdentityReader) -> None:
@@ -279,7 +282,7 @@ def test_restart_rejects_external_harness_while_running_and_accepts_while_idling
             f"/api/agents/{agent_id}/restart", json={"message": "switch or restart"}
         )
         assert running_resp.status_code == 409
-        assert "Cannot restart agent in status 'running'" in running_resp.json()["detail"]
+        assert "Cannot restart a running" in running_resp.json()["detail"]
 
         _ = db_conn.execute(
             "UPDATE agents_meta SET machine=%s, status='idling', session_index=1 WHERE id=%s",

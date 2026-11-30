@@ -49,14 +49,12 @@ from agent.ownership.lifecycle_plan import (
 )
 from agent.ownership.transfer_admission import lock_launchable_placement, lock_local_placement
 from base.agents.epochs.model import RecordExtentReader, SwitchExtents
-from base.agents.inbox.termination_notice import (
-    AncestorTerminationNotice,
-    notify_nearest_living_ancestor_async,
-)
+from base.agents.incarnation.lifecycle_commands import after_external_terminate
 from base.agents.incarnation.restart_transition import (
     RestartTransition,
     restart_transition_of,
 )
+from base.agents.incarnation.visibility import set_visibility_async
 from base.agents.incarnation.write_lease import (
     LockedOwner,
     lease_schema_applied,
@@ -65,8 +63,9 @@ from base.agents.incarnation.write_lease import (
     matches_runtime_writer,
     read_write_lease,
 )
+from base.agents.messages.inbound import not_passive_inbound
 from base.agents.messages.lifecycle_text import fast_acknowledgement_note
-from base.agents.messages.termination_notice import termination_message_of
+from base.api_contracts.agent_contract import AgentStatus
 from base.db.protocols import AsyncConnectionLike, AsyncPool, DatabaseLike
 from base.db.rows import IdRow
 from base.db.transaction import async_write_transaction
@@ -93,7 +92,6 @@ class _LifecycleCommand:
     kind: str
     source: str
     content: str
-    termination_message: str | None
     transition: RestartTransition | None
     fast_ack_note: str | None
 
@@ -106,7 +104,6 @@ class _LifecycleCommand:
                     kind,
                     source,
                     content,
-                    termination_message_of(content, payload),
                     restart_transition_of(payload),
                     fast_acknowledgement_note(payload),
                 )
@@ -118,47 +115,20 @@ class _LifecycleCommand:
 async def _apply_terminate_command(
     conn: AsyncConnectionLike,
     incarnation: RuntimeIncarnation,
-    command: _LifecycleCommand,
     session_index: int,
-) -> tuple[int, AncestorTerminationNotice | None, Event | None]:
+) -> int:
     await conn.execute(
         "UPDATE inbound_messages SET status='done' WHERE agent_id=%s AND kind='terminate' "
         "AND status IN ('pending','claimed')",
         (incarnation.agent_id,),
     )
     cutoff = shell_cutoff(session_index)
-    if command.source in ("self", f"agent:{incarnation.agent_id}"):
-        await conn.execute(
-            "UPDATE agents_meta SET status='terminated',termination_source='user',"
-            "last_turn_fatal_reason=NULL WHERE id=%s",
-            (incarnation.agent_id,),
-        )
-    else:
-        await conn.execute(
-            "UPDATE agents_meta SET status='terminated',termination_source='user' WHERE id=%s",
-            (incarnation.agent_id,),
-        )
-    terminate_event: Event | None = None
-    if command.source == "self":
-        terminate_payload: dict[str, object] = {"inbound_id": command.id}
-        if command.termination_message is not None:
-            terminate_payload["message"] = command.termination_message
-        terminate_event = await record_audit_async(
-            conn,
-            prepare_event_log(
-                event_type="terminate",
-                agent_id=incarnation.agent_id,
-                source="self",
-                payload=terminate_payload,
-            ),
-        )
-    ancestor_notification = await notify_nearest_living_ancestor_async(
-        conn,
-        terminated_agent_id=incarnation.agent_id,
-        source=command.source,
-        message=command.termination_message,
+    await conn.execute(
+        "UPDATE agents_meta SET status='idling', runtime_generation=NULL, runtime_owner=NULL "
+        "WHERE id=%s",
+        (incarnation.agent_id,),
     )
-    return cutoff, ancestor_notification, terminate_event
+    return cutoff
 
 
 def _switch_extents(
@@ -279,11 +249,9 @@ async def _apply_lifecycle_locked(
     check_extents: bool,
     sampled: tuple[_LifecycleCommand, str, SwitchExtents] | None,
     command_id: int | None,
-) -> tuple[int, AppliedLifecycle, Event | None] | None:
+) -> tuple[int, AppliedLifecycle] | None:
     cutoff: int | None = None
     switch: HarnessSwitch | None = None
-    ancestor_notification: AncestorTerminationNotice | None = None
-    terminate_event: Event | None = None
     try:
         row = await lock_runtime_writer(conn, incarnation)
     except StaleIncarnationError:
@@ -320,9 +288,7 @@ async def _apply_lifecycle_locked(
                 extents=extents,
             )
         case "terminate":
-            cutoff, ancestor_notification, terminate_event = await _apply_terminate_command(
-                conn, incarnation, command, row.session_index
-            )
+            cutoff = await _apply_terminate_command(conn, incarnation, row.session_index)
         case _:
             assert_never(kind)
     applied = AppliedLifecycle(
@@ -330,10 +296,9 @@ async def _apply_lifecycle_locked(
         agent_id=incarnation.agent_id,
         shell_cutoff=cutoff,
         switch=switch,
-        ancestor_notification=ancestor_notification,
     )
     await record_lifecycle_receipt(conn, command.id, incarnation, applied)
-    return command.id, applied, terminate_event
+    return command.id, applied
 
 
 async def apply_hosted_lifecycle(
@@ -348,7 +313,7 @@ async def apply_hosted_lifecycle(
     attempt = attempt if attempt is not None else LifecycleApplyAttempt(command_id)
     command_id = attempt.command_id
     sampled = await _sample_switch_extents(pool, incarnation.agent_id, read_extent, command_id)
-    prepared: tuple[int, AppliedLifecycle, Event | None] | None = None
+    prepared: tuple[int, AppliedLifecycle] | None = None
     try:
         async with async_write_transaction(pool) as conn:
             if command_id is not None:
@@ -374,13 +339,10 @@ async def apply_hosted_lifecycle(
             receipt = await read_lifecycle_receipt(conn, prepared[0], incarnation)
         if receipt is None:
             raise
-        prepared = prepared[0], receipt, prepared[2]
+        prepared = prepared[0], receipt
     if prepared is None:
         return None
-    _, applied, terminate_event = prepared
-    if terminate_event is not None:
-        emit_prepared(terminate_event)
-    return applied
+    return prepared[1]
 
 
 async def admit_hosted_runtime(
@@ -440,6 +402,22 @@ async def admit_hosted_runtime(
     return incarnation
 
 
+async def _only_pre_terminate_work(conn: AsyncConnectionLike, agent_id: int) -> bool:
+    row = await (
+        await conn.execute(
+            "SELECT EXISTS (SELECT 1 FROM inbound_messages m "  # noqa: S608
+            "WHERE m.agent_id = %(agent)s AND m.status = 'pending' "
+            f"AND NOT ({after_external_terminate('m')})) "
+            "AND NOT EXISTS (SELECT 1 FROM inbound_messages m "
+            "WHERE m.agent_id = %(agent)s AND ((m.status = 'pending' "
+            f"AND {not_passive_inbound('m')} AND {after_external_terminate('m')}) "
+            "OR m.status = 'claimed'))",
+            {"agent": agent_id},
+        )
+    ).fetchone()
+    return row == (True,)
+
+
 async def _admit_locked(
     conn: AsyncConnectionLike,
     agent_id: int,
@@ -450,13 +428,17 @@ async def _admit_locked(
 ) -> tuple[UUID, RuntimeIncarnation, Event] | None:
     from base.agents.recovery.breaker import admit_pending_wake_locked
 
-    if not await admit_pending_wake_locked(conn, agent_id):
+    if await _only_pre_terminate_work(conn, agent_id) or not await admit_pending_wake_locked(
+        conn, agent_id
+    ):
         return None
+    if row.status == "terminated":
+        _ = await set_visibility_async(conn, agent_id, visible=False)
     claimed = await (
         await conn.execute(
             "UPDATE agents_meta m SET status='running', runtime_owner=%s, "
             "runtime_generation = CASE WHEN m.runtime_owner = %s "
-            "AND m.runtime_generation IS NOT NULL "
+            "AND m.runtime_generation IS NOT NULL AND m.status <> 'terminated' "
             "THEN m.runtime_generation ELSE gen_random_uuid() END, "
             "last_admission_at = clock_timestamp(), "
             "last_launch_failure_reason = NULL, last_launch_failure_at = NULL, "
@@ -474,7 +456,8 @@ async def _admit_locked(
         event_type="status_change",
         agent_id=agent_id,
         source="system",
-        payload=admitted_payload(row.status) | admission_receipt_payload(attempt_id, incarnation),
+        payload=admitted_payload(AgentStatus(row.status))
+        | admission_receipt_payload(attempt_id, incarnation),
     )
     return attempt_id, incarnation, await record_audit_async(conn, event)
 
@@ -512,7 +495,6 @@ async def _grant_write_lease(
 
 
 class AdmissionRefusal(StrEnum):
-    TERMINATED = "terminated"
     PLACED_ELSEWHERE = "placed_elsewhere"
     BREAKER = "breaker"
     OTHER = "other"
@@ -533,8 +515,6 @@ class AdmissionRefused:
     # tripped breaker.
     def describe(self) -> str:
         match self.reason:
-            case AdmissionRefusal.TERMINATED:
-                return f"row is terminated (row left {self.status})"
             case AdmissionRefusal.PLACED_ELSEWHERE:
                 return f"row is hosted elsewhere (row left {self.status})"
             case AdmissionRefusal.BREAKER:
@@ -605,26 +585,26 @@ async def explain_admission_refusal(
     if row is None:
         return AdmissionRefused(AdmissionRefusal.OTHER)
     refusal = _RefusalRow.from_row(row)
-    if refusal.status == "terminated":
-        return AdmissionRefused(AdmissionRefusal.TERMINATED, status=refusal.status)
     if refusal.machine != machine:
-        return AdmissionRefused(AdmissionRefusal.PLACED_ELSEWHERE, status=refusal.status)
+        return AdmissionRefused(
+            AdmissionRefusal.PLACED_ELSEWHERE, status=AgentStatus(refusal.status)
+        )
     if refusal.streak >= HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS:
         return AdmissionRefused(
             AdmissionRefusal.BREAKER,
-            status=refusal.status,
+            status=AgentStatus(refusal.status),
             streak=refusal.streak,
             suppress_reason=refusal.suppress_reason,
             suppressed_until=refusal.suppressed_until,
         )
-    return AdmissionRefused(AdmissionRefusal.OTHER, status=refusal.status)
+    return AdmissionRefused(AdmissionRefusal.OTHER, status=AgentStatus(refusal.status))
 
 
 # meiva:note
 # Settle an ordinary turn; only durable lifecycle apply releases ownership.
 #
 # Completed LLM turns clear the fatal marker with last_active_at.
-# Parking preserves the marker for the reaper when no LLM turn completed.
+# Parking preserves the fatal marker until a successful model turn.
 async def settle_hosted_runtime(
     pool: AsyncPool,
     incarnation: RuntimeIncarnation,
@@ -706,7 +686,7 @@ async def stamp_turn_fatal(
         applied = await cur.fetchone() is not None
     if applied:
         logger.info(
-            "hosted turn crashed — corpse marked for the reaper",
+            "hosted turn crashed — fatal timestamp recorded",
             event="host_turn_corpse_marked",
             agent_id=incarnation.agent_id,
             reason=sanitized,
@@ -715,7 +695,7 @@ async def stamp_turn_fatal(
 
 
 # meiva:note
-# Whether this agent's last hosted turn died and no completed turn has cleared the corpse marker
+# Whether this agent's last hosted turn died and no completed turn has cleared the fatal marker
 # since. A restart the exiting host wrote for a turn the process's death cut short reads it: the
 # next host takes that restart as an idle agent's, so the marker is the only durable record that
 # the turn was unfinished.
@@ -731,7 +711,7 @@ async def turn_crash_marked(pool: AsyncPool, agent_id: int) -> bool:
 
 
 # meiva:note
-# Close one hosted turn: stamp the corpse marker first, then settle.
+# Close one hosted turn: stamp the fatal marker first, then settle.
 #
 # The stamp is best-effort and independent of settlement (which may be
 # blocked by unsettled resources): the death evidence must land even when
@@ -757,7 +737,7 @@ async def settle_and_stamp_turn(
             stamp = await stamp_turn_fatal(pool, incarnation, reason=fatal_reason)
         except Exception:
             logger.opt(exception=True).warning(
-                "corpse marker stamp failed — the row stays alive-"
+                "fatal marker stamp failed — the row stays alive-"
                 "looking until a later stamp or a completed turn",
                 event="corpse_stamp_failed",
                 agent_id=incarnation.agent_id,

@@ -62,13 +62,12 @@ def test_cors_preflight_on_protected_route_not_401(
     it can never pass the cookie/Bearer check. The auth middleware must let it
     fall through to CORSMiddleware; otherwise the preflight 401s, never gets
     Access-Control-* headers, and the real cross-origin POST surfaces in the
-    browser as "Failed to fetch". Regression guard for the resurrect /
-    terminate / restart lifecycle buttons."""
+    browser as "Failed to fetch". Regression guard for lifecycle controls."""
     app = gateway_test_app(machine=machine_identity)
     allowed_origin = app.state.gateway_config.allowed_origins[0]
     with anonymous_gateway_client(app) as client:
         resp = client.options(
-            "/api/agents/405/resurrect",
+            "/api/agents/405/restart",
             headers={
                 "Origin": allowed_origin,
                 "Access-Control-Request-Method": "POST",
@@ -140,7 +139,7 @@ def test_cors_preflight_disallowed_origin_has_no_allow_origin_header(
 ) -> None:
     with anonymous_gateway_client(machine=machine_identity) as client:
         resp = client.options(
-            "/api/agents/405/resurrect",
+            "/api/agents/405/restart",
             headers={
                 "Origin": "https://disallowed.example",
                 "Access-Control-Request-Method": "POST",

@@ -47,7 +47,6 @@ from base.lm.harness.session import (
 from base.packages.plugins.extensions import ExtensionRegistry
 from base.paths import workspace_dir
 from base.sessions.tests.poll_until import poll_until_async
-from ops.agents.wake import transition_terminated_to_unclaimed_idling
 from services.agent_runner.agent_host.daemon import build_checkpointer
 from services.agent_runner.agent_host.dispatcher import InboundWakeDispatcher, TurnScheduler
 from services.agent_runner.agent_host.host import AgentHost
@@ -216,19 +215,12 @@ async def test_startup_failure_persists_sanitized_reason_and_clears_stale_exit(
     try:
         await asyncio.wait_for(host.run_turn(agent_id), 15)
         await host._sessions.join(agent_id)
-        db_conn.execute(
-            "UPDATE agents_meta SET last_turn_fatal_at = now() - interval '20 minutes' "
-            "WHERE id = %s",
-            (agent_id,),
-        )
-        db_conn.commit()
-        await host.reap_corpses()
     finally:
         await host.aclose()
 
     snap = select_one(db_conn, agent_id, catalog=None, default_model="deepseek-v4-flash")
     assert snap is not None
-    assert (snap.status.value, snap.harness_exit_code) == ("terminated", None)
+    assert (snap.status.value, snap.harness_exit_code) == ("idling", None)
     assert snap.last_turn_fatal_at is not None
     reason = snap.last_turn_fatal_reason or ""
     assert proxy_val not in reason
@@ -314,7 +306,7 @@ def _succeed_deliver(tmp_path: Path, home: Path, agent_id: int) -> Any:
     return _deliver
 
 
-async def test_first_turn_stream_fault_reaps_closes_child_records_exit_and_clears_on_recovery(
+async def test_stream_fault_closes_child_keeps_exit_and_clears_on_recovery(
     tmp_path: Path,
     db_conn: psycopg.Connection[Any],
     aops_pool: AsyncConnectionPool[Any],
@@ -348,40 +340,19 @@ async def test_first_turn_stream_fault_reaps_closes_child_records_exit_and_clear
     try:
         await asyncio.wait_for(host.run_turn(agent_id), 15)
         await host._sessions.join(agent_id)
-        db_conn.execute(
-            "UPDATE agents_meta SET last_turn_fatal_at = now() - interval '20 minutes' "
-            "WHERE id = %s",
-            (agent_id,),
-        )
-        db_conn.commit()
-        await host.reap_corpses()
         await asyncio.sleep(0.05)
 
         assert failing_session.closed
         snap = select_one(db_conn, agent_id, catalog=None, default_model="deepseek-v4-flash")
         assert snap is not None
-        assert (snap.status.value, snap.harness_exit_code) == ("terminated", 1)
+        assert (snap.status.value, snap.harness_exit_code) == ("idling", 1)
         assert snap.last_turn_fatal_reason is not None
         assert "server_error" in snap.last_turn_fatal_reason
         assert "upstream failure" in snap.last_turn_fatal_reason
         assert _FIXTURE_SK_SECRET not in snap.last_turn_fatal_reason
 
         # meiva:note
-        # Resurrect clears death diagnostics; a subsequent healthy turn stays clean.
-        await host._sessions.join(agent_id)
-        with db_conn.cursor() as cur:
-            _ = transition_terminated_to_unclaimed_idling(
-                cur, agent_id, trigger_inbound_id=None, trigger_inbound_kind=None
-            )
-        db_conn.commit()
-        resurrected = select_one(db_conn, agent_id, catalog=None, default_model="deepseek-v4-flash")
-        assert resurrected is not None
-        assert (
-            resurrected.last_turn_fatal_at,
-            resurrected.last_turn_fatal_reason,
-            resurrected.harness_exit_code,
-        ) == (None, None, None)
-
+        # A fresh message admits the next turn. Successful settlement clears crash diagnostics.
         healthy_session = _ScriptedHarnessSession(
             exit_code=0, on_deliver=_succeed_deliver(tmp_path, host._home, agent_id)
         )
@@ -397,7 +368,7 @@ async def test_first_turn_stream_fault_reaps_closes_child_records_exit_and_clear
         await host.aclose()
 
 
-async def test_stream_crash_records_exit_code_immediately_without_waiting_for_reap(
+async def test_stream_crash_records_exit_code_immediately(
     db_conn: psycopg.Connection[Any],
     aops_pool: AsyncConnectionPool[Any],
     database: Database,

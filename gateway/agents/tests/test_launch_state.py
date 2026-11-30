@@ -30,10 +30,10 @@ def test_an_admitted_agent_won_the_race_and_is_not_retried() -> None:
     assert (state.admitted, state.retry_legal) == (True, False)
 
 
-def test_a_terminated_agent_is_not_admitted_even_with_an_admission_stamp() -> None:
+def test_legacy_status_keeps_historical_admission_evidence() -> None:
     state = launch_state("terminated", NOW, uuid4(), None)
-    assert (state.admitted, state.retry_legal) == (False, False)
-    assert state.view == {"status": "terminated", "availability": None}
+    assert (state.admitted, state.retry_legal) == (True, False)
+    assert state.view == {"status": "idling", "availability": None}
 
 
 def test_an_agent_without_an_attempt_cannot_be_retried() -> None:
