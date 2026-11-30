@@ -18,10 +18,11 @@ This skill supplies the procedures for waiting, monitoring, recovery, and durabl
 state. The fleet plugin owns agent-to-agent communication; use its contract when
 coordinating peers rather than inventing a separate reporting cadence here.
 
-Before setting up a wait, record the expected event, how it will reach you, the
-required response time, and the monitor or schedule reference in your task file.
-For an ongoing role, record its monitoring responsibilities and end condition in
-your personal memory. Check existing monitors before creating one.
+Set up a recurring check when you take ownership of it. Before ending a turn with
+a follow-up you own, arrange how you will be woken to do it. Record the next action,
+the trigger, and the event source or schedule reference in your task file. For an
+ongoing role, keep its monitoring responsibilities and end condition in personal
+memory.
 
 ## Finish, don't just reply
 
@@ -66,10 +67,10 @@ the only difference is whether you speak up.
 
 ## Wait with event delivery and bounded helpers
 
-Use existing event delivery, a bounded background wait, or a declarative schedule. Before choosing heartbeat
-pauses, backoff, mechanical monitors, or peer wait coordination, read
-[waiting](references/waiting.md). Wake only on actionable changes; stop owned
-one-off monitors when done, and terminate when the finite task is complete.
+Use existing event delivery, a bounded background wait, or a declarative schedule.
+Read [waiting](references/waiting.md) to choose and record the trigger. Wake only on
+actionable changes. Stop owned one-off monitors when done, and terminate when the
+finite task is complete.
 
 ## Usage budget reminders
 
