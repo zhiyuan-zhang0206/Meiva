@@ -3,13 +3,13 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
+from functools import partial
 
 from psycopg import Error as DatabaseError
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from base.agents.runtime_events.reader import active_heads
 from base.db import Database
-from base.db.transaction import AsyncConnectionSource
 from base.events.live.projection import TimelineDraft, TimelineHead
 from gateway.http.config import GatewayAppState
 
@@ -75,16 +75,8 @@ async def open_timeline_heads(db: Database, resources: AsyncExitStack) -> HeadRe
     pool = db.async_pool(AsyncConnectionPool, min_size=0, max_size=1, timeout=1.0)
     await resources.enter_async_context(pool)
     return await resources.enter_async_context(
-        HeadReader(_postgres_heads(pool), timeout=1.0).running()
+        HeadReader(partial(active_heads, pool), timeout=1.0).running()
     )
-
-
-def _postgres_heads(pool: AsyncConnectionSource) -> ReadHeads:
-    async def read(agent_ids: list[int]) -> dict[int, int]:
-        async with pool.connection() as conn:
-            return await active_heads(conn, agent_ids)
-
-    return read
 
 
 class TimelineFeed:

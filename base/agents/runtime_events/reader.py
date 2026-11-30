@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from psycopg import AsyncConnection, Connection
+from psycopg import Connection
 from psycopg.rows import class_row, tuple_row
 
 from base.agents.history.runtime_locators import (
@@ -26,6 +26,7 @@ from base.api_contracts.runtime_event import (
     RuntimeProvenance,
     RuntimeTimingBody,
 )
+from base.db.transaction import AsyncConnectionSource
 from base.deploy.schema.forward_markers import RUNTIME_PUBLICATION_REFERENCE, RUNTIME_TIMELINE_INDEX
 
 
@@ -183,8 +184,8 @@ class RecordBinding:
         )
 
 
-async def active_heads(conn: AsyncConnection, agent_ids: list[int]) -> dict[int, int]:
-    async with conn.cursor(row_factory=tuple_row) as cur:
+async def active_heads(pool: AsyncConnectionSource, agent_ids: list[int]) -> dict[int, int]:
+    async with pool.connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
         await cur.execute(
             "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_TIMELINE_INDEX,)
         )

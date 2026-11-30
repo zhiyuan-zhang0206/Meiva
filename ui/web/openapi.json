@@ -8109,7 +8109,7 @@
           "quote": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Quote-Output"
+                "$ref": "#/components/schemas/Quote"
               },
               {
                 "type": "null"
@@ -11335,7 +11335,7 @@
           "quote": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Quote-Output"
+                "$ref": "#/components/schemas/Quote"
               },
               {
                 "type": "null"
@@ -12059,7 +12059,7 @@
           "quote": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Quote-Input"
+                "$ref": "#/components/schemas/Quote"
               },
               {
                 "type": "null"
@@ -14305,7 +14305,7 @@
           "quote": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Quote-Output"
+                "$ref": "#/components/schemas/Quote"
               },
               {
                 "type": "null"
@@ -14786,103 +14786,7 @@
         ],
         "title": "QuestionsFeed"
       },
-      "Quote-Input": {
-        "properties": {
-          "source_agent_id": {
-            "type": "integer",
-            "exclusiveMinimum": 0.0,
-            "title": "Source Agent Id"
-          },
-          "source_item_id": {
-            "type": "string",
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Source Item Id"
-          },
-          "source_message_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 512
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Message Id"
-          },
-          "source_inbound_id": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Inbound Id"
-          },
-          "source_block_idx": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Block Idx"
-          },
-          "author": {
-            "type": "string",
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Author"
-          },
-          "created_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 64
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created At"
-          },
-          "text": {
-            "type": "string",
-            "maxLength": 4000,
-            "minLength": 1,
-            "title": "Text"
-          },
-          "source_seq": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^(0|[1-9][0-9]{0,18})$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Seq"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "source_agent_id",
-          "source_item_id",
-          "author",
-          "text"
-        ],
-        "title": "Quote"
-      },
-      "Quote-Output": {
+      "Quote": {
         "properties": {
           "source_agent_id": {
             "type": "integer",
@@ -14989,7 +14893,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "pattern": "^(0|[1-9][0-9]{0,18})$"
+                "pattern": "^[1-9][0-9]{0,18}$"
               },
               {
                 "type": "null"
@@ -18982,7 +18886,7 @@
           "quote": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Quote-Output"
+                "$ref": "#/components/schemas/Quote"
               },
               {
                 "type": "null"
@@ -19958,7 +19862,7 @@
           "quote": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Quote-Input"
+                "$ref": "#/components/schemas/Quote"
               },
               {
                 "type": "null"

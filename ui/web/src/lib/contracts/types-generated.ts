@@ -2265,7 +2265,7 @@ export interface components {
             directory: string;
             files: components["schemas"]["Object"][];
             status_url: string;
-            quote?: components["schemas"]["Quote-Output"] | null;
+            quote?: components["schemas"]["Quote"] | null;
         };
         AgentAvailability: {
             reason: components["schemas"]["AvailabilityReason"];
@@ -2775,7 +2775,7 @@ export interface components {
             reason: string | null;
             directory: string;
             message_text: string;
-            quote?: components["schemas"]["Quote-Output"] | null;
+            quote?: components["schemas"]["Quote"] | null;
             files: components["schemas"]["Object"][];
             inbound_id: number | null;
             source: components["schemas"]["UnitIdentity"];
@@ -2882,7 +2882,7 @@ export interface components {
             content: string;
             source: string;
             completion_notice: boolean;
-            quote?: components["schemas"]["Quote-Input"] | null;
+            quote?: components["schemas"]["Quote"] | null;
             quote_v2?: components["schemas"]["QuoteV2"] | null;
         };
         GuideDraftRequest: {
@@ -3245,7 +3245,7 @@ export interface components {
             content: string;
             images: string[] | null;
             files?: components["schemas"]["TimelineUploadFile"][] | null;
-            quote?: components["schemas"]["Quote-Output"] | null;
+            quote?: components["schemas"]["Quote"] | null;
             created_at: string;
             browser_send_id?: string | null;
         };
@@ -3312,18 +3312,7 @@ export interface components {
         QuestionsFeed: {
             awaiting: components["schemas"]["QuestionItem"][];
         };
-        "Quote-Input": {
-            source_agent_id: number;
-            source_item_id: string;
-            source_message_id?: string | null;
-            source_inbound_id?: number | null;
-            source_block_idx?: number | null;
-            author: string;
-            created_at?: string | null;
-            text: string;
-            source_seq?: string | null;
-        };
-        "Quote-Output": {
+        Quote: {
             source_agent_id: number;
             source_item_id: string;
             source_message_id?: string | null;
@@ -3911,7 +3900,7 @@ export interface components {
             model_call_ms?: number | null;
             browser_send_id?: string | null;
             publication_key?: string | null;
-            quote?: components["schemas"]["Quote-Output"] | null;
+            quote?: components["schemas"]["Quote"] | null;
             activity_pending?: boolean | null;
             kind: "inbound_chat" | "inbound_compact_summary" | "inbound_compact_request" | "attach" | "agent_chat" | "agent_code" | "agent_reasoning" | "code_output" | "system_prompt" | "system_marker";
             source?: string | null;
@@ -4053,7 +4042,7 @@ export interface components {
         UploadSendRequest: {
             file_ids: string[];
             text: string;
-            quote?: components["schemas"]["Quote-Input"] | null;
+            quote?: components["schemas"]["Quote"] | null;
             quote_v2?: components["schemas"]["QuoteV2"] | null;
         };
         UserDeliveryMode: "naive" | "prefix" | "sdk";

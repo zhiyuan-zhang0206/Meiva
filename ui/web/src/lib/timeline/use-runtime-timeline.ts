@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ConnectionEvent, RuntimeTimelineResponse, SystemEvent, TimelineSignal } from "../contracts/types";
+import { ApiError } from "../transport/api";
 import { useApi } from "../transport/transport-context";
 import { useAgentEventStream, useTimelineSignals } from "../transport/useEventStream";
 import { compareSeq, RuntimeTimelineStore } from "./runtime-timeline-store";
@@ -14,10 +15,14 @@ export function useRuntimeTimelineCapability(agentId: number | null) {
     queryKey: ["runtime-timeline-route", agentId],
     enabled: agentId !== null,
     staleTime: Infinity,
-    gcTime: 0,
     queryFn: async ({ signal }) => {
       if (agentId === null) throw new Error("A timeline requires an agent");
-      return (await api.getRuntimeTimeline(agentId, { limit: 1 }, signal)).route;
+      try {
+        return (await api.getRuntimeTimeline(agentId, { limit: 1 }, signal)).route;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return "legacy";
+        throw error;
+      }
     },
   });
 }
