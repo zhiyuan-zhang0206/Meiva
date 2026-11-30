@@ -9,6 +9,7 @@ import sys
 
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.configuration import clock_config_from_boot
+from base.host.net.auth import verify_bearer_digest
 
 if __name__ == "__main__":
     argparse.ArgumentParser(description=__doc__).parse_args()
@@ -421,12 +422,20 @@ async def ops_route(
     receiver: ReceiverConfig,
     agent_host: ServiceEndpoint,
     unread: UnreadRows,
+    gateway_authorized: bool = False,
 ) -> tuple[int, bytes, str]:
 
     request = ops_plan.read_request(body)
     if isinstance(request, ops_plan.OpReply):
         return request.status_code, request.body, request.content_type
     envelope = request
+    if envelope.kind == "harness_timeline_read" and envelope.payload.get("body_batch") is not None:
+        if not gateway_authorized:
+            reply = ops_plan.op_reply(OpStatus.FAILED, {"error": "Gateway authentication required"})
+            return reply.status_code, reply.body, reply.content_type
+        if envelope.idempotency_key is not None:
+            reply = ops_plan.op_reply(OpStatus.FAILED, {"error": "A body read cannot be replayed"})
+            return reply.status_code, reply.body, reply.content_type
 
     # meiva:note
     # Counted from arrival, before the semaphore: a request still queued when SIGTERM drains
@@ -533,6 +542,7 @@ async def serve_ops_daemon(  # noqa: PLR0915 — composition root wires each ops
     liveness = LivenessGroup(clock=Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS))
     try:
         acceptance = boot.ops_acceptance(home=home, access=access)
+        gateway_digests = boot.ops_gateway_admission(home=home, access=access)
         bind_host = boot.ops_bind_host(machine=local_machine)
         if bind_host != "127.0.0.1":
             verify_transport_encryption_declaration(
@@ -551,6 +561,32 @@ async def serve_ops_daemon(  # noqa: PLR0915 — composition root wires each ops
             requests=requests,
             workers=workers,
         )
+        run_operation = functools.partial(
+            ops_route,
+            database=database,
+            image=image,
+            executor=executor,
+            catalog=catalog,
+            authority=authority,
+            active_ops=active_ops,
+            dispatch_sem=dispatch_sem,
+            requests=requests,
+            workers=workers,
+            pool=pool,
+            local_machine=local_machine,
+            host=host,
+            rng=rng,
+            home=home,
+            receiver=receiver,
+            agent_host=boot.agent_host_row(config, runtime=runtime_dir),
+            unread=UnreadRows(),
+        )
+
+        async def serve_operation(authorization: str | None, body: bytes) -> tuple[int, bytes, str]:
+            return await run_operation(
+                body, gateway_authorized=verify_bearer_digest(authorization, gateway_digests)
+            )
+
         server = await start_health_server(
             "ops",
             endpoint.health_port,
@@ -561,28 +597,9 @@ async def serve_ops_daemon(  # noqa: PLR0915 — composition root wires each ops
             gzip_routes=frozenset({("POST", "/ops")}),
             body_limits=desktop.limits,
             body_slots=desktop.slots,
+            bearer_routes={("POST", "/ops"): serve_operation},
             extra_routes={
                 **desktop.routes,
-                ("POST", "/ops"): functools.partial(
-                    ops_route,
-                    database=database,
-                    image=image,
-                    executor=executor,
-                    catalog=catalog,
-                    authority=authority,
-                    active_ops=active_ops,
-                    dispatch_sem=dispatch_sem,
-                    requests=requests,
-                    workers=workers,
-                    pool=pool,
-                    local_machine=local_machine,
-                    host=host,
-                    rng=rng,
-                    home=home,
-                    receiver=receiver,
-                    agent_host=boot.agent_host_row(config, runtime=runtime_dir),
-                    unread=UnreadRows(),
-                ),
                 ("POST", "/to-user/resource"): functools.partial(
                     resource_route,
                     pool=pool,

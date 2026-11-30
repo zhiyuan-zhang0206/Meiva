@@ -133,3 +133,15 @@ def test_compressed_quote_refuses_a_row_beyond_the_stream_budget(tmp_path: Path)
     with pytest.raises(RecordReadBudgetError), file.quote_row(len(raw) - len(line), inbound=False):
         pytest.fail("the bounded quote read cannot reach the complete row")
     assert file.bytes_read <= MAX_BLOCK_BYTES
+
+
+def test_sealed_plain_record_counts_the_byte_before_a_nonzero_floor(tmp_path: Path) -> None:
+    exact = b"\n{}" + b" " * (MAX_BLOCK_BYTES - 4) + b"\n"
+    file = record(tmp_path, exact, False)
+    assert file.sealed_rows(1, len(exact)) is not None
+    assert file.bytes_read == MAX_BLOCK_BYTES
+
+    oversized = record(tmp_path, b"\n" + exact, False)
+    with pytest.raises(RecordReadBudgetError):
+        _ = oversized.sealed_rows(1, MAX_BLOCK_BYTES + 1)
+    assert oversized.bytes_read == 0

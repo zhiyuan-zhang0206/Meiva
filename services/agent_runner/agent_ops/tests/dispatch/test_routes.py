@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from dataclasses import replace
 from typing import cast
 
+import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
@@ -139,3 +142,32 @@ async def test_an_unknown_kind_fails(ops: Ops) -> None:
 async def test_agent_skill_view_requires_the_native_pool(ops: Ops) -> None:
     with pytest.raises(RuntimeError, match="agent skill view requires the native DB pool"):
         await replace(ops, pool=None).dispatch("agent_skill_view", {"agent_id": 1})
+
+
+@pytest.mark.parametrize("authorized", [False, True])
+async def test_body_batch_refuses_inbox_replay_storage(
+    ops: Ops, db_conn: psycopg.Connection, authorized: bool
+) -> None:
+    body = json.dumps(
+        {
+            "kind": "harness_timeline_read",
+            "idempotency_key": "no-body-cache",
+            "payload": {"body_batch": {}},
+        }
+    ).encode()
+    status, raw, _ = await ops.route_raw(body, asyncio.Semaphore(1), gateway_authorized=authorized)
+    assert status == 200
+    assert json.loads(raw) == {
+        "status": "failed",
+        "result": {
+            "error": "A body read cannot be replayed"
+            if authorized
+            else "Gateway authentication required",
+        },
+    }
+    assert (
+        db_conn.execute(
+            "SELECT 1 FROM api_idempotency WHERE key = %s", ("no-body-cache",)
+        ).fetchone()
+        is None
+    )

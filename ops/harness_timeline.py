@@ -1,16 +1,22 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 import zstandard
 from psycopg_pool import ConnectionPool
 
+from base.agents.history.runtime_locators import RecordBodyBatch
 from base.agents.history.timeline import reading_target, reading_window
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
 from base.agents.history.transcript_timeline.project import ProjectedItem, with_record_identity
+from base.agents.history.transcript_timeline.record.fork_floor import (
+    fork_floor_path,
+    read_fork_floor,
+)
 from base.agents.history.transcript_timeline.record.harness import (
     compressed_file,
     record_file,
@@ -40,6 +46,8 @@ from base.api_contracts.reading import (
     encode_reading_locator,
     encode_reading_source,
 )
+from base.api_contracts.runtime_event import RuntimeBodyState
+from base.db.rows import query_one
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.lm.harness.session.transcript.entries import InputRow
 from base.lm.harness.session.transcript.record_file import (
@@ -53,9 +61,11 @@ from base.paths import harness_sessions_dir
 from ops.rpc_schemas import (
     HarnessTimelineReadRequest,
     HarnessTimelineWindow,
+    RecordBodyBatchResult,
     RecordQuoteEvidence,
     RecordUnreadable,
 )
+from ops.runtime_timeline import read_record_bodies
 
 
 # meiva:note
@@ -75,8 +85,7 @@ def read_harness_timeline(
     environ: Mapping[str, str],
     unread: UnreadRows,
 ) -> HarnessTimelineWindow:
-    if not reads_timeline_from_record(request.harness):
-        raise ValueError(f"the timeline of harness {request.harness!r} is not read from its record")
+    _require_legacy_record(request)
     record = _session_of(request, home)
     if isinstance(record, RecordUnreadable):
         return _empty(request, record)
@@ -141,6 +150,144 @@ def read_harness_timeline(
         anchor_item_id=verified,
         anchor_applied=request.anchor_item_id is not None,
     )
+
+
+def _require_legacy_record(request: HarnessTimelineReadRequest) -> None:
+    if request.body_batch is not None:
+        raise ValueError("A body batch requires the read-only batch dispatcher")
+    if not reads_timeline_from_record(request.harness):
+        raise ValueError(f"the timeline of harness {request.harness!r} is not read from its record")
+
+
+def read_harness_body_batch(
+    request: HarnessTimelineReadRequest,
+    *,
+    pool: ConnectionPool,
+    home: Path,
+    environ: Mapping[str, str],
+    machine: str,
+    unread: UnreadRows,
+) -> RecordBodyBatchResult:
+    batch = request.body_batch
+    if batch is None:
+        raise ValueError("A body batch selector is required")
+    pending = RuntimeBodyState.REVISION_PENDING
+    verified = _body_binding(pool, batch, machine=machine)
+    if verified is None:
+        return RecordBodyBatchResult.from_batch(batch, pending)
+    path = Path(verified.locator)
+    session = FileSessionRegistry(harness_sessions_dir(home=home)).load(
+        batch.agent_id, harness=batch.harness
+    )
+    if session is None or session.session_id != batch.session_id:
+        return RecordBodyBatchResult.from_batch(batch, pending)
+    floor_path = fork_floor_path(home, batch.agent_id, batch.harness)
+    floor = read_fork_floor(floor_path, session_id=batch.session_id)
+    if (floor is None and verified.is_fork) or (floor is not None and floor > batch.floor):
+        return RecordBodyBatchResult.from_batch(batch, pending)
+
+    plain = session_file(batch.harness, environ, Path(session.cwd), batch.session_id)
+    if plain is not None:
+        resolved, file = plain, record_file(batch.harness, plain)
+    else:
+        packed = compressed_file(batch.harness, environ, batch.session_id)
+        if packed is None:
+            return RecordBodyBatchResult.from_batch(batch, pending)
+        resolved, file = packed.with_suffix(""), ZstdRecordFile(packed)
+    if resolved != path:
+        return RecordBodyBatchResult.from_batch(batch, pending)
+
+    def binding_is_current() -> bool:
+        return (
+            _body_binding(pool, batch, machine=machine) == verified
+            and read_fork_floor(floor_path, session_id=batch.session_id) == floor
+        )
+
+    def load_sent(until: datetime, wanted: Mapping[str, InputRow]) -> dict[str, list[TimelineItem]]:
+        with pool.connection() as conn, conn.transaction():
+            _ = conn.execute("SET TRANSACTION READ ONLY")
+            rows = load_sent_rows(
+                conn,
+                batch.agent_id,
+                until=until,
+                wanted=wanted,
+                wire_id=lambda key: wire_id(batch.harness, key),
+            )
+        return sent_inputs(rows.rows)
+
+    return read_record_bodies(
+        batch,
+        start_anchor=verified.start_anchor,
+        file=file,
+        binding_is_current=binding_is_current,
+        policy=ReplyPolicy(request.explicit_visibility, request.delivery_mode),
+        load_sent=load_sent,
+        unread=unread,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedRecordBinding:
+    locator: str
+    is_fork: bool
+    start_anchor: str
+
+
+def _body_binding(
+    pool: ConnectionPool, batch: RecordBodyBatch, *, machine: str
+) -> VerifiedRecordBinding | None:
+    with pool.connection() as conn, conn.transaction():
+        _ = conn.execute("SET TRANSACTION READ ONLY")
+        present = conn.execute(
+            "SELECT to_regclass('public.runtime_source_watermarks') IS NOT NULL"
+        ).fetchone()
+        if present is None or not present[0]:
+            return None
+        return query_one(
+            conn,
+            VerifiedRecordBinding,
+            """
+            SELECT w.locator, b.clone_floor_ref IS NOT NULL AS is_fork,
+                   CASE WHEN %s = w.epoch_start THEN w.start_anchor_digest
+                        ELSE w.handoff_anchor_digest END AS start_anchor
+              FROM runtime_record_bindings b
+              JOIN agent_harness_epochs e ON (e.agent_id, e.seq) = (b.agent_id, b.epoch)
+              JOIN runtime_source_watermarks w USING (binding_id)
+             WHERE b.binding_id = %s AND b.agent_id = %s AND b.epoch = %s
+               AND b.machine = %s AND b.placement_revision = %s AND b.revision = %s
+               AND b.harness = %s AND e.harness = b.harness AND b.session_id = %s
+               AND (e.session_id IS NULL OR e.session_id = b.session_id)
+               AND b.state IN ('active', 'sealed') AND w.source_kind = 'record'
+               AND w.record_revision = %s AND w.seal_id IS NOT NULL
+               AND %s >= GREATEST(w.epoch_start, e.source_start)
+               AND %s IN (w.epoch_start, w.handoff_end)
+               AND %s <= LEAST(w.complete_position, w.range_end, e.source_end)
+               AND ((%s = w.complete_position AND %s = w.anchor_digest)
+                 OR (%s = w.range_end AND %s = w.end_anchor_digest)
+                 OR (%s = w.handoff_end AND %s = w.handoff_anchor_digest))
+            """,
+            (
+                batch.floor,
+                batch.binding_id,
+                batch.agent_id,
+                batch.epoch,
+                machine,
+                batch.placement_revision,
+                batch.binding_revision,
+                batch.harness,
+                batch.session_id,
+                batch.record_revision,
+                batch.floor,
+                batch.floor,
+                batch.sealed_end,
+                batch.sealed_end,
+                batch.seal_anchor,
+                batch.sealed_end,
+                batch.seal_anchor,
+                batch.sealed_end,
+                batch.seal_anchor,
+            ),
+        )
 
 
 def _session_of(

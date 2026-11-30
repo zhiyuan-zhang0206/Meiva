@@ -158,8 +158,10 @@ def load_checkpoint_messages(db: Database, agent_id: int) -> list[BaseMessage]:
             (DB disconnect, msgpack error). The caller decides tolerance
             (see module docstring).
     """
-    from base.agents.history.checkpoint_postgres_walks import HistoryPostgresSaver as PostgresSaver
     from base.agents.history.checkpoint_serializer import CheckpointSerializer
+    from base.agents.history.postgres.checkpoint_postgres_walks import (
+        HistoryPostgresSaver as PostgresSaver,
+    )
 
     config: RunnableConfig = {"configurable": {"thread_id": str(agent_id)}}
     # Explicit serde allowlist — same types as the agent runner registers
@@ -217,8 +219,10 @@ def load_checkpoint_timeline_source(
     checkpoint_id: str | None = None,
     advance: ReadingDirection | None = None,
 ) -> CheckpointTimelineSource:
-    from base.agents.history.checkpoint_postgres_walks import HistoryPostgresSaver as PostgresSaver
     from base.agents.history.checkpoint_serializer import CheckpointSerializer
+    from base.agents.history.postgres.checkpoint_postgres_walks import (
+        HistoryPostgresSaver as PostgresSaver,
+    )
 
     if locator is not None and checkpoint_id is not None:
         raise ValueError("A checkpoint source requires one selector")
@@ -486,8 +490,10 @@ def load_checkpoint_message_count(db: Database, agent_id: int) -> int:
 
 def _reconstructed_message_count(db: Database, agent_id: int) -> int:
     """Count a delta-written thread's messages via reconstruction (0 when not delta)."""
-    from base.agents.history.checkpoint_postgres_walks import HistoryPostgresSaver as PostgresSaver
     from base.agents.history.checkpoint_serializer import CheckpointSerializer
+    from base.agents.history.postgres.checkpoint_postgres_walks import (
+        HistoryPostgresSaver as PostgresSaver,
+    )
 
     config: RunnableConfig = {"configurable": {"thread_id": str(agent_id)}}
     serde = CheckpointSerializer(allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES)
@@ -513,8 +519,10 @@ def load_checkpoint_messages_segment(
         CheckpointReadError: the boundary blob exists but could not be read or
             deserialized.
     """
-    from base.agents.history.checkpoint_postgres_walks import HistoryPostgresSaver as PostgresSaver
     from base.agents.history.checkpoint_serializer import CheckpointSerializer
+    from base.agents.history.postgres.checkpoint_postgres_walks import (
+        HistoryPostgresSaver as PostgresSaver,
+    )
 
     config: RunnableConfig = {"configurable": {"thread_id": str(agent_id)}}
     serde = CheckpointSerializer(allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES)
@@ -580,8 +588,10 @@ def load_checkpoint_history_full(db: Database, agent_id: int) -> FullHistory:
     Raises:
         CheckpointReadError: the store read or blob deserialize failed.
     """
-    from base.agents.history.checkpoint_postgres_walks import HistoryPostgresSaver as PostgresSaver
     from base.agents.history.checkpoint_serializer import CheckpointSerializer
+    from base.agents.history.postgres.checkpoint_postgres_walks import (
+        HistoryPostgresSaver as PostgresSaver,
+    )
 
     config: RunnableConfig = {"configurable": {"thread_id": str(agent_id)}}
     serde = CheckpointSerializer(allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES)
@@ -674,8 +684,10 @@ def load_checkpoint_messages_by_trace(
         CheckpointReadError: store read or blob deserialize failed — same
             contract as load_checkpoint_messages.
     """
-    from base.agents.history.checkpoint_postgres_walks import HistoryPostgresSaver as PostgresSaver
     from base.agents.history.checkpoint_serializer import CheckpointSerializer
+    from base.agents.history.postgres.checkpoint_postgres_walks import (
+        HistoryPostgresSaver as PostgresSaver,
+    )
 
     config: RunnableConfig = {"configurable": {"thread_id": str(agent_id)}}
     # Explicit serde allowlist, same as load_checkpoint_messages — without it

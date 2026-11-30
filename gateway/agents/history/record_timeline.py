@@ -7,19 +7,29 @@ import anyio.from_thread
 from fastapi import HTTPException, Request
 from pydantic import BaseModel
 
+from base.agents.history.runtime_locators import (
+    RECORD_BODY_CAPABILITY,
+    RecordBodyBatch,
+)
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.to_user.delivery.store import delivery_mode
 from base.api_contracts.agent_contract import reads_timeline_from_record
 from base.api_contracts.reading import ReadingDirection
+from base.api_contracts.runtime_event import RuntimeBodyState
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import query_one
+from base.host.boundary.json_values import is_object_list
 from gateway.agents.history.configuration import request_timeline_read
 from gateway.http.config import gateway_config, gateway_rpc, gateway_state
 from gateway.message_admission.cursor import TimelineCursor
 from gateway.message_admission.harness import agent_harness
 from gateway.record_activity import settle_record_activity
 from ops.cluster.rpc import ClusterOpFailed, ClusterOpUnreachable
-from ops.rpc_schemas import HarnessTimelineReadRequest, HarnessTimelineWindow
+from ops.rpc_schemas import (
+    HarnessTimelineReadRequest,
+    HarnessTimelineWindow,
+    RecordBodyBatchResult,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -101,6 +111,60 @@ async def fetch_record_window(
         raise HTTPException(502, "The agent's machine could not read the timeline") from exc
     window = HarnessTimelineWindow.model_validate(result)
     return await settle_record_activity(request, agent_id, window)
+
+
+async def fetch_record_body_batch(
+    request: Request,
+    batch: RecordBodyBatch,
+    *,
+    machine: str,
+    mode: UserDeliveryMode,
+) -> RecordBodyBatchResult | None:
+    # meiva:link base/agents/history/docs/range-read-contracts.md
+    state = gateway_state(request)
+    rpc = gateway_rpc(request)
+    timeout = gateway_config(request).timeline_read_timeout_seconds
+    try:
+        async with asyncio.timeout(timeout):
+            capability = await rpc.dispatch_to_machine(
+                state.db,
+                target_machine=machine,
+                kind="status_probe",
+                payload={RECORD_BODY_CAPABILITY: True},
+                timeout_s=timeout,
+                retries=0,
+            )
+            versions = capability.get(RECORD_BODY_CAPABILITY)
+            if not is_object_list(versions) or not any(
+                type(version) is int and version == batch.wire_version for version in versions
+            ):
+                return None
+            payload = HarnessTimelineReadRequest(
+                agent_id=batch.agent_id,
+                harness=batch.harness,
+                limit=len(batch.locators),
+                explicit_visibility=mode.value == "prefix",
+                delivery_mode=mode.value,
+                body_batch=batch,
+            )
+            raw = await rpc.dispatch_to_machine(
+                state.db,
+                target_machine=machine,
+                kind="harness_timeline_read",
+                payload=payload.wire_payload(),
+                timeout_s=timeout,
+                retries=0,
+            )
+    except TimeoutError:
+        return RecordBodyBatchResult.from_batch(batch, RuntimeBodyState.TIMEOUT)
+    except ClusterOpUnreachable:
+        return RecordBodyBatchResult.from_batch(batch, RuntimeBodyState.OFFLINE)
+    result = RecordBodyBatchResult.model_validate(raw)
+    if [(row.seq, row.source_key) for row in result.bodies] != [
+        (row.seq, row.source_key) for row in batch.locators
+    ]:
+        raise ValueError("The record body result does not match the requested identities")
+    return result
 
 
 def fetch_record_window_sync(

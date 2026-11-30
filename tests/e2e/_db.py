@@ -7,8 +7,10 @@ from typing import Any
 import psycopg
 from psycopg import sql
 
-from base.agents.history.checkpoint_postgres_walks import HistoryPostgresSaver as PostgresSaver
 from base.agents.history.delta_read_compat import reconstruct_delta_messages
+from base.agents.history.postgres.checkpoint_postgres_walks import (
+    HistoryPostgresSaver as PostgresSaver,
+)
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config import settings

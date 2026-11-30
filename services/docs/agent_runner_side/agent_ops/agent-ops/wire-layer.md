@@ -25,7 +25,7 @@ resurrection to the durable trigger. Lifecycle paths reject unknown actions rath
 `error`, `detail` and the optional `MeivaAgentError` reason, allowing the gateway to
 reconstruct the same business failure.
 
-The shared envelope lives in `base/api_contracts/op_envelope.py`; per-operation
+The shared envelope lives in `ops/rpc_schemas/op_envelope.py`; per-operation
 models live below gateway in `ops`. Supplied keys contain 1 to 128 characters.
 Ops replay records retain a canonical SHA-256 of kind plus immutable payload.
 A changed kind/payload, collision with another channel, or legacy record lacking

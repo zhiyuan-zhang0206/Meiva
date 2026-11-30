@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
+from typing import override
 
 from base.lm.harness.antigravity.timing_store import (
     TimingRecord,
@@ -85,8 +87,7 @@ class AntigravityRecordFile(RecordFile):
             self._ledger_data, self._ledger_signature = load_ledger(self._inputs), signature
         return self._ledger_data
 
-    def _bindings(self, block: Block) -> Mapping[int, str]:
-        ledger = self._ledger()
+    def _bindings(self, block: Block, ledger: Ledger) -> Mapping[int, str]:
         unbound = unbound_inputs(ledger)
         takes = (
             file.offset not in ledger.bound
@@ -178,6 +179,23 @@ class AntigravityRecordFile(RecordFile):
             file.offset
         )
 
+    @override
+    def enrich_sealed_rows(self, block: Block) -> Block:
+        inputs = frozenset(
+            file.offset for file in block.rows if file.row.get("type") == "USER_INPUT"
+        )
+        if not inputs:
+            return self._enrich(block, bound={})
+        try:
+            ledger = load_ledger(self._inputs, max_bytes=MAX_SCAN_BYTES)
+        except RecordReadBudgetError:
+            raise
+        except (ValueError, RecursionError):
+            return self._enrich(replace(block, unavailable_offsets=inputs), bound={})
+        rows = [(file.offset, file.row) for file in block.rows if file.offset in inputs]
+        pending = [sent for sent in unbound_inputs(ledger) if sent.min_offset >= block.start]
+        return self._enrich(block, bound=resolve_unbound(rows, ledger.bound, pending))
+
     def row_at(self, offset: int) -> FileRow | None:
         row = super().row_at(offset)
         return self._enrich(Block(row.offset, row.end, (row,))).rows[0] if row else None
@@ -191,9 +209,12 @@ class AntigravityRecordFile(RecordFile):
     def rows_forward(self, start: int, want: int = BLOCK_BYTES) -> Block:
         return self._enrich(super().rows_forward(start, want))
 
-    def _enrich(self, block: Block) -> Block:
-        data = self._load()
-        bound = self._bindings(block)
+    def _enrich(self, block: Block, *, bound: Mapping[int, str] | None = None) -> Block:
+        if bound is None:
+            data = self._load()
+            bound = self._bindings(block, self._ledger())
+        else:
+            data = load_timings(self._record)
         rows: list[FileRow] = []
         for file in block.rows:
             row = file.row
@@ -206,4 +227,4 @@ class AntigravityRecordFile(RecordFile):
                     file.offset, file.end, enriched if key is None else {**enriched, ROW_KEY: key}
                 )
             )
-        return Block(block.start, block.end, tuple(rows), block.file_id, block.matches_prefix)
+        return replace(block, rows=tuple(rows))

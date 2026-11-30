@@ -82,7 +82,7 @@ from opentelemetry.trace import Tracer
 
 from base.cluster.port_preflight import ListenerDiscoveryError, strict_listeners_on
 from base.daemon import health_schema
-from base.daemon.http_transport import KeepAlive, ServedRoute, start_daemon_http
+from base.daemon.http_transport import BearerRoute, KeepAlive, ServedRoute, start_daemon_http
 from base.daemon.http_transport import RouteHandler as RouteHandler
 from base.daemon.loop_health import LivenessGroup
 from base.daemon.loop_health import LoopProgress as LoopProgress
@@ -225,6 +225,7 @@ async def start_health_server(
     home: Path,
     host: str = "127.0.0.1",
     extra_routes: Mapping[tuple[str, str], ServedRoute] | None = None,
+    bearer_routes: Mapping[tuple[str, str], BearerRoute] | None = None,
     body_limits: Mapping[tuple[str, str], int] | None = None,
     body_slots: Mapping[tuple[str, str], asyncio.Semaphore] | None = None,
     liveness: Liveness | LivenessGroup | None = None,
@@ -262,6 +263,7 @@ async def start_health_server(
         port=port,
         health_response=health_response,
         extra_routes=extra_routes,
+        bearer_routes=bearer_routes,
         body_limits=body_limits,
         body_slots=body_slots,
         auth_digests=auth_digests,

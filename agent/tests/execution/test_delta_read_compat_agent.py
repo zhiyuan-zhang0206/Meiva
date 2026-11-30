@@ -27,13 +27,13 @@ from base.agents.history.checkpoint import (
     load_checkpoint_messages_full,
     load_checkpoint_messages_segment,
 )
-from base.agents.history.checkpoint_copy import copy_checkpoint_chain
-from base.agents.history.checkpoint_postgres_walks import (
-    HistoryAsyncPostgresSaver as AsyncPostgresSaver,
-)
 from base.agents.history.delta_read_compat import (
     recovery_reconstruction_scope,
     wrap_saver_reads_with_delta_reconstruction,
+)
+from base.agents.history.postgres.checkpoint_copy import copy_checkpoint_chain
+from base.agents.history.postgres.checkpoint_postgres_walks import (
+    HistoryAsyncPostgresSaver as AsyncPostgresSaver,
 )
 from base.db import Database, create_agent
 from base.db.code_version_gate import ProcessDbGate

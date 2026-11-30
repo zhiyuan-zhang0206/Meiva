@@ -186,7 +186,7 @@ class Ops:
         return status, json.loads(answer)
 
     async def route_raw(
-        self, body: bytes, dispatch_sem: asyncio.Semaphore
+        self, body: bytes, dispatch_sem: asyncio.Semaphore, *, gateway_authorized: bool = False
     ) -> tuple[int, bytes, str]:
         return await daemon.ops_route(
             body,
@@ -207,6 +207,7 @@ class Ops:
             receiver=self.receiver,
             agent_host=self.agent_host,
             unread=self.unread,
+            gateway_authorized=gateway_authorized,
         )
 
 
