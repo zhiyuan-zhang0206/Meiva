@@ -1,0 +1,420 @@
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import signal
+from collections import deque
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from pathlib import Path
+
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
+from base.lm.harness.events import StreamEnd, StreamEndReason
+from base.lm.harness.process import (
+    READ_CHUNK_BYTES,
+    ProcessFamily,
+    PsutilChildProbe,
+    WaitClock,
+    drain_pipe,
+    iter_lines,
+    stderr_lines,
+)
+from base.lm.harness.session import SessionClosedError
+from base.lm.harness.session.acp.frames import validate_envelope
+
+# meiva:link base/lm/harness/session/acp/README.md
+MAX_FRAME_BYTES = 256 * 1024 * 1024
+
+
+CANCEL_POLL_SECONDS = 0.02
+STDERR_TAIL_LINES = 40
+
+
+class TransportClosedError(RuntimeError):
+    pass
+
+
+class StreamEndError(SessionClosedError):
+    def __init__(self, stream_end: StreamEnd, detail: str) -> None:
+        super().__init__(detail)
+        self.stream_end = stream_end
+
+
+class AcpTransport:
+    def __init__(
+        self,
+        *,
+        cwd: Path,
+        environ: Mapping[str, str],
+        owner_uid: int,
+        process_marker: tuple[str, str],
+        clock: WaitClock,
+        settle_seconds: float,
+        request_seconds: float,
+        harness: str,
+        executable_label: str,
+        max_frame_bytes: int = MAX_FRAME_BYTES,
+    ) -> None:
+        self._cwd = cwd
+        self._environ = dict(environ)
+        self._owner_uid = owner_uid
+        self._process_marker = process_marker
+        self._clock = clock
+        self._settle_seconds = settle_seconds
+        self._request_seconds = request_seconds
+        self._harness = harness
+        self._label = executable_label
+        self._max_frame_bytes = max_frame_bytes
+        self._process: asyncio.subprocess.Process | None = None
+        self._stdio: asyncio.SubprocessTransport | None = None
+        self._family: ProcessFamily | None = None
+        self._returncode: int | None = None
+        self.close_isolated: bool | None = None
+        self._queue: asyncio.Queue[dict[str, object] | None] = asyncio.Queue()
+        self._tasks = asyncio.TaskGroup()
+        self._tasks_entered = False
+        self._pumps: list[asyncio.Task[None]] = []
+        self._stderr: deque[str] = deque(maxlen=STDERR_TAIL_LINES)
+        self._conversation_id: str | None = None
+        self._request_id = 0
+        self._setup: dict[int, asyncio.Future[dict[str, object]]] = {}
+        self._open_request: int | None = None
+        self._close_lock = asyncio.Lock()
+        self._session_ready = False
+        self._stdout_ended = asyncio.Event()
+        self._eof_at: float | None = None
+        self._stream_end: tuple[StreamEndReason, str] | None = None
+
+    @property
+    def pid(self) -> int | None:
+        return self._process.pid if self._process is not None else None
+
+    @property
+    def alive(self) -> bool:
+        return self._process is not None and self._process.returncode is None
+
+    @property
+    def returncode(self) -> int | None:
+        return self._returncode if self._process is None else self._process.returncode
+
+    @property
+    def conversation_id(self) -> str | None:
+        return self._conversation_id
+
+    @property
+    def stderr_tail(self) -> tuple[str, ...]:
+        return tuple(self._stderr)
+
+    @property
+    def stdout_ended(self) -> bool:
+        return self._stdout_ended.is_set()
+
+    @property
+    def request_id(self) -> int:
+        return self._request_id
+
+    @property
+    def eof_at(self) -> float | None:
+        return self._eof_at
+
+    async def start(
+        self, argv: Sequence[str], *, secrets: Sequence[str], on_stderr: Callable[[str], None]
+    ) -> None:
+        if self._process is not None:
+            raise RuntimeError("transport already started")
+        loop = asyncio.get_running_loop()
+        protocol = asyncio.subprocess.SubprocessStreamProtocol(limit=READ_CHUNK_BYTES, loop=loop)
+        io, _ = await loop.subprocess_exec(
+            lambda: protocol,
+            *argv,
+            cwd=str(self._cwd),
+            env=self._environ,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+        )
+        process = asyncio.subprocess.Process(io, protocol, loop)
+        self._process = process
+        self._stdio = io
+        self._family = ProcessFamily(
+            process.pid, PsutilChildProbe(), uid=self._owner_uid, marker=self._process_marker
+        )
+        if process.stdout is None or process.stderr is None:
+            raise RuntimeError(f"{self._label} stdio pipes are not available")
+        if not self._tasks_entered:
+            _ = await self._tasks.__aenter__()
+            self._tasks_entered = True
+
+        self._pumps = [
+            self._tasks.create_task(self._pump_stdout(process.stdout)),
+            self._tasks.create_task(self._pump_stderr(process.stderr, secrets, on_stderr)),
+        ]
+
+    async def initialize(self) -> dict[str, object]:
+        result = await self.request("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+        version = result.get("protocolVersion")
+        if type(version) is not int or version != 1:
+            raise RuntimeError(f"{self._label} does not support ACP protocol version 1")
+        return result
+
+    async def open_session(self, *, resume: str | None) -> str:
+        params: dict[str, object] = {"cwd": str(self._cwd), "mcpServers": []}
+        if resume is not None:
+            params["sessionId"] = resume
+        result = await self.request("session/load" if resume else "session/new", params)
+        session_id = result.get("sessionId", resume)
+        if not isinstance(session_id, str) or not session_id or (resume and session_id != resume):
+            raise RuntimeError(f"{self._label} returned an unexpected ACP session id")
+        self._conversation_id = session_id
+        return session_id
+
+    async def wait_for_exit(self) -> None:
+        process = self._require_process()
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(self._settle_seconds):
+                await process.wait()
+                _ = await asyncio.wait(self._pumps)
+
+    async def request(self, method: str, params: dict[str, object]) -> dict[str, object]:
+        request_id = self.next_request_id()
+        future: asyncio.Future[dict[str, object]] = asyncio.get_running_loop().create_future()
+        self._setup[request_id] = future
+        if method in ("session/load", "session/new"):
+            self._open_request = request_id
+        try:
+            async with asyncio.timeout(self._request_seconds):
+                self._write({"id": request_id, "method": method, "params": params})
+                await self.flush()
+                response = await future
+        finally:
+            del self._setup[request_id]
+        result = response.get("result")
+        if not is_object_dict(result):
+            raise RuntimeError(f"{self._label} ACP {method} failed: {response.get('error')!r}")
+        return result
+
+    def next_request_id(self) -> int:
+        self._request_id += 1
+        return self._request_id
+
+    def prompt(
+        self, request_id: int, blocks: list[dict[str, str]], *, before_write: Callable[[], None]
+    ) -> None:
+        self._write(
+            {
+                "id": request_id,
+                "method": "session/prompt",
+                "params": {"sessionId": self._conversation_id, "prompt": blocks},
+            },
+            before_write=before_write,
+        )
+
+    def cancel(self) -> None:
+        self._write({"method": "session/cancel", "params": {"sessionId": self._conversation_id}})
+
+    def respond(self, request_id: int | str, result: dict[str, object]) -> None:
+        self._write({"id": request_id, "result": result})
+
+    def respond_error(self, request_id: int | str) -> None:
+        self._write({"id": request_id, "error": {"code": -32601, "message": "Method not found"}})
+
+    def _write(
+        self, payload: dict[str, object], *, before_write: Callable[[], None] | None = None
+    ) -> None:
+        stream = self._require_process().stdin
+        if stream is None or stream.is_closing() or not self.alive or self.stdout_ended:
+            raise TransportClosedError(f"{self._label} ACP stream is closed")
+        data = (json.dumps({"jsonrpc": "2.0", **payload}) + "\n").encode()
+        if before_write is not None:
+            before_write()
+        stream.write(data)
+
+    async def flush(self) -> None:
+        stream = self._require_process().stdin
+        if stream is None:
+            raise TransportClosedError(f"{self._label} stdin is missing")
+        await stream.drain()
+
+    def buffered_events(self) -> tuple[dict[str, object], ...]:
+        frames: list[dict[str, object]] = []
+        while not self._queue.empty():
+            frame = self._queue.get_nowait()
+            if frame is None:
+                self._queue.put_nowait(None)
+                break
+            frames.append(frame)
+        return tuple(frames)
+
+    def observe_children(self) -> None:
+        if self._family is not None:
+            self._family.observe()
+
+    async def close(self, *, broken: bool = False, agent_id: int | None = None) -> None:
+        async with self._close_lock:
+            await self._close_process(broken=broken, agent_id=agent_id)
+
+    async def _close_process(self, *, broken: bool, agent_id: int | None) -> None:
+        process, io, family = self._process, self._stdio, self._family
+        try:
+            if process is not None and io is not None:
+                try:
+                    if family is not None:
+                        family.observe()
+                    if not broken:
+                        await self._request_exit(process)
+                finally:
+                    stdin = io.get_pipe_transport(0)
+                    if isinstance(stdin, asyncio.WriteTransport) and not stdin.is_closing():
+                        stdin.abort()
+                    io.close()
+                    try:
+                        if family is not None:
+                            family.observe_session(include_marked=broken)
+                            family.kill()
+                    finally:
+                        await self._close_streams(process)
+        finally:
+            if family is not None:
+                observed_root = await family.settle(
+                    harness=self._harness,
+                    include_marked=broken,
+                    agent_id=agent_id,
+                    timeout=self._settle_seconds,
+                    clock=self._clock,
+                    poll_seconds=CANCEL_POLL_SECONDS,
+                )
+                self.close_isolated = (
+                    True if observed_root and self._returncode is not None else None
+                )
+                self._family = None
+
+    async def _request_exit(self, process: asyncio.subprocess.Process) -> None:
+        if process.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                process.send_signal(signal.SIGINT)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(process.wait(), timeout=self._settle_seconds)
+
+    async def _close_streams(self, process: asyncio.subprocess.Process) -> None:
+        try:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(process.wait(), timeout=self._settle_seconds)
+        finally:
+            for pump in self._pumps:
+                pump.cancel()
+            self._pumps = []
+            if self._tasks_entered:
+                self._tasks_entered = False
+                with contextlib.suppress(ExceptionGroup):
+                    await self._tasks.__aexit__(None, None, None)
+            self._returncode = process.returncode
+            self._process = None
+            self._stdio = None
+            self._queue.put_nowait(None)
+
+    async def events(self) -> AsyncIterator[dict[str, object]]:
+        while True:
+            item = await self._queue.get()
+            if item is None:
+                return
+            yield item
+
+    async def wait_stdout_end(self) -> None:
+        _ = await self._stdout_ended.wait()
+
+    async def watch_stdout(self) -> bool:
+        if self.stdout_ended:
+            return False
+        if self.alive:
+            return True
+        try:
+            await asyncio.wait_for(self.wait_stdout_end(), self._settle_seconds)
+        except TimeoutError:
+            self._stream_end = (
+                StreamEndReason.PROCESS_ERROR,
+                f"{self._label} process exited ({self.returncode}) with stdout still open",
+            )
+            self._queue.put_nowait(None)
+        return False
+
+    async def stream_end(self) -> StreamEndError:
+        reason, detail = self._stream_end or (
+            StreamEndReason.PROCESS_ERROR,
+            f"{self._label} ACP stream closed without EOF",
+        )
+        if reason is not StreamEndReason.CLEAN_EOF:
+            return StreamEndError(StreamEnd(reason), detail)
+        process = self._require_process()
+        if process.returncode is None:
+            with contextlib.suppress(TimeoutError):
+                _ = await asyncio.wait_for(process.wait(), self._settle_seconds)
+        if (code := process.returncode) == 0:
+            return StreamEndError(StreamEnd(reason), detail)
+        return StreamEndError(
+            StreamEnd(StreamEndReason.PROCESS_ERROR), f"{detail} (process exit code: {code})"
+        )
+
+    async def _pump_stdout(self, stream: asyncio.StreamReader) -> None:
+        try:
+            async for line in iter_lines(stream, max_frame_bytes=self._max_frame_bytes):
+                if not line.strip():
+                    continue
+                event = object_of(json.loads, line)
+                self._route(event)
+        except ValueError as exc:
+            detail = f"invalid ACP frame: {exc}"
+            self._stderr.append(detail)
+            self._stream_end = (StreamEndReason.PROTOCOL_ERROR, detail)
+        except (TransportClosedError, OSError) as exc:
+            self._stream_end = (
+                StreamEndReason.PROCESS_ERROR,
+                f"{self._label} ACP stream failed: {exc}",
+            )
+        else:
+            self._eof_at = self._clock.monotonic()
+            self._stream_end = (StreamEndReason.CLEAN_EOF, f"{self._label} ACP stream ended")
+        finally:
+            self._stdout_ended.set()
+            for future in self._setup.values():
+                if not future.done():
+                    detail = (
+                        self._stream_end[1]
+                        if self._stream_end
+                        else f"{self._label} ACP stream closed"
+                    )
+                    future.set_exception(TransportClosedError(detail))
+            self._queue.put_nowait(None)
+        await drain_pipe(stream)
+
+    def _route(self, payload: object) -> None:
+        event = validate_envelope(payload)
+        request_id = event.get("id")
+        method = event.get("method")
+        if method is None and type(request_id) is int:
+            setup = self._setup.get(request_id)
+            if setup is not None:
+                if not setup.done():
+                    if request_id == self._open_request and "result" in event:
+                        self._session_ready = True
+                    setup.set_result(event)
+                return
+        # meiva:link base/lm/harness/session/acp/README.md
+        if self._session_ready:
+            self._queue.put_nowait(event)
+        elif method is not None and isinstance(request_id, (int, str)):
+            self.respond_error(request_id)
+
+    async def _pump_stderr(
+        self, stream: asyncio.StreamReader, secrets: Sequence[str], on_stderr: Callable[[str], None]
+    ) -> None:
+        with contextlib.suppress(OSError):
+            async for text in stderr_lines(stream, secrets=secrets):
+                self._stderr.append(text)
+                on_stderr(text)
+
+    def _require_process(self) -> asyncio.subprocess.Process:
+        if self._process is None:
+            raise TransportClosedError(f"{self._label} transport is not started")
+        return self._process

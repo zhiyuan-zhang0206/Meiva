@@ -20,9 +20,7 @@ DEFAULT_MODEL = "gemini-4-argon-high"
 MINIMUM_ACP_VERSION = (1, 5, 14)
 
 
-def require_acp_version(initialized: dict[str, object]) -> None:
-    if initialized.get("protocolVersion") != 1:
-        raise RuntimeError("agy does not support ACP protocol version 1")
+def require_steering_version(initialized: dict[str, object]) -> None:
     info = initialized.get("agentInfo")
     version = info.get("version") if is_object_dict(info) else None
     match = (
