@@ -32,11 +32,7 @@ async def publication_body(
         resolved = bodies.get(event.seq)
         if resolved is not None and resolved.item is not None:
             item = resolved.item
-            if (
-                item.kind == "agent_chat"
-                and item.user_facing
-                and (event.checkpoint_id is not None or item.publication_key == row.source_key)
-            ):
+            if item.kind == "agent_chat" and item.user_facing:
                 return row.with_content(item.payload)
     if require_body:
         raise HTTPException(503, "Publication source is temporarily unavailable")

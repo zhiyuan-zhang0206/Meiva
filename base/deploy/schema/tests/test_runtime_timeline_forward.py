@@ -1,4 +1,5 @@
 from dataclasses import replace
+from typing import LiteralString, cast
 
 import psycopg
 import pytest
@@ -16,6 +17,7 @@ from base.deploy.schema.forward_markers import (
 from base.deploy.schema.migration_errors import MigrationError, MigrationFailed
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR
 from base.deploy.schema.migrations import apply_pending_migrations, check_schema_version
+from base.deploy.schema.tests.migration_support import SCHEMA_SQL, throwaway_database
 
 
 def test_e_recognizes_index_and_refuses_to_apply_unpinned_marker(
@@ -39,10 +41,15 @@ def test_e_recognizes_index_and_refuses_to_apply_unpinned_marker(
 def test_ordinary_upgrade_skips_timeline_and_expand_preserves_old_publications(
     db_url: str,
 ) -> None:
+    _ = db_url
     root = MIGRATIONS_DIR
     names = (RUNTIME_TIMELINE_INDEX, RUNTIME_PUBLICATION_REFERENCE, RUNTIME_PUBLICATION_FEED_INDEX)
     markers = forward_by_name(FORWARD_MIGRATIONS)
-    with psycopg.connect(db_url, autocommit=True) as conn:
+    with (
+        throwaway_database("timeline_forward") as url,
+        psycopg.connect(url, autocommit=True) as conn,
+    ):
+        _ = conn.execute(cast(LiteralString, SCHEMA_SQL.read_text()))
         conn.execute("DROP INDEX IF EXISTS agent_publications_visible_by_agent")
         conn.execute("ALTER TABLE agent_publications DROP COLUMN runtime_source_key")
         conn.execute(
@@ -57,7 +64,7 @@ def test_ordinary_upgrade_skips_timeline_and_expand_preserves_old_publications(
         check_schema_version(conn, migrations_dir=root)
         old_floor = read_minimum_code_version(conn)
         minimum = raise_minimum(conn, observed=old_floor, minimum=old_floor + 1)
-        with psycopg.connect(db_url, application_name=f"meiva:test:v{old_floor}") as stale:
+        with psycopg.connect(url, application_name=f"meiva:test:v{old_floor}") as stale:
             assert stale.execute("SELECT 1").fetchone() == (1,)
             with pytest.raises(MigrationError, match="Drain stale"):
                 require_drained_writers(conn, minimum=minimum, pooler_clients=())

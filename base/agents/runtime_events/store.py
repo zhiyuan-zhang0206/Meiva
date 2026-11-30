@@ -4,8 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
-from psycopg import AsyncConnection
-from psycopg.abc import Params
+from psycopg import AsyncConnection, sql
 
 from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.agents.runtime_events.model import (
@@ -36,6 +35,12 @@ class _EventIdentity:
     provenance: str
     visible: bool
     quote_eligible: bool
+
+
+@dataclass(frozen=True)
+class _BindingScope:
+    binding_id: UUID
+    epoch: int
 
 
 @dataclass(frozen=True)
@@ -100,7 +105,8 @@ async def append_events(
             (agent_id, [key_bytes(event.source_key) for event in events]),
         )
     }
-    rows: list[Params] = []
+    rows: list[tuple[object, ...]] = []
+    bindings: set[_BindingScope] = set()
     for event in events:
         key = key_bytes(event.source_key)
         digest = bytes.fromhex(event.semantic_digest)
@@ -120,6 +126,8 @@ async def append_events(
             continue
         indexed[key] = candidate
         head += 1
+        if event.binding_id is not None:
+            bindings.add(_BindingScope(event.binding_id, event.epoch))
         rows.append(
             (
                 agent_id,
@@ -145,33 +153,43 @@ async def append_events(
                 key_bytes(event.related_key) if event.related_key else None,
                 event.member_from,
                 event.member_to,
-                event.binding_id,
-                event.binding_id,
-                agent_id,
-                event.epoch,
             )
         )
+    if bindings:
+        await _require_same_scope(conn, agent_id, bindings)
     if rows:
-        async with conn.cursor() as cur:
-            await cur.executemany(
-                """
+        await _insert_event_batch(conn, rows)
+    return head
+
+
+async def _require_same_scope(
+    conn: AsyncConnection, agent_id: int, bindings: set[_BindingScope]
+) -> None:
+    matches = await aquery_all(
+        conn,
+        _BindingScope,
+        "SELECT binding_id, epoch FROM runtime_record_bindings WHERE agent_id=%s AND binding_id=ANY(%s)",
+        (agent_id, [scope.binding_id for scope in bindings]),
+    )
+    if set(matches) != bindings:
+        raise TimelineConflictError("A record binding belongs to another source scope")
+
+
+async def _insert_event_batch(conn: AsyncConnection, rows: list[tuple[object, ...]]) -> None:
+    values = sql.SQL("({})").format(sql.SQL(",").join([sql.Placeholder()] * len(rows[0])))
+    _ = await conn.execute(
+        sql.SQL(
+            """
             INSERT INTO agent_runtime_events (
                 agent_id, seq, epoch, context_id, kind, source_key, semantic_digest,
                 turn_id, block_id, provenance, visible, quote_eligible, binding_id, checkpoint_id,
                 start_pos, end_pos, block_pos, anchor_digest, fact_ref, fact_code,
                 related_key, member_from, member_to
-            )
-            SELECT %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
-            WHERE %s::uuid IS NULL OR EXISTS (
-                SELECT FROM runtime_record_bindings b
-                WHERE b.binding_id=%s AND b.agent_id=%s AND b.epoch=%s
-            )
-                """,
-                rows,
-            )
-            if cur.rowcount != len(rows):
-                raise TimelineConflictError("A record binding belongs to another source scope")
-    return head
+            ) VALUES {}
+            """
+        ).format(sql.SQL(",").join([values] * len(rows))),
+        [value for row in rows for value in row],
+    )
 
 
 async def _register_effects(
