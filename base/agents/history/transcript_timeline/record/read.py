@@ -278,14 +278,16 @@ def read_sealed_record_bodies(
             continue
         item = items.get(f"h{locator.start}.{locator.block}")
         if item is not None:
-            matched[locator.seq] = item.item
-            if item.item.kind == "agent_chat" and item.item.user_facing:
-                matched[locator.seq] = item.item.model_copy(
-                    update={
-                        "publication_key": reply_key(batch.harness, item.key, batch.session_id),
-                    }
-                )
+            matched[locator.seq] = _referenceable_body(batch, item)
     return matched
+
+
+def _referenceable_body(batch: RecordBodyBatch, item: ProjectedItem) -> TimelineItem:
+    if item.item.kind == "agent_chat" and item.item.user_facing:
+        return item.item.model_copy(
+            update={"publication_key": reply_key(batch.harness, item.key, batch.session_id)}
+        )
+    return item.item
 
 
 def _items_of(

@@ -80,6 +80,7 @@ async def test_atomic_seal_retry_rejects_stale_lease_and_acks_stop_at_hole(
     ).fetchone() == (1,)
     with db_conn.transaction():
         db_conn.execute("UPDATE agents_meta SET write_lease_id=%s WHERE id=%s", (uuid4(), agent))
+    db_conn.commit()
     with pytest.raises(StaleIncarnationError):
         await seal(older, batch)
     async with async_write_transaction(aops_pool) as conn:

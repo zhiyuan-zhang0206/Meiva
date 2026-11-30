@@ -162,6 +162,16 @@ class RecordStore:
                 await _persist_prefix_check(conn, prepared)
                 return False
             digest = _batch_digest(prepared)
+            if timeline_batch is not None:
+                if prepared.watermark.source_kind != RECORD or any(
+                    event.binding_id not in (None, binding.binding_id)
+                    or (event.end_pos is not None and event.end_pos > prepared.batch.cut.position)
+                    for event in timeline_batch.events
+                ):
+                    raise ValueError("Timeline events must belong to the sealed parent record")
+                digest = sha256(
+                    bytes.fromhex(digest) + timeline_batch.model_dump_json().encode()
+                ).hexdigest()
             if await _already_sealed(conn, prepared, seal_id, digest):
                 return False
             await _require_current(conn, prepared)

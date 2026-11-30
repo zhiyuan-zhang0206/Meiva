@@ -1,4 +1,4 @@
-exports = ["birth", "context", "epochs", "history", "inbox", "incarnation", "labels.py", "lifecycle.py", "lifecycle_signals.py", "messages", "model", "observation", "questions", "recovery", "runtime_events", "sdk", "tests", "to_user", "upload_delivery"]
+exports = ["birth", "context", "epochs", "history", "inbox", "incarnation", "labels.py", "lifecycle.py", "messages", "model", "observation", "questions", "recovery", "runtime_events", "sdk", "tests", "to_user", "upload_delivery"]
 
 [uses]
 "birth" = ["epochs", "history", "inbox", "incarnation", "labels.py", "model"]
@@ -6,7 +6,7 @@ exports = ["birth", "context", "epochs", "history", "inbox", "incarnation", "lab
 "context" = ["epochs", "history", "messages", "observation", "sdk"]
 "history" = ["incarnation", "messages", "model", "sdk"]
 "inbox" = ["incarnation", "messages"]
-"lifecycle.py" = ["lifecycle_signals.py"]
+"lifecycle.py" = ["incarnation"]
 "observation" = ["birth", "incarnation", "to_user"]
 "recovery" = ["incarnation", "messages"]
 "runtime_events" = ["history", "incarnation"]
@@ -18,4 +18,3 @@ exports = ["birth", "context", "epochs", "history", "inbox", "incarnation", "lab
 
 [purity]
 "__init__.py" = "strict"
-"lifecycle_signals.py" = "strict"

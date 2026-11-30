@@ -13,7 +13,8 @@ from uuid import UUID
 import psycopg
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from base.agents.history.runtime_locators import Digest
+from base.agents.history.runtime_locators import Digest, anchor_digest
+from base.agents.history.transcript_timeline.record.harness import record_file
 from base.agents.runtime_events.model import MAX_SEAL_EVENTS, IndexedEvent, key_bytes
 from base.agents.runtime_events.store import append_events
 from base.api_contracts.runtime_event import AgentId, Epoch, RuntimeEventKind
@@ -41,19 +42,32 @@ class ParentProof(BaseModel):
 
     @model_validator(mode="after")
     def check_scope(self) -> Self:
-        if any(
-            row.event.epoch != self.epoch
-            or row.event.context_id != self.context_id
-            or row.event.binding_id is None
-            or row.event.kind is RuntimeEventKind.HISTORY_GAP
-            for row in self.rows
-        ):
+        if any(not _valid_parent(row.event, self.epoch, self.context_id) for row in self.rows):
             raise ValueError("Staging requires a proved parent record in one epoch and context")
+        positions = [(row.event.start_pos, row.event.block_pos) for row in self.rows]
+        indexed = [
+            (start, block) for start, block in positions if start is not None and block is not None
+        ]
+        if indexed != sorted(set(indexed)):
+            raise ValueError("Parent locators must follow the sealed record order")
         if len({row.event.source_key for row in self.rows}) != len(self.rows):
             raise ValueError("Duplicate source identity in the proof")
         if len({row.legacy_alias_digest for row in self.rows}) != len(self.rows):
             raise ValueError("Ambiguous legacy alias in the proof")
         return self
+
+
+def _valid_parent(event: IndexedEvent, epoch: int, context: UUID) -> bool:
+    return (
+        event.epoch == epoch
+        and event.context_id == context
+        and event.binding_id is not None
+        and event.kind is not RuntimeEventKind.HISTORY_GAP
+        and event.start_pos is not None
+        and event.end_pos is not None
+        and event.block_pos is not None
+        and event.anchor_digest is not None
+    )
 
 
 @dataclass(frozen=True)
@@ -67,6 +81,35 @@ class _SavedProof:
     source_cut: UUID
     mapping_digest: bytes
     first_seq: int
+
+
+@dataclass(frozen=True)
+class _SealedRecord:
+    harness: str
+    locator: str
+    epoch_start: int
+    complete_position: int
+    start_anchor_digest: str
+    anchor_digest: str
+
+
+def _check_parent_anchors(proof: ParentProof, record: _SealedRecord) -> None:
+    file = record_file(record.harness, Path(record.locator))
+    signature = file.watch_signature()
+    chunk = file.sealed_rows(
+        record.epoch_start,
+        record.complete_position,
+        anchors=(record.start_anchor_digest, record.anchor_digest),
+    )
+    if chunk is None or signature is None or file.watch_signature() != signature:
+        raise ValueError("The local parent record no longer matches its sealed extent")
+    anchors = {row.offset: (row.end, anchor_digest(row.row)) for row in chunk.rows}
+    if any(
+        anchors.get(row.event.start_pos if row.event.start_pos is not None else -1)
+        != (row.event.end_pos, row.event.anchor_digest)
+        for row in proof.rows
+    ):
+        raise ValueError("A staged locator does not resolve to its sealed parent anchor")
 
 
 async def stage(proof: ParentProof, dsn: str) -> int:
@@ -89,27 +132,29 @@ async def stage(proof: ParentProof, dsn: str) -> int:
         binding_ids = {r.event.binding_id for r in proof.rows}
         if len(binding_ids) != 1:
             raise ValueError("Each batch must use one parent binding")
-        verified = await (
-            await conn.execute(
-                """
-                SELECT 1 FROM runtime_record_bindings b
-                JOIN runtime_source_watermarks w USING (binding_id)
-                WHERE b.agent_id=%s AND b.epoch=%s AND b.binding_id=%s
-                  AND w.source_kind='record' AND w.seal_id=%s
-                  AND w.epoch_start<=%s AND w.complete_position>=%s
-                """,
-                (
-                    proof.agent_id,
-                    proof.epoch,
-                    next(iter(binding_ids)),
-                    proof.source_cut,
-                    first_pos,
-                    last_pos,
-                ),
-            )
-        ).fetchone()
+        verified = await aquery_one(
+            conn,
+            _SealedRecord,
+            """
+            SELECT b.harness,w.locator,w.epoch_start,w.complete_position,
+                   w.start_anchor_digest,w.anchor_digest
+            FROM runtime_record_bindings b JOIN runtime_source_watermarks w USING (binding_id)
+            WHERE b.agent_id=%s AND b.epoch=%s AND b.binding_id=%s
+              AND w.source_kind='record' AND w.seal_id=%s
+              AND w.epoch_start<=%s AND w.complete_position>=%s
+            """,
+            (
+                proof.agent_id,
+                proof.epoch,
+                next(iter(binding_ids)),
+                proof.source_cut,
+                first_pos,
+                last_pos,
+            ),
+        )
         if verified is None:
             raise ValueError("Proof does not match the current B4 record cut")
+        await asyncio.to_thread(_check_parent_anchors, proof, verified)
         await conn.execute(
             "INSERT INTO agent_runtime_streams (agent_id,epoch,context_id) VALUES (%s,%s,%s) "
             "ON CONFLICT DO NOTHING",
@@ -126,6 +171,8 @@ async def stage(proof: ParentProof, dsn: str) -> int:
         event_head = await append_events(
             conn, proof.agent_id, stream.last_seq, [row.event for row in proof.rows]
         )
+        if event_head - stream.last_seq not in (0, len(proof.rows)):
+            raise ValueError("A retry must repeat the entire original staging batch")
         for row in proof.rows:
             await _save_alias(conn, proof.agent_id, row)
         await conn.execute(
@@ -154,10 +201,11 @@ async def _save_proof(
         raise ValueError("Import proof changed; rebuild an unpublished staging stream")
     if head == before:
         return
-    mapping = sha256(previous.mapping_digest if previous else b"")
+    mapping = previous.mapping_digest if previous else bytes(32)
     for row in proof.rows:
-        mapping.update(key_bytes(row.event.source_key))
-        mapping.update(bytes.fromhex(row.legacy_alias_digest))
+        mapping = sha256(
+            mapping + key_bytes(row.event.source_key) + bytes.fromhex(row.legacy_alias_digest)
+        ).digest()
     await conn.execute(
         """
         INSERT INTO agent_runtime_import_proofs (
@@ -174,7 +222,7 @@ async def _save_proof(
             proof.epoch,
             inventory,
             proof.source_cut,
-            mapping.digest(),
+            mapping,
             previous.first_seq if previous else before + 1,
             head,
             head - before,

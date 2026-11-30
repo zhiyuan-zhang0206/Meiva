@@ -82,7 +82,8 @@ class EffectIntent(BaseModel):
         elif (
             self.source_key is None
             or self.receipt_ref is not None
-            or self.delivery_mode not in (UserDeliveryMode.NAIVE, UserDeliveryMode.PREFIX)
+            or self.delivery_mode is None
+            or self.delivery_mode is UserDeliveryMode.SDK
         ):
             raise ValueError(
                 "Automatic publication requires a reply key and original delivery mode"
@@ -103,6 +104,12 @@ class SealBatch(BaseModel):
     context_id: UUID
     events: tuple[IndexedEvent, ...] = Field(max_length=MAX_SEAL_EVENTS)
     effects: tuple[EffectIntent, ...] = Field(default=(), max_length=MAX_SEAL_EFFECTS)
+
+    @model_validator(mode="after")
+    def check_epoch(self) -> Self:
+        if any(event.epoch != self.epoch for event in self.events):
+            raise ValueError("A seal batch must belong to the current epoch")
+        return self
 
 
 class TimelineConflictError(ValueError):

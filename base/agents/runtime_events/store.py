@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from psycopg import AsyncConnection
+from psycopg.abc import Params
 
 from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.agents.runtime_events.model import (
@@ -15,7 +16,7 @@ from base.agents.runtime_events.model import (
     TimelineConflictError,
     key_bytes,
 )
-from base.db.rows import aquery_one
+from base.db.rows import aquery_all, aquery_one
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 
@@ -23,6 +24,18 @@ from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleInc
 @dataclass(frozen=True)
 class _Head:
     last_seq: int
+
+
+@dataclass(frozen=True)
+class _EventIdentity:
+    source_key: bytes
+    semantic_digest: bytes
+    epoch: int
+    context_id: UUID
+    kind: str
+    provenance: str
+    visible: bool
+    quote_eligible: bool
 
 
 @dataclass(frozen=True)
@@ -75,34 +88,39 @@ async def append_under_owner_lock(
 async def append_events(
     conn: AsyncConnection, agent_id: int, head: int, events: Sequence[IndexedEvent]
 ) -> int:
+    if not events:
+        return head
+    indexed = {
+        row.source_key: row
+        for row in await aquery_all(
+            conn,
+            _EventIdentity,
+            "SELECT source_key,semantic_digest,epoch,context_id,kind,provenance,visible,quote_eligible "
+            "FROM agent_runtime_events WHERE agent_id=%s AND source_key=ANY(%s)",
+            (agent_id, [key_bytes(event.source_key) for event in events]),
+        )
+    }
+    rows: list[Params] = []
     for event in events:
         key = key_bytes(event.source_key)
         digest = bytes.fromhex(event.semantic_digest)
-        existing = await (
-            await conn.execute(
-                "SELECT semantic_digest FROM agent_runtime_events WHERE agent_id=%s AND source_key=%s",
-                (agent_id, key),
-            )
-        ).fetchone()
-        if existing is not None:
-            if existing[0] != digest:
+        candidate = _EventIdentity(
+            key,
+            digest,
+            event.epoch,
+            event.context_id,
+            event.kind.value,
+            event.provenance.value,
+            event.visible,
+            event.quote_eligible,
+        )
+        if (existing := indexed.get(key)) is not None:
+            if existing != candidate:
                 raise TimelineConflictError("A source key has different sealed semantics")
             continue
+        indexed[key] = candidate
         head += 1
-        result = await conn.execute(
-            """
-            INSERT INTO agent_runtime_events (
-                agent_id, seq, epoch, context_id, kind, source_key, semantic_digest,
-                turn_id, block_id, provenance, visible, quote_eligible, binding_id, checkpoint_id,
-                start_pos, end_pos, block_pos, anchor_digest, fact_ref, fact_code,
-                related_key, member_from, member_to
-            )
-            SELECT %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
-            WHERE %s::uuid IS NULL OR EXISTS (
-                SELECT FROM runtime_record_bindings b
-                WHERE b.binding_id=%s AND b.agent_id=%s AND b.epoch=%s
-            )
-            """,
+        rows.append(
             (
                 agent_id,
                 head,
@@ -131,10 +149,28 @@ async def append_events(
                 event.binding_id,
                 agent_id,
                 event.epoch,
-            ),
+            )
         )
-        if result.rowcount != 1:
-            raise TimelineConflictError("A record binding belongs to another source scope")
+    if rows:
+        async with conn.cursor() as cur:
+            await cur.executemany(
+                """
+            INSERT INTO agent_runtime_events (
+                agent_id, seq, epoch, context_id, kind, source_key, semantic_digest,
+                turn_id, block_id, provenance, visible, quote_eligible, binding_id, checkpoint_id,
+                start_pos, end_pos, block_pos, anchor_digest, fact_ref, fact_code,
+                related_key, member_from, member_to
+            )
+            SELECT %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+            WHERE %s::uuid IS NULL OR EXISTS (
+                SELECT FROM runtime_record_bindings b
+                WHERE b.binding_id=%s AND b.agent_id=%s AND b.epoch=%s
+            )
+                """,
+                rows,
+            )
+            if cur.rowcount != len(rows):
+                raise TimelineConflictError("A record binding belongs to another source scope")
     return head
 
 

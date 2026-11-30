@@ -45,14 +45,7 @@ async def resolve_rows(
     bindings: dict[UUID, reader.RecordBinding],
     mode: UserDeliveryMode,
 ) -> dict[int, ResolvedTimelineBody]:
-    groups: dict[UUID, list[reader.EventRow]] = defaultdict(list)
-    for row in rows:
-        if row.binding_id is not None and row.binding_id in bindings:
-            groups[row.binding_id].append(row)
-    native: dict[tuple[int, int, str, int], list[reader.EventRow]] = defaultdict(list)
-    for row in rows:
-        if row.checkpoint_id is not None and row.end_pos is not None:
-            native[row.agent_id, row.epoch, row.checkpoint_id, row.end_pos].append(row)
+    groups, native = _body_groups(rows, bindings)
     resolved: dict[int, ResolvedTimelineBody] = {}
     try:
         async with asyncio.timeout(gateway_config(request).timeline_read_timeout_seconds):
@@ -68,16 +61,7 @@ async def resolve_rows(
                 bodies = await asyncio.to_thread(_resolve_native, request, batch)
                 resolved.update((int(body.seq), body) for body in bodies)
             for key, group in groups.items():
-                binding = bindings[key]
-                try:
-                    batch = binding.batch(group)
-                    result = await fetch_record_body_batch(
-                        request, batch, machine=binding.machine, mode=mode
-                    )
-                except (ClusterOpFailed, ValueError):
-                    continue
-                if result is not None:
-                    resolved.update((int(body.seq), body) for body in result.bodies)
+                resolved.update(await _resolve_external(request, bindings[key], group, mode))
     except TimeoutError:
         resolved.update(
             (
@@ -93,6 +77,38 @@ async def resolve_rows(
             and (row.binding_id is not None or row.checkpoint_id is not None)
         )
     return resolved
+
+
+type _NativeBatchKey = tuple[int, int, str, int]
+
+
+def _body_groups(
+    rows: list[reader.EventRow], bindings: dict[UUID, reader.RecordBinding]
+) -> tuple[dict[UUID, list[reader.EventRow]], dict[_NativeBatchKey, list[reader.EventRow]]]:
+    groups: dict[UUID, list[reader.EventRow]] = defaultdict(list)
+    for row in rows:
+        if row.binding_id is not None and row.binding_id in bindings:
+            groups[row.binding_id].append(row)
+    native: dict[_NativeBatchKey, list[reader.EventRow]] = defaultdict(list)
+    for row in rows:
+        if row.checkpoint_id is not None and row.end_pos is not None:
+            native[row.agent_id, row.epoch, row.checkpoint_id, row.end_pos].append(row)
+    return groups, native
+
+
+async def _resolve_external(
+    request: Request,
+    binding: reader.RecordBinding,
+    rows: list[reader.EventRow],
+    mode: UserDeliveryMode,
+) -> dict[int, ResolvedTimelineBody]:
+    try:
+        result = await fetch_record_body_batch(
+            request, binding.batch(rows), machine=binding.machine, mode=mode
+        )
+    except (ClusterOpFailed, ValueError):
+        return {}
+    return {int(body.seq): body for body in result.bodies} if result is not None else {}
 
 
 def _resolve_native(request: Request, batch: NativeBodyBatch) -> tuple[ResolvedTimelineBody, ...]:

@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import LiteralString, NamedTuple, NoReturn, Protocol
 
-from base.agents.lifecycle_signals import AgentRestart, AgentTermination, SystemHalt
+from base.agents.incarnation.lifecycle_signals import AgentRestart, AgentTermination, SystemHalt
 from meiva.files import workspace_base_for
 from meiva.sdk_surface import attachment_transport, process_context
 from meiva.sdk_surface import settings as _settings
