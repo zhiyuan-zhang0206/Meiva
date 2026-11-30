@@ -89,6 +89,7 @@ class _ExportFence:
     machine: str
     status: str
     session_index: int
+    fork_harness: str | None
 
 
 def _verify_export_fence(
@@ -96,12 +97,15 @@ def _verify_export_fence(
     request: WorkspaceExportRequest,
     *,
     local_machine: str,
-) -> int:
+) -> _ExportFence:
     with pool.connection() as conn:
         fence = query_one(
             conn,
             _ExportFence,
-            "SELECT machine, status, session_index FROM agents_meta WHERE id = %s",
+            "SELECT machine, status, session_index, "
+            "CASE WHEN to_jsonb(m)->>'fork_source_kind' = 'external' "
+            "THEN to_jsonb(m)->>'fork_source_harness' END AS fork_harness "
+            "FROM agents_meta m WHERE id = %s",
             (request.agent_id,),
         )
         if fence is None:
@@ -124,7 +128,7 @@ def _verify_export_fence(
             raise WorkspaceTransferConflictError(
                 f"agent {request.agent_id} has an in-flight lifecycle command"
             )
-        return fence.session_index
+        return fence
 
 
 # meiva:note
@@ -144,11 +148,17 @@ def _pack_source_export(
     home: Path,
     limits: WorkspaceTransferLimits,
 ) -> bytes:
-    session_index = _verify_export_fence(pool, request, local_machine=local_machine)
+    fence = _verify_export_fence(pool, request, local_machine=local_machine)
+    if fence.fork_harness is not None:
+        registry = FileSessionRegistry(paths.harness_sessions_dir(home=home))
+        if registry.load(request.agent_id, harness=fence.fork_harness) is None:
+            raise WorkspaceTransferConflictError(
+                "An external fork must seal and bind its provider clone before transfer"
+            )
     preflight_workspace_budget(paths.workspace_path(home, request.agent_id), limits=limits)
     cleanup = kill_agent_shells(
         request.agent_id,
-        before_session_index=session_index,
+        before_session_index=fence.session_index,
         home=home,
     )
     if not cleanup.fenced:
@@ -159,6 +169,12 @@ def _pack_source_export(
     harness_transfers, not_transferred = collect_harness_transfers(
         home=home, agent_id=request.agent_id
     )
+    if fence.fork_harness is not None and not any(
+        transfer.harness == fence.fork_harness and transfer.files for transfer in harness_transfers
+    ):
+        raise WorkspaceTransferConflictError(
+            "An external fork transfer must carry its bound provider transcript"
+        )
     _manifest, stream = pack_workspace(
         home=home,
         agent_id=request.agent_id,
@@ -169,7 +185,7 @@ def _pack_source_export(
         harness_transfers=harness_transfers,
         harnesses_not_transferred=not_transferred,
     )
-    if _verify_export_fence(pool, request, local_machine=local_machine) != session_index:
+    if _verify_export_fence(pool, request, local_machine=local_machine) != fence:
         raise WorkspaceTransferConflictError("Source shell cut changed during export")
     return stream
 
@@ -263,7 +279,7 @@ def export_workspace_bundle(
     with runner.claim(request, "export") as (local, ticket):
         if not ticket.sealed:
             raise WorkspaceTransferConflictError("Source writer drain has not been acknowledged")
-        source_cut = _verify_export_fence(pool, request, local_machine=local_machine)
+        source_cut = _verify_export_fence(pool, request, local_machine=local_machine).session_index
         stream = local.read_export(ticket.transfer_id, limits=limits)
         if stream is None:
             if ticket.source_digest is not None:

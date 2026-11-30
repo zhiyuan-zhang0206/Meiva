@@ -6,7 +6,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from base.host.boundary.json_values import is_object_dict
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness.base_session import ActiveTurn, BaseHarnessSession, SessionBinding
 from base.lm.harness.cancel import (
@@ -21,7 +20,7 @@ from base.lm.harness.codex.admission import observed_turn_name, rejection_reason
 from base.lm.harness.codex.auth import build_env
 from base.lm.harness.codex.commands import OpenCommands
 from base.lm.harness.codex.config import CodexConfig
-from base.lm.harness.codex.fork import fork_thread_request
+from base.lm.harness.codex.fork import clone_codex, fork_source_available
 from base.lm.harness.codex.frames import (
     JsonObject,
     JsonRpcError,
@@ -82,7 +81,6 @@ from base.lm.harness.process import (
     wait_gone,
     watch_tree,
 )
-from base.lm.harness.registry import SessionRecord
 from base.lm.harness.session import (
     EVENT_STREAM_END,
     BackgroundItem,
@@ -196,6 +194,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         self._opening: _OpeningNotifications | None = None
         self._early_notifications: list[tuple[Inbound, JsonObject]] = []
         self._records: dict[str, TurnRecord] = {}
+        self._inherited_turns: frozenset[str] = frozenset()
         self._delivery_lock = asyncio.Lock()
         self._interrupting: set[str] = set()
         self._started = False
@@ -230,12 +229,30 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         self._start_tree = snapshot(self._probe, self._transport.pid)
         await self._enter_tasks()
         self._started = True
-        await self._call(*initialize_request())
-        await self._transport.notify(INITIALIZED)
         resolved_resume = self._resolve_resume(resume)
-        origin = self._fork_origin(resolved_resume)
+        evidence = await asyncio.to_thread(self._known_clone, resolved_resume)
+        origin = None if evidence is not None else self._fork_origin(resolved_resume)
+        initialized = await self._call(*initialize_request(experimental_api=origin is not None))
+        await self._transport.notify(INITIALIZED)
         if origin is not None:
-            resolved_resume = await self._clone_thread(origin)
+            version = as_text(initialized.get("userAgent"))
+            if version is None:
+                raise RuntimeError("Codex initialize did not report a provider version")
+            evidence = await clone_codex(
+                self._call,
+                self._clone_journal(origin),
+                codex_home(self._home_environ),
+                origin,
+                version=version,
+            )
+        newly_bound = False
+        if evidence is not None:
+            self._inherited_turns = frozenset(
+                turn for turn, item_id in evidence.context.inherited_ids if not item_id
+            )
+            if resolved_resume is None:
+                resolved_resume = await asyncio.to_thread(self._bind_clone, evidence)
+                newly_bound = True
         result = await self._call(
             *open_thread_request(
                 resolved_resume,
@@ -248,6 +265,8 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         opened = OpenedThread.of(
             result, resume=resolved_resume, model=self.config.model, cwd=str(self.config.cwd)
         )
+        if evidence is not None and opened.session_id != evidence.context.child_session_id:
+            raise RuntimeError("Codex resumed a different thread from the sealed clone")
         early = opening.frames()
         self._session_id = opened.session_id
         self._model = opened.model
@@ -258,28 +277,11 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
                 session_id=opened.session_id, model=opened.model, cwd=opened.cwd, turn_id=None
             )
         )
-        if origin is None:
+        if not newly_bound:
             self._bind()
         self._opening = None
         for method, params in early:
             self._on_notification(method, params)
-
-    # meiva:note
-    # The clone's id is registered the moment the app-server answers, before the thread is
-    # resumed: the only window left is a crash between that answer and the registry write, and
-    # it leaves one thread nobody uses. The next start clones again and registers the new one;
-    # an unused thread costs disk and is never resumed, and Codex offers no way to name the
-    # clone in advance that would close the window.
-    # meiva:link base/lm/harness/docs/fork.md
-    async def _clone_thread(self, origin: SessionRecord) -> str:
-        result = await self._call(*fork_thread_request(origin.session_id, cwd=str(self.config.cwd)))
-        thread = result.get("thread")
-        cloned = thread.get("id") if is_object_dict(thread) else None
-        if not isinstance(cloned, str) or not cloned:
-            raise RuntimeError("thread/fork answered without a thread id")
-        self._session_id = cloned
-        self._bind()
-        return cloned
 
     async def close(self, *, reason: str = "closed") -> None:
         if self._closed:
@@ -527,7 +529,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         if self._subagents.background(now) != before:
             self._persist_pending()
         message = inbound(method, params, session_id=self._session_id)
-        if message is None:
+        if message is None or message.turn_id in self._inherited_turns:
             return
         if self._starting and message.kind is not NotificationKind.TURN_STARTED:
             self._buffer_early_notification(message, params)
@@ -766,4 +768,5 @@ __all__ = [
     "CodexSession",
     "SessionClosedError",
     "SessionTotals",
+    "fork_source_available",
 ]

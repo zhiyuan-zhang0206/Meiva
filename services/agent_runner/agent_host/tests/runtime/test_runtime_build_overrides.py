@@ -33,6 +33,7 @@ from base.lm.harness import (
 )
 from base.lm.harness.bridge import HarnessBridge
 from base.lm.harness.tests.roots import bridge_root_values
+from base.lm.harness.wiring import harness_bridge_for
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.paths import meiva_home
 from services.agent_runner.agent_host.host import AgentHost
@@ -41,7 +42,6 @@ from services.agent_runner.agent_host.runtime import (
     HostCachePolicy,
     build_runtime,
     evict_runtimes,
-    harness_bridge_for,
     holds_background_work,
 )
 from services.agent_runner.agent_host.tests.host_policy import (

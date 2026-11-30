@@ -18,8 +18,11 @@ from base.daemon.endpoints import ServiceEndpoint
 from base.db import Database
 from base.events.live.bus import EventBus
 from base.host.system.hostport import Host
+from base.lm.harness.registry import FileSessionRegistry
 from base.lm.harness.session.transcript.record_file import UnreadRows
+from base.lm.harness.wiring import fork_source_available
 from base.native_process.loaded_commit import LoadedCommit
+from base.paths import harness_sessions_dir
 from ops import host_config, inventory
 from ops.agent_transfer import WorkspaceTransferLimits
 from ops.agent_transfer.limits import workspace_transfer_limits_from_read_model
@@ -30,6 +33,8 @@ from ops.rpc_schemas import (
     AgentSkillViewPayload,
     ConfigAuditReadPayload,
     ConfigWritePayload,
+    ForkLocatorRequest,
+    ForkLocatorResult,
     HarnessTimelineReadRequest,
     InventoryWritePayload,
     OpStatus,
@@ -155,6 +160,7 @@ def dispatch_sync(
             | "schedule_capture"
             | "agent_skill_view"
             | "harness_timeline_read"
+            | "harness_fork_locator"
         ):
             return OpStatus.COMPLETED, _agent_arm(
                 kind, payload, pool, home=home, now=now, environ=host.environ, unread=unread
@@ -212,6 +218,18 @@ def _agent_arm(
             return cluster.agent_skill_view_op(
                 asv.agent_id, pool, home=home, environ=environ
             ).model_dump(mode="json")
+        case "harness_fork_locator":
+            source = ForkLocatorRequest.model_validate(payload)
+            record = FileSessionRegistry(harness_sessions_dir(home=home)).load(
+                source.agent_id, harness=source.harness
+            )
+            locator = (
+                record.session_id
+                if record is not None and fork_source_available(record, environ)
+                else None
+            )
+            result = ForkLocatorResult(locator=locator)
+            return result.model_dump(mode="json")
         case "harness_timeline_read":
             if pool is None:
                 raise RuntimeError("Reading a harness timeline requires the native DB pool")

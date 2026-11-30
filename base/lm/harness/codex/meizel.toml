@@ -6,7 +6,7 @@ exports = ["auth.py", "session.py", "tests", "transcript"]
 "auth.py" = []
 "commands.py" = ["frames.py"]
 "config.py" = []
-"fork.py" = ["frames.py"]
+"fork.py" = ["frames.py", "reconciliation"]
 "frames.py" = []
 "mapping.py" = []
 "probe.py" = ["auth.py", "config.py", "frames.py", "requests.py", "transport.py"]
@@ -25,6 +25,7 @@ exports = ["auth.py", "session.py", "tests", "transcript"]
 "auth.py" = "strict"
 "commands.py" = "strict"
 "config.py" = "strict"
+"fork.py" = { mode = "off", why = "first-start clone shell reads the provider history, reserves and seals local evidence, and anchors its rollout before resuming" }
 "frames.py" = "strict"
 "mapping.py" = "strict"
 "probe.py" = { mode = "off", why = "spawns the codex app-server child over stdio and drains stderr under one bounded timeout; classification lives in base/agents/model/harness_models.py" }

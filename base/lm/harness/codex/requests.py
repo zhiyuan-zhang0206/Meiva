@@ -29,12 +29,12 @@ _APPROVAL_METHODS = frozenset(
 )
 
 
-def initialize_request() -> tuple[str, JsonObject]:
+def initialize_request(*, experimental_api: bool = False) -> tuple[str, JsonObject]:
     return (
         "initialize",
         {
             "clientInfo": {"name": CLIENT_NAME, "version": CLIENT_VERSION},
-            "capabilities": {},
+            "capabilities": {"experimentalApi": True} if experimental_api else {},
         },
     )
 

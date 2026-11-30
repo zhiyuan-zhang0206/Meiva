@@ -440,8 +440,10 @@ class TestSpawnFork:
         database_gate: ProcessDbGate,
         machine_identity: MachineIdentityReader,
     ) -> None:
-        """fork_from / fork_checkpoint must be provided as a pair."""
-        with pytest.raises(ValueError, match="must be provided as a pair"):
+        """fork_from / fork_checkpoint requires a checkpoint or an external session locator."""
+        with pytest.raises(
+            ValueError, match="requires a checkpoint or an external session locator"
+        ):
             spawn_agent(
                 fork_from=1,
                 config_authority=config_authority,
@@ -449,7 +451,9 @@ class TestSpawnFork:
                 database_gate=database_gate,
                 local_machine=machine_identity,
             )
-        with pytest.raises(ValueError, match="must be provided as a pair"):
+        with pytest.raises(
+            ValueError, match="requires a checkpoint or an external session locator"
+        ):
             spawn_agent(
                 fork_checkpoint="x",
                 config_authority=config_authority,

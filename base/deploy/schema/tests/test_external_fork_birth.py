@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+import psycopg
+import pytest
+
+from base.cluster.machine import MachineIdentityReader
+from base.deploy.schema.forward_apply import apply_forward_sql
+from base.deploy.schema.forward_markers import EXTERNAL_FORK_BIRTH, FORWARD_MIGRATIONS
+from base.deploy.schema.migration_layout import MIGRATIONS_DIR, list_migration_files
+from base.deploy.schema.migrations import (
+    applied_migration_names,
+    apply_pending_migrations,
+    check_schema_version,
+)
+from base.paths.home import resolve_meiva_home
+
+
+def test_old_schema_defers_external_birth_and_expansion_preserves_pairs(
+    db_conn: psycopg.Connection, machine_identity: MachineIdentityReader
+) -> None:
+    migration = next(entry for entry in FORWARD_MIGRATIONS if entry.name == EXTERNAL_FORK_BIRTH)
+    path = dict(list_migration_files(migrations_dir=MIGRATIONS_DIR))[migration.name]
+    db_conn.commit()
+    with db_conn.transaction(force_rollback=True):
+        _ = db_conn.execute(
+            "ALTER TABLE agents_meta DROP CONSTRAINT agents_meta_fork_source_check, "
+            "DROP COLUMN fork_source_kind, DROP COLUMN fork_source_harness, "
+            "DROP COLUMN fork_source_machine, DROP COLUMN fork_source_locator, "
+            "DROP COLUMN fork_clone_op_id, "
+            "ADD CONSTRAINT agents_meta_fork_pair_check CHECK "
+            "((fork_source_agent_id IS NULL) = (fork_source_checkpoint_id IS NULL))"
+        )
+        _ = db_conn.execute("DELETE FROM schema_migrations WHERE name=%s", (migration.name,))
+        _ = db_conn.execute("INSERT INTO agents (id) VALUES (916001), (916002)")
+        _ = db_conn.execute(
+            "INSERT INTO agents_meta (id, spawner, born_spawner, status, machine, harness, "
+            "fork_source_agent_id, fork_source_checkpoint_id) VALUES "
+            "(916001, 'user', 'user', 'idling', 'local-test', 'codex', NULL, NULL), "
+            "(916002, 'agent:916001', 'agent:916001', 'idling', 'local-test', 'codex', 916001, 'old-checkpoint')"
+        )
+        check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)
+        assert migration.name not in apply_pending_migrations(
+            db_conn,
+            machine_name=machine_identity.name,
+            migrations_dir=MIGRATIONS_DIR,
+            home=resolve_meiva_home(),
+        )
+        assert migration.name not in applied_migration_names(db_conn)
+        apply_forward_sql(db_conn, migration, path)
+        check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)
+        assert migration.name in applied_migration_names(db_conn)
+        assert db_conn.execute(
+            "SELECT fork_source_agent_id, fork_source_checkpoint_id, fork_source_kind "
+            "FROM agents_meta WHERE id=916002"
+        ).fetchone() == (916001, "old-checkpoint", None)
+        with pytest.raises(psycopg.errors.CheckViolation), db_conn.transaction():
+            _ = db_conn.execute(
+                "UPDATE agents_meta SET fork_source_kind='external', fork_source_checkpoint_id=NULL, "
+                "fork_source_machine='local-test', fork_source_locator='provider-session', "
+                "fork_clone_op_id=gen_random_uuid() WHERE id=916002"
+            )

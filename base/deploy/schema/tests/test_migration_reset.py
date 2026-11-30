@@ -363,7 +363,10 @@ def test_current_reset_converges_complete_history(
     )
 
     _ = db_url
-    predecessor = set(PRE_RESET_SET) | (set(schema_sql_stamped_migration_names()) - {RESET_ANCHOR})
+    forward = {marker.name for marker in FORWARD_MIGRATIONS}
+    predecessor = set(PRE_RESET_SET) | (
+        set(schema_sql_stamped_migration_names()) - {RESET_ANCHOR} - forward
+    )
     with throwaway_database("reset_complete_history") as url:
         with psycopg.connect(url, autocommit=True) as conn:
             conn.execute(cast(LiteralString, SCHEMA_SQL.read_text()))
@@ -378,9 +381,7 @@ def test_current_reset_converges_complete_history(
             )
             assert RESET_ANCHOR in applied
             check_schema_version(conn, migrations_dir=MIGRATIONS_DIR)
-            deferred = {marker.name for marker in FORWARD_MIGRATIONS} - set(
-                schema_sql_stamped_migration_names()
-            )
+            deferred = forward - predecessor
             expected = required_migration_set(migrations_dir=MIGRATIONS_DIR) - deferred
             assert applied_migration_names(conn) == expected
             assert (

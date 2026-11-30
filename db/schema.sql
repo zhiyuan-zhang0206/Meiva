@@ -122,6 +122,11 @@ CREATE TABLE agents_meta (
     born_spawner               TEXT,
     fork_source_agent_id       BIGINT REFERENCES agents(id),
     fork_source_checkpoint_id  TEXT,
+    fork_source_kind           TEXT,
+    fork_source_harness        TEXT,
+    fork_source_machine        TEXT,
+    fork_source_locator        TEXT,
+    fork_clone_op_id           UUID UNIQUE,
     status                     TEXT NOT NULL CHECK (status IN ('running', 'idling', 'terminated')),
     spawned_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
     session_index              BIGINT NOT NULL DEFAULT 0,  -- unified shell+watcher session sequence number, auto-incrementing; meiva.shell.new()/meiva.watcher.launch() atomically take the next via UPDATE ... RETURNING
@@ -159,9 +164,24 @@ CREATE TABLE agents_meta (
     harness_configured_at TIMESTAMPTZ,  -- when a harness transition last wrote the runtime configuration
     CONSTRAINT agents_meta_launch_failure_pair_check
         CHECK ((last_launch_failure_reason IS NULL) = (last_launch_failure_at IS NULL)),
-    -- fork fields exist in pairs or not at all (constraint explicitly named to align with the ALTER in 0002 migration)
-    CONSTRAINT agents_meta_fork_pair_check
-        CHECK ((fork_source_agent_id IS NULL) = (fork_source_checkpoint_id IS NULL))
+    CONSTRAINT agents_meta_fork_source_check CHECK (
+        (fork_source_kind IS NULL
+         AND (fork_source_agent_id IS NULL) = (fork_source_checkpoint_id IS NULL)
+         AND fork_source_harness IS NULL AND fork_source_machine IS NULL
+         AND fork_source_locator IS NULL AND fork_clone_op_id IS NULL)
+        OR
+        (fork_source_kind IS NOT DISTINCT FROM 'native'
+         AND fork_source_agent_id IS NOT NULL AND fork_source_checkpoint_id IS NOT NULL
+         AND fork_source_harness IS NULL AND fork_source_machine IS NULL
+         AND fork_source_locator IS NULL AND fork_clone_op_id IS NULL)
+        OR
+        (fork_source_kind IS NOT DISTINCT FROM 'external'
+         AND fork_source_agent_id IS NOT NULL AND fork_source_checkpoint_id IS NULL
+         AND fork_source_harness IS NOT NULL AND fork_source_harness IN ('claude_code', 'codex')
+         AND fork_source_machine IS NOT NULL AND fork_source_machine <> ''
+         AND fork_source_locator IS NOT NULL AND fork_source_locator <> ''
+         AND fork_clone_op_id IS NOT NULL)
+    )
 ) WITH (
     fillfactor = 85,
     autovacuum_vacuum_scale_factor = 0.05,
@@ -1627,6 +1647,7 @@ INSERT INTO schema_migrations (name) VALUES ('00000000T000000_baseline');
 -- Current reset anchor: the previous 8 migration names are folded into this schema.
 INSERT INTO schema_migrations (name) VALUES ('20261101T170000_schema-baseline');
 INSERT INTO schema_migrations (name) VALUES ('20261129T221343_runtime-write-lease');
+INSERT INTO schema_migrations (name) VALUES ('20261128T155000_external-fork-birth');
 
 -- The eight deltas the 2026-11-01 reset folded into this file, stamped so a fresh
 -- database never replays them. Three of them also ship as post-baseline files: the
