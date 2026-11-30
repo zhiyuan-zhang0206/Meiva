@@ -235,7 +235,7 @@ async def test_hosted_terminate_crash_leaves_no_half_applied_command(
                 patch.setattr(psycopg.AsyncConnection, "execute", fail_observe)
             else:
                 patch.setattr(
-                    "services.agent_runner.agent_host.invocation.apply_lifecycle_command",
+                    "services.agent_runner.agent_host.invocation.driver.apply_lifecycle_command",
                     fail_after_commit,
                 )
             with pytest.raises(RuntimeError, match="injected"):
