@@ -161,7 +161,6 @@ Do not message anyone — writing the file IS the handoff.
 show_progress(1, 5, 5, "spawned")
 log("→ Arm the wave-1 checkpoint...")
 launch_checkpoint(W1_FILES, "w1-explore")
-meiva.self.pause_heartbeat(900)
 log("Waiting for Wave 1 workers to finish. Will wake on watcher signal.")
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -199,7 +198,6 @@ After completion, write to {hf(2, "planner")}. Message no one.
 """
     spawn(planner_prompt, "deep-dive-planner", wave=2, role="planner")
     launch_checkpoint(["w2_planner.json"], "w2-planner", "5m")
-    meiva.self.pause_heartbeat(300)
     log("Waiting for planner...")
 
     # ---- resume after wake ----
@@ -225,7 +223,6 @@ Write to {hf(2, f"verify_{cid}")}. Message no one.
 
     show_progress(2, len(to_verify), len(to_verify), "spawned")
     launch_checkpoint(W2_FILES, "w2-verify")
-    meiva.self.pause_heartbeat(900)
     log(f"Waiting for {len(to_verify)} verifiers...")
 
 
@@ -265,7 +262,6 @@ Write to {hf(3, "draft")}. Message no one.
 """
     spawn(prompt, "report-writer", wave=3, role="writer")
     launch_checkpoint(["w3_draft.json"], "w3-draft", "10m")
-    meiva.self.pause_heartbeat(600)
     log("Waiting for draft...")
 
 
@@ -317,7 +313,6 @@ Write to {hf(4, role)}. Message no one.
 
     show_progress(4, 5, 5, "spawned")
     launch_checkpoint(W4_FILES, "w4-adversarial")
-    meiva.self.pause_heartbeat(600)
     log("Waiting for adversarial reviews...")
 
 
@@ -382,7 +377,6 @@ Do not message anyone — writing the file IS the handoff.
         )
     else:
         log("  No feedback dispatched — no checkpoint to arm, go straight to wave 6")
-    meiva.self.pause_heartbeat(900)
     log(f"Waiting for {feedback_count} feedback revisions...")
 
 
@@ -414,7 +408,6 @@ Write to {hf(6, "final")}. Message no one.
 """
     spawn(prompt, "final-writer", wave=6, role="writer")
     launch_checkpoint(["w6_final.json"], "w6-final", "10m")
-    meiva.self.pause_heartbeat(600)
     log("Waiting for final report...")
 
 
@@ -456,7 +449,6 @@ Message no one — publishing IS the handoff.
     # Designated reporters: three agents run, only the two reviews gate the
     # wake-up. The publisher serves the UI itself and is never waited on.
     launch_checkpoint(["w7_review_a.json", "w7_review_b.json"], "w7-review")
-    meiva.self.pause_heartbeat(600)
     log("Waiting for reviews, then publisher will serve final report via UI.")
 
 

@@ -316,8 +316,7 @@ def force_terminate_with_notice(
             # termination_source='user': a force-kill is the user's will to end the
             # agent, so it is NOT crash-auto-resurrect-eligible even with a queued
             # inbound.
-            "UPDATE agents_meta SET status='terminated', termination_source='user', "
-            "heartbeat_paused_until = NULL WHERE id = %s",
+            "UPDATE agents_meta SET status='terminated', termination_source='user' WHERE id = %s",
             (agent_id,),
         )
         cur.execute("SELECT set_config('meiva.lifecycle_release', '', true)")

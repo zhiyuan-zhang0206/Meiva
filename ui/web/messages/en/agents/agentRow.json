@@ -43,7 +43,6 @@
   "hoverSpawned": "Spawned {time}",
   "hoverSpawnedBy": "Spawned by #{id}",
   "hoverForkedFrom": "Forked from #{id}",
-  "hoverHeartbeatPaused": "Heartbeat paused until {time}",
   "hoverModel": "Model",
   "hoverEffort": "Effort"
 }

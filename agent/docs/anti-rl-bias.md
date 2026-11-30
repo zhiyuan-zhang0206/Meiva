@@ -14,25 +14,19 @@ continue to supervise outstanding work.
 
 ## Mechanisms
 
-1. **Idle heartbeat** — `services/wake/heartbeat/` ([Heartbeat — Idle Agent Heartbeat](../../services/docs/gateway_side/heartbeat.md)).
-   A gateway daemon polls idle agents and sends a nudge naming three honest
-   options: still working (do nothing), waiting (`meiva.self.pause_heartbeat(duration)`
-   suppresses nudges for a declared window; real wake-ups still arrive), or done
-   (terminate). Opt-out is an active agent choice, not an escalation chain
-   ([why](../../docs/decisions/runtime/processes/health/2026-06-22-heartbeat-opt-out-over-escalation.md)).
-2. **Capabilities drift check** — `agent/graph/hooks/capabilities.py`. Before every LLM
+1. **Capabilities drift check** — `agent/graph/hooks/capabilities.py`. Before every LLM
    call the live skill index is diffed against the snapshot the context window
    was built from; skills installed since are named in one system note, so an
    agent cannot silently rebuild a capability it already has.
-3. **Scheduled follow-up** — set a schedule for timed or recurring checks on
+2. **Scheduled follow-up** — set a schedule for timed or recurring checks on
    outstanding work. Deliver results through the applicable user or peer channel.
-4. **Delivery semantics** — a bare text turn delivers nothing:
+3. **Delivery semantics** — a bare text turn delivers nothing:
    `meiva.agents.send_message` (peers) and a reply that carries the user-display prefix (the user) are the only
    delivery verbs, so "not done yet" must be said out loud and silence reads as
    busy ([why](../../docs/decisions/agents/messages/2026-08-01-one-send-is-one-inbound.md)).
-5. **Standing memory injection** — the memory index (`MEMORY.md`) is injected at
+4. **Standing memory injection** — the memory index (`MEMORY.md`) is injected at
    cold start and after every compact, so long-lived rules stay in front of the
    agent ([Memory Injection — The Three Memory Notes Behind the System Prompt](../graph/docs/context-notes/memory-injection.md)).
-6. **Prompt-layer discipline** — agents give scope and trade-offs, never time
+5. **Prompt-layer discipline** — agents give scope and trade-offs, never time
    estimates, and describe current behavior
    ([`communicating-with-user.md`](../../docs/conventions/communicating-with-user.md)).

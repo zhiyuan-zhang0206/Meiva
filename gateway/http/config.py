@@ -156,16 +156,6 @@ class MemorySearchSettings:
     embeddinggemma_config: EmbeddingGemmaConfig | None = None
 
 
-# meiva:note
-# How an agent's heartbeat is judged by the live inspection: the idle time after which an
-# agent counts as idle and the interval at which it beats.
-@dataclass(frozen=True)
-class HeartbeatTiming:
-    idle_threshold_seconds: float
-    interval_seconds: float
-    backoff_max_interval_seconds: float
-
-
 @dataclass(frozen=True)
 class GatewayConfig:
     """Restart-bound HTTP policy derived from the gateway process's config owner."""
@@ -205,7 +195,6 @@ class GatewayConfig:
     loki_url: str
     memory_pool: MemoryPoolPolicy
     memory_search: MemorySearchSettings
-    heartbeat: HeartbeatTiming
     inspector_recent_idle_workers_limit: int
     status_probe_timeout_seconds: float
     timeline_read_timeout_seconds: float
@@ -287,7 +276,6 @@ def gateway_config_from_boot(
         )
     )
     lm = view.lm
-    daemon = view.daemon
     alerts_token = view.alerts.webhook_token
     gemini_key = lm.gemini_api_key
     # meiva:note
@@ -387,11 +375,6 @@ def gateway_config_from_boot(
                 self_host=machine.host(),
             ),
         ),
-        heartbeat=HeartbeatTiming(
-            idle_threshold_seconds=daemon.heartbeat_idle_threshold_seconds,
-            interval_seconds=daemon.heartbeat_interval_seconds,
-            backoff_max_interval_seconds=daemon.heartbeat_backoff_max_interval_seconds,
-        ),
         inspector_recent_idle_workers_limit=gateway.inspector_recent_idle_workers_limit,
         status_probe_timeout_seconds=gateway.status_probe_timeout_seconds,
         timeline_read_timeout_seconds=gateway.timeline_read_timeout_seconds,
@@ -458,7 +441,6 @@ def placeholder_config() -> GatewayConfig:
         loki_url="",
         memory_pool=_placeholders(MemoryPoolPolicy),
         memory_search=_placeholders(MemorySearchSettings),
-        heartbeat=_placeholders(HeartbeatTiming),
         inspector_recent_idle_workers_limit=0,
         status_probe_timeout_seconds=0.0,
         timeline_read_timeout_seconds=0.0,

@@ -210,11 +210,6 @@ while per-agent model/runtime caches remain bounded.
   cache; eviction does not delete identity or checkpoint state. Disposable
   execution children and persistent PTY shells have separate resource costs.
   There is no runner-mode toggle or individual agent process to maintain.
-- **Heartbeat owns the idle nudge, hibernation is gone** — the heartbeat's own
-  idle threshold (`MEIVA_HEARTBEAT_IDLE_THRESHOLD_SECONDS`, default 300s) nudges
-  idling agents; agents that paused their own heartbeat
-  (`meiva.self.pause_heartbeat`) simply stop being nudged.
-  [`docs/decisions/runtime/processes/health/2026-06-22-heartbeat-opt-out-over-escalation.md`](../decisions/runtime/processes/health/2026-06-22-heartbeat-opt-out-over-escalation.md).
 - **Per-cluster data plane is sized to be noise, not a multiplier** — every
   cluster (including each dev worktree) runs its own Postgres + Redis instance
   for isolation, but each instance costs only ~100-150MB RAM (`shared_buffers`
@@ -241,9 +236,7 @@ while per-agent model/runtime caches remain bounded.
   [`agent/db/docs/db.md`](../../agent/db/docs/db.md).
 
 None of this claims memory stops mattering — it is the honest current floor.
-The next walls once memory is handled: the heartbeat's
-wake-rate ceiling (~1.67/s, ≈750 agents on today's numbers) and LLM turn cost,
-which is linear in fleet size regardless of any of the above.
+The next limit is the rate and cost of model turns driven by actual work.
 
 ### Heavy ad-hoc jobs on a data-plane host
 

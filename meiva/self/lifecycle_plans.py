@@ -104,10 +104,3 @@ def compact_notice(summary: str) -> CompactNotice:
         audit_payload={"compact_kind": "summary", "length": len(summary)},
         request_content=f"[compact requested, {len(summary)} chars]",
     )
-
-
-# meiva:note
-# The attributes of the `heartbeat_paused` event: the pause rounded to whole seconds, so the
-# emitted metric keeps one kind (task #4011).
-def heartbeat_pause_attributes(seconds: float) -> Mapping[str, object]:
-    return {"duration_s": round(seconds)}

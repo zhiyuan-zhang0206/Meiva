@@ -73,7 +73,7 @@ def test_llm_error_renders_error_marker_and_agent_recovers(e2e_env: E2EEnv) -> N
     error_marker = error_work.get_by_test_id("marker-error").filter(has_text=ERROR_MSG).first
     expect(error_marker).to_be_visible(timeout=15_000)
     page.wait_for_selector("text=The agent is blocked", timeout=15_000)
-    page.wait_for_selector("text=heartbeat check-ins will not re-run this request", timeout=15_000)
+    page.wait_for_selector("text=Resolve the cause, then send a new message.", timeout=15_000)
 
     _assert_error_marker_not_unrecognized_alarm(page)
 

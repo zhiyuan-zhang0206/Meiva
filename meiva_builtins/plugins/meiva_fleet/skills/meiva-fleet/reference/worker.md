@@ -56,7 +56,7 @@ Publish a result by **writing a file and sending the path** to whoever needs it.
 
 - **Mission complete** → deliver the result, then end your own process (`meiva.self.terminate()`). Ending yourself is the last step of the work — never idle waiting for someone else to terminate you. Your state is preserved; your delegator resurrects you with a message when anything follows.
 - **Not sure whether more follows** → terminate anyway. Deliver first (the result file and your summary survive you), then end yourself. Resurrection is cheap; standing by is not.
-- **Told at spawn that you are a standing worker** (task-pool worker, ongoing monitoring, long-lived role) → stay alive: keep `meiva.self.pause_heartbeat` short and say why you are staying alive.
+- **Told at spawn that you are a standing worker** (task-pool worker, ongoing monitoring, long-lived role) → stay alive: idle until your next duty event or message and say why you are staying alive.
 - **No measurable progress for a long stretch** → proactively report status, blockers, and next steps. Don't go silent.
 - **Critical blocker** → report immediately.
 

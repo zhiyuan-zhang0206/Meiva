@@ -14,7 +14,6 @@ import { Metric, Section } from "@/components/inspector/inspector-section";
 import { useAgentRoster } from "@/lib/agents/use-agents";
 import type {
   AgentInspectLive,
-  HeartbeatInfo,
   InspectorScheduleInfo,
 } from "@/lib/contracts/types";
 import { formatRelative } from "@/lib/format/time";
@@ -228,11 +227,7 @@ export function LivenessSection({
   const t = useTranslations("inspector");
   const tStatus = useTranslations("agentRow");
   const now = useNow(1_000, useWallNow());
-  const { formatAbsolute, formatFuture } = useTimeFormat();
-  const next = inspect
-    ? nextHeartbeatTime(inspect.heartbeat, now, formatFuture)
-    : undefined;
-  const lastPause = inspect?.heartbeat.last_pause;
+  const { formatAbsolute } = useTimeFormat();
   const status = inspect?.status;
   const statusKey = status !== undefined ? STATUS_LABEL_KEY[status] : undefined;
   return (
@@ -257,15 +252,6 @@ export function LivenessSection({
             label={t("metricBirth")}
             value={`${formatRelative(inspect.spawned_at, now, { capitalize: true })}, ${formatAbsolute(inspect.spawned_at)}`}
           />
-          <Metric label={t("metricNextHeartbeat")} value={next ?? "—"} />
-          <Metric
-            label={t("metricLastPause")}
-            value={
-              lastPause
-                ? `${formatRelative(lastPause.at, now, { capitalize: true })} · ${formatInterval(Math.round(lastPause.duration_s))}`
-                : t("neverPaused")
-            }
-          />
           <Metric label={t("metricHarness")} value={harness ? harnessLabel(harness) : "—"} />
           <Metric label={t("metricModel")} value={model === undefined ? "—" : modelLabel(model)} />
           <Metric label={t("metricMachine")} value={inspect.machine} />
@@ -277,25 +263,6 @@ export function LivenessSection({
       )}
     </Section>
   );
-}
-
-// meiva:note
-// The next-heartbeat cell answers one question — when does the heartbeat look at this agent
-// again — and prints only that instant: no `paused` / `pending` / `due` qualifier rides beside
-// it (user ruling 2026-11-08). An active pause is the daemon's floor whatever the agent's
-// status is, so its end is the answer while it runs; otherwise the projected check-in is. The
-// value follows the reader's `display.date_format` ("Tomorrow 15:21" or "in 22h"), absolute by
-// default (user 2026-10-29). With neither instant there is nothing to print but an em dash.
-// meiva:link ui/web/src/docs/frontend-components/inspector/section-details/liveness.md
-function nextHeartbeatTime(
-  hb: HeartbeatInfo,
-  now: Date,
-  formatFuture: (iso: string, now: Date) => string,
-): string {
-  const pausedUntil = hb.paused_until ?? null;
-  const pausedNow = pausedUntil !== null && new Date(pausedUntil).getTime() > now.getTime();
-  const at = pausedNow ? pausedUntil : (hb.next_at ?? null);
-  return at === null ? "—" : formatFuture(at, now);
 }
 
 function formatValue(v: unknown): string {

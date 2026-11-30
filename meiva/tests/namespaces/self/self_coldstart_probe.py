@@ -50,9 +50,6 @@ def _invoke(mode: str) -> object:
         )
     if mode == "terminate":
         meiva.self.terminate()
-    if mode == "pause_heartbeat":
-        meiva.self.pause_heartbeat(90)
-        return "ok"
     if mode == "set_label":
         meiva.self.set_label("cold-label")
         return "ok"

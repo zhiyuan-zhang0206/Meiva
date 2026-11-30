@@ -677,22 +677,23 @@ def test_put_explicit_self_edits_remote_writable_host_toggle(
 ) -> None:
     """On a dual-role box, `?machine=<self>` is a host view (remote_writable gate),
     NOT the Cluster view — so a gateway-capability host toggle that is
-    writable=False + remote_writable=True (heartbeat_enabled) is editable there,
+    writable=False + remote_writable=True (delivery_watchdog_enabled) is editable there,
     while the Cluster view (machine omitted) rejects it as read-only. Regression:
     the two used to collapse because both resolve target to machine_name(), leaving
-    heartbeat_enabled uneditable on a single box."""
+    delivery_watchdog_enabled uneditable on a single box."""
     with gateway_test_client(machine=machine_identity) as client:
         # Cluster view (machine omitted): writable=False -> rejected read-only.
-        cluster_resp = client.put("/api/config", json={"heartbeat_enabled": False})
+        cluster_resp = client.put("/api/config", json={"delivery_watchdog_enabled": False})
         # Explicit self host view: remote_writable=True -> accepted + written.
         host_resp = client.put(
-            f"/api/config?machine={machine_identity.name()}", json={"heartbeat_enabled": False}
+            f"/api/config?machine={machine_identity.name()}",
+            json={"delivery_watchdog_enabled": False},
         )
     assert cluster_resp.status_code == 400
     assert "unknown or read-only" in cluster_resp.json()["detail"]
     assert host_resp.status_code == 200, host_resp.text
     assert host_resp.json()["applied"] is True
-    assert unit_env_aliases()["MEIVA_HEARTBEAT_ENABLED"] == "false"
+    assert unit_env_aliases()["MEIVA_DELIVERY_WATCHDOG_ENABLED"] == "false"
 
 
 # ── PUT remote ──

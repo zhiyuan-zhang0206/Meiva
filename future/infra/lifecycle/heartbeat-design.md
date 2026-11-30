@@ -1,5 +1,7 @@
 # Meiva Fleet Heartbeat — Design
 
+> Historical proposal. Meiva retired idle-agent check-ins and uses explicit schedules and delivery events for follow-up.
+
 **Current ownership:** this original proposal is archived; its rejected
 backoff/escalation design is not pending work. Current behavior belongs to
 [heartbeat](../../../services/docs/gateway_side/heartbeat.md), and the adopted

@@ -526,7 +526,6 @@ def test_validate_config_overlay_none_reasoning_effort_passes(
         ("exec_timeout_seconds", float("nan")),
         ("exec_timeout_seconds", float("inf")),
         ("exec_timeout_seconds", 1200.0),
-        ("heartbeat_pause_max_seconds", float("inf")),
         ("llm_stream_ttft_timeout_seconds", 0.0),
         ("llm_stream_ttft_timeout_seconds", -1.0),
         ("llm_stream_ttft_timeout_seconds", float("nan")),

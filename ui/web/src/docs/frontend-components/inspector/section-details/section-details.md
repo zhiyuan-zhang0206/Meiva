@@ -63,7 +63,7 @@ in the runtime's underscore Python projection and render in the canonical dash
 spelling (the same rule as the `# Capabilities` index); `*` stays `*`.
 
 **Liveness.** One merged section whose cells are birth, harness and model, the
-next heartbeat, the last pause, machine and status — the cell rules, including
+harness, model, machine and status — the cell rules, including
 what a pause or a queued wake renders, are in
 [the Liveness section](liveness.md).
 

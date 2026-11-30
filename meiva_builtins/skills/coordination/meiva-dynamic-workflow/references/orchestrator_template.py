@@ -94,7 +94,6 @@ meiva.shell.run_background(
     ttl=600,
     name="orchestrator-checkpoint",
 )
-meiva.self.pause_heartbeat(600)
 
 print(f"Checkpoint armed on {len(gating_files)} result file(s).")
 print("   (In subsequent turns: read results from handoff, reduce, present.)")

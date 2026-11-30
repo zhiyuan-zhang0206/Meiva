@@ -9,7 +9,7 @@ The core system prompt's **Efficient long-running operation** section carries
 lifecycle and cost principles even without fleet or this skill being loaded.
 This skill owns the operational procedures: record awaited events and monitor
 references, select event delivery or background mechanical checks, set response
-requirements and heartbeat pauses, persist progress, and restore missing monitors
+requirements, persist progress, and restore missing monitors
 without duplicating survivors. Ordinary metric changes do not require model
 wakes; useful wakes carry a trigger, evidence, and a durable record pointer.
 
@@ -25,7 +25,7 @@ requires them. A finite task still terminates when complete.
 ## Key Dependencies
 - [Skills index](../../README.md) — full skills catalog
 - [Schedules guide](../../platform/meiva-guide/schedules/SKILL.md) — declarative timing and single-round checks
-- [meiva.self](../../../../meiva/self/README.md) — `pause_heartbeat` / `compact` / identity (AGENT_ID)
+- [meiva.self](../../../../meiva/self/README.md) — `compact` / identity (AGENT_ID)
 
 ## Usage reminders
 

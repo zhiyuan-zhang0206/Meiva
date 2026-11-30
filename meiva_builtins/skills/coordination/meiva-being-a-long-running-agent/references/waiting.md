@@ -42,43 +42,6 @@ The meiva-goal skill's `scripts/watch_idle.py` (`meiva.skills.meiva_goal.path`) 
 Read it only when implementing that wait; it uses authoritative status checks
 and exits 2 when its wake send fails. Do not start a duplicate monitor.
 
-### pause_heartbeat
-
-When you are deliberately waiting (a watcher is armed, a peer is working),
-suppress the idle check-in nudge with `meiva.self.pause_heartbeat(duration)`. Use
-a watcher to know when the wait is over. Do not use one in place of the other —
-the heartbeat wake carries no signal about the event you are waiting for. And
-do not use either in place of ending yourself: when the wait is over and the
-task is done, terminate — do not re-pause the heartbeat.
-
-#### Exponential backoff
-
-Each `pause_heartbeat` call and each heartbeat wake costs a turn — the model
-runs, a token budget is consumed. When the user or a peer is away for hours or
-days, a fixed-duration pause (e.g. 1h) causes many wasted turns. Use exponential
-backoff to stretch the pause window while keeping the agent reachable:
-
-| Consecutive idle turns | Pause duration |
-|------------------------|---------------|
-| 1st | 1 hour |
-| 2nd | 2 hours |
-| 3rd | 4 hours |
-| 4th+ | 8 hours (cap) |
-
-**How to track**: count how many consecutive turns you have idled without
-performing meaningful work. Each time you wake up, check your watchers or
-pending messages. If nothing has changed, increment the idle count and pause
-with the next duration in the sequence. When you actually do work — process a
-message, act on a watcher firing, deliver a result — reset the count to zero.
-
-**Rationale**: this example reduces repeated idle check-ins. Choose the cap from
-the required response time; it is not a guaranteed token saving or delivery bound.
-
-**Trade-off**: polling intervals determine how soon a watcher detects a condition.
-Heartbeat pauses suppress check-ins, not delivery of messages or watcher events.
-Do not rely on a heartbeat wake as the signal for an awaited event; arrange its
-own delivery and choose polling intervals to satisfy the response requirement.
-
 ### Monitoring without a model turn on every tick
 
 Use `meiva.schedules.cron` or `every` with a message when recurring work needs

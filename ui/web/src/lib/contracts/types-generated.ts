@@ -2295,7 +2295,6 @@ export interface components {
             observation: components["schemas"]["AgentObservation"];
             has_pending_question: boolean;
             has_unread_user_messages: boolean;
-            heartbeat_paused_until: string | null;
             harness_exit_code?: number | null;
             harness_exit_at?: string | null;
         };
@@ -2337,7 +2336,6 @@ export interface components {
             observation: components["schemas"]["AgentObservation"];
             has_pending_question: boolean;
             has_unread_user_messages: boolean;
-            heartbeat_paused_until: string | null;
             harness_exit_code?: number | null;
             harness_exit_at?: string | null;
             permanent_reject_streak: number;
@@ -2376,7 +2374,6 @@ export interface components {
             config_overlay: {
                 [key: string]: unknown;
             };
-            heartbeat: components["schemas"]["HeartbeatInfo"];
         };
         AgentInspectStatistics: {
             agent_id: number;
@@ -2461,7 +2458,6 @@ export interface components {
             observation?: components["schemas"]["AgentObservation"] | null;
             questions_awaiting_response: components["schemas"]["OpenQuestion"][];
             has_unread_user_messages: boolean;
-            heartbeat_paused_until: string | null;
             harness_exit_code?: number | null;
             harness_exit_at?: string | null;
             last_turn_fatal_at?: string | null;
@@ -2913,17 +2909,6 @@ export interface components {
             id: string;
             reasoning_effort_options?: string[];
             reasoning_effort_default?: string | null;
-        };
-        HeartbeatInfo: {
-            interval_s: number;
-            next_at?: string | null;
-            paused_until?: string | null;
-            heartbeat_pending: boolean;
-            last_pause?: components["schemas"]["HeartbeatLastPause"] | null;
-        };
-        HeartbeatLastPause: {
-            at: string;
-            duration_s: number;
         };
         HostPermissionsPayload: {
             state: string;
