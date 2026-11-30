@@ -163,6 +163,8 @@ SELECT EXISTS (
     )
 """
 
+HARNESS_AUTH_RETIREMENT = "20261130T042900_harness-auth-retirement"
+
 RUNTIME_USAGE_RECEIPTS = "20261130T113100_runtime-usage-receipts"
 
 FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
@@ -228,6 +230,20 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
             definition="CREATE INDEX agent_publications_visible_by_agent ON public.agent_publications USING btree (agent_id, id) WHERE ((content IS NOT NULL) OR (runtime_source_key IS NOT NULL))",
             lock_timeout_ms=500,
         ),
+    ),
+    ForwardMigration(
+        name="20261130T042900_harness-auth-retirement",
+        dependencies=frozenset({RESET_ANCHOR}),
+        sql_sha256="b8b7467247bbf935799958ad65ae027df5d6819603e00e33072fa846fe274fe1",
+        compatible_release=None,
+        verify="""
+            SELECT EXISTS (
+                SELECT 1 FROM pg_attribute
+                WHERE attrelid = 'public.agents_meta'::regclass
+                  AND attname = 'harness_auth_retirement' AND atttypid = 'jsonb'::regtype
+                  AND NOT attnotnull AND NOT atthasdef AND NOT attisdropped
+            )
+        """,
     ),
     ForwardMigration(
         name="20261130T043400_agent-display-to-user",

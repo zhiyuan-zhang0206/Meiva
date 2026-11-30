@@ -96,4 +96,6 @@ before the runner opens a new generation. Unobservable isolation or a missing
 credential revision keeps the halt in force. Supported revision sources are
 Claude Code's `.credentials.json`, Codex's `auth.json`, and Antigravity's CLI
 OAuth store. The durable receipt contains a credential digest and process
-facts.
+facts. Before the authentication retirement migration is explicitly applied,
+a 401 still halts foreground admission and retires the original CLI. An
+authentication halt without a durable isolation receipt stays in force.
