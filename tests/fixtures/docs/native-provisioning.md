@@ -19,8 +19,11 @@ The session-start guard refuses a non-test database before fixtures or tests can
 run. The full-run guard resolves positional arguments against the invocation
 directory as well as the repository and recognizes options that consume values.
 The cleanup table list is AST-audited against schema tables: non-FK derived rows,
-including timeline projections, must be listed. Singleton and infrastructure
-exemptions belong to that audit. `cluster_defaults_unset` snapshots and restores
+including timeline projections, must be listed. The optional list covers
+backend-created tables such as `memory_embeddings`. Cleanup truncates those
+public tables whenever they exist, including when a test creates one after
+session provisioning. The audit covers both lists and owns the singleton and
+infrastructure exemptions. `cluster_defaults_unset` snapshots and restores
 the seeded default instead of truncating it.
 
 Before database cleanup, the telemetry barrier drains both its queued and held
