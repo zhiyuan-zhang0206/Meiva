@@ -83,4 +83,5 @@ async def attach_trace_checkpoint_ref(
         thread_id=str(agent_id),
         checkpoint_id=checkpoint_id,
         trace_id=format(span_ctx.trace_id, "032x"),
+        incarnation=ctx.original_incarnation,
     )

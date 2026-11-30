@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from weakref import WeakValueDictionary
 
@@ -30,10 +31,11 @@ from langgraph.checkpoint.serde.types import _DeltaSnapshot
 from psycopg_pool import AsyncConnectionPool
 
 from agent.startup.permission_notice import permission_notice
+from base.agents.history.delta_read_compat import checkpoint_incarnation
 from base.agents.to_user.delivery.ports import AskUser
 from base.host.boundary.untyped import object_mapping, object_of
 from base.log import logger
-from base.native_process.runtime_incarnation import RuntimeIncarnation
+from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 
 
 def wrap_saver_writes_with_loud_failure(
@@ -213,9 +215,20 @@ def _versions_with_current_blobs(
     return {**new_versions, **checkpoint["channel_versions"]}
 
 
+async def _verify_coalesced_write(
+    verify: Callable[[RuntimeIncarnation], Awaitable[None]] | None,
+    config: RunnableConfig,
+) -> None:
+    incarnation = checkpoint_incarnation(config)
+    if verify is not None and incarnation is not None:
+        await verify(incarnation)
+
+
 def wrap_saver_writes_with_nstep_interval(
     checkpointer: AsyncPostgresSaver,
     interval: int | Callable[[], int],
+    *,
+    verify_coalesced_write: Callable[[RuntimeIncarnation], Awaitable[None]] | None = None,
 ) -> None:
     """Persist super-step checkpoints every ``interval`` steps, except on
     delta-bearing threads.
@@ -264,7 +277,7 @@ def wrap_saver_writes_with_nstep_interval(
     # no unchecked value binds to a name. A write whose key is this channel is a push, which does
     # not advance the step.
     push: object = object_of(getattr, graph_constants, "PUSH")
-    states: dict[str, _NstepCheckpointState] = {}
+    states: dict[tuple[str, RuntimeIncarnation | None], _NstepCheckpointState] = {}
     # Flushes and graph writes serialize within one thread. Waiters keep their
     # lock alive; idle thread locks disappear instead of retaining every agent
     # ever seen by a hosted saver. This saver runs on one asyncio event loop.
@@ -286,7 +299,9 @@ def wrap_saver_writes_with_nstep_interval(
             assert "source" in metadata  # noqa: S101
             step = metadata["step"]
             source = metadata["source"]
-            state = states.setdefault(thread_id, _NstepCheckpointState())
+            state = states.setdefault(
+                (thread_id, checkpoint_incarnation(config)), _NstepCheckpointState()
+            )
             state.last_aput_step = step
             if _delta_retires_throttle(state, checkpoint, metadata):
                 # Delta-bearing thread: the throttle retires — see the wrapper
@@ -319,6 +334,7 @@ def wrap_saver_writes_with_nstep_interval(
                 state.last_skipped_aput = None
                 return saved_config
 
+            await _verify_coalesced_write(verify_coalesced_write, config)
             state.last_persisted_config = state.last_persisted_config or config
             state.last_skipped_aput = (config, checkpoint, metadata, new_versions)
             return state.last_persisted_config
@@ -335,7 +351,7 @@ def wrap_saver_writes_with_nstep_interval(
             if current_interval == 1:
                 await orig_aput_writes(config, writes, task_id, task_path)
                 return
-            state = states.get(thread_id)
+            state = states.get((thread_id, checkpoint_incarnation(config)))
             if state is None or state.last_aput_step is None or state.delta_channels:
                 # Fail open before the thread's first checkpoint, and retire
                 # entirely on a delta-bearing thread: either way the batch keeps
@@ -352,25 +368,42 @@ def wrap_saver_writes_with_nstep_interval(
                 await orig_aput_writes(
                     state.last_persisted_config or config, writes, task_id, task_path
                 )
+            else:
+                await _verify_coalesced_write(verify_coalesced_write, config)
 
-    async def _flush_final(thread_id: str) -> None:
-        async with _thread_lock(locks, thread_id):
-            state = states.get(thread_id)
-            if state is not None:
-                if state.last_skipped_aput is not None:
-                    config, checkpoint, metadata, new_versions = state.last_skipped_aput
-                    await orig_aput(
+    flush = partial(_flush_nstep, locks, states, orig_aput)
+    _install_nstep_writes(checkpointer, _throttled_aput, _throttled_aput_writes, flush)
+
+
+async def _flush_nstep(
+    locks: WeakValueDictionary[str, asyncio.Lock],
+    states: dict[tuple[str, RuntimeIncarnation | None], _NstepCheckpointState],
+    orig_aput: Callable[
+        [RunnableConfig, Checkpoint, CheckpointMetadata, ChannelVersions], Awaitable[RunnableConfig]
+    ],
+    thread_id: str,
+    incarnation: RuntimeIncarnation | None = None,
+) -> None:
+    async with _thread_lock(locks, thread_id):
+        key = (thread_id, incarnation)
+        state = states.get(key)
+        if state is not None:
+            if state.last_skipped_aput is not None:
+                config, checkpoint, metadata, new_versions = state.last_skipped_aput
+                try:
+                    _ = await orig_aput(
                         state.last_persisted_config or config,
                         checkpoint,
                         metadata,
                         _versions_with_current_blobs(new_versions, checkpoint),
                     )
-                # Failure or cancellation leaves the exact tail and parent available
-                # for retry. Serialize deletion with graph writes so a newer skipped
-                # checkpoint cannot be discarded by this completed flush.
-                del states[thread_id]
-
-    _install_nstep_writes(checkpointer, _throttled_aput, _throttled_aput_writes, _flush_final)
+                except StaleIncarnationError:
+                    del states[key]
+                    raise
+            # Failure or cancellation leaves the exact tail and parent available
+            # for retry. Serialize deletion with graph writes so a newer skipped
+            # checkpoint cannot be discarded by this completed flush.
+            del states[key]
 
 
 # meiva:note
@@ -386,7 +419,7 @@ def _install_nstep_writes(
     aput_writes: Callable[
         [RunnableConfig, Sequence[tuple[str, object]], str, str], Awaitable[None]
     ],
-    flush: Callable[[str], Awaitable[None]],
+    flush: Callable[[str, RuntimeIncarnation | None], Awaitable[None]],
 ) -> None:
     checkpointer.aput = aput  # pyright: ignore[reportAttributeAccessIssue]
     checkpointer.aput_writes = aput_writes  # pyright: ignore[reportAttributeAccessIssue]

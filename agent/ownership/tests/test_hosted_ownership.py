@@ -48,7 +48,7 @@ async def test_settlement_publishes_the_agent_updated_hint(
     assert await bus_tap.agent_updated_ids() == [agent_id]
 
 
-async def test_hosted_incarnation_survives_idle_and_next_turn(
+async def test_resident_can_keep_lease_while_reborrowing_foreground_slot(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
@@ -62,7 +62,9 @@ async def test_hosted_incarnation_survives_idle_and_next_turn(
         first,
         bus=event_bus,
     )
-    second = await admit_hosted_runtime(aops_pool, agent_id, "host-test", owner, db=database)
+    second = await admit_hosted_runtime(
+        aops_pool, agent_id, "host-test", owner, db=database, resident=first
+    )
     assert second == first
 
 
@@ -226,11 +228,13 @@ async def test_settle_never_touches_the_corpse_marker(
     )
     assert _marker(db_conn, agent_id) is not None
 
-    assert await admit_hosted_runtime(aops_pool, agent_id, "host-test", owner, db=database)
+    replacement = await admit_hosted_runtime(aops_pool, agent_id, "host-test", owner, db=database)
+    assert replacement is not None
+    assert not await settle_hosted_runtime(aops_pool, incarnation, bus=event_bus)
     _set_marker(db_conn, agent_id, minutes_ago=None)
     assert await settle_hosted_runtime(
         aops_pool,
-        incarnation,
+        replacement,
         bus=event_bus,
     )
     assert _marker(db_conn, agent_id) is None

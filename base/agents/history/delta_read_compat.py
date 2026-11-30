@@ -81,6 +81,28 @@ from base.agents.messages.identity import (
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_mapping, object_of
 from base.log import logger
+from base.native_process.runtime_incarnation import RuntimeIncarnation
+
+CHECKPOINT_INCARNATION = "__meiva_runtime_incarnation"
+
+
+def checkpoint_incarnation(config: RunnableConfig) -> RuntimeIncarnation | None:
+    value = object_of(config.get("configurable", {}).get, CHECKPOINT_INCARNATION)
+    if value is None or isinstance(value, RuntimeIncarnation):
+        return value
+    raise TypeError("Invalid checkpoint writer identity")
+
+
+def bind_checkpoint_incarnation(
+    config: RunnableConfig, incarnation: RuntimeIncarnation | None
+) -> RunnableConfig:
+    if incarnation is None:
+        return config
+    return {
+        **config,
+        "configurable": {**config.get("configurable", {}), CHECKPOINT_INCARNATION: incarnation},
+    }
+
 
 DELTA_COUNTERS_KEY = "counters_since_delta_snapshot"
 """Checkpoint-metadata key carrying per-channel delta replay counters.
@@ -272,10 +294,13 @@ def _install_recovery_invalidation(saver: AsyncPostgresSaver) -> None:
     saver.aput_writes = aput_writes  # type: ignore[method-assign]
     if orig_flush is not None:
 
-        async def flush(thread_id: str) -> None:
+        async def flush(thread_id: str, incarnation: RuntimeIncarnation | None = None) -> None:
             _invalidate_recovery_scopes(saver, thread_id)
             try:
-                await orig_flush(thread_id)
+                if incarnation is None:
+                    await orig_flush(thread_id)
+                else:
+                    await orig_flush(thread_id, incarnation)
             finally:
                 _invalidate_recovery_scopes(saver, thread_id)
 

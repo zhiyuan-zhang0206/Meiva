@@ -44,6 +44,7 @@ from base.cluster.dataplane.pg_tools import pg_tool
 from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR
 from base.deploy.schema.migrations import apply_pending_migrations, required_migration_set
+from base.deploy.schema.tests.migration_support import schema_sql_stamped_migration_names
 from base.host.db_authority.model import GATEWAY_GROUP, RUNNER_GROUP, Groups
 from base.paths import meiva_home
 from cli.commands.data_plane.bringup import prepare_memory_vectors
@@ -259,9 +260,11 @@ def test_authority_matches_owner_login_privileges_and_is_idempotent(plane: Plane
     after_birth = _snapshot(plane.admin_on(current), current)
     assert after_birth == _snapshot(plane.admin_on(legacy), legacy)
     assert _foreign_owned(plane.admin_on(current), current) == []
+    unstamped_forward = {marker.name for marker in FORWARD_MIGRATIONS} - set(
+        schema_sql_stamped_migration_names()
+    )
     assert _prepared_state(plane.admin_on(current)) == (
-        required_migration_set(migrations_dir=MIGRATIONS_DIR)
-        - {marker.name for marker in FORWARD_MIGRATIONS},
+        required_migration_set(migrations_dir=MIGRATIONS_DIR) - unstamped_forward,
         _vector_available(plane),
     )
 

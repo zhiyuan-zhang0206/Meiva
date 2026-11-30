@@ -32,6 +32,16 @@ import asyncio
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
+from random import Random
+from uuid import UUID
+
+from psycopg import OperationalError
+
+from agent.ownership.hosted import admit_hosted_runtime
+from base.clock.ids import new_uuid
+from base.db.protocols import AsyncPool, DatabaseLike
+from base.native_process.runtime_incarnation import RuntimeIncarnation
 
 
 class TurnAdmission:
@@ -131,3 +141,42 @@ class TurnAdmission:
             "admission_wait_seconds_total": round(self.wait_seconds_total, 1),
             "admission_wait_seconds_max": round(self.wait_seconds_max, 1),
         }
+
+
+class AdmissionAttempts:
+    def __init__(self, rng: Random, pool: AsyncPool, *, home: Path) -> None:
+        self._rng = rng
+        self._pool = pool
+        self._home = home
+        self._unresolved: dict[int, UUID] = {}
+
+    async def claim(
+        self,
+        agent_id: int,
+        machine: str,
+        owner: UUID,
+        *,
+        db: DatabaseLike,
+        resident: RuntimeIncarnation | None,
+    ) -> RuntimeIncarnation | None:
+        previous = self._unresolved.get(agent_id)
+        attempt_id = previous if previous is not None else new_uuid(self._rng)
+        try:
+            admitted = await admit_hosted_runtime(
+                self._pool,
+                agent_id,
+                machine,
+                owner,
+                db=db,
+                home=self._home,
+                resident=resident,
+                admission_attempt_id=attempt_id,
+                check_receipt=previous is not None,
+            )
+        except BlockingIOError:
+            return None
+        except (OperationalError, asyncio.CancelledError):
+            self._unresolved[agent_id] = attempt_id
+            raise
+        _ = self._unresolved.pop(agent_id, None)
+        return admitted

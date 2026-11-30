@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from threading import Event
 from typing import cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -187,8 +187,9 @@ async def test_hosts_require_current_ready_generation_to_consume_transfer_wake(
         assert not launches.exists()
         assert target.stats.turns_started == 0
         assert db_conn.execute(
-            "SELECT workspace_generation, runtime_owner FROM agents_meta WHERE id=%s", (agent_id,)
-        ).fetchone() == (transfer_id, None)
+            "SELECT workspace_generation, runtime_owner, write_lease_id FROM agents_meta WHERE id=%s",
+            (agent_id,),
+        ).fetchone() == (transfer_id, None, None)
 
         _ = marker.write_bytes(current_marker)
         if fault == "db_not_ready":
@@ -196,9 +197,12 @@ async def test_hosts_require_current_ready_generation_to_consume_transfer_wake(
         assert await target.pending_inbound_wakes() == [agent_id]
         await target.run_turn(agent_id)
         assert len(launches.read_text(encoding="utf-8").splitlines()) == 1
-        assert db_conn.execute(
-            "SELECT workspace_generation, runtime_owner FROM agents_meta WHERE id=%s", (agent_id,)
-        ).fetchone() == (transfer_id, target.runtime_owner)
+        admitted = db_conn.execute(
+            "SELECT workspace_generation, runtime_owner, write_lease_id FROM agents_meta WHERE id=%s",
+            (agent_id,),
+        ).fetchone()
+        assert admitted is not None and admitted[:2] == (transfer_id, target.runtime_owner)
+        assert isinstance(admitted[2], UUID)
     finally:
         await target.aclose()
         await source.aclose()

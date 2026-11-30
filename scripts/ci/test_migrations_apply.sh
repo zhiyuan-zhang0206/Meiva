@@ -298,8 +298,42 @@ fi
 rm -f "$BASELINE_DUMP" "$FULL_DUMP"
 echo "ok convergence: schema.sql == baseline + ordinary migrations net schema"
 
+echo "-> reconstruct a pre-lease schema for explicit forward apply"
+psql -d "$FULL_DB" -v ON_ERROR_STOP=1 -q <<'SQL'
+DROP TRIGGER agents_meta_clear_invalid_runtime_write_lease ON agents_meta;
+DROP FUNCTION clear_invalid_runtime_write_lease();
+ALTER TABLE agents_meta DROP COLUMN write_lease_id, DROP COLUMN runtime_activation_version;
+DELETE FROM schema_migrations WHERE name = '20261129T221343_runtime-write-lease';
+SQL
+"${MEIVA_MIGRATION_SMOKE_PYTHON:-python}" scripts/ci/migration_smoke.py --compatible "$FULL_DB"
 echo "-> explicit forward apply on the compatible schema"
 "${MEIVA_MIGRATION_SMOKE_PYTHON:-python}" scripts/ci/migration_smoke.py --expanded "$FULL_DB"
+
+echo "-> trigger smoke: a parked lease survives and a terminated lease is cleared"
+psql -d "$FULL_DB" -v ON_ERROR_STOP=1 -q <<'SQL'
+INSERT INTO agents (label) VALUES ('smoke-write-lease');
+INSERT INTO agents_meta (id, status, machine, runtime_owner, runtime_generation, write_lease_id,
+                         runtime_activation_version)
+    VALUES ((SELECT max(id) FROM agents), 'running', 'smoke-machine',
+            gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 1);
+DO $$
+DECLARE
+    agent bigint := (SELECT max(id) FROM agents);
+    lease uuid := (SELECT write_lease_id FROM agents_meta WHERE id = agent);
+BEGIN
+    UPDATE agents_meta SET status = 'idling' WHERE id = agent;
+    IF (SELECT write_lease_id FROM agents_meta WHERE id = agent) IS DISTINCT FROM lease THEN
+        RAISE EXCEPTION 'parking revoked the write lease';
+    END IF;
+    UPDATE agents_meta SET status = 'terminated', termination_source = 'user' WHERE id = agent;
+    IF (SELECT write_lease_id FROM agents_meta WHERE id = agent) IS NOT NULL THEN
+        RAISE EXCEPTION 'termination kept the write lease';
+    END IF;
+    IF (SELECT runtime_activation_version FROM agents_meta WHERE id = agent) IS DISTINCT FROM 1 THEN
+        RAISE EXCEPTION 'termination cleared the write activation';
+    END IF;
+END $$;
+SQL
 
 echo "-> transfer trigger smoke: claim, committed placement and runner admission"
 psql -d "$FULL_DB" -v ON_ERROR_STOP=1 <<'SQL'

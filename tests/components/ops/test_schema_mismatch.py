@@ -19,6 +19,7 @@ from base.api_contracts.status import MachineStatus, SchemaMismatchKind, SchemaM
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.db import Database
+from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS
 from base.deploy.schema.migration_errors import MigrationLayoutError
 from base.deploy.schema.migrations import applied_migration_names
 from cli.commands.cluster.plans.roster_table import schema_mismatch_banner
@@ -70,8 +71,8 @@ def _assert_status_is_visible(status: SchemaMismatchStatus) -> None:
 _EXTRA_MIGRATION = "99999999T999999_extra"
 
 
-def _newest_applied(conn: psycopg.Connection) -> str:
-    return max(applied_migration_names(conn))
+def _newest_applied_ordinary_migration(conn: psycopg.Connection) -> str:
+    return max(applied_migration_names(conn) - {marker.name for marker in FORWARD_MIGRATIONS})
 
 
 @pytest.mark.parametrize(
@@ -97,7 +98,8 @@ def test_status_and_cli_expose_current_diagnosis_only(
     with db_conn.transaction(force_rollback=True):
         if kind != "schema-ahead-of-code":
             db_conn.execute(
-                "DELETE FROM schema_migrations WHERE name = %s", (_newest_applied(db_conn),)
+                "DELETE FROM schema_migrations WHERE name = %s",
+                (_newest_applied_ordinary_migration(db_conn),),
             )
         if kind != "schema-behind-code":
             db_conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (_EXTRA_MIGRATION,))

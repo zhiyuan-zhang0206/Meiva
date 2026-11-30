@@ -47,6 +47,7 @@ from cli.commands.lifecycle.tests.scripted_root import UnitRow
 from cli.commands.lifecycle.tests.startup.start_harness import (
     STATUS_PATH,
     StartRun,
+    forget_newest_required_migration,
     gateway_listener,
 )
 
@@ -479,12 +480,7 @@ def test_a_live_schema_that_does_not_match_the_code_refuses_without_applying_mig
     start_run: StartRun, db_conn: psycopg.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     run = start_run
-    newest = db_conn.execute(
-        "SELECT name FROM schema_migrations ORDER BY name DESC LIMIT 1"
-    ).fetchone()
-    assert newest is not None
-    db_conn.execute("DELETE FROM schema_migrations WHERE name = %s", newest)
-    db_conn.commit()
+    newest = forget_newest_required_migration(db_conn)
     try:
         with gateway_listener() as gateway:
             run.declare(gateway=False, agent_runner=True, gateway_url=gateway.url)
@@ -498,11 +494,11 @@ def test_a_live_schema_that_does_not_match_the_code_refuses_without_applying_mig
         assert gateway.requests == [] and not run.serving_published
         assert [call for call in root.calls if call[0] != "status"] == []
         assert (
-            db_conn.execute("SELECT 1 FROM schema_migrations WHERE name = %s", newest).fetchone()
+            db_conn.execute("SELECT 1 FROM schema_migrations WHERE name = %s", (newest,)).fetchone()
             is None
         ), "a repeat start never applies a migration"
     finally:
-        db_conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", newest)
+        db_conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (newest,))
         db_conn.commit()
 
 
@@ -568,16 +564,6 @@ def test_a_source_file_written_before_the_root_launched_does_not_fail_the_start(
     assert run.runtime.loaded.source_digest != run.runtime.identity_now().source_digest
 
 
-def _forget_newest_migration(db_conn: psycopg.Connection) -> str:
-    newest = db_conn.execute(
-        "SELECT name FROM schema_migrations ORDER BY name DESC LIMIT 1"
-    ).fetchone()
-    assert newest is not None
-    db_conn.execute("DELETE FROM schema_migrations WHERE name = %s", newest)
-    db_conn.commit()
-    return str(newest[0])
-
-
 def _is_applied(db_conn: psycopg.Connection, name: str) -> bool:
     return (
         db_conn.execute("SELECT 1 FROM schema_migrations WHERE name = %s", (name,)).fetchone()
@@ -592,7 +578,7 @@ def test_a_gateways_live_start_refuses_migrations_while_a_database_service_runs(
     start_run: StartRun, db_conn: psycopg.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     run = start_run
-    forgotten = _forget_newest_migration(db_conn)
+    forgotten = forget_newest_required_migration(db_conn)
     try:
         run.declare(gateway=True, agent_runner=False, remote_plane=True)
         writer = next(spec.session for spec in run.roster(GATEWAY) if spec.requires_db)
@@ -620,7 +606,7 @@ def test_a_gateways_live_start_fails_when_the_migration_fails(
     start_run: StartRun, db_conn: psycopg.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     run = start_run
-    forgotten = _forget_newest_migration(db_conn)
+    forgotten = forget_newest_required_migration(db_conn)
     db_conn.execute(
         "INSERT INTO machine_units (machine_name, home, serve_gateway) "
         "VALUES ('rival-gateway', '/rival', true)"

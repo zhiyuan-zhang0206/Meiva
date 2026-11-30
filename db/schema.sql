@@ -147,6 +147,8 @@ CREATE TABLE agents_meta (
     recovery_halted_at         TIMESTAMPTZ,              -- cutoff for a fresh chat to retry; NULL on legacy halts
     runtime_generation UUID,
     runtime_owner UUID,
+    write_lease_id UUID,
+    runtime_activation_version INTEGER,
     last_admission_at TIMESTAMPTZ,  -- when the host last admitted a turn; NULL = never admitted (a fresh birth)
     last_launch_attempt_id UUID, -- rotated on explicit retry; fences delayed dispatch results
     last_launch_failure_reason TEXT CHECK (last_launch_failure_reason IN
@@ -166,6 +168,26 @@ CREATE TABLE agents_meta (
     autovacuum_vacuum_cost_limit = 1000,
     autovacuum_vacuum_cost_delay = 2
 );
+
+CREATE FUNCTION clear_invalid_runtime_write_lease() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.write_lease_id := NULL;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER agents_meta_clear_invalid_runtime_write_lease
+BEFORE UPDATE OF status, machine, runtime_owner, runtime_generation, harness ON agents_meta
+FOR EACH ROW
+WHEN (
+    OLD.write_lease_id IS NOT NULL AND (
+        NEW.status = 'terminated' OR NEW.machine IS DISTINCT FROM OLD.machine
+        OR NEW.runtime_owner IS DISTINCT FROM OLD.runtime_owner
+        OR NEW.runtime_generation IS DISTINCT FROM OLD.runtime_generation
+        OR NEW.harness IS DISTINCT FROM OLD.harness
+    )
+)
+EXECUTE FUNCTION clear_invalid_runtime_write_lease();
 
 -- Live roster scans exclude the retained terminated-agent history.
 CREATE INDEX agents_meta_live_roster_idx ON agents_meta (id) WHERE status <> 'terminated';
@@ -1604,6 +1626,7 @@ INSERT INTO schema_migrations (name) VALUES ('00000000T000000_baseline');
 
 -- Current reset anchor: the previous 8 migration names are folded into this schema.
 INSERT INTO schema_migrations (name) VALUES ('20261101T170000_schema-baseline');
+INSERT INTO schema_migrations (name) VALUES ('20261129T221343_runtime-write-lease');
 
 -- The eight deltas the 2026-11-01 reset folded into this file, stamped so a fresh
 -- database never replays them. Three of them also ship as post-baseline files: the

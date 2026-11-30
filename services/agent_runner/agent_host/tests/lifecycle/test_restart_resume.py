@@ -12,14 +12,27 @@ from collections.abc import Callable
 from uuid import uuid4
 
 import psutil
+import pytest
 from langchain_core.messages import BaseMessage, ToolMessage
+from psycopg import OperationalError
 
 from agent.db import claim_inbound_batch
 from agent.ownership.hosted import admit_hosted_runtime
+from base.agents.context import MeivaContext
 from base.agents.incarnation.restart_transition import RestartTransition
+from base.agents.incarnation.workspace_generation import lock_workspace_generation_marker
+from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
+from base.db.tests.lost_ack import AsyncLostAckPool
 from base.log.tests.log_records import LogRecords
 from base.native_process.stop_timing import INTERRUPT_POLL_S
+from services.agent_runner.agent_host.invocation import (
+    InvocationHooks,
+    PendingWorkResult,
+    TurnCheckpoints,
+    finish_completed_invocation,
+)
+from services.agent_runner.agent_host.scheduling.admission import AdmissionAttempts
 from services.agent_runner.agent_host.tests.lifecycle.restart_cluster import Cluster
 from services.agent_runner.agent_host.tests.lifecycle.restart_cluster import cluster as cluster
 from services.agent_runner.agent_host.tests.lifecycle.scripted_model import Script, Step
@@ -220,6 +233,76 @@ async def test_the_host_wakes_the_resumed_turn_without_waiting_for_a_scan(
     assert not any("half a sentence" in str(m.content) for m in messages)
     assert sum("while your turn was unfinished" in str(m.content) for m in script.histories[1]) == 1
     await host.close()
+
+
+async def test_host_admission_preserves_attempt_after_commit_and_readback_disconnect(
+    cluster: Cluster,
+) -> None:
+    agent_id, _ = cluster.spawn(chat=None)
+    host = await cluster.host()
+    faults = AsyncLostAckPool(cluster.pool, fail_readback=True)
+    host.host._admission_attempts = AdmissionAttempts(seeded_rng(), faults, home=host.host._home)
+    try:
+        with pytest.raises(OperationalError, match="receipt connection temporarily unavailable"):
+            _ = await host.host._claim_runtime(agent_id, "same-wake")
+        assert faults.lost and faults.readback_failed
+        with cluster.conn.transaction():
+            before = cluster.conn.execute(
+                "SELECT write_lease_id FROM agents_meta WHERE id=%s", (agent_id,)
+            ).fetchone()
+        with lock_workspace_generation_marker(home=host.host._home, agent_id=agent_id):
+            assert await host.host._claim_runtime(agent_id, "same-wake") is None
+        retry = await host.host._claim_runtime(agent_id, "same-wake")
+        assert retry is not None and retry.write_lease is not None
+        assert before == (retry.write_lease.id,)
+        with cluster.conn.transaction():
+            assert cluster.conn.execute(
+                "SELECT count(*) FROM audit_events WHERE agent_id=%s AND event_name='status_change' "
+                "AND attributes ? 'admission_attempt_id'",
+                (agent_id,),
+            ).fetchone() == (1,)
+    finally:
+        await host.close()
+
+
+@pytest.mark.parametrize("fail_readback", [False, True])
+async def test_committed_restart_with_lost_ack_still_schedules_inline_resume(
+    cluster: Cluster, tmp_path: pathlib.Path, fail_readback: bool
+) -> None:
+    agent_id, _ = cluster.spawn(chat=None, steps=[Step(text="resumed")])
+    incarnation = await admit_hosted_runtime(
+        cluster.pool, agent_id, cluster.machine.name(), uuid4(), db=cluster.database
+    )
+    assert incarnation is not None
+    _ = cluster.send(agent_id, "", kind="restart")
+    assert await claim_inbound_batch(cluster.pool, agent_id, incarnation=incarnation)
+    host = await cluster.host()
+    wake: list[int] = []
+    faults = AsyncLostAckPool(cluster.pool, fail_readback=fail_readback)
+    try:
+        outcome = await finish_completed_invocation(
+            faults,
+            TurnCheckpoints(host.checkpointer, host.host._graph),
+            agent_id,
+            MeivaContext(original_incarnation=incarnation),
+            PendingWorkResult(
+                {"exit_requested": False, "restart_requested": True, "halted": False},
+                checkpoint_flushed=True,
+                trace_attached=True,
+            ),
+            InvocationHooks(
+                drop_agent=host.host.drop_agent,
+                wake_resumed=wake.append,
+                home=tmp_path,
+                bus=cluster.bus,
+            ),
+        )
+    finally:
+        await host.close()
+    assert faults.lost and faults.readback_failed == fail_readback
+    assert outcome is not None and not outcome.exited
+    assert wake == [agent_id]
+    assert len(_notes(cluster, agent_id)) == 1
 
 
 # meiva:note

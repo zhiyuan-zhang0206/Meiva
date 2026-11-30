@@ -30,6 +30,8 @@ def _reject_reserved_payload(payload: dict[str, object] | None) -> None:
         return
     if "lifecycle_result" in payload:
         raise ValueError("lifecycle_result is reserved for verified command settlement")
+    if "lifecycle_receipt" in payload:
+        raise ValueError("lifecycle_receipt is reserved for hosted command settlement")
     if "launch_attempts" in payload:
         raise ValueError("launch_attempts is reserved for controller authorization")
     if "resurrection_retry" in payload:

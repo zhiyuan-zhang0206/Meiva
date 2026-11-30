@@ -27,10 +27,14 @@ from psycopg.rows import DictRow
 from psycopg_pool import AsyncConnectionPool
 
 from base.agents.history.checkpoint_postgres_walks import HistoryAsyncPostgresSaver
-from base.db.rows import aquery_one
+from base.agents.history.delta_read_compat import (
+    bind_checkpoint_incarnation,
+    checkpoint_incarnation,
+)
+from base.agents.incarnation.write_lease import lock_owner, lock_runtime_writer
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_mapping, object_of
-from base.native_process.runtime_incarnation import StaleIncarnationError
+from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 
 # meiva:note
 # Default 64 MiB byte cap mirrors `DaemonSettings.host_checkpoint_blob_cache_mb` (32 warm agents x ~2 MiB).
@@ -301,13 +305,6 @@ def _is_dict_row_pool(
     return True
 
 
-@dataclass(frozen=True)
-class _OwnerRow:
-    machine: str
-    runtime_owner: UUID | None
-    status: str
-
-
 def _thread_id(config: RunnableConfig) -> str:
     configurable = config.get("configurable", {})
     thread_id = object_of(configurable.get, "thread_id", "")
@@ -334,9 +331,6 @@ def _check_row_ownership(
         if for_delete:
             return
         raise StaleIncarnationError(f"cannot write checkpoint for terminated agent {agent_id}")
-
-    if db_status == "held":
-        return
 
     if db_owner is not None:
         if db_owner != expected_owner:
@@ -539,33 +533,43 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
         thread_id: str,
         *,
         for_delete: bool = False,
+        incarnation: RuntimeIncarnation | None = None,
     ) -> None:
-        if self._expected_owner is None:
+        if incarnation is not None:
+            if str(incarnation.agent_id) != thread_id:
+                raise StaleIncarnationError(
+                    f"checkpoint write targets a different thread: {thread_id}"
+                )
+            _ = await lock_runtime_writer(conn, incarnation)
             return
 
         try:
             agent_id = int(thread_id)
-        except (ValueError, TypeError):
+        except ValueError:
             return
-
-        row = await aquery_one(
-            conn,
-            _OwnerRow,
-            "SELECT machine, runtime_owner, status FROM agents_meta WHERE id = %s FOR SHARE",
-            (agent_id,),
-        )
+        row = await lock_owner(conn, agent_id)
         if row is None:
+            return
+        if row.status == "held":
+            raise StaleIncarnationError(f"cannot write checkpoint for held agent {agent_id}")
+        if row.requires_lease and not (for_delete and row.status == "terminated"):
+            raise StaleIncarnationError(f"agent {agent_id} requires its original write lease")
+        if self._expected_owner is None:
             return
 
         _check_row_ownership(
             agent_id,
             row.machine,
-            row.runtime_owner,
+            row.owner,
             row.status,
             expected_owner=self._expected_owner,
             expected_machine=self._machine,
             for_delete=for_delete,
         )
+
+    async def verify_incarnation(self, incarnation: RuntimeIncarnation) -> None:
+        async with self._pool.connection() as conn, conn.transaction():
+            _ = await lock_runtime_writer(conn, incarnation)
 
     async def aput(
         self,
@@ -584,7 +588,9 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
         configurable = config.get("configurable", {})
         thread_id = _thread_id(config)
         parent = configurable.get("checkpoint_id")
+        incarnation = checkpoint_incarnation(config)
         async with self._pool.connection() as conn, conn.transaction():
+            await self._verify_owner(conn, thread_id, incarnation=incarnation)
             if parent is not None:
                 async with conn.cursor() as cur:
                     await cur.execute(
@@ -599,8 +605,7 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
                         )
             lease = AsyncPostgresSaver(conn=conn, serde=self.serde)
             saved_config = await lease.aput(config, checkpoint, metadata, new_versions)
-            await self._verify_owner(conn, thread_id)
-            return saved_config
+            return bind_checkpoint_incarnation(saved_config, incarnation)
 
     async def aput_writes(
         self,
@@ -611,9 +616,9 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
     ) -> None:
         thread_id = _thread_id(config)
         async with self._pool.connection() as conn, conn.transaction():
+            await self._verify_owner(conn, thread_id, incarnation=checkpoint_incarnation(config))
             lease = AsyncPostgresSaver(conn=conn, serde=self.serde)
             await lease.aput_writes(config, writes, task_id, task_path)
-            await self._verify_owner(conn, thread_id)
 
     async def adelete_thread(self, thread_id: str) -> None:
         self._blob_cache.drop_thread(thread_id)
