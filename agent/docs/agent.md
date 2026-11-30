@@ -32,7 +32,7 @@ Overview of the Agent subsystem.
     before a graceful termination applies, or at once for force (swept again when the host observes the force
     quiescent) / an already-terminated agent — so none of them can wake it again; the response's
     `shell_sessions` reports it.
-  - **heartbeat** — check-in for an idle agent; claim appends a system note unless a permanent-provider circuit breaker is open, in which case the heartbeat is consumed without growing the LLM context.
+  - **heartbeat** — historical idle check-in kind. The inbox and timeline can still read stored rows.
 
 ## Sub-concepts
 

@@ -30,7 +30,6 @@ class AgentRow:
     started_at: datetime | None    # process start time
     last_active_at: datetime       # last activity time
     pid: int | None                # OS process ID
-    heartbeat_paused_until: datetime | None
 ```
 
 ### `AgentStatus` Enum

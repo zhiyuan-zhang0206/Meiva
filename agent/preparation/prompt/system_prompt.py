@@ -403,7 +403,7 @@ def _long_running_operation_section(_inputs: SectionInputs) -> str:
         "- **Save overhead, complete the work.** Reduce redundant checks, "
         "unnecessary wakes, and repeated context, while preserving required "
         "verification, instruction delivery, deadlines, and timely response.\n\n"
-        "For waiting, heartbeat pauses, monitor recovery, and persistence "
+        "For waiting, monitor recovery, and persistence "
         "procedures, load the meiva-being-a-long-running-agent skill when available."
     )
 

@@ -56,7 +56,6 @@ _FULL_COLS = (
     "COALESCE(a.last_active_at, a.spawned_at) AS last_active_at, "
     "COALESCE(im.last_inbound_at, a.spawned_at) AS last_inbound_at, "
     "t.label, a.machine, "
-    "a.heartbeat_paused_until, "
     "a.liveness_state, a.last_probe_at, "
     "COALESCE("
     "(SELECT json_agg(json_build_object("
@@ -162,7 +161,6 @@ class AgentSnapshot(BaseModel):
     observation: AgentObservation | None = None
     questions_awaiting_response: list[OpenQuestion]
     has_unread_user_messages: bool
-    heartbeat_paused_until: datetime | None
     # meiva:note
     # How the agent's external harness session ended (task #5616): None while it runs
     # or when nothing was ever recorded — the built-in meiva loop has no CLI child and
@@ -309,7 +307,6 @@ class _SnapshotRow:
     last_inbound_at: datetime
     label: str | None
     machine: str
-    heartbeat_paused_until: datetime | None
     liveness_state: str
     last_probe_at: datetime | None
     questions_awaiting_response: object
@@ -362,7 +359,6 @@ def _row_to_snapshot(
             "last_inbound_at": row.last_inbound_at,
             "label": row.label,
             "machine": row.machine,
-            "heartbeat_paused_until": row.heartbeat_paused_until,
             "liveness_state": row.liveness_state,
             "last_probe_at": row.last_probe_at,
             "questions_awaiting_response": row.questions_awaiting_response,

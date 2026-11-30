@@ -2,10 +2,6 @@
 
 `/api/agents/{id}/inspect/statistics` + `/inspect/live` + `/neighbors` — per-agent LLM cost/token usage + neighbor graph.
 
-The live inspector's heartbeat block — the four display states (a pause, a queued wake,
-a projected check-in, nothing) and the daemon predicate each one mirrors — has its own
-node: [Inspector heartbeat projection](heartbeat.md).
-
 Statistics read LLM usage and price snapshots from the Postgres usage ledger.
 The response carries API list-price USD, virtual subscription USD, calls without
 a price and incomplete usage reports. Cache-hit rates divide reported cache

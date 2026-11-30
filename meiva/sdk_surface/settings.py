@@ -164,10 +164,6 @@ def agent_setting(name: Literal["llm_model"]) -> str: ...
 
 
 @overload
-def agent_setting(name: Literal["heartbeat_pause_max_seconds"]) -> float: ...
-
-
-@overload
 def agent_setting(name: str) -> object: ...
 
 

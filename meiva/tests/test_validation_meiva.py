@@ -159,9 +159,3 @@ class TestSelfEntries:
 
         with pytest.raises(TypeError, match="summary must be a string"):
             self_mod.compact(("a", "b"))  # pyright: ignore[reportArgumentType]
-
-    def test_pause_heartbeat_duration_never_unwraps(self) -> None:
-        from meiva import self as self_mod
-
-        with pytest.raises(TypeError, match="duration must be"):
-            self_mod.pause_heartbeat(("1800",))  # pyright: ignore[reportArgumentType]

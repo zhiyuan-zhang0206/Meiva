@@ -229,7 +229,6 @@ export function liveFixture(overrides: Partial<AgentInspectLive> = {}): AgentIns
     ],
     schedules: [],
     config_overlay: { llm_model: "claude-opus-4-8", auto_compact_fraction: 0.7 },
-    heartbeat: { interval_s: 300, next_at: null, paused_until: null, heartbeat_pending: false, last_pause: null },
     spawned_at: "2026-06-14T12:00:00Z",
     ...overrides,
   };
@@ -255,7 +254,6 @@ export function rosterFixture(overrides: Partial<WireAgentCard> = {}): AgentRost
       observation: { runtime_owner: "unknown" },
       has_pending_question: false,
       has_unread_user_messages: false,
-      heartbeat_paused_until: null,
       ...overrides,
     })],
     ancestors: [],

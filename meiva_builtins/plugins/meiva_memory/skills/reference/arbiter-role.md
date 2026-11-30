@@ -337,7 +337,6 @@ As a long-running agent:
 - **Never terminate** — this is a long-term role, not a one-off task
 - **Rely on the built-in `memory-arbiter` schedule** (`04:00` Dream consolidation and `07:00` health check) rather than ad-hoc polling loops
 - **Persist state before compaction** — write current progress to workspace files
-- **Heartbeat pause** — when waiting for the scheduled trigger, call `meiva.self.pause_heartbeat()`
 
 ## First-Time Startup
 

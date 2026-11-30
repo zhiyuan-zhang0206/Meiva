@@ -126,7 +126,6 @@ export function makeAgent(overrides: Partial<AgentRow>): AgentRow {
     llm_model: null, reasoning_effort: null,
     has_pending_question: false,
     has_unread_user_messages: false,
-    heartbeat_paused_until: null,
     liveness_state: "online",
     ...overrides,
   };
