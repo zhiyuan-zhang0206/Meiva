@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from hashlib import sha256
-from io import BufferedReader, RawIOBase
+from io import BufferedReader, FileIO, RawIOBase
 from os import fstat
 from pathlib import Path
 from typing import override
@@ -60,6 +60,7 @@ class Block:
     rows: tuple[FileRow, ...]
     file_id: tuple[int, int] | None = None
     matches_prefix: bool = False
+    unavailable_offsets: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,9 +104,9 @@ class RecordFile:
     def sealed_rows(
         self, floor: int, end: int, *, anchors: tuple[str, str] | None = None
     ) -> Block | None:
-        if end - floor > MAX_BLOCK_BYTES:
-            raise RecordReadBudgetError("The sealed record extent exceeds the read budget")
         low = max(0, floor - 1)
+        if end - low > MAX_BLOCK_BYTES:
+            raise RecordReadBudgetError("The sealed record extent exceeds the read budget")
         data = self._sealed_bytes(low, end)
         if floor:
             if data[:1] != b"\n":
@@ -118,7 +119,8 @@ class RecordFile:
         return Block(floor, end, _file_rows(floor, data))
 
     def _sealed_bytes(self, low: int, end: int) -> bytes:
-        return self._read(low, end)
+        with self._path.open("rb", buffering=0) as handle:
+            return self._read_from(handle, low, end)
 
     def enrich_sealed_rows(self, block: Block) -> Block:
         return block
@@ -230,7 +232,7 @@ class RecordFile:
         with self._path.open("rb") as handle:
             return self._read_from(handle, low, end)
 
-    def _read_from(self, handle: BufferedReader, low: int, end: int) -> bytes:
+    def _read_from(self, handle: BufferedReader | FileIO, low: int, end: int) -> bytes:
         if self._read_budget is not None and self.bytes_read + end - low > self._read_budget:
             raise RecordReadBudgetError("The record reading window exceeds its byte budget")
         _ = handle.seek(low)

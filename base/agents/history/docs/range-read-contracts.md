@@ -38,8 +38,12 @@ idempotent result storage. Record and inbox reads do not settle activity.
 Record batches verify the binding revision, placement, epoch, fork floor and
 B4 start/end anchors using short read-only transactions. Between those checks
 they decode a single bounded row interval and project with the cold reader.
-Plain and compressed rolls use logical JSONL byte offsets. For compressed rolls,
-the read budget includes decoding to the sealed end. Missing or changed source
+Plain and compressed rolls use logical JSONL byte offsets. The read budget
+includes the preceding boundary byte for a nonzero plain-file floor and decoding
+to the sealed end for compressed rolls. Antigravity reconciles pending inputs
+against the verified interval. A corrupt input ledger makes its input bodies
+pending while verified replies remain readable. Timing is included when its
+sidecar matches the current record version exactly. Missing or changed source
 proof preserves the sequence and source key with an unavailable body state.
 Oversized proof intervals report budget exhaustion. An archived binding requires
 its corresponding local session record to remain resolvable.

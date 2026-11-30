@@ -254,8 +254,9 @@ def read_sealed_record_bodies(
     if block is None or not block.rows:
         return {}
     rows_by_start = {row.offset: row for row in block.rows}
+    enriched = file.enrich_sealed_rows(block)
     projected = _items_of(
-        file.enrich_sealed_rows(block).rows,
+        enriched.rows,
         harness=batch.harness,
         tail=True,
         complete_only=True,
@@ -269,6 +270,8 @@ def read_sealed_record_bodies(
     items = {item.item.item_id: item.item for item in projected.items}
     matched: dict[str, TimelineItem] = {}
     for locator in batch.locators:
+        if locator.start in enriched.unavailable_offsets:
+            continue
         row = rows_by_start.get(locator.start)
         if row is None or row.end != locator.end or anchor_digest(row.row) != locator.anchor:
             continue

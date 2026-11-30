@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -645,30 +645,7 @@ def test_record_body_batch_reads_the_same_anchor_or_keeps_its_identity(
     end = file.complete_end()
     row = file.row_at(offset)
     assert row is not None
-    sealed = file.sealed_rows(0, end)
-    assert sealed is not None
-    start_anchor = sha256(b"").hexdigest()
-    seal_anchor = extend_jsonl_anchor(start_anchor, path.read_bytes()[:end])
-    binding = uuid4()
-    _ = db_conn.execute(
-        "INSERT INTO agent_harness_epochs (agent_id,seq,harness,session_id,switched_by) "
-        "VALUES (%s,0,'claude_code',%s,'birth')",
-        (agent, SESSION),
-    )
-    _ = db_conn.execute(
-        "INSERT INTO runtime_record_bindings "
-        "(binding_id,agent_id,epoch,session_id,harness,machine,placement_revision,process_generation,state) "
-        "VALUES (%s,%s,0,%s,'claude_code','runner',1,1,'active')",
-        (binding, agent, SESSION),
-    )
-    _ = db_conn.execute(
-        "INSERT INTO runtime_source_watermarks "
-        "(binding_id,source_kind,source_identity,locator,record_revision,epoch_start,legacy_settled_cut,"
-        "handoff_end,start_anchor_digest,handoff_anchor_digest,complete_position,ordinal,anchor_digest,seal_id) "
-        "VALUES (%s,'record',%s,%s,'r1',0,0,0,%s,%s,%s,1,%s,%s)",
-        (binding, SESSION, str(path), start_anchor, start_anchor, end, seal_anchor, uuid4()),
-    )
-    db_conn.commit()
+    binding, seal_anchor = _seal_record(db_conn, agent, "claude_code", path, end)
     seq = "9007199254740993"
     key = source_key(agent, SESSION, item.item_id, "reply")
     locator = {
@@ -719,3 +696,101 @@ def _change_bound_record(path: Path, mismatch: str | None, *, offset: int, row_e
         )
     if mismatch == "missing":
         path.unlink()
+
+
+def _seal_record(
+    db_conn: psycopg.Connection, agent: int, harness: str, path: Path, end: int
+) -> tuple[UUID, str]:
+    start_anchor = sha256(b"").hexdigest()
+    seal_anchor = extend_jsonl_anchor(start_anchor, path.read_bytes()[:end])
+    binding = uuid4()
+    _ = db_conn.execute(
+        "INSERT INTO agent_harness_epochs (agent_id,seq,harness,session_id,switched_by) "
+        "VALUES (%s,0,%s,%s,'birth')",
+        (agent, harness, SESSION),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO runtime_record_bindings "
+        "(binding_id,agent_id,epoch,session_id,harness,machine,placement_revision,process_generation,state) "
+        "VALUES (%s,%s,0,%s,%s,'runner',1,1,'active')",
+        (binding, agent, SESSION, harness),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO runtime_source_watermarks "
+        "(binding_id,source_kind,source_identity,locator,record_revision,epoch_start,legacy_settled_cut,"
+        "handoff_end,start_anchor_digest,handoff_anchor_digest,complete_position,ordinal,anchor_digest,seal_id) "
+        "VALUES (%s,'record',%s,%s,'r1',0,0,0,%s,%s,%s,1,%s,%s)",
+        (binding, SESSION, str(path), start_anchor, start_anchor, end, seal_anchor, uuid4()),
+    )
+    db_conn.commit()
+    return binding, seal_anchor
+
+
+def test_agy_body_batch_preserves_input_identity_and_healthy_reply_when_ledger_is_corrupt(
+    tmp_path: Path, db_conn: psycopg.Connection, pool: ConnectionPool
+) -> None:
+    agent = create_agent(db_conn)
+    at = "2026-11-12T08:57:00Z"
+    inbound = _claimed(db_conn, agent, "hello", "input")
+    home = _agy_record(tmp_path, agent, [_sent("input", "hello", at), _planner("world", at)])
+    [path] = (tmp_path / ".gemini").glob("**/transcript_full.jsonl")
+    end = path.stat().st_size
+    binding, seal_anchor = _seal_record(db_conn, agent, "antigravity", path, end)
+    sealed = RecordFile(path).sealed_rows(0, end)
+    assert sealed is not None
+    locators = [
+        {
+            "seq": str(index),
+            "source_key": source_key(agent, SESSION, f"h{row.offset}.0", kind),
+            "start": row.offset,
+            "end": row.end,
+            "block": 0,
+            "anchor": anchor_digest(row.row),
+        }
+        for index, (row, kind) in enumerate(zip(sealed.rows, ("input", "reply"), strict=True), 1)
+    ]
+    request = _request(
+        agent,
+        harness="antigravity",
+        body_batch={
+            "wire_version": 1,
+            "agent_id": agent,
+            "epoch": 0,
+            "harness": "antigravity",
+            "session_id": SESSION,
+            "binding_id": binding,
+            "binding_revision": 0,
+            "placement_revision": 1,
+            "record_revision": "r1",
+            "floor": 0,
+            "sealed_end": end,
+            "seal_anchor": seal_anchor,
+            "locators": locators,
+        },
+    )
+
+    def read():
+        return read_harness_body_batch(
+            request,
+            pool=pool,
+            home=home,
+            environ={"HOME": str(tmp_path)},
+            machine="runner",
+            unread=UnreadRows(),
+        ).bodies
+
+    original, reply = read()
+    assert original.item is not None and original.item.inbound_id == inbound
+    assert reply.item is not None and reply.item.payload == "world"
+
+    ledger = inputs_path(path)
+    saved = ledger.read_bytes()
+    for corrupt in (b"invalid JSON\n", b"{}\n", b"\xff\n"):
+        _ = ledger.write_bytes(saved + corrupt)
+        pending, healthy = read()
+        assert pending.body_state is RuntimeBodyState.REVISION_PENDING
+        assert pending.item is None
+        assert (pending.seq, pending.source_key) == (original.seq, original.source_key)
+        assert healthy == reply
+    _ = ledger.write_bytes(saved)
+    assert read() == (original, reply)
