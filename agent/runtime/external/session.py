@@ -11,6 +11,11 @@ from agent.preparation.external import (
     activate_external_preparation,
 )
 from agent.runtime.control import ModelInterruptedError
+from agent.runtime.external.auth_retirement import (
+    auth_allows_foreground,
+    begin_auth_retirement,
+    finish_auth_retirement,
+)
 from agent.runtime.external.harness_inbox import restart_owed, settle_stale_interrupts
 from agent.runtime.external.harness_interrupt import (
     HarnessTimeline,
@@ -22,6 +27,7 @@ from agent.runtime.external.harness_read_sink import ReadTimelineSink
 from agent.runtime.external.harness_run import ForegroundRun
 from agent.runtime.external.lost_turn import report_lost_turn
 from agent.runtime.external.output_evidence import output_evidence
+from agent.runtime.external.stop import recover_external_stops
 from agent.runtime.external.turn_input import ForegroundInput
 from base.agents.context import MeivaContext
 from base.agents.history.transcript_timeline.record.harness import (
@@ -37,6 +43,7 @@ from base.agents.recovery.breaker import (
 )
 from base.events.live.publisher import AgentEventPublisher
 from base.lm.harness import (
+    HarnessBridge,
     HarnessClosedError,
     HarnessSetupError,
     HarnessTurnFaultedError,
@@ -163,8 +170,17 @@ async def _settle_halted_turn(
     reason: str,
 ) -> HarnessTurnHaltedError:
     turn_id = exc.turn_id if isinstance(exc, HarnessTurnFaultedError) else None
+    keep_session = (
+        reason == HALT_REASON_QUOTA_EXHAUSTED
+        and isinstance(exc, HarnessTurnFaultedError)
+        and exc.outcome is not None
+        and not exc.retire_session
+    )
     settlement = await run.settle_halted_turn(
-        turn_id=turn_id, reason=reason, record_breaker=reason != HALT_REASON_HARNESS_AUTH
+        turn_id=turn_id,
+        reason=reason,
+        record_breaker=reason != HALT_REASON_HARNESS_AUTH,
+        keep_session=keep_session,
     )
     if settlement.answered_in_record:
         projector.post(projector.sink.finish)
@@ -217,16 +233,22 @@ async def _finish_harness_abort(
 ) -> HarnessTurnHaltedError | None:
     halt_reason = _halt_reason(exc)
     auth_failure = run.hosted and _authentication_rejected(exc)
+    auth_target = None
     if auth_failure:
         halt_reason = HALT_REASON_HARNESS_AUTH
-        await run.record_halt(reason=halt_reason)
+        if isinstance(bridge, HarnessBridge) and isinstance(exc, HarnessTurnFaultedError):
+            auth_target = await begin_auth_retirement(ctx, agent_id, bridge, exc.turn_id)
+        else:
+            await run.record_halt(reason=halt_reason)
     if not isinstance(exc, HarnessTurnFaultedError) or exc.retire_session:
         reason = (
             exc.retire_reason
             if isinstance(exc, HarnessTurnFaultedError) and exc.retire_reason
             else "session unavailable"
         )
-        _ = await _retire_failed_session(bridge, reason=reason)
+        closed = await _retire_failed_session(bridge, reason=reason)
+        if auth_target is not None and isinstance(bridge, HarnessBridge):
+            await finish_auth_retirement(ctx, agent_id, auth_target, bridge, closed=closed)
     if halt_reason is not None and not run.protocol.has_delivered_output:
         return await _settle_halted_turn(ctx, agent_id, bridge, projector, run, exc, halt_reason)
 
@@ -295,6 +317,12 @@ async def _settle_exit_cut(
     return ExternalTurnResult(run.protocol.non_human_wake, [], InterruptReason.RESTART)
 
 
+async def external_foreground_allowed(ctx: MeivaContext, agent_id: int) -> bool:
+    return await recover_external_stops(ctx, agent_id) and await auth_allows_foreground(
+        ctx, agent_id
+    )
+
+
 async def run_external_turn(
     state: ForegroundInput,
     ctx: MeivaContext,
@@ -354,13 +382,18 @@ async def _retire_for_clean_exit(
     if not isinstance(exc, HarnessClosedError) or _is_quota_exhaustion(exc):
         return False
     end = exc.stream_end
-    if end is not None and end.reason is not StreamEndReason.CLEAN_EOF:
+    if (
+        end is None
+        or end.reason is not StreamEndReason.CLEAN_EOF
+        or end.generation <= 0
+        or end.generation != bridge.generation
+        or end.exit_code != 0
+        or not run.settled_for_background_exit(end.parked_turn_id)
+    ):
         return False
-    if not run.settled_for_background_exit(end.parked_turn_id if end else None):
-        return False
-    if not await _retire_failed_session(bridge, reason="session unavailable"):
-        return False
-    return not run.fg.turns or bridge.exit_code == 0
+    return (
+        await _retire_failed_session(bridge, reason="session unavailable") and bridge.exit_code == 0
+    )
 
 
 async def _run_foreground(
@@ -371,7 +404,15 @@ async def _run_foreground(
     run: ForegroundRun,
 ) -> ExternalTurnResult:
     try:
-        cancellation = await await_foreground(ctx, agent_id, bridge, projector, run.execute)
+        cancellation = await await_foreground(
+            ctx,
+            agent_id,
+            bridge,
+            projector,
+            run.execute,
+            foreground_turn=run.stop_foreground if run.hosted else None,
+            terminal_turn=run.terminal_turn if run.hosted else None,
+        )
     except ModelInterruptedError as exc:
         await run.retire_unconfirmed()
         projector.post(partial(projector.sink.finish, interrupted=True))
@@ -419,8 +460,6 @@ async def _run_foreground(
     projector.post(partial(projector.sink.finish, interrupted=run.interrupted))
     if run.interrupted:
         projector.post_terminal(partial(announce_interrupt, ctx, agent_id))
-    if cancellation is not None and cancellation.remaining and run.hosted:
-        await bridge.retire(reason="interrupted foreground left residual processes")
     return ExternalTurnResult(
         run.protocol.non_human_wake, run.pending_inputs(), cancellation=cancellation
     )

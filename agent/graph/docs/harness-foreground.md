@@ -244,3 +244,16 @@ All external harnesses read their timelines directly from the CLI's record
 `inbound_messages` (`commit_handed`, `commit_reconciled`); no database timeline rows are written. Synthetic
 inputs that no inbox row names (a context reset, a recovery note, a visibility correction) are sent to the CLI
 without appearing as standalone user rows on the timeline.
+
+A hosted foreground reply covers the input cohort named by its opening turn
+and observed in context. An unanchored reply arriving after another input
+joins that turn preserves the last proven answered watermark. A provider can
+bind such a reply to explicit in-context input keys and the original process
+generation. An older generation's watermark and EOF observations are ignored.
+
+The interrupt watcher claims the original command and records its target
+before requesting a provider stop. The command completes on a matching terminal
+with an observed, settled foreground tree, or on proven isolation. A pending
+isolation check survives owner handoff. Cancel reports retain process identities
+and sweep results with command lines removed. Nonzero exits and unknown stream
+end causes are recorded as failures even after an interrupted terminal.

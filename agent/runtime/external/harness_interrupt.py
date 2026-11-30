@@ -9,11 +9,13 @@ import asyncio
 from collections import deque
 from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Coroutine, Sequence
 from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
 from functools import partial
 from inspect import isawaitable
 from typing import Protocol
 
 from agent.runtime.control import interruptible_model, subscribe_interrupt
+from agent.runtime.external.stop import ExternalStop, record_stop, request_stop
 from base.agents.context import MeivaContext
 from base.agents.messages.inbound import InterruptScope
 from base.events.live.projection import Cancelled
@@ -22,6 +24,7 @@ from base.lm.harness import (
     ForegroundIdleReporting,
     ForegroundStallProof,
     ForegroundStallReporting,
+    HarnessBridge,
 )
 from base.lm.harness.cancel import CancelReport
 from base.lm.harness.engine import HarnessTurn, TurnEngine
@@ -246,12 +249,21 @@ async def _probe_until_changed[T](
     return sample.result()
 
 
+@dataclass(slots=True)
+class _DispatchedStop:
+    report: CancelReport | None = None
+    target: ExternalStop | None = None
+
+
 async def await_foreground(
     ctx: MeivaContext,
     agent_id: int,
     bridge: TurnEngine,
     projector: TimelineNotifications,
     execute: Callable[[], Awaitable[None]],
+    *,
+    foreground_turn: Callable[[], str | None] | None = None,
+    terminal_turn: Callable[[str], bool | None] | None = None,
 ) -> CancelReport | None:
     resources = ctx.hosted_resources
     async with (
@@ -262,12 +274,30 @@ async def await_foreground(
             ctx.ops_pool, agent_id, resources=resources, scope=InterruptScope.FOREGROUND
         ) as interrupt,
     ):
-        report: CancelReport | None = None
+        dispatch = _DispatchedStop()
 
         async def request_interrupt() -> None:
-            nonlocal report
-            observed, error = await interrupt_engine(agent_id, bridge)
-            report = observed
+            if foreground_turn is not None and interrupt.command_id is not None:
+                turn_id, generation = foreground_turn(), bridge.generation
+                session_id = bridge.session_id if isinstance(bridge, HarnessBridge) else None
+                dispatch.target = await request_stop(
+                    ctx, agent_id, interrupt.command_id, turn_id, generation, session_id
+                )
+                if dispatch.target is None:
+                    return
+                if generation == 0:
+                    await record_stop(
+                        ctx, agent_id, dispatch.target, state="target_gone", report=None
+                    )
+                    return
+            dispatch.report, error = await interrupt_engine(
+                agent_id, bridge, target=dispatch.target
+            )
+            if dispatch.target is not None:
+                await record_stop(
+                    ctx, agent_id, dispatch.target, state="unknown", report=dispatch.report
+                )
+
             if error:
                 projector.post(
                     partial(
@@ -280,10 +310,43 @@ async def await_foreground(
         async def go() -> None:
             await _with_interrupt(execute, interrupt, request_interrupt, agent_id)
 
-        await interruptible_model(
-            _ticking(ctx.turn_progress.mark, agent_id, go(), projector), lifecycle
-        )
-        return report
+        try:
+            await interruptible_model(
+                _ticking(ctx.turn_progress.mark, agent_id, go(), projector), lifecycle
+            )
+        finally:
+            if dispatch.target is not None and terminal_turn is not None:
+                await _settle_external_stop(
+                    ctx, agent_id, bridge, dispatch.target, dispatch.report, terminal_turn
+                )
+        return dispatch.report
+
+
+async def _settle_external_stop(
+    ctx: MeivaContext,
+    agent_id: int,
+    bridge: TurnEngine,
+    target: ExternalStop,
+    report: CancelReport | None,
+    terminal_turn: Callable[[str], bool | None],
+) -> None:
+    if report is None or target.turn_id is None or report.turn_id != target.turn_id:
+        return
+    interrupted = terminal_turn(target.turn_id)
+    if report.settled is True and not report.remaining and interrupted is not None:
+        state = "stopped" if interrupted else "target_gone"
+        await record_stop(ctx, agent_id, target, state=state, report=report)
+    elif report.remaining and isinstance(bridge, HarnessBridge):
+        try:
+            await bridge.retire(reason="interrupted foreground left residual processes")
+        except (OSError, RuntimeError):
+            logger.opt(exception=True).warning("could not isolate an interrupted harness")
+        close = bridge.last_retirement
+        if close is not None and (close.generation, close.session_id) == (
+            target.process_generation,
+            target.session_id,
+        ):
+            await record_stop(ctx, agent_id, target, state="unknown", report=report, close=close)
 
 
 # meiva:note
@@ -374,10 +437,15 @@ def announce_interrupt(ctx: MeivaContext, agent_id: int) -> None:
 # reports a terminal outcome.
 # meiva:link agent/graph/docs/harness-turn.md
 async def interrupt_engine(
-    agent_id: int, bridge: TurnEngine
+    agent_id: int, bridge: TurnEngine, *, target: ExternalStop | None = None
 ) -> tuple[CancelReport | None, str | None]:
     try:
-        report = await bridge.interrupt()
+        if target is None:
+            report = await bridge.interrupt()
+        elif isinstance(bridge, HarnessBridge) and target.turn_id is not None:
+            report = await bridge.interrupt_target(target.turn_id, target.process_generation)
+        else:
+            return None, "provider turn identity unavailable"
     except Exception as exc:
         logger.warning(
             "[{label}] {body}",

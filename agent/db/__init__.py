@@ -626,6 +626,7 @@ async def has_pending_interrupt(pool: AsyncConnectionSource, agent_id: int) -> b
 # silently ignored abort would let a paused turn keep running.
 @dataclass(frozen=True)
 class PendingInterrupt:
+    command_id: int
     kind: str
     source: str
 
@@ -640,12 +641,19 @@ class PendingInterrupt:
 async def pending_interrupt_reason(
     pool: AsyncConnectionSource, agent_id: int, *, scope: InterruptScope = InterruptScope.ALL
 ) -> InterruptReason | None:
+    row = await pending_interrupt(pool, agent_id, scope=scope)
+    return None if row is None else row.reason
+
+
+async def pending_interrupt(
+    pool: AsyncConnectionSource, agent_id: int, *, scope: InterruptScope
+) -> PendingInterrupt | None:
     async with (
         pool.connection() as conn,
         conn.cursor(row_factory=class_row(PendingInterrupt)) as cur,
     ):
         await cur.execute(
-            "SELECT i.kind, i.source FROM inbound_messages i WHERE i.agent_id=%s "
+            "SELECT i.id AS command_id, i.kind, i.source FROM inbound_messages i WHERE i.agent_id=%s "
             "AND (i.source <> 'self' OR (%s AND i.kind='terminate' "
             "AND i.created_at <= clock_timestamp() - make_interval(secs => %s))) "
             "AND i.status='pending' AND (i.kind IN ('interrupt','terminate') "
@@ -662,5 +670,4 @@ async def pending_interrupt_reason(
                 scope is not InterruptScope.FOREGROUND,
             ),
         )
-        row = await cur.fetchone()
-    return None if row is None else row.reason
+        return await cur.fetchone()

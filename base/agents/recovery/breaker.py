@@ -194,8 +194,9 @@ FRESH_RECOVERY_CHAT: LiteralString = (
 
 # meiva:note
 # Correlated against the unaliased agents_meta row. NULL refuses the wake;
-# FALSE admits without touching the halt; TRUE admits a fresh chat and clears
-# the halt. A claimed command must be settled even when the owner has halted.
+# FALSE admits without touching the halt. TRUE admits a fresh chat. An
+# authentication halt also needs its original isolation and a verified credential revision.
+# A claimed command must be settled even when the owner has halted.
 # A pending command needs operator intent: the claim itself cannot precede admission.
 PENDING_WAKE_RETRIES_HALT: LiteralString = (
     f"CASE WHEN {RECOVERY_BREAKER_CLEAR} OR EXISTS ("  # noqa: S608
@@ -242,19 +243,29 @@ _CLEAR_PERMANENT_REJECT_HALT: LiteralString = (
     "ELSE wake_suppressed_until END, "
     "wake_suppress_reason = CASE WHEN wake_suppress_reason = %s THEN NULL "
     "ELSE wake_suppress_reason END "
-    "WHERE id = %s"
+    "WHERE id = %s AND last_permanent_reject_reason IS DISTINCT FROM %s"
 )
 
 
 async def clear_permanent_reject_halt(cur: AsyncCursor[tuple[object, ...]], agent_id: int) -> None:
     await cur.execute(
         _CLEAR_PERMANENT_REJECT_HALT,
-        (SUPPRESS_REASON_PERMANENT_REJECT, SUPPRESS_REASON_PERMANENT_REJECT, agent_id),
+        (
+            SUPPRESS_REASON_PERMANENT_REJECT,
+            SUPPRESS_REASON_PERMANENT_REJECT,
+            agent_id,
+            HALT_REASON_HARNESS_AUTH,
+        ),
     )
 
 
 def clear_permanent_reject_halt_sync(cur: psycopg.Cursor, agent_id: int) -> None:
     cur.execute(
         _CLEAR_PERMANENT_REJECT_HALT,
-        (SUPPRESS_REASON_PERMANENT_REJECT, SUPPRESS_REASON_PERMANENT_REJECT, agent_id),
+        (
+            SUPPRESS_REASON_PERMANENT_REJECT,
+            SUPPRESS_REASON_PERMANENT_REJECT,
+            agent_id,
+            HALT_REASON_HARNESS_AUTH,
+        ),
     )

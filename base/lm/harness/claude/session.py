@@ -60,11 +60,14 @@ from base.lm.harness.events import (
     InterruptConfirmed,
     SessionFailed,
     SessionStarted,
+    StreamEnd,
+    StreamEndReason,
     ToolResult,
     ToolUse,
     TurnOrigin,
     TurnStarted,
     UnsolicitedOutput,
+    eof_reason,
 )
 from base.lm.harness.faults import requires_session_recycle
 from base.lm.harness.process import (
@@ -209,7 +212,9 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         if self._closed:
             return
         self._closed = True
-        watched = watch_tree(self._probe, self._cli_pid)
+        pid = self._cli_pid
+        observable = pid is not None and self._probe.started_at(pid) is not None
+        watched = watch_tree(self._probe, pid)
         # meiva:note
         # A background task outlives the turn that started it by design, so nothing in
         # `interrupt()` touches it — and a closing session is the moment nobody will ever
@@ -233,7 +238,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             child = client_process(self._client)
             await self._client.disconnect()
             self._exit_code = process_returncode(child)
-        await settle_close(
+        settled = await settle_close(
             self._probe,
             watched,
             "claude_code",
@@ -241,6 +246,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             agent_id=self.agent_id,
             clock=self._clock,
         )
+        self._close_isolated = settled if observable else None
         self._finish_close(reason)
 
     # meiva:note
@@ -393,10 +399,22 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            self._emit(SessionFailed(error=f"session stream failed: {exc}"))
+            code = process_returncode(client_process(client))
+            reason = StreamEndReason.PROCESS_ERROR if code else StreamEndReason.PROTOCOL_ERROR
+            self._emit(
+                SessionFailed(
+                    f"session stream failed: {exc}",
+                    StreamEnd(reason, generation=self.generation, exit_code=code),
+                )
+            )
         else:
-            error = SessionClosedError("Claude event stream ended")
-            self._emit(SessionFailed(error=str(error)))
+            code = process_returncode(client_process(client))
+            self._emit(
+                SessionFailed(
+                    f"Claude event stream ended (exit code: {code})",
+                    StreamEnd(eof_reason(code), generation=self.generation, exit_code=code),
+                )
+            )
 
     # meiva:note
     # One dispatch table, keyed by the provider's own class name: a result is a turn

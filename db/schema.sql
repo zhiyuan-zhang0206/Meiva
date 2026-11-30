@@ -149,6 +149,7 @@ CREATE TABLE agents_meta (
     last_turn_fatal_reason    TEXT,                     -- sanitized, bounded summary of the most recent fatal turn error since the last completed turn, normal self-termination, or resurrect. Written alongside last_turn_fatal_at by stamp_turn_fatal; cleared by persist_last_active, self-terminate, and resurrect. NULL = no active fatal turn error.
     permanent_reject_streak    INTEGER NOT NULL DEFAULT 0 CHECK (permanent_reject_streak >= 0),  -- durable recovery breaker; see base/agents/recovery/breaker.py
     last_permanent_reject_reason TEXT,                   -- class of the latest rejection or harness halt
+    harness_auth_retirement    JSONB,                   -- original External process and credential revision pending authenticated recovery
     recovery_halted_at         TIMESTAMPTZ,              -- cutoff for a fresh chat to retry; NULL on legacy halts
     runtime_generation UUID,
     runtime_owner UUID,

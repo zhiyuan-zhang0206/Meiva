@@ -153,6 +153,7 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         self._model: str | None = config.model
         self._baseline: dict[int, str] = {}
         self._closed = False
+        self._close_isolated: bool | None = None
         self._dropped_deltas = 0
         self._resumed_existing = False
         self._record: SessionRecord | None = None
@@ -179,6 +180,10 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
 
     async def close(self, *, reason: str = "closed") -> None:
         raise NotImplementedError
+
+    @property
+    def close_isolated(self) -> bool | None:
+        return self._close_isolated
 
     async def interrupt(self, *, turn_id: str | None = None) -> object:
         raise NotImplementedError

@@ -789,7 +789,12 @@ async def test_answered_background_turn_exits_cleanly_on_process_eof_without_abo
         await timers.advance_and_probe(engine, 2000.0)
         assert not task.done()
         engine.exit_code = 0
-        engine.emit(SessionFailed("agy stream ended", StreamEnd(StreamEndReason.CLEAN_EOF, "t1")))
+        engine.emit(
+            SessionFailed(
+                "agy stream ended",
+                StreamEnd(StreamEndReason.CLEAN_EOF, "t1", generation=1, exit_code=0),
+            )
+        )
         command = await task
     assert command.goto == "claim" and row_status(db_conn, chat_id) == "done"
     assert "session unavailable" in engine.retired

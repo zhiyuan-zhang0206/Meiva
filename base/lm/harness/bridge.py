@@ -13,7 +13,10 @@ from base.lm.harness.base_session import SessionClock
 from base.lm.harness.delivery import HarnessInput, Reconciliation, ReconciliationUnavailableError
 from base.lm.harness.engine import (
     BackgroundWaitReporting,
+    CloseEvidence,
+    CloseIsolationReporting,
     ContextDigestKeeping,
+    CredentialAuthority,
     DeferredInputDelivery,
     ForegroundIdleReporting,
     ForegroundStallProof,
@@ -46,6 +49,7 @@ from base.lm.harness.handoff import (
     RefreshContext,
     compaction_reminder,
 )
+from base.lm.harness.process import CloseResidueError
 from base.lm.harness.pump import EventPump, Subscription
 from base.lm.harness.registration import (
     ATTACHED,
@@ -205,6 +209,9 @@ class HarnessBridge:
         self._digest: str | None = None
         self._closed = False
         self._close_error: BaseException | None = None
+        self.last_retirement: CloseEvidence | None = None
+        self.credential_authority: CredentialAuthority | None = None
+        self.credential_revision: str | None = None
         # meiva:note
         # The exit status of the session this bridge retired last (three states: None
         # while a session runs or none was ever started, 0 normal, non-zero abnormal).
@@ -304,6 +311,11 @@ class HarnessBridge:
             self._retire_registration()
             raise
         try:
+            self.credential_revision = (
+                await self.credential_authority.revision()
+                if self.credential_authority is not None
+                else None
+            )
             await session.start()
         except BaseException:
             await self._retire(session, "session start failed")
@@ -352,6 +364,13 @@ class HarnessBridge:
         await group.__aexit__(None, None, None)
 
     def _observe(self, event: BridgeEvent) -> None:
+        if (
+            isinstance(event, SessionFailed)
+            and (end := event.stream_end) is not None
+            and end.exit_code is not None
+            and end.generation == self.generation
+        ):
+            self._exit_code = end.exit_code
         if isinstance(event, SessionStarted):
             if event.model:
                 self._model = event.model
@@ -643,6 +662,12 @@ class HarnessBridge:
             return None
         return await session.interrupt(turn_id=None)
 
+    async def interrupt_target(self, turn_id: str, generation: int) -> object:
+        session = self._session
+        if session is None or session.generation != generation:
+            return None
+        return await session.interrupt(turn_id=turn_id)
+
     # meiva:note
     # The host's "there is new inbound for this agent" wake, carried to a graph invocation that is
     # already running (it never reaches the idle claim loop). The graph waits on it with a low
@@ -698,15 +723,27 @@ class HarnessBridge:
             self._created_at = None
             await self._stop_pump()
         self._retire_registration()
+        generation, session_id = session.generation, session.session_id
+        isolated = None
+        residue: tuple[tuple[int, float | None], ...] = ()
         try:
             await session.close(reason=reason)
+            if isinstance(session, CloseIsolationReporting):
+                isolated = session.close_isolated
         except BaseException as error:
             self._close_error = error
+            if isinstance(error, CloseResidueError):
+                isolated, residue = False, tuple(sorted(error.remaining.items()))
             raise
-        # meiva:note
-        # Only a session that closed reports an exit status; a failed close leaves
-        # the field at None rather than inventing one.
-        self._exit_code = session.exit_code
+        finally:
+            # meiva:note
+            # Keep the process result observed before close when teardown cannot recover it.
+            # meiva:link base/lm/harness/docs/harness.md
+            if session.exit_code is not None:
+                self._exit_code = session.exit_code
+            self.last_retirement = CloseEvidence(
+                session_id, generation, isolated, self._exit_code, residue
+            )
 
     # meiva:note
     # Every row expires so a reused controller pid cannot inherit a crashed host's

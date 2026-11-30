@@ -14,6 +14,7 @@ class InterruptEvent(asyncio.Event):
         super().__init__()
         self.reason = InterruptReason.USER
         self.request: StopRequest | None = None
+        self.command_id: int | None = None
         self.effect_confirmed = False
 
     def set_request(self, request: StopRequest) -> None:
@@ -21,9 +22,12 @@ class InterruptEvent(asyncio.Event):
             self.request = request
             self.set(request.reason)
 
-    def set(self, reason: InterruptReason = InterruptReason.USER) -> None:
+    def set(
+        self, reason: InterruptReason = InterruptReason.USER, *, command_id: int | None = None
+    ) -> None:
         if not self.is_set():
             self.reason = reason
+            self.command_id = command_id
             super().set()
 
 

@@ -84,3 +84,16 @@ machine reports `available`, and an external harness reports at least one model
 can therefore be installed and signed in and still not launchable. The form keeps
 such a row visible and disabled; creating an agent the machine cannot start
 would only look like success.
+
+## Resuming after a provider authentication failure
+
+The hosted runner records a rejected credential revision and the original
+process identity with the authentication halt. A fresh operator message permits
+an admission check. The runner reads the provider's credential store, asks the
+provider's local CLI to confirm sign-in, and checks that the revision stayed
+stable during the probe. The old process must have a durable isolation receipt
+before the runner opens a new generation. Unobservable isolation or a missing
+credential revision keeps the halt in force. Supported revision sources are
+Claude Code's `.credentials.json`, Codex's `auth.json`, and Antigravity's CLI
+OAuth store. The durable receipt contains a credential digest and process
+facts.

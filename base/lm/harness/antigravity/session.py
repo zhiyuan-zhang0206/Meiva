@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
@@ -53,6 +54,8 @@ from base.lm.harness.events import (
     InterruptConfirmed,
     SessionFailed,
     SessionStarted,
+    StreamEnd,
+    StreamEndReason,
     ToolResult,
     ToolUse,
     TurnOrigin,
@@ -203,8 +206,11 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             self._finish_close(reason)
 
     async def _close_transport(self, transport: AgyTransport, *, broken: bool = False) -> None:
-        await transport.close(broken=broken, agent_id=self.agent_id)
-        self._exit_code = transport.returncode
+        try:
+            await transport.close(broken=broken, agent_id=self.agent_id)
+        finally:
+            self._exit_code = transport.returncode
+            self._close_isolated = transport.close_isolated
 
     @property
     def cli_pid(self) -> int | None:
@@ -428,8 +434,17 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._projection = None
         self._idle_replies = IdleReplies(0, self.config.max_buffered_events)
         if error is not None:
-            stream_end = error.stream_end if isinstance(error, StreamEndError) else None
-            self._emit(SessionFailed(str(error), stream_end))
+            stream_end = (
+                error.stream_end
+                if isinstance(error, StreamEndError)
+                else StreamEnd(StreamEndReason.PROTOCOL_ERROR)
+            )
+            self._emit(
+                SessionFailed(
+                    str(error),
+                    replace(stream_end, generation=self.generation, exit_code=transport.returncode),
+                )
+            )
             self._fail_prompt_turn(error)
         self._retirement = self._spawn(self._close_retired(transport, broken=error is not None))
 

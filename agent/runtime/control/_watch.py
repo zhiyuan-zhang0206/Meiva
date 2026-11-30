@@ -40,7 +40,7 @@ import contextlib
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from agent.db import pending_interrupt_reason
+from agent.db import pending_interrupt
 from base.agents.messages.inbound import InterruptReason, InterruptScope
 from base.db.transaction import AsyncConnectionSource
 from base.log import logger
@@ -80,17 +80,20 @@ async def watch_for_interrupt(
     native_turn: NativeTurn | None = None,
 ) -> None:
     while not stop.is_set():
+        command_id = None
         if native_turn is not None:
             request = await native_turn.poll_stop(None)
             if request is not None and not stop.is_set() and native_turn.accept_stop(request):
                 event.set_request(request)
                 return
             reason = None
+        elif (command := await pending_interrupt(pool, agent_id, scope=scope)) is not None:
+            reason, command_id = command.reason, command.command_id
         else:
-            reason = await pending_interrupt_reason(pool, agent_id, scope=scope)
+            reason = None
         step = watch_step(reason, stopped=stop.is_set())
         if isinstance(step, Fire):
-            event.set(step.reason)
+            event.set(step.reason, command_id=command_id)
             return
         if step is WatchStep.EXIT:
             return

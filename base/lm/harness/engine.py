@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Collection, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -91,6 +91,27 @@ class HarnessSession(Protocol):
     # faked 0 is indistinguishable from a clean exit forever after.
     @property
     def exit_code(self) -> int | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class CredentialAuthority:
+    revision: Callable[[], Awaitable[str | None]]
+    verify: Callable[[str], Awaitable[str | None]]
+
+
+@dataclass(frozen=True, slots=True)
+class CloseEvidence:
+    session_id: str | None
+    generation: int
+    isolated: bool | None
+    exit_code: int | None
+    residue: tuple[tuple[int, float | None], ...] = ()
+
+
+@runtime_checkable
+class CloseIsolationReporting(Protocol):
+    @property
+    def close_isolated(self) -> bool | None: ...
 
 
 @runtime_checkable

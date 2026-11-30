@@ -50,6 +50,7 @@ from agent.runtime.external.harness_interrupt import (
 )
 from agent.runtime.external.harness_prompt import compaction_note, prepare_prompt, render_wake
 from agent.runtime.external.recovery import DeliveryRecovery, HaltedAttempt, RecoveryEvidence
+from agent.runtime.external.reply_watermarks import ReplyWatermarks
 from agent.runtime.external.turn_input import ForegroundInput
 from agent.runtime.turn_stamp import persist_last_active
 from base.agents.context import MeivaContext
@@ -68,7 +69,9 @@ from base.lm.harness import (
     HarnessSetupError,
     InputInContext,
     InputLost,
+    SessionFailed,
     TurnCompleted,
+    TurnStarted,
     completed_turn,
     fault_of_event,
 )
@@ -150,6 +153,8 @@ class ForegroundRun:
             self._synthetic.append((Handed(key, None), prompt))
         self.last_key = f"inbound-turn-{agent_id}"
         self.interrupted = False
+        self._terminal_turns: dict[str, bool] = {}
+        self._stop_requested = False
         self._correcting = False
         self._turn_ended = False
         self._streamed: dict[str, list[str]] = {}
@@ -174,7 +179,7 @@ class ForegroundRun:
         self._stall_seconds = stall_seconds
         self._last_heard = 0.0
         self._accepted_watermark = 0
-        self._answered_watermark = 0
+        self._reply_watermarks = ReplyWatermarks()
         self._background_probe: asyncio.Task[None] | None = None
 
     @property
@@ -201,6 +206,18 @@ class ForegroundRun:
                 or (not self.fg.turns and self._turn_ended)
             )
         )
+
+    @property
+    def _answered_watermark(self) -> int:
+        return self._reply_watermarks.answered
+
+    def stop_foreground(self) -> str | None:
+        self._stop_requested = True
+        self._changed.set()
+        return next(iter(self.fg.turns)) if len(self.fg.turns) == 1 else None
+
+    def terminal_turn(self, turn_id: str) -> bool | None:
+        return self._terminal_turns.get(turn_id)
 
     def pending_inputs(self) -> list[dict[str, str]]:
         return [{"key": handed.key, "prompt": prompt} for handed, prompt in self._synthetic]
@@ -314,14 +331,33 @@ class ForegroundRun:
             self._changed.set()
 
     def _advance_foreground(self, event: BridgeEvent) -> tuple[Settlement, ...]:
-        self.fg, settlements = self.fg.on_event(event)
+        reply_current = True
+        if self._direct and isinstance(event, AssistantText):
+            reply_current = self._apply_reply_watermark(event)
+        self.fg, settlements = self.fg.on_event(event, reply_current=reply_current)
         self._settling.extend(s.handed for s in settlements)
-        if isinstance(event, AssistantText) and event.text.strip():
+        if not self._direct and isinstance(event, AssistantText) and event.text.strip():
             _ = self._committed_by_turn.pop(event.turn_id, None)
         return settlements
 
+    def _apply_reply_watermark(self, reply: AssistantText) -> bool:
+        if not reply.text.strip() or self._unsettled() or reply.turn_id not in self.fg.turns:
+            return False
+        return self._reply_watermarks.apply(
+            reply,
+            self._turn_inputs.get(reply.turn_id, ()),
+            process_generation=self.fg.generation,
+            accepted=self._accepted_watermark,
+        )
+
     async def _on_event(self, event: BridgeEvent) -> None:
-        if self.fg.is_stale(event):
+        wrong_end_generation = (
+            isinstance(event, SessionFailed)
+            and event.stream_end is not None
+            and event.stream_end.generation > 0
+            and event.stream_end.generation != self._bridge.generation
+        )
+        if wrong_end_generation or self.fg.is_stale(event):
             logger.info(
                 "dropped a frame of an earlier harness process",
                 event="harness_event_stale",
@@ -338,11 +374,13 @@ class ForegroundRun:
         if self.protocol.observe(event):
             self._projector.post(partial(self._projector.sink.on_event, event))
         match event:
+            case TurnStarted(turn_id=turn_id, keys=keys):
+                self._reply_watermarks.opening[turn_id] = frozenset(keys)
             case AssistantText(turn_id=turn_id, text=text):
                 self._streamed.setdefault(turn_id, []).append(text)
                 if text.strip():
-                    if self.fg.can_wait_on_background and not self._settling:
-                        self._answered_watermark = self._accepted_watermark
+                    if not self._direct and self.fg.can_wait_on_background and not self._settling:
+                        self._reply_watermarks.answered = self._accepted_watermark
                     await self._record_assistant_reply()
                     await persist_last_active(self._ctx, self._agent_id, text)
             case InputInContext(key=key, turn_id=turn_id):
@@ -362,6 +400,7 @@ class ForegroundRun:
             self._recorded_assistant_reply = True
 
     async def _on_turn_completed(self, event: TurnCompleted) -> None:
+        _ = self._reply_watermarks.opening.pop(event.turn_id, None)
         turn = completed_turn(event, "".join(self._streamed.pop(event.turn_id, [])))
         self.protocol.completed(turn)
         if turn.text.strip() and not turn.is_error:
@@ -388,6 +427,7 @@ class ForegroundRun:
                 self.protocol.has_delivered_output = False
                 self._taken_back_for_abort = ()
             self._turn_ended = True
+            self._terminal_turns[turn.turn_id] = turn.interrupted
             if turn.interrupted:
                 self.interrupted = True
             else:
@@ -438,6 +478,8 @@ class ForegroundRun:
             if self._ready_to_recheck():
                 await self._recheck_kept()
                 continue
+            if self._stop_requested and self._foreground_quiet():
+                return
             if self._handoff_after_requeue:
                 if await self._settle_before_handoff(tasks):
                     return
@@ -608,7 +650,7 @@ class ForegroundRun:
     # meiva:link agent/graph/docs/harness-turn.md
     async def _reserve(self) -> list[ClaimedInbound] | None:
         rows = await reserve_head_batch(self._ctx, self._agent_id, direct=self._direct)
-        if asyncio.get_running_loop().time() < self._backoff_until:
+        if self._stop_requested or asyncio.get_running_loop().time() < self._backoff_until:
             await self._give_back(rows)
             return None
         for item in rows:
@@ -629,6 +671,8 @@ class ForegroundRun:
 
     async def _submit(self, inputs: Sequence[HarnessInput], *, compaction_note: str = "") -> None:
         bridge = self._bridge
+        if self._stop_requested:
+            raise HarnessNotDeliveredError("a durable interrupt has stopped new submissions")
         if self._direct and isinstance(bridge, RuntimeSession):
             batch = SubmissionBatch(tuple(inputs), self._accepted_watermark)
             await bridge.submit(batch, compaction_note=compaction_note)
@@ -636,7 +680,7 @@ class ForegroundRun:
             await bridge.deliver(inputs, compaction_note=compaction_note)
 
     async def _deliver_ready(self) -> bool:
-        if asyncio.get_running_loop().time() < self._backoff_until:
+        if self._stop_requested or asyncio.get_running_loop().time() < self._backoff_until:
             return False
         if self._continuation is not None:
             entry, prompt = self._continuation
@@ -683,6 +727,7 @@ class ForegroundRun:
                 watermark = await mark_input_group(
                     self._ctx, self._agent_id, entry.row_ids, entry.key, direct=True
                 )
+                self._reply_watermarks.submitted[entry.key] = watermark
                 self._accepted_watermark = max(self._accepted_watermark, watermark)
         elif (group := plan.group) is not None:
             _ = await mark_input_group(self._ctx, self._agent_id, group.row_ids, group.key)

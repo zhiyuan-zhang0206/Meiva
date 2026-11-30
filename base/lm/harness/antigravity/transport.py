@@ -125,6 +125,7 @@ class AgyTransport:
         self._stdio: asyncio.SubprocessTransport | None = None
         self._family: ProcessFamily | None = None
         self._returncode: int | None = None
+        self.close_isolated: bool | None = None
         self._agent_id: int | None = None
         self._spawn_ms = 0.0
         self._queue: asyncio.Queue[dict[str, object] | None] = asyncio.Queue()
@@ -657,13 +658,16 @@ class AgyTransport:
                         await self._close_streams(process)
         finally:
             if family is not None:
-                await family.settle(
+                observed_root = await family.settle(
                     harness="antigravity",
                     include_marked=broken,
                     agent_id=agent_id,
                     timeout=self._config.cancel_settle_seconds,
                     clock=self._clock,
                     poll_seconds=CANCEL_POLL_SECONDS,
+                )
+                self.close_isolated = (
+                    True if observed_root and self._returncode is not None else None
                 )
                 self._family = None
 

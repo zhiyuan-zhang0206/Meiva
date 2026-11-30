@@ -26,6 +26,7 @@ from base.lm.harness.codex.frames import (
     notification_frame,
     request_frame,
 )
+from base.lm.harness.events import StreamEndReason, eof_reason
 from base.lm.harness.process import stderr_lines
 from base.log import logger
 
@@ -157,6 +158,7 @@ class StdioAppServer:
         self._closed_handler: ClosedHandler | None = None
         self._closed = False
         self._closing = False
+        self.stream_end_reason = StreamEndReason.UNKNOWN_EOF
 
     @property
     def pid(self) -> int | None:
@@ -316,9 +318,9 @@ class StdioAppServer:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            self._shutdown(f"app-server stream failed: {exc}")
+            self._shutdown(f"app-server stream failed: {exc}", StreamEndReason.PROTOCOL_ERROR)
             return
-        self._shutdown("app-server closed its stdout")
+        self._shutdown("app-server closed its stdout", eof_reason(self.returncode))
 
     async def _serve(self, request: ServerRequest) -> None:
         handler = self._request_handler
@@ -355,12 +357,13 @@ class StdioAppServer:
             return
         error = task.exception()
         if error is not None:
-            self._shutdown(f"app-server stream failed: {error}")
+            self._shutdown(f"app-server stream failed: {error}", StreamEndReason.PROTOCOL_ERROR)
 
-    def _shutdown(self, reason: str) -> None:
+    def _shutdown(self, reason: str, category: StreamEndReason) -> None:
         if self._closed:
             return
         self._closed = True
+        self.stream_end_reason = category
         self._fail_pending(reason)
         if self._closed_handler is not None:
             self._closed_handler(reason)

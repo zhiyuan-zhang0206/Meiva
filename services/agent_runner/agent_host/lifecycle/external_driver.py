@@ -16,7 +16,7 @@ from agent.runtime.external.harness_inbox import (
     due_continuation_row,
     peek_head_batch,
 )
-from agent.runtime.external.session import run_external_turn
+from agent.runtime.external.session import external_foreground_allowed, run_external_turn
 from agent.runtime.external.turn_input import ForegroundInput
 from base.agents.context import MeivaContext
 from base.agents.epochs.extent import extent_reader_at
@@ -160,6 +160,8 @@ async def drive_external(
                 wake_resumed=wake_resumed,
                 join_session=join_session,
             )
+        if not await external_foreground_allowed(ctx, agent_id):
+            return TurnOutcome(exited=False, crashed=False)
         candidate = await _foreground_input(ctx, agent_id, inputs)
         if candidate is None:
             return TurnOutcome(exited=False, crashed=False, completed_idle=turn > 0)

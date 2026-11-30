@@ -624,8 +624,10 @@ async def test_host_steers_and_presents_provider_wake_without_a_graph(
         await asyncio.wait_for(run, 6)
         assert session.interrupt_calls == 1
         assert db_conn.execute(
-            "SELECT status FROM inbound_messages WHERE id=%s", (stop,)
-        ).fetchone() == ("done",)
+            "SELECT status,payload->'external_stop'->>'state', "
+            "payload->'external_stop'->'cancel'->>'settled' FROM inbound_messages WHERE id=%s",
+            (stop,),
+        ).fetchone() == ("done", "stopped", "true")
 
         session._queue.put_nowait(TurnStarted("provider-wake", TurnOrigin.HARNESS, (), 1))
         session._queue.put_nowait(settled("provider-wake"))
