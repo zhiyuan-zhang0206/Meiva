@@ -274,7 +274,7 @@ describe("AgentRow inspector reads", () => {
     const { container } = render(
       <AgentRow {...baseProps} onSelect={onSelect} agent={ag(7)} depth={0} ancestorsIsLast={[]} />,
     );
-    const row = container.querySelector("li > button")!;
+    const row = container.querySelector("li > .agent-row-pill > button:first-child")!;
     fireEvent.mouseEnter(row);
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     fireEvent.click(row);
@@ -427,7 +427,7 @@ describe("AgentRow hover card attention marks", () => {
   async function openCard(overrides: Partial<AgentRowType>) {
     vi.useFakeTimers();
     const { container } = render(<AgentRow {...baseProps} agent={ag(1, overrides)} depth={0} ancestorsIsLast={[]} />);
-    fireEvent.mouseEnter(container.querySelector("li > button")!);
+    fireEvent.mouseEnter(container.querySelector("li > .agent-row-pill > button:first-child")!);
     await act(() => vi.advanceTimersByTimeAsync(AGENT_HOVER_OPEN_DELAY_MS));
     return screen.getByTestId("agent-hover-card");
   }
@@ -502,7 +502,7 @@ describe("AgentRow single-line truncation and hover peek card", () => {
       </WallClockProvider>,
     );
 
-    const row = container.querySelector("li > button")!;
+    const row = container.querySelector("li > .agent-row-pill > button:first-child")!;
     fireEvent.mouseEnter(row);
 
     await act(() => vi.advanceTimersByTimeAsync(AGENT_HOVER_OPEN_DELAY_MS - 50));
@@ -537,7 +537,7 @@ describe("AgentRow single-line truncation and hover peek card", () => {
       />,
     );
 
-    const row = container.querySelector("li > button")!;
+    const row = container.querySelector("li > .agent-row-pill > button:first-child")!;
     fireEvent.mouseEnter(row);
     await act(() => vi.advanceTimersByTimeAsync(AGENT_HOVER_OPEN_DELAY_MS));
 
@@ -566,7 +566,7 @@ describe("AgentRow single-line truncation and hover peek card", () => {
         ancestorsIsLast={[]}
       />,
     );
-    fireEvent.mouseEnter(container.querySelector("li > button")!);
+    fireEvent.mouseEnter(container.querySelector("li > .agent-row-pill > button:first-child")!);
     await act(() => vi.advanceTimersByTimeAsync(AGENT_HOVER_OPEN_DELAY_MS));
 
     const model = screen.getByTestId("agent-hover-model");
@@ -580,7 +580,7 @@ describe("AgentRow single-line truncation and hover peek card", () => {
     const { container } = render(
       <AgentRow {...baseProps} label="unknown-model" agent={ag(182)} depth={0} ancestorsIsLast={[]} />,
     );
-    fireEvent.mouseEnter(container.querySelector("li > button")!);
+    fireEvent.mouseEnter(container.querySelector("li > .agent-row-pill > button:first-child")!);
     await act(() => vi.advanceTimersByTimeAsync(AGENT_HOVER_OPEN_DELAY_MS));
 
     expect(screen.getByTestId("agent-hover-card")).toBeTruthy();
@@ -599,7 +599,7 @@ describe("AgentRow single-line truncation and hover peek card", () => {
       </AgentHoverGroup>,
     );
 
-    const buttons = container.querySelectorAll("li > button");
+    const buttons = container.querySelectorAll("li > .agent-row-pill > button:first-child");
     const first = buttons[0];
     const second = buttons[1];
 
@@ -641,7 +641,7 @@ describe("AgentRow single-line truncation and hover peek card", () => {
       { browser },
     );
 
-    const row = container.querySelector("li > button")!;
+    const row = container.querySelector("li > .agent-row-pill > button:first-child")!;
     fireEvent.mouseEnter(row);
     await act(() => vi.advanceTimersByTimeAsync(AGENT_HOVER_OPEN_DELAY_MS + 100));
     expect(screen.queryByTestId("agent-hover-card")).toBeNull();

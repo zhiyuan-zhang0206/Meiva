@@ -2,8 +2,13 @@
 
 The rail is a list with one header row above it. That row holds search, the
 awaiting-reply badge (opt-in), the display controls (sliders, not a gear — the footer's Control entry already is one), create, and collapse;
-the body below it is only the tree or flat list, so a 230px column spends no
-height on controls.
+the body below it shows the live tree or flat list. A compact Hidden disclosure at
+the end appears when the live roster contains manually or initially hidden agents.
+Hidden ancestors remain available for lineage so their visible descendants still
+nest under the nearest visible ancestor. Search includes hidden live cards when a
+query is present. The row context menu changes visibility through the
+gateway and refreshes the roster. Opening a hidden conversation leaves its visibility
+intact. Sending a message lets the gateway promote it and publish the roster update.
 
 ## Footer icon row
 
@@ -102,14 +107,17 @@ to each title (the gradient spans twice the title's width plus the glint), and
 every working title locks its CSS animation `startTime` to `0`, so all working
 titles, in the sidebar and the timeline's Working header alike, start at their
 left edge and reach their right edge together, whatever their width or depth.
-Offline agents suppress the working title shimmer on the row without rendering a
-gray row dot, and report their offline state in the hover peek card's status slot. At the right edge a row
-shows at most one indicator, decided by `agentAttention`
+Offline agents suppress the working title shimmer on the row and report their
+offline state in the hover peek card's status slot. Positive active schedule,
+shell and hidden worker counts render as lower-right corner badges on vertically centered Clock,
+SquareTerminal and Bot icons beside the attention mark.
+They select the agent, open the Inspector and focus the matching subsection
+after the live snapshot arrives. The attention mark itself is decided by `agentAttention`
 (`lib/agents/agent-attention.ts`) and shared by the hover card: an unresolved
 structured question shows a Sunset Orange (`--meiva-sunset-orange`, `#ED8755`) circled
 question mark and outranks everything; otherwise `has_unread_user_messages` shows a
-Sunset Orange solid dot. There is no count, and no state for an open reply request: the roster carries
-`has_pending_question` and `has_unread_user_messages` and no counters (restored 2026-11-10,
+Sunset Orange solid dot. Attention is binary and does not represent open reply requests: the roster carries
+`has_pending_question` and `has_unread_user_messages` (restored 2026-11-10,
 superseding the 2026-11-07 removal; see
 [the decision](../../../../../docs/decisions/frontend/ui/2026-11-10-restore-unread-dot.md)).
 The header carries no aggregate either: the Inbox page and the summed red dot were removed

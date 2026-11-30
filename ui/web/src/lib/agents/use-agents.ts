@@ -143,7 +143,8 @@ export function useAgents(showError: (msg: string) => void) {
 
   useEffect(() => {
     if (!roster.isSuccess || useStore.getState().activeId != null) return;
-    if (agents.length) setActiveId(agents[0].agent_id);
+    const first = agents.find((agent) => agent.display_to_user !== false);
+    if (first) setActiveId(first.agent_id);
   }, [agents, roster.isSuccess, setActiveId]);
 
   const refresh = useCallback(async () => {

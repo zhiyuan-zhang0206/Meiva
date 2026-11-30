@@ -1,7 +1,8 @@
 "use client";
 
+import { ChevronRight } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useMemo } from "react";
+import { useId, useMemo, useState } from "react";
 
 import { AgentHoverGroup, AgentRow as AgentRowItem } from "@/components/agents/agent-row";
 import { SpawnPopover } from "./spawn-popover";
@@ -64,9 +65,18 @@ export function SidebarBody(props: InnerProps) {
   const showAgentStatus = userSettings["display.show_agent_status"] === true;
 
 
-  const visibleAgents = agents;
+  const [hiddenOpen, setHiddenOpen] = useState(false);
+  const hiddenId = useId();
+  const { visibleAgents, hiddenAgents } = useMemo(() => {
+    const visibleAgents: AgentRow[] = [];
+    const hiddenAgents: AgentRow[] = [];
+    for (const agent of agents) {
+      (agent.display_to_user === false ? hiddenAgents : visibleAgents).push(agent);
+    }
+    return { visibleAgents, hiddenAgents };
+  }, [agents]);
 
-  const isEmpty = visibleAgents.length === 0 && pendingSpawnCount === 0;
+  const isEmpty = agents.length === 0 && pendingSpawnCount === 0;
   const hasPending = pendingSpawnCount > 0;
 
   const rosterPending = isLoading;
@@ -83,8 +93,8 @@ export function SidebarBody(props: InnerProps) {
 
   // The coherent roster carries links without loading historical cards.
   const tree = useMemo(
-    () => buildAgentTree(agents, sort, { ancestors: props.ancestors }),
-    [agents, sort, props.ancestors],
+    () => buildAgentTree(visibleAgents, sort, { ancestors: [...(props.ancestors ?? []), ...hiddenAgents] }),
+    [visibleAgents, hiddenAgents, sort, props.ancestors],
   );
 
 
@@ -117,23 +127,7 @@ export function SidebarBody(props: InnerProps) {
               <SpawningRow key={`spawning-${i}`} active={i === 0} showStatus={showAgentStatus} />
             ))}
             {flatAgents.map((agent) => (
-              <AgentRowItem
-                key={agent.agent_id}
-                agent={agent}
-                label={agent.label ?? undefined}
-                active={treeProps.activeId === agent.agent_id}
-                pending={treeProps.pendingActions[agent.agent_id]}
-                depth={0}
-                ancestorsIsLast={[]}
-                onSelect={() => treeProps.onSelect(agent.agent_id)}
-                onTerminate={() => treeProps.onTerminate(agent.agent_id)}
-                onForceKill={() => treeProps.onTerminate(agent.agent_id, true)}
-                onRestart={(msg) => treeProps.onRestart(agent.agent_id, msg)}
-                onResurrect={(prompt) => treeProps.onResurrect(agent.agent_id, prompt)}
-                onFork={(prompt) => treeProps.onFork(agent.agent_id, prompt)}
-                onCompact={() => treeProps.onCompact(agent.agent_id)}
-                onRename={(label) => treeProps.onRename(agent.agent_id, label)}
-              />
+              <SidebarAgentRow key={agent.agent_id} agent={agent} {...treeProps} />
             ))}
           </ul>
         ) : (
@@ -153,6 +147,27 @@ export function SidebarBody(props: InnerProps) {
           </ul>
         )}
         {showTerminated && <AgentArchive props={treeProps} />}
+        {hiddenAgents.length > 0 && (
+          <div className="px-0 py-1">
+            <button
+              type="button"
+              aria-expanded={hiddenOpen}
+              aria-controls={hiddenOpen ? hiddenId : undefined}
+              className={cn(FLEX, "mx-1.5 w-[calc(100%-0.75rem)] items-center gap-1.5 rounded-md px-2.5 py-1.5 text-left text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-foreground")}
+              onClick={() => setHiddenOpen(!hiddenOpen)}
+            >
+              <ChevronRight aria-hidden className={cn("size-3", hiddenOpen && "rotate-90")} />
+              {t("hiddenAgents", { count: hiddenAgents.length })}
+            </button>
+            {hiddenOpen && (
+              <ul id={hiddenId}>
+                {sortAgentsFlat(hiddenAgents, sort).map((agent) => (
+                  <SidebarAgentRow key={agent.agent_id} agent={agent} {...treeProps} />
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
       </ScrollArea>
     </AgentHoverGroup>
   );
@@ -203,22 +218,7 @@ function TreeNode({ node, depth, ancestorsIsLast, ...rest }: TreeNodeProps) {
   const childAncestors = [...ancestorsIsLast, node.isLast];
   return (
     <>
-      <AgentRowItem
-        agent={node.agent}
-        label={node.agent.label ?? undefined}
-        active={rest.activeId === node.agent.agent_id}
-        pending={rest.pendingActions[node.agent.agent_id]}
-        depth={depth}
-        ancestorsIsLast={childAncestors}
-        onSelect={() => rest.onSelect(node.agent.agent_id)}
-        onTerminate={() => rest.onTerminate(node.agent.agent_id)}
-        onForceKill={() => rest.onTerminate(node.agent.agent_id, true)}
-        onRestart={(msg) => rest.onRestart(node.agent.agent_id, msg)}
-        onResurrect={(prompt) => rest.onResurrect(node.agent.agent_id, prompt)}
-        onFork={(prompt) => rest.onFork(node.agent.agent_id, prompt)}
-        onCompact={() => rest.onCompact(node.agent.agent_id)}
-        onRename={(label) => rest.onRename(node.agent.agent_id, label)}
-      />
+      <SidebarAgentRow agent={node.agent} depth={depth} ancestorsIsLast={childAncestors} {...rest} />
       {node.children.map((child) => (
         <TreeNode
           key={child.agent.agent_id}
@@ -229,5 +229,31 @@ function TreeNode({ node, depth, ancestorsIsLast, ...rest }: TreeNodeProps) {
         />
       ))}
     </>
+  );
+}
+
+function SidebarAgentRow({
+  agent, depth = 0, ancestorsIsLast = [], ...props
+}: InnerProps & { agent: AgentRow; depth?: number; ancestorsIsLast?: readonly boolean[] }) {
+  const id = agent.agent_id;
+  return (
+    <AgentRowItem
+      agent={agent}
+      label={agent.label ?? undefined}
+      active={props.activeId === id}
+      pending={props.pendingActions[id]}
+      depth={depth}
+      ancestorsIsLast={ancestorsIsLast}
+      onSelect={() => props.onSelect(id)}
+      onInspect={props.onInspect && ((section) => props.onInspect?.(id, section))}
+      onVisibility={props.onVisibility && ((visible) => props.onVisibility?.(id, visible))}
+      onTerminate={() => props.onTerminate(id)}
+      onForceKill={() => props.onTerminate(id, true)}
+      onRestart={(msg) => props.onRestart(id, msg)}
+      onResurrect={(prompt) => props.onResurrect(id, prompt)}
+      onFork={(prompt) => props.onFork(id, prompt)}
+      onCompact={() => props.onCompact(id)}
+      onRename={(label) => props.onRename(id, label)}
+    />
   );
 }

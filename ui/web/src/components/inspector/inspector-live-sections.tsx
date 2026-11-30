@@ -3,7 +3,7 @@
 import { modelLabel } from "@/lib/contracts/models";
 
 import {
-  CalendarClock,
+  Clock,
   HeartPulse,
   SlidersHorizontal,
 } from "lucide-react";
@@ -65,8 +65,9 @@ export function SchedulesSection({ inspect }: { inspect: AgentInspectLive }) {
 
   return (
     <Section
-      icon={<CalendarClock className="size-3" />}
+      icon={<Clock className="size-3" />}
       title={t("sectionSchedules")}
+      focusTarget="schedules"
       badge={String(schedules.length)}
     >
       <ul className="space-y-1">

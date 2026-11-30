@@ -7,10 +7,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { PanelLeft, Search, X } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { useApi } from "@/lib/transport/transport-context";
 import { useBreakpoint } from "@/lib/layout/breakpoint";
+import { AGENTS_QUERY_KEY, AGENT_DIRECTORY_QUERY_KEY, AGENT_DETAIL_QUERY_KEY } from "@/lib/fold/agents";
+import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import { errMsg } from "@/lib/contracts/errors";
 import { useSidebarCollapsed, useSidebarViewMode } from "@/lib/agents/sidebar";
 import { useStore } from "@/lib/state/store";
@@ -78,6 +80,32 @@ export function AgentSidebar(props: Props) {
     [setActiveId, setMobileSidebarOpen],
   );
 
+  const { setOpen: setInspectorOpen } = useInspectorOpen();
+  const onInspect: NonNullable<DesktopProps["onInspect"]> = (id, section) => {
+    handleSelect(id);
+    useStore.getState().setInspectorFocus(section);
+    setInspectorOpen(true);
+  };
+  const t = useTranslations("agentRow");
+  const pendingVisibility = useRef(new Set<number>());
+  const onVisibility = async (id: number, visible: boolean) => {
+    if (pendingVisibility.current.has(id)) return;
+    pendingVisibility.current.add(id);
+    try {
+      const result = await client.patchAgentVisibility(id, visible);
+      if (!result.supported) showToast(t("visibilityUnsupported"));
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: AGENT_DIRECTORY_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: [...AGENT_DETAIL_QUERY_KEY, id] }),
+      ]);
+    } catch (error) {
+      showToast(t("visibilityFailed", { error: errMsg(error) }));
+    } finally {
+      pendingVisibility.current.delete(id);
+    }
+  };
+
   const handleRename = (id: number, label: string) => {
     client
       .patchAgentLabel(id, label)
@@ -97,6 +125,8 @@ export function AgentSidebar(props: Props) {
         ancestors={props.ancestors}
         activeId={activeId}
         onSelect={handleSelect}
+        onInspect={onInspect}
+        onVisibility={onVisibility}
         onSpawn={props.onSpawn}
         onTerminate={props.onTerminate}
         onRestart={props.onRestart}
@@ -122,6 +152,8 @@ export function AgentSidebar(props: Props) {
         ancestors={props.ancestors}
         activeId={activeId}
         onSelect={handleSelect}
+        onInspect={onInspect}
+        onVisibility={onVisibility}
         onSpawn={props.onSpawn}
         onTerminate={props.onTerminate}
         onRestart={props.onRestart}
@@ -141,9 +173,7 @@ export function AgentSidebar(props: Props) {
         onSearchOpen={openSearch}
       />
       )}
-      {/* Floating search overlay — search lives here, not inline in the
-          sidebar (#723); the query filters the sidebar list in sync. The
-          overlay searches live cards. The archive has its own server search. */}
+      {/* Search spans the live roster. The archive has its own server search. */}
       <SearchOverlay
         open={searchOpen}
         onClose={closeSearch}

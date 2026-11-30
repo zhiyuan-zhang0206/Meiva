@@ -59,6 +59,8 @@ function ArchivePage({ query, props }: { query: string; props: InnerProps }) {
     <ul>{page.data?.agents.map((agent) => <AgentRowItem key={agent.agent_id} agent={agent}
       label={agent.label ?? undefined} active={props.activeId === agent.agent_id}
       pending={props.pendingActions[agent.agent_id]} depth={0} ancestorsIsLast={[]}
+      onInspect={props.onInspect && ((section) => props.onInspect?.(agent.agent_id, section))}
+      onVisibility={props.onVisibility && ((visible) => props.onVisibility?.(agent.agent_id, visible))}
       onSelect={() => props.onSelect(agent.agent_id)} onTerminate={() => props.onTerminate(agent.agent_id)}
       onForceKill={() => props.onTerminate(agent.agent_id, true)} onRestart={(msg) => props.onRestart(agent.agent_id, msg)}
       onResurrect={(prompt) => props.onResurrect(agent.agent_id, prompt)} onFork={(prompt) => props.onFork(agent.agent_id, prompt)}

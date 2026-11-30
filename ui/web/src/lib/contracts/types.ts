@@ -73,6 +73,7 @@ export type RetryLaunchAccepted = Schemas["RetryLaunchAccepted"];
 
 /** The persisted lifecycle vocabulary carried on the gateway wire. These are
  *  control-plane states, not the status vocabulary the console presents. */
+export type AgentVisibilityResult = Schemas["AgentVisibilityResult"];
 export type WireAgentStatus = Schemas["AgentStatus"];
 export type WireAgentRow = Schemas["AgentRow"];
 export type WireAgentCard = Schemas["AgentCard"];
@@ -230,6 +231,7 @@ export type AgentInspectStatistics = Schemas["AgentInspectStatistics"];
 export type AgentInspectLive = Schemas["AgentInspectLive"];
 export type InspectorScheduleInfo = Schemas["InspectorScheduleInfo"];
 export type ShellInfo = Schemas["ShellInfo"];
+export type MeivaWorker = Schemas["MeivaWorker"];
 export type BackgroundTask = Schemas["BackgroundTask"];
 export type BackgroundTaskDetail =
   | Schemas["ShellTaskDetail"]
