@@ -1,4 +1,4 @@
-exports = ["forward_apply.py", "forward_fence.py", "forward_markers.py", "migration_errors.py", "migration_history.py", "migration_layout.py", "migrations.py", "rollback_snapshot.py", "tests"]
+exports = ["forward_apply.py", "forward_markers.py", "migration_errors.py", "migration_history.py", "migration_layout.py", "migrations.py", "rollback_snapshot.py", "tests"]
 
 [uses]
 "forward_apply.py" = ["forward_markers.py", "migration_errors.py"]

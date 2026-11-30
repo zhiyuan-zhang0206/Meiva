@@ -621,25 +621,25 @@ CREATE INDEX IF NOT EXISTS agent_runtime_effects_pending ON public.agent_runtime
 -- The isolated importer can write unpublished streams only.
 ALTER TABLE public.agent_runtime_streams ENABLE ROW LEVEL SECURITY;
 CREATE POLICY runtime_stream_staging ON public.agent_runtime_streams
-    USING (current_user <> 'meiva_timeline_staging' OR NOT active);
+    USING (NOT COALESCE(pg_has_role(current_user, to_regrole('meiva_timeline_staging'), 'USAGE'), false) OR NOT active);
 
 ALTER TABLE public.agent_runtime_events ENABLE ROW LEVEL SECURITY;
 CREATE POLICY runtime_events_staging ON public.agent_runtime_events
-    USING (current_user <> 'meiva_timeline_staging' OR EXISTS (
+    USING (NOT COALESCE(pg_has_role(current_user, to_regrole('meiva_timeline_staging'), 'USAGE'), false) OR EXISTS (
         SELECT FROM public.agent_runtime_streams s
         WHERE s.agent_id = agent_runtime_events.agent_id AND NOT s.active
     ));
 
 ALTER TABLE public.agent_runtime_legacy_aliases ENABLE ROW LEVEL SECURITY;
 CREATE POLICY runtime_legacy_aliases_staging ON public.agent_runtime_legacy_aliases
-    USING (current_user <> 'meiva_timeline_staging' OR EXISTS (
+    USING (NOT COALESCE(pg_has_role(current_user, to_regrole('meiva_timeline_staging'), 'USAGE'), false) OR EXISTS (
         SELECT FROM public.agent_runtime_streams s
         WHERE s.agent_id = agent_runtime_legacy_aliases.agent_id AND NOT s.active
     ));
 
 ALTER TABLE public.agent_runtime_import_proofs ENABLE ROW LEVEL SECURITY;
 CREATE POLICY runtime_import_proofs_staging ON public.agent_runtime_import_proofs
-    USING (current_user <> 'meiva_timeline_staging' OR EXISTS (
+    USING (NOT COALESCE(pg_has_role(current_user, to_regrole('meiva_timeline_staging'), 'USAGE'), false) OR EXISTS (
         SELECT FROM public.agent_runtime_streams s
         WHERE s.agent_id = agent_runtime_import_proofs.agent_id AND NOT s.active
     ));

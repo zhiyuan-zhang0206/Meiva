@@ -145,7 +145,7 @@ WITH objects AS (
 SELECT encode(sha256(convert_to(
     string_agg(relname || ':' || part || ':' || value, E'\n' ORDER BY relname, part, value COLLATE "C"),
     'UTF8'
-)), 'hex') = '88e0c992121381c919e114af36f4dbddebed5292c372ea2341e07945fa2f09c9'
+)), 'hex') = 'fdde388202b3b2f28ca5e61f7b8f2a7f113e6d098f5d1da7d8908133256e4e60'
 FROM definition
 """
 _RUNTIME_PUBLICATION_CONTRACT: LiteralString = """
@@ -167,7 +167,7 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
     ForwardMigration(
         name="20261130T064808_runtime-timeline-index",
         dependencies=frozenset({"20261129T225515_runtime-record-bindings"}),
-        sql_sha256="d153deca6a42d9a10a3198c7ffd045c43748e1190da176f7e3b07db161a09227",
+        sql_sha256="4cf71286c4dc079c9cf150966537496d15aeb9927f57ed739c3ee8ede1bdee36",
         compatible_release=None,
         verify=_RUNTIME_TIMELINE_CONTRACT,
     ),
