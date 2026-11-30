@@ -242,13 +242,17 @@ def session_mints(
     return mints
 
 
+def has_human_credential(request: Request) -> bool:
+    return getattr(request.state, "source_verified_by", None) in HUMAN_CREDENTIAL_FACTS
+
+
 # meiva:note
 # Route dependency: 403 unless a human credential authenticated the request. It guards routes
 # that mint or set a credential outliving any write generation (login tickets, the login password).
 def require_human_credential(request: Request) -> None:
     from fastapi import HTTPException
 
-    if getattr(request.state, "source_verified_by", None) not in HUMAN_CREDENTIAL_FACTS:
+    if not has_human_credential(request):
         raise HTTPException(
             status_code=403,
             detail="requires the human cluster secret, a human login session or a trusted network; "

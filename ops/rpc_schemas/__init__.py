@@ -127,7 +127,10 @@ class SpawnAgentRequest(BaseModel):
 
     prompt: UserContent | None = None
     spawner: str = Field(default="user", min_length=1, max_length=64)
-    display_to_user: StrictBool = True
+    display_to_user: StrictBool | None = Field(
+        default=None,
+        description="Defaults to visible for human credentials and hidden for machine credentials.",
+    )
     fork_from: int | None = Field(default=None, gt=0)
     prompt_source: str | None = Field(default=None, min_length=1, max_length=64)
     # Target physical host (multi-machine placement); None = local. The gateway creates the row (create_agent_row) and forwards a launch op.

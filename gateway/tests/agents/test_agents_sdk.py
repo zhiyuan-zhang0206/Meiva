@@ -89,9 +89,7 @@ class TestSpawn:
             )
             != first
         )
-        from httpx2 import HTTPStatusError
-
-        with pytest.raises(HTTPStatusError, match="409"):
+        with pytest.raises(httpx.HTTPStatusError, match="409"):
             replay_sdk_write(
                 "public-create-a",
                 meiva.agents.spawn,

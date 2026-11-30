@@ -81,10 +81,13 @@ that an agent turn started.
 
 ## Agent visibility
 
-Creation accepts an optional Boolean `display_to_user`. REST and browser
-creation default to `true`. The Python SDK defaults to `false` for both spawn
-and fork. On a database awaiting the forward migration, births and reads use
-`true`. Applying the migration starts existing rows at `true`.
+Creation accepts an optional Boolean `display_to_user`. An omitted or null
+value defaults to visible for human credentials and hidden for machine
+credentials. The Python SDK omits its default `false` for both spawn and fork
+and sends `true` as an explicit override. Using the caller's default preserves
+the legacy keyed request hash. An override participates in the hash.
+On a database awaiting the forward migration, births and reads use `true`.
+Applying the migration starts existing rows at `true`.
 
 An authenticated human chat or interrupt promotes the agent in the same
 transaction as the accepted input. Human question answers, upload messages and explicit resurrection prompts also

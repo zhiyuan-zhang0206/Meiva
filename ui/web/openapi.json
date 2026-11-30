@@ -17244,9 +17244,16 @@
             "default": "user"
           },
           "display_to_user": {
-            "type": "boolean",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Display To User",
-            "default": true
+            "description": "Defaults to visible for human credentials and hidden for machine credentials."
           },
           "fork_from": {
             "anyOf": [

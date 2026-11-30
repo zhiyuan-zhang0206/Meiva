@@ -176,7 +176,7 @@ def spawn(
     machine: str | None = None,
     config: dict[str, object] | None = None,
     label: str | None = None,
-    display_to_user: bool = True,
+    display_to_user: bool = False,
     idempotency_key: str,
 ) -> int:
     """Create or fork an agent with a caller-owned immutable identity."""

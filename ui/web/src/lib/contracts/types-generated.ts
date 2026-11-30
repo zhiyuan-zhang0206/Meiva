@@ -3655,7 +3655,7 @@ export interface components {
         SpawnAgentRequest: {
             prompt?: string | null;
             spawner: string;
-            display_to_user: boolean;
+            display_to_user?: boolean | null;
             fork_from?: number | null;
             prompt_source?: string | null;
             machine?: string | null;
