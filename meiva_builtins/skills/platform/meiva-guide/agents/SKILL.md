@@ -39,6 +39,14 @@ An **agent** is a running AI process — you are one. The lifecycle verbs:
   interrupted by you and then receives the message as a chat from you. The agent
   stays alive; its background work and shell sessions keep running. Use
   `send_message` when you do not need the running turn to stop.
+- `hide` / `unhide` — change whether the agent appears in the user's sidebar
+  (`meiva.agents.hide(id)`, `meiva.agents.unhide(id)` or `meiva agents hide|unhide <id>`).
+  A human contacting the agent can make it visible again.
+- `release` — an operator recovery command (`meiva agents release <id> [--hide]
+  [--message TEXT] [--source SOURCE]`). It stops the current turn, closes the
+  resident harness and owned shells, and cancels schedules with the owner-exit
+  cancellation policy. The agent stays idling with its history and workspace.
+  A later message can start a new turn. The optional message is read on that turn.
 - `resurrect` — wake a `terminated` agent with its full conversation state
   intact (must include a `prompt` telling it why it was woken).
 - `transfer` (CLI only: `meiva agents transfer <id> --to <machine> --operation-key KEY --message "..."`

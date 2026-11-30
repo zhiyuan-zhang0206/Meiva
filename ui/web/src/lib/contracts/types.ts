@@ -84,10 +84,11 @@ export type WireAgentDirectoryPage = Schemas["AgentDirectoryPage"];
 // is unreachable still renders as `idling` + `offline`, rather than hiding
 // the outage.
 export type PublicAgentStatus = Extract<WireAgentStatus, "running" | "idling" | "terminated">;
+type AgentActivityCount = "active_schedules_count" | "active_shells_count" | "active_workers_count";
 export type AgentRow = Omit<
   WireAgentCard,
-  "status" | "observation" | "display_to_user"
-> & {
+  "status" | "observation" | "display_to_user" | AgentActivityCount
+> & Partial<Pick<WireAgentCard, AgentActivityCount>> & {
   readonly status: PublicAgentStatus;
   readonly display_to_user?: boolean;
   readonly observation?: WireAgentCard["observation"] | null;
@@ -115,7 +116,7 @@ export function projectAgentStatusValue(status: WireAgentStatus): PublicAgentSta
 
 // meiva:note
 // Project one gateway card or selected detail before it enters frontend state.
-export function projectAgentStatus(row: WireAgentCard | WireAgentRow): AgentRow {
+export function projectAgentStatus(row: WireAgentCard | WireAgentRow | AgentRow): AgentRow {
   const status: PublicAgentStatus = projectAgentStatusValue(row.status);
   if (!("questions_awaiting_response" in row)) {
     return status === row.status ? row : { ...row, status };

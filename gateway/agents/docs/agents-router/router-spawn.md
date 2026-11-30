@@ -97,3 +97,15 @@ The gateway publishes its usual agent update after a promotion commits.
 Directory, live roster and detail reads return the flag. The directory applies
 an optional `display_to_user=true|false` filter before paging, with both values
 included by default. `meiva agents get` and `meiva agents ls` show the flag.
+
+`PATCH /api/agents/{id}/visibility` accepts a JSON Boolean `display_to_user`.
+It returns the effective visibility and `supported`. A pre-visibility database
+returns visible with `supported: false`. A changed value publishes
+`agent_updated` after commit.
+
+`POST /api/agents/{id}/release` forwards to the agent's home runner. Its agent
+host drains the turn, closes the resident runtime, fences existing PTY sessions
+and cancels schedules with `on_owner_terminate: cancel` before reporting success. The agent stays idling with its checkpoint and workspace. `hide` applies
+the visibility change in the same database transaction as schedule cancellation.
+An optional message is passive and reaches the agent on a later wake. A
+terminated target returns 409.

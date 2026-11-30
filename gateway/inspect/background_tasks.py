@@ -1,6 +1,7 @@
 import asyncio
 from typing import Protocol
 
+from base.agents.observation.activity import MeivaWorker
 from gateway.inspect.schemas import (
     BackgroundTask,
     BackgroundTaskUnavailable,
@@ -35,10 +36,13 @@ def shell_task(shell: ShellInfo) -> BackgroundTask:
 
 
 def project_background_work(
-    shells: tuple[list[ShellInfo], bool], subagents: SubagentTaskSnapshot
+    shells: tuple[list[ShellInfo], bool],
+    subagents: SubagentTaskSnapshot,
+    workers: list[MeivaWorker],
 ) -> InspectorBackgroundWork:
     return InspectorBackgroundWork(
         tasks=[*(shell_task(shell) for shell in shells[0]), *subagents.tasks],
+        meiva_workers=workers,
         shells_available=shells[1],
         subagents_state=subagents.state,
     )

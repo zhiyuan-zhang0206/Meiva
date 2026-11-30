@@ -2852,7 +2852,7 @@
   "ops/inventory/tests/test_inventory_ops.py": 14,
   "ops/inventory/tests/test_toggles.py": 8,
   "ops/inventory/toggles.py": 7,
-  "ops/lifecycle/__init__.py": 22,
+  "ops/lifecycle/__init__.py": 21,
   "ops/lifecycle/deferred_restart.py": 3,
   "ops/lifecycle/delivery.py": 12,
   "ops/lifecycle/events.py": 4,

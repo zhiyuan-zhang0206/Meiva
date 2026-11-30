@@ -13,6 +13,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StringConstraints,
     field_validator,
 )
@@ -37,6 +38,15 @@ class AgentRow(AgentSnapshot):
     last_active_at is the real-activity clock; last_inbound_at is the latest
     inbound message clock.
     """
+
+
+class AgentVisibilityPatch(BaseModel):
+    display_to_user: StrictBool
+
+
+class AgentVisibilityResult(BaseModel):
+    display_to_user: bool
+    supported: bool
 
 
 class LabelPatchRequest(BaseModel):

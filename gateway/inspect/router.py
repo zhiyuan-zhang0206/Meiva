@@ -15,6 +15,7 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import QueryCanceled
 from psycopg_pool import ConnectionPool, PoolTimeout
 
+from base.agents.observation.activity import MeivaWorker, read_meiva_workers
 from base.api_contracts.agent_contract import AgentNotFound
 from base.clock import Clock
 from base.db import Database
@@ -49,6 +50,7 @@ from gateway.inspect.schemas import (
     ShellTaskDetail,
     SubagentOutputPage,
 )
+from gateway.inspect.shell_activity import read_shell_activity
 from gateway.schemas.stats import StatsWindowHours
 from ops.cluster import rpc as cluster_rpc
 from ops.cluster.rpc import RpcClient
@@ -283,6 +285,21 @@ async def get_background_task(
 # from Postgres and probes shells on the owning runner. It performs no log
 # queries. Unknown agents return 404; shell probe failures report
 # shells_available=False. No part of this response is cached.
+async def _meiva_workers(request: Request, agent_id: int) -> list[MeivaWorker]:
+    state = gateway_state(request)
+    shells = await read_shell_activity(
+        state.db,
+        rpc=gateway_rpc(request),
+        timeout_s=state.gateway_config.status_probe_timeout_seconds,
+    )
+
+    def read() -> list[MeivaWorker]:
+        with state.db_pool.connection() as conn:
+            return read_meiva_workers(conn, agent_id, shell_counts=shells)
+
+    return await asyncio.to_thread(read)
+
+
 @router.get("/api/agents/{agent_id}/inspect/live", response_model=AgentInspectLive)
 async def get_agent_inspect_live(
     agent_id: int, request: Request, owner: _SubagentOwner
@@ -290,12 +307,13 @@ async def get_agent_inspect_live(
     pool = gateway_state(request).db_pool
     heartbeat = gateway_config(request).heartbeat
     db = await asyncio.to_thread(db_rows_blocking, pool, agent_id)
-    shells, last_pause, subagents = await asyncio.gather(
+    shells, last_pause, subagents, workers = await asyncio.gather(
         _probe_agent_shells(
             gateway_state(request).db, agent_id, db.machine, pool, rpc=gateway_rpc(request)
         ),
         asyncio.to_thread(_heartbeat_last_pause, pool, agent_id, now=gateway_clock(request).now()),
         list_subagents(owner, agent_id, db.machine, timeout_s=_SHELL_PROBE_TIMEOUT_S),
+        _meiva_workers(request, agent_id),
     )
     return AgentInspectLive(
         agent_id=agent_id,
@@ -306,7 +324,7 @@ async def get_agent_inspect_live(
         spawned_at=db.spawned_at,
         shells=shells[0],
         shells_available=shells[1],
-        background_work=project_background_work(shells, subagents),
+        background_work=project_background_work(shells, subagents, workers),
         schedules=db.schedules,
         observation=db.observation,
         config_overlay=db.config_overlay,

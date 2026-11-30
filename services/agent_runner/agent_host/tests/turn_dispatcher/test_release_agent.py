@@ -1,0 +1,137 @@
+import asyncio
+from functools import partial
+from pathlib import Path
+
+import psycopg
+import pytest
+from psycopg_pool import AsyncConnectionPool
+
+from agent.ownership.tests.ownership_support import agent_row, insert
+from base.clock import SYSTEM_TIMERS
+from base.daemon.health import start_health_server, stop_health_server
+from base.daemon.tests.health_support import unknown_image
+from base.events.live.bus import EventBus
+from base.sessions.pty.tests.pty_service import pty_service as pty_service
+from base.sessions.pty.tests.pty_shells import gone, new, shell_process
+from ops.lifecycle.hosted_turn import LocalAgentHost, release_agent_on_host
+from ops.rpc_schemas import ReleaseAgentRequest, ReleaseAgentResponse
+from services.agent_runner.agent_host.dispatcher import TurnScheduler
+from services.agent_runner.agent_host.health_routes import release_agent_route
+from services.agent_runner.agent_host.lifecycle.release import release_resources
+
+
+def _seed(db_conn: psycopg.Connection) -> tuple[int, int]:
+    target = agent_row(db_conn)
+    existing_chat = insert(db_conn, target)
+    _ = db_conn.execute(
+        "UPDATE inbound_messages SET status = 'done' WHERE id = %s", (existing_chat,)
+    )
+    _ = db_conn.execute("UPDATE agents_meta SET session_index = 1 WHERE id = %s", (target,))
+    _ = db_conn.execute(
+        "ALTER TABLE agents_meta ADD COLUMN display_to_user BOOLEAN NOT NULL DEFAULT TRUE"
+    )
+    _ = db_conn.execute(
+        "INSERT INTO schedules (name, script, command, machine, owner_agent_id, "
+        "trigger_kind, interval_seconds, on_owner_terminate) "
+        "VALUES ('cancel', '', 'pass', 'claim-test', %s, 'every', 60, 'cancel'), "
+        "('keep', '', 'pass', 'claim-test', %s, 'every', 60, 'keep')",
+        (target, target),
+    )
+    db_conn.commit()
+    return target, existing_chat
+
+
+def _check_retained_state(db_conn: psycopg.Connection, target: int, existing_chat: int) -> None:
+    assert db_conn.execute(
+        "SELECT status, display_to_user, termination_source FROM agents_meta WHERE id = %s",
+        (target,),
+    ).fetchone() == ("idling", False, None)
+    assert db_conn.execute(
+        "SELECT name, enabled, status FROM schedules WHERE owner_agent_id = %s ORDER BY name",
+        (target,),
+    ).fetchall() == [("cancel", False, "cancelled"), ("keep", True, "stopped")]
+    assert db_conn.execute(
+        "SELECT content, source, payload->>'passive' FROM inbound_messages "
+        "WHERE agent_id = %s AND kind = 'system_note'",
+        (target,),
+    ).fetchone() == ("Runtime resources released by agent:42. Clean up", "agent:42", "true")
+    assert db_conn.execute(
+        "SELECT content FROM inbound_messages WHERE id = %s", (existing_chat,)
+    ).fetchone() == ("durable",)
+
+
+@pytest.mark.usefixtures("pty_service")
+async def test_release_drains_turn_and_reclaims_resources_without_terminating(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    event_bus: EventBus,
+    unit_home: Path,
+) -> None:
+    target, existing_chat = _seed(db_conn)
+    name = f"meiva-agent-{target}-shell-0-build"
+    assert new(name, unit_home)
+    child = shell_process(name)
+    entered = asyncio.Event()
+    drained = asyncio.Event()
+    resumed = asyncio.Event()
+    settle_resources = partial(
+        release_resources, pool=aops_pool, bus=event_bus, machine="claim-test", home=unit_home
+    )
+
+    async def run_turn(agent_id: int) -> None:
+        assert agent_id == target
+        if drained.is_set():
+            assert db_conn.execute(
+                "SELECT content FROM inbound_messages WHERE agent_id = %s AND kind = 'chat' "
+                "AND status = 'pending'",
+                (target,),
+            ).fetchone() == ("durable",)
+            resumed.set()
+            return
+
+        _ = db_conn.execute("UPDATE agents_meta SET status = 'running' WHERE id = %s", (target,))
+        db_conn.commit()
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            _ = db_conn.execute("UPDATE agents_meta SET status = 'idling' WHERE id = %s", (target,))
+            db_conn.commit()
+            drained.set()
+
+    async def finish(agent_id: int, request: ReleaseAgentRequest) -> ReleaseAgentResponse:
+        assert drained.is_set()
+        assert scheduler.wake(agent_id) is None
+        return await settle_resources(agent_id, request)
+
+    scheduler = TurnScheduler(run_turn, timers=SYSTEM_TIMERS)
+    server = await start_health_server(
+        "agent_host",
+        0,
+        home=unit_home,
+        image=unknown_image(),
+        extra_routes={("POST", "/release-agent"): release_agent_route(scheduler, finish)},
+    )
+    try:
+        _ = scheduler.wake(target)
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        (sock,) = server.sockets
+        host = LocalAgentHost(unit_home, int(sock.getsockname()[1]))
+        answer = await release_agent_on_host(
+            target, ReleaseAgentRequest(hide=True, source="agent:42", message="Clean up"), host=host
+        )
+        assert answer.status == "idling"
+        assert answer.visibility_supported is True
+        assert answer.killed_shell_ids == [0]
+        assert len(answer.cancelled_schedule_ids) == 1
+        assert gone(child)
+        _check_retained_state(db_conn, target, existing_chat)
+        _ = insert(db_conn, target)
+        _ = scheduler.wake(target)
+        await asyncio.wait_for(resumed.wait(), timeout=2)
+    finally:
+        await stop_health_server(server)
+        await scheduler.aclose()
+        db_conn.rollback()
+        _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN display_to_user")
+        db_conn.commit()

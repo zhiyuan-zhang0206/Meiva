@@ -51,6 +51,9 @@ async def test_a_live_shell_is_probed_captured_and_killed(
     output_until(name, "shell-output-marker")
 
     probed_status, probed = await ops.dispatch("shell_probe", {"agent_id": agent_id})
+    counts_status, counts = await ops.dispatch("shell_counts", {})
+    assert counts_status == "completed"
+    assert counts == {"machine": ops.machine.name(), "counts": {str(agent_id): 1}}
     captured_status, captured = await ops.dispatch(
         "shell_capture", {"agent_id": agent_id, "session_id": 3, "lines": 50}
     )

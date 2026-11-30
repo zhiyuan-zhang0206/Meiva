@@ -52,3 +52,16 @@ The production Gateway currently reports sub-agent observation as
 through the same route contract. Production sub-agent reads depend on the
 runtime owners exposing stable public task identities and scoped detail
 readers.
+
+The live Inspector's `background_work.meiva_workers` lists direct hidden Meiva
+children. It puts active workers first and then returns up to 20 recent idling
+workers so completed work cannot grow the live panel without bound. A hidden
+worker is active while its turn runs, it owns a live PTY shell, or it owns an
+active hidden worker. A visible child has its own sidebar entry.
+
+The directory and live roster expose the three `active_*_count` fields on each
+card. Both aggregate enabled schedules and active hidden children in the card
+query. PTY counts are observed with one compact listing per registered runner,
+independent of agent count and pagination. An unavailable runner contributes
+zero observed shells, and databases without the visibility column treat every
+agent as visible. The Inspector reads only worker metadata and PTY names.

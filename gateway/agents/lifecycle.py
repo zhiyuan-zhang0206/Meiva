@@ -43,6 +43,8 @@ from ops.rpc_schemas import (
     CompactAgentResponse,
     InterruptAgentRequest,
     InterruptAgentResponse,
+    ReleaseAgentRequest,
+    ReleaseAgentResponse,
     RestartAgentRequest,
     RestartAgentResponse,
     ResurrectAgentRequest,
@@ -80,6 +82,31 @@ async def post_agent_terminate(
     response = TerminateAgentResponse.model_validate(forwarded)
     if response.shell_sessions is not None and response.shell_sessions.killed:
         await _drop_killed_shell_ttls(pool, agent_id, response.shell_sessions.killed)
+    return response
+
+
+@router.post(
+    "/api/agents/{agent_id}/release",
+    description="Reclaim a live agent's runtime, shells and cancel-on-owner-exit schedules.",
+)
+async def post_agent_release(
+    agent_id: int,
+    request: Request,
+    body: ReleaseAgentRequest = Body(default_factory=ReleaseAgentRequest),  # noqa: B008
+) -> ReleaseAgentResponse:
+    state = gateway_state(request)
+    forwarded = await forward_to_home_machine(
+        agent_id,
+        f"/api/agents/{agent_id}/release",
+        body.model_dump(),
+        db=state.db,
+        pool=state.db_pool,
+        config=state.gateway_config,
+        rpc=gateway_rpc(request),
+    )
+    response = ReleaseAgentResponse.model_validate(forwarded)
+    if response.status == "terminated":
+        raise HTTPException(status_code=409, detail=f"agent {agent_id} is terminated")
     return response
 
 

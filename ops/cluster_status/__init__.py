@@ -60,6 +60,9 @@ from ops.cluster_status.sessions import (
     ShellNotFoundError as ShellNotFoundError,
 )
 from ops.cluster_status.sessions import (
+    agent_shell_counts as agent_shell_counts,
+)
+from ops.cluster_status.sessions import (
     agent_shell_sessions as agent_shell_sessions,
 )
 from ops.cluster_status.sessions import (

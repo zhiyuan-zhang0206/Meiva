@@ -386,6 +386,56 @@
         }
       }
     },
+    "/api/agents/{agent_id}/visibility": {
+      "patch": {
+        "summary": "Patch Agent Visibility",
+        "description": "Set agent visibility. Older databases report their effective visible default.",
+        "operationId": "patch_agent_visibility_api_agents__agent_id__visibility_patch",
+        "parameters": [
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Agent Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentVisibilityPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentVisibilityResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/models": {
       "get": {
         "summary": "Get Models",
@@ -1019,6 +1069,55 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TerminateAgentResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agents/{agent_id}/release": {
+      "post": {
+        "summary": "Post Agent Release",
+        "description": "Reclaim a live agent's runtime, shells and cancel-on-owner-exit schedules.",
+        "operationId": "post_agent_release_api_agents__agent_id__release_post",
+        "parameters": [
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Agent Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseAgentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseAgentResponse"
                 }
               }
             }
@@ -7992,6 +8091,24 @@
             "title": "Display To User",
             "default": true
           },
+          "active_schedules_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Active Schedules Count",
+            "default": 0
+          },
+          "active_shells_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Active Shells Count",
+            "default": 0
+          },
+          "active_workers_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Active Workers Count",
+            "default": 0
+          },
           "status": {
             "$ref": "#/components/schemas/AgentStatus"
           },
@@ -8268,6 +8385,24 @@
             "type": "boolean",
             "title": "Display To User",
             "default": true
+          },
+          "active_schedules_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Active Schedules Count",
+            "default": 0
+          },
+          "active_shells_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Active Shells Count",
+            "default": 0
+          },
+          "active_workers_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Active Workers Count",
+            "default": 0
           },
           "status": {
             "$ref": "#/components/schemas/AgentStatus"
@@ -9299,6 +9434,37 @@
           "terminated"
         ],
         "title": "AgentStatus"
+      },
+      "AgentVisibilityPatch": {
+        "properties": {
+          "display_to_user": {
+            "type": "boolean",
+            "title": "Display To User"
+          }
+        },
+        "type": "object",
+        "required": [
+          "display_to_user"
+        ],
+        "title": "AgentVisibilityPatch"
+      },
+      "AgentVisibilityResult": {
+        "properties": {
+          "display_to_user": {
+            "type": "boolean",
+            "title": "Display To User"
+          },
+          "supported": {
+            "type": "boolean",
+            "title": "Supported"
+          }
+        },
+        "type": "object",
+        "required": [
+          "display_to_user",
+          "supported"
+        ],
+        "title": "AgentVisibilityResult"
       },
       "AlertWebhookAlert": {
         "properties": {
@@ -12262,6 +12428,13 @@
             "type": "array",
             "title": "Tasks"
           },
+          "meiva_workers": {
+            "items": {
+              "$ref": "#/components/schemas/MeivaWorker"
+            },
+            "type": "array",
+            "title": "Meiva Workers"
+          },
           "shells_available": {
             "type": "boolean",
             "title": "Shells Available"
@@ -13152,6 +13325,62 @@
           "up_to_id"
         ],
         "title": "MarkSeen"
+      },
+      "MeivaWorker": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AgentStatus"
+          },
+          "harness": {
+            "$ref": "#/components/schemas/Harness"
+          },
+          "last_active_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Active At"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          },
+          "active_shells_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Active Shells Count"
+          },
+          "active_workers_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Active Workers Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "status",
+          "harness",
+          "last_active_at",
+          "active",
+          "active_shells_count",
+          "active_workers_count"
+        ],
+        "title": "MeivaWorker"
       },
       "MemoryNoteResponse": {
         "properties": {
@@ -14715,6 +14944,79 @@
           "note"
         ],
         "title": "ReferenceTps"
+      },
+      "ReleaseAgentRequest": {
+        "properties": {
+          "hide": {
+            "type": "boolean",
+            "title": "Hide",
+            "default": false
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Source",
+            "default": "user"
+          }
+        },
+        "type": "object",
+        "title": "ReleaseAgentRequest"
+      },
+      "ReleaseAgentResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "idling",
+              "terminated"
+            ],
+            "title": "Status"
+          },
+          "killed_shell_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Killed Shell Ids"
+          },
+          "cancelled_schedule_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Cancelled Schedule Ids"
+          },
+          "visibility_supported": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility Supported"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "ReleaseAgentResponse"
       },
       "ReplySuggestionResponse": {
         "properties": {

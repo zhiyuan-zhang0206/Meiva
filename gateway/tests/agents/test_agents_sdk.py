@@ -626,6 +626,8 @@ def test_unexpanded_database_accepts_spawn_and_contact(
 ) -> None:
     assert_schema_current(db_url)
     assert _visible(sdk_via_gateway, self_agent)
+    assert meiva.agents.hide(self_agent) is False
+    assert meiva.agents.unhide(self_agent) is False
     child = meiva.agents.spawn(prompt="Work")
     assert _visible(sdk_via_gateway, child)
     _send_user_chat(sdk_via_gateway, child, "old-db-message")
@@ -716,6 +718,12 @@ def test_human_interrupt_promotes(
     message: str | None,
 ) -> None:
     child = meiva.agents.spawn()
+    assert meiva.agents.unhide(child) is True
+    assert _visible(sdk_via_gateway, child)
+    assert meiva.agents.hide(child) is True
+    assert not _visible(sdk_via_gateway, child)
+    assert not hasattr(meiva.agents, "release")
+    assert not hasattr(meiva.self, "release")
     response = sdk_via_gateway.post(
         f"/api/agents/{child}/interrupt", json={"source": "user", "message": message}
     )

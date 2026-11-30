@@ -4,9 +4,12 @@ import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from base.daemon.health import RouteHandler
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from ops.rpc_schemas import ReleaseAgentRequest, ReleaseAgentResponse
 from services.agent_runner.agent_host.dispatcher import TurnScheduler
 from services.agent_runner.agent_host.host import AgentHost
 from services.agent_runner.agent_host.runtime import HarnessCloseFenceError
@@ -102,6 +105,34 @@ def drain_transfer_source_route(
             drained_tickets.add(ticket)
         result = {"drained": True, "pid": pid, "home": str(home), "transfer_id": transfer_id}
         return 200, json.dumps(result).encode(), "application/json"
+
+    return handler
+
+
+def release_agent_route(
+    scheduler: TurnScheduler,
+    release_resources: Callable[[int, ReleaseAgentRequest], Awaitable[ReleaseAgentResponse]],
+) -> RouteHandler:
+    async def handler(body: bytes) -> tuple[int, bytes, str]:
+        payload = _json_object(body)
+        agent_id = None if payload is None else payload.get("agent_id")
+        if type(agent_id) is not int or agent_id <= 0 or payload is None:
+            return 400, b'{"error":"positive agent_id required"}', "application/json"
+        try:
+            request = ReleaseAgentRequest.model_validate(payload.get("request"))
+        except ValidationError:
+            return 400, b'{"error":"invalid release request"}', "application/json"
+
+        async def finish(target: int) -> ReleaseAgentResponse:
+            return await release_resources(target, request)
+
+        try:
+            response = await scheduler.drain_agent(agent_id, finish=finish)
+        except (TimeoutError, HarnessCloseFenceError):
+            response = None
+        if response is None:
+            return 409, b'{"error":"agent resources did not drain"}', "application/json"
+        return 200, response.model_dump_json().encode(), "application/json"
 
     return handler
 

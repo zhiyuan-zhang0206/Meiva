@@ -17,6 +17,7 @@ from base.host.proc import process_alive
 from base.lm.harness.registration import RegistrationStore
 from base.native_process.stop_timing import CANCEL_UNWIND_TIMEOUT_S, CLOCK_READ_TIMEOUT_S
 from base.paths import harness_registrations_dir
+from ops.rpc_schemas import ReleaseAgentRequest, ReleaseAgentResponse
 
 _log = logging.getLogger(__name__)
 
@@ -133,6 +134,19 @@ async def _drain_live_source(
         or any(answer.get(field) != value for field, value in identity.items())
     ):
         raise TransferSourceDrainError("source agent host replied without a matching drain receipt")
+
+
+async def release_agent_on_host(
+    agent_id: int, body: ReleaseAgentRequest, *, host: LocalAgentHost
+) -> ReleaseAgentResponse:
+    timeout = 2 * CANCEL_UNWIND_TIMEOUT_S + CLOCK_READ_TIMEOUT_S + PROBE_TIMEOUT_S
+    async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
+        response = await client.post(
+            f"http://127.0.0.1:{host.health_port}/release-agent",
+            json={"agent_id": agent_id, "request": body.model_dump(mode="json")},
+        )
+        _ = response.raise_for_status()
+    return ReleaseAgentResponse.model_validate_json(response.content)
 
 
 async def prepare_harness_switch(agent_id: int, *, host: LocalAgentHost) -> bool:

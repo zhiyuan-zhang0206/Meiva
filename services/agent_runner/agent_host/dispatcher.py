@@ -365,18 +365,27 @@ class TurnScheduler:
         self, agent_id: int, *, retire_runtime: Callable[[int], Awaitable[None]]
     ) -> bool:
         # meiva:link gateway/agents/docs/agent-transfer.md
+        async def finish(target: int) -> bool:
+            await retire_runtime(target)
+            return True
+
+        return (await self.drain_agent(agent_id, finish=finish)) is True
+
+    async def drain_agent[T](
+        self, agent_id: int, *, finish: Callable[[int], Awaitable[T]]
+    ) -> T | None:
+        # meiva:link gateway/agents/docs/agents-router/router-spawn.md
         if agent_id in self._draining or agent_id in self._restart_required_agents:
-            return False
+            return None
         self._draining.add(agent_id)
         self._pending.discard(agent_id)
         try:
             _ = await self.cancel_turn(agent_id)
             task = self._tasks.get(agent_id)
             if (task is not None and not task.done()) or agent_id in self._restart_required_agents:
-                return False
+                return None
             async with asyncio.timeout(self._cancel_unwind_timeout_s):
-                await retire_runtime(agent_id)
-            return True
+                return await finish(agent_id)
         finally:
             self._draining.discard(agent_id)
 

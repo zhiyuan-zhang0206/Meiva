@@ -10,6 +10,7 @@ from pydantic import (
     NonNegativeInt,
 )
 
+from base.agents.observation.activity import MeivaWorker
 from base.agents.observation.evidence import AgentObservation
 from base.api_contracts.agent_contract import Harness, LivenessState
 from gateway.schemas.stats import StatsWindowHours
@@ -122,6 +123,7 @@ class InspectorBackgroundWork(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     tasks: list[BackgroundTask]
+    meiva_workers: list[MeivaWorker] = Field(default_factory=list)
     shells_available: bool
     subagents_state: Literal["available", "offline", "unsupported"]
 
