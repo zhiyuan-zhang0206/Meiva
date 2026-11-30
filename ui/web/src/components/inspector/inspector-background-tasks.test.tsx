@@ -35,7 +35,7 @@ beforeEach(async () => {
 });
 afterEach(cleanupInspectorTest);
 
-it("opens only the requested shell and keeps its existing monitor link", async () => {
+it("exposes the shell monitor before opening the requested output preview", async () => {
   getBackgroundTask.mockResolvedValue({ kind: "shell", task: shell, shell_session_id: 5 });
   getAgentShell.mockResolvedValue({
     agent_id: 1, session_id: 5, session_name: "Watch build", lines: ["Build ready"], uptime_seconds: 12, renewals: 0,
@@ -45,13 +45,18 @@ it("opens only the requested shell and keeps its existing monitor link", async (
   const trigger = await screen.findByRole("button", { name: /Watch build/ });
   const childTrigger = screen.getByRole("button", { name: /Index docs/ });
   expect(trigger.closest("ul")).toBe(childTrigger.closest("ul"));
+  const monitor = screen.getByRole("link", { name: "Open shell monitor #5" });
+  expect(monitor.getAttribute("href")).toBe("/shell/1/5");
+  expect(monitor.closest("li")).toBe(trigger.closest("li"));
+  expect(monitor.closest("button")).toBeNull();
+  expect(childTrigger.closest("li")?.querySelector("a")).toBeNull();
   expect(getBackgroundTask).not.toHaveBeenCalled();
   expect(getAgentShell).not.toHaveBeenCalled();
 
   fireEvent.click(trigger);
   expect(await screen.findByText("Build ready")).toBeTruthy();
   expect(getBackgroundTask).toHaveBeenCalledWith(1, shell.task_id, undefined, expect.any(AbortSignal));
-  expect(screen.getByRole("link", { name: "Open shell monitor" }).getAttribute("href")).toBe("/shell/1/5");
+  expect(screen.getByRole("link", { name: "Open shell monitor #5" }).getAttribute("href")).toBe("/shell/1/5");
   fireEvent.click(trigger);
   expect(screen.queryByText("Build ready")).toBeNull();
   expect(getBackgroundTask).toHaveBeenCalledTimes(1);
@@ -70,6 +75,8 @@ it("distinguishes shells with the same label by session ID before opening either
 
   expect(await screen.findByRole("button", { name: /Watch build.*Shell · #5/ })).toBeTruthy();
   expect(screen.getByRole("button", { name: /Watch build.*Shell · #9/ })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open shell monitor #5" }).getAttribute("href")).toBe("/shell/1/5");
+  expect(screen.getByRole("link", { name: "Open shell monitor #9" }).getAttribute("href")).toBe("/shell/1/9");
   expect(getBackgroundTask).not.toHaveBeenCalled();
   expect(getAgentShell).not.toHaveBeenCalled();
 });
@@ -85,13 +92,13 @@ it("shows the monitor link during capture and cancels capture on close", async (
 
   const trigger = await screen.findByRole("button", { name: /Watch build/ });
   fireEvent.click(trigger);
-  const monitor = await screen.findByRole("link", { name: "Open shell monitor" });
+  const monitor = await screen.findByRole("link", { name: "Open shell monitor #5" });
   expect(monitor.getAttribute("href")).toBe("/shell/1/5");
   expect(screen.getByText("Loading output…")).toBeTruthy();
   await waitFor(() => expect(captureSignal).toBeDefined());
   fireEvent.click(trigger);
   await waitFor(() => expect(captureSignal?.aborted).toBe(true));
-  expect(screen.queryByRole("link", { name: "Open shell monitor" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Open shell monitor #5" })).toBe(monitor);
 });
 
 it("keeps the shell monitor link when output capture fails", async () => {
@@ -102,7 +109,7 @@ it("keeps the shell monitor link when output capture fails", async () => {
   fireEvent.click(await screen.findByRole("button", { name: /Watch build/ }));
 
   expect(await screen.findByText("Failed to load")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Open shell monitor" }).getAttribute("href")).toBe("/shell/1/5");
+  expect(screen.getByRole("link", { name: "Open shell monitor #5" }).getAttribute("href")).toBe("/shell/1/5");
   expect(getAgentShell).toHaveBeenCalledTimes(1);
 });
 

@@ -2,7 +2,6 @@
 
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import Link from "next/link";
 import { useState } from "react";
 
 import type { BackgroundTask } from "@/lib/contracts/types";
@@ -88,11 +87,6 @@ export function BackgroundTaskDetails({
             <button type="button" className="underline underline-offset-2" onClick={() => setCursor(detail.next_cursor ?? undefined)}>
               {t("taskNextPage")}
             </button>
-          )}
-          {detail?.kind === "shell" && (
-            <Link prefetch={false} className="underline underline-offset-2" href={`/shell/${agentId}/${detail.shell_session_id}`}>
-              {t("openShellMonitor")}
-            </Link>
           )}
         </div>
       )}

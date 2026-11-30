@@ -1,7 +1,8 @@
 "use client";
 
-import { ChevronDown, ChevronRight, ListTodo, Terminal, Users } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, ListTodo, Terminal, Users } from "lucide-react";
 import { useTranslations } from "next-intl";
+import Link from "next/link";
 import { useId, useState } from "react";
 
 import { Section } from "@/components/inspector/inspector-section";
@@ -89,7 +90,8 @@ function BackgroundTaskRow({
     ? Math.max(0, Math.floor((now.getTime() - openedAt) / 1000))
     : task.uptime_seconds;
   const kind = t(task.kind === "shell" ? "taskShell" : "taskSubagent");
-  const rowStyle = cn(FLEX, "w-full items-center gap-2 rounded px-2.5 py-2 text-left");
+  const shellSessionId = task.kind === "shell" ? task.shell_session_id : undefined;
+  const rowStyle = cn(FLEX, MIN_W_0, "w-full items-center gap-2 rounded px-2.5 py-2 text-left");
   const content = (
     <>
       <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
@@ -97,7 +99,7 @@ function BackgroundTaskRow({
         <span className="block break-words text-xs font-medium">{task.label ?? t("unnamed")}</span>
         <span className="block text-[10.5px] text-muted-foreground">
           {kind}
-          {task.kind === "shell" && task.shell_session_id != null && ` · #${task.shell_session_id}`}
+          {shellSessionId != null && ` · #${shellSessionId}`}
           {task.harness && ` · ${harnessLabel(task.harness)}`}
         </span>
       </span>
@@ -109,18 +111,31 @@ function BackgroundTaskRow({
   );
   return (
     <li className={cn("rounded-md border border-border bg-sidebar-accent/40", open && "bg-sidebar-accent/65")}>
-      {task.inspectable ? (
-        <button
-          type="button"
-          className={cn(rowStyle, "hover:bg-sidebar-accent focus-visible:outline-ring")}
-          aria-expanded={open}
-          aria-controls={open ? panelId : undefined}
-          onClick={onToggle}
-        >
-          {content}
-          {open ? <ChevronDown className="size-3 shrink-0" aria-hidden /> : <ChevronRight className="size-3 shrink-0" aria-hidden />}
-        </button>
-      ) : <div className={rowStyle}>{content}</div>}
+      <div className={cn(FLEX, "items-center")}>
+        {task.inspectable ? (
+          <button
+            type="button"
+            className={cn(rowStyle, "hover:bg-sidebar-accent focus-visible:outline-ring")}
+            aria-expanded={open}
+            aria-controls={open ? panelId : undefined}
+            onClick={onToggle}
+          >
+            {content}
+            {open ? <ChevronDown className="size-3 shrink-0" aria-hidden /> : <ChevronRight className="size-3 shrink-0" aria-hidden />}
+          </button>
+        ) : <div className={rowStyle}>{content}</div>}
+        {shellSessionId != null && (
+          <Link
+            prefetch={false}
+            href={`/shell/${agentId}/${shellSessionId}`}
+            aria-label={t("openShellMonitor", { id: shellSessionId })}
+            title={t("openShellMonitor", { id: shellSessionId })}
+            className="mr-1 grid size-8 shrink-0 place-items-center rounded text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-ring"
+          >
+            <ExternalLink className="size-3.5" aria-hidden />
+          </Link>
+        )}
+      </div>
       {open && (
         <BackgroundTaskDetails
           id={panelId}
