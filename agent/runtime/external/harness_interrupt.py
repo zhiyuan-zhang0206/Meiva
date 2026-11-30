@@ -20,6 +20,7 @@ from base.agents.context import MeivaContext
 from base.agents.messages.inbound import InterruptScope
 from base.events.live.projection import Cancelled
 from base.lm.harness import (
+    BackgroundWaitReporting,
     BridgeEvent,
     ForegroundIdleReporting,
     ForegroundStallProof,
@@ -152,6 +153,17 @@ class TimelineNotifications:
                 "could not apply a harness timeline notification",
                 event="harness_live_timeline_failed",
                 agent_id=self._agent_id,
+            )
+
+
+async def sample_background_wait(bridge: TurnEngine, turns: Collection[str], agent_id: int) -> None:
+    if isinstance(bridge, BackgroundWaitReporting):
+        try:
+            _ = await bridge.waiting_on_background(turns)
+        except Exception:
+            logger.opt(exception=True).warning(
+                "agent {agent_id}: background work could not be confirmed for EOF settlement",
+                agent_id=agent_id,
             )
 
 

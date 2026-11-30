@@ -34,7 +34,7 @@ from base.lm.harness.antigravity.trajectory import (
 )
 from base.lm.harness.antigravity.transcript.window import session_file
 from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
-from base.lm.harness.events import StreamEnd, StreamEndReason
+from base.lm.harness.events import SessionFailed, StreamEnd, StreamEndReason
 from base.lm.harness.process import (
     READ_CHUNK_BYTES,
     ChildProbe,
@@ -179,6 +179,16 @@ class AgyTransport:
     # The exit status of the CLI child, same three states as everywhere else: None
     # while it runs or when no child was ever started, 0 normal, non-zero abnormal.
     # The session records it on close, after this process has been reaped.
+    def stream_failure(self, error: BaseException, *, generation: int) -> SessionFailed:
+        end = (
+            error.stream_end
+            if isinstance(error, StreamEndError)
+            else StreamEnd(StreamEndReason.PROTOCOL_ERROR)
+        )
+        return SessionFailed(
+            str(error), replace(end, generation=generation, exit_code=self.returncode)
+        )
+
     @property
     def returncode(self) -> int | None:
         return self._returncode if self._process is None else self._process.returncode

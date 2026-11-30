@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
@@ -30,7 +29,7 @@ from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.timing_refresh import TimingRefresh
 from base.lm.harness.antigravity.transcript.input_store import drop_input, log_prompt, settle_inputs
 from base.lm.harness.antigravity.transcript.snapshot import PrefixReader, TranscriptSnapshot
-from base.lm.harness.antigravity.transport import AgyTransport, StreamEndError, TransportClosedError
+from base.lm.harness.antigravity.transport import AgyTransport, TransportClosedError
 from base.lm.harness.base_session import (
     EVENT_STREAM_END,
     ActiveTurn,
@@ -54,8 +53,6 @@ from base.lm.harness.events import (
     InterruptConfirmed,
     SessionFailed,
     SessionStarted,
-    StreamEnd,
-    StreamEndReason,
     ToolResult,
     ToolUse,
     TurnOrigin,
@@ -209,8 +206,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         try:
             await transport.close(broken=broken, agent_id=self.agent_id)
         finally:
-            self._exit_code = transport.returncode
-            self._close_isolated = transport.close_isolated
+            self._exit_code, self._close_isolated = transport.returncode, transport.close_isolated
 
     @property
     def cli_pid(self) -> int | None:
@@ -434,17 +430,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._projection = None
         self._idle_replies = IdleReplies(0, self.config.max_buffered_events)
         if error is not None:
-            stream_end = (
-                error.stream_end
-                if isinstance(error, StreamEndError)
-                else StreamEnd(StreamEndReason.PROTOCOL_ERROR)
-            )
-            self._emit(
-                SessionFailed(
-                    str(error),
-                    replace(stream_end, generation=self.generation, exit_code=transport.returncode),
-                )
-            )
+            self._emit(transport.stream_failure(error, generation=self.generation))
             self._fail_prompt_turn(error)
         self._retirement = self._spawn(self._close_retired(transport, broken=error is not None))
 

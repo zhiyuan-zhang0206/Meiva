@@ -47,6 +47,7 @@ from agent.runtime.external.harness_interrupt import (
     current_stall_proof,
     probe_foreground_idle,
     probe_foreground_stall,
+    sample_background_wait,
 )
 from agent.runtime.external.harness_prompt import compaction_note, prepare_prompt, render_wake
 from agent.runtime.external.recovery import DeliveryRecovery, HaltedAttempt, RecoveryEvidence
@@ -60,7 +61,6 @@ from base.events.live.projection import LLMDone
 from base.events.live.publisher import AgentEventPublisher
 from base.lm.harness import (
     AssistantText,
-    BackgroundWaitReporting,
     BridgeEvent,
     EventSubscription,
     HarnessClosedError,
@@ -83,10 +83,7 @@ from base.log import logger
 from base.telemetry.tracing import link_inbox_input
 
 # meiva:note
-# Delivery is woken by the host's inbound wake, so the queue is not polled while a turn runs. The
-# fallback only bounds the cost of a lost wake. After a refusal (Antigravity refuses an input for a
-# conversation that is just starting or just ending) the same input is not sent again by this run.
-# The run waits for the foreground and a short backoff, then the next invocation owns the retry.
+# The fallback covers a lost inbound wake. After a provider refusal the next invocation retries.
 # meiva:link agent/graph/docs/harness-turn.md
 DELIVERY_FALLBACK_SECONDS = 15.0
 REDELIVER_BACKOFF_SECONDS = 2.0
@@ -94,11 +91,7 @@ POOL_RETRY_SECONDS = 1.0
 
 
 # meiva:note
-# One invocation's foreground: deliver the inbox, settle what the harness reports.
-#
-# Two tasks share it, both on one event loop and both yielding only at awaits: the event reader folds
-# each event into the pure `Foreground` and writes its settlements, and the delivery loop hands the head
-# of the inbox over when it can and decides when the invocation may end.
+# The reader settles provider events. The delivery loop owns new submissions and foreground exit.
 class ForegroundRun:
     def __init__(
         self,
@@ -166,9 +159,7 @@ class ForegroundRun:
         self._handoff_after_requeue = False
         self._failure: Exception | None = None
         # meiva:note
-        # Inputs the harness has settled whose settlement is not yet written. They are no longer in `fg`, but
-        # they are still unsettled as far as the database goes: the invocation must not end (nor a cancelled
-        # write be forgotten) while one is in flight.
+        # Provider-confirmed inputs still block foreground exit until their settlement is durable.
         # meiva:link agent/graph/docs/harness-foreground.md
         self._settling: list[Handed] = []
         self._kept: set[str] = set()
@@ -515,27 +506,12 @@ class ForegroundRun:
             )
 
     async def _settle_before_handoff(self, tasks: asyncio.TaskGroup) -> bool:
-        if self._ready_to_recheck():
-            await self._recheck_kept()
-            return False
         backoff = self._backoff_until - asyncio.get_running_loop().time()
         if self._foreground_quiet() and backoff <= 0:
             _ = await self._queue_correction()
             return True
         await self._wait_for_change(tasks, backoff if backoff > 0 else DELIVERY_FALLBACK_SECONDS)
         return False
-
-    async def _sample_background_wait(self) -> None:
-        bridge = self._bridge
-        if not isinstance(bridge, BackgroundWaitReporting):
-            return
-        try:
-            _ = await bridge.waiting_on_background(self.fg.turns)
-        except Exception:
-            logger.opt(exception=True).warning(
-                "agent {agent_id}: background work could not be confirmed for EOF settlement",
-                agent_id=self._agent_id,
-            )
 
     def _stall_silence(self) -> float:
         if self._failure is not None or self._foreground_quiet():
@@ -596,7 +572,9 @@ class ForegroundRun:
         if window is not None:
             timeout = min(timeout, window)
             if self._background_probe is None or self._background_probe.done():
-                self._background_probe = tasks.create_task(self._sample_background_wait())
+                self._background_probe = tasks.create_task(
+                    sample_background_wait(self._bridge, self.fg.turns, self._agent_id)
+                )
         else:
             timeout = self.fg.bound_stall_wait(
                 timeout=timeout, silent=self._stall_silence(), stall_seconds=self._stall_seconds
@@ -607,10 +585,7 @@ class ForegroundRun:
             self._last_heard = self._clock.monotonic()
 
     # meiva:note
-    # The invocation may end only when nothing is in flight: no input handed over and unsettled, no turn
-    # running, no event read but not yet written, and none still waiting to be read. A turn the CLI began
-    # on its own while the agent was idle reaches the invocation as events already queued on its
-    # subscription, so an empty `fg` alone does not mean there is nothing to present.
+    # An empty foreground can still have unread events, including a provider-originated turn.
     # meiva:link agent/graph/docs/harness-foreground.md
     def _nothing_left(self) -> bool:
         return self._foreground_quiet() and not self._synthetic
@@ -644,9 +619,7 @@ class ForegroundRun:
             self._synthetic[:0] = self._folded.pop(entry.key, ())
 
     # meiva:note
-    # Reserve the head of the inbox, unless a refusal is still backing off. A refusal can be folded in
-    # while the reservation runs; what was just reserved is then handed back unsent, so the refused
-    # inputs keep their place ahead of anything newer.
+    # A refusal can arrive during reservation. Release the unsent reservation to preserve FIFO.
     # meiva:link agent/graph/docs/harness-turn.md
     async def _reserve(self) -> list[ClaimedInbound] | None:
         rows = await reserve_head_batch(self._ctx, self._agent_id, direct=self._direct)
