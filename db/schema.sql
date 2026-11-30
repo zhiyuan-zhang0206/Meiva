@@ -2070,6 +2070,7 @@ INSERT INTO schema_migrations (name) VALUES ('00000000T000000_baseline');
 
 -- Current reset anchor: the previous 8 migration names are folded into this schema.
 INSERT INTO schema_migrations (name) VALUES ('20261101T170000_schema-baseline');
+INSERT INTO schema_migrations (name) VALUES ('20261130T042900_harness-auth-retirement');
 INSERT INTO schema_migrations (name) VALUES ('20261129T221343_runtime-write-lease');
 INSERT INTO schema_migrations (name) VALUES ('20261128T155000_external-fork-birth');
 

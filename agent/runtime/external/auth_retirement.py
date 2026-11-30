@@ -12,6 +12,7 @@ from base.agents.recovery.breaker import (
 )
 from base.db.rows import aquery_one
 from base.db.transaction import async_write_transaction
+from base.deploy.schema.forward_markers import HARNESS_AUTH_RETIREMENT
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness import HarnessBridge
 
@@ -34,7 +35,7 @@ class _AuthState:
 
 async def begin_auth_retirement(
     ctx: MeivaContext, agent_id: int, bridge: HarnessBridge, turn_id: str | None
-) -> AuthRetirement:
+) -> AuthRetirement | None:
     incarnation = ctx.require_original_incarnation(agent_id)
     target = AuthRetirement(
         str(incarnation.generation),
@@ -50,6 +51,11 @@ async def begin_auth_retirement(
     async with async_write_transaction(pool) as conn:
         await lock_inbound_owner(conn, agent_id, incarnation=incarnation)
         await record_harness_halt(conn, agent_id, HALT_REASON_HARNESS_AUTH)
+        marker = await conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE name=%s", (HARNESS_AUTH_RETIREMENT,)
+        )
+        if await marker.fetchone() is None:
+            return None
         _ = await conn.execute(
             "UPDATE agents_meta SET harness_auth_retirement=jsonb_build_object("
             "'target',%s::jsonb,'machine',machine,'closed',NULL) WHERE id=%s",
@@ -104,11 +110,13 @@ async def auth_allows_foreground(ctx: MeivaContext, agent_id: int) -> bool:
     if row.reason != HALT_REASON_HARNESS_AUTH:
         return True
     receipt = row.receipt
-    bridge = ctx.require_harness_bridge()
-    if not isinstance(bridge, HarnessBridge) or bridge.credential_authority is None:
+    if receipt is None:
         return False
     previous = _isolated_revision(receipt, ctx.harness.value, ctx.require_machine().name())
     if previous is None:
+        return False
+    bridge = ctx.require_harness_bridge()
+    if not isinstance(bridge, HarnessBridge) or bridge.credential_authority is None:
         return False
     revision = await bridge.credential_authority.verify(previous)
     if not revision or revision == previous:

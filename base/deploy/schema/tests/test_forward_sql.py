@@ -66,3 +66,29 @@ def test_index_sql_rejects_multiple_statements_before_any_ddl(db_url: str, tmp_p
             _ = conn.execute(
                 "DROP TABLE IF EXISTS public.forward_index_fixture, public.forward_extra_fixture"
             )
+
+
+@pytest.mark.parametrize(
+    "override",
+    [b"SET LOCAL lock_timeout = '0ms';", b"SET LOCAL lock_timeout = '2s';", b"RESET ALL;"],
+)
+def test_forward_batch_rejects_unsafe_lock_timeouts(
+    db_url: str, tmp_path: Path, override: bytes
+) -> None:
+    body = override + b"\nCREATE TABLE public.forward_lock_fixture (id integer);"
+    path = tmp_path / "migration.sql"
+    _ = path.write_bytes(body)
+    marker = ForwardMigration(
+        "20261130T120003_forward-sql",
+        frozenset({BASELINE_NAME}),
+        sha256(body).hexdigest(),
+        None,
+        "SELECT true",
+    )
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        with pytest.raises(MigrationFailed, match="lock timeout"):
+            apply_forward_sql(conn, marker, path)
+        assert conn.execute("SELECT to_regclass('public.forward_lock_fixture')").fetchone() == (
+            None,
+        )
+        assert marker.name not in applied_migration_names(conn)

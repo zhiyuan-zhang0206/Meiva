@@ -9,6 +9,7 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 
 from base.agents.to_user.delivery.reference import StoredPublication, read_publications
+from base.api_contracts.user_delivery import UserDeliveryMode
 
 
 @dataclass(frozen=True)
@@ -34,7 +35,7 @@ def _publication_excerpt(item: StoredPublication, body: str) -> dict[str, object
 def _stored_publications(publications: Iterable[StoredPublication]) -> list[dict[str, object]]:
     stored: list[dict[str, object]] = []
     for item in publications:
-        if item.runtime_source_key is not None:
+        if item.mode is not UserDeliveryMode.SDK:
             stored.append({"id": item.id, "reference": True})
         elif item.content is not None:
             stored.append(_publication_excerpt(item, item.content))

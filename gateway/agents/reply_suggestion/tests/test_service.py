@@ -10,13 +10,16 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
+from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
 import pytest
 from langchain_core.messages import SystemMessage
 
+from base.agents.to_user.delivery.store import publish
 from base.api_contracts.agent_contract import AgentNotFound, AgentStatus
+from base.api_contracts.user_delivery import PublishMessage, UserDeliveryMode
 from base.db import Database
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
@@ -449,3 +452,38 @@ async def test_candidates_feedback_and_memory_reach_one_draft_while_agent_runs(
     assert "Ship it" in draft and "rejected" in draft
     assert "evening releases" in draft
     assert str(other) in draft
+
+
+@pytest.mark.parametrize("mode", list(UserDeliveryMode))
+async def test_offer_keeps_only_a_reference_to_automatic_publications(
+    harness: Harness, db_conn: psycopg.Connection, mode: UserDeliveryMode
+) -> None:
+    body = "Please confirm the window for this publication."
+    publication = publish(
+        db_conn,
+        harness.agent_id,
+        f"{mode.value}:publication",
+        PublishMessage(content=body),
+        mode=mode,
+        created_at=datetime.now(UTC),
+    )
+    db_conn.commit()
+
+    result = await harness.suggest()
+
+    assert result.offer_id is not None
+    [draft] = harness.wire.draft_receipts()
+    assert body in json.dumps(draft)
+    row = db_conn.execute(
+        "SELECT context FROM reply_suggestion_offers WHERE id=%s", (result.offer_id,)
+    ).fetchone()
+    assert row is not None
+    expected: dict[str, object] = (
+        {"id": publication.id, "content": body, "suggestions": []}
+        if mode is UserDeliveryMode.SDK
+        else {"id": publication.id, "reference": True}
+    )
+    assert row[0] == "[Formal messages]\n" + json.dumps([expected])
+    assert db_conn.execute(
+        "SELECT content FROM agent_publications WHERE id=%s", (publication.id,)
+    ).fetchone() == (body,)
