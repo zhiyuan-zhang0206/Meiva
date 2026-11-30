@@ -45,13 +45,15 @@ def _agent() -> dict[str, JsonValue]:
 
 
 def test_get_prints_the_agent(capsys: pytest.CaptureFixture[str]) -> None:
-    with serving({("GET", "/api/agents/7"): Reply(body=_agent())}) as gateway:
+    body = {**_agent(), "display_to_user": False}
+    with serving({("GET", "/api/agents/7"): Reply(body=body)}) as gateway:
         assert cmd_agents_get(access_to(gateway.url), 7, as_json=False) == 0
     assert gateway.requests[0].headers["authorization"] == "Bearer test-cluster-secret"
     assert capsys.readouterr().out.splitlines() == [
         "id:                7",
         "label:             ops",
         "status:            idling",
+        "display_to_user:   false",
         "machine:           macmini (online)",
         "harness:           meiva",
         "llm_model:         deepseek-v4-pro",
@@ -249,5 +251,11 @@ def test_list_marks_halted_agent_alongside_healthy_legacy_row(
     _, halted, unlabeled_halted, healthy = capsys.readouterr().out.splitlines()
     assert halted.split(maxsplit=3)[:3] == ["7", "idling", "macmini"]
     assert halted.endswith("ops [halted: turn_stalled]")
-    assert unlabeled_halted.split(maxsplit=3) == ["9", "idling", "macmini", "[halted: billing]"]
-    assert healthy.split() == ["8", "idling", "macmini", "healthy"]
+    assert unlabeled_halted.split(maxsplit=4) == [
+        "9",
+        "idling",
+        "macmini",
+        "true",
+        "[halted: billing]",
+    ]
+    assert healthy.split() == ["8", "idling", "macmini", "true", "healthy"]

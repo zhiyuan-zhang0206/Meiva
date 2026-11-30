@@ -13,6 +13,7 @@ from psycopg_pool import ConnectionPool, PoolTimeout
 
 from base.agents.birth.harness import coerce_harness
 from base.agents.inbox.compact import insert_compact_request_inbound
+from base.agents.messages.inbound_provenance import is_human_message
 from base.agents.model.overlay_columns import split_overlay_columns
 from base.api_contracts.agent_contract import (
     AgentNotFound,
@@ -130,10 +131,15 @@ async def post_agent_resurrect(
     body: ResurrectAgentRequest = Body(default_factory=ResurrectAgentRequest),  # noqa: B008
 ) -> ResurrectAgentResponse:
 
+    payload = body.model_dump()
+    if body.prompt is not None and is_human_message(
+        body.resurrected_by, request_inbound_provenance(request)
+    ):
+        payload["human_prompt"] = True
     forwarded = await forward_to_home_machine(
         agent_id,
         f"/api/agents/{agent_id}/resurrect-explicit",
-        body.model_dump(),
+        payload,
         db=gateway_state(request).db,
         pool=gateway_state(request).db_pool,
         config=gateway_state(request).gateway_config,

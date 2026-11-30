@@ -78,3 +78,22 @@ Its unknown post-commit launch failure case overrides the normal dispatch
 fixture at the forwarding boundary and checks that the response retains the
 committed identity and CORS headers. This is request/receipt evidence, not proof
 that an agent turn started.
+
+## Agent visibility
+
+Creation accepts an optional Boolean `display_to_user`. An omitted or null
+value defaults to visible for human credentials and hidden for machine
+credentials. The Python SDK omits its default `false` for both spawn and fork
+and sends `true` as an explicit override. Using the caller's default preserves
+the legacy keyed request hash. An override participates in the hash.
+On a database awaiting the forward migration, births and reads use `true`.
+Applying the migration starts existing rows at `true`.
+
+An authenticated human chat or interrupt promotes the agent in the same
+transaction as the accepted input. Human question answers, upload messages and explicit resurrection prompts also
+promote it. Agent messages and framework notes leave visibility as stored.
+The gateway publishes its usual agent update after a promotion commits.
+
+Directory, live roster and detail reads return the flag. The directory applies
+an optional `display_to_user=true|false` filter before paging, with both values
+included by default. `meiva agents get` and `meiva agents ls` show the flag.

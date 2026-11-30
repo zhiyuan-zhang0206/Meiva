@@ -111,6 +111,22 @@ SELECT NOT EXISTS (
 
 FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
     ForwardMigration(
+        name="20261130T043400_agent-display-to-user",
+        dependencies=frozenset({RESET_ANCHOR}),
+        sql_sha256="ccaa34776a2b48278f35c605703ed09589ef3f576f79b733052185ad7a23b427",
+        compatible_release=None,
+        verify="""
+            SELECT EXISTS (
+                SELECT 1 FROM pg_attribute a JOIN pg_attrdef d
+                    ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                WHERE a.attrelid = 'public.agents_meta'::regclass
+                    AND a.attname = 'display_to_user' AND a.attnotnull AND NOT a.attisdropped
+                    AND a.atttypid = 'boolean'::regtype
+                    AND pg_get_expr(d.adbin, d.adrelid) = 'true'
+            )
+        """,
+    ),
+    ForwardMigration(
         name="20261129T221252_runtime-transfer-fence",
         dependencies=frozenset({RESET_ANCHOR}),
         sql_sha256="e1b18402003b9bd2a716c36940a26986a143d3c57787bca80739850ce5e4ec87",

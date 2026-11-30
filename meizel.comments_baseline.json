@@ -2119,7 +2119,7 @@
   "gateway/http/auth/login_password_store.py": 7,
   "gateway/http/auth/rejection_log.py": 8,
   "gateway/http/auth/rejection_policy.py": 6,
-  "gateway/http/auth/request_principal.py": 18,
+  "gateway/http/auth/request_principal.py": 17,
   "gateway/http/auth/router.py": 19,
   "gateway/http/auth/session_store.py": 17,
   "gateway/http/auth/tests/test_browser_entries.py": 1,

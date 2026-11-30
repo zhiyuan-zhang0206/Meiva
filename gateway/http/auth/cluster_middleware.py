@@ -12,10 +12,11 @@ from starlette.responses import Response
 from starlette.routing import compile_path
 from starlette.types import Receive, Scope, Send
 
+from base.agents.messages.inbound_provenance import TRUSTED_NETWORK_FACT
 from base.api_contracts.contracts import ALERT_AGENT_WEBHOOK_PATH
 from base.host.db_authority.model import AuthorityRefusedError
 from base.host.net.auth import cookie_name
-from gateway.http.auth.request_principal import TRUSTED_NETWORK_FACT, cluster_credential
+from gateway.http.auth.request_principal import cluster_credential
 from gateway.http.auth.router import AuthAppState
 from gateway.http.auth.session_store import SessionTouchThrottle, touch_session
 from gateway.http.config import GatewayConfig, app_state_as, state_as

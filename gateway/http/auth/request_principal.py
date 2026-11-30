@@ -21,6 +21,10 @@ from typing import Literal
 
 from starlette.requests import Request
 
+from base.agents.messages.inbound_provenance import (
+    HUMAN_CREDENTIAL_FACTS,
+    HUMAN_SESSION_FACT,
+)
 from base.api_contracts.idempotency import PRINCIPAL_SCOPE as PRINCIPAL_SCOPE
 from base.api_contracts.idempotency import SCOPE_HEADER as SCOPE_HEADER
 from base.api_contracts.idempotency import stored_key
@@ -85,8 +89,8 @@ def cluster_credential(
 SESSION_KEY_NAME = "web-session.key"
 _SESSION_KEY = re.compile(r"^[0-9a-f]{64}$")
 _MINT_FACTS = {
-    "password": "user_session",
-    "human": "user_session",
+    "password": HUMAN_SESSION_FACT,
+    "human": HUMAN_SESSION_FACT,
     "runner": "machine_session:runner",
 }
 
@@ -238,14 +242,8 @@ def session_mints(
     return mints
 
 
-TRUSTED_NETWORK_FACT = "trusted_network"
-
-# meiva:note
-# The facts of a human caller: the human cluster secret's bearer, the sessions a login
-# password or a ticket minted, and a request admitted without a credential on a trusted
-# network. Every other fact (`machine_token:<class>`, `machine_session:runner`) is bound to a
-# write generation and dies with it.
-HUMAN_CREDENTIAL_FACTS = frozenset({"cluster_bearer", _MINT_FACTS["human"], TRUSTED_NETWORK_FACT})
+def has_human_credential(request: Request) -> bool:
+    return getattr(request.state, "source_verified_by", None) in HUMAN_CREDENTIAL_FACTS
 
 
 # meiva:note
@@ -254,7 +252,7 @@ HUMAN_CREDENTIAL_FACTS = frozenset({"cluster_bearer", _MINT_FACTS["human"], TRUS
 def require_human_credential(request: Request) -> None:
     from fastapi import HTTPException
 
-    if getattr(request.state, "source_verified_by", None) not in HUMAN_CREDENTIAL_FACTS:
+    if not has_human_credential(request):
         raise HTTPException(
             status_code=403,
             detail="requires the human cluster secret, a human login session or a trusted network; "

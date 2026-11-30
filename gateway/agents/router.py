@@ -19,7 +19,7 @@ from gateway.agents.creation import (
     scoped_creation_key,
 )
 from gateway.agents.schemas import AgentRow, LabelPatchRequest
-from gateway.http.auth.request_principal import PRINCIPAL_SCOPE, SCOPE_HEADER
+from gateway.http.auth.request_principal import PRINCIPAL_SCOPE, SCOPE_HEADER, has_human_credential
 from gateway.http.config import gateway_clock, gateway_ensure_harnesses, gateway_rpc, gateway_state
 from gateway.http.model_catalog import (
     catalog_for_observation,
@@ -113,6 +113,7 @@ def get_agents(
     query: Annotated[str, Query(max_length=200)] = "",
     before_id: Annotated[int | None, Query(gt=0, le=9223372036854775807)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    display_to_user: Annotated[bool | None, Query()] = None,
 ) -> roster.AgentDirectoryPage:
 
     with gateway_state(request).db_pool.connection() as conn:
@@ -123,6 +124,7 @@ def get_agents(
             query=query,
             before_id=before_id,
             limit=limit,
+            display_to_user=display_to_user,
             default_model=request_default_model(request),
         )
 
@@ -191,6 +193,7 @@ async def post_guarded_agents(
             catalog=require_model_catalog(request),
             authority=gateway_state(request).config_authority,
             creation_key=key,
+            default_display_to_user=has_human_credential(request),
             gateway_machine=gateway_state(request).machine.name(),
             clock=gateway_clock(request),
             rpc=gateway_rpc(request),

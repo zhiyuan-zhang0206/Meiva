@@ -287,6 +287,7 @@ async def create_and_launch_agent(
     clock: Clock,
     rpc: RpcClient,
     creation_identity: dict[str, object] | None = None,
+    default_display_to_user: bool = True,
     gateway_machine: str | None = None,
     ensure_harnesses: EnsureHarnesses | None = None,
     environ: Mapping[str, str],
@@ -312,8 +313,15 @@ async def create_and_launch_agent(
     if not isinstance(raw_model, str):
         raise TypeError("llm_model must be a string")
     default_model = raw_model
+    display_to_user = (
+        default_display_to_user if body.display_to_user is None else body.display_to_user
+    )
+    identity = body.model_dump(
+        mode="json",
+        exclude={"display_to_user"} if display_to_user == default_display_to_user else None,
+    )
     request_hash = creation_request_hash(
-        creation_identity if creation_identity is not None else body.model_dump(mode="json")
+        identity if creation_identity is None else creation_identity
     )
     existing = await asyncio.to_thread(creation_receipt, pool, creation_key, request_hash)
     if existing is not None:
@@ -402,6 +410,7 @@ async def create_and_launch_agent(
             harness_defaults=harness_defaults,
             prompt=body.prompt,
             prompt_source=body.prompt_source,
+            display_to_user=display_to_user,
             creation_key=creation_key,
             creation_request_hash=request_hash,
         )

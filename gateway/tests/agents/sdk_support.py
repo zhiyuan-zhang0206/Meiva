@@ -19,9 +19,12 @@ from base.config.tests.configuration import snapshot_process_config
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
+from base.host.db_authority.tests.generation import seed_active_generation
+from base.host.net.auth import bearer_header
 from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
 from gateway.tests.auth.gateway_config import gateway_test_app, gateway_test_process
+from gateway.tests.auth.sdk_transport import AppTransport
 from gateway.tests.support.runner_ops.ops_stub import RunnerOps
 from meiva.gateway_client import use_client
 from meiva.tests.fixtures.pin_agent import pin_agent
@@ -64,6 +67,7 @@ SDK_CLUSTER_SECRET = "sdk-test-secret"  # noqa: S105
 def sdk_via_gateway(
     sdk_model_owner: None,
     gateway_local_runner: RunnerOps,
+    tmp_path: Path,
     *,
     machine_identity: MachineIdentityReader,
 ) -> Generator[TestClient]:
@@ -76,7 +80,9 @@ def sdk_via_gateway(
     slot on the `meiva` module, bound by `sdk_model_owner`.
     """
     _ = gateway_local_runner
-    with gateway_test_process(machine=machine_identity) as process:
+    gateway_home = tmp_path / "gateway"
+    sdk_headers = bearer_header(seed_active_generation(gateway_home).api.runner)
+    with gateway_test_process(home=gateway_home, machine=machine_identity) as process:
         app = gateway_test_app(process=process, cluster_secret=SDK_CLUSTER_SECRET)
         with (
             TestClient(
@@ -84,7 +90,12 @@ def sdk_via_gateway(
                 base_url="http://test-gateway",
                 headers={"Authorization": f"Bearer {SDK_CLUSTER_SECRET}"},
             ) as client,
-            use_client(client),
+            httpx.Client(
+                base_url="http://test-gateway",
+                transport=AppTransport(client),
+                headers=sdk_headers,
+            ) as sdk_client,
+            use_client(sdk_client),
         ):
             yield client
 
