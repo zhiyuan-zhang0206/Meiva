@@ -72,13 +72,12 @@ describe("processSseEvent: cancelled", () => {
       ps({ role: "exec_output_chunk", agent_id: 42, item_id: "5.0", content: "running…" });
 
       ps({ role: "exec_start", agent_id: 42, item_id: "6.0" });
+      ps({ role: "exec_output", agent_id: 42, item_id: "7.0", content: "" });
       ps({ role: "cancelled", agent_id: 42 });
     });
     const items = useTimelineStore.getState().items;
 
-    expect(items.map((i) => i.item_id)).toContain("5.0");
-
-    expect(items.map((i) => i.item_id)).not.toContain("6.0");
+    expect(items.map((i) => i.item_id)).toEqual(["5.0", "7.0"]);
   });
 
   it("a snapshot that commits a streamed id stops tracking it, so a later cancel keeps it", () => {
