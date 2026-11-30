@@ -2,11 +2,11 @@
 
 ## What it is
 
-Full-screen supervision plane: judge 10-20 agents without opening any conversation. Read-only — the resurrect button was removed 2026-07-31 and the Inbox page 2026-11-11 ([decision](../../../../../docs/decisions/frontend/ui/2026-11-11-remove-inbox-and-counts.md)); a question is answered in its agent's conversation. The relationship graph fills the available space on desktop and mobile.
+Fleet shows agent relationships and work status without opening a conversation. The graph fills the available space on desktop and mobile. Select an agent to open its conversation and answer a question.
 
 ## Sub-components
 
-- **GraphView** (`graph-view.tsx`) — force-directed relationship graph: spawn/fork/resurrect lineage + attenuated message traffic. Every agent edge is solid and muted gray; message and lineage edges remain distinguished by opacity/width. Nodes use the same public lifecycle statuses as the sidebar; when intermediate parent agents terminate, live descendants re-parent to their nearest live ancestor to preserve lineage springs. It mounts the live + terminated roster queries itself (same caches home's `useAgents` seeds): the graph payload is live-only, so the terminated roster is the lineage walk's input for re-parenting through terminated intermediates even on a direct `/fleet` load.
+- **GraphView** (`graph-view.tsx`) — force-directed relationship graph: spawn/fork/resurrect lineage + attenuated message traffic. Every agent edge is solid and muted gray; message and lineage edges remain distinguished by opacity/width. Nodes use Working and Idle. Historical status values in the graph payload render as Idle. If an intermediate parent is absent, its descendants connect to the nearest ancestor present in the graph. The shared roster supplies the ancestor links even on a direct `/fleet` load.
 - **ForceGraph** (`force-graph.tsx`) — canvas rendered by GraphView; hover card geometry, safe-zone bridge, dark-mode edge legibility, and large-graph settle timing live in [Force Graph](force-graph.md).
 - **ForceControls** (`force-controls.tsx`) — force-directed layout sliders. `useForceParams` stores the tuning in `display.graph_force_params` using debounced writes.
 

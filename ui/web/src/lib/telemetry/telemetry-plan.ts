@@ -14,11 +14,9 @@ export type TelemetryElement =
   | "nav-timing"
   | "page-view"
   | "restart"
-  | "resurrect"
   | "setting-change"
   | "sse-transport"
   | "spawn"
-  | "terminate"
   | "web-vitals"
   | "viewport-anomaly";
 

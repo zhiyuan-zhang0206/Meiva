@@ -5,7 +5,7 @@ import { useMemo } from "react";
 
 import { AgentHoverGroup, AgentRow as AgentRowItem } from "@/components/agents/agent-row";
 import { SpawnPopover } from "./spawn-popover";
-import { DirectoryControls, useSidebarDirectory } from "./directory";
+import { DirectoryControls } from "./directory";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { buildAgentTree, type AgentNode } from "@/lib/agents/agent-tree";
@@ -17,22 +17,13 @@ import { FLEX, FLEX_1, MIN_H_0 } from "@/lib/layout/layout";
 
 export function SidebarBody(props: InnerProps) {
   const t = useTranslations("sidebar");
-  const { agents, ancestors, showAll, isLoading, pendingSpawnCount, onSpawn } = props;
-  const directory = useSidebarDirectory("terminated", showAll && !isLoading);
-  const pages = showAll ? directory.data?.pages : undefined;
+  const { agents, ancestors, directory, showAll, isLoading, pendingSpawnCount, onSpawn } = props;
   const tree = useMemo(() => {
-    const cards = new Map<number, AgentRow>();
-    for (const page of pages ?? []) {
-      for (const agent of page.agents) cards.set(agent.agent_id, agent);
-    }
-    for (const agent of agents) cards.set(agent.agent_id, agent);
-    const roster = [...cards.values()];
-    if (showAll) return buildAgentTree(roster, { ancestors });
-    return buildAgentTree(roster.filter((agent) => agent.display_to_user !== false), {
-      hideTerminated: true,
-      ancestors: [...(ancestors ?? []), ...roster],
+    if (showAll) return buildAgentTree(agents, { ancestors });
+    return buildAgentTree(agents.filter((agent) => agent.display_to_user !== false), {
+      ancestors: [...(ancestors ?? []), ...agents],
     });
-  }, [agents, ancestors, pages, showAll]);
+  }, [agents, ancestors, showAll]);
   const treeProps = pendingSpawnCount > 0 ? { ...props, activeId: null } : props;
 
   return (
@@ -42,7 +33,7 @@ export function SidebarBody(props: InnerProps) {
           <div className={cn("items-center justify-center py-8", FLEX)}>
             <Spinner label={t("loadingAgents")} />
           </div>
-        ) : tree.length === 0 && pendingSpawnCount === 0 && (!showAll || directory.isSuccess) ? (
+        ) : tree.length === 0 && pendingSpawnCount === 0 && directory.isSuccess ? (
           // meiva:note
           // Zero agents is the one moment the create action needs words: a bare
           // + does not explain itself to someone who has never spawned (the
@@ -70,7 +61,7 @@ export function SidebarBody(props: InnerProps) {
             ))}
           </ul>
         )}
-        {showAll && !isLoading && <DirectoryControls directory={directory} />}
+        {!isLoading && <DirectoryControls directory={directory} />}
       </ScrollArea>
     </AgentHoverGroup>
   );
@@ -137,10 +128,7 @@ function SidebarAgentRow({
       onSelect={() => props.onSelect(id)}
       onInspect={props.onInspect && ((section) => props.onInspect?.(id, section))}
       onVisibility={props.onVisibility && ((visible) => props.onVisibility?.(id, visible))}
-      onTerminate={() => props.onTerminate(id)}
-      onForceKill={() => props.onTerminate(id, true)}
       onRestart={(msg) => props.onRestart(id, msg)}
-      onResurrect={(prompt) => props.onResurrect(id, prompt)}
       onFork={(prompt) => props.onFork(id, prompt)}
       onCompact={() => props.onCompact(id)}
       onRename={(label) => props.onRename(id, label)}

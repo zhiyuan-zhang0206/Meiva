@@ -109,9 +109,10 @@ describe("wrapLabel", () => {
 
 describe("agentStatusKey", () => {
   it("names each status the display tables are keyed by", () => {
-    for (const status of ["running", "idling", "terminated"] as const) {
+    for (const status of ["running", "idling"] as const) {
       expect(agentStatusKey(status)).toBe(status);
     }
+    expect(agentStatusKey("terminated")).toBe("idling");
   });
 
   it("returns null for a status outside the vocabulary instead of asserting one", () => {

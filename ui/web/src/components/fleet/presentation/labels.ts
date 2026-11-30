@@ -2,7 +2,7 @@
 // Label sizing and wrapping are shared by the graph renderer and its direct algorithm contracts.
 // meiva:link ui/web/src/docs/frontend-components/fleet-view.md
 
-import type { PublicAgentStatus } from "@/lib/contracts/types";
+import { displayAgentStatus, type DisplayAgentStatus, type PublicAgentStatus } from "@/lib/contracts/types";
 
 export function radiusOf(score: number, maxScore: number, minR: number, maxR: number): number {
   const ratio = maxScore > 0 ? score / maxScore : 0;
@@ -94,6 +94,7 @@ const AGENT_STATUSES: readonly PublicAgentStatus[] = [
   "terminated",
 ];
 
-export function agentStatusKey(status: string): PublicAgentStatus | null {
-  return AGENT_STATUSES.find((known) => known === status) ?? null;
+export function agentStatusKey(status: string): DisplayAgentStatus | null {
+  const known = AGENT_STATUSES.find((value) => value === status);
+  return known === undefined ? null : displayAgentStatus(known);
 }

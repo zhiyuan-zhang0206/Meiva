@@ -4,9 +4,8 @@
 // view renders the whole weighted relationship graph: spawn/fork lineage as
 // structural springs, plus aggregated agent-to-agent message traffic as weaker
 // springs whose pull (and on-screen opacity) scales with the edge weight. Node
-// size encodes cumulative token consumption (log scale). When intermediate
-// parent agents terminate, live descendants re-parent to their nearest live
-// ancestor so lineage springs remain unbroken (matching agent-tree semantics).
+// size encodes cumulative token consumption (log scale). When an
+// intermediate parent is absent, descendants connect to their nearest graph ancestor.
 //
 // Rendering / interaction / parameters live in the shared ForceGraph (see
 // force-graph.tsx) — this module is a thin wrapper: it fetches the fleet graph,
@@ -26,7 +25,7 @@ import { WindowSelect } from "@/components/agents/window-select";
 import { InlineError } from "@/components/ui/inline-error";
 import { Spinner } from "@/components/ui/spinner";
 import { STATS_WINDOW_LABELS, STATS_WINDOWS, type StatsWindowHours } from "@/lib/agents/sidebar";
-import type { PublicAgentStatus } from "@/lib/contracts/types";
+import { displayAgentStatus, type DisplayAgentStatus } from "@/lib/contracts/types";
 import { useFleetGraph } from "@/lib/fleet/use-fleet-graph";
 import { useAgentRoster } from "@/lib/agents/use-agents";
 
@@ -39,18 +38,9 @@ import { agentStatusKey } from "./presentation/labels";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
-// Status -> text-color class; the circle paints with fill="currentColor" so the
-// node palette stays identical to the sidebar's STATUS_DOT (same tokens, just
-// expressed as text-* so it resolves for SVG fill, incl. the theme `destructive`).
-const STATUS_TEXT: Record<PublicAgentStatus, string> = {
+const STATUS_TEXT: Record<DisplayAgentStatus, string> = {
   running: "text-sky-500",
   idling: "text-emerald-500",
-  terminated: "text-destructive",
-};
-const STATUS_PULSE: Record<PublicAgentStatus, boolean> = {
-  running: false,
-  idling: false,
-  terminated: false,
 };
 // Per-day decay constant for the edge weight (see the backend formula). Held as a
 // constant for now; an advanced settings panel to tune it is deferred.
@@ -68,13 +58,13 @@ interface LineageAgentInfo {
 }
 
 /**
- * Walk up the lineage ancestor chain to find the nearest ancestor that is still
- * live in the graph view. Mirrors the recursive re-parenting in agent-tree.ts.
+ * Walk up the lineage chain to find the nearest ancestor present in the graph.
+ * Mirrors the re-parenting in agent-tree.ts.
  */
-function findNearestLiveAncestor(
+function findNearestGraphAncestor(
   agentId: number,
   byId: Map<number, LineageAgentInfo>,
-  liveIds: Set<number>,
+  nodeIds: Set<number>,
 ): number | null {
   let currId = agentId;
   const visited = new Set<number>();
@@ -90,7 +80,7 @@ function findNearestLiveAncestor(
 
     if (parentId == null) break;
 
-    if (liveIds.has(parentId)) {
+    if (nodeIds.has(parentId)) {
       return parentId;
     }
 
@@ -121,13 +111,6 @@ export function GraphView({
   const { params: forceParams, setParams: setForceParams, reset: resetForceParams } =
     useForceParams();
 
-  // Liveness filter FIRST (user ruling 2026-08-09 #1104): terminated agents
-  // never appear in the graph — mirroring the sidebar's agent tree
-  // (agent-sidebar/body.tsx filters `status !== "terminated"`), so both
-  // surfaces stay consistent. The backend endpoint filters at the SQL layer
-  // too (payload), but the ruling's filter ORDER is liveness before anything
-  // else — the component re-filters so a backend leak can never paint a
-  // terminated node or its edges.
   const { graph, loading, error } = useFleetGraph({
     hours: windowHours,
     decayLambda: DECAY_LAMBDA,
@@ -137,26 +120,19 @@ export function GraphView({
   const liveRoster = roster?.agents;
   const ancestors = roster?.ancestors;
 
-  const statusLabels: Record<PublicAgentStatus, string> = useMemo(
+  const statusLabels: Record<DisplayAgentStatus, string> = useMemo(
     () => ({
       running: t("running"),
       idling: t("idling"),
-      terminated: t("terminated"),
     }),
     [t],
   );
 
-  // Liveness filter — see the note above; mirrors agent-sidebar/body.tsx.
-  const liveNodes = useMemo(
-    () => graph.nodes.filter((n) => n.status !== "terminated"),
+  const nodeIds = useMemo(
+    () => new Set(graph.nodes.map((n) => n.agent_id)),
     [graph.nodes],
   );
-  const liveIds = useMemo(
-    () => new Set(liveNodes.map((n) => n.agent_id)),
-    [liveNodes],
-  );
 
-  // Lineage lookup map covering both live and terminated nodes to trace ancestors.
   const lineageById = useMemo(() => {
     const map = new Map<number, LineageAgentInfo>();
     for (const a of liveRoster ?? []) {
@@ -174,19 +150,16 @@ export function GraphView({
   }, [liveRoster, ancestors, graph.nodes]);
 
   // Adapt the fleet graph to the shared node/edge model.
-  // User ruling 2026-09-07 21:02: Every live agent remains in the graph (children
-  // are never hidden). When intermediate parents terminate, their live descendants
-  // re-parent to the nearest live ancestor in the edges collection below.
   const nodes = useMemo<ForceGraphNode[]>(
     () =>
-      liveNodes.map((n) => ({
+      graph.nodes.map((n) => ({
         id: n.agent_id,
         label: n.label,
-        status: n.status,
+        status: displayAgentStatus(n.status),
         score: n.node_score,
-        pulse: STATUS_PULSE[n.status],
+        pulse: false,
       })),
-    [liveNodes],
+    [graph.nodes],
   );
 
   // The backend returns one edge per event kind (spawn / fork / resurrect /
@@ -200,11 +173,11 @@ export function GraphView({
   const edges = useMemo<ForceGraphEdge[]>(() => {
     const byPair = new Map<string, ForceGraphEdge>();
 
-    // 1. Process telemetry/Loki edges between currently live nodes.
+    // 1. Process telemetry/Loki edges between graph nodes.
     for (const e of graph.edges) {
       const from = e.from_agent;
       const to = e.to_agent;
-      if (!liveIds.has(from) || !liveIds.has(to)) continue;
+      if (!nodeIds.has(from) || !nodeIds.has(to)) continue;
       const key = e.event_type === "message" ? `m:${from}:${to}` : `l:${from}:${to}`;
       const existing = byPair.get(key);
       if (!existing) {
@@ -224,16 +197,14 @@ export function GraphView({
       }
     }
 
-    // 2. Nearest live ancestor re-parenting: ensure each live agent connects to
-    // its nearest live ancestor so that intermediate terminated nodes do not break
-    // lineage ties (matching tree semantics: A -> B(term) -> C => A -> C).
-    for (const node of liveNodes) {
-      const ancestorId = findNearestLiveAncestor(
+    // 2. Connect each node to its nearest graph ancestor across missing nodes.
+    for (const node of graph.nodes) {
+      const ancestorId = findNearestGraphAncestor(
         node.agent_id,
         lineageById,
-        liveIds,
+        nodeIds,
       );
-      if (ancestorId != null && liveIds.has(ancestorId)) {
+      if (ancestorId != null && nodeIds.has(ancestorId)) {
         const key = `l:${ancestorId}:${node.agent_id}`;
         const existing = byPair.get(key);
         if (!existing) {
@@ -255,7 +226,7 @@ export function GraphView({
     }
 
     return [...byPair.values()];
-  }, [graph.edges, liveNodes, liveIds, lineageById]);
+  }, [graph.edges, graph.nodes, nodeIds, lineageById]);
 
   // Paint gate: hold the canvas at its empty state until the cold roster load
   // has settled (rosterPending above), so the first paint is final.
@@ -263,7 +234,7 @@ export function GraphView({
   const paintedEdges: ForceGraphEdge[] = rosterPending ? [] : edges;
 
   // meiva:note
-  // When the selected agent disappears from the graph (e.g. it was terminated) — clear the stale
+  // When the selected agent disappears from the graph — clear the stale
   // selection so the canvas and selection stay in sync. A graph that has not answered yet holds no
   // nodes at all, so clearing then would drop the selection a cold load or a deep link just set:
   // only a load with data or a failure can prove the agent is gone.

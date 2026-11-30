@@ -86,14 +86,18 @@ describe("InspectorPanel liveness (merged section, Task #1195)", () => {
     expect(screen.queryByText("never")).toBeNull();
   });
 
-  it("shows the machine and lifecycle status (task #3904)", async () => {
-    getAgentInspectLive.mockResolvedValue(liveFixture({ liveness_state: "online" }));
+  it.each([
+    ["running", "Working"],
+    ["idling", "Idle"],
+    ["terminated", "Idle"],
+  ] as const)("shows the machine and work status for %s", async (status, label) => {
+    getAgentInspectLive.mockResolvedValue(liveFixture({ liveness_state: "online", status }));
     render(<InspectorPanel agentId={1} />);
     await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
     expect(screen.getByText("Machine")).toBeTruthy();
     expect(screen.getByText("test-host")).toBeTruthy();
     expect(screen.getByText("Status")).toBeTruthy();
-    expect(within(screen.getByText("Liveness").closest("section")!).getByText("Running")).toBeTruthy();
+    expect(within(screen.getByText("Liveness").closest("section")!).getByText(label)).toBeTruthy();
   });
 
   it("orders the liveness cells birth, harness/model, then machine/status", async () => {

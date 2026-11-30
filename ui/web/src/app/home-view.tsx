@@ -76,9 +76,7 @@ type AgentsView = Pick<
   | "pendingSpawnCount"
   | "spawn"
   | "fork"
-  | "terminate"
   | "restart"
-  | "resurrect"
   | "compact"
   | "isLoading"
 >;
@@ -234,9 +232,7 @@ export function HomePageView(props: HomePageProps) {
         pendingActions={pendingActions}
         pendingSpawnCount={pendingSpawnCount}
         onSpawn={handleSpawn}
-        onTerminate={agents.terminate}
         onRestart={agents.restart}
-        onResurrect={agents.resurrect}
         onFork={agents.fork}
         onCompact={agents.compact}
       />
@@ -841,7 +837,6 @@ function HomeContent({
                   onUploadError={handleUploadError}
                   focusToken={store.composerFocusToken}
                   agentId={activeId}
-                  agentTerminated={activeAgent?.status === "terminated"}
                   suggestions={replySuggestion?.suggestions}
                   suggestionOfferId={replySuggestion?.offer_id}
                 >

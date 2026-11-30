@@ -104,10 +104,7 @@ const baseProps = {
   active: false,
   pending: undefined,
   onSelect: noop,
-  onTerminate: noop,
-  onForceKill: noop,
   onRestart: noop,
-  onResurrect: noop,
   onFork: noop,
   onRename: noop,
   onCompact: noop,
@@ -233,16 +230,6 @@ describe("AgentRow inline rename accessibility", () => {
 });
 
 describe("AgentRow action button visibility", () => {
-  // Alive rows carry no on-row action buttons — restart / terminate moved
-  // into the right-click context menu (covered by its own describe below).
-  it("alive agent: no on-row restart / terminate buttons", () => {
-    const { queryByLabelText } = render(
-      <AgentRow {...baseProps} agent={ag(1)} depth={0} ancestorsIsLast={[]} />,
-    );
-    expect(queryByLabelText(/Restart Agent #1/)).toBeNull();
-    expect(queryByLabelText(/Terminate Agent #1/)).toBeNull();
-  });
-
   // Task #723 (user ruling): the agent-switch row is a list item, not a
   // button — the global `button:not(:disabled) { cursor: pointer }` rule
   // (#709) must not give it a hand cursor. Class contract: cursor-default.
@@ -255,14 +242,21 @@ describe("AgentRow action button visibility", () => {
     expect(row!.className).toContain("cursor-default");
   });
 
-  // Resurrect stays always visible (not hover-gated): mobile has no hover,
-  // and it is the single primary action for a dead agent.
-  it("terminated agent: resurrect button visible without hover", () => {
-    const dead: AgentRowType = { ...ag(2), status: "terminated" };
-    const { getByLabelText } = render(
-      <AgentRow {...baseProps} agent={dead} depth={0} ancestorsIsLast={[]} />,
+  it("renders a historical row with selection only and an Idle hover status", async () => {
+    vi.useFakeTimers();
+    const { container } = render(
+      <AgentRow {...baseProps} agent={ag(2, { status: "terminated" })} depth={0} ancestorsIsLast={[]} />,
     );
-    expect(getByLabelText(/Resurrect Agent #2/).tagName).toBe("BUTTON");
+    const row = screen.getByRole("button", { name: "#2" });
+    expect(screen.getAllByRole("button")).toEqual([row]);
+    expect(container.querySelector(".lucide-rotate-cw")).toBeNull();
+    expect(screen.getByText("#2").classList.contains("text-muted-foreground")).toBe(false);
+
+    fireEvent.mouseEnter(row);
+    await act(() => vi.advanceTimersByTimeAsync(AGENT_HOVER_OPEN_DELAY_MS));
+    const card = screen.getByTestId("agent-hover-card");
+    expect(card.textContent).toContain("Idle");
+    expect(card.textContent).not.toContain("Terminated");
   });
 });
 
@@ -353,13 +347,10 @@ describe("AgentRow lifecycle markers", () => {
     expect(container.querySelector(".agent-title-working")).toBeNull();
   });
 
-  it.each([{ status: "terminated" as const }, { display_to_user: false }])(
-    "mutes the title of a historical or hidden row (%j)",
-    (overrides) => {
-      const { getByText } = render(<AgentRow {...baseProps} agent={ag(1, overrides)} depth={0} ancestorsIsLast={[]} />);
-      expect(getByText("#1").classList.contains("text-muted-foreground")).toBe(true);
-    },
-  );
+  it("mutes the title of a hidden row", () => {
+    const { getByText } = render(<AgentRow {...baseProps} agent={ag(1, { display_to_user: false })} depth={0} ancestorsIsLast={[]} />);
+    expect(getByText("#1").classList.contains("text-muted-foreground")).toBe(true);
+  });
 });
 
 // meiva:note
@@ -504,7 +495,7 @@ describe("AgentRow single-line truncation and hover peek card", () => {
     const card = screen.getByTestId("agent-hover-card");
     expect(card.className).toContain("pointer-events-none");
     expect(card.textContent).toContain(`#180 · ${longLabel}`);
-    expect(card.textContent).toContain("Running");
+    expect(card.textContent).toContain("Working");
     expect(card.textContent).toContain("Claude Code");
     expect(card.textContent).toContain("mac-studio");
     expect(card.textContent).toContain("Active 5m ago");
@@ -516,7 +507,7 @@ describe("AgentRow single-line truncation and hover peek card", () => {
     expect(screen.queryByTestId("agent-hover-card")).toBeNull();
   });
 
-  it("shows Offline instead of Running in the hover peek card without a grey dot or duplicate line", async () => {
+  it("shows Offline instead of Working in the hover peek card without a grey dot or duplicate line", async () => {
     vi.useFakeTimers();
     const { container } = render(
       <AgentRow
@@ -534,7 +525,7 @@ describe("AgentRow single-line truncation and hover peek card", () => {
 
     const card = screen.getByTestId("agent-hover-card");
     expect(card.textContent).toContain("Offline — machine unreachable or process lost");
-    expect(card.textContent).not.toContain("Running");
+    expect(card.textContent).not.toContain("Working");
     expect(card.querySelector(".bg-muted-foreground\\/50")).toBeNull();
     expect(
       card.textContent.split("Offline — machine unreachable or process lost").length,

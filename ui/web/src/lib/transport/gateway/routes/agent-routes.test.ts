@@ -11,6 +11,11 @@ describe("agent routes", () => {
     expect(listAgentsPath({ scope: "terminated" })).toBe("/api/agents?scope=terminated&limit=100");
   });
 
+  it("listAgents passes the visibility filter to the directory", () => {
+    expect(listAgentsPath({ scope: "terminated", displayToUser: true, limit: 50 }))
+      .toBe("/api/agents?scope=terminated&limit=50&display_to_user=true");
+  });
+
   it("listAgents carries the search, cursor and page size", () => {
     expect(listAgentsPath({ scope: "all", query: "fix bug", beforeId: 90, limit: 25 }))
       .toBe("/api/agents?scope=all&limit=25&query=fix+bug&before_id=90");

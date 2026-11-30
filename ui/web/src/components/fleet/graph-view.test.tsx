@@ -196,7 +196,7 @@ describe("GraphView", () => {
     renderGraph(<GraphView selectedAgentId={null} onSelectAgent={vi.fn()} navigate={navigate} />);
 
     const legend = screen.getByLabelText("Agent graph legend");
-    for (const label of ["Running", "Idling"]) {
+    for (const label of ["Working", "Idle"]) {
       expect(legend.textContent).toContain(label);
     }
     for (const label of ["Terminated", "Offline"]) {
@@ -353,21 +353,16 @@ describe("GraphView", () => {
     expect(opacities[1]).toBeCloseTo(0.85);
   });
 
-  it("drops terminated nodes and their edges before rendering (task #1104)", async () => {
-    // User ruling 2026-08-09: terminated agents never appear in the agents
-    // graph — the component filters by liveness FIRST (mirroring the sidebar
-    // tree), so even a backend leak of a terminated row cannot paint it or
-    // its edges. A live node whose lineage partner is terminated renders
-    // without that edge.
+  it("renders historical nodes and their edges", async () => {
     transport.getFleetGraph.mockResolvedValue(graph({
         nodes: [
           node(1, { label: "live" }),
-          node(2, { label: "dead", status: "terminated" }),
+          node(2, { label: "historical", status: "terminated" }),
           node(3, { label: "idling", status: "idling" }),
         ],
         edges: [
-          edge(2, 1, "spawn"), // touches the terminated node — dropped
-          edge(1, 3, "spawn"), // live-live — kept
+          edge(2, 1, "spawn"),
+          edge(1, 3, "spawn"),
         ],
       }));
     const { container } = renderGraph(
@@ -375,12 +370,12 @@ describe("GraphView", () => {
     );
     await waitFor(() => getNodeLabel(1), { timeout: 4000 });
 
-    expect(queryNodeLabel(2)).toBeNull(); // terminated never renders
-    expect(getNodeLabel(3)).toBeTruthy(); // idling is live
-    expect(screen.getByText("2 nodes · 1 edges")).toBeTruthy();
+    expect(getNodeLabel(2)).toBeTruthy();
+    expect(getNodeLabel(3)).toBeTruthy();
+    expect(screen.getByText("3 nodes · 2 edges")).toBeTruthy();
     const svg = container.querySelector(
       'svg[aria-label="Fleet relationship graph"]',
     )!;
-    expect(svg.querySelectorAll("line").length).toBe(1); // only live-live edge
+    expect(svg.querySelectorAll("line").length).toBe(2);
   });
 });

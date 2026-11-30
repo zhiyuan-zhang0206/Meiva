@@ -328,13 +328,21 @@ describe("home loading presentation through the selected timeline reader", () =>
 });
 
 describe("composerMode derivation", () => {
-  it("activeId not null + status='terminated' → idle (send auto-resurrects)", () => {
+  it("continues a historical conversation from the ordinary Composer", async () => {
     hooksState.activeId = 5;
-    hooksState.agents = [
-      makeAgent({ agent_id: 5, status: "terminated" }),
-    ];
-    wrap(<HomePage />);
-    expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("idle");
+    hooksState.agents = [makeAgent({ agent_id: 5, status: "terminated" })];
+    wrap(<HomePageView {...homePageProps()} Composer={Composer} />);
+
+    const input = screen.getByPlaceholderText("Send a message");
+    fireEvent.change(input, { target: { value: "Continue our conversation" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => expect(transport.sendMessage).toHaveBeenCalledExactlyOnceWith(
+      5,
+      "Continue our conversation",
+      expect.any(String),
+      undefined,
+    ));
   });
   it("activeId + turnActive=true → busy", () => {
     hooksState.activeId = 5;
@@ -345,7 +353,7 @@ describe("composerMode derivation", () => {
     wrap(<HomePage />);
     expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("busy");
   });
-  it("activeId + not terminated + turnActive=false → idle", () => {
+  it("idling agent with turnActive=false → idle", () => {
     hooksState.activeId = 5;
     hooksState.agents = [
       makeAgent({ agent_id: 5, status: "idling" }),

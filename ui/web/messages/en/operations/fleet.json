@@ -1,6 +1,6 @@
 {
   "title": "Fleet",
-  "activeTotal": "{active} active · {total} total",
+  "workingTotal": "{working} working · {total} total",
   "backToConversation": "Back to conversation",
   "force": {
     "settings": "Graph layout settings",
@@ -31,10 +31,9 @@
   "graph": {
     "unlabeledAgent": "Unlabeled agent",
     "agent": "Agent #{id}",
-    "running": "Running",
-    "idling": "Idling",
+    "running": "Working",
+    "idling": "Idle",
     "impersonated": "Impersonated",
-    "terminated": "Terminated",
     "activityScore": "Activity score: {score}",
     "stats": "{nodes} nodes · {edges} edges",
     "legend": "Agent graph legend",

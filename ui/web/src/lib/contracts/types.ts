@@ -84,7 +84,7 @@ export type WireAgentRoster = Schemas["AgentRoster"];
 export type WireAgentDirectoryPage = Schemas["AgentDirectoryPage"];
 
 // meiva:note
-// The console's complete, user-facing agent status model. Liveness remains a
+// The decoded agent status retains the legacy storage value. Liveness remains a
 // separate `AgentRow.liveness_state` axis, so an idling agent whose runner
 // is unreachable still renders as `idling` + `offline`, rather than hiding
 // the outage.
@@ -100,7 +100,7 @@ export type AgentRow = Omit<
 };
 
 // meiva:note
-// Collapse every known wire lifecycle state into the public three-state model.
+// Validate the wire status before it enters frontend state.
 // The switch is deliberately exhaustive: adding a backend enum member fails
 // type-checking here, and an unknown runtime value throws instead of silently
 // inventing a display fallback.
@@ -116,6 +116,20 @@ export function projectAgentStatusValue(status: WireAgentStatus): PublicAgentSta
       const unknownStatus: never = status;
       throw new Error(`unknown internal agent status: ${String(unknownStatus)}`);
     }
+  }
+}
+
+export type DisplayAgentStatus = Exclude<PublicAgentStatus, "terminated">;
+
+export function displayAgentStatus(status: string): DisplayAgentStatus {
+  switch (status) {
+    case "running":
+      return "running";
+    case "idling":
+    case "terminated":
+      return "idling";
+    default:
+      throw new Error(`Unknown agent status: ${status}`);
   }
 }
 
@@ -197,9 +211,7 @@ export type ModelsResponse = Schemas["ModelsResponse"];
 
 export type MemoryNoteResponse = Schemas["MemoryNoteResponse"];
 
-export type TerminateAgentResponse = Schemas["TerminateAgentResponse"];
 export type RestartAgentResponse = Schemas["RestartAgentResponse"];
-export type ResurrectAgentResponse = Schemas["ResurrectAgentResponse"];
 
 export type TokenUsageResponse = Schemas["TokenUsageResponse"];
 export type SuggestionFeedback = Schemas["SuggestionFeedback"];

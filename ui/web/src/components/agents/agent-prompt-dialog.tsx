@@ -1,7 +1,6 @@
 "use client";
 
-// A small modal that collects an initial prompt for a lifecycle action
-// (fork / resurrect) and calls back with the trimmed, non-empty text.
+// A small modal that collects an initial prompt for a fork and calls back with the trimmed, non-empty text.
 // Submit is disabled while the textarea is blank — the "quick" no-prompt
 // path is a separate menu item, so this dialog always carries a prompt.
 

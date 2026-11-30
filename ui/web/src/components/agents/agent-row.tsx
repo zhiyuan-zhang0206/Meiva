@@ -6,20 +6,14 @@
 // Default grey, no active / hover highlight swap (we tried path-stem
 // highlighting, but it stole focus visually; the active row's background highlight is
 // already distinctive enough).
-// Row actions: alive actions remain in the context menu (long-press on touch).
-// A terminated row keeps one always-on resurrect button; in-flight actions show a row spinner.
-// The context menu's "with prompt..." items open a textarea dialog; the
-// plain items fire immediately with no prompt. The destructive Kill
-// (SIGKILL) sits behind a confirm so it can't be hit by accident.
 
 import { isImeComposition } from "@/lib/input/enter-to-send";
 
 import * as Popover from "@radix-ui/react-popover";
-import { CircleQuestionMark, Eye, EyeOff, GitFork, Pencil, PowerOff, RotateCw, Shrink, X } from "lucide-react";
+import { CircleQuestionMark, Eye, EyeOff, GitFork, Pencil, RotateCw, Shrink } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 
-import { useBrowser } from "@/lib/browser/browser-provider";
 import { useRef, useState } from "react";
 
 import {
@@ -29,7 +23,6 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { useUserSettings } from "@/lib/state/use-user-settings";
 import type { AgentAttention } from "@/lib/agents/agent-attention";
 import { useAgentAttention } from "@/lib/agents/use-agent-attention";
 import type { AgentRow } from "@/lib/contracts/types";
@@ -76,16 +69,7 @@ export interface AgentRowProps {
   onSelect: () => void;
   onInspect?: (section: InspectorActivitySection) => void;
   onVisibility?: (show: boolean) => void;
-  onTerminate: () => void;
-  /** Force kill — SIGKILLs the process immediately, for an agent stuck in a
-   *  loop / hung call that the graceful terminate can't reach. Right-click
-   *  menu only (guarded by a confirm), never a one-click button. */
-  onForceKill: () => void;
   onRestart: (message: string) => void;
-  /** Resurrect a terminated agent. The plain button / quick menu item is a
-   *  pure lifecycle event — no prompt; the agent just wakes. An optional
-   *  prompt (the "with prompt..." menu item) is delivered as the agent wakes. */
-  onResurrect: (prompt?: string) => void;
   /** Fork a child agent from this agent's latest checkpoint. An optional
    *  prompt seeds the child's first turn (the "with prompt..." menu item);
    *  omit it for a plain fork. */
@@ -146,28 +130,19 @@ export function AgentRow({
   onSelect,
   onInspect,
   onVisibility,
-  onTerminate,
-  onForceKill,
   onRestart,
-  onResurrect,
   onFork,
   onRename,
   onCompact,
 }: AgentRowProps) {
   const t = useTranslations("agentRow");
-  const browser = useBrowser();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const pendingRenameRef = useRef(false);
   const focusRenameOnCloseRef = useRef(false);
-  // Prompt dialogs for the "... with prompt" menu items. Two independent
-  // flags (not one "which") so a closing dialog never flips its title to
-  // the other action mid-fade.
   const [forkOpen, setForkOpen] = useState(false);
-  const [resurrectOpen, setResurrectOpen] = useState(false);
 
-  const { settings: userSettings } = useUserSettings();
   const offline = agent.liveness_state === "offline";
   const working = agent.status === "running" && !offline;
   // meiva:note
@@ -185,41 +160,6 @@ export function AgentRow({
   const submit = () => {
     onRename(draft);
     setEditing(false);
-  };
-
-  // meiva:note
-  // The question goes through the browser port: a test answers it by value, and a frame with nobody
-  // to ask refuses rather than proceeding on the reader's behalf.
-  const askConfirm = (message: string): boolean => browser.dialogs.confirm(message);
-
-  const confirmForceKill = () => {
-    const confirmSetting = userSettings["behavior.confirm_force_kill"] !== false;
-    if (!confirmSetting) {
-      onForceKill();
-      return;
-    }
-    if (
-      askConfirm(
-        t("forceKillConfirm", { id: agent.agent_id }),
-      )
-    ) {
-      onForceKill();
-    }
-  };
-
-  const confirmTerminate = () => {
-    const confirmSetting = userSettings["behavior.confirm_terminate"] !== false;
-    if (!confirmSetting) {
-      onTerminate();
-      return;
-    }
-    if (
-      askConfirm(
-        t("terminateConfirm", { id: agent.agent_id }),
-      )
-    ) {
-      onTerminate();
-    }
   };
 
   const restart = () => {
@@ -338,7 +278,7 @@ export function AgentRow({
                         "truncate",
                         MIN_W_0,
                         working && "agent-title-working",
-                        !active && (!visible || agent.status === "terminated") && "text-muted-foreground",
+                        !active && !visible && "text-muted-foreground",
                       )}
                     >
                       {displayLabel}
@@ -350,7 +290,7 @@ export function AgentRow({
             </Selection>
             {!editing && (
               <>
-                <RowActions agent={agent} pending={pending} onResurrect={() => onResurrect()} />
+                <RowActions pending={pending} />
                 <div className={cn(FLEX, "shrink-0 items-center")}>
                   {onInspect && <RowActivity agent={agent} onInspect={(section) => {
                     dismissHover();
@@ -405,51 +345,21 @@ export function AgentRow({
           </ContextMenuItem>
         )}
         <ContextMenuSeparator />
-        {agent.status === "terminated" ? (
+        {(agent.harness === "meiva" || agent.status !== "running") && (
+          <ContextMenuItem onSelect={restart} disabled={pending !== undefined}>
+            <RotateCw /> {t("restart")}
+          </ContextMenuItem>
+        )}
+        {agent.harness === "meiva" && (
           <>
-            <ContextMenuItem onSelect={() => onResurrect()}>
-              <RotateCw /> {t("resurrect")}
+            <ContextMenuItem onSelect={onCompact} disabled={pending !== undefined}>
+              <Shrink /> {t("compact")}
             </ContextMenuItem>
-            <ContextMenuItem onSelect={() => setResurrectOpen(true)}>
-              <RotateCw /> {t("resurrectWithPrompt")}
+            <ContextMenuItem onSelect={() => onFork()}>
+              <GitFork /> {t("fork")}
             </ContextMenuItem>
-          </>
-        ) : (
-          <>
-            {(agent.harness === "meiva" || agent.status === "idling") && (
-              <ContextMenuItem
-                onSelect={restart}
-                disabled={pending !== undefined}
-              >
-                <RotateCw /> {t("restart")}
-              </ContextMenuItem>
-            )}
-            <ContextMenuItem
-              onSelect={confirmTerminate}
-              disabled={pending !== undefined}
-            >
-              <PowerOff className="text-destructive" /> {t("terminate")}
-            </ContextMenuItem>
-            {agent.harness === "meiva" && (
-              <>
-                <ContextMenuItem onSelect={onCompact} disabled={pending !== undefined}>
-                  <Shrink /> {t("compact")}
-                </ContextMenuItem>
-                <ContextMenuItem onSelect={() => onFork()}>
-                  <GitFork /> {t("fork")}
-                </ContextMenuItem>
-                <ContextMenuItem onSelect={() => setForkOpen(true)}>
-                  <GitFork /> {t("forkWithPrompt")}
-                </ContextMenuItem>
-              </>
-            )}
-            <ContextMenuSeparator />
-            <ContextMenuItem
-              variant="destructive"
-              onSelect={confirmForceKill}
-              disabled={pending !== undefined}
-            >
-              <X /> {t("kill")}
+            <ContextMenuItem onSelect={() => setForkOpen(true)}>
+              <GitFork /> {t("forkWithPrompt")}
             </ContextMenuItem>
           </>
         )}
@@ -463,17 +373,6 @@ export function AgentRow({
           placeholder={t("forkPromptPlaceholder")}
           submitLabel={t("fork")}
           onSubmit={onFork}
-        />
-      ) : null}
-      {resurrectOpen ? (
-        <LazyPromptDialog
-          open
-          onOpenChange={setResurrectOpen}
-          title={t("resurrectAgent")}
-          description={t("resurrectDesc")}
-          placeholder={t("resurrectPromptPlaceholder")}
-          submitLabel={t("resurrect")}
-          onSubmit={onResurrect}
         />
       ) : null}
       </ContextMenu>

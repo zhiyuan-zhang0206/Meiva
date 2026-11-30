@@ -9,7 +9,6 @@ export interface AgentNode {
   readonly isFork: boolean;
 }
 export interface BuildAgentTreeOptions {
-  hideTerminated?: boolean;
   ancestors?: readonly AgentLineage[];
 }
 
@@ -38,11 +37,10 @@ export function buildAgentTree(agents: readonly AgentRow[], options: BuildAgentT
     }
     for (const visited of path) done.add(visited);
   }
-  const visible = agents.filter((a) => !options.hideTerminated || a.status !== "terminated");
-  const visibleIds = new Set(visible.map((a) => a.agent_id));
+  const visibleIds = new Set(agents.map((a) => a.agent_id));
   const nearest = new Map<number, number | null>();
   const buckets = new Map<number | null, AgentRow[]>();
-  for (const agent of visible) {
+  for (const agent of agents) {
     let parent = parents.get(agent.agent_id) ?? null;
     const traversed: number[] = [];
     while (parent != null && !visibleIds.has(parent)) {
