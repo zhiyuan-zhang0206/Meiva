@@ -248,13 +248,16 @@ _CLEAR_PERMANENT_REJECT_HALT: LiteralString = (
     "ELSE wake_suppressed_until END, "
     "wake_suppress_reason = CASE WHEN wake_suppress_reason = %s THEN NULL "
     "ELSE wake_suppress_reason END "
-    "WHERE id = %s AND last_permanent_reject_reason IS DISTINCT FROM %s"
+    "WHERE id = %s"
+)
+_CLEAR_RETRYABLE_HALT: LiteralString = (
+    _CLEAR_PERMANENT_REJECT_HALT + " AND last_permanent_reject_reason IS DISTINCT FROM %s"
 )
 
 
 async def clear_permanent_reject_halt(cur: AsyncCursor[tuple[object, ...]], agent_id: int) -> None:
     await cur.execute(
-        _CLEAR_PERMANENT_REJECT_HALT,
+        _CLEAR_RETRYABLE_HALT,
         (
             SUPPRESS_REASON_PERMANENT_REJECT,
             SUPPRESS_REASON_PERMANENT_REJECT,
@@ -266,7 +269,7 @@ async def clear_permanent_reject_halt(cur: AsyncCursor[tuple[object, ...]], agen
 
 def clear_permanent_reject_halt_sync(cur: psycopg.Cursor, agent_id: int) -> None:
     cur.execute(
-        _CLEAR_PERMANENT_REJECT_HALT,
+        _CLEAR_RETRYABLE_HALT,
         (
             SUPPRESS_REASON_PERMANENT_REJECT,
             SUPPRESS_REASON_PERMANENT_REJECT,
