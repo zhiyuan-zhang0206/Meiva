@@ -147,13 +147,16 @@ async def record_continuation_receipt(
     if (pool := ctx.ops_pool) is None:
         return
     state = "planned" if not_written else "receipt" if turn is not None else "unknown"
+    owner = ctx.require_original_incarnation(agent_id)
     async with async_write_transaction(pool) as conn:
-        await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
+        await lock_inbound_owner(conn, agent_id, incarnation=owner)
         _ = await conn.execute(
             "UPDATE inbound_messages SET payload=jsonb_set(payload, ARRAY[%s], payload->%s || "
             "jsonb_build_object('state',%s::text,'receipt_turn',%s::text,'receipt_generation',%s::int)) "
             "WHERE agent_id=%s AND id=%s AND payload->%s->>'attempt_id'=%s "
-            "AND payload->%s->>'state'='dispatching'",
+            "AND payload->%s->>'state'='dispatching' "
+            "AND (payload->%s->>'dispatch_generation')::uuid=%s "
+            "AND (payload->%s->>'dispatch_lease')::uuid IS NOT DISTINCT FROM %s",
             (
                 EXTERNAL_CONTINUATION_WORK,
                 EXTERNAL_CONTINUATION_WORK,
@@ -165,6 +168,10 @@ async def record_continuation_receipt(
                 EXTERNAL_CONTINUATION_WORK,
                 work.attempt_id,
                 EXTERNAL_CONTINUATION_WORK,
+                EXTERNAL_CONTINUATION_WORK,
+                owner.generation,
+                EXTERNAL_CONTINUATION_WORK,
+                owner.write_lease.id if owner.write_lease else None,
             ),
         )
 

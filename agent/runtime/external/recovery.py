@@ -5,7 +5,7 @@ from agent.db import ClaimedInbound
 from agent.preparation.inbound import is_human_wake_item
 from base.agents.context import MeivaContext
 from base.agents.messages.harness_input_key import recorded_input_key, row_input_key
-from base.agents.messages.inbound import EXTERNAL_STDIN_CONTINUATION
+from base.agents.messages.inbound import EXTERNAL_DEFERRED, EXTERNAL_STDIN_CONTINUATION
 from base.lm.harness.engine import TurnEngine
 from base.lm.harness.session.evidence.model import (
     ConfirmedOutput,
@@ -223,12 +223,16 @@ class DeliveryRecovery:
             return RecoveryAdoption()
         _ = await self._apply(plan)
         if not self.direct:
-            settled = (*plan.commit, *plan.keep)
+            deferred = {
+                row.id for row in rows if (row.payload or {}).get(EXTERNAL_DEFERRED) is True
+            }
+            keep = tuple(item for item in plan.keep if not deferred.intersection(item.row_ids))
+            settled = (*plan.commit, *keep)
             if not settled:
                 return RecoveryAdoption()
             newest = max((row for item in settled for row in item.row_ids), default=0)
             resume = (Handed(f"reconciled-resume-{newest}", None), RESUME_AFTER_RESTART)
-            return RecoveryAdoption(plan.keep, resume)
+            return RecoveryAdoption(keep, resume)
         marked = {row.id for row in rows if (row.payload or {}).get(EXTERNAL_STDIN_CONTINUATION)}
         fresh = tuple(item for item in plan.keep if not marked.intersection(item.row_ids))
         await defer_reconciliation(

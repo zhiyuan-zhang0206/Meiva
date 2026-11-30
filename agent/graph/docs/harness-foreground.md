@@ -184,28 +184,18 @@ Claude Code and Codex close turns with `TurnCompleted` and keep the watchdog
 armed while a turn is open. Idle TTL and LRU eviction read the session's
 independent [background work inventory](../../../base/lm/harness/docs/background-work.md).
 
-Both settle the same way (`harness_turn.py::_settle_halted_turn`, `harness_inbox.py::settle_halted_turn`): the
-session is retired (a stalled CLI cannot act on the inputs later), the turn's unanswered rows, those already marked
-done by an echo included, go back to `pending` with their handback counted (`harness_quota_retries` in the payload),
-and the recovery breaker halts the agent in the same transaction with the reason `quota_exhausted` or `turn_stalled`.
-The turn's Error event and the harness anomaly (`harness_quota_exhausted` / `harness_turn_stalled`)
-carry the failing turn's details. Grafana alerts on these events and on the delivery watchdog's
-fleet sample while a halt persists. `meiva agents ls` and `meiva agents get` show the current
-reason. Explicit operator restart or resurrection clears the halt before waking the agent. A new chat
-resumes the agent (`breaker.py::admit_pending_wake`); the handed-back rows ride with it. A stall or quota abort after
-the current input wave already delivered partial output (`has_delivered_output`) never requeues those side-effecting
-rows (`requeued_inbound_ids=()`) and still finishes flushing the timeline and trips the recovery breaker before
-raising `HarnessTurnHaltedError` (never stamping `last_turn_fatal_at` for the corpse reaper). Before requeuing any
-input when `has_delivered_output` is `False`, `harness_turn` also inspects the harness's persisted transcript record
-(single source of truth) backwards up to 4 MiB: any input whose `HumanInput` row is already followed by non-empty
-`AgentText` or `ToolCall` entries is never requeued (remaining `done`, or committed via
-`commit_reconciled` if still `claimed`, with a final timeline sink flush and `after_output=True` when nothing remains
-to requeue). Only inputs with no subsequent assistant text or tool call in the persisted transcript are safely
-handed back to `pending`. When an adapter knows
-an open turn in the current input wave is legitimately silent (for example, Antigravity's explicit timed
-`schedule(DurationSeconds=...)` tool called before any reply), `TurnEngine.silence_floor_monotonic()` supplies the
-per-turn monotonic floor so the foreground stall watchdog waits until past the timer's due time without reaching
-into any adapter's tools.
+The hosted halt reducer records the breaker and returns only inputs with transport
+proof of refusal or non-delivery. Verified context or output retains the original
+attempt. Indeterminate input stays claimed for reconciliation. The compatibility
+Graph path retains its former bounded transcript lookup and handback semantics.
+A handback preserves the previous key and gives the next attempt a new one.
+The turn's Error event and the harness anomaly (`harness_quota_exhausted` /
+`harness_turn_stalled`) carry the failure details. Grafana alerts on these events
+and on the delivery watchdog's fleet sample while a halt persists. Operator
+recovery and new user input enter through the recovery breaker. An adapter can
+give the stall watchdog a per-turn monotonic silence floor through
+`TurnEngine.silence_floor_monotonic()`. Antigravity exposes this floor when a
+verified provider schedule permits a quiet interval.
 
 A handed-back row is handed over again under a new key, `inbound-<id>-handback-<n>`
 (`base/agents/messages/harness_input_key.py`). Its first key is in the harness's record already, and Claude Code
@@ -236,8 +226,9 @@ foreground proof applies.
 A foreground stop joins the original provider cancellation report even when a terminal
 event arrives first. Observed remaining processes trigger retirement, and authentication
 rejection records the durable recovery breaker independently of provider retirement.
-Sealed record evidence can permit a handback after a halt. The inspector uses bounded
-input-keyed provider records. An unverifiable or oversized segment remains indeterminate.
+A handback after a halt requires independent proof that the provider could not
+have executed the original input. The inspector uses bounded input-keyed provider
+records. An unverifiable or oversized segment remains indeterminate.
 
 ## Timeline visibility
 

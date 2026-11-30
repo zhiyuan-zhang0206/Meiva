@@ -7,7 +7,7 @@ from base.lm.harness.antigravity.reconciliation.queue_evidence import queue_snap
 from base.lm.harness.antigravity.trajectory import AgyInterfaceError
 from base.lm.harness.antigravity.transcript.input_store import verified_received_keys
 from base.lm.harness.antigravity.transcript.snapshot import transcript_path
-from base.lm.harness.delivery import Reconciliation, ReconciliationUnavailableError, home_in
+from base.lm.harness.delivery import Reconciliation, home_in
 from base.lm.harness.session.evidence.model import Indeterminate
 from base.lm.harness.session.evidence.record import read_record
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
@@ -66,8 +66,8 @@ def reconcile_acp_inputs(
 ) -> dict[str, Reconciliation] | None:
     try:
         return _reconcile_acp_inputs(home, conversation_id, keys)
-    except (OSError, ValueError, AgyInterfaceError) as exc:
-        raise ReconciliationUnavailableError(str(exc)) from exc
+    except AgyInterfaceError as exc:
+        raise ValueError(str(exc)) from exc
 
 
 def _reconcile_acp_inputs(

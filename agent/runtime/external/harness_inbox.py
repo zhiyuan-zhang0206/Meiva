@@ -304,8 +304,8 @@ async def _commit_reconciled(
 
 
 # meiva:note
-# A refused or lost input goes back to the queue: `pending` with no claim time, so it sorts at its
-# original position and the next reservation hands it over again, ahead of anything newer.
+# A returned input loses its claim time and keeps its queue position. Hosted callers return
+# a reservation or an input with explicit evidence that the transport did not take it.
 async def requeue_handed(ctx: MeivaContext, agent_id: int, handed: Sequence[Handed]) -> None:
     pool = ctx.ops_pool
     ids = [i for h in handed for i in h.row_ids]
@@ -322,15 +322,9 @@ async def requeue_handed(ctx: MeivaContext, agent_id: int, handed: Sequence[Hand
 
 
 # meiva:note
-# A harness turn that stopped with no model reply delivered yet (`HARNESS_HALT_REASONS` in
-# `base/agents/recovery/breaker.py`: an exhausted quota, a stalled turn): return the affected rows
-# (whether still claimed or already marked done by InputInContext) to `pending`, counting the
-# handback on each row (`HANDBACK_COUNT_FIELD`, which also gives the row a key the harness has not
-# recorded: `base/agents/messages/harness_input_key.py`) and keeping the key it was handed over under
-# (`HANDED_KEYS_FIELD`, so the harness's record still finds the row), and halt the agent's automatic recovery in
-# the same transaction: the agent stops, nothing wakes it again for these rows, and a new message
-# resumes it with them (`base/agents/recovery/breaker.py::admit_pending_wake`). Returns the requeued
-# ids, in handed order.
+# Return the attempts selected by the halt reducer and optionally record the breaker
+# in the same transaction. A handback keeps the previous input key and advances the
+# retry number used to construct a new one. The result preserves handed order.
 async def settle_halted_turn(
     ctx: MeivaContext,
     agent_id: int,
@@ -489,6 +483,8 @@ async def reconcile_handed(
     try:
         plan = plan_reconciliation(handed, await bridge.reconcile(keys), direct=direct)
     except (ReconciliationUnavailableError, ValueError, OSError) as exc:
+        if not direct and not isinstance(exc, ReconciliationUnavailableError):
+            raise
         logger.warning(
             "the harness has no durable record to reconcile its inputs against",
             event="harness_reconcile_failed",
