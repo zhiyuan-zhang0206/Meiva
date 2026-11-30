@@ -7,11 +7,11 @@ import asyncio
 from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.hosted import settle_and_stamp_turn
+from agent.runtime.native_faults import HostRestartRequiredError
 from base.events.live.bus import EventBus
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.runtime import TurnOutcome
-from services.agent_runner.agent_host.stall_guard import HostRestartRequiredError
 
 __all__ = ["close_hosted_turn"]
 

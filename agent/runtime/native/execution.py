@@ -24,23 +24,25 @@ hanging without ever completing a step — does not.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from typing import Literal, TypedDict
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 
 from agent.checkpoint import AgentGraph
+from agent.runtime.native_contract import NativeStopAuthority, StallTiming
+from agent.runtime.native_faults import (
+    HostRestartRequiredError,
+    TurnStallTimeoutError,
+)
 from base.agents.context import MeivaContext
 from base.log import logger
 from base.native_process.runtime_incarnation import StopRequest
 from base.native_process.turn_identity import HostedServiceResources, HostedTurnResources
-from services.agent_runner.agent_host.runtime import StallTiming
-from services.agent_runner.agent_host.stall_guard import (
-    HostRestartRequiredError,
-    TurnStallTimeoutError,
-)
 
-from .native_turn import (
+from .graph_hooks import NativeGraphHooks
+from .turn import (
     bind_native_turn,
     finish_unwound_native_stop,
     request_stalled_native_stop,
@@ -59,15 +61,14 @@ def _unwrap_invocation_result(
     service: HostedServiceResources,
     scope: HostedTurnResources,
     invoke_task: asyncio.Task[dict[str, object]],
+    hooks: NativeGraphHooks,
 ) -> dict[str, object]:
-    from agent.turn.runloop import is_settled_invocation_abort
-
     try:
         return invoke_task.result()
     except asyncio.CancelledError:
         raise
     except BaseException as error:
-        if not is_settled_invocation_abort(error):
+        if not hooks.is_settled_abort(error):
             service.record_failure(scope, error, name=invoke_task.get_name())
         raise
 
@@ -97,13 +98,18 @@ async def run_invocation_with_stall_guard(
     input_update: dict[str, object],
     *,
     timing: StallTiming,
+    hooks: NativeGraphHooks,
+    stops: NativeStopAuthority | None = None,
+    deliver_stop: Callable[[StopRequest], bool] | None = None,
 ) -> dict[str, object]:
     ctx.turn_progress.reset(agent_id)
     scope = ctx.hosted_resources
     if scope is None:
         raise RuntimeError("a hosted invocation requires its original resource scope")
     service = scope.require_service()
-    config, input_update = await bind_native_turn(scope, ctx, agent_id, config, input_update)
+    config, input_update = await bind_native_turn(
+        scope, ctx, config, input_update, deliver_stop=deliver_stop, stops=stops
+    )
     execution: _InvocationDurability = (
         {"durability": "sync"}
         if scope.native_turn is not None and isinstance(graph, CompiledStateGraph)
@@ -120,7 +126,9 @@ async def run_invocation_with_stall_guard(
     )
     service.hold_task(scope, invoke_task)
     try:
-        return await _monitor_invocation(agent_id, ctx, service, scope, invoke_task, timing)
+        return await _monitor_invocation(
+            agent_id, ctx, service, scope, invoke_task, timing, hooks, stops
+        )
     except asyncio.CancelledError:
         if not invoke_task.done():
             invoke_task.cancel()
@@ -129,7 +137,7 @@ async def run_invocation_with_stall_guard(
                 service.retain_task(scope, invoke_task)
                 raise HostRestartRequiredError("graph did not unwind after cancellation") from None
         if not invoke_task.cancelled():
-            _unwrap_invocation_result(service, scope, invoke_task)
+            _unwrap_invocation_result(service, scope, invoke_task, hooks)
         raise
 
 
@@ -140,6 +148,8 @@ async def _monitor_invocation(
     scope: HostedTurnResources,
     invoke_task: asyncio.Task[dict[str, object]],
     timing: StallTiming,
+    hooks: NativeGraphHooks,
+    stops: NativeStopAuthority | None,
 ) -> dict[str, object]:
     while True:
         done, _pending = await asyncio.wait(
@@ -147,7 +157,7 @@ async def _monitor_invocation(
             timeout=timing.scan_interval_s,
         )
         if invoke_task in done:
-            return _unwrap_invocation_result(service, scope, invoke_task)
+            return _unwrap_invocation_result(service, scope, invoke_task, hooks)
         stop = scope.native_turn.active_stop if scope.native_turn is not None else None
         if stop is not None and ctx.require_clock().now() < stop.deadline:
             continue
@@ -159,6 +169,8 @@ async def _monitor_invocation(
                 scope,
                 invoke_task,
                 0.0,
+                hooks=hooks,
+                stops=stops,
                 unwind_timeout_s=timing.unwind_timeout_s,
                 stop=stop,
             )
@@ -171,6 +183,8 @@ async def _monitor_invocation(
                 scope,
                 invoke_task,
                 age,
+                hooks=hooks,
+                stops=stops,
                 unwind_timeout_s=timing.unwind_timeout_s,
             )
 
@@ -191,16 +205,18 @@ async def _abort_stalled_invocation(
     age_s: float,
     *,
     unwind_timeout_s: float,
+    hooks: NativeGraphHooks,
+    stops: NativeStopAuthority | None,
     stop: StopRequest | None = None,
 ) -> dict[str, object]:
     stalled = stop is None
     if stalled:
-        stop = await request_stalled_native_stop(ctx, agent_id, unwind_timeout_s)
+        stop = await request_stalled_native_stop(scope.native_turn, stops, unwind_timeout_s)
     if invoke_task.done():
-        await finish_unwound_native_stop(ctx, agent_id, stop, effective=False)
-        return _unwrap_invocation_result(service, scope, invoke_task)
+        await finish_unwound_native_stop(scope.native_turn, stops, stop, effective=False)
+        return _unwrap_invocation_result(service, scope, invoke_task, hooks)
     if stalled:
-        _emit_stall_abort(ctx, agent_id, age_s)
+        _emit_stall_abort(ctx, agent_id, age_s, hooks)
     elif stop is not None:
         logger.warning(
             "Native stop command {command_id} passed its deadline", command_id=stop.command_id
@@ -219,16 +235,18 @@ async def _abort_stalled_invocation(
         raise HostRestartRequiredError(
             f"hosted turn for agent {agent_id} did not unwind after a stall-cancel"
         ) from None
-    await finish_unwound_native_stop(ctx, agent_id, stop, effective=invoke_task.cancelled())
+    await finish_unwound_native_stop(
+        scope.native_turn, stops, stop, effective=invoke_task.cancelled()
+    )
     try:
-        return _unwrap_invocation_result(service, scope, invoke_task)
+        return _unwrap_invocation_result(service, scope, invoke_task, hooks)
     except asyncio.CancelledError:
         raise TurnStallTimeoutError(agent_id) from None
 
 
-def _emit_stall_abort(ctx: MeivaContext, agent_id: int, age_s: float) -> None:
-    from agent.turn.runloop import emit_error_event
-
+def _emit_stall_abort(
+    ctx: MeivaContext, agent_id: int, age_s: float, hooks: NativeGraphHooks
+) -> None:
     logger.error(
         "hosted turn for agent {agent_id} made no progress for "
         "{no_progress_s:.0f}s — aborting the invocation; the next wake "
@@ -237,7 +255,7 @@ def _emit_stall_abort(ctx: MeivaContext, agent_id: int, age_s: float) -> None:
         agent_id=agent_id,
         no_progress_s=age_s,
     )
-    emit_error_event(
+    hooks.emit_error(
         ctx,
         agent_id,
         f"The turn was aborted after {age_s:.0f}s with no progress. "

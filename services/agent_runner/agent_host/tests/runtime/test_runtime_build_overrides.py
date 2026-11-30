@@ -16,6 +16,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from agent.ownership.hosted import admit_hosted_runtime
+from agent.turn.hosted import native_runtime_factory
 from base.api_contracts.agent_contract import Harness
 from base.config.tests.configuration import defaults
 from base.db import Database
@@ -454,8 +455,7 @@ async def test_the_host_counts_the_sessions_it_keeps_alive_for_background_work()
         home=meiva_home(),
         policy=configured_policy(),
         pool=Mock(),
-        checkpointer=Mock(),
-        graph=Mock(),
+        native_factory=native_runtime_factory(Mock(), Mock()),
         bus=Mock(),
         db=Mock(),
         catalog=Mock(),
@@ -476,8 +476,7 @@ async def test_dropping_an_agent_closes_its_session() -> None:
         home=meiva_home(),
         policy=configured_policy(),
         pool=Mock(),
-        checkpointer=Mock(),
-        graph=Mock(),
+        native_factory=native_runtime_factory(Mock(), Mock()),
         bus=Mock(),
         db=Mock(),
         catalog=Mock(),
@@ -508,8 +507,7 @@ async def test_the_next_turn_waits_for_the_retired_session_to_close() -> None:
         home=meiva_home(),
         policy=configured_policy(),
         pool=Mock(),
-        checkpointer=Mock(),
-        graph=Mock(),
+        native_factory=native_runtime_factory(Mock(), Mock()),
         bus=Mock(),
         db=Mock(),
         catalog=Mock(),

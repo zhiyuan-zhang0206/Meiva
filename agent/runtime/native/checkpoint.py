@@ -26,6 +26,11 @@ from psycopg import AsyncConnection, AsyncCursor
 from psycopg.rows import DictRow
 from psycopg_pool import AsyncConnectionPool
 
+from agent.runtime.native.seal import (
+    final_checkpoint_writes,
+    native_checkpoint_seal,
+    save_with_native_seal,
+)
 from base.agents.history.delta_read_compat import (
     bind_checkpoint_incarnation,
     checkpoint_incarnation,
@@ -35,11 +40,6 @@ from base.agents.incarnation.write_lease import lock_owner, lock_runtime_writer
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_mapping, object_of
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
-from services.agent_runner.agent_host.invocation.native_checkpoint import (
-    final_checkpoint_writes,
-    native_checkpoint_seal,
-    save_with_native_seal,
-)
 
 # meiva:note
 # Default 64 MiB byte cap mirrors `DaemonSettings.host_checkpoint_blob_cache_mb` (32 warm agents x ~2 MiB).

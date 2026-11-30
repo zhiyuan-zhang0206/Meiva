@@ -12,12 +12,13 @@ from datetime import datetime
 from pathlib import Path
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import BaseMessage
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
 
 from agent.process_boot import boot_agent_scope
 from agent.runtime.external.session import record_harness_exit as record_harness_exit
+from agent.runtime.native_contract import NativeResume
+from agent.runtime.native_contract import StallTiming as StallTiming
 from base.agents.birth.harness import verified_credential_revision
 from base.agents.birth.harness_credentials import credential_revision
 from base.agents.context.browser_identity import BrowserAuthority
@@ -80,17 +81,6 @@ class PersonalDreamPolicy:
     cooldown_seconds: int = 604800
     index_max_lines: int = 150
     max_files: int = 40
-
-
-# meiva:note
-# The bounds of the no-progress stall guard around one graph invocation: how often it looks at
-# the turn-progress clock, how long a silent turn is tolerated, and how long a cancelled
-# invocation has to unwind before the host must restart.
-@dataclass(frozen=True)
-class StallTiming:
-    scan_interval_s: float
-    no_progress_timeout_s: float
-    unwind_timeout_s: float
 
 
 # meiva:note
@@ -179,7 +169,7 @@ class AgentRuntime:
     harness_bridge: TurnEngine | None = None
     incarnation: RuntimeIncarnation | None = None
     last_used: float = field(default_factory=time.monotonic)
-    last_reconstruction: tuple[str, list[BaseMessage]] | None = None
+    last_reconstruction: NativeResume | None = None
 
 
 @dataclass

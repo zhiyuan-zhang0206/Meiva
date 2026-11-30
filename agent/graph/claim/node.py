@@ -123,13 +123,17 @@ async def claim_node_impl(
 
     agent_id = agent_id_from_config(config)
 
-    # ── First SELECT: try uncontended claim before pub/sub wait ──
+    claim = ctx.claim_native_inbox
     try:
-        batch = await claim_inbound_batch(
-            ctx.ops_pool,
-            agent_id,
-            deliverable_by_harness=ctx.harness is not Harness.MEIVA,
-            incarnation=ctx.original_incarnation,
+        batch = (
+            await claim()
+            if claim is not None
+            else await claim_inbound_batch(
+                ctx.ops_pool,
+                agent_id,
+                deliverable_by_harness=ctx.harness is not Harness.MEIVA,
+                incarnation=ctx.original_incarnation,
+            )
         )
     except RuntimeOwnershipLostError:
         return Command[ClaimGoto](update={"exit_requested": True}, goto=END)

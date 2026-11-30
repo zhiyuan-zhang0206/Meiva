@@ -2,6 +2,7 @@ exports = ["host_policy.py", "lifecycle", "runtime", "table_faults.py"]
 
 [uses]
 "agent_host" = ["host_policy.py", "runtime"]
+"agent_host/test_harness_crash_reason.py" = ["lifecycle/scripted_model.py"]
 "dispatch" = ["host_policy.py", "runtime"]
 "history" = ["host_policy.py", "lifecycle", "runtime"]
 "lifecycle" = ["host_policy.py", "runtime"]

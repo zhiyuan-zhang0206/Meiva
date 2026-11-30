@@ -16,6 +16,7 @@ from agent.checkpoint import flush_checkpoint
 from agent.startup import wrap_saver_writes_with_nstep_interval
 from agent.state import BaseAgentState
 from agent.tests.claim.test_inbound_ownership import admit_owner, agent_row
+from agent.turn.hosted import native_runtime_factory
 from base.agents.context import MeivaContext
 from base.agents.history.checkpoint import load_checkpoint_messages_by_trace
 from base.clock import SYSTEM_TIMERS, Clock
@@ -78,8 +79,7 @@ async def test_host_trace_reads_final_messages_after_nstep_flush(
                     home=meiva_home(),
                     policy=configured_policy(),
                     pool=aops_pool,
-                    checkpointer=saver,
-                    graph=graph,
+                    native_factory=native_runtime_factory(saver, graph),
                     machine=machine_identity,
                     bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
                     db=Database.from_settings(gate=database_gate),

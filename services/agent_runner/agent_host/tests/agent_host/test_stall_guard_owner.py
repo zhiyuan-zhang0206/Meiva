@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
+from contextlib import aclosing
 from typing import Any, cast
 
 import anthropic
@@ -13,12 +14,15 @@ from agent.llm.errors import (
     LLMStreamCorruptedError,
     LLMStreamTruncatedError,
 )
+from agent.runtime.native.execution import run_invocation_with_stall_guard
+from agent.runtime.native_faults import HostRestartRequiredError
+from agent.turn.hosted import HOSTED_GRAPH_HOOKS, native_runtime_factory
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
+from base.config.tests.configuration import defaults
+from base.host.env.agent_slices import AgentSlices
 from base.native_process.turn_identity import HostedServiceResources
-from services.agent_runner.agent_host.invocation.stall_guard import run_invocation_with_stall_guard
 from services.agent_runner.agent_host.runtime import StallTiming
-from services.agent_runner.agent_host.stall_guard import HostRestartRequiredError
 
 # meiva:note
 # A guard that sees a turn make progress, so only the unwind bound is exercised here.
@@ -33,7 +37,9 @@ class _Graph:
 
 
 def _guarded(graph: _Graph, ctx: MeivaContext) -> Coroutine[Any, Any, dict[str, object]]:
-    return run_invocation_with_stall_guard(cast(Any, graph), 7, ctx, {}, {}, timing=TIMING)
+    return run_invocation_with_stall_guard(
+        cast(Any, graph), 7, ctx, {}, {}, timing=TIMING, hooks=HOSTED_GRAPH_HOOKS
+    )
 
 
 async def test_guard_registers_the_actual_invocation_and_preserves_its_result() -> None:
@@ -196,7 +202,7 @@ async def test_unwind_refusal_retains_straggler_invocation_task_for_late_failure
 
     with pytest.raises(HostRestartRequiredError):
         await run_invocation_with_stall_guard(
-            cast(Any, _Graph(invoke)), 7, ctx, {}, {}, timing=timing
+            cast(Any, _Graph(invoke)), 7, ctx, {}, {}, timing=timing, hooks=HOSTED_GRAPH_HOOKS
         )
     assert entered.is_set()
     release.set()
@@ -206,3 +212,43 @@ async def test_unwind_refusal_retains_straggler_invocation_task_for_late_failure
         await service.aclose()
     assert joined.value is late_error
     assert service.joined
+
+
+async def test_native_submission_and_reconcile_replay_keep_one_reader_and_one_invocation() -> None:
+    calls: list[int] = []
+
+    async def invoke(*_args: object, **_kwargs: object) -> dict[str, object]:
+        calls.append(1)
+        return {"turn_idle": True, "exit_requested": False, "restart_requested": False}
+
+    service = HostedServiceResources()
+    scope = await service.turn()
+    ctx = MeivaContext(
+        identity=AgentIdentity(7, True),
+        hosted_resources=scope,
+        agent=AgentSlices.resolve(default_reader=defaults()),
+    )
+    session = native_runtime_factory(cast(Any, object()), cast(Any, _Graph(invoke))).session(
+        7, ctx, TIMING
+    )
+    try:
+        await session.start()
+        async with aclosing(session.updates()) as reader:
+            assert await session.submit(1) is None
+            assert await session.submit(1) is None
+            observed = await anext(reader)
+            assert await session.submit(1) is observed
+            async with aclosing(session.updates()) as competing_reader:
+                with pytest.raises(RuntimeError, match="one update reader"):
+                    await anext(competing_reader)
+            assert not session.background_work()
+            first, replay = await asyncio.gather(
+                session.reconcile(observed, planned_stop=False),
+                session.reconcile(observed, planned_stop=False),
+            )
+            assert first is replay
+            assert first.idle and calls == [1]
+        assert await session.close() is None
+        assert await session.close() is None
+    finally:
+        await service.aclose()

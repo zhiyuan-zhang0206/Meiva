@@ -8,6 +8,7 @@ from langgraph.graph import START, StateGraph
 from psycopg_pool import AsyncConnectionPool
 
 from agent import state as states
+from agent.turn.hosted import native_runtime_factory
 from base.agents.birth.spawn import create_agent_row
 from base.agents.history.delta_read_compat import (
     recovery_reconstruction_scope,
@@ -19,7 +20,6 @@ from base.config.service_read import ConfigAuthority
 from base.db import Database
 from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
-from services.agent_runner.agent_host.invocation import TurnCheckpoints
 from services.agent_runner.agent_host.tests.runtime.host_support import BuildWith
 from services.agent_runner.agent_host.tests.runtime.hosted_resources import hosted_scope
 
@@ -116,7 +116,7 @@ async def test_a_turns_checkpoint_view_keeps_the_graph_and_binds_only_the_reader
     graph: Any = builder.compile(checkpointer=saver)
 
     with recovery_reconstruction_scope(saver, "view") as scope:
-        view = TurnCheckpoints(saver, graph).bind(scope)
+        view = native_runtime_factory(saver, graph).bind(scope)
         bound: Any = view.graph
 
         assert bound.nodes == graph.nodes

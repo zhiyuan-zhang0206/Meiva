@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from redis.asyncio.client import PubSub
 
 from agent.db import claim_inbound_batch
+from agent.turn.hosted import native_runtime_factory
 from base.agents.context import MeivaContext
 from base.agents.model.birth_config import (
     EXTERNAL_PREPARATION_BIRTH_VERSION,
@@ -66,6 +67,7 @@ def build_agent_host(
         or EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         db=Database.from_settings(gate=database_gate),
         catalog=catalog,
+        native_factory=native_runtime_factory(kwargs.pop("checkpointer"), kwargs.pop("graph")),
         **kwargs,
         commands=CommandCatalog.system(skills=list, home=meiva_home()),
     )

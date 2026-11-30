@@ -83,7 +83,7 @@ async def watch_for_interrupt(
         command_id = None
         if native_turn is not None:
             request = await native_turn.poll_stop(None)
-            if request is not None and not stop.is_set() and native_turn.accept_stop(request):
+            if request is not None and not stop.is_set() and native_turn.deliver_stop(request):
                 event.set_request(request)
                 return
             reason = None

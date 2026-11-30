@@ -21,6 +21,7 @@ from psycopg.rows import tuple_row
 
 from agent.db import claim_inbound_batch
 from agent.ownership.hosted import admit_hosted_runtime
+from agent.runtime.native_faults import TurnStallTimeoutError
 from base.agents.birth.spawn import latest_checkpoint_id
 from base.agents.context import MeivaContext
 from base.agents.incarnation.restart_transition import RestartTransition
@@ -38,14 +39,12 @@ from base.native_process.runtime_incarnation import (
     StopRequest,
 )
 from base.native_process.stop_timing import INTERRUPT_POLL_S
-from services.agent_runner.agent_host.invocation import (
+from services.agent_runner.agent_host.invocation.driver import (
     InvocationHooks,
-    PendingWorkResult,
-    finish_completed_invocation,
+    settle_native_lifecycle,
 )
 from services.agent_runner.agent_host.runtime import StallTiming
 from services.agent_runner.agent_host.scheduling.admission import AdmissionAttempts
-from services.agent_runner.agent_host.stall_guard import TurnStallTimeoutError
 from services.agent_runner.agent_host.tests.lifecycle.restart_cluster import Cluster, Host
 from services.agent_runner.agent_host.tests.lifecycle.restart_cluster import cluster as cluster
 from services.agent_runner.agent_host.tests.lifecycle.scripted_model import SCRIPTS, Script, Step
@@ -323,22 +322,17 @@ async def test_committed_restart_with_lost_ack_still_schedules_inline_resume(
     wake: list[int] = []
     faults = AsyncLostAckPool(cluster.pool, fail_readback=fail_readback)
     try:
-        outcome = await finish_completed_invocation(
+        outcome = await settle_native_lifecycle(
             faults,
-            await host.host._get_native_checkpoints(),
             agent_id,
             MeivaContext(original_incarnation=incarnation),
-            PendingWorkResult(
-                {"exit_requested": False, "restart_requested": True, "halted": False},
-                checkpoint_flushed=True,
-                trace_attached=True,
-            ),
             InvocationHooks(
                 drop_agent=host.host.drop_agent,
                 wake_resumed=wake.append,
                 home=tmp_path,
                 bus=cluster.bus,
             ),
+            resume_turn=True,
         )
     finally:
         await host.close()

@@ -22,6 +22,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.graph import build_graph
 from agent.graph.exec.tests.process_inputs import live_parent_facts
+from agent.turn.hosted import native_runtime_factory
 from base.agents.context.clients import ClientSet
 from base.agents.inbox.insert import insert_inbound_message
 from base.agents.tests.units import spawn_agent
@@ -209,9 +210,11 @@ class Cluster:
             handoff_stamping=handoff_timestamps(),
             home=meiva_home(),
             pool=self.pool,
-            checkpointer=checkpointer,
-            graph=build_graph(
-                checkpointer, ExtensionRegistry(), parent=live_parent_facts(), rng=_rng()
+            native_factory=native_runtime_factory(
+                checkpointer,
+                build_graph(
+                    checkpointer, ExtensionRegistry(), parent=live_parent_facts(), rng=_rng()
+                ),
             ),
             machine=self.machine,
             bus=self.bus,

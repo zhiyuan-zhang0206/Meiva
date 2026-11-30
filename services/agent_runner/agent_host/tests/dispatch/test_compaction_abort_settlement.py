@@ -15,6 +15,7 @@ from agent.graph.exec.tests.process_inputs import live_parent_facts
 from agent.graph.hooks.compact import CompactionFailedError
 from agent.ownership.hosted import admit_hosted_runtime
 from agent.state import BaseAgentState
+from agent.turn.hosted import reconcile_failure
 from agent.turn.runloop import PendingTurnFailure
 from base.agents.context import MeivaContext
 from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
@@ -30,7 +31,7 @@ from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.packages.plugins.extensions import ExtensionRegistry
 from services.agent_runner.agent_host import settlement
-from services.agent_runner.agent_host.invocation import finish_pending_failure
+from services.agent_runner.agent_host.invocation.driver import aborted_outcome
 from services.agent_runner.agent_host.tests.host_policy import configured_policy
 
 
@@ -101,8 +102,10 @@ async def test_compaction_abort_leaves_no_corpse_marker_and_still_reports(
             await initial_turn.ainvoke(
                 BaseAgentState(halted=True), config, context=ctx, interrupt_before=["init_context"]
             )
-            outcome = await finish_pending_failure(
-                graph, saver, agent_id, ctx, config, pending, planned_stop=False
+            outcome = aborted_outcome(
+                await reconcile_failure(
+                    graph, saver, agent_id, ctx, config, pending, planned_stop=False
+                )
             )
             assert outcome.aborted and not outcome.crashed
             assert len(pending.errors) == 1

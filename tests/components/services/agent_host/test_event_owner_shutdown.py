@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from agent.turn.hosted import native_runtime_factory
 from base.agents.context.clients import ClientSet
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS
@@ -81,8 +82,7 @@ def _host(
         home=meiva_home(),
         policy=configured_policy(),
         pool=cast(Any, MagicMock()),
-        checkpointer=cast(Any, object()),
-        graph=cast(Any, object()),
+        native_factory=native_runtime_factory(cast(Any, object()), cast(Any, object())),
         machine=machine_identity,
         catalog=model_catalog,
         clients=clients,

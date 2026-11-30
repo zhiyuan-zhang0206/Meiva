@@ -14,13 +14,13 @@ from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
 
 from agent.checkpoint import flush_checkpoint
-from base.config import settings
-from services.agent_runner.agent_host.daemon import build_checkpointer
-from services.agent_runner.agent_host.pooled_checkpoint import (
+from agent.runtime.native.checkpoint import (
     SELECT_COLUMNS,
     BlobCacheStats,
     PooledPostgresSaver,
 )
+from base.config import settings
+from services.agent_runner.agent_host.daemon import build_checkpointer
 
 _LOCK_KEY = 918273
 

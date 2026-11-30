@@ -145,7 +145,7 @@ from .stdout_log import rotate_stdout_log_forever, stdout_log_path
 if TYPE_CHECKING:
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
-    from .invocation import TurnCheckpoints
+    from agent.runtime.native.session import TurnCheckpoints
 
 
 host_log = logging.getLogger("services.agent_runner.agent_host.daemon")
@@ -298,14 +298,13 @@ async def build_checkpointer(
     which is the correct outcome for a runner that should never have been
     pointed at an unmigrated database.
     """
+    from agent.runtime.native.checkpoint import PooledPostgresSaver
     from agent.startup import (
         wrap_saver_writes_with_loud_failure,
         wrap_saver_writes_with_nstep_interval,
     )
     from agent.state import build_checkpoint_serde
     from base.agents.history.delta_read_compat import wrap_saver_reads_with_delta_reconstruction
-
-    from .pooled_checkpoint import PooledPostgresSaver
 
     checkpointer = PooledPostgresSaver.from_pool(
         pool,
@@ -395,8 +394,7 @@ async def build_native_checkpoints(
     rng: random.Random,
 ) -> TurnCheckpoints:
     from agent.graph import build_graph  # pyright: ignore[reportUnknownVariableType]
-
-    from .invocation import TurnCheckpoints
+    from agent.turn.hosted import native_runtime_factory
 
     registry = extensions(Harness.MEIVA)
     saver = await build_checkpointer(
@@ -407,7 +405,7 @@ async def build_native_checkpoints(
         machine=machine,
         blob_cache_max_bytes=config.view.daemon.host_checkpoint_blob_cache_mb * 1024 * 1024,
     )
-    return TurnCheckpoints(saver, build_graph(saver, registry, parent=parent, rng=rng))
+    return native_runtime_factory(saver, build_graph(saver, registry, parent=parent, rng=rng))
 
 
 # meiva:note

@@ -325,7 +325,7 @@ async def _remember_self_stop(turn: NativeTurn, kind: ExecLifecycleKind) -> None
     if kind == ExecLifecycleKind.SYSTEM_HALT or turn.first_stop is not None:
         return
     request = await turn.poll_stop("restart" if kind == ExecLifecycleKind.RESTART else "terminate")
-    if request is not None and turn.accept_stop(request):
+    if request is not None and turn.deliver_stop(request):
         turn.settle_stop(request, effective=True)
 
 

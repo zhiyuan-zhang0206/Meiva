@@ -21,6 +21,7 @@ from agent.ownership.tests.ownership_support import (
     agent_row,
     insert_lifecycle_command,
 )
+from agent.runtime.native.session import restart_resumes_turn
 from agent.state import AgentState
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.seeded_rng import seeded_rng
@@ -31,9 +32,6 @@ from base.events.live.bus import EventBus, EventBusConfig
 from base.log.tests.log_records import LogRecords
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.paths import chrome_mcp_socket, meiva_home
-from services.agent_runner.agent_host.invocation.completion_decisions import (
-    restart_resumes_turn,
-)
 from services.agent_runner.agent_host.lifecycle.shells import (
     apply_lifecycle_command,
     reap_and_announce_corpses,
@@ -413,7 +411,7 @@ async def test_a_publication_defect_does_not_stop_the_next_corpse_from_being_rel
 # the host stamped, so the apply queues the note that resumes the agent. Operators' restarts and
 # agents whose turn finished are unchanged.
 # The next host's first invocation claims a pending restart (`halted` is how `fresh_input` starts it)
-# and the host applies it the way `finish_completed_invocation` does. Returns the notes the apply
+# and the host applies it the way `settle_native_lifecycle` does. Returns the notes the apply
 # queued for the agent.
 async def _restart_notes(
     db_conn: psycopg.Connection,

@@ -16,6 +16,7 @@ import httpx
 import psycopg
 import pytest
 
+from agent.turn.hosted import native_runtime_factory
 from base.agents.context.clients import ClientSet
 from base.agents.sdk.tests.sampling_owners import gateway_sampling_owner
 from base.clock import SYSTEM_TIMERS
@@ -128,8 +129,7 @@ async def test_original_error_joins_before_clients_and_pools_close(
         home=meiva_home(),
         policy=configured_policy(),
         pool=cast(Any, MagicMock()),
-        checkpointer=cast(Any, object()),
-        graph=cast(Any, object()),
+        native_factory=native_runtime_factory(cast(Any, object()), cast(Any, object())),
         machine=configured_machine(name="test-box"),
         catalog=model_catalog,
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
@@ -177,8 +177,7 @@ def exercise_unfinished_main() -> None:
             home=meiva_home(),
             policy=configured_policy(),
             pool=cast(Any, MagicMock()),
-            checkpointer=cast(Any, object()),
-            graph=cast(Any, object()),
+            native_factory=native_runtime_factory(cast(Any, object()), cast(Any, object())),
             machine=configured_machine(name="resource-join-test"),
             catalog=cast(ModelCatalog, MagicMock()),
             bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),

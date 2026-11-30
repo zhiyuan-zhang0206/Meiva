@@ -19,6 +19,7 @@ from agent.llm.errors import FatalProviderError
 from agent.ownership.hosted import admit_hosted_runtime
 from agent.ownership.tests.ownership_support import PublicationDefectBus
 from agent.state import BaseAgentState
+from agent.turn.hosted import reconcile_failure
 from agent.turn.runloop import PendingTurnFailure, publish_turn_failure
 from base.agents.context import MeivaContext
 from base.agents.recovery.breaker import admit_pending_wake
@@ -38,7 +39,7 @@ from base.lm.catalog import ModelCatalog
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.packages.plugins.extensions import ExtensionRegistry
 from services.agent_runner.agent_host import settlement
-from services.agent_runner.agent_host.invocation import finish_pending_failure
+from services.agent_runner.agent_host.invocation.driver import aborted_outcome
 from services.agent_runner.agent_host.runtime import TurnOutcome
 from services.agent_runner.agent_host.tests.host_policy import configured_policy
 from services.agent_runner.agent_host.tests.runtime.host_support import EventTap
@@ -152,12 +153,16 @@ async def test_error_visible_after_cutoff_allows_immediate_new_chat(
             await initial_turn.ainvoke(
                 BaseAgentState(halted=True), config, context=ctx, interrupt_before=["init_context"]
             )
-            outcome = await finish_pending_failure(
-                graph, saver, agent_id, ctx, config, pending, planned_stop=False
+            outcome = aborted_outcome(
+                await reconcile_failure(
+                    graph, saver, agent_id, ctx, config, pending, planned_stop=False
+                )
             )
             assert len(pending.errors) == 2
-            outcome = await finish_pending_failure(
-                graph, saver, agent_id, ctx, config, pending, planned_stop=False
+            outcome = aborted_outcome(
+                await reconcile_failure(
+                    graph, saver, agent_id, ctx, config, pending, planned_stop=False
+                )
             )
             assert len(pending.errors) == 2
             assert not await admit_pending_wake(aops_pool, agent_id)

@@ -25,6 +25,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.graph import build_graph
 from agent.graph.exec.tests.process_inputs import live_parent_facts
+from agent.runtime.native_faults import TurnStallTimeoutError
 from agent.state import CircuitState
 from base.agents.history.delta_read_compat import wrap_saver_reads_with_delta_reconstruction
 from base.agents.inbox.insert import insert_inbound_message
@@ -35,7 +36,6 @@ from base.packages.plugins.extensions import ExtensionRegistry
 from services.agent_runner.agent_host.daemon import build_checkpointer
 from services.agent_runner.agent_host.host import AgentHost
 from services.agent_runner.agent_host.runtime import StallTiming
-from services.agent_runner.agent_host.stall_guard import TurnStallTimeoutError
 from services.agent_runner.agent_host.tests.host_policy import configured_policy
 from services.agent_runner.agent_host.tests.runtime.host_support import (
     BuildWith,

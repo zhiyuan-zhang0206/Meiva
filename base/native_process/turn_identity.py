@@ -200,6 +200,7 @@ class NativeTurn:
         self.lease_id = lease_id
         self.turn = turn
         self.poll_stop = poll_stop
+        self.deliver_stop: Callable[[StopRequest], bool] = self.accept_stop
         self._verdicts: dict[ClaimAttempt, RowDisposition] = {}
         self._requests: dict[int, StopRequest] = {}
         self._effective_stops: set[int] = set()

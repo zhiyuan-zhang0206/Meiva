@@ -18,6 +18,7 @@ from agent.ownership.hosted import (
     stamp_turn_fatal,
 )
 from agent.ownership.inbound import RuntimeOwnershipLostError, lock_inbound_owner
+from agent.runtime.native.checkpoint import PooledPostgresSaver
 from agent.runtime.turn_stamp import persist_last_active
 from agent.startup import consume_claimed_inbounds
 from base.agents.context import MeivaContext
@@ -36,7 +37,6 @@ from base.lm.harness import RegistrationStore, UnsolicitedOutput
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from base.telemetry.audit_events import prepare_event_log, record_audit_standalone_async
 from services.agent_runner.agent_host.daemon import build_checkpointer
-from services.agent_runner.agent_host.pooled_checkpoint import PooledPostgresSaver
 from services.agent_runner.agent_host.runtime import HarnessSessions, record_harness_exit
 
 _MACHINE = "lease-test"
