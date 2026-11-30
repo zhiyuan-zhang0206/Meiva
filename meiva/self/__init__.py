@@ -18,7 +18,6 @@ HARNESS_SELF_MEMBERS: tuple[str, ...] = (
     "AGENT_ID",
     "MACHINE_SPEC",
     "MachineSpec",
-    "pause_heartbeat",
     "restart",
     "terminate",
 )
@@ -34,7 +33,6 @@ __all_for_meiva__ = [
     "MachineSpec",
     "attach",
     "compact",
-    "pause_heartbeat",
     "restart",
     "set_label",
     "terminate",
@@ -333,39 +331,6 @@ def terminate(message: str | None = None) -> NoReturn:
     if is_attached:
         raise SystemExit(0)
     raise AgentTermination
-
-
-def pause_heartbeat(duration: float) -> None:
-    """Suppress idle heartbeat check-ins for the next `duration` seconds.
-
-    Only the heartbeat is suppressed; real wake-ups still reach you. A later
-    call replaces the window. For a known wait, prefer the longest window that
-    fits it.
-
-    Args:
-        duration: seconds, at most the configured heartbeat pause limit (default
-            86400 = 24 hours; per-agent override via
-            meiva.self.restart(config_overlay=...)).
-    """
-    duration = coerce_typed(duration, "duration", (int, float))
-    from meiva.sdk_surface import agent_identity
-
-    agent_id = agent_identity.require_agent_id()
-    ctx = process_context.current_context()
-    seconds = plans.pause_duration(duration, _settings.agent_setting("heartbeat_pause_max_seconds"))
-    with ctx.sql.cursor() as cur:
-        _run(cur, plans.heartbeat_pause_statements(agent_id, seconds))
-        from base.telemetry import emit
-
-        emit(
-            "telemetry",
-            "heartbeat_paused",
-            level="info",
-            agent_id=agent_id,
-            attributes=dict(lifecycle_plans.heartbeat_pause_attributes(seconds)),
-            machine_reader=None if ctx.machine is None else ctx.machine.name,
-            producer=ctx.clients.event_producer(),
-        )
 
 
 def compact(summary: str) -> NoReturn:

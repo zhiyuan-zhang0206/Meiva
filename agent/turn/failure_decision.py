@@ -58,10 +58,7 @@ def provider_recovery(reason: str) -> str:
 # recovery is halted for it.
 def abort_message(failure: str, *, blocked: bool) -> str:
     if blocked:
-        return (
-            f"{failure} The agent is blocked; heartbeat check-ins "
-            "will not re-run this request. Resolve the cause, then send a new message."
-        )
+        return f"{failure} The agent is blocked. Resolve the cause, then send a new message."
     return (
         f"{failure} The turn was aborted; the agent "
         "is still alive and idling. It retries on the next message or "

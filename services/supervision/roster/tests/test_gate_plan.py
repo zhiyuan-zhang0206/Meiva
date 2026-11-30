@@ -54,7 +54,6 @@ def test_a_gated_session_without_its_fact_is_refused() -> None:
 @pytest.mark.parametrize(
     ("session", "expected"),
     [
-        ("heartbeat", "disabled (MEIVA_HEARTBEAT_ENABLED off)"),
         ("delivery-watchdog", "disabled (MEIVA_DELIVERY_WATCHDOG_ENABLED off)"),
     ],
 )

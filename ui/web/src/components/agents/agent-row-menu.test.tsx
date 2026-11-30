@@ -74,7 +74,6 @@ function ag(agent_id: number, overrides: Partial<AgentRowType> = {}): AgentRowTy
     liveness_state: "online",
     has_pending_question: false,
     has_unread_user_messages: false,
-    heartbeat_paused_until: null,
     ...overrides,
   };
 }

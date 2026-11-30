@@ -4069,7 +4069,7 @@
       },
       "put": {
         "summary": "Put Config",
-        "description": "Merge a config patch for `machine` (default = this gateway) into `.env`,\nscope-routed, with one declaration owner per request. Persist only — no restart (restart_required says which process\nto restart).\n\nPlugin fields commit one whole config image; mixed Core/plugin or multi-plugin\nbodies fail before any write. Core fields retain their env writer.\n\nThe body is parsed by `ConfigPatchPlan.parse` (shared with the host-side\nconfig_write_op): the editability gate, scope routing, the merge-patch\nreducer and cluster-scalar coercion all live there as one pure function.\nReducer / JSON-merge-patch semantics: a key with a value is set/replaced, a\nkey mapped to `null` is unset (reverted to its default), and an ABSENT key is\nleft untouched. Deletion is always the explicit null — never inferred from a\nkey's absence — so a partial PUT can never drop a field it did not name (a\nfull-replace once wiped a cluster's secrets that way). Only editable fields\nare accepted; the body is split by scope:\n- cluster-scope keys merge into the gateway's `.env` (machine-independent).\n- host-scope keys merge into the target machine's own `.env`, gated host-side\n  by remote_writable + the capability validator.\nAgent-scope fields have writable=False and are rejected by the writable gate.\n\nA machine-addressed PUT (`?machine=<name>`, including this gateway's own name on\na dual-role box) may carry host-scope fields only — a cluster key in the body\n400s (\"edit it on the Cluster view\"). A machine-addressed PUT also edits that\nhost's fields via the remote_writable gate, EVEN when the name is this gateway\nitself on a dual-role box — keyed on whether `machine` was given, not on\ntarget == this gateway (otherwise an explicit self selection would collapse\ninto the Cluster view and its host-only, remote_writable-gated toggles\n(heartbeat_enabled — writable=False) would be\nrejected as read-only). The host-side op is authoritative for per-field host\nverdicts; the returned ConfigWriteResult surfaces them so the frontend can\nshow inline failures + the per-machine restart banner.",
+        "description": "Merge a config patch for `machine` (default = this gateway) into `.env`,\nscope-routed, with one declaration owner per request. Persist only — no restart (restart_required says which process\nto restart).\n\nPlugin fields commit one whole config image; mixed Core/plugin or multi-plugin\nbodies fail before any write. Core fields retain their env writer.\n\nThe body is parsed by `ConfigPatchPlan.parse` (shared with the host-side\nconfig_write_op): the editability gate, scope routing, the merge-patch\nreducer and cluster-scalar coercion all live there as one pure function.\nReducer / JSON-merge-patch semantics: a key with a value is set/replaced, a\nkey mapped to `null` is unset (reverted to its default), and an ABSENT key is\nleft untouched. Deletion is always the explicit null — never inferred from a\nkey's absence — so a partial PUT can never drop a field it did not name (a\nfull-replace once wiped a cluster's secrets that way). Only editable fields\nare accepted; the body is split by scope:\n- cluster-scope keys merge into the gateway's `.env` (machine-independent).\n- host-scope keys merge into the target machine's own `.env`, gated host-side\n  by remote_writable + the capability validator.\nAgent-scope fields have writable=False and are rejected by the writable gate.\n\nA machine-addressed PUT (`?machine=<name>`, including this gateway's own name on\na dual-role box) may carry host-scope fields only — a cluster key in the body\n400s (\"edit it on the Cluster view\"). A machine-addressed PUT also edits that\nhost's fields via the remote_writable gate, EVEN when the name is this gateway\nitself on a dual-role box — keyed on whether `machine` was given, not on\ntarget == this gateway (otherwise an explicit self selection would collapse\ninto the Cluster view and its host-only, remote_writable-gated toggles\n(delivery_watchdog_enabled — writable=False) would be\nrejected as read-only). The host-side op is authoritative for per-field host\nverdicts; the returned ConfigWriteResult surfaces them so the frontend can\nshow inline failures + the per-machine restart banner.",
         "operationId": "put_config_api_config_put",
         "parameters": [
           {
@@ -7912,18 +7912,6 @@
             "title": "Has Unread User Messages",
             "default": false
           },
-          "heartbeat_paused_until": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Heartbeat Paused Until"
-          },
           "harness_exit_code": {
             "anyOf": [
               {
@@ -7965,8 +7953,7 @@
           "reasoning_effort",
           "liveness_state",
           "observation",
-          "has_pending_question",
-          "heartbeat_paused_until"
+          "has_pending_question"
         ],
         "title": "AgentCard"
       },
@@ -8184,18 +8171,6 @@
             "title": "Has Unread User Messages",
             "default": false
           },
-          "heartbeat_paused_until": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Heartbeat Paused Until"
-          },
           "harness_exit_code": {
             "anyOf": [
               {
@@ -8253,8 +8228,7 @@
           "reasoning_effort",
           "liveness_state",
           "observation",
-          "has_pending_question",
-          "heartbeat_paused_until"
+          "has_pending_question"
         ],
         "title": "AgentDirectoryCard"
       },
@@ -8430,9 +8404,6 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Config Overlay"
-          },
-          "heartbeat": {
-            "$ref": "#/components/schemas/HeartbeatInfo"
           }
         },
         "type": "object",
@@ -8443,11 +8414,10 @@
           "liveness_state",
           "spawned_at",
           "shells",
-          "config_overlay",
-          "heartbeat"
+          "config_overlay"
         ],
         "title": "AgentInspectLive",
-        "description": "GET /api/agents/{id}/inspect/live response — the inspector's cheap,\nwindow-independent skeleton.\n\nEvery field reflects database or runner state. ``heartbeat.last_pause``\nreads the indexed durable pause trail; no log query is performed. The response omits\ncost, stats, TPS, and activity so switching agents does not wait for the\nexpensive event-history aggregate fan-out."
+        "description": "GET /api/agents/{id}/inspect/live response — the inspector's cheap,\nwindow-independent skeleton.\n\nEvery field reflects database or runner state. The response omits\ncost, stats, TPS, and activity so switching agents does not wait for the\nexpensive event-history aggregate fan-out."
       },
       "AgentInspectStatistics": {
         "properties": {
@@ -8999,18 +8969,6 @@
             "type": "boolean",
             "title": "Has Unread User Messages"
           },
-          "heartbeat_paused_until": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Heartbeat Paused Until"
-          },
           "harness_exit_code": {
             "anyOf": [
               {
@@ -9091,8 +9049,7 @@
           "liveness_state",
           "last_probe_at",
           "questions_awaiting_response",
-          "has_unread_user_messages",
-          "heartbeat_paused_until"
+          "has_unread_user_messages"
         ],
         "title": "AgentRow",
         "description": "GET /api/agents/{id} detail, including response-required notice bodies.\n\nThe directory and live roster use bounded cards from base.agents.observation.roster.\nlast_active_at is the real-activity clock; last_inbound_at is the latest\ninbound message clock."
@@ -11610,79 +11567,6 @@
           "id"
         ],
         "title": "HarnessModelOption"
-      },
-      "HeartbeatInfo": {
-        "properties": {
-          "interval_s": {
-            "type": "integer",
-            "title": "Interval S"
-          },
-          "next_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next At"
-          },
-          "paused_until": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Paused Until"
-          },
-          "heartbeat_pending": {
-            "type": "boolean",
-            "title": "Heartbeat Pending",
-            "default": false
-          },
-          "last_pause": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/HeartbeatLastPause"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "type": "object",
-        "required": [
-          "interval_s"
-        ],
-        "title": "HeartbeatInfo"
-      },
-      "HeartbeatLastPause": {
-        "properties": {
-          "at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "At"
-          },
-          "duration_s": {
-            "type": "number",
-            "minimum": 0.0,
-            "title": "Duration S"
-          }
-        },
-        "type": "object",
-        "required": [
-          "at",
-          "duration_s"
-        ],
-        "title": "HeartbeatLastPause",
-        "description": "The agent's most recent heartbeat pause — when it last opted out of idle\ncheck-ins and the length it asked for. Sourced from the newest\ndurable heartbeat_pause_log row within the last 24 hours; None when no\npause exists in that display window. `at` is when the pause was requested; `duration_s` is the\nrequested window in seconds (the agent's `pause_heartbeat(duration)` arg)."
       },
       "HostPermissionsPayload": {
         "properties": {

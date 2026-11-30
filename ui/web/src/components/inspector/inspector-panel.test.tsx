@@ -166,8 +166,8 @@ describe("InspectorPanel", () => {
 
     expect(screen.getByText("Liveness")).toBeTruthy();
     expect(screen.queryByText("State")).toBeNull();
-    expect(screen.queryByText("every 5m")).toBeNull();
-    expect(screen.getByText("never paused")).toBeTruthy();
+    expect(screen.queryByText("Next heartbeat")).toBeNull();
+    expect(screen.queryByText("Last pause")).toBeNull();
   });
 
   it("links the active agent to its run timeline", async () => {
@@ -201,7 +201,7 @@ describe("InspectorPanel", () => {
     const liveness = screen.getByLabelText("Liveness loading");
     expect(liveness.getAttribute("aria-busy")).toBe("true");
     expect(screen.queryByText("Liveness")).toBeNull();
-    for (const label of ["Birth", "Next heartbeat", "Last pause", "Harness", "Model", "Machine", "Status"]) {
+    for (const label of ["Birth", "Harness", "Model", "Machine", "Status"]) {
       expect(within(liveness).queryByText(label)).toBeNull();
     }
     expect(liveness.querySelectorAll(".animate-spin")).toHaveLength(1);

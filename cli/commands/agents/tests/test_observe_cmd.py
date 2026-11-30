@@ -37,7 +37,6 @@ def _agent() -> dict[str, JsonValue]:
         "spawned_at": "2026-11-01T01:00:00+00:00",
         "last_active_at": "2026-11-12T01:00:00+00:00",
         "last_inbound_at": "2026-11-12T00:50:00+00:00",
-        "heartbeat_paused_until": None,
         "harness_exit_code": None,
         "questions_awaiting_response": [{"id": 1}],
         "observation": None,

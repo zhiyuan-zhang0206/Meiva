@@ -34,7 +34,7 @@ function row(agent_id: number, status: AgentRow["status"] = "idling"): AgentRow 
     machine: agent_id === 1 ? "test-host" : "runner-a", supports_vision: true,
     llm_model: null, reasoning_effort: null,
     has_pending_question: false,
-    has_unread_user_messages: false, heartbeat_paused_until: null, liveness_state: "online" };
+    has_unread_user_messages: false, liveness_state: "online" };
 }
 const MOCK_AGENTS = [row(1, "running"), row(2)];
 const ACTIVE_ID_KEY = "meiva.active.agent_id";

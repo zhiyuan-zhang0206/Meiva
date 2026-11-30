@@ -104,11 +104,8 @@ owners, reminders).
 
 RLHF-tuned models carry two habits that hurt a long-lived agent: treating a
 text turn as "I answered, therefore I'm done", and going quiet when unsure.
-Meiva answers both from the system layer: explicit verbs declare intent
-(`pause_heartbeat` says "I am deliberately waiting"), a heartbeat daemon
-offers idle agents three honest options (working / waiting / done), and
-mechanisms nudge agents that stall, reach for the wrong SDK idiom, or miss a
-newly installed skill. Ambiguous silence becomes supervisable state.
+Meiva provides explicit follow-up, role completion, and delivery contracts. Agents that
+are waiting for an event can idle until the event is delivered.
 
 → [All anti-RL-bias mechanisms](../agent/docs/anti-rl-bias.md)
 

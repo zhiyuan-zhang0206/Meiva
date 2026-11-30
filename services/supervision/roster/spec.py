@@ -129,8 +129,6 @@ def _gate_fact(
 # The settings flag of a session whose only gate is one flag.
 def _flag_enabled(session: str, *, settings: GateSettings) -> bool:
     match session:
-        case "heartbeat":
-            return settings.heartbeat_enabled
         case "delivery-watchdog":
             return settings.delivery_watchdog_enabled
         case _:
@@ -225,7 +223,7 @@ def gate_reason(
 # `services` is the roster to judge (the roster of `home`, from `build_services`, when omitted), in
 # authored order, so each single-capability view keeps its load-bearing order.
 #
-# Config/capability-gated services (browser, disabled heartbeat; and plugin services with their
+# Config/capability-gated services (browser and plugin services with their
 # own gate, e.g. a disabled memory indexer) are kept in this list WITH their reason rather than
 # dropped, so `meiva start` / `meiva status` can show WHY a service is absent instead of silently
 # shrinking the roster. `services_for_capabilities` is the start-roster view that drops them.

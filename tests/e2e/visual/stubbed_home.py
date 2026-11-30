@@ -53,7 +53,6 @@ _AGENT = {
         "machine_probe_valid_until": None,
         "runtime_owner": "unknown",
     },
-    "heartbeat_paused_until": None,
 }
 
 _AWAITING_QUESTIONS = [
@@ -107,13 +106,6 @@ API_STUBS: dict[str, object] = {
         "shells_available": True,
         "shells": [{"id": 1, "name": "dev-server", "created_at": None, "uptime_seconds": 120}],
         "config_overlay": {f"setting_{i}": f"value_{i}" for i in range(24)},
-        "heartbeat": {
-            "interval_s": 300,
-            "next_at": None,
-            "paused_until": None,
-            "heartbeat_pending": False,
-            "last_pause": None,
-        },
         "spawned_at": "2026-09-17T00:00:00Z",
     },
     "/api/agents/1/inspect/statistics": {

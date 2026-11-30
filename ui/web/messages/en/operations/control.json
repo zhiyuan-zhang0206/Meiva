@@ -25,7 +25,6 @@
     "config-memory": "Agent memory & compact",
     "config-sdk": "Agent SDK",
     "config-agent-infra": "Agent DB & infra",
-    "config-daemon-heartbeat": "Daemon: heartbeat",
     "config-daemon-events": "Daemon: events",
     "config-gateway": "Gateway",
     "config-connection": "Connection",

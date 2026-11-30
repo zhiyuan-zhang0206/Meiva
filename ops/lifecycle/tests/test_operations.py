@@ -113,7 +113,7 @@ class TestRestartAgentRequestConfigOverlay:
         "config_overlay",
         [
             {"definitely_not_a_config_field": "x"},
-            {"heartbeat_pause_max_seconds": "not-a-number"},
+            {"exec_timeout_seconds": "not-a-number"},
             {"reasoning_effort": "turbo"},
         ],
     )

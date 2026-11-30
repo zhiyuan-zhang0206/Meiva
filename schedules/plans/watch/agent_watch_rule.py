@@ -10,7 +10,7 @@
 # Detection and the ladder are two scales, and both are counted from the round that first read the
 # silence. Detection: no unexpired shell session left (a duty that keeps watchers has none once
 # they were killed with the runtime -- the 2026-10-23 shape: 17 watchers gone, five hours of no
-# monitoring, nothing said so), or no real turn for one and a half patrol intervals, or a schedule
+# monitoring, nothing said so), or a schedule
 # the agent owns that stopped firing on the cadence it had been keeping.
 #
 # A counts unexpired declarations, and a declaration outlives its session: the TTL row is only
@@ -18,12 +18,6 @@
 # host restart leaves its row behind until a date it declared weeks earlier (measured 2026-10-27:
 # 934 of one duty's 984 rows had no live session). A is therefore a floor, not a census -- it fires
 # when a fleet is wiped and gone from the table, not when its rows merely outnumber its shells.
-#
-# A declared heartbeat pause is not silence. Every watched duty spends hours dormant on purpose
-# (measured over the seven days to 2026-10-27: 312 142 pauses / 492 h, 6111 34 / 175 h, 1818 29 /
-# 152 h, averaging five hours each), so reading dormancy as silence would wake an idle agent on
-# every cycle -- the opposite of asking whether it is still taking its rounds. The pause suppresses
-# only the turn-age condition: a fleet of dead sessions is still a real loss while its owner naps.
 #
 # The fourth signal in the accepted design -- the age of a per-round ledger row -- has no writer
 # in this cluster yet. Rather than read something adjacent and call it the ledger, that signal is
@@ -68,14 +62,13 @@ __all__ = [
 ]
 
 # meiva:note
-# Detection: a turn older than `WAKE_MULTIPLE` patrol intervals counts as no round. Once a silence
+# Detection uses the expected sessions and schedule runs. Once a silence
 # is detected the wake goes out at once; the lead hears about it after `REPORT_MULTIPLE` intervals;
 # the user hears about it four hours after that, and never before the lead has been told, so the
 # escalation cannot overtake the report it is escalating. For the hourly duty the 2026-10-23 report
-# fixed, that reads: detect at 90 minutes, report at 180, escalate at 240 -- for a longer duty every
+# fixed, that reads: wake on detection, report at 180, escalate at 240 -- for a longer duty every
 # rung moves out with its own cadence.
 MINUTE = 60.0
-WAKE_MULTIPLE = 1.5
 REPORT_MULTIPLE = 3.0
 ESCALATE_MINUTES = 240.0
 SCHEDULE_LATE_MULTIPLE = 3.0
@@ -141,19 +134,14 @@ def watched_agents() -> tuple[WatchedAgent, ...]:
 # meiva:note
 # What one round read about one agent. `status` is the lifecycle status the rotation table holds:
 # a terminated agent is not silent, it is finished, and waking it would resurrect a duty the user
-# ended on purpose. `paused_minutes` is the declared heartbeat pause still running, if any.
+# ended on purpose.
 @dataclass(frozen=True)
 class Observation:
     status: str
     sessions: int
     active_minutes: float | None
-    paused_minutes: float | None = None
     late_schedules: tuple[str, ...] = ()
     blind: tuple[str, ...] = ()
-
-    @property
-    def paused(self) -> bool:
-        return self.paused_minutes is not None
 
 
 # meiva:note
@@ -220,21 +208,13 @@ def judge_schedule(name: str, fires: tuple[datetime, ...], *, now: datetime) -> 
 
 # meiva:note
 # Why this observation counts as silence. An agent that is terminated or absent is not silent; a
-# missing `last_active_at` is not silence either, it is a reading the round could not take and is
-# reported as blind by the caller. A declared pause removes the turn-age condition and nothing
-# else: its sessions are still expected to be there when it wakes.
+# turn age is for diagnosis. An idle duty can be healthy while waiting for its next event.
 def silent_reasons(entry: WatchedAgent, observation: Observation) -> tuple[str, ...]:
     if observation.status in _TERMINAL:
         return ()
     reasons: list[str] = []
     if entry.keeps_sessions and observation.sessions == 0:
         reasons.append("sessions=0")
-    if (
-        not observation.paused
-        and observation.active_minutes is not None
-        and observation.active_minutes > WAKE_MULTIPLE * entry.patrol_minutes
-    ):
-        reasons.append(f"active={observation.active_minutes:.0f}m")
     if observation.late_schedules:
         reasons.append("late=" + "; ".join(observation.late_schedules))
     return tuple(reasons)
@@ -260,10 +240,7 @@ def _raw(observation: Observation) -> str:
     active = (
         "unknown" if observation.active_minutes is None else f"{observation.active_minutes:.0f}m"
     )
-    paused = (
-        "" if observation.paused_minutes is None else f" paused={observation.paused_minutes:.0f}m"
-    )
-    return f"A(sessions)={observation.sessions} B(ledger)=not read C(active)={active}{paused}"
+    return f"A(sessions)={observation.sessions} B(ledger)=not read C(active)={active}"
 
 
 def _blind(observation: Observation) -> str:

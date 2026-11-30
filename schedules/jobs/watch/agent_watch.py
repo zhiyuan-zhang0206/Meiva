@@ -77,10 +77,7 @@ class EmitTally:
 
 
 _STATUS_AND_ACTIVE = (
-    "SELECT status, extract(epoch FROM now() - last_active_at) / 60, "
-    "CASE WHEN heartbeat_paused_until > now() "
-    "THEN extract(epoch FROM heartbeat_paused_until - now()) / 60 END "
-    "FROM agents_meta WHERE id = %s"
+    "SELECT status, extract(epoch FROM now() - last_active_at) / 60 FROM agents_meta WHERE id = %s"
 )
 _LIVE_SESSIONS = "SELECT count(*) FROM agent_shell_ttls WHERE agent_id = %s AND expires_at > now()"
 _SCHEDULE = "SELECT id, enabled FROM schedules WHERE name = %s"
@@ -177,8 +174,6 @@ def _reading(observation: Observation) -> str:
     parts = [f"sessions={observation.sessions}"]
     if observation.active_minutes is not None:
         parts.append(f"active={observation.active_minutes:.0f}m")
-    if observation.paused_minutes is not None:
-        parts.append(f"paused={observation.paused_minutes:.0f}m")
     parts.extend(observation.late_schedules)
     return " ".join(parts)
 
@@ -209,9 +204,7 @@ def _schedule_signals(
 
 # meiva:note
 # One round's readings for one duty. A terminated or absent agent answers with its status alone:
-# the rule reads that as finished, so a duty the user ended is never resurrected by a sentinel. The
-# declared heartbeat pause comes from the same row, so a duty that said it is resting is not read as
-# one that stopped.
+# the rule reads that as finished, so a duty the user ended is never resurrected by a sentinel.
 def observe(conn: Connection, entry: WatchedAgent, *, now: datetime) -> Observation:
     with conn.cursor() as cur:
         cur.execute(_STATUS_AND_ACTIVE, (entry.agent_id,))
@@ -219,7 +212,6 @@ def observe(conn: Connection, entry: WatchedAgent, *, now: datetime) -> Observat
         if row is None:
             return Observation("missing", 0, None, blind=("no agents_meta row",))
         status, active_minutes = row[0], (float(row[1]) if row[1] is not None else None)
-        paused_minutes = float(row[2]) if row[2] is not None else None
         if status == "terminated":
             return Observation(status, 0, active_minutes)
         cur.execute(_LIVE_SESSIONS, (entry.agent_id,))
@@ -230,7 +222,7 @@ def observe(conn: Connection, entry: WatchedAgent, *, now: datetime) -> Observat
     unread = list(blind)
     if active_minutes is None:
         unread.append("active: NULL last_active_at")
-    return Observation(status, sessions, active_minutes, paused_minutes, late, tuple(unread))
+    return Observation(status, sessions, active_minutes, late, tuple(unread))
 
 
 def _float_or_zero(value: object) -> float:

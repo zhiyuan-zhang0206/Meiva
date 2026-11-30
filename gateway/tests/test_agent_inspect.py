@@ -6,7 +6,6 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 import pytest
 
-from base.config import settings
 from gateway.tests.auth.gateway_config import gateway_test_client
 from gateway.tests.support.runner_ops.ops_stub import (
     OpsReply,
@@ -16,7 +15,6 @@ from gateway.tests.support.runner_ops.ops_stub import (
     refused,
     runner_ops,
 )
-from services.wake.heartbeat import JITTER_SPAN_S, STALE_PENDING_S
 
 
 def _insert_agent_row(db: psycopg.Connection, label: str = "t") -> int:
@@ -33,7 +31,6 @@ def _insert_agent(
     status: str = "running",
     config_overlay: dict[str, object] | None = None,
     status_changed_s_ago: float | None = None,
-    paused_until_s_ahead: float | None = None,
 ) -> int:
     tid = _insert_agent_row(db)
     with db.cursor() as cur:
@@ -49,38 +46,7 @@ def _insert_agent(
                 "WHERE id = %s",
                 (status_changed_s_ago, status_changed_s_ago, tid),
             )
-        if paused_until_s_ahead is not None:
-            cur.execute(
-                "UPDATE agents_meta SET heartbeat_paused_until = now() + make_interval(secs => %s) "
-                "WHERE id = %s",
-                (paused_until_s_ahead, tid),
-            )
     return tid
-
-
-def _seconds_from_now(iso: str) -> float:
-    return (datetime.fromisoformat(iso) - datetime.now(UTC)).total_seconds()
-
-
-def _insert_pending_inbound(
-    db: psycopg.Connection,
-    *,
-    agent_id: int,
-    kind: str = "heartbeat",
-    created_s_ago: float | None = None,
-) -> None:
-    with db.cursor() as cur:
-        if created_s_ago is None:
-            cur.execute(
-                "INSERT INTO inbound_messages (agent_id, content, kind) VALUES (%s, %s, %s)",
-                (agent_id, "Heartbeat.", kind),
-            )
-        else:
-            cur.execute(
-                "INSERT INTO inbound_messages (agent_id, content, kind, created_at) "
-                "VALUES (%s, %s, %s, now() - make_interval(secs => %s))",
-                (agent_id, "Heartbeat.", kind, created_s_ago),
-            )
 
 
 def test_inspect_unknown_agent_404(db_conn: psycopg.Connection) -> None:
@@ -100,7 +66,6 @@ def test_inspect_live_returns_only_window_independent_fields(
     )
     with db_conn.cursor() as cur:
         cur.execute("UPDATE agents_meta SET machine = 'runner-a' WHERE id = %s", (aid,))
-    _pause_row(db_conn, agent_id=aid, duration_s=1800, hours_ago=1)
     db_conn.commit()
 
     probe = completed(
@@ -126,7 +91,6 @@ def test_inspect_live_returns_only_window_independent_fields(
         "shells",
         "schedules",
         "config_overlay",
-        "heartbeat",
     }
     assert body["agent_id"] == aid
     assert body["machine"] == "runner-a"
@@ -144,7 +108,6 @@ def test_inspect_live_returns_only_window_independent_fields(
             "expires_at": None,
         }
     ]
-    assert body["heartbeat"]["last_pause"]["duration_s"] == 1800
     assert {"cost", "stats", "tps", "activity"}.isdisjoint(body)
 
 
@@ -307,266 +270,6 @@ def test_inspect_invalid_hours_422(db_conn: psycopg.Connection, bad: str) -> Non
     with gateway_test_client() as client:
         resp = client.get(f"/api/agents/{aid}/inspect/statistics", params={"hours": bad})
     assert resp.status_code == 422
-
-
-def test_inspect_heartbeat_running_agent_dashes(db_conn: psycopg.Connection) -> None:
-    aid = _insert_agent(db_conn, status="running")
-    db_conn.commit()
-    with gateway_test_client() as client:
-        hb = client.get(f"/api/agents/{aid}/inspect/live").json()["heartbeat"]
-    assert hb["interval_s"] == int(settings.daemon.heartbeat_interval_seconds)
-    assert hb["next_at"] is None
-    assert hb["paused_until"] is None
-    assert hb["last_pause"] is None
-
-
-def test_inspect_heartbeat_idle_projects_next_at(db_conn: psycopg.Connection) -> None:
-    aid = _insert_agent(db_conn, status="idling", status_changed_s_ago=120)
-    db_conn.commit()
-    with gateway_test_client() as client:
-        hb = client.get(f"/api/agents/{aid}/inspect/live").json()["heartbeat"]
-    assert hb["paused_until"] is None
-    assert hb["next_at"] is not None
-    expected = settings.daemon.heartbeat_idle_threshold_seconds - 120 + aid % JITTER_SPAN_S
-    assert _seconds_from_now(hb["next_at"]) == pytest.approx(expected, abs=5)
-
-
-def test_jitter_span_s_stays_whole_seconds() -> None:
-    assert int(JITTER_SPAN_S) == JITTER_SPAN_S
-
-
-def test_inspect_heartbeat_paused_shows_window(db_conn: psycopg.Connection) -> None:
-    aid = _insert_agent(
-        db_conn, status="idling", status_changed_s_ago=600, paused_until_s_ahead=1800
-    )
-    db_conn.commit()
-    with gateway_test_client() as client:
-        hb = client.get(f"/api/agents/{aid}/inspect/live").json()["heartbeat"]
-    assert hb["next_at"] is None
-    assert hb["paused_until"] is not None
-    assert _seconds_from_now(hb["paused_until"]) == pytest.approx(1800, abs=5)
-
-
-# meiva:note
-# A pause is the daemon's floor on any agent, so a busy one reports it too. The 2026-10-28
-# report: a day-long pause rendered as "—" for as long as the agent kept working, because the
-# projection only read the pause from the idling branch.
-def test_inspect_heartbeat_running_agent_shows_its_active_pause(
-    db_conn: psycopg.Connection,
-) -> None:
-    aid = _insert_agent(db_conn, status="running", paused_until_s_ahead=3600)
-    db_conn.commit()
-    with gateway_test_client() as client:
-        hb = client.get(f"/api/agents/{aid}/inspect/live").json()["heartbeat"]
-    assert hb["next_at"] is None
-    assert hb["paused_until"] is not None
-    assert _seconds_from_now(hb["paused_until"]) == pytest.approx(3600, abs=5)
-
-
-def _set_reminder_floor(db_conn: psycopg.Connection, agent_id: int, *, backoff_level: int) -> None:
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "UPDATE agents_meta SET last_heartbeat_at = now() - interval '120 seconds', "
-            "       heartbeat_backoff_level = %s WHERE id = %s",
-            (backoff_level, agent_id),
-        )
-    db_conn.commit()
-
-
-def test_inspect_heartbeat_backoff_stretches_the_reminder_floor(
-    db_conn: psycopg.Connection,
-) -> None:
-    aid = _insert_agent(db_conn, status="idling", status_changed_s_ago=600)
-    _set_reminder_floor(db_conn, aid, backoff_level=2)
-    with gateway_test_client() as client:
-        hb = client.get(f"/api/agents/{aid}/inspect/live").json()["heartbeat"]
-    assert hb["paused_until"] is None
-    expected = settings.daemon.heartbeat_interval_seconds * 4 - 120
-    assert _seconds_from_now(hb["next_at"]) == pytest.approx(expected, abs=5)
-
-
-def test_inspect_heartbeat_expired_pause_is_not_paused(db_conn: psycopg.Connection) -> None:
-    aid = _insert_agent(
-        db_conn, status="idling", status_changed_s_ago=60, paused_until_s_ahead=-120
-    )
-    db_conn.commit()
-    with gateway_test_client() as client:
-        hb = client.get(f"/api/agents/{aid}/inspect/live").json()["heartbeat"]
-    assert hb["paused_until"] is None
-    assert hb["next_at"] is not None
-
-
-def test_inspect_heartbeat_pending_inbound_marks_heartbeat_pending(
-    db_conn: psycopg.Connection,
-) -> None:
-    aid = _insert_agent(db_conn, status="idling", status_changed_s_ago=500)
-    _insert_pending_inbound(db_conn, agent_id=aid)
-    db_conn.commit()
-    with gateway_test_client() as client:
-        hb = client.get(f"/api/agents/{aid}/inspect/live").json()["heartbeat"]
-    assert hb["paused_until"] is None
-    assert hb["heartbeat_pending"] is True
-    assert hb["next_at"] is None
-
-
-def test_inspect_heartbeat_passive_lifecycle_note_does_not_mark_pending(
-    db_conn: psycopg.Connection,
-) -> None:
-    aid = _insert_agent(db_conn, status="idling", status_changed_s_ago=120)
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind, source, payload) "
-            "VALUES (%s, 'host restart note', 'system_note', 'system:restart', "
-            '\'{"note_tag": "lifecycle_restart", "passive": true}\'::jsonb)',
-            (aid,),
-        )
-    db_conn.commit()
-    with gateway_test_client() as client:
-        hb = client.get(f"/api/agents/{aid}/inspect/live").json()["heartbeat"]
-    assert hb["heartbeat_pending"] is False
-    assert hb["next_at"] is not None
-
-
-def test_inspect_heartbeat_no_pending_projects_from_last_active(
-    db_conn: psycopg.Connection,
-) -> None:
-    aid = _insert_agent(db_conn, status="idling", status_changed_s_ago=120)
-    db_conn.commit()
-    with gateway_test_client() as client:
-        hb = client.get(f"/api/agents/{aid}/inspect/live").json()["heartbeat"]
-    assert hb["heartbeat_pending"] is False
-    assert hb["paused_until"] is None
-    assert hb["next_at"] is not None
-    expected = settings.daemon.heartbeat_idle_threshold_seconds - 120 + aid % JITTER_SPAN_S
-    assert _seconds_from_now(hb["next_at"]) == pytest.approx(expected, abs=5)
-
-
-def test_inspect_heartbeat_consumed_checkin_uses_durable_reminder_floor(
-    db_conn: psycopg.Connection,
-) -> None:
-    aid = _insert_agent(db_conn, status="idling", status_changed_s_ago=600)
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "UPDATE agents_meta SET last_heartbeat_at = now() - interval '120 seconds' "
-            "WHERE id = %s",
-            (aid,),
-        )
-    db_conn.commit()
-
-    with gateway_test_client() as client:
-        hb = client.get(f"/api/agents/{aid}/inspect/live").json()["heartbeat"]
-
-    assert hb["heartbeat_pending"] is False
-    assert hb["paused_until"] is None
-    assert hb["next_at"] is not None
-    expected = settings.daemon.heartbeat_interval_seconds - 120
-    assert _seconds_from_now(hb["next_at"]) == pytest.approx(expected, abs=5)
-
-
-def test_inspect_heartbeat_stuck_after_expired_pause_no_past_next_at(
-    db_conn: psycopg.Connection,
-) -> None:
-    aid = _insert_agent(
-        db_conn,
-        status="idling",
-        status_changed_s_ago=7200,
-        paused_until_s_ahead=-6900,
-    )
-    _insert_pending_inbound(db_conn, agent_id=aid)
-    db_conn.commit()
-    with gateway_test_client() as client:
-        hb = client.get(f"/api/agents/{aid}/inspect/live").json()["heartbeat"]
-    assert hb["paused_until"] is None
-    assert hb["next_at"] is None
-    assert hb["heartbeat_pending"] is True
-
-
-def test_inspect_heartbeat_overdue_still_projects_raw_next_at(
-    db_conn: psycopg.Connection,
-) -> None:
-    aid = _insert_agent(
-        db_conn,
-        status="idling",
-        status_changed_s_ago=7200,
-    )
-    db_conn.commit()
-    with gateway_test_client() as client:
-        hb = client.get(f"/api/agents/{aid}/inspect/live").json()["heartbeat"]
-    assert hb["heartbeat_pending"] is False
-    assert hb["next_at"] is not None
-    expected = settings.daemon.heartbeat_idle_threshold_seconds - 7200 + aid % JITTER_SPAN_S
-    assert _seconds_from_now(hb["next_at"]) == pytest.approx(expected, abs=5)
-
-
-def test_inspect_heartbeat_stale_pending_does_not_suppress(
-    db_conn: psycopg.Connection,
-) -> None:
-    aid = _insert_agent(db_conn, status="idling", status_changed_s_ago=120)
-    _insert_pending_inbound(db_conn, agent_id=aid, created_s_ago=STALE_PENDING_S + 300)
-    db_conn.commit()
-    with gateway_test_client() as client:
-        hb = client.get(f"/api/agents/{aid}/inspect/live").json()["heartbeat"]
-    assert hb["heartbeat_pending"] is False
-    assert hb["next_at"] is not None
-    expected = settings.daemon.heartbeat_idle_threshold_seconds - 120 + aid % JITTER_SPAN_S
-    assert _seconds_from_now(hb["next_at"]) == pytest.approx(expected, abs=5)
-
-
-def test_inspect_heartbeat_last_pause_newest_wins(db_conn: psycopg.Connection) -> None:
-    aid = _insert_agent(db_conn, status="idling", status_changed_s_ago=60)
-    other = _insert_agent(db_conn, status="idling", status_changed_s_ago=60)
-    _pause_row(db_conn, agent_id=aid, duration_s=3600, hours_ago=5)
-    _pause_row(db_conn, agent_id=aid, duration_s=1800, hours_ago=1)
-    _pause_row(db_conn, agent_id=other, duration_s=999, hours_ago=0)
-    db_conn.commit()
-    with gateway_test_client() as client:
-        hb = client.get(f"/api/agents/{aid}/inspect/live").json()["heartbeat"]
-    assert hb["last_pause"] is not None
-    assert hb["last_pause"]["duration_s"] == 1800
-    assert _seconds_from_now(hb["last_pause"]["at"]) == pytest.approx(-3600, abs=60)
-
-
-def test_inspect_heartbeat_last_pause_beyond_lookback_is_none(db_conn: psycopg.Connection) -> None:
-    aid = _insert_agent(db_conn, status="idling", status_changed_s_ago=60)
-    _pause_row(db_conn, agent_id=aid, duration_s=3600, hours_ago=30)
-    db_conn.commit()
-    with gateway_test_client() as client:
-        hb = client.get(f"/api/agents/{aid}/inspect/live").json()["heartbeat"]
-    assert hb["last_pause"] is None
-
-
-def test_inspect_live_reads_committed_pause(
-    db_conn: psycopg.Connection,
-) -> None:
-    aid = _insert_agent(db_conn, status="idling")
-    _pause_row(db_conn, agent_id=aid, duration_s=900, hours_ago=1)
-    db_conn.commit()
-
-    with gateway_test_client() as client:
-        response = client.get(f"/api/agents/{aid}/inspect/live")
-    assert response.status_code == 200
-    assert response.json()["heartbeat"]["last_pause"]["duration_s"] == 900
-
-
-def _pause_row(
-    conn: psycopg.Connection, *, agent_id: int, duration_s: float, hours_ago: float
-) -> None:
-    with conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO heartbeat_pause_log (agent_id, duration_s, created_at) "
-            "VALUES (%s, %s, now() - make_interval(secs => %s))",
-            (agent_id, duration_s, hours_ago * 3600),
-        )
-
-
-def test_inspect_last_pause_same_timestamp_uses_newest_id(db_conn: psycopg.Connection) -> None:
-    aid = _insert_agent(db_conn)
-    _pause_row(db_conn, agent_id=aid, duration_s=3600, hours_ago=1)
-    _pause_row(db_conn, agent_id=aid, duration_s=600, hours_ago=1)
-    db_conn.commit()
-    with gateway_test_client() as client:
-        response = client.get(f"/api/agents/{aid}/inspect/live")
-    assert response.json()["heartbeat"]["last_pause"]["duration_s"] == 600
 
 
 def test_inspect_live_returns_owned_and_created_schedules_ordered_and_isolated(

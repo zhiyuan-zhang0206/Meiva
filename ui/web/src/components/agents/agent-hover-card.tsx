@@ -23,7 +23,6 @@ import {
 import { formatRelativeTime } from "@/lib/agents/sidebar";
 import type { AgentRow, PublicAgentStatus } from "@/lib/contracts/types";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
-import { useTimeFormat } from "@/lib/format/use-time-format";
 import { cn } from "@/lib/format/utils";
 import { harnessLabel } from "@/lib/harness/harness";
 import { useCoarsePointer } from "@/lib/input/use-coarse-pointer";
@@ -225,7 +224,6 @@ export function AgentHoverCard({
 }) {
   const t = useTranslations("agentRow");
   const now = useWallDate();
-  const { formatFuture } = useTimeFormat();
 
   const attention = useAgentAttention(agent);
   const offline = agent.liveness_state === "offline";
@@ -233,15 +231,6 @@ export function AgentHoverCard({
   const activeTime = formatRelativeTime(agent.last_active_at, now);
   const spawnedTime = formatRelativeTime(agent.spawned_at, now);
   const spawnerAgentId = parseSpawnerAgentId(agent.spawner);
-  const pausedUntilMs =
-    agent.heartbeat_paused_until != null
-      ? new Date(agent.heartbeat_paused_until).getTime()
-      : NaN;
-  const heartbeatPaused =
-    agent.heartbeat_paused_until != null &&
-    Number.isFinite(pausedUntilMs) &&
-    pausedUntilMs > now.getTime();
-
   // meiva:note
   // The model and reasoning effort the agent's calls run with, each on its own row: a hover
   // answers "what is this row doing" before the reader opens the inspector. Both arrive resolved
@@ -327,13 +316,6 @@ export function AgentHoverCard({
             </p>
           ) : null}
 
-          {heartbeatPaused && agent.heartbeat_paused_until != null ? (
-            <p className="text-[10.5px] text-muted-foreground">
-              {t("hoverHeartbeatPaused", {
-                time: formatFuture(agent.heartbeat_paused_until, now),
-              })}
-            </p>
-          ) : null}
         </div>
       </Popover.Content>
     </Popover.Portal>

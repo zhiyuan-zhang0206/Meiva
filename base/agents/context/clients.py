@@ -42,7 +42,7 @@ class LazyConnection:
 
     A dead connection is rebuilt on the next access: `closed` / `broken` are checked before every
     use, so a network outage that kills the socket cannot wedge the proxy for the life of the
-    process (agent 2147: `pause_heartbeat` failed for hours after the network returned). The check
+    process. The check
     happens on access, so a half-open connection whose death psycopg has not yet observed still
     fails the first call after the outage (bounded by the keepalive settings); that call marks it
     broken and the next access rebuilds.

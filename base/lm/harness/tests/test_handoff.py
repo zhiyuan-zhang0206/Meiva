@@ -97,7 +97,6 @@ def test_defaults_cover_the_boundary_and_reporting_rules(tmp_path: Path) -> None
     assert "meiva.watcher" not in text
     assert "meiva.agents" in text
     assert "meiva.self" in text
-    assert "pause_heartbeat" in text
     assert "terminate" in text
     assert "Use your native tools for files" in text
     assert "timers or wake-ups" in text

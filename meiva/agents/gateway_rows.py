@@ -45,7 +45,6 @@ class AgentRow:
     # the two diverge during long single turns (issue #183).
     last_active_at: datetime
     last_inbound_at: datetime
-    heartbeat_paused_until: datetime | None
     # meiva:note
     # How this agent's external harness session ended (task #5616). None means
     # "still running, or never recorded" — including every built-in meiva agent,
@@ -217,9 +216,6 @@ def row_from_dict(data: Mapping[str, object]) -> AgentRow:
         spawned_at=timestamp(data["spawned_at"], "spawned_at"),
         last_active_at=timestamp(data["last_active_at"], "last_active_at"),
         last_inbound_at=timestamp(data["last_inbound_at"], "last_inbound_at"),
-        heartbeat_paused_until=optional_timestamp(
-            data.get("heartbeat_paused_until"), "heartbeat_paused_until"
-        ),
         harness_exit_code=optional_integer(data.get("harness_exit_code"), "harness_exit_code"),
         harness_exit_at=optional_timestamp(data.get("harness_exit_at"), "harness_exit_at"),
     )

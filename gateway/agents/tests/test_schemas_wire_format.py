@@ -38,7 +38,6 @@ def test_agent_row_wire_shape() -> None:
         last_probe_at=None,
         questions_awaiting_response=[],
         has_unread_user_messages=False,
-        heartbeat_paused_until=None,
     )
     d = _wire(m)
     assert d["agent_id"] == 1

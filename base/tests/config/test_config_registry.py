@@ -268,7 +268,6 @@ _REMOTE_WRITABLE_ALLOWLIST = frozenset(
         "computer_use_shutdown_drain_s",
         "computer_use_session_idle_s",
         "delivery_watchdog_enabled",
-        "heartbeat_enabled",
         "machine_description",
         "permissions_helper_enabled",
         "permissions_helper_spawn",

@@ -216,8 +216,8 @@ def _guard_idling_pre_termination_blocking(pool: ConnectionSource, ticket: Trans
             raise HTTPException(activity_refusal.status_code, activity_refusal.detail)
 
         conn.execute(
-            "UPDATE agents_meta SET status = 'terminated', termination_source = 'user', "
-            "heartbeat_paused_until = NULL WHERE id = %s",
+            "UPDATE agents_meta SET status = 'terminated', termination_source = 'user' "
+            "WHERE id = %s",
             (agent_id,),
         )
 

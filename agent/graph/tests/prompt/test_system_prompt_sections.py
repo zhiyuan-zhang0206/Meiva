@@ -692,7 +692,6 @@ def test_harness_sdk_expand_section_exposes_restart_terminate_pause_and_identity
     rendered = harness_sdk_expand_section(_inputs(agent__sdk_expand_in_system_prompt=[]))
     assert "## meiva.self" in rendered
     assert "def terminate(message: str | None = None) -> NoReturn:" in rendered
-    assert "def pause_heartbeat(" in rendered
     assert "AGENT_ID: int" in rendered
     assert "MACHINE_SPEC: MachineSpec" in rendered
     assert "def compact(summary: str)" not in rendered

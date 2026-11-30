@@ -44,7 +44,6 @@ def _agent_row(spawned_at: datetime, last_active_at: datetime, label: str | None
         spawned_at=spawned_at,
         last_active_at=last_active_at,
         last_inbound_at=last_active_at,
-        heartbeat_paused_until=None,
     )
 
 

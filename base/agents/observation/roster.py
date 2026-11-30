@@ -63,7 +63,6 @@ class AgentCard(AgentLineage):
     observation: AgentObservation
     has_pending_question: bool
     has_unread_user_messages: bool = False
-    heartbeat_paused_until: datetime | None
     # meiva:note
     # Same three states as the snapshot (task #5616): None = running / never recorded
     # (the built-in meiva loop has no child), 0 = normal exit, non-zero = abnormal.
@@ -96,7 +95,7 @@ _CARD_COLUMNS = """
     a.spawned_at,
     COALESCE(a.last_active_at, a.spawned_at) AS last_active_at,
     COALESCE(im.last_inbound_at, a.spawned_at) AS last_inbound_at,
-    t.label, a.machine, a.heartbeat_paused_until, a.liveness_state,
+    t.label, a.machine, a.liveness_state,
     a.config_overlay, a.birth_config,
     mp.last_probe_at AS machine_probe_at, mp.agent_host_online,
     a.last_admission_at,

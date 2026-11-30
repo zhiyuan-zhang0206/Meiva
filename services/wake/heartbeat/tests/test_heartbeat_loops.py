@@ -56,16 +56,6 @@ def _clock(*, timers: Timers = SYSTEM_TIMERS) -> Clock:
     )
 
 
-class _FakeDispatchRound:
-    interval_s = 0.01
-
-    def __init__(self, on_round: Callable[[], None]) -> None:
-        self._on_round = on_round
-
-    def run_round(self) -> None:
-        self._on_round()
-
-
 class _FakeLivenessRound:
     def __init__(self, on_round: Callable[[], None]) -> None:
         self._on_round = on_round
@@ -117,7 +107,7 @@ async def test_every_loop_gets_its_own_progress_tracker(
                 await asyncio.sleep(0.02)
         assert status == 200
         assert payload["sha"] == "captured-heartbeat"
-        assert sorted(payload["loops"]) == ["completion_digest", "dispatch", "liveness"]
+        assert sorted(payload["loops"]) == ["completion_digest", "liveness"]
     finally:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -126,7 +116,7 @@ async def test_every_loop_gets_its_own_progress_tracker(
     assert not (runtime / "heartbeat.pid").exists()
 
 
-@pytest.mark.parametrize("crashing", ["dispatch", "liveness", "digest"])
+@pytest.mark.parametrize("crashing", ["liveness", "digest"])
 async def test_a_crashing_loop_cancels_its_siblings_and_ends_the_service(
     crashing: str,
 ) -> None:
@@ -141,7 +131,6 @@ async def test_a_crashing_loop_cancels_its_siblings_and_ends_the_service(
     with pytest.raises(ExceptionGroup) as raised:
         await asyncio.wait_for(
             daemon.run_loops(
-                _FakeDispatchRound(lambda: maybe_crash("dispatch")),
                 _FakeLivenessRound(lambda: maybe_crash("liveness")),
                 _FakeDigestRound(lambda: maybe_crash("digest")),
                 liveness,
@@ -158,7 +147,7 @@ async def test_a_crashing_loop_cancels_its_siblings_and_ends_the_service(
     else:
         assert isinstance(exc, RoundFailureLimitError)
         assert str(exc.__cause__) == f"{crashing} crashed"
-    assert set(liveness.snapshot()) == {"dispatch", "liveness", "completion_digest"}
+    assert set(liveness.snapshot()) == {"liveness", "completion_digest"}
     assert asyncio.all_tasks() == before, "a sibling loop was left running"
 
 

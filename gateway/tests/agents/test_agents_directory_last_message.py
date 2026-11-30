@@ -27,7 +27,6 @@ _DIRECTORY_CARD_KEYS = frozenset(
         "liveness_state",
         "has_pending_question",
         "has_unread_user_messages",
-        "heartbeat_paused_until",
         "observation",
         "availability",
         "harness_exit_code",

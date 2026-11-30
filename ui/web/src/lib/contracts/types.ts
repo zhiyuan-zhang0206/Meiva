@@ -225,8 +225,6 @@ export type InspectorScheduleInfo = Schemas["InspectorScheduleInfo"];
 export type ShellInfo = Schemas["ShellInfo"];
 export type ShellCapture = Schemas["ShellCaptureResponse"];
 export type AgentCost = Schemas["AgentCost"];
-export type HeartbeatInfo = Schemas["HeartbeatInfo"];
-export type HeartbeatLastPause = Schemas["HeartbeatLastPause"];
 // closed-set data rendered by the console's own components — a kind the
 // console does not know is skipped at render time, never interpreted.
 

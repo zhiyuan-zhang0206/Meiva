@@ -44,7 +44,6 @@ class GateSettings:
     browser_enabled: bool
     chrome_binary: str
     permissions_helper_enabled: bool
-    heartbeat_enabled: bool
     delivery_watchdog_enabled: bool
     embeddinggemma: EmbeddingGemmaSettings
     db_url: str
@@ -59,7 +58,6 @@ class GateSettings:
             browser_enabled=bool(read_field("browser_enabled")),
             chrome_binary=str(read_field("chrome_binary")),
             permissions_helper_enabled=bool(read_field("permissions_helper_enabled")),
-            heartbeat_enabled=bool(read_field("heartbeat_enabled")),
             delivery_watchdog_enabled=bool(read_field("delivery_watchdog_enabled")),
             embeddinggemma=embeddinggemma_settings(read_field),
             db_url=str(read_field("db_url")),
@@ -133,7 +131,6 @@ GateFact = (
 )
 
 _FLAG_REASONS = {
-    "heartbeat": "disabled (MEIVA_HEARTBEAT_ENABLED off)",
     "delivery-watchdog": "disabled (MEIVA_DELIVERY_WATCHDOG_ENABLED off)",
 }
 

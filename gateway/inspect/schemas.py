@@ -49,33 +49,6 @@ class AgentCost(BaseModel):
     cache_hit_pct: float | None = Field(ge=0, le=100)
 
 
-class HeartbeatLastPause(BaseModel):
-    """The agent's most recent heartbeat pause — when it last opted out of idle
-    check-ins and the length it asked for. Sourced from the newest
-    durable heartbeat_pause_log row within the last 24 hours; None when no
-    pause exists in that display window. `at` is when the pause was requested; `duration_s` is the
-    requested window in seconds (the agent's `pause_heartbeat(duration)` arg)."""
-
-    model_config = ConfigDict(frozen=True)
-
-    at: datetime
-    duration_s: float = Field(ge=0)
-
-
-# meiva:note
-# One of four mutually-exclusive heartbeat display states — a pause, a queued wake, a projected
-# check-in, or nothing — each with the rule and the daemon predicate behind it.
-# meiva:link gateway/inspect/docs/heartbeat.md
-class HeartbeatInfo(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    interval_s: int
-    next_at: datetime | None = None
-    paused_until: datetime | None = None
-    heartbeat_pending: bool = False
-    last_pause: HeartbeatLastPause | None = None
-
-
 class InspectorScheduleInfo(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -97,8 +70,7 @@ class AgentInspectLive(BaseModel):
     """GET /api/agents/{id}/inspect/live response — the inspector's cheap,
     window-independent skeleton.
 
-    Every field reflects database or runner state. ``heartbeat.last_pause``
-    reads the indexed durable pause trail; no log query is performed. The response omits
+    Every field reflects database or runner state. The response omits
     cost, stats, TPS, and activity so switching agents does not wait for the
     expensive event-history aggregate fan-out.
     """
@@ -116,7 +88,6 @@ class AgentInspectLive(BaseModel):
     shells: list[ShellInfo]
     schedules: list[InspectorScheduleInfo] = Field(default_factory=list[InspectorScheduleInfo])
     config_overlay: dict[str, object]
-    heartbeat: HeartbeatInfo
 
 
 class AgentInspectStatistics(BaseModel):

@@ -59,11 +59,9 @@ def test_every_reason_names_what_the_user_does_next(reason: str, fragment: str) 
     assert fragment in provider_recovery(reason)
 
 
-def test_a_blocked_abort_says_heartbeats_will_not_retry_and_an_unblocked_one_says_it_retries() -> (
-    None
-):
+def test_an_abort_explains_next_action_for_blocked_and_retryable_turns() -> None:
     assert abort_message("FatalProviderError: x", blocked=True).startswith(
-        "FatalProviderError: x The agent is blocked; heartbeat check-ins will not re-run"
+        "FatalProviderError: x The agent is blocked. Resolve the cause, then send a new message."
     )
     assert "retries on the next message or wake-up" in abort_message("E: y", blocked=False)
 

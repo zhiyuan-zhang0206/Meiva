@@ -190,7 +190,6 @@ After writing, message no one — the file IS the handoff.
 
     launch_checkpoint(W1_FILES, "w1-scout")
     write_state({"wave": 1, "next": 2, "spawned": len(W1_TARGETS)})
-    meiva.self.pause_heartbeat(600)
     log("Waiting for scouts...")
 
 
@@ -251,7 +250,6 @@ After writing, message no one — the file IS the handoff.
 
     launch_checkpoint(W2_FILES, "w2-verify")
     write_state({"wave": 2, "next": 3, "spawned": len(W2_FILES)})
-    meiva.self.pause_heartbeat(900)
     log(f"Waiting for {len(W2_FILES)} verifiers...")
 
 
@@ -285,7 +283,6 @@ After writing, message no one — the file IS the handoff.
 
     launch_checkpoint(["w3_draft.json"], "w3-draft", 600)
     write_state({"wave": 3, "next": 4, "spawned": 1})
-    meiva.self.pause_heartbeat(600)
     log("Waiting for draft...")
 
 
@@ -330,7 +327,6 @@ After writing, message no one — the file IS the handoff.
 
     launch_checkpoint(W4_FILES, "w4-adversarial")
     write_state({"wave": 4, "next": 5, "spawned": len(W4_FILES)})
-    meiva.self.pause_heartbeat(600)
     log("Waiting for adversarial reviews...")
 
 
@@ -364,7 +360,6 @@ After completion, message no one.
     # No checkpoint for the publisher — it writes no result file, it serves the
     # UI directly, and no later wave consumes its output.
     write_state({"wave": 5, "next": None, "spawned": 1})
-    meiva.self.pause_heartbeat(300)
     log("Publisher launched. Report will appear in UI when ready.")
 
 

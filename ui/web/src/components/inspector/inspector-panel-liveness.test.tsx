@@ -1,11 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { SETTINGS_QUERY_KEY } from "@/lib/state/use-user-settings";
 import { useTimelineStore } from "@/lib/timeline/timeline-store";
-import { formatAbsolute, formatRelative, formatUpcoming } from "@/lib/format/time";
+import { formatAbsolute, formatRelative } from "@/lib/format/time";
 import { AGENT_DETAIL_QUERY_KEY } from "@/lib/fold/agents";
 import {
   cleanupInspectorTest,
@@ -18,7 +17,6 @@ import {
   render,
   rosterFixture,
   setupInspectorTest,
-  useFrozenClock,
 } from "./inspector-test-mock";
 
 
@@ -53,189 +51,7 @@ describe("InspectorPanel liveness identity rows", () => {
   });
 });
 
-describe("InspectorPanel heartbeat cells (merged into Liveness, Task #1195)", () => {
-  it("shows the projected next check-in as a local clock time when idle and un-paused", async () => {
-    useFrozenClock("2026-10-17T16:26:00Z");
-    getAgentInspectLive.mockResolvedValue(
-      liveFixture({
-        heartbeat: { interval_s: 300, next_at: "2026-10-17T16:30:00Z", paused_until: null, heartbeat_pending: false, last_pause: null },
-      }),
-    );
-    render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    expect(screen.getByText("16:30")).toBeTruthy();
-    expect(screen.getByText("never paused")).toBeTruthy();
-  });
-
-  it("gives a heartbeat that lands tomorrow a day label instead of a bare clock time", async () => {
-    useFrozenClock("2026-10-17T16:26:00Z");
-    const nextAt = "2026-10-18T15:21:00Z";
-    getAgentInspectLive.mockResolvedValue(
-      liveFixture({
-        heartbeat: { interval_s: 300, next_at: nextAt, paused_until: null, heartbeat_pending: false, last_pause: null },
-      }),
-    );
-    render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    expect(screen.getByText("Tomorrow 15:21")).toBeTruthy();
-    expect(
-      formatUpcoming(nextAt, new Date("2026-10-17T16:26:00Z"), { clockFormat: "24h" }),
-    ).toBe("Tomorrow 15:21");
-  });
-
-  it("renders an active pause as its end time alone, absolute with day context by default", async () => {
-    // meiva:note
-    // The cell prints one instant and nothing else: no `paused` qualifier rides
-    // beside the time (user ruling 2026-11-08), and the default form is the
-    // date-context absolute one so the reader sees which day the pause ends on.
-    // meiva:link ui/web/src/docs/frontend-components/inspector/section-details/liveness.md
-    useFrozenClock("2026-10-17T16:26:00Z");
-    getAgentInspectLive.mockResolvedValue(
-      liveFixture({
-        heartbeat: { interval_s: 900, next_at: null, paused_until: "2026-10-18T15:21:00Z", heartbeat_pending: false, last_pause: null },
-      }),
-    );
-    render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    const cell = screen.getByText("Next heartbeat").closest("div")!;
-    expect(within(cell).getByText("Tomorrow 15:21")).toBeTruthy();
-    // meiva:note
-    // Negative control: a paused agent's cell carries no state word.
-    expect(within(cell).queryByText(/paused/i)).toBeNull();
-    expect(within(cell).queryByText(/pending|due/i)).toBeNull();
-    expect(cell.querySelectorAll("span")).toHaveLength(2);
-    expect(within(cell).queryByText(/^in /)).toBeNull();
-  });
-
-  it("follows display.date_format: a relative reader sees the span alone", async () => {
-    // meiva:note
-    // `display.date_format` is the one reader preference for absolute vs
-    // relative; the cell stays a single line either way.
-    // meiva:link ui/web/src/lib/format/docs/time.md
-    useFrozenClock("2026-10-17T16:26:00Z");
-    getAgentInspectLive.mockResolvedValue(
-      liveFixture({
-        heartbeat: { interval_s: 900, next_at: null, paused_until: "2026-10-18T15:21:00Z", heartbeat_pending: false, last_pause: null },
-      }),
-    );
-    const qc = createInspectorQueryClient();
-    qc.setQueryData(SETTINGS_QUERY_KEY, (old) => ({ ...(old as Record<string, unknown>), "display.date_format": "relative" }));
-    render(<InspectorPanel agentId={1} />, qc);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    const cell = screen.getByText("Next heartbeat").closest("div")!;
-    expect(within(cell).getByText("in 22h")).toBeTruthy();
-    expect(within(cell).queryByText(/paused/i)).toBeNull();
-    expect(cell.querySelectorAll("span")).toHaveLength(2);
-  });
-
-  it("keeps the pause end as the answer for a running agent (user report 2026-10-28)", async () => {
-    useFrozenClock("2026-10-17T16:26:00Z");
-    getAgentInspectLive.mockResolvedValue(
-      liveFixture({
-        status: "running",
-        heartbeat: { interval_s: 900, next_at: null, paused_until: "2026-10-18T15:21:00Z", heartbeat_pending: false, last_pause: null },
-      }),
-    );
-    render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    const livenessSection = screen.getByText("Liveness").closest("section");
-    const nextCell = within(livenessSection!).getByText("Next heartbeat").closest("div");
-    expect(within(nextCell!).getByText("Tomorrow 15:21")).toBeTruthy();
-    expect(within(nextCell!).queryByText(/paused/i)).toBeNull();
-    expect(nextCell!.querySelectorAll("span")).toHaveLength(2);
-  });
-
-  it("counts a relative pause span down as the panel clock ticks", async () => {
-    useFrozenClock("2026-10-17T16:26:00Z");
-    getAgentInspectLive.mockResolvedValue(
-      liveFixture({
-        heartbeat: { interval_s: 900, next_at: null, paused_until: "2026-10-17T16:38:00Z", heartbeat_pending: false, last_pause: null },
-      }),
-    );
-    const qc = createInspectorQueryClient();
-    qc.setQueryData(SETTINGS_QUERY_KEY, (old) => ({ ...(old as Record<string, unknown>), "display.date_format": "relative" }));
-    render(<InspectorPanel agentId={1} />, qc);
-    await waitFor(() => expect(screen.getByText("in 12m")).toBeTruthy());
-
-    // meiva:note
-    // The value is computed from the panel's one-second clock, not once at open: a live query that
-    // has not refreshed yet must still show a shorter span after the clock moves on, or the panel
-    // would print "in 6h" for the rest of the pause.
-    // meiva:link ui/web/src/docs/frontend-components/inspector/section-details/liveness.md
-    vi.setSystemTime(new Date("2026-10-17T16:32:00Z"));
-    await waitFor(() => expect(screen.getByText("in 6m")).toBeTruthy(), { timeout: 3000 });
-  });
-
-  it("shows an em dash when a pause ran out and no check-in is projected", async () => {
-    useFrozenClock("2026-10-17T16:26:00Z");
-    getAgentInspectLive.mockResolvedValue(
-      liveFixture({
-        heartbeat: { interval_s: 900, next_at: null, paused_until: "2026-10-17T16:20:00Z", heartbeat_pending: false, last_pause: null },
-      }),
-    );
-    render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    const livenessSection = screen.getByText("Liveness").closest("section");
-    const nextCell = within(livenessSection!).getByText("Next heartbeat").closest("div");
-    expect(within(nextCell!).getByText("—")).toBeTruthy();
-    expect(within(nextCell!).queryByText(/due|paused/i)).toBeNull();
-  });
-
-  it("shows an em dash for a queued check-in with no projected instant", async () => {
-    getAgentInspectLive.mockResolvedValue(
-      liveFixture({
-        heartbeat: { interval_s: 300, next_at: null, paused_until: null, heartbeat_pending: true, last_pause: null },
-      }),
-    );
-    render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    const livenessSection = screen.getByText("Liveness").closest("section");
-    const nextCell = within(livenessSection!).getByText("Next heartbeat").closest("div");
-    expect(within(nextCell!).getByText("—")).toBeTruthy();
-    expect(screen.queryByText("pending")).toBeNull();
-    expect(screen.getByText("never paused")).toBeTruthy();
-  });
-
-  it("prints a projected check-in that has already passed as its time, never 'due'", async () => {
-    const nextAt = new Date(Date.now() - 240_000).toISOString();
-    getAgentInspectLive.mockResolvedValue(
-      liveFixture({
-        heartbeat: { interval_s: 300, next_at: nextAt, paused_until: null, heartbeat_pending: false, last_pause: null },
-      }),
-    );
-    render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    const livenessSection = screen.getByText("Liveness").closest("section");
-    const nextCell = within(livenessSection!).getByText("Next heartbeat").closest("div");
-    expect(nextCell!.textContent).toContain(formatUpcoming(nextAt, new Date(), { clockFormat: "24h" }));
-    expect(within(nextCell!).queryByText(/due/i)).toBeNull();
-  });
-
-  it("shows an em dash for a running agent with no active pause, plus the last pause from history", async () => {
-    const at = new Date(Date.now() - 330_000).toISOString();
-    getAgentInspectLive.mockResolvedValue(
-      liveFixture({
-        heartbeat: {
-          interval_s: 300,
-          next_at: null,
-          paused_until: null,
-          heartbeat_pending: false,
-          last_pause: { at, duration_s: 1800 },
-        },
-      }),
-    );
-    render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    const livenessSection = screen.getByText("Liveness").closest("section");
-    expect(livenessSection).not.toBeNull();
-    const nextCell = within(livenessSection!).getByText("Next heartbeat").closest("div");
-    expect(nextCell).not.toBeNull();
-    expect(within(nextCell!).getByText("—")).toBeTruthy();
-    expect(screen.getByText("5m ago · 30m")).toBeTruthy();
-  });
-});
-
-describe("InspectorPanel birth (cell in the merged Liveness section, Task #1195)", () => {
+describe("InspectorPanel Liveness cells", () => {
   it("birth cell shows relative + absolute, anchored to spawned_at", async () => {
     const spawned = "2026-06-14T12:00:00Z";
     getAgentInspectLive.mockResolvedValue(liveFixture({ spawned_at: spawned }));
@@ -280,17 +96,10 @@ describe("InspectorPanel liveness (merged section, Task #1195)", () => {
     expect(screen.getByText("Running")).toBeTruthy();
   });
 
-  it("orders the liveness cells birth → heartbeat → machine/status (task #3952)", async () => {
+  it("orders the liveness cells birth, harness/model, then machine/status", async () => {
     getAgentInspectLive.mockResolvedValue(
       liveFixture({
         liveness_state: "online",
-        heartbeat: {
-          interval_s: 300,
-          next_at: "2026-09-18T06:00:00Z",
-          paused_until: null,
-          heartbeat_pending: false,
-          last_pause: { at: "2026-09-18T05:00:00Z", duration_s: 1800 },
-        },
       }),
     );
     render(<InspectorPanel agentId={1} />);
@@ -298,7 +107,7 @@ describe("InspectorPanel liveness (merged section, Task #1195)", () => {
     const section = screen.getByText("Liveness").closest("section");
     expect(section).not.toBeNull();
     const text = section!.textContent;
-    const labels = ["Birth", "Next heartbeat", "Last pause", "Machine", "Status"];
+    const labels = ["Birth", "Harness", "Model", "Machine", "Status"];
     const idx = labels.map((label) => text.indexOf(label));
     expect(idx.every((i) => i >= 0)).toBe(true);
     expect(idx).toEqual([...idx].sort((a, b) => a - b));
