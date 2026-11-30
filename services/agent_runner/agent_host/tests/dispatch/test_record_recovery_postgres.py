@@ -741,7 +741,10 @@ async def test_real_record_seal_appends_parent_timeline_locators(
 ) -> None:
     from agent.ownership.hosted import admit_hosted_runtime
     from base.api_contracts.user_delivery import UserDeliveryMode
+    from base.events.live.projection import TimelineDraft
+    from base.lm.harness import TextDelta, TurnOrigin, TurnStarted
     from services.agent_runner.agent_host.scheduling.record_recovery.timeline import RecordTimeline
+    from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts
 
     db_conn = intent_db
     _, binding = _binding(db_conn, provider_record)
@@ -770,17 +773,28 @@ async def test_real_record_seal_appends_parent_timeline_locators(
         "record", _SESSION, provider_record.path, "rollout-v1", ZERO_CUT, ZERO_CUT, ZERO_CUT
     )
     assert await store.register(owner, binding, sources=(initial,), writer_closed=True)
-    prepared = await _scanner(store).prepare(owner, _MACHINE)
-    assert len(prepared) == 1
-    assert await store.seal(owner, prepared[0], uuid4(), reduce=_stage_candidate_keys)
+    (prepared,) = await _scanner(store).prepare(owner, _MACHINE)
+    assert await store.seal(owner, prepared, uuid4(), reduce=_stage_candidate_keys)
     rows = db_conn.execute(
         """
-        SELECT e.seq,e.kind,e.binding_id,w.complete_position,e.end_pos
+        SELECT e.seq,e.kind,e.binding_id,w.complete_position,e.end_pos,e.turn_id,e.block_id
         FROM agent_runtime_events e JOIN runtime_source_watermarks w USING (binding_id)
         WHERE e.agent_id=%s ORDER BY e.seq
         """,
         (binding.agent_id,),
     ).fetchall()
-    assert rows
     assert all(row[2] == binding.binding_id and row[4] <= row[3] for row in rows)
-    assert any(row[1] == "reply" for row in rows)
+    ((_, _, _, _, _, turn_id, block_id),) = [row for row in rows if row[1] == "reply"]
+    payloads: list[str] = []
+    observer = ExternalDrafts(aops_pool, owner, UserDeliveryMode.SDK, payloads.append, None)
+    await observer.observe(
+        TurnStarted(
+            "turn-1", TurnOrigin.INPUT, (), binding.process_generation, provider_turn_id=_SESSION
+        ),
+        binding.session_id,
+    )
+    delta = TextDelta("turn-1", "draft", "msg_02e4f0a0642a8624016af5809a58ec87d0be4696b3e6084ee4")
+    await observer.observe(delta, binding.session_id)
+    (raw_draft,) = payloads
+    draft = TimelineDraft.model_validate_json(raw_draft)
+    assert (draft.turn_id, draft.block_id) == (str(turn_id), str(block_id))

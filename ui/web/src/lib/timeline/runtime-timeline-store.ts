@@ -127,10 +127,10 @@ export class RuntimeTimelineStore {
     this.publish();
   }
 
-  pending(seqLimit: number): string[] {
+  pending(): string[] {
     return Array.from(this.confirmed.values())
       .filter(({ event }) => ["offline", "timeout", "budget_exhausted", "revision_pending"].includes(event.body_state))
-      .slice(-seqLimit).map(({ event }) => event.seq);
+      .map(({ event }) => event.seq).sort(compareSeq);
   }
 
   private applyHead(page: RuntimeTimelinePage): void {

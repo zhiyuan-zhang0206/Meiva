@@ -11,8 +11,12 @@ from base.agents.runtime_events.model import (
     TimelineConflictError,
     publication_receipt_digest,
 )
-from base.agents.runtime_events.store import PendingEffect, acknowledge
-from base.agents.to_user.delivery.reference import record_reference
+from base.agents.runtime_events.store import (
+    PendingEffect,
+    acknowledge,
+    mark_publication_missing_evidence,
+)
+from base.agents.to_user.delivery.reference import PublicationKeyConflictError, record_reference
 from base.agents.to_user.delivery.store import DeliveryConflictError
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Clock
@@ -50,7 +54,18 @@ async def reconcile_effects(
         rows = await cur.fetchall()
     verified: list[tuple[int, bytes]] = []
     for row in rows:
-        receipt = await settle(agent_id, row)
+        try:
+            receipt = await settle(agent_id, row)
+        except PublicationKeyConflictError as exc:
+            async with async_write_transaction(pool) as conn:
+                await mark_publication_missing_evidence(conn, agent_id, row)
+            logger.warning(
+                "Timeline publication for agent {} effect {} conflicts with publication {}",
+                agent_id,
+                row.effect_no,
+                exc.publication_id,
+            )
+            continue
         if receipt is not None:
             verified.append((row.effect_no, receipt))
     if verified:

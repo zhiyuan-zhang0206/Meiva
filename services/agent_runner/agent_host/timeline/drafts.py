@@ -24,6 +24,7 @@ from services.agent_runner.agent_host.runtime_timeline import (
     TimelineScope,
     active_scope,
     append_batches,
+    external_timeline_origin,
     timeline_id,
     turn_event,
 )
@@ -80,9 +81,10 @@ class NativeDrafts:
 
 @dataclass(frozen=True)
 class _ExternalTurn:
-    provider_id: str
+    bridge_id: str
     scope: TimelineScope
     event_id: UUID
+    origin: str
 
 
 class ExternalDrafts:
@@ -105,24 +107,24 @@ class ExternalDrafts:
 
     async def observe(self, event: BridgeEvent, session_id: str | None) -> None:
         lease = self._incarnation.write_lease
-        if lease is None or lease.session_id is None or lease.session_id != session_id:
+        if lease is None or session_id is None or lease.session_id != session_id:
             return
         if isinstance(event, TurnStarted):
-            await self._open(lease, event)
+            await self._open(lease, event, session_id)
         elif isinstance(event, TextDelta):
             self._append(lease, event)
         elif (
             isinstance(event, (TurnCompleted, TurnFaulted))
             and self._turn is not None
-            and self._turn.provider_id == event.turn_id
+            and self._turn.bridge_id == event.turn_id
         ):
             self._ended = True
 
-    def _origin(self, lease: RuntimeWriteLease) -> str:
-        return f"{lease.epoch}/{lease.harness}/{lease.session_id}"
-
-    async def _open(self, lease: RuntimeWriteLease, event: TurnStarted) -> None:
-        if self._turn is not None and self._turn.provider_id == event.turn_id:
+    async def _open(self, lease: RuntimeWriteLease, event: TurnStarted, session_id: str) -> None:
+        if self._turn is not None and self._turn.bridge_id == event.turn_id:
+            return
+        native_id = event.provider_turn_id if lease.harness == "codex" else event.turn_id
+        if not native_id:
             return
         agent = self._incarnation.agent_id
         try:
@@ -142,14 +144,13 @@ class ExternalDrafts:
                           AND b.state='active' AND b.process_generation=%s
                           AND w.source_kind='record' AND w.seal_id IS NOT NULL
                         """,
-                        (agent, lease.epoch, lease.session_id, lease.machine, event.generation),
+                        (agent, lease.epoch, session_id, lease.machine, event.generation),
                     )
                 ).fetchone()
                 if proved is None:
                     return
-                turn = _ExternalTurn(
-                    event.turn_id, scope, timeline_id(self._origin(lease), event.turn_id)
-                )
+                origin = external_timeline_origin(scope.epoch, lease.harness, session_id)
+                turn = _ExternalTurn(event.turn_id, scope, timeline_id(origin, native_id), origin)
                 head = await self._stage(conn, turn, boundary="opened")
             self._turn = turn
             self._ended = False
@@ -160,11 +161,11 @@ class ExternalDrafts:
 
     def _append(self, lease: RuntimeWriteLease, event: TextDelta) -> None:
         turn = self._turn
-        if turn is None or self._ended or turn.provider_id != event.turn_id:
+        if turn is None or self._ended or turn.bridge_id != event.turn_id:
             return
         if event.block is None and lease.harness != "antigravity":
             return
-        block = timeline_id(self._origin(lease), event.block) if event.block else None
+        block = timeline_id(turn.origin, event.block) if event.block else None
         if block not in self._deltas and len(self._deltas) >= _MAX_DRAFT_BLOCKS:
             return
         sequence = self._deltas.get(block, 0)

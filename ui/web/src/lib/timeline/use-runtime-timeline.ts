@@ -82,6 +82,27 @@ export function useRuntimeTimeline(agentId: number | null): UseTimelineResult {
       }
     }
 
+    async function hydratePending() {
+      const pending = store.pending();
+      const through = pending.at(-1);
+      if (through === undefined) return;
+      let scanned = "0";
+      const deferred = new Set<string>();
+      for (const seq of pending) {
+        if (compareSeq(seq, scanned) <= 0 && !deferred.delete(seq)) continue;
+        const result = await page(api.getRuntimeTimeline(id, {
+          after_seq: (BigInt(seq) - BigInt(1)).toString(), through_seq: through,
+        }, session.signal));
+        if (result.active_context_id !== store.contextId) return;
+        if (!store.acceptPage(result, "hydrate")) continue;
+        scanned = result.scanned_through;
+        for (const event of result.items) {
+          if (event.body_state === "budget_exhausted") deferred.add(event.seq);
+          else deferred.delete(event.seq);
+        }
+      }
+    }
+
     function catchUpDemanded(): boolean {
       return dirty || compareSeq(store.scan, store.target) < 0;
     }
@@ -106,11 +127,7 @@ export function useRuntimeTimeline(agentId: number | null): UseTimelineResult {
           await fillFence(store.nextFence);
           if (rehydrate) {
             rehydrate = false;
-            const pending = store.pending(1)[0];
-            if (pending) {
-              const result = await page(api.getRuntimeTimeline(id, { around_seq: pending }, session.signal));
-              store.acceptPage(result, "hydrate");
-            }
+            await hydratePending();
           }
           setFailure(null);
         } while (catchUpDemanded());
@@ -203,7 +220,7 @@ export function useRuntimeTimeline(agentId: number | null): UseTimelineResult {
   }, [store]);
 
   const onActivity = useCallback((event: SystemEvent) => {
-    if (event.role === "agent_updated" && event.agent_id === agentId && store.pending(1).length) {
+    if (event.role === "agent_updated" && event.agent_id === agentId && store.pending().length) {
       reader.current?.open();
     }
   }, [agentId, store]);

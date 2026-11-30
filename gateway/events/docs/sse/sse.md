@@ -93,3 +93,10 @@ The reader displays contiguous deltas for its current turn, clears a block
 on a skipped delta, and retires confirmed blocks using the HTTP turn fence.
 On reconnect the reader clears draft text and restores the fence before
 accepting new deltas.
+
+V2 detail streams recheck their original credential before a periodic head
+probe and before sending a frame. Browser session validation reads the
+durable session row, so a revocation from another gateway also closes the
+stream and discards its queued data. The stream never switches credentials
+after connection. Reconnects restore the fence and retry the loaded offline
+ranges with bounded scans, leaving the live scan cursor in place.

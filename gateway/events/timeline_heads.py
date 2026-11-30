@@ -87,11 +87,14 @@ class TimelineFeed:
         *,
         interval: float,
         monotonic: Callable[[], float],
+        authorize: Callable[[], Awaitable[bool]] | None = None,
     ) -> None:
         self._agents = agents
         self._reader = reader
         self._interval = interval
         self._monotonic = monotonic
+        self._authorize = authorize
+        self.closed = False
         self._heads: dict[int, TimelineHead] = {}
         self._changed: dict[int, TimelineHead] = {}
         self.frames: asyncio.Queue[list[TimelineHead]] = asyncio.Queue(maxsize=1)
@@ -105,11 +108,20 @@ class TimelineFeed:
             finally:
                 task.cancel()
 
+    async def refresh_access(self) -> bool:
+        if not self.closed and self._authorize is not None and not await self._authorize():
+            self.closed = True
+        return not self.closed
+
     async def _run(self) -> None:
         deadline = self._monotonic()
         while True:
             await asyncio.sleep(max(0, deadline - self._monotonic()))
+            if not await self.refresh_access():
+                return
             heads = await self._reader.probe(self._agents)
+            if self.closed:
+                return
             if heads is None:
                 for agent, head in self._heads.copy().items():
                     self._remember(agent, head.head_seq, "stale")

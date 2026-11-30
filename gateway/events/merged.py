@@ -14,6 +14,7 @@ import time
 from collections.abc import AsyncGenerator, Coroutine, Sequence
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass
+from functools import partial
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -36,6 +37,7 @@ from gateway.events.sse import (
 )
 from gateway.events.sse_frames import SseCadence, parse_agent_ids, sse_frame, warm_frame
 from gateway.events.timeline_heads import MAX_AGENTS_PER_STREAM, TimelineFeed, TimelineHeadsAppState
+from gateway.http.auth.cluster_middleware import stream_credential_valid
 from gateway.http.config import gateway_config, gateway_state, state_as
 from gateway.http.middleware import runtime_metrics, stopping
 
@@ -371,6 +373,8 @@ async def merged_event_stream(
     ):
         try:
             async for frame in frames:
+                if timeline is not None and not await timeline.refresh_access():
+                    return
                 yield frame
         except GeneratorExit:
             return
@@ -464,7 +468,7 @@ async def _stream_frames(
     counts: _StreamCounts,
 ) -> AsyncGenerator[bytes, None]:
     last_data_frame = last_comment = time.monotonic()
-    while True:
+    while timeline is None or not timeline.closed:
         reading = _drain(
             pubsub, request, flush_interval, queues, agent_filter, bus.auth_retry, timeline
         )
@@ -501,6 +505,15 @@ async def _stream_frames(
                 yield frame
 
 
+async def _timeline_access(request: Request) -> bool:
+    if "caller" in request.query_params:
+        try:
+            await asyncio.to_thread(deny_isolated_result_read, request)
+        except HTTPException:
+            return False
+    return await stream_credential_valid(request)
+
+
 # meiva:note
 # `channels` defaults to every channel and refuses an empty or unknown selection;
 # `agents` defaults to no filter, and `agents=0` keeps system-level events only.
@@ -535,6 +548,7 @@ async def get_merged_stream(
                 state_as(request, TimelineHeadsAppState).timeline_heads,
                 interval=sse.timeline_head_interval_seconds,
                 monotonic=gateway_state(request).clock.monotonic,
+                authorize=partial(_timeline_access, request),
             )
     return StreamingResponse(
         merged_event_stream(

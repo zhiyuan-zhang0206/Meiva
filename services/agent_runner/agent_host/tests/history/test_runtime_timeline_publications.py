@@ -1,0 +1,135 @@
+import asyncio
+from contextlib import suppress
+from uuid import uuid4
+
+import psycopg
+import pytest
+
+from base.agents.runtime_events.model import publication_receipt_digest
+from base.agents.to_user.delivery.reference import record_reference
+from base.agents.to_user.delivery.store import record_publication
+from base.api_contracts.user_delivery import PublishMessage, UserDeliveryMode
+from base.clock.tests.fakes import system_clock
+from base.db import Database, create_agent
+from base.events.live.bus import EventBus
+from services.agent_runner.agent_host.timeline.runtime_timeline_effects import (
+    run_publication_worker,
+)
+
+
+@pytest.mark.parametrize("existing", ["none", "legacy", "matching_reference"])
+async def test_reference_worker(
+    database: Database, db_conn: psycopg.Connection, event_bus: EventBus, existing: str
+) -> None:
+    agent = create_agent(db_conn)
+    machine = "timeline-publication-worker"
+    _ = db_conn.execute(
+        "INSERT INTO agents_meta(id,status,machine) VALUES (%s,'idling',%s)",
+        (agent, machine),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by) "
+        "VALUES (%s,0,'meiva','birth') ON CONFLICT DO NOTHING",
+        (agent,),
+    )
+    context = uuid4()
+    _ = db_conn.execute(
+        "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active,last_seq) "
+        "VALUES (%s,0,%s,true,2)",
+        (agent, context),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO agent_runtime_effect_cursors(agent_id,kind,last_no) VALUES (%s,'publication',2)",
+        (agent,),
+    )
+    clock = system_clock()
+    original_id = None
+    if existing == "legacy":
+        original, _ = record_publication(
+            db_conn,
+            agent,
+            "auto-1",
+            PublishMessage(content="Legacy snapshot", suggestions=[]),
+            mode=UserDeliveryMode.NAIVE,
+            created_at=clock.now(),
+        )
+        original_id = original.id
+    for seq in [1, 2]:
+        key, business_key = bytes([seq]) * 32, f"auto-{seq}"
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_events(agent_id,seq,epoch,context_id,kind,source_key,"
+            "semantic_digest,provenance,visible,quote_eligible,checkpoint_id,"
+            "start_pos,end_pos,block_pos,anchor_digest) "
+            "VALUES (%s,%s,0,%s,'reply',%s,%s,'native',true,true,'receipt-key',0,1,0,%s)",
+            (agent, seq, context, key, bytes(32), bytes(32)),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_effects "
+            "(agent_id,kind,business_key,effect_no,receipt_digest,source_key,delivery_mode,state) "
+            "VALUES (%s,'publication',%s,%s,%s,%s,'naive','pending')",
+            (agent, business_key, seq, publication_receipt_digest(business_key, key, "naive"), key),
+        )
+    if existing == "matching_reference":
+        original_ref = record_reference(
+            db_conn,
+            agent,
+            "auto-1",
+            bytes([1]) * 32,
+            mode=UserDeliveryMode.NAIVE,
+            created_at=clock.now(),
+        )
+        original_id = original_ref.id
+    db_conn.commit()
+    worker = asyncio.create_task(
+        run_publication_worker(database, clock, event_bus, machine, interval=0.2, budget=1),
+    )
+    try:
+        for _ in range(25):
+            await asyncio.sleep(0.1)
+            if db_conn.execute(
+                "SELECT state FROM agent_runtime_effects WHERE agent_id=%s AND effect_no=2",
+                (agent,),
+            ).fetchone() == ("acked",):
+                break
+        _assert_publications(db_conn, agent, existing, original_id)
+    finally:
+        worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await worker
+
+
+def _assert_publications(
+    db_conn: psycopg.Connection, agent: int, existing: str, original_id: int | None
+) -> None:
+    assert db_conn.execute(
+        "SELECT content, runtime_source_key FROM agent_publications "
+        "WHERE agent_id=%s AND source_key='auto-2'",
+        (agent,),
+    ).fetchone() == (None, bytes([2]) * 32)
+    legacy = existing == "legacy"
+    assert db_conn.execute(
+        "SELECT state FROM agent_runtime_effects WHERE agent_id=%s ORDER BY effect_no",
+        (agent,),
+    ).fetchall() == [("missing_evidence" if legacy else "acked",), ("acked",)]
+    assert db_conn.execute(
+        "SELECT contiguous_acked FROM agent_runtime_effect_cursors "
+        "WHERE agent_id=%s AND kind='publication'",
+        (agent,),
+    ).fetchone() == (0 if legacy else 2,)
+    first = db_conn.execute(
+        "SELECT id,content,runtime_source_key FROM agent_publications "
+        "WHERE agent_id=%s AND source_key='auto-1'",
+        (agent,),
+    ).fetchone()
+    assert first is not None
+    if original_id is not None:
+        assert first[0] == original_id
+    assert first[1:] == (("Legacy snapshot", None) if legacy else (None, bytes([1]) * 32))
+    notices = db_conn.execute(
+        "SELECT body FROM notification_events WHERE agent_id=%s",
+        (agent,),
+    ).fetchall()
+    if legacy:
+        assert notices.count(("A reply is ready to read.",)) == 1
+    else:
+        assert notices == [("A reply is ready to read.",)] * 2

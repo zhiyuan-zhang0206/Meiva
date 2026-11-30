@@ -11,6 +11,12 @@ from base.api_contracts.user_delivery import UserDeliveryMode, UserMessage
 from base.events.notifications.publish import stage_unread_delivery
 
 
+class PublicationKeyConflictError(DeliveryConflictError):
+    def __init__(self, publication_id: int) -> None:
+        self.publication_id = publication_id
+        super().__init__("This publication key already identifies different content")
+
+
 class StoredPublication(UserMessage):
     runtime_source_key: bytes | None = None
 
@@ -67,7 +73,7 @@ def record_reference(
             raise DeliveryConflictError("No eligible indexed reply for this publication")
         publication = StoredPublication.model_validate(row)
     if (publication.runtime_source_key, publication.mode) != (source_key, mode):
-        raise DeliveryConflictError("This publication key already identifies different content")
+        raise PublicationKeyConflictError(publication.id)
     if inserted:
         stage_unread_delivery(conn, agent_id, "A reply is ready to read.", had_unread=had_unread)
     return publication

@@ -23,6 +23,7 @@ from services.agent_runner.agent_host.runtime_timeline import (
     TimelineScope,
     active_scope,
     append_batches,
+    external_timeline_origin,
     item_kind,
     publication_intent,
     timeline_id,
@@ -57,7 +58,7 @@ class RecordTimeline:
         if scope is None:
             return None
         rows, projected = await self._project(conn, source, scope)
-        origin = f"{binding.epoch}/{binding.harness}/{binding.session_id}"
+        origin = external_timeline_origin(binding.epoch, binding.harness, binding.session_id)
         context = (
             scope.context_id if scope.epoch == binding.epoch else timeline_id(origin, "context")
         )

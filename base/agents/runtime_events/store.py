@@ -276,6 +276,17 @@ class PendingEffect:
     delivery_mode: str | None
 
 
+async def mark_publication_missing_evidence(
+    conn: AsyncConnection, agent_id: int, effect: PendingEffect
+) -> None:
+    await conn.execute(
+        "UPDATE agent_runtime_effects SET state='missing_evidence' "
+        "WHERE agent_id=%s AND kind='publication' AND effect_no=%s "
+        "AND receipt_digest=%s AND state='pending'",
+        (agent_id, effect.effect_no, effect.receipt_digest),
+    )
+
+
 async def acknowledge(
     conn: AsyncConnection, agent_id: int, kind: EffectKind, effect_no: int, digest: bytes
 ) -> int:

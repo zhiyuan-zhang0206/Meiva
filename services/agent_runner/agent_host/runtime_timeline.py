@@ -83,6 +83,10 @@ async def timeline_schema[Row](conn: AsyncConnection[Row]) -> bool:
     )
 
 
+def external_timeline_origin(epoch: int, harness: str, session_id: str) -> str:
+    return f"{epoch}/{harness}/{session_id}"
+
+
 def timeline_id(source: str, entity: str) -> UUID:
     return uuid5(NAMESPACE_URL, f"meiva:runtime:{source}:{entity}")
 

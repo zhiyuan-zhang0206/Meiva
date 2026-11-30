@@ -20,6 +20,7 @@ from base.lm.harness.events import (
     ToolResult,
     ToolUse,
     TurnCompleted,
+    TurnStarted,
 )
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 
@@ -107,7 +108,10 @@ async def test_each_message_item_streams_as_its_own_block(tmp_path: Path) -> Non
         harness.server.message("Done.", item_id="msg-b")
         harness.server.complete()
         await asyncio.wait_for(ticket.outcome(), 2)
+        (started,) = harness.of(TurnStarted)
+        assert started.provider_turn_id == harness.server.current_turn
         deltas = harness.of(TextDelta)
+        assert {delta.turn_id for delta in deltas} == {started.turn_id}
         assert [(event.block, event.text) for event in deltas] == [
             ("msg-a", "I will "),
             ("msg-a", "look."),
@@ -342,3 +346,26 @@ async def test_droppable_deltas_are_dropped_under_backpressure(tmp_path: Path) -
         assert harness.session.dropped_deltas > 0
     finally:
         await harness.stop()
+
+
+async def test_provider_turn_identity_survives_local_counter_restart(tmp_path: Path) -> None:
+    starts: list[TurnStarted] = []
+    for provider_id in ("provider-before-restart", "provider-after-restart"):
+        server = FakeAppServer()
+        server.turn_start_id = provider_id
+        harness = await start(tmp_path, server=server)
+        try:
+            ticket = await send(harness, "continue")
+            await harness.turn_started()
+            server.delta("reply", item_id="msg-block")
+            server.complete()
+            _ = await asyncio.wait_for(ticket.outcome(), 2)
+            (started,) = harness.of(TurnStarted)
+            (delta,) = harness.of(TextDelta)
+            assert delta.turn_id == started.turn_id
+            assert started.provider_turn_id == provider_id
+            starts.append(started)
+        finally:
+            await harness.stop()
+    assert starts[0].turn_id == starts[1].turn_id
+    assert starts[0].provider_turn_id != starts[1].provider_turn_id
