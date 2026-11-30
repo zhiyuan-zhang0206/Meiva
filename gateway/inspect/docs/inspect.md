@@ -54,8 +54,9 @@ runtime owners exposing stable public task identities and scoped detail
 readers.
 
 The live Inspector's `background_work.meiva_workers` lists direct hidden Meiva
-children. It puts active workers first and then returns up to 20 recent idling
-workers so completed work cannot grow the live panel without bound. A hidden
+children. It puts active workers first and then returns up to
+`MEIVA_INSPECTOR_RECENT_IDLE_WORKERS_LIMIT` recent idling workers (20 by default)
+so completed work cannot grow the live panel without bound. A hidden
 worker is active while its turn runs, it owns a live PTY shell, or it owns an
 active hidden worker. A visible child has its own sidebar entry.
 

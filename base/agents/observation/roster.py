@@ -109,9 +109,6 @@ class MeivaWorker(BaseModel):
     active_workers_count: NonNegativeInt
 
 
-_RECENT_IDLE_WORKERS = 20
-
-
 _CARD_COLUMNS = """
     a.id AS agent_id, a.spawner, a.fork_source_agent_id, a.status, a.harness,
     a.harness_exit_code, a.harness_exit_at,
@@ -385,7 +382,7 @@ def list_directory(
 
 
 def read_meiva_workers(
-    conn: psycopg.Connection, agent_id: int, *, shell_counts: ShellCounts
+    conn: psycopg.Connection, agent_id: int, *, shell_counts: ShellCounts, recent_idle_limit: int
 ) -> list[MeivaWorker]:
     if not has_visibility_column(conn):
         return []
@@ -409,5 +406,5 @@ def read_meiva_workers(
         ORDER BY active DESC, last_active_at DESC, id DESC
     """).format(activity=activity_ctes(sql.SQL("a.display_to_user")))
     return query_all(
-        conn, MeivaWorker, statement, (Jsonb(shell_counts), agent_id, _RECENT_IDLE_WORKERS)
+        conn, MeivaWorker, statement, (Jsonb(shell_counts), agent_id, recent_idle_limit)
     )

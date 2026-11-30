@@ -295,7 +295,12 @@ async def _meiva_workers(request: Request, agent_id: int) -> list[MeivaWorker]:
 
     def read() -> list[MeivaWorker]:
         with state.db_pool.connection() as conn:
-            return read_meiva_workers(conn, agent_id, shell_counts=shells)
+            return read_meiva_workers(
+                conn,
+                agent_id,
+                shell_counts=shells,
+                recent_idle_limit=state.gateway_config.inspector_recent_idle_workers_limit,
+            )
 
     return await asyncio.to_thread(read)
 
