@@ -11,8 +11,8 @@ from psycopg import AsyncConnection
 from psycopg.rows import DictRow
 from psycopg_pool import AsyncConnectionPool
 
+from agent.runtime.native.checkpoint import PooledPostgresSaver
 from base.native_process.runtime_incarnation import StaleIncarnationError
-from services.agent_runner.agent_host.pooled_checkpoint import PooledPostgresSaver
 
 
 def _config(thread: str = "9101", namespace: str = "", parent: str | None = None) -> RunnableConfig:

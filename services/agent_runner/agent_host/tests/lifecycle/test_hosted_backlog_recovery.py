@@ -10,6 +10,7 @@ from langchain_core.messages import AIMessage
 from psycopg_pool import AsyncConnectionPool
 
 from agent.state import AgentState
+from agent.turn.hosted import native_runtime_factory
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine import MachineIdentityReader
@@ -62,8 +63,7 @@ async def test_pending_scan_classifies_lifecycle_work_and_impersonation(
         home=meiva_home(),
         policy=configured_policy(),
         pool=aops_pool,
-        checkpointer=AsyncMock(),
-        graph=AsyncMock(),
+        native_factory=native_runtime_factory(AsyncMock(), AsyncMock()),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         db=Database.from_settings(gate=database_gate),
         catalog=model_catalog,
@@ -129,8 +129,7 @@ async def test_old_pending_scan_never_cancels_a_running_turn(
         home=meiva_home(),
         policy=configured_policy(),
         pool=aops_pool,
-        graph=graph,
-        checkpointer=saver,
+        native_factory=native_runtime_factory(saver, graph),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         db=Database.from_settings(gate=database_gate),
         catalog=model_catalog,
@@ -192,8 +191,7 @@ async def test_owner_recovery_scan_excludes_unrelated_rows(
         home=meiva_home(),
         policy=configured_policy(),
         pool=aops_pool,
-        checkpointer=AsyncMock(),
-        graph=AsyncMock(),
+        native_factory=native_runtime_factory(AsyncMock(), AsyncMock()),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         db=Database.from_settings(gate=database_gate),
         catalog=model_catalog,

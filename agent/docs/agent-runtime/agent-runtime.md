@@ -5,11 +5,23 @@ tasks. Agent identity, config, model state and checkpoint threads stay separate;
 an idle agent has no running task. There is one runtime architecture and no
 per-agent process launcher or runner-mode selector.
 
-The host shares one compiled graph and logical `services/agent_runner/agent_host/pooled_checkpoint.py`
-checkpointer. Each cursor leases its own pool connection and delegates pipeline,
-transaction and cancellation cleanup to LangGraph's saver for that connection.
-Unrelated agents can therefore read and write concurrently. The N-step wrapper
-in `agent/startup/__init__.py` still serializes writes and flushes for the same thread.
+The host leases the agent and supplies fenced inbox and stop operations to a
+private Native session. The session accepts one numbered invocation at a time and
+exposes its outcome to a single update reader. Its reconciliation phase reuses
+the same result when the caller repeats a request. The graph pulls newly
+claimed rows at the same boundaries between model and tool steps, preserving
+original row and attempt identities. Only the host applies lifecycle commands
+and releases the agent. A warm wake seeds the reconstruction cache with an
+exact checkpoint cut and reads current state through the same fenced saver.
+
+Native sessions share one compiled graph and the logical
+`agent/runtime/native/checkpoint.py` saver. Each cursor leases its own pool
+connection. Final checkpoint writes, pending writes and exact verdicts share
+the saver's fenced transaction. The N-step wrapper in `agent/startup/__init__.py`
+serializes writes and flushes for the same thread. The host lazily loads these
+dependencies for Native work. The External path continues through its bridge.
+Native shell sessions are owned by the shell service and survive the end of a
+foreground admission.
 
 Host admission capacity and warm-cache policy are described in
 [Hosted Admission and Cache Policy](host-policy.md).

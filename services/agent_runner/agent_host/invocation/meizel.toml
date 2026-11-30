@@ -1,16 +1,8 @@
-exports = ["completion_decisions.py", "native.py", "native_checkpoint.py", "stall_guard.py"]
+exports = ["completion_decisions.py", "driver.py"]
 
 [uses]
-"__init__.py" = ["completion_decisions.py", "native_turn.py"]
-"native.py" = ["__init__.py", "stall_guard.py"]
-"native_turn.py" = ["native_checkpoint.py"]
-"stall_guard.py" = ["native_turn.py"]
+"driver.py" = ["completion_decisions.py"]
 
 [purity]
-"." = "strict"
-"__init__.py" = { mode = "off", why = "the shell that runs the plans in completion_decisions.py against the database and the graph: it flushes the checkpoint, attaches the trace, settles the handoff and applies the lifecycle command inside the database phase; what is left in it is the order of the awaits and the choice to attach a failure report when the aborted turn collected errors" }
+"__init__.py" = "strict"
 "completion_decisions.py" = "strict"
-"native.py" = { mode = "off", why = "the Native graph adapter brackets invoking the graph with reconstruction, tracing and settlement effects" }
-"native_turn.py" = { mode = "off", why = "binds the per-invocation resources and durable stop reader at the hosted graph entry" }
-"native_checkpoint.py" = { mode = "off", why = "joins the checkpoint saver and exact Native verdict writes in the same Postgres transaction" }
-"stall_guard.py" = { mode = "off", why = "owns the async invocation and joins Native stop receipts once the graph unwinds" }

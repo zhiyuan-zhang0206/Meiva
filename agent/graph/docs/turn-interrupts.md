@@ -119,7 +119,7 @@ the turn was unfinished and claim adds no marker. The claim clears the mark, and
 every invocation's input does.
 
 The host reads the verdict when it applies the restart
-(`finish_completed_invocation`: `restart_requested` and not `halted`).
+(the Native session reports `restart_requested` with `halted` clear).
 `apply_hosted_lifecycle` then queues, in the transaction that executes the restart,
 one pending `system_note` (`lifecycle_restart`, the restart's own source) from
 `restart_resume_note(source, message)`: who asked (and the optional explanation from

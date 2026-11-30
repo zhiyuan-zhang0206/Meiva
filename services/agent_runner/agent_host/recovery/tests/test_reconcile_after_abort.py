@@ -10,6 +10,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.db import claim_inbound_batch
 from agent.startup import consume_claimed_inbounds
+from agent.turn.hosted import native_runtime_factory
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine import MachineIdentityReader
@@ -130,8 +131,7 @@ async def test_cold_build_preserves_legacy_claims_without_attempt_evidence(
         home=meiva_home(),
         policy=configured_policy(),
         pool=aops_pool,
-        checkpointer=unusable_saver,
-        graph=Mock(),
+        native_factory=native_runtime_factory(unusable_saver, Mock()),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         db=Database.from_settings(gate=database_gate),
         catalog=model_catalog,

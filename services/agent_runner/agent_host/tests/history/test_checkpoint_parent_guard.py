@@ -15,11 +15,11 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.checkpoint import flush_checkpoint
 from agent.messages.guard import guarded_delta_reducer
-from services.agent_runner.agent_host.daemon import build_checkpointer
-from services.agent_runner.agent_host.pooled_checkpoint import (
+from agent.runtime.native.checkpoint import (
     MissingCheckpointParentError,
     PooledPostgresSaver,
 )
+from services.agent_runner.agent_host.daemon import build_checkpointer
 
 
 def _config(thread: str = "901", namespace: str = "", parent: str | None = None) -> RunnableConfig:

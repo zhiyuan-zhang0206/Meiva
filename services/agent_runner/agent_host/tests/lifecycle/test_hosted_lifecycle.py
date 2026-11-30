@@ -17,6 +17,7 @@ from psycopg_pool import AsyncConnectionPool
 from agent.db import claim_inbound_batch
 from agent.ownership.hosted import admit_hosted_runtime, settle_hosted_runtime
 from agent.ownership.tests.ownership_support import admit_owner, agent_row, insert_lifecycle_command
+from agent.turn.hosted import native_runtime_factory
 from base.agents.context import MeivaContext
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
@@ -116,8 +117,9 @@ async def test_hosted_applies_only_after_continuation_returns(
             home=meiva_home(),
             policy=configured_policy(),
             pool=aops_pool,
-            checkpointer=Mock(),
-            graph=_graph_blocked_until_released(kind, entered, release),
+            native_factory=native_runtime_factory(
+                Mock(), _graph_blocked_until_released(kind, entered, release)
+            ),
             machine=configured_machine(name="claim-test"),
             bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
             db=Database.from_settings(gate=database_gate),
@@ -197,8 +199,7 @@ async def test_hosted_terminate_crash_leaves_no_half_applied_command(
             home=meiva_home(),
             policy=configured_policy(),
             pool=aops_pool,
-            checkpointer=Mock(),
-            graph=graph,
+            native_factory=native_runtime_factory(Mock(), graph),
             machine=configured_machine(name="claim-test"),
             bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
             db=Database.from_settings(gate=database_gate),
@@ -312,8 +313,7 @@ async def test_pending_wake_scan_finds_a_claimed_command_without_pending_rows(
         home=meiva_home(),
         policy=configured_policy(),
         pool=aops_pool,
-        checkpointer=Mock(),
-        graph=Mock(),
+        native_factory=native_runtime_factory(Mock(), Mock()),
         machine=configured_machine(name="claim-test"),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         db=Database.from_settings(gate=database_gate),
@@ -417,8 +417,7 @@ async def _run_terminating_turn(
             home=meiva_home(),
             policy=configured_policy(),
             pool=aops_pool,
-            checkpointer=Mock(),
-            graph=graph,
+            native_factory=native_runtime_factory(Mock(), graph),
             machine=configured_machine(name="claim-test"),
             bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
             db=Database.from_settings(gate=database_gate),

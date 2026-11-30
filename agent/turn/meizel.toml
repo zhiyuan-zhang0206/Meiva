@@ -1,6 +1,7 @@
-exports = ["runloop.py", "trace_checkpoint.py"]
+exports = ["hosted.py", "runloop.py", "trace_checkpoint.py"]
 
 [uses]
+"hosted.py" = ["runloop.py", "trace_checkpoint.py"]
 "runloop.py" = ["failure_decision.py"]
 "tests" = ["failure_decision.py"]
 
