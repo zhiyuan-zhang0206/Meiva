@@ -26,9 +26,25 @@ export type RankedTimelineGroup =
   | {
       readonly kind: "turn";
       readonly members: readonly RankedTimelineItem[];
+      readonly hasDetails: boolean;
       readonly summary: TurnSummary;
       readonly prompt: RankedTimelineItem | null;
     };
+
+function isWorkPlaceholder(item: BackendTimelineItem): boolean {
+  if (item.llmWaiting) return true;
+  if (item.payload.trim() !== "" || item.images?.length || item.files?.length) return false;
+  switch (item.kind) {
+    case "agent_reasoning":
+      return true;
+    case "agent_code":
+      return !item.source;
+    case "code_output":
+      return item.execPending === true;
+    default:
+      return false;
+  }
+}
 
 // meiva:note
 // Group the continuous display stream into maximal secondary TurnBlocks in one
@@ -39,7 +55,7 @@ export function groupTimelineSegments(
   canonicalItems: readonly BackendTimelineItem[],
   compactBuffer: CompactTransitionBuffer | null = null,
   currentItems: readonly BackendTimelineItem[] = canonicalItems,
-  showLocalWork = true,
+  showPendingWork = true,
 ): RankedTimelineGroup[] {
   const ranked: RankedTimelineItem[] = compactBuffer
     ? [
@@ -68,27 +84,27 @@ export function groupTimelineSegments(
   let runStartIndex = 0;
   let prompt: RankedTimelineItem | null = null;
   let workIndex = 0;
+  let afterReply = false;
 
-  const flush = (answer?: BackendTimelineItem): RankedTimelineItem | undefined => {
+  const flush = (answer?: BackendTimelineItem, pending = false): RankedTimelineItem | undefined => {
     const owner = prompt;
     prompt = null;
-    const realDetails = run.some((member) => !member.item.llmWaiting);
-    if (!realDetails && (!showLocalWork || answer !== undefined)) {
+    const hasDetails = run.some(({ item }) => !isWorkPlaceholder(item));
+    if (!hasDetails && (!pending || (run.length === 0 && owner === null))) {
       run = [];
       return answer !== undefined ? (owner ?? undefined) : undefined;
-    }
-    if (run.length === 0) {
-      if (answer !== undefined) return owner ?? undefined;
-      if (showLocalWork && owner !== null) {
-        groups.splice(workIndex, 0, { kind: "turn", members: [], summary: summarizeTurn([]), prompt: owner });
-      }
-      return undefined;
     }
     const details = run.map((member) => member.item);
     let summary = summarizeTurn(details);
     const duration = owner && answer ? measuredWorkDuration([...details, answer]) : null;
     if (duration !== null) summary = { ...summary, settledActiveMs: duration };
-    const group: RankedTimelineGroup = { kind: "turn", members: run, summary, prompt: owner };
+    const members = hasDetails
+      ? run.filter(({ item }) => !isWorkPlaceholder(item) ||
+        (item.kind === "code_output" && item.execStartedAt != null))
+      : run;
+    const group: RankedTimelineGroup = {
+      kind: "turn", members, hasDetails, summary, prompt: owner,
+    };
     groups.splice(owner ? workIndex : runStartIndex, 0, group);
     run = [];
     return undefined;
@@ -106,6 +122,7 @@ export function groupTimelineSegments(
     if (item.kind === "agent_chat") {
       const slot = flush(item);
       groups.push(slot ? { kind: "single", member, slot } : { kind: "single", member });
+      afterReply = true;
       continue;
     }
     if (item.localSend && run.length > 0) {
@@ -114,6 +131,7 @@ export function groupTimelineSegments(
     }
     if (run.length > 0) flush();
     groups.push({ kind: "single", member });
+    afterReply = false;
     const isLiveHumanPrompt =
       item.kind === "inbound_chat" &&
       item.source === "user" &&
@@ -129,6 +147,6 @@ export function groupTimelineSegments(
       workIndex = groups.length;
     }
   }
-  flush();
+  flush(undefined, showPendingWork && !afterReply);
   return groups;
 }
