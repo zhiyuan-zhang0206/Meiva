@@ -20,7 +20,6 @@ async def build_checkpointer(
     stage_timeline: StageTimeline | None = None,
     publish_timeline: PublishTimeline | None = None,
 ) -> AsyncPostgresSaver:
-    """Build the host saver over the workload pool after Gateway migrates the schema."""
     from agent.runtime.native.checkpoint import PooledPostgresSaver
     from agent.startup import (
         wrap_saver_writes_with_loud_failure,

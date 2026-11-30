@@ -3,10 +3,12 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from playwright.sync_api import Request
 
 from base.agents.history.runtime_locators import source_key
 from base.agents.runtime_events.model import key_bytes
 from base.config import settings
+from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
 from scripts.verify.scripted_reply import REPLY_TEXT
 from tests.e2e._credentials import gateway_get, gateway_post
 from tests.e2e.fixture_environment import E2EEnv
@@ -119,3 +121,37 @@ def test_native_timeline_catches_up_when_final_redis_hint_is_lost(
     assert any(
         (item.get("body") or {}).get("text") == "Legacy writer input" for item in tail["items"]
     )
+
+
+@pytest.mark.scenario("tests.e2e.fakes.scenarios.message_flow:build")
+def test_browser_uses_v1_when_timeline_index_is_absent(e2e_env: E2EEnv) -> None:
+    page = e2e_env.page
+    history = f"{e2e_env.gateway_url}/api/agents/{e2e_env.agent_id}/timeline"
+    with psycopg.connect(settings.data_plane.db_url) as conn:
+        _ = conn.execute("DELETE FROM schema_migrations WHERE name=%s", (RUNTIME_TIMELINE_INDEX,))
+        _ = conn.execute("ALTER TABLE agent_runtime_streams RENAME TO fixture_runtime_streams")
+    try:
+        assert gateway_get(history + "/v2", timeout=5).json() == {
+            "route": "legacy",
+            "legacy_route": f"/api/agents/{e2e_env.agent_id}/timeline",
+        }
+        event_streams: list[str] = []
+
+        def collect_stream(request: Request) -> None:
+            if "/api/stream?" in request.url or "/api/system" in request.url:
+                event_streams.append(request.url)
+
+        page.on("request", collect_stream)
+        page.goto(e2e_env.agent_url)
+        page.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=15_000)
+        page.fill('[data-testid="composer-input"]', "What is 1+2?")
+        page.click('[data-testid="composer-send"]')
+        page.wait_for_selector(f"text={REPLY_TEXT}", timeout=45_000)
+        assert REPLY_TEXT in gateway_get(history, timeout=5).text
+        assert event_streams and all("timeline=2" not in stream for stream in event_streams)
+    finally:
+        with psycopg.connect(settings.data_plane.db_url) as conn:
+            _ = conn.execute("ALTER TABLE fixture_runtime_streams RENAME TO agent_runtime_streams")
+            _ = conn.execute(
+                "INSERT INTO schema_migrations(name) VALUES (%s)", (RUNTIME_TIMELINE_INDEX,)
+            )
