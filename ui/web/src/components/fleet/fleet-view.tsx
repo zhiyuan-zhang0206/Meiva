@@ -17,14 +17,14 @@ export function FleetView({ navigate }: { navigate: (href: Route) => void }) {
   const t = useTranslations("fleet");
   const agents = useFleetAgents();
   const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null);
-  const aliveCount = agents.filter((agent) => agent.status !== "terminated").length;
+  const workingCount = agents.filter((agent) => agent.status === "running").length;
 
   return (
     <div className={cn("h-full bg-background text-foreground font-mono", FLEX, FLEX_COL, FLEX_1, MIN_H_0, MIN_W_0)}>
       <header className={cn("shrink-0 items-center gap-2 border-b border-border px-4 py-2 lg:gap-3 lg:px-6 lg:py-3", FLEX)}>
         <h1 className="text-sm font-semibold">{t("title")}</h1>
         <span className="text-[11px] text-muted-foreground tabular-nums lg:text-xs">
-          {t("activeTotal", { active: aliveCount, total: agents.length })}
+          {t("workingTotal", { working: workingCount, total: agents.length })}
         </span>
         <div className="ml-auto">
           <PluginNavIcons location="fleet-toolbar" />

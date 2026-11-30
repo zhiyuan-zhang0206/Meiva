@@ -148,9 +148,9 @@ describe("DisplaySettingsPage", () => {
     expect(screen.getByText("Clock format")).toBeTruthy();
     expect(screen.queryByText("Time display mode")).toBeNull();
     expect(screen.getByText("Date format")).toBeTruthy();
-    expect(screen.getByText("Confirm before terminate")).toBeTruthy();
+    expect(screen.queryByText("Confirm before terminate")).toBeNull();
     expect(screen.getByText("Confirm before restart")).toBeTruthy();
-    expect(screen.getByText("Confirm before force kill")).toBeTruthy();
+    expect(screen.queryByText("Confirm before force kill")).toBeNull();
   });
 
   it("reply suggestions are on by default and the toggle persists the opt-out", async () => {

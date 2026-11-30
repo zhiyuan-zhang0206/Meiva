@@ -224,7 +224,7 @@ export function createApi(http: Http) {
         agents: roster.agents.map(projectAgentStatus), ancestors: roster.ancestors,
       })),
 
-    listAgents: (options: { scope?: "live" | "terminated" | "all"; query?: string; beforeId?: number; limit?: number; signal?: AbortSignal } = {}): Promise<AgentDirectoryPage> => {
+    listAgents: (options: { scope?: "live" | "terminated" | "all"; query?: string; beforeId?: number; limit?: number; displayToUser?: boolean; signal?: AbortSignal } = {}): Promise<AgentDirectoryPage> => {
       return f(listAgentsPath(options), { signal: options.signal }).then(ok<WireAgentDirectoryPage>)
         .then((page) => ({ ...page, agents: page.agents.map(projectAgentStatus) }));
     },

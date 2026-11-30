@@ -8,12 +8,16 @@ import { useApi } from "@/lib/transport/transport-context";
 
 const PAGE_SIZE = 50;
 
-export function useSidebarDirectory(scope: "terminated" | "all", enabled: boolean, query = "") {
+export function useSidebarDirectory(
+  scope: "terminated" | "all",
+  enabled: boolean,
+  { query = "", displayToUser }: { query?: string; displayToUser?: boolean } = {},
+) {
   const api = useApi();
   return useInfiniteQuery<AgentDirectoryPage, Error, InfiniteData<AgentDirectoryPage>, QueryKey, number | null>({
-    queryKey: [...AGENT_DIRECTORY_QUERY_KEY, scope, query, enabled],
+    queryKey: [...AGENT_DIRECTORY_QUERY_KEY, scope, query, displayToUser ?? null],
     queryFn: ({ pageParam, signal }) =>
-      api.listAgents({ scope, query, beforeId: pageParam ?? undefined, limit: PAGE_SIZE, signal }),
+      api.listAgents({ scope, query, displayToUser, beforeId: pageParam ?? undefined, limit: PAGE_SIZE, signal }),
     initialPageParam: null,
     getNextPageParam: (page) => page.next_cursor ?? null,
     enabled,

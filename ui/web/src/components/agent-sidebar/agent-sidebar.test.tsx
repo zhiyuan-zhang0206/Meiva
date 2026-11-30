@@ -183,7 +183,7 @@ describe("SidebarBody empty / tree / spawning placeholder", () => {
 
   it("empty roster → the body says so and offers a full-width create button", async () => {
     wrap(<AgentSidebar {...handlers} />);
-    expect(screen.getByText("No agents to show.")).toBeTruthy();
+    expect(await screen.findByText("No agents to show.")).toBeTruthy();
     // meiva:note
     // The CTA opens the same form as the header's +.
     // meiva:link ui/web/src/docs/frontend-components/frontend-components.md
@@ -226,10 +226,12 @@ describe("SidebarBody empty / tree / spawning placeholder", () => {
 
   it("pendingSpawnCount=2 → renders 2 SpawningRows, quiet by default (no motion)", () => {
     state.pendingSpawnCount = 2;
-    const { container } = wrap(<AgentSidebar {...handlers} />);
-    expect(screen.getAllByTestId("spawning-row").length).toBe(2);
-    expect(container.querySelectorAll(".animate-spin").length).toBe(0);
-    expect(container.querySelectorAll(".animate-pulse").length).toBe(0);
+    wrap(<AgentSidebar {...handlers} />);
+    const placeholders = screen.getAllByTestId("spawning-row");
+    expect(placeholders).toHaveLength(2);
+    for (const row of placeholders) {
+      expect(row.querySelector(".animate-spin, .animate-pulse")).toBeNull();
+    }
   });
 
   it("has pending → activeId masked to null, real rows lose active highlight", () => {
@@ -247,13 +249,13 @@ describe("SidebarBody empty / tree / spawning placeholder", () => {
     expect(Boolean(rowButton(5).closest(".agent-row-pill-active"))).toBe(true);
   });
 
-  it("agent in pendingActions → the row shows its terminating spinner", () => {
+  it("agent in pendingActions → the row shows its restarting spinner", () => {
     state.agents = [makeAgent({ agent_id: 7 })];
-    state.pendingActions = { 7: "terminating" };
+    state.pendingActions = { 7: "restarting" };
     wrap(<AgentSidebar {...handlers} />);
     const spinner = rowItem(7).querySelector(".animate-spin");
     expect(spinner).not.toBeNull();
-    expect(spinner?.getAttribute("class")).toContain("text-destructive");
+    expect(spinner?.getAttribute("class")).toContain("text-muted-foreground");
   });
 });
 
@@ -278,14 +280,6 @@ describe("handleSelect and lifecycle forwarding", () => {
     expect(useStore.getState().mobileSidebarOpen).toBe(false);
   });
 
-  it("row menu Terminate → onTerminate prop called with the agent id", async () => {
-    state.agents = [makeAgent({ agent_id: 4 })];
-    wrap(<AgentSidebar {...handlers} />);
-    openRowMenu(4);
-    fireEvent.click(await screen.findByText("Terminate"));
-    expect(handlers.onTerminate).toHaveBeenCalledWith(4);
-  });
-
   it("row menu Restart fires one click with the fixed message → onRestart, and Fork → onFork with no prompt", async () => {
     state.agents = [makeAgent({ agent_id: 4 })];
     wrap(<AgentSidebar {...handlers} />);
@@ -295,16 +289,6 @@ describe("handleSelect and lifecycle forwarding", () => {
     openRowMenu(4);
     fireEvent.click(await screen.findByText("Fork"));
     expect(handlers.onFork).toHaveBeenCalledWith(4, undefined);
-  });
-
-  it("row menu Resurrect on a terminated row → onResurrect with no prompt", async () => {
-    state.showAll = true;
-    state.agents = [makeAgent({ agent_id: 4, status: "terminated" })];
-    wrap(<AgentSidebar {...handlers} />);
-    await screen.findByText("#4");
-    openRowMenu(4);
-    fireEvent.click(await screen.findByText("Resurrect"));
-    expect(handlers.onResurrect).toHaveBeenCalledWith(4, undefined);
   });
 
   it("rename in place → transport.patchAgentLabel(id, label) called", async () => {

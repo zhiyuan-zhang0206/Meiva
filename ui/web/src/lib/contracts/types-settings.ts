@@ -50,9 +50,7 @@ export const USER_SETTING_DEFAULTS: Record<string, unknown> = {
 
   "display.theme_pack": null,
 
-  "behavior.confirm_terminate": true,
   "behavior.confirm_restart": true,
-  "behavior.confirm_force_kill": true,
 
   "behavior.replySuggestions": true,
   "behavior.spawn_model": null,

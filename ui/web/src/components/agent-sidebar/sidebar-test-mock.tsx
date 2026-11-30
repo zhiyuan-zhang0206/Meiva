@@ -64,7 +64,7 @@ export const NARROW_MEDIA = {
 export const state = {
   agents: [] as AgentRow[],
   activeId: null as number | null,
-  pendingActions: {} as Record<number, "restarting" | "terminating" | "resurrecting">,
+  pendingActions: {} as Record<number, "restarting" | "compacting">,
   pendingSpawnCount: 0,
   isLoading: false,
   mobileSidebarOpen: false,
@@ -205,9 +205,7 @@ function lineageOf(agents: readonly AgentRow[]): AgentLineage[] {
 
 const handlerFns = {
   onSpawn: vi.fn(),
-  onTerminate: vi.fn(),
   onRestart: vi.fn(),
-  onResurrect: vi.fn(),
   onFork: vi.fn(),
   onCompact: vi.fn(),
   onRename: vi.fn(),
@@ -238,7 +236,7 @@ export const handlers = new Proxy(handlerFns, {
 }) as typeof handlerFns & {
   agents: AgentRow[];
   ancestors: AgentLineage[];
-  pendingActions: Record<number, "restarting" | "terminating" | "resurrecting">;
+  pendingActions: Record<number, "restarting" | "compacting">;
   pendingSpawnCount: number;
   isLoading: boolean;
 };
@@ -246,10 +244,11 @@ export const handlers = new Proxy(handlerFns, {
 export function resetSidebarTestState(): void {
   resetTransport();
   transport.patchAgentLabel.mockResolvedValue(undefined);
-  transport.listAgents.mockImplementation(({ scope, query } = {}) =>
+  transport.listAgents.mockImplementation(({ scope, query, displayToUser } = {}) =>
     Promise.resolve({
       agents: state.agents
         .filter((agent) => scope === "all" || agent.status === "terminated")
+        .filter((agent) => displayToUser === undefined || (agent.display_to_user !== false) === displayToUser)
         .filter((agent) => !query || (agent.label ?? "").toLowerCase().includes(query.toLowerCase()) ||
           query.replace(/^#/, "") === String(agent.agent_id))
         .sort((a, b) => b.agent_id - a.agent_id),

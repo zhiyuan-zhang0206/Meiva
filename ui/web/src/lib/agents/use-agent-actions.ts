@@ -16,16 +16,14 @@ import { track } from "../telemetry/telemetry";
 import { ApiError } from "../transport/api";
 import { useApi } from "../transport/transport-context";
 
-export type PendingAction = "restarting" | "terminating" | "resurrecting" | "compacting";
+export type PendingAction = "restarting" | "compacting";
 
 export interface AgentActions {
   pendingActions: Record<number, PendingAction>;
   pendingSpawnCount: number;
   spawn: (machine?: string, model?: string, reasoning_effort?: string, harness?: Harness) => Promise<number | null>;
   fork: (sourceId: number, prompt?: string) => Promise<number | null>;
-  terminate: (id: number, force?: boolean) => Promise<void>;
   restart: (id: number, message: string) => Promise<void>;
-  resurrect: (id: number, prompt?: string) => Promise<void>;
   compact: (id: number) => Promise<void>;
 }
 
@@ -142,34 +140,11 @@ export function useAgentActions(
     },
   });
 
-  const terminateMutation = useMutation({
-    mutationFn: ({ id, force }: { id: number; force: boolean }) =>
-      client.terminateAgent(id, force),
-    onSuccess: (data) => {
-      // meiva:note
-      // Acceptance is not observed exit; lifecycle rows remain read-model-owned.
-      const messages = {
-        enqueued: "Termination requested",
-        already_terminated: "Already terminated",
-      };
-      useStore.getState().showToast(messages[data.status]);
-      track("terminate");
-    },
-    onError: (e: unknown) => showError(`Terminate failed: ${errMsg(e)}`),
-  });
-
   const restartMutation = useMutation({
     mutationFn: ({ id, message }: { id: number; message: string }) =>
       client.restartAgent(id, { message }),
     onSuccess: () => track("restart"),
     onError: (e: unknown) => showError(`Restart failed: ${errMsg(e)}`),
-  });
-
-  const resurrectMutation = useMutation({
-    mutationFn: ({ id, prompt }: { id: number; prompt?: string }) =>
-      client.resurrectAgent(id, prompt),
-    onSuccess: (_data, { id }) => { track("resurrect"); void queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY }); void queryClient.invalidateQueries({ queryKey: [...AGENT_DETAIL_QUERY_KEY, id] }); },
-    onError: (e: unknown) => showError(`Resurrect failed: ${errMsg(e)}`),
   });
 
   const compactMutation = useMutation({
@@ -182,26 +157,16 @@ export function useAgentActions(
 
   const pendingActions = useMemo<Record<number, PendingAction>>(() => {
     const out: Record<number, PendingAction> = {};
-    if (terminateMutation.isPending) {
-      out[terminateMutation.variables.id] = "terminating";
-    }
     if (restartMutation.isPending) {
       out[restartMutation.variables.id] = "restarting";
-    }
-    if (resurrectMutation.isPending) {
-      out[resurrectMutation.variables.id] = "resurrecting";
     }
     if (compactMutation.isPending) {
       out[compactMutation.variables.id] = "compacting";
     }
     return out;
   }, [
-    terminateMutation.isPending,
-    terminateMutation.variables,
     restartMutation.isPending,
     restartMutation.variables,
-    resurrectMutation.isPending,
-    resurrectMutation.variables,
     compactMutation.isPending,
     compactMutation.variables,
   ]);
@@ -336,29 +301,6 @@ export function useAgentActions(
     [forkMutation, setActiveId, markSpawnPending, queryClient, client],
   );
 
-  const terminate = useCallback(
-    async (id: number, force = false) => {
-      const prev = useStore.getState().activeId;
-      if (prev === id) {
-        const list =
-          queryClient.getQueryData<AgentRoster>(AGENTS_QUERY_KEY)?.agents ?? [];
-        const idx = list.findIndex((a) => a.agent_id === id);
-        const neighbors = [
-          ...list.slice(idx + 1),
-          ...list.slice(0, idx),
-        ];
-        const next = neighbors.find((a) => a.status !== "terminated");
-        if (next) setActiveId(next.agent_id);
-      }
-      try {
-        await terminateMutation.mutateAsync({ id, force });
-      } catch {
-        return;
-      }
-    },
-    [terminateMutation, queryClient, setActiveId],
-  );
-
   const restart = useCallback(
     async (id: number, message: string) => {
       try {
@@ -368,17 +310,6 @@ export function useAgentActions(
       }
     },
     [restartMutation],
-  );
-
-  const resurrect = useCallback(
-    async (id: number, prompt?: string) => {
-      try {
-        await resurrectMutation.mutateAsync({ id, prompt });
-      } catch {
-        return;
-      }
-    },
-    [resurrectMutation],
   );
 
   const compact = useCallback(
@@ -397,9 +328,7 @@ export function useAgentActions(
     pendingSpawnCount,
     spawn,
     fork,
-    terminate,
     restart,
-    resurrect,
     compact,
   };
 }

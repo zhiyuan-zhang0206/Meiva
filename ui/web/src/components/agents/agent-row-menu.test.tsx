@@ -6,7 +6,6 @@ import type { AgentRow as AgentRowType } from "@/lib/contracts/types";
 
 import { AgentRow } from "./agent-row";
 import { NonceProvider } from "@/lib/auth/nonce-context";
-import { fakeBrowser, type FakeBrowser } from "@/lib/browser/testing";
 import { renderWithBrowser as rtlRender } from "@/test-support/render";
 import { WallClockProvider } from "@/lib/transport/transport-context";
 import { resetTransport, transport } from "@/test-support/fake-api";
@@ -31,23 +30,7 @@ beforeAll(() => {
   Element.prototype.scrollIntoView = () => undefined;
 });
 
-// meiva:note
-// The row asks the page before it ends a session or kills an agent; the answer is a value here
-// (`answerConfirm`), and `page.actions.confirmed` is what it asked, in order.
-function render(ui: React.ReactElement, page: FakeBrowser = fakeBrowser()) {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  const result = rtlRender(
-    <WallClockProvider wallNow={() => Date.now()}>
-      <QueryClientProvider client={qc}>{ui}</QueryClientProvider>
-    </WallClockProvider>,
-    { browser: page },
-  );
-  return { ...result, page };
-}
-
-function renderWithSettings(ui: React.ReactElement, settings: Record<string, unknown>) {
+function render(ui: React.ReactElement, settings: Record<string, unknown> = {}) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -85,17 +68,14 @@ const baseProps = {
   active: false,
   pending: undefined,
   onSelect: noop,
-  onTerminate: noop,
-  onForceKill: noop,
   onRestart: noop,
-  onResurrect: noop,
   onFork: noop,
   onRename: noop,
   onCompact: noop,
 };
 
 it("keeps time off the row even when an older client saved a time display mode", () => {
-  const { getByRole } = renderWithSettings(
+  const { getByRole } = render(
     <AgentRow {...baseProps} agent={ag(1, { status: "idling" })} label="Draft review" depth={0} ancestorsIsLast={[]} />,
     { "display.time_mode": "spawned" },
   );
@@ -177,20 +157,6 @@ describe("AgentRow right-click context menu", () => {
     });
   });
 
-  it("alive agent: menu shows Restart / Terminate / Fork / Fork with prompt / Kill", () => {
-    const { container } = render(
-      <AgentRow {...baseProps} agent={ag(1)} depth={0} ancestorsIsLast={[]} />,
-    );
-    openMenu(container.querySelector("li")!);
-    expect(screen.getByText("Restart")).toBeTruthy();
-    expect(screen.getByText("Terminate")).toBeTruthy();
-    expect(screen.getByText("Fork")).toBeTruthy();
-    expect(screen.getByText("Fork with prompt…")).toBeTruthy();
-    expect(screen.getByText("Kill")).toBeTruthy();
-    expect(screen.queryByText("Resurrect")).toBeNull();
-    expect(screen.queryByText("End external takeover session")).toBeNull();
-  });
-
   it.each(["meiva", "claude_code", "codex"] as const)("offers native compaction, restart, and fork only on Meiva (%s)", (harness) => {
     const { container } = render(
       <AgentRow {...baseProps} agent={ag(1, { harness })} depth={0} ancestorsIsLast={[]} />,
@@ -201,8 +167,6 @@ describe("AgentRow right-click context menu", () => {
     expect(screen.queryByText("Restart") !== null).toBe(isNative);
     expect(screen.queryByText("Fork") !== null).toBe(isNative);
     expect(screen.queryByText("Fork with prompt…") !== null).toBe(isNative);
-    expect(screen.getByText("Terminate")).toBeTruthy();
-    expect(screen.getByText("Kill")).toBeTruthy();
   });
 
   it("restarts an external harness only while idle, the gateway's rule for a restart that acts at once", () => {
@@ -213,73 +177,31 @@ describe("AgentRow right-click context menu", () => {
     expect(screen.getByText("Restart")).toBeTruthy();
   });
 
-  it("terminated agent: menu shows Resurrect + Resurrect with prompt, no Fork / Kill", () => {
-    const dead: AgentRowType = { ...ag(2), status: "terminated" };
-    const { container } = render(
-      <AgentRow {...baseProps} agent={dead} depth={0} ancestorsIsLast={[]} />,
-    );
-    openMenu(container.querySelector("li")!);
-    expect(screen.getByText("Resurrect")).toBeTruthy();
-    expect(screen.getByText("Resurrect with prompt…")).toBeTruthy();
-    expect(screen.queryByText("Kill")).toBeNull();
-    expect(screen.queryByText("Fork")).toBeNull();
-  });
+  it.each(["running", "idling"] as const)(
+    "offers native lifecycle and fork actions for a %s row",
+    (status) => {
+      const { container } = render(
+        <AgentRow {...baseProps} agent={ag(2, { status })} depth={0} ancestorsIsLast={[]} />,
+      );
+      openMenu(container.querySelector("li")!);
+      expect(screen.getAllByRole("menuitem").map((item) => item.textContent.trim())).toEqual([
+        "Rename", "Restart", "Compact", "Fork", "Fork with prompt…",
+      ]);
+    },
+  );
 
-  it("Kill calls onForceKill only after the confirm is accepted", () => {
-    const onForceKill = vi.fn();
-    const page = fakeBrowser();
-    page.answerConfirm(true);
-    const { container } = render(
-      <AgentRow
-        {...baseProps}
-        onForceKill={onForceKill}
-        agent={ag(1)}
-        depth={0}
-        ancestorsIsLast={[]}
-      />,
-      page,
-    );
-    openMenu(container.querySelector("li")!);
-    fireEvent.click(screen.getByText("Kill"));
-    expect(page.actions.confirmed).toHaveLength(1);
-    expect(onForceKill).toHaveBeenCalledOnce();
-  });
-
-  it("Kill does nothing when the confirm is dismissed", () => {
-    const onForceKill = vi.fn();
-    const page = fakeBrowser();
-    page.answerConfirm(false);
-    const { container } = render(
-      <AgentRow
-        {...baseProps}
-        onForceKill={onForceKill}
-        agent={ag(1)}
-        depth={0}
-        ancestorsIsLast={[]}
-      />,
-      page,
-    );
-    openMenu(container.querySelector("li")!);
-    fireEvent.click(screen.getByText("Kill"));
-    expect(page.actions.confirmed).toHaveLength(1);
-    expect(onForceKill).not.toHaveBeenCalled();
-  });
-
-  it("Terminate menu item calls onTerminate (graceful)", () => {
-    const onTerminate = vi.fn();
-    const { container } = render(
-      <AgentRow
-        {...baseProps}
-        onTerminate={onTerminate}
-        agent={ag(1)}
-        depth={0}
-        ancestorsIsLast={[]}
-      />,
-    );
-    openMenu(container.querySelector("li")!);
-    fireEvent.click(screen.getByText("Terminate"));
-    expect(onTerminate).toHaveBeenCalledOnce();
-  });
+  it.each(["meiva", "claude_code", "codex", "antigravity"] as const)(
+    "offers only supported actions for a historical %s row",
+    (harness) => {
+      const { container } = render(
+        <AgentRow {...baseProps} agent={ag(2, { harness, status: "terminated" })} depth={0} ancestorsIsLast={[]} />,
+      );
+      openMenu(container.querySelector("li")!);
+      expect(screen.getAllByRole("menuitem").map((item) => item.textContent.trim())).toEqual(
+        harness === "meiva" ? ["Rename", "Fork", "Fork with prompt…"] : ["Rename"],
+      );
+    },
+  );
 
   it("quick Fork calls onFork with no prompt (undefined)", () => {
     const onFork = vi.fn();

@@ -1,7 +1,7 @@
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 
-import type { MeivaWorker } from "@/lib/contracts/types";
+import { displayAgentStatus, type MeivaWorker } from "@/lib/contracts/types";
 import { formatRelative } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
 import { harnessLabel } from "@/lib/harness/harness";
@@ -14,8 +14,8 @@ export function MeivaWorkerRow({ worker, now, onNavigate }: {
   onNavigate?: () => void;
 }) {
   const t = useTranslations("agentRow");
-  const status = t(worker.status === "running" ? "statusWorking"
-    : worker.status === "idling" ? "statusIdling" : "statusTerminated");
+  const working = displayAgentStatus(worker.status) === "running";
+  const status = t(working ? "statusWorking" : "statusIdling");
   const label = worker.label ? `#${worker.id} · ${worker.label}` : `#${worker.id}`;
   return (
     <li>
@@ -35,7 +35,7 @@ export function MeivaWorkerRow({ worker, now, onNavigate }: {
           aria-label={status}
           title={status}
           className={cn("size-1.5 shrink-0 rounded-full",
-            worker.status === "running" ? "bg-sky-500" : "bg-muted-foreground/50")}
+            working ? "bg-sky-500" : "bg-muted-foreground/50")}
         />
         <span className={cn(MIN_W_0, FLEX_1)}>
           <span className="block truncate text-xs font-medium">{label}</span>

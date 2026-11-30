@@ -12,9 +12,10 @@ import Link from "next/link";
 
 import { Metric, Section } from "@/components/inspector/inspector-section";
 import { useAgentRoster } from "@/lib/agents/use-agents";
-import type {
-  AgentInspectLive,
-  InspectorScheduleInfo,
+import {
+  displayAgentStatus,
+  type AgentInspectLive,
+  type InspectorScheduleInfo,
 } from "@/lib/contracts/types";
 import { formatRelative } from "@/lib/format/time";
 import { useNow } from "@/lib/format/now/use-now";
@@ -186,18 +187,6 @@ export function ConfigOverlaySection({ inspect }: { inspect: AgentInspectLive })
   );
 }
 
-// meiva:note
-// The values are keys of the agent-row catalog this section renders with, so the table is checked
-// against that catalog instead of cast at the call site.
-// meiva:link ui/web/src/docs/frontend-components/inspector/inspector.md
-type AgentRowKey = Parameters<ReturnType<typeof useTranslations<"agentRow">>>[0];
-
-const STATUS_LABEL_KEY: Readonly<Record<string, AgentRowKey | undefined>> = {
-  running: "statusRunning",
-  idling: "statusIdling",
-  terminated: "statusTerminated",
-};
-
 export function LivenessSection({
   agentId,
   inspect,
@@ -228,8 +217,6 @@ export function LivenessSection({
   const tStatus = useTranslations("agentRow");
   const now = useNow(1_000, useWallNow());
   const { formatAbsolute } = useTimeFormat();
-  const status = inspect?.status;
-  const statusKey = status !== undefined ? STATUS_LABEL_KEY[status] : undefined;
   return (
     <Section
       icon={<HeartPulse className={cn("size-3", offline && "text-destructive")} />}
@@ -257,7 +244,7 @@ export function LivenessSection({
           <Metric label={t("metricMachine")} value={inspect.machine} />
           <Metric
             label={t("metricStatus")}
-            value={statusKey ? tStatus(statusKey) : inspect.status}
+            value={tStatus(displayAgentStatus(inspect.status) === "running" ? "statusWorking" : "statusIdling")}
           />
         </div>
       )}

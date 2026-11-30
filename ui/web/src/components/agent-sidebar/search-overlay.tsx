@@ -38,7 +38,7 @@ export function SearchOverlay({
     return () => clearTimeout(timer);
   }, [open, query]);
   const searching = open && query !== "" && query === settledQuery;
-  const directory = useSidebarDirectory("all", searching, settledQuery);
+  const directory = useSidebarDirectory("all", searching, { query: settledQuery });
 
   // Esc closes the overlay.
   useEffect(() => {
@@ -54,7 +54,7 @@ export function SearchOverlay({
 
   const results = query
     ? (searching ? directory.data?.pages.flatMap((page) => page.agents) ?? [] : [])
-    : agents.filter((agent) => agent.display_to_user !== false && agent.status !== "terminated")
+    : agents.filter((agent) => agent.display_to_user !== false)
       .sort((a, b) => b.agent_id - a.agent_id);
   const reportNoMatch = results.length === 0 && (!query || (searching && directory.isSuccess));
 

@@ -34,27 +34,32 @@ describe("Show all agents", () => {
       makeAgent({ agent_id: 2, spawner: "agent:1", status: "terminated" }),
       makeAgent({ agent_id: 3, spawner: "agent:2", display_to_user: false, label: "Hidden reviewer" }),
       makeAgent({ agent_id: 4, spawner: "agent:3" }),
+      makeAgent({ agent_id: 5, status: "terminated", display_to_user: false }),
     ];
   });
 
-  it("keeps the default tree quiet and preserves the nearest visible ancestor", () => {
+  it("shows visible historical rows and skips hidden ancestors", async () => {
     wrap(<AgentSidebar {...handlers} />);
     expect(showAllButton().getAttribute("aria-pressed")).toBe("false");
     expect(showAllButton().getAttribute("title")).toBe("Show all agents");
-    expect(rowOrder()).toEqual(["1", "4"]);
-    expect(treeGuideDepths(4)).toEqual([0]);
-    expect(screen.queryByRole("button", { name: /^Hidden/ })).toBeNull();
-    expect(transport.listAgents).not.toHaveBeenCalled();
+    await screen.findByText("#2");
+    expect(rowOrder()).toEqual(["1", "2", "4"]);
+    expect(treeGuideDepths(4)).toEqual([0, 1]);
+    expect(queryRow(3)).toBeNull();
+    expect(queryRow(5)).toBeNull();
+    expect(transport.listAgents).toHaveBeenCalledWith(expect.objectContaining({
+      scope: "terminated", displayToUser: true, limit: 50,
+    }));
   });
 
   it("persists both toggle states and restores full lineage in the same list", async () => {
     wrap(<AgentSidebar {...handlers} />);
     fireEvent.click(showAllButton());
-    await screen.findByText("#2");
+    await screen.findByText("#5");
     expect(transport.putSetting).toHaveBeenCalledWith("display.show_terminated", true);
     expect(showAllButton().getAttribute("aria-pressed")).toBe("true");
     expect(showAllButton().getAttribute("title")).toBe("Hide hidden agents");
-    expect(rowOrder()).toEqual(["1", "2", "3", "4"]);
+    expect(rowOrder()).toEqual(["5", "1", "2", "3", "4"]);
     expect(treeGuideDepths(2)).toEqual([0]);
     expect(treeGuideDepths(4)).toEqual([0, 1, 2]);
     expect(rowItem(1).parentElement).toBe(rowItem(2).parentElement);
@@ -62,7 +67,7 @@ describe("Show all agents", () => {
     expect(screen.queryByRole("button", { name: /^Hidden/ })).toBeNull();
 
     fireEvent.click(showAllButton());
-    await waitFor(() => expect(rowOrder()).toEqual(["1", "4"]));
+    await waitFor(() => expect(rowOrder()).toEqual(["1", "2", "4"]));
     expect(transport.putSetting).toHaveBeenLastCalledWith("display.show_terminated", false);
   });
 
@@ -114,7 +119,7 @@ describe("Show all agents", () => {
 
   it.each([
     ["hidden reviewer", 3],
-    ["#2", 2],
+    ["#5", 5],
   ])("searches the full directory for %s with the toggle off", async (query, id) => {
     wrap(<AgentSidebar {...handlers} />);
     fireEvent.click(screen.getByLabelText("Search agents"));

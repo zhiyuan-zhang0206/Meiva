@@ -231,24 +231,10 @@ export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general"
       <SettingsSection id="display-confirmations" title="Confirmations">
         <ToggleRow
           icon={AlertTriangle}
-          label="Confirm before terminate"
-          description="Show a confirmation dialog when terminating an agent"
-          value={settings["behavior.confirm_terminate"] === true}
-          onChange={(v) => setSetting("behavior.confirm_terminate", v)}
-        />
-        <ToggleRow
-          icon={AlertTriangle}
           label="Confirm before restart"
           description="Show a confirmation dialog when restarting an agent"
           value={settings["behavior.confirm_restart"] === true}
           onChange={(v) => setSetting("behavior.confirm_restart", v)}
-        />
-        <ToggleRow
-          icon={AlertTriangle}
-          label="Confirm before force kill"
-          description="Show a confirmation dialog when force-killing (kill / SIGKILL) an agent"
-          value={settings["behavior.confirm_force_kill"] === true}
-          onChange={(v) => setSetting("behavior.confirm_force_kill", v)}
         />
       </SettingsSection>
       )}

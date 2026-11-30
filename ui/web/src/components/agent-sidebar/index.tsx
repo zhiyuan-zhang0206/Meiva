@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, PanelLeft, Search, X } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { useApi } from "@/lib/transport/transport-context";
 import { useBreakpoint } from "@/lib/layout/breakpoint";
@@ -14,7 +14,10 @@ import { useSidebarCollapsed } from "@/lib/agents/sidebar";
 import { useStore } from "@/lib/state/store";
 import { useUserSettings } from "@/lib/state/use-user-settings";
 
+import type { AgentRow } from "@/lib/contracts/types";
+
 import { SidebarBody } from "./body";
+import { useSidebarDirectory } from "./directory";
 import { SidebarFooter } from "./footer";
 import { SidebarHeader } from "./header";
 import { SearchOverlay } from "./search-overlay";
@@ -45,7 +48,6 @@ export function AgentSidebar(props: Props) {
   const onToggleShowAll = () => setSetting("display.show_terminated", !showAll);
   const queryClient = useQueryClient();
 
-  // -- Read UI state from the store --
   const activeId = useStore((s) => s.activeId);
   const setActiveId = useStore((s) => s.setActiveId);
   const mobileSidebarOpen = useStore((s) => s.mobileSidebarOpen);
@@ -58,6 +60,26 @@ export function AgentSidebar(props: Props) {
   const closeSearch = useCallback(() => setSearchOpen(false), []);
 
   const { agents, pendingActions, pendingSpawnCount } = props;
+
+  const sidebarOpen = isNarrow ? mobileSidebarOpen : !collapsed;
+  // meiva:note
+  // The roster endpoint omits legacy rows. Load their cards in bounded pages
+  // until the gateway roster is visibility-based.
+  // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
+  const directory = useSidebarDirectory(
+    "terminated",
+    !props.isLoading && (sidebarOpen || searchOpen),
+    { displayToUser: showAll ? undefined : true },
+  );
+  const pages = directory.data?.pages;
+  const sidebarAgents = useMemo(() => {
+    const cards = new Map<number, AgentRow>();
+    for (const page of pages ?? []) {
+      for (const agent of page.agents) cards.set(agent.agent_id, agent);
+    }
+    for (const agent of agents) cards.set(agent.agent_id, agent);
+    return [...cards.values()];
+  }, [agents, pages]);
 
   // Mobile: auto-close the drawer after selecting an agent.
   const handleSelect = useCallback(
@@ -112,16 +134,15 @@ export function AgentSidebar(props: Props) {
     <>
       {!isNarrow ? (
       <DesktopSidebar
-        agents={agents}
+        agents={sidebarAgents}
         ancestors={props.ancestors}
+        directory={directory}
         activeId={activeId}
         onSelect={handleSelect}
         onInspect={onInspect}
         onVisibility={onVisibility}
         onSpawn={props.onSpawn}
-        onTerminate={props.onTerminate}
         onRestart={props.onRestart}
-        onResurrect={props.onResurrect}
         onFork={props.onFork}
         onCompact={props.onCompact}
         pendingActions={pendingActions}
@@ -136,16 +157,15 @@ export function AgentSidebar(props: Props) {
       />
       ) : (
       <MobileSidebar
-        agents={agents}
+        agents={sidebarAgents}
         ancestors={props.ancestors}
+        directory={directory}
         activeId={activeId}
         onSelect={handleSelect}
         onInspect={onInspect}
         onVisibility={onVisibility}
         onSpawn={props.onSpawn}
-        onTerminate={props.onTerminate}
         onRestart={props.onRestart}
-        onResurrect={props.onResurrect}
         onFork={props.onFork}
         onCompact={props.onCompact}
         pendingActions={pendingActions}
@@ -164,7 +184,7 @@ export function AgentSidebar(props: Props) {
         onClose={closeSearch}
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
-        agents={agents}
+        agents={sidebarAgents}
         onSelect={handleSelect}
       />
     </>

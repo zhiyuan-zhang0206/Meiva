@@ -204,30 +204,10 @@ describe("write endpoints", () => {
     expect(keyOf(request)).toBeUndefined();
   });
 
-  it("terminateAgent POSTs /api/agents/{id}/terminate", async () => {
-    await api().terminateAgent(42);
-    const [request] = requests();
-    expect([request.method, request.path, request.body]).toEqual(["POST", "/api/agents/42/terminate", ""]);
-  });
-
-  it("terminateAgent(id, true) POSTs JSON {force:true} for force kill", async () => {
-    await api().terminateAgent(42, true);
-    const [request] = requests();
-    expect([request.method, request.path]).toEqual(["POST", "/api/agents/42/terminate"]);
-    expect(json(request)).toEqual({ force: true });
-  });
-
   it("restartAgent POSTs /api/agents/{id}/restart", async () => {
     await api().restartAgent(99, { message: "restarting agent" });
     expect([requests()[0].method, requests()[0].path]).toEqual(["POST", "/api/agents/99/restart"]);
     expect(json(requests()[0])).toEqual({ message: "restarting agent" });
-  });
-
-  it("resurrectAgent POSTs JSON {prompt} to /api/agents/{id}/resurrect", async () => {
-    await api().resurrectAgent(7, "wake up and resume");
-    const [request] = requests();
-    expect([request.method, request.path]).toEqual(["POST", "/api/agents/7/resurrect"]);
-    expect(json(request)).toEqual({ prompt: "wake up and resume" });
   });
 
   it("updates visibility with a boolean PATCH and returns the effective value", async () => {

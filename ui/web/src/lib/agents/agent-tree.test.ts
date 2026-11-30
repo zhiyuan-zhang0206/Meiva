@@ -297,208 +297,26 @@ describe("buildAgentTree ID-sort stability (RCS: no resort on state change)", ()
 });
 
 
-describe("buildAgentTree hideTerminated", () => {
-  it("re-parents child to grandparent when parent is terminated (single level)", () => {
-    // 1(alive) → 2(terminated) → 3(alive)
-    // When hideTerminated: expect 1 → 3
-    const roots = buildAgentTree(
-      [ag(1, "user"), ag(2, "agent:1", "terminated"), ag(3, "agent:2")],
-      { hideTerminated: true },
-    );
-    expect(roots).toHaveLength(1);
-    expect(roots[0].agent.agent_id).toBe(1);
-    expect(roots[0].children).toHaveLength(1);
-    expect(roots[0].children[0].agent.agent_id).toBe(3);
-    expect(roots[0].children[0].children).toEqual([]);
+describe("buildAgentTree with ancestor links", () => {
+  it("attaches a visible descendant to its nearest visible ancestor", () => {
+    const parent = ag(228, "user", "idling");
+    const middle = ag(240, "agent:228", "terminated");
+    const child = ag(312, "agent:240", "idling");
+
+    const roots = buildAgentTree([parent, child], { ancestors: [middle] });
+
+    expect(roots.map((root) => root.agent.agent_id)).toEqual([228]);
+    expect(roots[0].children.map((node) => node.agent.agent_id)).toEqual([312]);
   });
 
-  it("collapses multi-level terminated chain (recursive re-parenting)", () => {
-    // 1(alive) → 2(terminated) → 3(terminated) → 4(alive)
-    // When hideTerminated: expect 1 → 4
-    const roots = buildAgentTree(
-      [
-        ag(1, "user"),
-        ag(2, "agent:1", "terminated"),
-        ag(3, "agent:2", "terminated"),
-        ag(4, "agent:3"),
-      ],
-      { hideTerminated: true },
-    );
-    expect(roots).toHaveLength(1);
-    expect(roots[0].agent.agent_id).toBe(1);
-    expect(roots[0].children).toHaveLength(1);
-    expect(roots[0].children[0].agent.agent_id).toBe(4);
-  });
-
-  it("drops terminated leaf nodes (no children to re-parent)", () => {
-    // 1(alive) → 2(terminated, leaf)
-    const roots = buildAgentTree(
-      [ag(1, "user"), ag(2, "agent:1", "terminated")],
-      { hideTerminated: true },
-    );
-    expect(roots).toHaveLength(1);
-    expect(roots[0].agent.agent_id).toBe(1);
-    expect(roots[0].children).toEqual([]);
-  });
-
-  it("re-parents multiple children of a terminated node", () => {
-    // 1(alive) → 2(terminated) → 3(alive), 4(alive)
-    // When hideTerminated: expect 1 → 4, 3
-    const roots = buildAgentTree(
-      [
-        ag(1, "user"),
-        ag(2, "agent:1", "terminated"),
-        ag(3, "agent:2"),
-        ag(4, "agent:2"),
-      ],
-      { hideTerminated: true },
-    );
-    expect(roots).toHaveLength(1);
-    expect(roots[0].agent.agent_id).toBe(1);
-    expect(roots[0].children.map((c) => c.agent.agent_id)).toEqual([4, 3]);
-  });
-
-  it("re-parents to root when top-level parent is terminated", () => {
-    // 1(terminated, spawned by user) → 2(alive)
-    // When hideTerminated: 2 becomes a root
-    const roots = buildAgentTree(
-      [ag(1, "user", "terminated"), ag(2, "agent:1")],
-      { hideTerminated: true },
-    );
-    expect(roots).toHaveLength(1);
-    expect(roots[0].agent.agent_id).toBe(2);
-    expect(roots[0].children).toEqual([]);
-  });
-
-  it("keeps alive siblings alongside re-parented children (mixed status)", () => {
-    // 1(alive) → 2(terminated) → 3(alive), AND 1 → 5(alive)
-    // When hideTerminated: expect 1 → 5, 3 (sorted by id)
-    const roots = buildAgentTree(
-      [
-        ag(1, "user"),
-        ag(2, "agent:1", "terminated"),
-        ag(3, "agent:2"),
-        ag(5, "agent:1"),
-      ],
-      { hideTerminated: true },
-    );
-    expect(roots).toHaveLength(1);
-    expect(roots[0].agent.agent_id).toBe(1);
-    expect(roots[0].children.map((c) => c.agent.agent_id)).toEqual([5, 3]);
-  });
-
-  it("isLast recalculated correctly after re-parenting", () => {
-    // 1(alive) → 2(terminated) → 3(alive), AND 1 → 4(alive)
-    // After re-parenting: 1 → 4, 3. 3 should be isLast=true.
-    const roots = buildAgentTree(
-      [
-        ag(1, "user"),
-        ag(2, "agent:1", "terminated"),
-        ag(3, "agent:2"),
-        ag(4, "agent:1"),
-      ],
-      { hideTerminated: true },
-    );
-    expect(roots[0].children.map((c) => c.agent.agent_id)).toEqual([4, 3]);
-    expect(roots[0].children.map((c) => c.isLast)).toEqual([false, true]);
-  });
-
-  it("hideTerminated=false preserves original behavior (terminated stay in tree)", () => {
-    // Same as the existing test: terminated agent stays in tree
-    const roots = buildAgentTree(
-      [ag(1, "user"), ag(2, "agent:1", "terminated"), ag(3, "agent:1")],
-      { hideTerminated: false },
-    );
-    expect(roots).toHaveLength(1);
-    expect(roots[0].children.map((c) => c.agent.agent_id)).toEqual([3, 2]);
-    expect(roots[0].children[1].agent.status).toBe("terminated");
-  });
-
-  it("default (no options) preserves original behavior", () => {
+  it("keeps the historical agent's lineage when its card is visible", () => {
     const roots = buildAgentTree([
-      ag(1, "user"),
-      ag(2, "agent:1", "terminated"),
-      ag(3, "agent:1"),
+      ag(228, "user", "idling"),
+      ag(240, "agent:228", "terminated"),
+      ag(312, "agent:240", "idling"),
     ]);
-    expect(roots).toHaveLength(1);
-    expect(roots[0].children.map((c) => c.agent.agent_id)).toEqual([3, 2]);
-  });
 
-  it("re-parented fork child preserves isFork flag", () => {
-    // 1(alive) → 2(terminated, fork of 1) → 3(alive)
-    // 3 was spawned by 2, 2 was a fork. When 2 is hidden, 3 should still
-    // be re-parented under 1.
-    const a1 = ag(1, "user");
-    const a2: AgentRow = { ...ag(2, "agent:1", "terminated"), fork_source_agent_id: 1 };
-    const a3 = ag(3, "agent:2");
-    const roots = buildAgentTree([a1, a2, a3], { hideTerminated: true });
-    expect(roots).toHaveLength(1);
-    // 3 is re-parented under 1 (since 2 is hidden)
-    expect(roots[0].children).toHaveLength(1);
-    expect(roots[0].children[0].agent.agent_id).toBe(3);
-    // 3 is not a fork itself (it was spawned normally by 2)
-    expect(roots[0].children[0].isFork).toBe(false);
-  });
-
-  it("terminated fork whose children spawn under spawner-ancestor re-parents correctly", () => {
-    // Complex case: 1(alive) → 2(alive) → 3(terminated, fork of 1) → 4(alive, spawned by 3)
-    // 3 is terminated and hidden. 3's children should re-parent to 3's parent (2, not fork source 1).
-    // ResolveParent: 3's fork_source=1, so parent is 1. But 3 is also spawned by agent:2.
-    // Wait — fork-source wins, so 3's resolved parent is 1 even though spawner says 2.
-    // When 3 is hidden: 3's children (4) re-parent to 3's parent, which is 1.
-    // Expected: 1 → 2, 4 (both under 1 since 3 was under 1 due to fork-source)
-    const a1 = ag(1, "user");
-    const a2 = ag(2, "agent:1");
-    const a3: AgentRow = { ...ag(3, "agent:2", "terminated"), fork_source_agent_id: 1 };
-    const a4 = ag(4, "agent:3");
-    const roots = buildAgentTree([a1, a2, a3, a4], { hideTerminated: true });
-    expect(roots).toHaveLength(1);
-    expect(roots[0].agent.agent_id).toBe(1);
-    // Children of 1: 2 (alive, direct) and 4 (re-parented from hidden 3)
-    const childIds = roots[0].children.map((c) => c.agent.agent_id);
-    expect(childIds.sort((x, y) => x - y)).toEqual([2, 4]);
-  });
-});
-
-describe("buildAgentTree nearest-visible-ancestor mounting (#312 regression)", () => {
-  // Real-world shape from the #312 orphan report (T2409): 228 (alive,
-  // user-spawned) -> 240 (terminated) -> 312 (alive). The roster always
-  // carries the terminated joint row (use-agents merges the terminated
-  // scope), so the derivation must mount 312 under its TRUE parent 240
-  // when terminated rows are shown, and under the nearest VISIBLE ancestor
-  // 228 when they are hidden — never as a detached root orphan.
-  const roster = () => [
-    ag(228, "user", "idling"),
-    ag(240, "agent:228", "terminated"),
-    ag(312, "agent:240", "idling"),
-  ];
-
-  it("hidden terminated: 312 mounts under the nearest visible ancestor 228 (no orphan root)", () => {
-    const roots = buildAgentTree(roster(), { hideTerminated: true });
-    expect(roots).toHaveLength(1);
-    expect(roots[0].agent.agent_id).toBe(228);
-    expect(roots[0].children).toHaveLength(1);
-    expect(roots[0].children[0].agent.agent_id).toBe(312);
-    expect(roots[0].children[0].children).toEqual([]);
-    // 240 is hidden but its row was the lineage joint — no detached root.
-    expect(roots.some((r) => r.agent.agent_id === 240)).toBe(false);
-  });
-
-  it("shown terminated: 312 keeps its true lineage position under terminated 240", () => {
-    const roots = buildAgentTree(roster(), { hideTerminated: false });
-    expect(roots).toHaveLength(1);
-    expect(roots[0].agent.agent_id).toBe(228);
-    expect(roots[0].children).toHaveLength(1);
-    const node240 = roots[0].children[0];
-    expect(node240.agent.agent_id).toBe(240);
-    expect(node240.agent.status).toBe("terminated");
-    expect(node240.children).toHaveLength(1);
-    expect(node240.children[0].agent.agent_id).toBe(312);
-    expect(node240.children[0].agent.status).toBe("idling");
-  });
-
-  it("default options (no hideTerminated) keep the true lineage like shown mode", () => {
-    const roots = buildAgentTree(roster());
+    expect(roots[0].children[0].agent.agent_id).toBe(240);
     expect(roots[0].children[0].children[0].agent.agent_id).toBe(312);
   });
 });

@@ -56,14 +56,10 @@ function renderComposerTree(ui: React.ReactElement, wallNow: () => number = () =
 }
 
 describe("Composer placeholder", () => {
-  it("explains that messaging a terminated agent resurrects it", () => {
-    const { rerender } = renderComposerTree(<Composer {...baseProps} mode="idle" />);
+  it("offers the normal message placeholder while idle", () => {
+    renderComposerTree(<Composer {...baseProps} mode="idle" />);
     expect(screen.getByTestId("composer-input").getAttribute("placeholder")).toBe(
       "Send a message",
-    );
-    rerender(<Composer {...baseProps} mode="idle" agentTerminated />);
-    expect(screen.getByTestId("composer-input").getAttribute("placeholder")).toBe(
-      "Send a message to resurrect this agent",
     );
   });
 });
