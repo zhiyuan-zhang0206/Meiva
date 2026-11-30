@@ -12,7 +12,7 @@ from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.events.live.projection import EVENT_ADAPTER, ChatDelta, ChatStart, TimelineDraft
-from base.lm.harness.events import BridgeEvent, TextDelta, TurnCompleted, TurnFaulted, TurnStarted
+from base.lm.harness import BridgeEvent, TextDelta, TurnCompleted, TurnFaulted, TurnStarted
 from base.log import logger
 from base.native_process.runtime_incarnation import (
     RuntimeIncarnation,

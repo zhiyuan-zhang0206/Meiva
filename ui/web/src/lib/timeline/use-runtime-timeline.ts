@@ -23,6 +23,7 @@ export function useRuntimeTimelineCapability(agentId: number | null) {
 }
 
 const ignoreConnection = () => undefined;
+const CATCH_UP_RETRY_MS = 2_000;
 
 interface Reader {
   kick(): void;
@@ -49,6 +50,7 @@ export function useRuntimeTimeline(agentId: number | null): UseTimelineResult {
     let dirty = false;
     let rehydrate = false;
     let older: AbortController | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
 
     function report(error: unknown) {
       if (!session.signal.aborted) {
@@ -81,6 +83,7 @@ export function useRuntimeTimeline(agentId: number | null): UseTimelineResult {
 
     async function catchUp() {
       if (catchingUp || session.signal.aborted) return;
+      clearTimeout(retry);
       catchingUp = true;
       try {
         do {
@@ -90,7 +93,10 @@ export function useRuntimeTimeline(agentId: number | null): UseTimelineResult {
             const before = store.scan;
             const result = await page(api.getRuntimeTimeline(id, { after_seq: before }, session.signal));
             if (!store.acceptPage(result, "after")) await readTail();
-            if (store.scan === before && compareSeq(store.scan, store.target) < 0) return;
+            if (store.scan === before && compareSeq(store.scan, store.target) < 0) {
+              retry = setTimeout(() => { void catchUp(); }, CATCH_UP_RETRY_MS);
+              return;
+            }
           }
           await fillFence(store.nextFence);
           if (rehydrate) {
@@ -105,6 +111,9 @@ export function useRuntimeTimeline(agentId: number | null): UseTimelineResult {
         } while (catchUpDemanded());
       } catch (error) {
         report(error);
+        if (!session.signal.aborted && catchUpDemanded()) {
+          retry = setTimeout(() => { void catchUp(); }, CATCH_UP_RETRY_MS);
+        }
       } finally {
         catchingUp = false;
       }
@@ -166,6 +175,7 @@ export function useRuntimeTimeline(agentId: number | null): UseTimelineResult {
     void catchUp();
     return () => {
       session.abort();
+      clearTimeout(retry);
       older?.abort();
       reader.current = null;
     };

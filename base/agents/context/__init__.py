@@ -66,8 +66,8 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
+from base.lm.harness import BridgeEvent
 from base.lm.harness.engine import TurnEngine
-from base.lm.harness.events import BridgeEvent
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.turn_identity import HostedTurnResources, NativeTurn
 

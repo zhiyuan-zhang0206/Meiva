@@ -13,6 +13,7 @@ from base.agents.runtime_events.model import (
     SealBatch,
     TimelineConflictError,
 )
+from base.agents.runtime_events.reader import active_stream, page
 from base.agents.runtime_events.store import acknowledge
 from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance
 from base.db import Database, create_agent
@@ -168,3 +169,31 @@ async def test_native_saver_reopens_the_same_public_stream(
     assert [row[0] for row in rows] == [1, 2, 3, 4, 5, 6]
     assert [row[1] for row in rows] == ["turn_opened", "reply"] * 3
     assert all("canary" not in repr(row) for row in rows)
+
+    before = active_stream(db_conn, agent)
+    assert before is not None
+    checkpoint = empty_checkpoint()
+    versions = {"messages": "4"}
+    checkpoint["channel_values"]["messages"] = [messages[0], messages[2]]
+    checkpoint["channel_versions"].update(versions)
+    writer = await build_checkpointer(
+        aops_pool,
+        checkpoint_interval=1,
+        expected_owner=host,
+        stage_timeline=NativeTimelineWriter(UserDeliveryMode.SDK),
+        publish_timeline=committed,
+    )
+    _ = await writer.aput(
+        bind_checkpoint_incarnation({"configurable": {**parent, NATIVE_TIMELINE_TURN: 4}}, owner),
+        checkpoint,
+        {"source": "loop", "step": 4},
+        versions,
+    )
+    after = active_stream(db_conn, agent)
+    assert after is not None and after.context_id != before.context_id
+    active_replies = [
+        item.seq
+        for item in page(db_conn, agent, after, first=1, last=after.last_seq)
+        if item.kind == "reply"
+    ]
+    assert active_replies == [2, 6]

@@ -1,5 +1,6 @@
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from hashlib import sha256
 from uuid import UUID
 
 from langchain_core.messages import BaseMessage
@@ -10,10 +11,15 @@ from base.agents.history.native_source import has_native_quote_block, native_mes
 from base.agents.history.runtime_locators import anchor_digest, source_key
 from base.agents.history.timeline import build_timeline_items
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.agents.runtime_events.model import EffectIntent, IndexedEvent
+from base.agents.runtime_events.model import (
+    EffectIntent,
+    IndexedEvent,
+    TimelineConflictError,
+    key_bytes,
+)
 from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance
 from base.api_contracts.user_delivery import UserDeliveryMode
-from base.db.rows import aquery_one
+from base.db.rows import aquery_all, aquery_one
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.runtime_timeline import (
     TimelineScope,
@@ -31,6 +37,14 @@ class _PreviousBody:
     pos: int
     anchor: bytes
     end_pos: int
+
+
+@dataclass(frozen=True)
+class _SealedBody:
+    source_key: bytes
+    semantic_digest: bytes
+    context_id: UUID
+    seq: int
 
 
 @dataclass(frozen=True)
@@ -89,6 +103,9 @@ class NativeTimelineWriter:
             start,
             scope,
         )
+        body_events, effects = await _reuse_bodies(
+            conn, incarnation.agent_id, lease.epoch, context, body_events, effects
+        )
         events = [
             turn_event(incarnation.agent_id, lease.epoch, context, turn, boundary="opened"),
             *body_events,
@@ -126,10 +143,13 @@ def _native_items(
         message = messages[position]
         identity = native_message_identity(message)
         anchor = anchor_digest(message.model_dump(mode="json"))
-        entity = identity.message_id or (
-            str(identity.inbound_id) if identity.inbound_id else str(position)
-        )
-        key = source_key(agent, str(context), f"{entity}/{block}", kind.value)
+        if identity.inbound_id is not None:
+            entity = f"inbound/{identity.inbound_id}"
+        elif identity.message_id is not None:
+            entity = f"message/{identity.message_id}"
+        else:
+            entity = f"position/{context}/{position}"
+        key = source_key(agent, f"{epoch}/native", f"{entity}/{block}", kind.value)
         events.append(
             IndexedEvent(
                 epoch=epoch,
@@ -156,3 +176,52 @@ def _native_items(
             if intent is not None:
                 effects.append(intent)
     return events, effects
+
+
+async def _reuse_bodies(
+    conn: AsyncConnection[DictRow],
+    agent: int,
+    epoch: int,
+    context: UUID,
+    events: list[IndexedEvent],
+    effects: list[EffectIntent],
+) -> tuple[list[IndexedEvent], list[EffectIntent]]:
+    if not events:
+        return events, effects
+    sealed = {
+        row.source_key: row
+        for row in await aquery_all(
+            conn,
+            _SealedBody,
+            "SELECT source_key,semantic_digest,context_id,seq FROM agent_runtime_events "
+            "WHERE agent_id=%s AND source_key=ANY(%s)",
+            (agent, [key_bytes(event.source_key) for event in events]),
+        )
+    }
+    fresh: list[IndexedEvent] = []
+    admitted: set[str] = set()
+    for event in events:
+        previous = sealed.get(key_bytes(event.source_key))
+        if previous is None or previous.context_id == context:
+            fresh.append(event)
+            admitted.add(event.source_key)
+            continue
+        if previous.semantic_digest.hex() != event.semantic_digest:
+            raise TimelineConflictError(
+                "A retained checkpoint message changed its sealed semantics"
+            )
+        key = source_key(agent, str(context), event.source_key, "context_membership")
+        fresh.append(
+            IndexedEvent(
+                epoch=epoch,
+                context_id=context,
+                kind=RuntimeEventKind.CONTEXT_MEMBERSHIP,
+                source_key=key,
+                semantic_digest=sha256(key.encode()).hexdigest(),
+                provenance=RuntimeProvenance.HOST,
+                visible=False,
+                member_from=previous.seq,
+                member_to=previous.seq,
+            )
+        )
+    return fresh, [effect for effect in effects if effect.source_key in admitted]

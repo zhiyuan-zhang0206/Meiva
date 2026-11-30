@@ -20,17 +20,7 @@ async def build_checkpointer(
     stage_timeline: StageTimeline | None = None,
     publish_timeline: PublishTimeline | None = None,
 ) -> AsyncPostgresSaver:
-    """One saver for the whole host, over the workload pool.
-
-    `plugin_state_classes` are the BaseModels the loaded plugins declare as state: the checkpoint
-    serde must be allowed to decode them.
-
-    No `setup()` call: the runner role holds no CREATE on the schema by design
-    (task #1236), and the gateway owns langgraph's own migrations. A host booting
-    against a schema that lacks the checkpoint tables fails on first use, loudly,
-    which is the correct outcome for a runner that should never have been
-    pointed at an unmigrated database.
-    """
+    """Build the host saver over the workload pool after Gateway migrates the schema."""
     from agent.runtime.native.checkpoint import PooledPostgresSaver
     from agent.startup import (
         wrap_saver_writes_with_loud_failure,
