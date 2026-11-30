@@ -2,43 +2,55 @@
 # Bounded, provenance-bearing inputs for user reply drafting across agents.
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from psycopg import Connection
 from psycopg.rows import dict_row
-from pydantic import TypeAdapter
 
-from base.api_contracts.user_delivery import UserMessage
+from base.agents.to_user.delivery.reference import StoredPublication, read_publications
 
 
 @dataclass(frozen=True)
 class SuggestionContext:
     parts: tuple[tuple[str, str], ...]
+    offer_text: str
     has_prompt: bool
     has_messages: bool
 
     @property
     def text(self) -> str:
-        return "\n\n".join(f"[{label}]\n{text}" for label, text in self.parts)
+        return _render(self.parts)
+
+
+def _render(parts: tuple[tuple[str, str], ...]) -> str:
+    return "\n\n".join(f"[{label}]\n{text}" for label, text in parts)
+
+
+def _publication_excerpt(item: StoredPublication, body: str) -> dict[str, object]:
+    return {"id": item.id, "content": body[:1600], "suggestions": item.suggestions}
+
+
+def _stored_publications(publications: Iterable[StoredPublication]) -> list[dict[str, object]]:
+    stored: list[dict[str, object]] = []
+    for item in publications:
+        if item.runtime_source_key is not None:
+            stored.append({"id": item.id, "reference": True})
+        elif item.content is not None:
+            stored.append(_publication_excerpt(item, item.content))
+    return stored
 
 
 def read_context(
-    conn: Connection, agent_id: int, resolved: list[UserMessage] | None = None
+    conn: Connection,
+    agent_id: int,
+    resolved: list[tuple[StoredPublication, str | None]] | None = None,
 ) -> SuggestionContext:
+    if resolved is None:
+        recent = read_publications(conn, agent_id, newest=True, limit=5)
+        resolved = [(item, item.content) for item in recent]
+    publications = [_publication_excerpt(item, body) for item, body in resolved if body is not None]
     with conn.cursor(row_factory=dict_row) as cur:
-        if resolved is None:
-            cur.execute(
-                "SELECT id,content,suggestions FROM agent_publications WHERE agent_id=%s "
-                "AND content IS NOT NULL ORDER BY id DESC LIMIT 5",
-                (agent_id,),
-            )
-            publications = cur.fetchall()
-        else:
-            publications = [
-                {"id": item.id, "content": item.content, "suggestions": item.suggestions}
-                for item in resolved
-                if item.content is not None
-            ]
         cur.execute(
             "SELECT id,title,content,question FROM agent_questions WHERE agent_id=%s "
             "AND resolved_at IS NULL ORDER BY id DESC LIMIT 5",
@@ -51,26 +63,29 @@ def read_context(
             "ORDER BY f.id DESC LIMIT 20"
         )
         feedback = cur.fetchall()
-    candidates: list[str] = []
-    for row in publications:
-        candidates.extend(TypeAdapter(list[str]).validate_python(row["suggestions"]))
-        content: object = row["content"]
-        if isinstance(content, str):
-            row["content"] = content[:1600]
     for row in questions:
         row["content"] = (row["content"] or "")[:1600]
     for row in feedback:
         row["context"] = row["context"][:800]
         row["sent_text"] = (row["sent_text"] or "")[:1600]
-    parts = [
-        (label, json.dumps(list(reversed(rows)), ensure_ascii=False))
-        for label, rows in [
-            ("Formal messages", publications),
-            ("Open questions", questions),
-            ("Explicit user feedback across agents", feedback),
-        ]
-        if rows
-    ]
+
+    def sections(
+        formal: list[dict[str, object]], examples: list[dict[str, object]]
+    ) -> tuple[tuple[str, str], ...]:
+        return tuple(
+            (label, json.dumps(list(reversed(rows)), ensure_ascii=False))
+            for label, rows in [
+                ("Formal messages", formal),
+                ("Open questions", questions),
+                ("Explicit user feedback across agents", examples),
+            ]
+            if rows
+        )
+
+    stored_publications = _stored_publications(item for item, _ in resolved)
     return SuggestionContext(
-        tuple(parts), bool(questions or candidates), bool(publications or questions)
+        sections(publications, feedback),
+        _render(sections(stored_publications, [])),
+        bool(questions or any(body is not None and item.suggestions for item, body in resolved)),
+        bool(publications or questions),
     )

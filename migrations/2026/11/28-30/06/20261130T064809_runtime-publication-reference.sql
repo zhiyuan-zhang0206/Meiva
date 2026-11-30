@@ -1,3 +1,5 @@
+SET LOCAL lock_timeout = '500ms';
+
 ALTER TABLE public.agent_publications ADD COLUMN runtime_source_key BYTEA;
 ALTER TABLE public.agent_publications ADD CONSTRAINT agent_publications_runtime_source_check CHECK (
     runtime_source_key IS NULL OR (

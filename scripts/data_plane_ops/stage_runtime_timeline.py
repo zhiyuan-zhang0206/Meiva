@@ -112,6 +112,37 @@ def _check_parent_anchors(proof: ParentProof, record: _SealedRecord) -> None:
         raise ValueError("A staged locator does not resolve to its sealed parent anchor")
 
 
+async def _verify_parent(conn: psycopg.AsyncConnection, proof: ParentProof) -> None:
+    first_pos = min(row.event.start_pos for row in proof.rows if row.event.start_pos is not None)
+    last_pos = max(row.event.end_pos for row in proof.rows if row.event.end_pos is not None)
+    binding_ids = {r.event.binding_id for r in proof.rows}
+    if len(binding_ids) != 1:
+        raise ValueError("Each batch must use one parent binding")
+    verified = await aquery_one(
+        conn,
+        _SealedRecord,
+        """
+        SELECT b.harness,w.locator,w.epoch_start,w.complete_position,
+               w.start_anchor_digest,w.anchor_digest
+        FROM runtime_record_bindings b JOIN runtime_source_watermarks w USING (binding_id)
+        WHERE b.agent_id=%s AND b.epoch=%s AND b.binding_id=%s
+          AND w.source_kind='record' AND w.seal_id=%s
+          AND w.epoch_start<=%s AND w.complete_position>=%s
+        """,
+        (
+            proof.agent_id,
+            proof.epoch,
+            next(iter(binding_ids)),
+            proof.source_cut,
+            first_pos,
+            last_pos,
+        ),
+    )
+    if verified is None:
+        raise ValueError("Proof does not match the current B4 record cut")
+    await asyncio.to_thread(_check_parent_anchors, proof, verified)
+
+
 async def stage(proof: ParentProof, dsn: str) -> int:
     async with await psycopg.AsyncConnection.connect(dsn) as conn, conn.transaction():
         await conn.execute("SET TRANSACTION READ WRITE")
@@ -125,36 +156,7 @@ async def stage(proof: ParentProof, dsn: str) -> int:
         ).fetchone()
         if marker is None:
             raise ValueError("Timeline index has not been explicitly expanded")
-        first_pos = min(
-            row.event.start_pos for row in proof.rows if row.event.start_pos is not None
-        )
-        last_pos = max(row.event.end_pos for row in proof.rows if row.event.end_pos is not None)
-        binding_ids = {r.event.binding_id for r in proof.rows}
-        if len(binding_ids) != 1:
-            raise ValueError("Each batch must use one parent binding")
-        verified = await aquery_one(
-            conn,
-            _SealedRecord,
-            """
-            SELECT b.harness,w.locator,w.epoch_start,w.complete_position,
-                   w.start_anchor_digest,w.anchor_digest
-            FROM runtime_record_bindings b JOIN runtime_source_watermarks w USING (binding_id)
-            WHERE b.agent_id=%s AND b.epoch=%s AND b.binding_id=%s
-              AND w.source_kind='record' AND w.seal_id=%s
-              AND w.epoch_start<=%s AND w.complete_position>=%s
-            """,
-            (
-                proof.agent_id,
-                proof.epoch,
-                next(iter(binding_ids)),
-                proof.source_cut,
-                first_pos,
-                last_pos,
-            ),
-        )
-        if verified is None:
-            raise ValueError("Proof does not match the current B4 record cut")
-        await asyncio.to_thread(_check_parent_anchors, proof, verified)
+        await _verify_parent(conn, proof)
         await conn.execute(
             "INSERT INTO agent_runtime_streams (agent_id,epoch,context_id) VALUES (%s,%s,%s) "
             "ON CONFLICT DO NOTHING",
@@ -171,14 +173,16 @@ async def stage(proof: ParentProof, dsn: str) -> int:
         event_head = await append_events(
             conn, proof.agent_id, stream.last_seq, [row.event for row in proof.rows]
         )
-        if event_head - stream.last_seq not in (0, len(proof.rows)):
+        retry = event_head == stream.last_seq
+        if not retry and event_head - stream.last_seq != len(proof.rows):
             raise ValueError("A retry must repeat the entire original staging batch")
         for row in proof.rows:
-            await _save_alias(conn, proof.agent_id, row)
-        await conn.execute(
-            "UPDATE agent_runtime_streams SET last_seq=%s WHERE agent_id=%s",
-            (event_head, proof.agent_id),
-        )
+            await _stage_alias(conn, proof.agent_id, row, retry=retry)
+        if not retry:
+            await conn.execute(
+                "UPDATE agent_runtime_streams SET last_seq=%s WHERE agent_id=%s",
+                (event_head, proof.agent_id),
+            )
         await _save_proof(conn, proof, stream.last_seq, event_head)
         return event_head
 
@@ -231,10 +235,28 @@ async def _save_proof(
     )
 
 
-async def _save_alias(conn: psycopg.AsyncConnection, agent_id: int, row: ParentLocator) -> None:
+async def _stage_alias(
+    conn: psycopg.AsyncConnection, agent_id: int, row: ParentLocator, *, retry: bool
+) -> None:
     key = key_bytes(row.event.source_key)
     digest = bytes.fromhex(row.legacy_alias_digest)
-    await conn.execute(
+    if retry:
+        original = await (
+            await conn.execute(
+                """
+                SELECT a.alias_digest FROM agent_runtime_legacy_aliases a
+                JOIN agent_runtime_events e USING (agent_id,seq)
+                WHERE a.agent_id=%s AND a.namespace=1 AND e.source_key=%s
+                LIMIT 2
+                """,
+                (agent_id, key),
+            )
+        ).fetchall()
+        if original != [(digest,)]:
+            raise ValueError("Legacy alias mapping changed; rebuild an unpublished staging stream")
+        return
+
+    inserted = await conn.execute(
         """
         INSERT INTO agent_runtime_legacy_aliases (agent_id,namespace,alias_digest,seq,quote_eligible)
         SELECT agent_id,1,%s,seq,quote_eligible FROM agent_runtime_events
@@ -243,17 +265,7 @@ async def _save_alias(conn: psycopg.AsyncConnection, agent_id: int, row: ParentL
         """,
         (digest, agent_id, key),
     )
-    matches = await (
-        await conn.execute(
-            """
-            SELECT 1 FROM agent_runtime_legacy_aliases a
-            JOIN agent_runtime_events e USING (agent_id,seq)
-            WHERE a.agent_id=%s AND a.namespace=1 AND a.alias_digest=%s AND e.source_key=%s
-            """,
-            (agent_id, digest, key),
-        )
-    ).fetchone()
-    if matches is None:
+    if inserted.rowcount != 1:
         raise ValueError("Legacy alias points to another source identity")
 
 

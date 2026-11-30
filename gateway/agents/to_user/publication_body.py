@@ -39,14 +39,15 @@ async def publication_body(
     return None
 
 
-async def latest_publications(request: Request, agent_id: int) -> list[UserMessage]:
+async def latest_publications(
+    request: Request, agent_id: int
+) -> list[tuple[StoredPublication, str | None]]:
     def read() -> list[StoredPublication]:
         with gateway_state(request).db_pool.connection() as conn:
             return read_publications(conn, agent_id, newest=True, limit=5)
 
-    result: list[UserMessage] = []
+    result: list[tuple[StoredPublication, str | None]] = []
     for row in await asyncio.to_thread(read):
         hydrated = await publication_body(request, row, require_body=False)
-        if hydrated is not None:
-            result.append(hydrated)
+        result.append((row, hydrated.content if hydrated is not None else None))
     return result

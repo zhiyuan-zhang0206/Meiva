@@ -12,7 +12,10 @@ An offer ID identifies the generated candidates. Keyed
 as accepted or edited after a successful send from the composer. The API still
 accepts explicit rejection records from clients that send them. Ignoring or
 cycling a suggestion leaves feedback untouched. Feedback retains its original
-candidate, context and the sent text; retries do not duplicate it.
+candidate, saved context and the sent text. The saved context holds bounded open
+questions, stored publication snapshots and IDs for reference-backed publications.
+Hydrated record bodies, the timeline excerpt, memory and prior feedback are used
+only to assemble the current model input. Retries do not duplicate feedback.
 
 Memory retrieval uses the existing gateway memory-search boundary, with its
 cluster index and access context. Unavailable indexing or timeout is recorded

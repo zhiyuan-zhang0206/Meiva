@@ -12,8 +12,8 @@ from langchain_core.messages import AIMessage
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.agents.to_user.delivery.reference import StoredPublication
 from base.api_contracts.agent_contract import AgentStatus
-from base.api_contracts.user_delivery import UserMessage
 from base.db import Database
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.call import extract_text
@@ -155,7 +155,8 @@ class ReplySuggestionService:
         keys: ProviderKeys | None,
         recall: Callable[[str], Awaitable[str]],
         record_items: Callable[[], Awaitable[list[TimelineItem]]],
-        publications: Callable[[], Awaitable[list[UserMessage]]] | None = None,
+        publications: Callable[[], Awaitable[list[tuple[StoredPublication, str | None]]]]
+        | None = None,
     ) -> ReplySuggestionResponse:
         status = await asyncio.to_thread(get_agent_status, db, agent_id)
         if not policy.enabled:
@@ -206,7 +207,7 @@ class ReplySuggestionService:
 
             def record_offer() -> int:
                 with db.connect() as conn:
-                    return save_offer(conn, agent_id, excerpt.text, list(result.suggestions))
+                    return save_offer(conn, agent_id, context.offer_text, list(result.suggestions))
 
             result = result.model_copy(update={"offer_id": await asyncio.to_thread(record_offer)})
         if result.reason in (None, "not_useful"):

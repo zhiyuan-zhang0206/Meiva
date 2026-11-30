@@ -174,7 +174,7 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
     ForwardMigration(
         name="20261130T064809_runtime-publication-reference",
         dependencies=frozenset({RUNTIME_TIMELINE_INDEX}),
-        sql_sha256="fb4a0e1a35b2d9e48383ec5a208ef72e7a233868fd69891d9e6b2939bfbbb939",
+        sql_sha256="c8dd9fcb3002a6a68ef43fed4230f8528d9bbdb65e16f1e208bae3884cf1bdff",
         compatible_release=None,
         verify=_RUNTIME_PUBLICATION_CONTRACT,
     ),
