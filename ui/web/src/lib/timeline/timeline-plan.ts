@@ -69,6 +69,7 @@ export function findOldestTimelineCursor(
 ): BackendTimelineItem | undefined {
   const headNoteIds = standingHeadNoteIds(items);
   const isRealCursor = (it: BackendTimelineItem): boolean => {
+    if (it.runtimeSeq !== undefined) return true;
     if (isSyntheticEpochItemId(it.item_id)) return true;
     const parts = parseItemIdParts(parseEpochItemId(it.item_id)?.local ?? it.item_id);
     if (parts === null) return false;

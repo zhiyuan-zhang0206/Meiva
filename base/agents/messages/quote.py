@@ -6,6 +6,12 @@ from collections.abc import Mapping
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from base.api_contracts.runtime_event import ConfirmedSeq, SourceKey
+
+
+def _absent(value: object) -> bool:
+    return value is None
+
 
 class Quote(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
@@ -18,6 +24,7 @@ class Quote(BaseModel):
     author: str = Field(min_length=1, max_length=128)
     created_at: str | None = Field(default=None, max_length=64)
     text: str = Field(min_length=1, max_length=4000)
+    source_seq: ConfirmedSeq | None = Field(default=None, exclude_if=_absent)
 
     @field_validator("text")
     @classmethod
@@ -25,6 +32,19 @@ class Quote(BaseModel):
         if not value.strip():
             raise ValueError("quote requires a nonempty text selection")
         return value
+
+
+class QuoteV2(BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    source_key: SourceKey
+    seq: ConfirmedSeq | None = None
+    selection: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("selection")
+    @classmethod
+    def nonempty_selection(cls, value: str) -> str:
+        return Quote.nonempty_selection(value)
 
 
 def payload_quote(payload: Mapping[str, object] | None) -> Quote | None:

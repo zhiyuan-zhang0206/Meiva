@@ -235,6 +235,26 @@ def read_anchored_reply(
     )
 
 
+def project_confirmed_rows(
+    rows: Sequence[FileRow],
+    harness: str,
+    *,
+    policy: ReplyPolicy,
+    render_tool: Callable[[str, Mapping[str, object]], str],
+    unread: UnreadRows,
+) -> Projected:
+    return _items_of(
+        rows,
+        harness=harness,
+        tail=False,
+        complete_only=True,
+        policy=policy,
+        render_tool=render_tool,
+        load_sent=lambda _until, _wanted: {},
+        unread=unread,
+    )
+
+
 def read_sealed_record_bodies(
     file: RecordFile,
     batch: RecordBodyBatch,

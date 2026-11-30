@@ -136,16 +136,20 @@ from .lifecycle.graceful_exit import (
     write_exit_restart,
 )
 from .lifecycle.instance import take_instance_lock
+from .native_timeline import NativeTimelineWriter
 from .pools import build_control_pool, build_shared_pool
 from .pools import close_host_pools as close_host_pools
 from .process_shutdown import close_host_runtime
 from .process_shutdown import close_joined_host_pools as close_joined_host_pools
 from .process_shutdown import close_process_owners as close_process_owners
+from .runtime_timeline import publish_head
+from .runtime_timeline_effects import run_publication_worker
 from .stdout_log import rotate_stdout_log_forever, stdout_log_path
 
 if TYPE_CHECKING:
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
+    from agent.runtime.native.checkpoint import PublishTimeline, StageTimeline
     from agent.runtime.native.session import TurnCheckpoints
 
 
@@ -287,6 +291,8 @@ async def build_checkpointer(
     expected_owner: UUID | None = None,
     machine: str | None = None,
     blob_cache_max_bytes: int | None = None,
+    stage_timeline: StageTimeline | None = None,
+    publish_timeline: PublishTimeline | None = None,
 ) -> AsyncPostgresSaver:
     """One saver for the whole host, over the workload pool.
 
@@ -313,6 +319,8 @@ async def build_checkpointer(
         expected_owner=expected_owner,
         machine=machine,
         blob_cache_max_bytes=blob_cache_max_bytes,
+        stage_timeline=stage_timeline,
+        publish_timeline=publish_timeline,
     )
     wrap_saver_writes_with_loud_failure(checkpointer)
     wrap_saver_writes_with_nstep_interval(
@@ -393,6 +401,7 @@ async def build_native_checkpoints(
     machine: str,
     parent: ParentFacts,
     rng: random.Random,
+    timeline_bus: EventBus | None = None,
 ) -> TurnCheckpoints:
     from agent.graph import build_graph  # pyright: ignore[reportUnknownVariableType]
     from agent.turn.hosted import native_runtime_factory
@@ -405,6 +414,8 @@ async def build_native_checkpoints(
         expected_owner=owner,
         machine=machine,
         blob_cache_max_bytes=config.view.daemon.host_checkpoint_blob_cache_mb * 1024 * 1024,
+        stage_timeline=NativeTimelineWriter(config.view.agent.user_delivery_mode),
+        publish_timeline=partial(publish_head, timeline_bus) if timeline_bus is not None else None,
     )
     return native_runtime_factory(saver, build_graph(saver, registry, parent=parent, rng=rng))
 
@@ -599,6 +610,7 @@ async def run(
                 machine=local_machine,
                 parent=replace(read_parent_facts(), browser_authority=browser_authority),
                 rng=secure_rng,
+                timeline_bus=bus,
             ),
             machine=machine,
             bus=bus,
@@ -669,17 +681,27 @@ async def run(
                 },
             ),
             serve_dispatch=run_dispatcher_group(
-                background_loops(
-                    control_pool,
-                    db,
-                    installation=installation,
-                    config=config,
-                    clock=stamping.clock,
-                    rng=rng,
-                    plugins_root=external_plugin_read_root(home=home),
-                    stdout_log=stdout_log_path(logs_dir=logs_dir(home=home)),
-                    home=home,
-                ),
+                {
+                    **background_loops(
+                        control_pool,
+                        db,
+                        installation=installation,
+                        config=config,
+                        clock=stamping.clock,
+                        rng=rng,
+                        plugins_root=external_plugin_read_root(home=home),
+                        stdout_log=stdout_log_path(logs_dir=logs_dir(home=home)),
+                        home=home,
+                    ),
+                    "timeline_publications": run_publication_worker(
+                        db,
+                        stamping.clock,
+                        bus,
+                        local_machine,
+                        interval=wait_s,
+                        budget=max(1, config.view.daemon.host_max_concurrent_turns),
+                    ),
+                },
                 InboundWakeDispatcher(
                     bus,
                     scheduler,

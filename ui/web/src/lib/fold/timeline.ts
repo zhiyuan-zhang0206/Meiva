@@ -586,6 +586,8 @@ export function applySystemEvent(
       // inbox feed — useInboxFeed invalidate-refetches on these; they never
       // enter the timeline.
     case "notification":
+    case "timeline_head":
+    case "timeline_draft":
     case "timeline_snapshot":
       // meiva:note
       // Handled before applySystemEvent by store.processSseEvent (mergeSnapshotWithStreaming).

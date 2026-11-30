@@ -50,6 +50,12 @@ type Reducer = Callable[
 ]
 
 
+type ProduceTimeline = Callable[
+    [AsyncConnection, RuntimeIncarnation, PreparedSource], Awaitable[int | None]
+]
+type PublishHead = Callable[[int, int], Awaitable[None]]
+
+
 class RecordStore:
     def __init__(
         self,
@@ -57,10 +63,14 @@ class RecordStore:
         *,
         writer_guard: WriterGuard = current_writer,
         timeline: SealTimeline | None = None,
+        produce_timeline: ProduceTimeline | None = None,
+        publish_head: PublishHead | None = None,
     ) -> None:
         self.pool = pool
         self._guard = writer_guard
         self._timeline = timeline
+        self._produce_timeline = produce_timeline
+        self._publish_head = publish_head
 
     async def register(
         self,
@@ -182,7 +192,14 @@ class RecordStore:
                 if self._timeline is None or timeline_batch.epoch != binding.epoch:
                     raise ValueError("Timeline batch needs the corresponding source seal port")
                 await self._timeline(conn, incarnation, timeline_batch)
+            head = (
+                await self._produce_timeline(conn, incarnation, prepared)
+                if self._produce_timeline is not None
+                else None
+            )
             await _advance(conn, prepared, seal_id, digest, (*ledger_pending, *pending))
+        if head is not None and self._publish_head is not None:
+            await self._publish_head(incarnation.agent_id, head)
         return True
 
 

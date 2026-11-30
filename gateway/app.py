@@ -14,6 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from psycopg_pool import AsyncConnectionPool
 from pydantic import TypeAdapter
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -83,6 +84,7 @@ from gateway.events import merged as merged_stream_router
 from gateway.events import metrics as metrics_router
 from gateway.events import router as events_router
 from gateway.events import system as system_router
+from gateway.events.timeline_heads import HeadReader, TimelineHeadsAppState, postgres_heads
 from gateway.extensions import inventory as inventory_router
 from gateway.extensions import packages as packages_router
 from gateway.extensions import plugin_ui as plugin_ui_router
@@ -124,6 +126,7 @@ from gateway.http.model_catalog import (
 from gateway.http.process import GatewayProcess
 from gateway.inspect import router as inspect_router
 from gateway.mcp_server import endpoint as mcp_server_endpoint
+from gateway.message_admission.runtime_quote import RuntimeQuoteAppState
 from gateway.routers import (
     commands as commands_router,
 )
@@ -172,6 +175,8 @@ class GatewayServerState(
     frontend_telemetry_router.FrontendTelemetryAppState,
     grafana_router.GrafanaAppState,
     loki_rows.LokiAppState,
+    TimelineHeadsAppState,
+    RuntimeQuoteAppState,
     insights_router.InsightsAppState,
     memory_router.MemoryAppState,
     cluster_router.HarnessAppState,
@@ -203,6 +208,14 @@ async def startup_releases() -> AsyncGenerator[AsyncExitStack]:
             primary.add_note(f"gateway start-up cleanup also failed: {cleanup!r}")
         raise
     await releases.aclose()
+
+
+async def _start_timeline_heads(state: GatewayServerState, releases: AsyncExitStack) -> None:
+    timeline_db = state.db.async_pool(AsyncConnectionPool, min_size=0, max_size=1, timeout=1.0)
+    await timeline_db.open()
+    releases.push_async_callback(timeline_db.close)
+    state.timeline_heads = HeadReader(postgres_heads(timeline_db), timeout=1.0)
+    state.resolve_runtime_rows = runtime_timeline_router.resolve_rows
 
 
 def _build_request_resources(
@@ -335,6 +348,7 @@ async def lifespan(
             state.control_db_pool = control_db_pool
             releases.callback(control_db_pool.close)
 
+            await _start_timeline_heads(state, releases)
             _build_request_resources(app, process, releases)
 
             await sync_startup_schedules(

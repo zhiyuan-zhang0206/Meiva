@@ -24,7 +24,7 @@ from base.agents.inbox.rows import list_pending_inbounds
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.inbound import BROWSER_SEND_ID_KEY, InboundKind, payload_browser_send_id
 from base.agents.messages.inbound_images import inbound_image_urls, inbound_upload_files
-from base.agents.messages.quote import payload_quote
+from base.agents.messages.quote import QuoteV2, payload_quote
 from base.agents.model.harness_models import resolve_harness_catalog_model
 from base.agents.model.model_overrides import agent_overrides
 from base.config.service_read import ConfigAuthority
@@ -52,6 +52,7 @@ from gateway.http.config import gateway_config, gateway_rpc, gateway_state
 from gateway.http.model_catalog import request_default_model, require_model_catalog
 from gateway.message_admission.harness import agent_harness
 from gateway.message_admission.quote_source import validate_quote_source
+from gateway.message_admission.runtime_quote import resolve_runtime_quote
 from ops import lifecycle as _ops
 from ops.agents import get_agent_status
 from ops.lifecycle.delivery import deliver_chat_inbound, reconcile_chat_delivery
@@ -87,6 +88,22 @@ def scoped_message_key(request: Request, key: str) -> str:
         return chat_message_key(key)
     except (PrincipalScopeError, TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class GatewayMessageIn(AgentMessageIn):
+    quote_v2: QuoteV2 | None = None
+
+
+async def _quoted_message(
+    request: Request, agent_id: int, body: GatewayMessageIn
+) -> AgentMessageIn:
+    if body.quote_v2 is None:
+        return body
+    if body.quote is not None:
+        raise HTTPException(422, "Send either quote or quote_v2")
+    await asyncio.to_thread(deny_isolated_result_read, request)
+    quote = await resolve_runtime_quote(request, agent_id, body.quote_v2)
+    return body.model_copy(update={"quote": quote})
 
 
 def _message_payload(body: AgentMessageIn, key: str | None) -> dict[str, object] | None:
@@ -127,15 +144,16 @@ def _completion_delivery_required(
 )
 async def post_agent_message(
     agent_id: int,
-    body: AgentMessageIn,
+    body: GatewayMessageIn,
     request: Request,
     idempotency_key: str | None = Header(
         default=None, alias="Idempotency-Key", min_length=1, max_length=128
     ),
 ) -> AgentMessageEnqueued:
 
+    accepted_body = await _quoted_message(request, agent_id, body)
     provenance = request_inbound_provenance(request)
-    payload = _message_payload(body, idempotency_key)
+    payload = _message_payload(accepted_body, idempotency_key)
     if idempotency_key is not None:
         idempotency_key = scoped_message_key(request, idempotency_key)
     if _message_content_size_bytes(body.content) > _MAX_MESSAGE_CONTENT_BYTES:
@@ -170,7 +188,8 @@ async def post_agent_message(
             )
     if body.quote is not None:
         await asyncio.to_thread(deny_isolated_result_read, request)
-    await validate_quote_source(request, agent_id, body.quote)
+    if body.quote_v2 is None:
+        await validate_quote_source(request, agent_id, body.quote)
     if body.completion_notice:
         notice = CompletionNotice(source=body.source, content=body.content)
         if not await asyncio.to_thread(
@@ -276,12 +295,13 @@ async def post_agent_system_note(
 )
 async def reconcile_agent_message(
     agent_id: int,
-    body: AgentMessageIn,
+    body: GatewayMessageIn,
     request: Request,
     idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=128),
 ) -> AgentMessageEnqueued:
 
-    payload = _message_payload(body, idempotency_key)
+    accepted_body = await _quoted_message(request, agent_id, body)
+    payload = _message_payload(accepted_body, idempotency_key)
     idempotency_key = scoped_message_key(request, idempotency_key)
     if _message_content_size_bytes(body.content) > _MAX_MESSAGE_CONTENT_BYTES:
         raise HTTPException(

@@ -2265,7 +2265,7 @@ export interface components {
             directory: string;
             files: components["schemas"]["Object"][];
             status_url: string;
-            quote?: components["schemas"]["Quote"] | null;
+            quote?: components["schemas"]["Quote-Output"] | null;
         };
         AgentAvailability: {
             reason: components["schemas"]["AvailabilityReason"];
@@ -2399,12 +2399,6 @@ export interface components {
             status: components["schemas"]["AgentStatus"];
             inbound_id?: number | null;
             duplicate: boolean;
-        };
-        AgentMessageIn: {
-            content: string;
-            source: string;
-            completion_notice: boolean;
-            quote?: components["schemas"]["Quote"] | null;
         };
         AgentMessagesResponse: {
             messages: {
@@ -2781,7 +2775,7 @@ export interface components {
             reason: string | null;
             directory: string;
             message_text: string;
-            quote?: components["schemas"]["Quote"] | null;
+            quote?: components["schemas"]["Quote-Output"] | null;
             files: components["schemas"]["Object"][];
             inbound_id: number | null;
             source: components["schemas"]["UnitIdentity"];
@@ -2883,6 +2877,13 @@ export interface components {
             nodes: components["schemas"]["FleetGraphNode"][];
             edges: components["schemas"]["FleetGraphEdge"][];
             snapshot_at?: string | null;
+        };
+        GatewayMessageIn: {
+            content: string;
+            source: string;
+            completion_notice: boolean;
+            quote?: components["schemas"]["Quote-Input"] | null;
+            quote_v2?: components["schemas"]["QuoteV2"] | null;
         };
         GuideDraftRequest: {
             nl: string;
@@ -3244,7 +3245,7 @@ export interface components {
             content: string;
             images: string[] | null;
             files?: components["schemas"]["TimelineUploadFile"][] | null;
-            quote?: components["schemas"]["Quote"] | null;
+            quote?: components["schemas"]["Quote-Output"] | null;
             created_at: string;
             browser_send_id?: string | null;
         };
@@ -3311,7 +3312,7 @@ export interface components {
         QuestionsFeed: {
             awaiting: components["schemas"]["QuestionItem"][];
         };
-        Quote: {
+        "Quote-Input": {
             source_agent_id: number;
             source_item_id: string;
             source_message_id?: string | null;
@@ -3320,6 +3321,23 @@ export interface components {
             author: string;
             created_at?: string | null;
             text: string;
+            source_seq?: string | null;
+        };
+        "Quote-Output": {
+            source_agent_id: number;
+            source_item_id: string;
+            source_message_id?: string | null;
+            source_inbound_id?: number | null;
+            source_block_idx?: number | null;
+            author: string;
+            created_at?: string | null;
+            text: string;
+            source_seq?: string | null;
+        };
+        QuoteV2: {
+            source_key: string;
+            seq?: string | null;
+            selection: string;
         };
         ReadingWindow: {
             items: components["schemas"]["TimelineItem"][];
@@ -3893,7 +3911,7 @@ export interface components {
             model_call_ms?: number | null;
             browser_send_id?: string | null;
             publication_key?: string | null;
-            quote?: components["schemas"]["Quote"] | null;
+            quote?: components["schemas"]["Quote-Output"] | null;
             activity_pending?: boolean | null;
             kind: "inbound_chat" | "inbound_compact_summary" | "inbound_compact_request" | "attach" | "agent_chat" | "agent_code" | "agent_reasoning" | "code_output" | "system_prompt" | "system_marker";
             source?: string | null;
@@ -3921,7 +3939,18 @@ export interface components {
             head_seq: string;
             retention_floor: string;
             scanned_through: string;
+            active_epoch: number;
+            active_context_id: string;
+            active_turn_id: string | null;
+            phase: string;
+            older_before_seq: string | null;
+            fence: (string | null)[];
+            fence_after_seq: string | null;
             reset_window: boolean;
+            quote_eligible: string[];
+            rendered: {
+                [key: string]: components["schemas"]["TimelineItem"];
+            };
             items: components["schemas"]["RuntimeEventV2"][];
         };
         TimelineResponse: {
@@ -4024,7 +4053,8 @@ export interface components {
         UploadSendRequest: {
             file_ids: string[];
             text: string;
-            quote?: components["schemas"]["Quote"] | null;
+            quote?: components["schemas"]["Quote-Input"] | null;
+            quote_v2?: components["schemas"]["QuoteV2"] | null;
         };
         UserDeliveryMode: "naive" | "prefix" | "sdk";
         UserMessage: {
@@ -5144,7 +5174,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AgentMessageIn"];
+                "application/json": components["schemas"]["GatewayMessageIn"];
             };
         };
         responses: {
@@ -5214,7 +5244,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AgentMessageIn"];
+                "application/json": components["schemas"]["GatewayMessageIn"];
             };
         };
         responses: {
@@ -5669,6 +5699,10 @@ export interface operations {
         parameters: {
             query?: {
                 after_seq?: string | null;
+                through_seq?: string | null;
+                before_seq?: string | null;
+                around_seq?: string | null;
+                fence_after_seq?: string | null;
                 limit?: number;
             };
             header?: never;
@@ -6750,7 +6784,9 @@ export interface operations {
     };
     get_conversation_snapshot_api_agents__agent_id__conversation_snapshot_get: {
         parameters: {
-            query?: never;
+            query?: {
+                include_timeline?: boolean;
+            };
             header?: never;
             path: {
                 agent_id: number;
@@ -7748,6 +7784,7 @@ export interface operations {
             query?: {
                 agents?: string | null;
                 channels?: string | null;
+                timeline?: "2" | null;
             };
             header?: never;
             path?: never;

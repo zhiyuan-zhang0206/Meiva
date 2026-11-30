@@ -84,6 +84,7 @@ from services.agent_runner.agent_host.runtime import (
     refresh_cached_runtime,
     resident_incarnation,
 )
+from services.agent_runner.agent_host.runtime_timeline import active_scope
 from services.agent_runner.agent_host.scheduling.admission import AdmissionAttempts, TurnAdmission
 from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
 from services.agent_runner.agent_host.scheduling.record_recovery.host_recovery import (
@@ -97,6 +98,7 @@ from services.agent_runner.agent_host.settlement import (
     close_hosted_turn,
     wait_shielded_task,
 )
+from services.agent_runner.agent_host.timeline_drafts import NativeDrafts
 
 
 class AgentHost:
@@ -161,6 +163,7 @@ class AgentHost:
             environ=policy.harness_environ,
             machine=self._machine,
             rng=policy.rng,
+            delivery_mode=policy.user_delivery_mode,
         )
         self._registrations = RegistrationStore(harness_registrations_dir(home=home))
         self._sessions = HarnessSessions(
@@ -572,6 +575,16 @@ class AgentHost:
                 )
         await self._sessions.aclose()
 
+    async def _timeline_drafts(
+        self, incarnation: RuntimeIncarnation, resources: HostedTurnResources | None
+    ) -> NativeDrafts | None:
+        lease = incarnation.write_lease
+        if resources is None or lease is None or lease.harness != "meiva":
+            return None
+        async with self._control_pool.connection() as conn:
+            scope = await active_scope(conn, incarnation.agent_id, self._policy.user_delivery_mode)
+        return NativeDrafts(scope, lease, resources) if scope is not None else None
+
     async def _drive_turns(
         self,
         agent_id: int,
@@ -586,6 +599,7 @@ class AgentHost:
             self._bus.channel,
             agent_id=agent_id,
             auth_retry=self._bus.auth_retry,
+            live_companion=await self._timeline_drafts(incarnation, resources),
         )
         ctx = MeivaContext(
             machine=self._machine_identity,

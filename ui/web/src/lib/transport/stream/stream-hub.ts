@@ -32,15 +32,16 @@ export class StreamHub {
     readonly base: string,
   ) {}
 
-  transportFor(merged: readonly SseChannel[]): ProfileSseTransport | null {
+  transportFor(merged: readonly SseChannel[], timeline = false): ProfileSseTransport | null {
     const supported = sharedSseSupported(this.transport);
     if (merged.length === 0) return supported ? this.sharedTransport() : null;
-    const key = merged.join(",");
+    const key = timeline ? `timeline-v2:${merged.join(",")}` : merged.join(",");
     let transport = this.mergedTransports.get(key);
     if (transport === undefined) {
       transport = new ProfileSseTransport(this.transport, this.session, {
         base: this.base,
         merged: new Set(merged),
+        timeline,
         solo: !supported,
       });
       this.mergedTransports.set(key, transport);

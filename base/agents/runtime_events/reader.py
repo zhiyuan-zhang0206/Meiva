@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from psycopg import Connection
+from psycopg import AsyncConnection, Connection
 from psycopg.rows import class_row, tuple_row
 
 from base.agents.history.runtime_locators import (
@@ -26,7 +26,7 @@ from base.api_contracts.runtime_event import (
     RuntimeProvenance,
     RuntimeTimingBody,
 )
-from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
+from base.deploy.schema.forward_markers import RUNTIME_PUBLICATION_REFERENCE, RUNTIME_TIMELINE_INDEX
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,7 @@ class EventRow:
     turn_id: UUID | None
     block_id: UUID | None
     provenance: str
+    quote_eligible: bool
     binding_id: UUID | None
     checkpoint_id: str | None
     start_pos: int | None
@@ -182,6 +183,32 @@ class RecordBinding:
         )
 
 
+async def active_heads(conn: AsyncConnection, agent_ids: list[int]) -> dict[int, int]:
+    async with conn.cursor(row_factory=tuple_row) as cur:
+        await cur.execute(
+            "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_TIMELINE_INDEX,)
+        )
+        if await cur.fetchone() is None:
+            return {}
+        await cur.execute(
+            "SELECT agent_id, last_seq FROM agent_runtime_streams "
+            "WHERE agent_id=ANY(%s) AND active",
+            (agent_ids,),
+        )
+        return dict(await cur.fetchall())
+
+
+def reference_delivery_active(conn: Connection, agent_id: int) -> bool:
+    if (
+        conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_PUBLICATION_REFERENCE,)
+        ).fetchone()
+        is None
+    ):
+        return False
+    return active_stream(conn, agent_id) is not None
+
+
 def active_stream(conn: Connection, agent_id: int) -> Stream | None:
     if (
         conn.execute(
@@ -199,6 +226,49 @@ def active_stream(conn: Connection, agent_id: int) -> Stream | None:
         return cur.fetchone()
 
 
+@dataclass(frozen=True)
+class TurnState:
+    turn_id: UUID | None
+    kind: str
+    fact_code: int | None
+
+
+def turn_state(conn: Connection, agent_id: int, stream: Stream) -> tuple[UUID | None, str]:
+    with conn.cursor(row_factory=class_row(TurnState)) as cur:
+        cur.execute(
+            """
+            (SELECT turn_id, kind, fact_code FROM agent_runtime_events
+             WHERE agent_id=%s AND context_id=%s AND kind IN ('turn_opened','turn_ended')
+             ORDER BY seq DESC LIMIT 1)
+            UNION ALL
+            (SELECT turn_id, kind, fact_code FROM agent_runtime_events
+             WHERE agent_id=%s AND context_id=%s AND kind='phase_changed'
+             ORDER BY seq DESC LIMIT 1)
+            """,
+            (agent_id, stream.context_id, agent_id, stream.context_id),
+        )
+        rows = cur.fetchall()
+    turn = next((row.turn_id for row in rows if row.kind == "turn_opened"), None)
+    phase = next((PHASES[row.fact_code] for row in rows if row.fact_code is not None), "idle")
+    return turn, phase
+
+
+def turn_fence(
+    conn: Connection, agent_id: int, turn_id: UUID, *, after: int, limit: int
+) -> list[tuple[int, UUID | None]]:
+    with conn.cursor(row_factory=tuple_row) as cur:
+        cur.execute(
+            """
+            SELECT seq, block_id FROM agent_runtime_events
+            WHERE agent_id=%s AND turn_id=%s AND seq>%s AND block_id IS NOT NULL
+              AND kind IN ('reply','reasoning','tool_call','tool_result')
+            ORDER BY seq LIMIT %s
+            """,
+            (agent_id, turn_id, after, limit),
+        )
+        return cur.fetchall()
+
+
 def page(
     conn: Connection, agent_id: int, stream: Stream, *, first: int, last: int
 ) -> list[EventRow]:
@@ -206,7 +276,7 @@ def page(
         cur.execute(
             """
             SELECT e.agent_id, e.seq, e.epoch, e.context_id, e.kind, e.source_key,
-                   e.turn_id, e.block_id, e.provenance, e.binding_id, e.checkpoint_id,
+                   e.turn_id, e.block_id, e.provenance, e.quote_eligible, e.binding_id, e.checkpoint_id,
                    e.start_pos, e.end_pos, e.block_pos, e.anchor_digest,
                    e.fact_ref, e.fact_code, e.related_key, e.member_from, e.member_to
             FROM agent_runtime_events e
@@ -224,12 +294,38 @@ def page(
         return cur.fetchall()
 
 
+@dataclass(frozen=True)
+class QuoteSequence:
+    seq: int
+
+
+def quote_event(conn: Connection, agent_id: int, key: bytes, seq: int | None) -> EventRow | None:
+    stream = active_stream(conn, agent_id)
+    if stream is None:
+        return None
+    with conn.cursor(row_factory=class_row(QuoteSequence)) as cur:
+        cur.execute(
+            """
+            SELECT e.seq FROM agent_runtime_events e
+            JOIN agent_harness_epochs h ON h.agent_id=e.agent_id AND h.seq=e.epoch
+            WHERE e.agent_id=%s AND e.epoch=%s AND e.source_key=%s
+              AND e.quote_eligible AND e.visible AND h.ended_at IS NULL AND e.seq>%s
+            """,
+            (agent_id, stream.epoch, key, stream.retention_floor),
+        )
+        row = cur.fetchone()
+    if row is None or (seq is not None and row.seq != seq):
+        return None
+    rows = page(conn, agent_id, stream, first=row.seq, last=row.seq)
+    return rows[0] if rows else None
+
+
 def publication_event(conn: Connection, agent_id: int, key: bytes) -> EventRow | None:
     with conn.cursor(row_factory=class_row(EventRow)) as cur:
         cur.execute(
             """
             SELECT e.agent_id, e.seq, e.epoch, e.context_id, e.kind, e.source_key,
-                   e.turn_id, e.block_id, e.provenance, e.binding_id, e.checkpoint_id,
+                   e.turn_id, e.block_id, e.provenance, e.quote_eligible, e.binding_id, e.checkpoint_id,
                    e.start_pos, e.end_pos, e.block_pos, e.anchor_digest,
                    e.fact_ref, e.fact_code, e.related_key, e.member_from, e.member_to
             FROM agent_runtime_events e JOIN agent_runtime_streams s USING (agent_id)

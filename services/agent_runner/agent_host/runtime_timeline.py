@@ -1,29 +1,194 @@
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from hashlib import sha256
+from typing import Literal
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from psycopg import AsyncConnection
 
-from base.agents.runtime_events.model import SealBatch
+from base.agents.history.runtime_locators import source_key
+from base.agents.history.timeline_item import TimelineItem
+from base.agents.runtime_events.model import (
+    MAX_SEAL_EVENTS,
+    EffectIntent,
+    EffectKind,
+    IndexedEvent,
+    SealBatch,
+    key_bytes,
+    publication_receipt_digest,
+)
 from base.agents.runtime_events.store import append_seal, append_under_owner_lock
+from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance
+from base.api_contracts.user_delivery import UserDeliveryMode
+from base.db.rows import aquery_one
 from base.db.transaction import AsyncConnectionSource
-from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
+from base.deploy.schema.forward_markers import RUNTIME_PUBLICATION_REFERENCE, RUNTIME_TIMELINE_INDEX
+from base.events.live.bus import EventBus
+from base.events.live.projection import TimelineHead
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 
 type SealTimeline = Callable[
     [AsyncConnection, RuntimeIncarnation, SealBatch], Awaitable[int | None]
 ]
 
+_ITEM_KINDS: dict[str, RuntimeEventKind] = {
+    "inbound_chat": RuntimeEventKind.INPUT,
+    "inbound_compact_summary": RuntimeEventKind.COMPACT,
+    "attach": RuntimeEventKind.ATTACHMENT,
+    "agent_chat": RuntimeEventKind.REPLY,
+    "agent_code": RuntimeEventKind.TOOL_CALL,
+    "agent_reasoning": RuntimeEventKind.REASONING,
+    "code_output": RuntimeEventKind.TOOL_RESULT,
+    "system_prompt": RuntimeEventKind.PROMPT,
+    "system_marker": RuntimeEventKind.SYSTEM_RETURN,
+}
 
-async def seal_record_timeline(
-    conn: AsyncConnection, incarnation: RuntimeIncarnation, batch: SealBatch
-) -> int | None:
-    if (
+
+@dataclass(frozen=True)
+class TimelineScope:
+    epoch: int
+    context_id: UUID
+    mode: str
+    reference_ready: bool
+
+
+async def active_scope[Row](
+    conn: AsyncConnection[Row], agent_id: int, default_mode: UserDeliveryMode
+) -> TimelineScope | None:
+    if not await timeline_schema(conn):
+        return None
+    return await aquery_one(
+        conn,
+        TimelineScope,
+        """
+        SELECT s.epoch,s.context_id,COALESCE(a.config_overlay->>'user_delivery_mode',
+               a.birth_config->>'user_delivery_mode',%s) AS mode,
+               EXISTS(SELECT 1 FROM schema_migrations WHERE name=%s) AS reference_ready
+        FROM agent_runtime_streams s JOIN agents_meta a ON a.id=s.agent_id
+        WHERE s.agent_id=%s AND s.active
+        """,
+        (default_mode.value, RUNTIME_PUBLICATION_REFERENCE, agent_id),
+    )
+
+
+async def timeline_schema[Row](conn: AsyncConnection[Row]) -> bool:
+    return (
         await (
             await conn.execute(
                 "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_TIMELINE_INDEX,)
             )
         ).fetchone()
-        is None
+        is not None
+    )
+
+
+def timeline_id(source: str, entity: str) -> UUID:
+    return uuid5(NAMESPACE_URL, f"meiva:runtime:{source}:{entity}")
+
+
+def item_kind(item: TimelineItem) -> RuntimeEventKind | None:
+    return _ITEM_KINDS.get(item.kind)
+
+
+def turn_event(
+    agent: int,
+    epoch: int,
+    context: UUID,
+    turn: UUID,
+    *,
+    boundary: Literal["opened", "ended"],
+) -> IndexedEvent:
+    kind = RuntimeEventKind(f"turn_{boundary}")
+    key = source_key(agent, str(context), str(turn), kind.value)
+    return IndexedEvent(
+        epoch=epoch,
+        context_id=context,
+        turn_id=turn,
+        kind=kind,
+        source_key=key,
+        semantic_digest=sha256(key.encode()).hexdigest(),
+        visible=True,
+        provenance=RuntimeProvenance.HOST,
+    )
+
+
+def publication_intent(
+    item: TimelineItem,
+    key: str,
+    business_key: str,
+    scope: TimelineScope,
+) -> EffectIntent | None:
+    mode = UserDeliveryMode(scope.mode)
+    if not scope.reference_ready or mode is UserDeliveryMode.SDK:
+        return None
+    if (
+        item.kind != "agent_chat"
+        or not item.user_facing
+        or item.activity_pending
+        or not item.payload.strip()
     ):
+        return None
+    return EffectIntent(
+        kind=EffectKind.PUBLICATION,
+        business_key=business_key,
+        source_key=key,
+        receipt_digest=publication_receipt_digest(business_key, key_bytes(key), mode.value).hex(),
+        delivery_mode=mode,
+    )
+
+
+async def append_batches[Row](
+    conn: AsyncConnection[Row],
+    incarnation: RuntimeIncarnation,
+    epoch: int,
+    context: UUID,
+    events: Sequence[IndexedEvent],
+    effects: Sequence[EffectIntent],
+) -> int | None:
+    if not events and not effects:
+        return None
+    head = None
+    if len(events) <= MAX_SEAL_EVENTS and len(effects) <= MAX_SEAL_EVENTS:
+        return await append_under_owner_lock(
+            conn,
+            incarnation,
+            SealBatch(
+                epoch=epoch, context_id=context, events=tuple(events), effects=tuple(effects)
+            ),
+        )
+    for start in range(0, len(events), MAX_SEAL_EVENTS):
+        head = await append_under_owner_lock(
+            conn,
+            incarnation,
+            SealBatch(
+                epoch=epoch,
+                context_id=context,
+                events=tuple(events[start : start + MAX_SEAL_EVENTS]),
+            ),
+        )
+    for start in range(0, len(effects), MAX_SEAL_EVENTS):
+        head = await append_under_owner_lock(
+            conn,
+            incarnation,
+            SealBatch(
+                epoch=epoch,
+                context_id=context,
+                events=(),
+                effects=tuple(effects[start : start + MAX_SEAL_EVENTS]),
+            ),
+        )
+    return head
+
+
+async def publish_head(bus: EventBus, agent: int, head: int) -> None:
+    hint = TimelineHead(agent_id=agent, head_seq=str(head), freshness="fresh")
+    await bus.publish_best_effort(hint.model_dump_json(), context="runtime_timeline")
+
+
+async def seal_record_timeline(
+    conn: AsyncConnection, incarnation: RuntimeIncarnation, batch: SealBatch
+) -> int | None:
+    if not await timeline_schema(conn):
         return None
     return await append_under_owner_lock(conn, incarnation, batch)
 
@@ -34,13 +199,6 @@ class NativeTimelineSeal:
 
     async def __call__(self, incarnation: RuntimeIncarnation, batch: SealBatch) -> int | None:
         async with self.pool.connection() as conn:
-            if (
-                await (
-                    await conn.execute(
-                        "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_TIMELINE_INDEX,)
-                    )
-                ).fetchone()
-                is None
-            ):
+            if not await timeline_schema(conn):
                 return None
         return await append_seal(self.pool, incarnation, batch)

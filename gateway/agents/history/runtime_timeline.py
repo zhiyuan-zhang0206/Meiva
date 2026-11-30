@@ -11,10 +11,16 @@ from pydantic import BaseModel
 
 from base.agents.history.checkpoint_segment import read_native_body_batch
 from base.agents.history.runtime_locators import MAX_BODY_BATCH, NativeBodyBatch
-from base.agents.history.timeline_item import ResolvedTimelineBody
+from base.agents.history.timeline_item import ResolvedTimelineBody, TimelineItem
 from base.agents.runtime_events import reader
 from base.agents.to_user.delivery.store import delivery_mode
-from base.api_contracts.runtime_event import RuntimeBodyState, RuntimeEventV2, RuntimeTextBody, Seq
+from base.api_contracts.runtime_event import (
+    OpaqueId,
+    RuntimeBodyState,
+    RuntimeEventV2,
+    RuntimeTextBody,
+    Seq,
+)
 from base.api_contracts.user_delivery import UserDeliveryMode
 from gateway.agents.eval_guard import deny_isolated_result_read
 from gateway.agents.history.configuration import request_timeline_read
@@ -35,7 +41,16 @@ class TimelinePage(BaseModel):
     head_seq: Seq
     retention_floor: Seq
     scanned_through: Seq
+    active_epoch: int
+    active_context_id: OpaqueId
+    active_turn_id: OpaqueId | None
+    phase: str
+    older_before_seq: Seq | None
+    fence: list[OpaqueId | None]
+    fence_after_seq: Seq | None
     reset_window: bool = False
+    quote_eligible: list[Seq]
+    rendered: dict[Seq, TimelineItem]
     items: list[RuntimeEventV2]
 
 
@@ -124,8 +139,34 @@ def _resolve_native(request: Request, batch: NativeBodyBatch) -> tuple[ResolvedT
         )
 
 
+class PageSelector(BaseModel):
+    after_seq: Seq | None = None
+    through_seq: Seq | None = None
+    before_seq: Seq | None = None
+    around_seq: Seq | None = None
+    fence_after_seq: Seq | None = None
+    limit: int = MAX_BODY_BATCH
+
+    def extent(self, floor: int, head: int) -> tuple[int, int, bool]:
+        if self.after_seq is not None:
+            after = int(self.after_seq)
+            if not floor <= after <= head:
+                return floor + 1, floor, True
+            upper = head if self.through_seq is None else min(head, int(self.through_seq))
+            return after + 1, min(upper, after + self.limit), upper < after
+        if self.around_seq is not None:
+            seq = int(self.around_seq)
+            if not floor < seq <= head:
+                return floor + 1, floor, True
+            first = max(floor + 1, min(seq - self.limit // 2, head - self.limit + 1))
+            return first, min(head, first + self.limit - 1), False
+        last = head if self.before_seq is None else min(head, int(self.before_seq) - 1)
+        last = max(last, floor)
+        return max(floor + 1, last - self.limit + 1), last, False
+
+
 def _snapshot(
-    request: Request, agent_id: int, after: int | None, limit: int
+    request: Request, agent_id: int, selector: PageSelector
 ) -> (
     tuple[TimelinePage, list[reader.EventRow], dict[UUID, reader.RecordBinding], UserDeliveryMode]
     | None
@@ -140,16 +181,49 @@ def _snapshot(
         if stream is None:
             return None
         floor, head = stream.retention_floor, stream.last_seq
-        first = max(floor + 1, head - limit + 1) if after is None else after + 1
-        last = min(head, first + limit - 1)
-        reset = after is not None and (after < floor or after > head)
-        rows = [] if reset else reader.page(conn, agent_id, stream, first=first, last=last)
+        first, last, reset = selector.extent(floor, head)
+        turn, phase = reader.turn_state(conn, agent_id, stream)
+        fence = (
+            []
+            if turn is None
+            else reader.turn_fence(
+                conn,
+                agent_id,
+                turn,
+                after=int(selector.fence_after_seq or "0"),
+                limit=MAX_BODY_BATCH + 1,
+            )
+        )
+        rows = (
+            []
+            if reset or selector.fence_after_seq is not None
+            else reader.page(
+                conn,
+                agent_id,
+                stream,
+                first=first,
+                last=last,
+            )
+        )
         return (
             TimelinePage(
                 head_seq=str(head),
                 retention_floor=str(floor),
                 scanned_through=str(floor if reset else last),
+                active_epoch=stream.epoch,
+                active_context_id=str(stream.context_id),
+                active_turn_id=None if turn is None else str(turn),
+                phase=phase,
+                older_before_seq=str(first) if first > floor + 1 and first <= last else None,
+                fence=[
+                    str(block) if block is not None else None for _, block in fence[:MAX_BODY_BATCH]
+                ],
+                fence_after_seq=str(fence[MAX_BODY_BATCH - 1][0])
+                if len(fence) > MAX_BODY_BATCH
+                else None,
                 reset_window=reset,
+                quote_eligible=[str(row.seq) for row in rows if row.quote_eligible],
+                rendered={},
                 items=[],
             ),
             rows,
@@ -163,11 +237,25 @@ async def get_runtime_timeline(
     agent_id: int,
     request: Request,
     after_seq: Annotated[Seq | None, Query()] = None,
+    through_seq: Annotated[Seq | None, Query()] = None,
+    before_seq: Annotated[Seq | None, Query()] = None,
+    around_seq: Annotated[Seq | None, Query()] = None,
+    fence_after_seq: Annotated[Seq | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_BODY_BATCH)] = MAX_BODY_BATCH,
 ) -> LegacyTimelineRoute | TimelinePage:
-    snapshot = await asyncio.to_thread(
-        _snapshot, request, agent_id, None if after_seq is None else int(after_seq), limit
+    if sum(
+        value is not None for value in (after_seq, before_seq, around_seq, fence_after_seq)
+    ) > 1 or (through_seq is not None and after_seq is None):
+        raise HTTPException(422, "Timeline selectors are mutually exclusive")
+    selector = PageSelector(
+        after_seq=after_seq,
+        through_seq=through_seq,
+        before_seq=before_seq,
+        around_seq=around_seq,
+        fence_after_seq=fence_after_seq,
+        limit=limit,
     )
+    snapshot = await asyncio.to_thread(_snapshot, request, agent_id, selector)
     if snapshot is None:
         return LegacyTimelineRoute(legacy_route=f"/api/agents/{agent_id}/timeline")
     window, rows, bindings, mode = snapshot
@@ -179,5 +267,15 @@ async def get_runtime_timeline(
             if item is not None and item.item is not None
             else None
         )
+        if item is not None and item.item is not None:
+            window.rendered[str(row.seq)] = item.item.model_copy(
+                update={
+                    "item_id": row.event().source_key,
+                    "reading_locator": None,
+                    "source_message_id": None,
+                    "source_inbound_id": None,
+                    "source_block_idx": None,
+                }
+            )
         window.items.append(row.event(body, state=item.body_state if item is not None else None))
     return window

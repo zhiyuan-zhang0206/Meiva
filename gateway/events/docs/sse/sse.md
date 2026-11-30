@@ -73,3 +73,23 @@ Handlers never replace a stream or a reader on `app.state`: a test serves real R
 ## Notes
 
 SSE is unidirectional push (server→client). Frontend sends messages to agent via HTTP POST `/api/agents/{id}/messages`, not through SSE.
+
+## Runtime timeline signals
+
+An active V2 reader opens `/api/stream?channels=all&agents=<id>&timeline=2`.
+The agent filter is required and bounded. Unnegotiated streams keep the V1
+business envelope. Timeline heads and drafts are delivered only on the
+negotiated detail stream.
+
+`timeline_head` wakes an HTTP `after_seq` scan. Redis hints are published
+after a source seal commits. A separate monotonic probe reads committed heads
+through a dedicated Gateway pool, coalesces overlapping reads, and sends the
+latest heads ahead of queued Redis traffic. A failed probe preserves the most
+recent head and marks it stale. The HTTP response advances the client's
+scan cursor even across invisible rows.
+
+Drafts are short-lived deltas identified by epoch, context, turn, and block.
+The reader displays contiguous deltas for its current turn, clears a block
+on a skipped delta, and retires confirmed blocks using the HTTP turn fence.
+On reconnect the reader clears draft text and restores the fence before
+accepting new deltas.

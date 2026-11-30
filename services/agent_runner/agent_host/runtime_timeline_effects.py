@@ -1,7 +1,9 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 
-from psycopg.rows import class_row
+from psycopg import Error as DatabaseError
+from psycopg.rows import class_row, scalar_row
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from base.agents.runtime_events.model import (
     MAX_SEAL_EFFECTS,
@@ -11,8 +13,10 @@ from base.agents.runtime_events.model import (
 )
 from base.agents.runtime_events.store import PendingEffect, acknowledge
 from base.agents.to_user.delivery.reference import record_reference
+from base.agents.to_user.delivery.store import DeliveryConflictError
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Clock
+from base.db import Database
 from base.db.transaction import (
     AsyncConnectionSource,
     ConnectionSource,
@@ -21,6 +25,8 @@ from base.db.transaction import (
 )
 from base.events.live.announce import publish_agent_updated
 from base.events.live.bus import EventBus
+from base.log import logger
+from services.agent_runner.agent_host.runtime_timeline import timeline_schema
 
 # meiva:link base/deploy/schema/docs/migrations.md
 type SettleEffect = Callable[[int, PendingEffect], Awaitable[bytes | None]]
@@ -79,3 +85,55 @@ def publication_settler(pool: ConnectionSource, clock: Clock, bus: EventBus) -> 
         return digest
 
     return settle
+
+
+async def _pending_agents(
+    pool: AsyncConnectionSource, machine: str, after: int, limit: int
+) -> list[int]:
+    async with pool.connection() as conn, conn.cursor(row_factory=scalar_row) as cur:
+        if not await timeline_schema(conn):
+            return []
+        await cur.execute(
+            """
+            SELECT a.id FROM agents_meta a JOIN agent_runtime_streams s ON s.agent_id=a.id
+            WHERE a.machine=%s AND a.id>%s AND s.active AND EXISTS (
+                SELECT FROM agent_runtime_effects e WHERE e.agent_id=a.id
+                AND e.kind='publication' AND e.state='pending'
+            )
+            ORDER BY a.id LIMIT %s
+            """,
+            (machine, after, limit),
+        )
+        return await cur.fetchall()
+
+
+async def run_publication_worker(
+    db: Database, clock: Clock, bus: EventBus, machine: str, *, interval: float, budget: int
+) -> None:
+    publish_pool = db.pool(min_size=0, max_size=1, timeout=interval)
+    try:
+        async with db.async_pool(
+            AsyncConnectionPool, min_size=0, max_size=1, timeout=interval
+        ) as timeline_pool:
+            settle = publication_settler(publish_pool, clock, bus)
+            after = 0
+            while True:
+                try:
+                    agents = await _pending_agents(timeline_pool, machine, after, budget)
+                    after = agents[-1] if agents and len(agents) == budget else 0
+                    for agent in agents:
+                        try:
+                            await reconcile_effects(
+                                timeline_pool, agent, EffectKind.PUBLICATION, settle
+                            )
+                        except (DeliveryConflictError, TimelineConflictError) as exc:
+                            logger.warning(
+                                "Timeline publication for agent {} awaits reconciliation: {}",
+                                agent,
+                                type(exc).__name__,
+                            )
+                except (DatabaseError, PoolTimeout) as exc:
+                    logger.warning("Timeline publication scan deferred: {}", type(exc).__name__)
+                await asyncio.sleep(interval)
+    finally:
+        await asyncio.to_thread(publish_pool.close)

@@ -89,3 +89,82 @@ async def test_atomic_seal_retry_rejects_stale_lease_and_acks_stop_at_hole(
     assert db_conn.execute(
         "SELECT last_seq FROM agent_runtime_streams WHERE agent_id=%s", (agent,)
     ).fetchone() == (1,)
+
+
+async def test_native_saver_reopens_the_same_public_stream(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+) -> None:
+    from langchain_core.messages import AIMessage
+    from langgraph.checkpoint.base import empty_checkpoint
+
+    from agent.runtime.native.seal import NATIVE_TIMELINE_TURN
+    from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
+    from base.api_contracts.user_delivery import UserDeliveryMode
+    from services.agent_runner.agent_host.daemon import build_checkpointer
+    from services.agent_runner.agent_host.native_timeline import NativeTimelineWriter
+
+    agent = create_agent(db_conn)
+    machine = "runtime-timeline-reopen"
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "INSERT INTO agents_meta(id,status,machine) VALUES (%s,'idling',%s)", (agent, machine)
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by) "
+            "VALUES (%s,0,'meiva','birth')",
+            (agent,),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active) "
+            "VALUES (%s,0,%s,true)",
+            (agent, uuid4()),
+        )
+    db_conn.commit()
+    host = uuid4()
+    owner = await admit_hosted_runtime(aops_pool, agent, machine, host, db=database)
+    assert owner is not None
+    hints: list[int] = []
+
+    async def committed(agent_id: int, head: int) -> None:
+        assert agent_id == agent
+        with database.connect() as conn:
+            assert conn.execute(
+                "SELECT last_seq FROM agent_runtime_streams WHERE agent_id=%s", (agent,)
+            ).fetchone() == (head,)
+        hints.append(head)
+
+    parent = {"thread_id": str(agent), "checkpoint_ns": ""}
+    messages: list[AIMessage] = []
+    for revision in range(1, 4):
+        writer = await build_checkpointer(
+            aops_pool,
+            checkpoint_interval=1,
+            expected_owner=host,
+            stage_timeline=NativeTimelineWriter(UserDeliveryMode.SDK),
+            publish_timeline=committed,
+        )
+        messages.append(AIMessage(id=f"reply-{revision}", content=f"canary-body-{revision}"))
+        checkpoint = empty_checkpoint()
+        versions = {"messages": str(revision)}
+        checkpoint["channel_values"]["messages"] = list(messages)
+        checkpoint["channel_versions"].update(versions)
+        saved = await writer.aput(
+            bind_checkpoint_incarnation(
+                {"configurable": {**parent, NATIVE_TIMELINE_TURN: revision}},
+                owner,
+            ),
+            checkpoint,
+            {"source": "loop", "step": revision},
+            versions,
+        )
+        parent["checkpoint_id"] = str(saved["configurable"]["checkpoint_id"])
+    assert hints == [2, 4, 6]
+    rows = db_conn.execute(
+        "SELECT seq,kind,checkpoint_id FROM agent_runtime_events WHERE agent_id=%s ORDER BY seq",
+        (agent,),
+    ).fetchall()
+    assert [row[0] for row in rows] == [1, 2, 3, 4, 5, 6]
+    assert [row[1] for row in rows] == ["turn_opened", "reply"] * 3
+    assert all("canary" not in repr(row) for row in rows)

@@ -12,6 +12,8 @@ export type BackendTimelineItem = Omit<
   readonly inbound_id: number | null;
   readonly user_facing?: boolean;
   readonly partial?: boolean;
+  readonly runtimeSeq?: string;
+  readonly runtimeQuoteEligible?: boolean;
   readonly llmWaiting?: boolean;
   readonly interrupted?: boolean;
 
@@ -215,6 +217,28 @@ export interface NotificationEvent extends BaseEvent {
   readonly importance: string;
 }
 
+export type RuntimeTimelinePage = Schemas["TimelinePage"];
+export type RuntimeTimelineResponse = RuntimeTimelinePage | Schemas["LegacyTimelineRoute"];
+
+export interface TimelineHeadEvent extends BaseEvent {
+  readonly role: "timeline_head";
+  readonly head_seq: string;
+  readonly freshness: "fresh" | "stale";
+}
+
+export interface TimelineDraftEvent extends BaseEvent {
+  readonly role: "timeline_draft";
+  readonly epoch: number;
+  readonly context_id: string;
+  readonly turn_id: string;
+  readonly block_id: string | null;
+  readonly delta_seq: string;
+  readonly op: "append" | "clear";
+  readonly text: string;
+}
+
+export type TimelineSignal = TimelineHeadEvent | TimelineDraftEvent;
+
 export type SystemEvent =
   | ChatStartEvent
   | ChatDeltaEvent
@@ -245,4 +269,5 @@ export type SystemEvent =
   | AgentUpdatedEvent
   | QuestionAskedEvent
   | QuestionResolvedEvent
-  | NotificationEvent;
+  | NotificationEvent
+  | TimelineSignal;

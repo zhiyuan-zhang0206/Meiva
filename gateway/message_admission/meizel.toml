@@ -1,4 +1,4 @@
-exports = ["cursor.py", "harness.py", "quote_source.py"]
+exports = ["cursor.py", "harness.py", "quote_source.py", "runtime_quote.py"]
 
 [uses]
 "legacy_quote.py" = ["cursor.py"]

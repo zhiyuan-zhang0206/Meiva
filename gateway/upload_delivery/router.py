@@ -18,7 +18,7 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from base.agents.messages.quote import Quote
+from base.agents.messages.quote import Quote, QuoteV2
 from base.agents.upload_delivery import source, staging
 from base.agents.upload_delivery.models import (
     BATCH_ID_PATTERN,
@@ -46,6 +46,7 @@ from gateway.http.config import (
     state_as,
 )
 from gateway.message_admission.quote_source import validate_quote_source
+from gateway.message_admission.runtime_quote import resolve_runtime_quote
 from gateway.upload_delivery.receipt import StagedUploadRoute
 from gateway.upload_delivery.worker import UploadRecovery
 
@@ -73,6 +74,7 @@ class UploadSendRequest(BaseModel):
     )
     text: str = Field(default="", max_length=1_048_576)
     quote: Quote | None = None
+    quote_v2: QuoteV2 | None = None
 
 
 def operation_key(
@@ -156,9 +158,15 @@ async def upload(
     request: Request,
     key: Annotated[str, Depends(operation_key)],
 ) -> Acceptance:
-    if body.quote is not None and not body.text.strip():
+    quote = body.quote
+    if body.quote_v2 is not None:
+        if quote is not None:
+            raise HTTPException(422, "Send either quote or quote_v2")
+        await asyncio.to_thread(deny_isolated_result_read, request)
+        quote = await resolve_runtime_quote(request, agent_id, body.quote_v2)
+    if quote is not None and not body.text.strip():
         raise HTTPException(422, "Add a message to send with the quote")
-    if body.quote is not None:
+    if quote is not None:
         try:
             accepted = await _recovery(request).native(
                 source.reconcile_send,
@@ -167,16 +175,17 @@ async def upload(
                 agent_id,
                 file_ids=body.file_ids,
                 text=body.text,
-                quote=body.quote,
+                quote=quote,
             )
         except UploadDeliveryConflictError as exc:
             raise HTTPException(409, str(exc)) from exc
         if accepted is not None:
             _recovery(request).nudge()
             return accepted
-    if body.quote is not None:
+    if quote is not None:
         await asyncio.to_thread(deny_isolated_result_read, request)
-    await validate_quote_source(request, agent_id, body.quote)
+    if body.quote_v2 is None:
+        await validate_quote_source(request, agent_id, quote)
     from base.api_contracts.idempotency import browser_send_id
 
     config = gateway_config(request)
@@ -190,7 +199,7 @@ async def upload(
             agent_id,
             file_ids=body.file_ids,
             text=body.text,
-            quote=body.quote,
+            quote=quote,
             provenance=request_inbound_provenance(request),
             sent_at=sent_at,
             batch_id=batch_id,
