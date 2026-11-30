@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import LiteralString, NamedTuple, NoReturn, Protocol
 
-from base.agents.incarnation.lifecycle_signals import AgentRestart, AgentTermination, SystemHalt
+from base.agents.incarnation.lifecycle_signals import AgentRestart, SystemHalt
 from meiva.files import workspace_base_for
 from meiva.sdk_surface import attachment_transport, process_context
 from meiva.sdk_surface import settings as _settings
@@ -19,13 +19,11 @@ HARNESS_SELF_MEMBERS: tuple[str, ...] = (
     "MACHINE_SPEC",
     "MachineSpec",
     "restart",
-    "terminate",
 )
 
 # Deliberately NOT in __all_for_meiva__ (importable, but out of the rendered SDK
-# docs): AgentRestart / AgentTermination are framework control-flow exceptions
-# raised on the success path of restart() / terminate() — the agent never
-# catches them; InvalidConfigOverlay is a rare outcome whose traceback
+# docs): AgentRestart is the framework control-flow exception that ends
+# native execution on a successful restart; InvalidConfigOverlay is a rare outcome whose traceback
 # explains itself when one fires.
 __all_for_meiva__ = [
     "AGENT_ID",
@@ -35,7 +33,6 @@ __all_for_meiva__ = [
     "compact",
     "restart",
     "set_label",
-    "terminate",
 ]
 
 # AGENT_ID is the agent-facing read of this process's identity. The canonical
@@ -173,7 +170,7 @@ def set_label(text: str) -> None:
 
 
 def _publish_self_inbound_wake() -> None:
-    """Best-effort wake for a self-inserted inbound (restart / terminate / compact), over
+    """Best-effort wake for a self-inserted inbound (restart / compact), over
     the agent's own SDK redis handle (`meiva.context.redis`); see `meiva.self.wake`."""
     from meiva.sdk_surface import agent_identity
     from meiva.self import wake
@@ -276,8 +273,7 @@ def restart(message: str, *, config_overlay: dict[str, object] | None = None) ->
 # so a refusal reaches the caller here. A native agent then ends its execution (the claim takes
 # the command at once); an agent on an external harness gets the receipt as the call's result and
 # ends its turn itself, because the harness CLI owns that turn and nothing here may stop it.
-# An attached controller skips the identity check the way `terminate` does: its identity is the
-# borrowed one. A plain refusal of the gateway (an unknown or unlaunchable harness, a missing
+# An attached controller skips the identity check because its identity is borrowed. A plain refusal of the gateway (an unknown or unlaunchable harness, a missing
 # model) carries its reason only in the response body, so it is read out of it for the caller.
 def _restart_at_turn_end(message: str, route: restart_plans.RestartRoute) -> str:
     import httpx
@@ -306,31 +302,6 @@ def _restart_at_turn_end(message: str, route: restart_plans.RestartRoute) -> str
     if agent_identity.process_harness_name() == "meiva":
         raise AgentRestart
     return restart_plans.deferred_restart_receipt(route)
-
-
-def terminate(message: str | None = None) -> NoReturn:
-    """Stop yourself and end the current execution; your conversation is preserved.
-
-    When `message` is provided, it is recorded on your own termination marker and
-    audit trail, and delivered to your nearest living ancestor (if any) as an
-    `agent_terminated` system note so your parent learns your final outcome.
-
-    A new message, including one from background work, can wake you again. Stop
-    background work that should no longer wake you before calling this."""
-    message = coerce_str(message, "message", allow_none=True)
-    from meiva.sdk_surface import agent_identity
-
-    ctx = process_context.ambient_context()
-    is_attached = lifecycle_plans.is_attached_controller(None if ctx is None else ctx.identity)
-    if not is_attached:
-        agent_identity.assert_self_action("terminate")
-    target_id = agent_identity.require_agent_id()
-    with process_context.current_context().sql.cursor() as cur:
-        _run(cur, (plans.terminate_statement(target_id, message),))
-    _publish_self_inbound_wake()
-    if is_attached:
-        raise SystemExit(0)
-    raise AgentTermination
 
 
 def compact(summary: str) -> NoReturn:

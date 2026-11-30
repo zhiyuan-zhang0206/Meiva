@@ -53,7 +53,7 @@ def publish_inbound_wake(
             logger.warning(
                 "self inbound wake publish to {ch!r} rejected by redis ({exc!r}) - "
                 "this agent's redis ACL user lacks its inbound channel; the "
-                "self-restart/terminate/compact wake falls back to the claim SELECT "
+                "self-restart/compact wake falls back to the claim SELECT "
                 "recheck. Check ensure_cluster_redis_acl.",
                 ch=channel,
                 exc=exc,

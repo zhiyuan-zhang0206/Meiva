@@ -192,57 +192,6 @@ def _continuation(cluster: Cluster, agent_id: int) -> Inbound:
 
 
 @pytest.mark.usefixtures("exec_data_plane")
-async def test_gateway_stops_settle_when_sdk_self_terminates(
-    cluster: Cluster, tmp_path: Path, gateway_client: httpx.Client
-) -> None:
-    queued, release = tmp_path / "terminate-queued", tmp_path / "release-terminate"
-    hold = _hold(queued, release).splitlines(keepends=True)
-    tool = "import meiva, pathlib, time\ntry:\n    meiva.self.terminate()\nfinally:\n" + "".join(
-        f"    {line}" for line in hold
-    )
-    agent_id, _ = cluster.spawn(chat="Run", steps=[Step(code=tool)])
-    host = await cluster.host()
-    turn = host.start_turn(agent_id)
-    try:
-        await _wait_for(queued)
-        [terminate] = cluster.inbound(agent_id, "terminate")
-        assert (terminate.source, terminate.status) == ("self", "pending")
-        await _user_interrupt(gateway_client, agent_id)
-        await _user_interrupt(gateway_client, agent_id)
-        await asyncio.wait_for(turn, 20)
-
-        assert cluster.row(agent_id)[0] == "terminated"
-        assert cluster.inbound(agent_id, "terminate")[0].status == "done"
-        first, second = cluster.inbound(agent_id, "interrupt")
-        stop = _stop_receipt(cluster, agent_id, first.id)
-        assert (stop.command_id, stop.source, stop.reason) == (
-            first.id,
-            "user",
-            InterruptReason.USER,
-        )
-        rows = cluster.conn.execute(
-            "SELECT id,status,payload->>'native_stop_result',payload->'native_stop_target' "
-            "FROM inbound_messages WHERE agent_id=%s AND kind='interrupt' ORDER BY id",
-            (agent_id,),
-        ).fetchall()
-        assert [(row_id, status, result) for row_id, status, result, _ in rows] == [
-            (first.id, "done", "stopped"),
-            (second.id, "done", "target_gone"),
-        ]
-        target = NativeInterruptTarget(
-            lease_id=stop.lease_id, generation=stop.generation, admission_at=stop.admission_at
-        )
-        assert [NativeInterruptTarget.model_validate(value) for _, _, _, value in rows] == [
-            target,
-            target,
-        ]
-    finally:
-        release.touch()
-        _ = await asyncio.wait_for(asyncio.gather(turn, return_exceptions=True), 20)
-        await host.close()
-
-
-@pytest.mark.usefixtures("exec_data_plane")
 async def test_gateway_user_stop_wins_while_sdk_self_restart_is_still_unwinding(
     cluster: Cluster, tmp_path: Path, gateway_client: httpx.Client
 ) -> None:

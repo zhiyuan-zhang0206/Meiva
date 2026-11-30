@@ -408,7 +408,7 @@ async def _handle_resurrect(
     now = ctx.require_clock().now()
     st.new_msgs.append(
         system_note_message(
-            content=f"You have been resurrected by {by_who(item.source)}",
+            content=f"You were woken by {by_who(item.source)}",
             tag=NoteTag.LIFECYCLE_RESURRECT,
             picked_up_at=now,
             created_at=now,

@@ -15,12 +15,9 @@ import psycopg
 import pytest
 
 import meiva
-from base.agents.context.identity import ExternalLease
-from base.agents.lifecycle import AgentRestart, AgentTermination, SystemHalt
+from base.agents.lifecycle import AgentRestart, SystemHalt
 from base.agents.tests.units import spawn_agent
-from base.cluster import inbound_channel
 from base.cluster.machine import MachineIdentityReader
-from base.config import settings
 from base.config.service_read import ConfigAuthority
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
@@ -62,46 +59,6 @@ def _spawned(
     )
     pin_agent(agent_id)
     return agent_id
-
-
-def test_terminate_queues_its_inbound_row_and_wakes_the_agents_own_channel(
-    redis_url: str,
-    db_conn: psycopg.Connection[Any],
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    agent_id = _spawned(model_catalog, config_authority, database_gate, machine_identity)
-    listener = open_sync_redis(redis_url, decode_responses=True, auth_retry=seeded_auth_retry())
-    subscription = loose(listener).pubsub()
-    subscription.subscribe(inbound_channel(agent_id, settings.data_plane.events_channel))
-    assert subscription.get_message(timeout=5)["type"] == "subscribe"
-
-    with pytest.raises(AgentTermination):
-        meiva.self.terminate()
-
-    assert _inbound(db_conn, agent_id, "terminate") == [("self", "", None)]
-    woken = subscription.get_message(timeout=5)
-    subscription.close()
-    listener.close()
-    assert woken is not None and woken["data"] == "0"
-
-
-def test_terminate_with_message_stores_message_on_self_inbound(
-    redis_url: str,
-    db_conn: psycopg.Connection[Any],
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    agent_id = _spawned(model_catalog, config_authority, database_gate, machine_identity)
-
-    with pytest.raises(AgentTermination):
-        meiva.self.terminate("  work completed cleanly  ")
-
-    assert _inbound(db_conn, agent_id, "terminate") == [("self", "work completed cleanly", None)]
 
 
 def test_restart_without_an_overlay_queues_a_bare_restart_row(
@@ -153,28 +110,6 @@ def test_restart_is_refused_for_the_harness_stored_for_the_agent(
 # A controller attached through an external lease that owns the loop ends its own process instead
 # of raising the agent's termination; the decision is `lifecycle_plans.is_attached_controller`, and
 # this pins that the shell acts on it (and skips the self-action check only then).
-def test_terminate_of_an_attached_controller_exits_without_borrowing_the_agents_identity(
-    redis_url: str,
-    db_conn: psycopg.Connection[Any],
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    agent_id = _spawned(model_catalog, config_authority, database_gate, machine_identity)
-    pin_agent(
-        agent_id,
-        owns_loop=True,
-        lease=ExternalLease(agent_id=agent_id, validate=lambda: agent_id, config=lambda: None),
-    )
-
-    with pytest.raises(SystemExit) as exit_info:
-        meiva.self.terminate()
-
-    assert exit_info.value.code == 0
-    assert _inbound(db_conn, agent_id, "terminate") == [("self", "", None)]
-
-
 # meiva:note
 # Install a plugin whose config declares `field` as a per-agent setting under `home`: the home a
 # test hands in is the only one that knows the field.

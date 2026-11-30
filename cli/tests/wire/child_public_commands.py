@@ -86,16 +86,6 @@ def direct(mode: str) -> int:
                 runtime=_runtime(),
             )
         )
-    if mode == "kill-handler-invalid":
-        return parsers.h_agents_kill(
-            argparse.Namespace(
-                agent_id=42,
-                source="bogus",
-                message=None,
-                kill_all_shell_sessions=False,
-                runtime=_runtime(),
-            )
-        )
     raise AssertionError(f"unknown direct contract: {mode}")
 
 

@@ -42,9 +42,9 @@ def module_hides_from_parent() -> None:
 def attribute_keeps_module() -> None:
     assert hasattr(meiva, "self"), "meiva.self module should remain"
     assert hasattr(meiva.self, "restart"), "restart should remain"
-    assert not hasattr(meiva.self, "terminate"), "terminate should be gone"
+    assert not hasattr(meiva.self, "set_label"), "set_label should be gone"
     try:
-        _ = meiva.self.terminate
+        _ = meiva.self.set_label
     except AttributeError:
         print("ok")
 
@@ -69,7 +69,7 @@ def nested_module_sentinel() -> None:
 def multiple_disables() -> None:
     assert not hasattr(meiva, "schedules")
     assert not hasattr(meiva, "agents")
-    assert not hasattr(meiva.self, "terminate")
+    assert not hasattr(meiva.self, "set_label")
     assert hasattr(meiva, "shell"), "shell not in disable list, should remain"
     print("ok")
 
@@ -118,11 +118,11 @@ def apply_is_cumulative() -> None:
 def apply_dotted_cumulative() -> None:
     from meiva.sdk_surface.sdk_disable import apply_sdk_disable
 
-    # The env baseline disabled self.terminate at install time.
-    assert not hasattr(meiva.self, "terminate")
+    # The env baseline disabled self.set_label at install time.
+    assert not hasattr(meiva.self, "set_label")
     assert hasattr(meiva.self, "restart"), "restart should remain"
     apply_sdk_disable(["self.restart"])
-    assert not hasattr(meiva.self, "terminate"), "terminate still gone"
+    assert not hasattr(meiva.self, "set_label"), "set_label still gone"
     assert not hasattr(meiva.self, "restart"), "restart now gone too"
     print("ok")
 

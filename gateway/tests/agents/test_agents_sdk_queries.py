@@ -18,7 +18,6 @@ from base.db.code_version_gate import ProcessDbGate
 from gateway.tests.agents.sdk_support import (
     authority_with,
     gateway_wire,
-    inbound_rows,
     spawn_agent,
 )
 from gateway.tests.agents.sdk_support import sdk_via_gateway as sdk_via_gateway
@@ -389,65 +388,6 @@ class TestSpawnConfig:
                 config_overlay={"db_url": "postgres://nope"},
             )
         assert requests == []
-
-
-class TestResurrect:
-    @staticmethod
-    def _terminated_peer(db: psycopg.Connection) -> int:
-        peer = meiva.agents.spawn()
-        db.execute("UPDATE agents_meta SET status = 'terminated' WHERE id = %s", (peer,))
-        db.commit()
-        return peer
-
-    # meiva:note
-    # resurrect(agent_id, prompt) wakes the agent and wraps the status.
-    def test_resurrect_returns_resurrect_result(
-        self, db_conn: psycopg.Connection, self_agent: int
-    ) -> None:
-        from base.api_contracts.agent_contract import ResurrectResult
-
-        peer = self._terminated_peer(db_conn)
-
-        result = meiva.agents.resurrect(peer, "wake up!")
-
-        assert result == ResurrectResult.SPAWNED
-        # meiva:note
-        # resurrected_by is set by the client default (the caller's identity), not by the wrapper
-        assert ("wake up!", "chat", f"agent:{self_agent}") in inbound_rows(db_conn, peer)
-
-    def test_resurrect_joins_tuple_prompt_before_gateway_call(
-        self, db_conn: psycopg.Connection, self_agent: int
-    ) -> None:
-        from base.api_contracts.agent_contract import ResurrectResult
-
-        peer = self._terminated_peer(db_conn)
-
-        result = meiva.agents.resurrect(peer, ("wake",))  # pyright: ignore[reportArgumentType]
-
-        assert result == ResurrectResult.SPAWNED
-        assert ("wake", "chat", f"agent:{self_agent}") in inbound_rows(db_conn, peer)
-
-    def test_resurrect_already_alive(self, db_conn: psycopg.Connection, self_agent: int) -> None:
-        """When the agent is still alive, resurrect returns ALREADY_ALIVE."""
-        from base.api_contracts.agent_contract import ResurrectResult
-
-        peer = meiva.agents.spawn()
-
-        assert meiva.agents.resurrect(peer, "ping") == ResurrectResult.ALREADY_ALIVE
-
-    def test_resurrect_prompt_is_required_positional(self) -> None:
-        """prompt is a required positional arg at the SDK level."""
-        import inspect
-
-        from meiva import agents
-
-        sig = inspect.signature(agents.resurrect)
-        params = list(sig.parameters.values())
-        # agent_id: positional-only-like (no default), prompt: positional-only-like (no default)
-        assert params[0].name == "agent_id"
-        assert params[0].default is inspect.Parameter.empty
-        assert params[1].name == "prompt"
-        assert params[1].default is inspect.Parameter.empty
 
 
 class TestLifecycleResultEnums:

@@ -26,7 +26,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, cast
 
-import psycopg
 import pytest
 
 from base.agents.tests.units import spawn_agent
@@ -235,7 +234,6 @@ def _assert_native_only_refused(report: dict[str, Any], harness: str) -> None:
 
 def test_cold_external_harness_self_family_attaches_lazily_without_prior_agent_id_access(
     tmp_path: Path,
-    db_conn: psycopg.Connection[Any],
     db_url: str,
     redis_url: str,
     model_catalog: ModelCatalog,
@@ -263,27 +261,19 @@ def test_cold_external_harness_self_family_attaches_lazily_without_prior_agent_i
                 "set_label",
                 "compact",
                 "attach",
-                "terminate",
             )
         }
 
-    for mode in ("restart", "restart_switch", "set_label", "terminate"):
+    for mode in ("restart", "restart_switch", "set_label"):
         _assert_cold_attached(reports[mode])
         assert "error" not in reports[mode], reports[mode]
 
     assert "applied after the current turn ends, not now" in reports["restart"]["result"]
     assert "your harness becomes 'antigravity'" in reports["restart_switch"]["result"]
     assert reports["set_label"]["result"] == "ok"
-    assert reports["terminate"]["exit_code"] == 0
     _assert_native_only_refused(reports["compact"], "claude_code")
     _assert_native_only_refused(reports["attach"], "claude_code")
 
-    terminate_rows = db_conn.execute(
-        "SELECT source, content, payload FROM inbound_messages "
-        "WHERE agent_id = %s AND kind = 'terminate'",
-        (agent_id,),
-    ).fetchall()
-    assert terminate_rows == [("self", "", None)]
     assert seen == [
         (
             "POST",
@@ -355,7 +345,6 @@ def test_cold_live_registration_with_db_failure_surfaces_harness_attach_error_no
     [
         "restart",
         "restart_switch",
-        "terminate",
         "set_label",
         "compact",
         "attach",
@@ -378,7 +367,7 @@ def test_cold_failed_harness_attach_surfaces_harness_attach_error_never_agent_id
     assert "ConfigAuthority" not in report["message"]
 
 
-@pytest.mark.parametrize("mode", ["restart", "restart_switch", "terminate", "compact"])
+@pytest.mark.parametrize("mode", ["restart", "restart_switch", "compact"])
 def test_unbound_non_agent_process_still_refuses_self_lifecycle_actions(
     tmp_path: Path, mode: str
 ) -> None:

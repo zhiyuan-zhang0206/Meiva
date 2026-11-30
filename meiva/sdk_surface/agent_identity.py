@@ -165,7 +165,7 @@ def require_actor(context: MeivaContext | None = None) -> str:
         sdk_disable.raise_load_failure()
     raise RuntimeError(
         "this process has no established actor or agent identity — "
-        "meiva.agents.spawn / send_message / resurrect need one "
+        "meiva.agents.spawn / send_message need one "
         "(a bootstrapped agent process, or a context with an actor for a system principal)"
     )
 

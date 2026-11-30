@@ -681,17 +681,17 @@ def test_long_running_operation_without_fleet():
     assert prompt.count("# Efficient long-running operation") == 1
     assert "## Agent-to-agent communication" not in prompt
     assert "end the turn idle" in prompt
-    assert "end your own process" in prompt
+    assert "deliver the result and end the turn" in prompt
     assert "required response time" in prompt
     assert "preserving required verification" in prompt
 
 
-def test_harness_sdk_expand_section_exposes_restart_terminate_pause_and_identity() -> None:
+def test_harness_sdk_expand_section_exposes_restart_and_identity() -> None:
     from agent.preparation.prompt.system_prompt import harness_sdk_expand_section
 
     rendered = harness_sdk_expand_section(_inputs(agent__sdk_expand_in_system_prompt=[]))
     assert "## meiva.self" in rendered
-    assert "def terminate(message: str | None = None) -> NoReturn:" in rendered
+    assert "def terminate(" not in rendered
     assert "AGENT_ID: int" in rendered
     assert "MACHINE_SPEC: MachineSpec" in rendered
     assert "def compact(summary: str)" not in rendered

@@ -12,27 +12,7 @@ from meiva.gateway_client.plans import Request
 __all__ = [
     "interrupt_request",
     "restart_request",
-    "resurrect_request",
-    "terminate_request",
 ]
-
-
-def terminate_request(
-    agent_id: int,
-    *,
-    source: str,
-    message: str | None,
-    force: bool,
-    kill_all_shell_sessions: bool,
-) -> Request:
-    body: dict[str, object] = {"source": source}
-    if message is not None:
-        body["message"] = message
-    if force:
-        body["force"] = True
-    if kill_all_shell_sessions:
-        body["kill_all_shell_sessions"] = True
-    return Request("POST", f"/api/agents/{agent_id}/terminate", body=body)
 
 
 def restart_request(
@@ -56,12 +36,4 @@ def interrupt_request(agent_id: int, source: str, *, message: str) -> Request:
         "POST",
         f"/api/agents/{agent_id}/interrupt",
         body={"source": source, "message": message},
-    )
-
-
-def resurrect_request(agent_id: int, prompt: str, resurrected_by: str) -> Request:
-    return Request(
-        "POST",
-        f"/api/agents/{agent_id}/resurrect",
-        body={"prompt": prompt, "resurrected_by": resurrected_by},
     )

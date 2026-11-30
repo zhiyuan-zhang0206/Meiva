@@ -144,8 +144,7 @@ def test_require_actor_raises_with_no_identity() -> None:
         agent_identity.require_actor()
 
 
-@pytest.mark.parametrize("action", ["terminate", "restart", "resurrect"])
-def test_lifecycle_default_source_requires_identity_before_http(action: str) -> None:
+def test_restart_default_source_requires_identity_before_http() -> None:
     pin_agent(None)
 
     def forbidden(request: httpx.Request) -> httpx.Response:
@@ -156,22 +155,16 @@ def test_lifecycle_default_source_requires_identity_before_http(action: str) -> 
         use_client(http),
         pytest.raises(RuntimeError, match="no established actor or agent identity"),
     ):
-        if action == "terminate":
-            meiva.agents.terminate(7)
-        elif action == "restart":
-            meiva.agents.restart(7, "restart reason")
-        else:
-            meiva.agents.resurrect(7, "continue")
+        meiva.agents.restart(7, "restart reason")
 
 
-@pytest.mark.parametrize("action", ["compact", "restart", "terminate"])
+@pytest.mark.parametrize("action", ["compact", "restart"])
 def test_lifecycle_self_actions_refuse_from_launched_script(db_url: str, action: str) -> None:
     pin_agent(1, owns_loop=False)
 
     invoke = {
         "compact": lambda: meiva.self.compact("summary"),
         "restart": lambda: meiva.self.restart("summary"),
-        "terminate": meiva.self.terminate,
     }[action]
     with pytest.raises(RuntimeError, match="can only be called from inside an agent process"):
         invoke()

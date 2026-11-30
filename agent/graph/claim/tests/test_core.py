@@ -17,6 +17,7 @@ import psycopg
 import pytest
 
 import meiva
+from base.agents.incarnation.lifecycle_signals import AgentTermination
 from base.agents.tests.units import spawn_agent
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
@@ -49,7 +50,7 @@ class TestLifecycleExceptions:
         except written by the agent will not accidentally swallow lifecycle signals."""
 
         def _raise() -> None:
-            raise meiva.self.AgentTermination
+            raise AgentTermination
 
         caught_by_exception = False
         try:
@@ -57,7 +58,7 @@ class TestLifecycleExceptions:
                 _raise()
             except Exception:
                 caught_by_exception = True
-        except meiva.self.AgentTermination:
+        except AgentTermination:
             pass
         assert not caught_by_exception
 
@@ -79,33 +80,6 @@ class TestLifecycleExceptions:
         except meiva.self.AgentRestart:
             pass
         assert not caught_by_exception
-
-
-class TestTerminate:
-    def test_terminate_inserts_terminate_inbound_to_self(
-        self,
-        redis_url: str,
-        db_conn: psycopg.Connection,
-        *,
-        model_catalog: ModelCatalog,
-        config_authority: ConfigAuthority,
-        database_gate: ProcessDbGate,
-        machine_identity: MachineIdentityReader,
-    ) -> None:
-        """terminate self-inserts a kind='terminate' source='self' into its own agent.
-        source='self' lets the claim dispatch produce the "by yourself" marker (distinguishing from external
-        user / agent:N triggered "by {source}", precisely expressing "suicide" semantics)."""
-        pin_agent(
-            spawn_agent(
-                catalog=model_catalog,
-                authority=config_authority,
-                database_gate=database_gate,
-                machine=machine_identity,
-            )
-        )  # self identity
-        with pytest.raises(meiva.self.AgentTermination):
-            meiva.self.terminate()
-        assert _inbound_rows(db_conn, meiva.self.AGENT_ID) == [("", "terminate", "self")]
 
 
 @pytest.mark.usefixtures("sdk_model_owner")

@@ -17,7 +17,6 @@ from fastapi.testclient import TestClient
 import meiva
 from base.agents.inbox.chat_delivery import insert_chat_inbound_in_transaction
 from base.agents.messages.inbound_provenance import InboundProvenance
-from base.api_contracts.agent_contract import ShellSessionKillTiming
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.service_read import ConfigAuthority
@@ -35,8 +34,8 @@ from gateway.tests.agents.sdk_support import (
 from gateway.tests.agents.sdk_support import sdk_via_gateway as sdk_via_gateway
 from gateway.tests.agents.sdk_support import self_agent as self_agent
 from gateway.tests.auth.gateway_config import spawn_via_http
-from gateway.tests.support.runner_ops.ops_stub import completed, launched, runner_ops
-from meiva.agents import AgentNotFound, ForkSourceEmpty, TerminateResult
+from gateway.tests.support.runner_ops.ops_stub import launched, runner_ops
+from meiva.agents import AgentNotFound, ForkSourceEmpty
 from meiva.tests.fixtures.pin_agent import pin_agent
 from meiva.tests.fixtures.replay_sdk_write import replay_sdk_write
 
@@ -326,126 +325,6 @@ class TestSpawnFork:
             ("", "fork", f"agent:{source}"),
             ("\u7ee7\u7eed\u5427", "chat", f"agent:{meiva.self.AGENT_ID}"),
         ]
-
-
-class TestTerminate:
-    def test_message_is_queued_before_terminate_with_agent_source(
-        self,
-        db_conn: psycopg.Connection,
-        *,
-        config_authority: ConfigAuthority,
-        database_gate: ProcessDbGate,
-        machine_identity: MachineIdentityReader,
-    ) -> None:
-        pin_agent(
-            spawn_agent(
-                config_authority=config_authority,
-                database_gate=database_gate,
-                local_machine=machine_identity,
-            )
-        )
-        peer_id = meiva.agents.spawn()
-
-        result = meiva.agents.terminate(peer_id, message="record the partial result")
-
-        # Old-style comparisons keep working: the outcome reads as its status
-        # string, and additionally carries the enum + the open-tasks hint.
-        assert result == "enqueued"
-        assert result == TerminateResult.ENQUEUED
-        assert result.status is TerminateResult.ENQUEUED
-        assert inbound_rows(db_conn, peer_id) == [
-            ("record the partial result", "chat", f"agent:{meiva.self.AGENT_ID}"),
-            ("", "terminate", f"agent:{meiva.self.AGENT_ID}"),
-        ]
-
-    def test_kill_all_shell_sessions_rides_the_sdk_body_end_to_end(
-        self,
-        db_conn: psycopg.Connection,
-        *,
-        config_authority: ConfigAuthority,
-        database_gate: ProcessDbGate,
-        machine_identity: MachineIdentityReader,
-    ) -> None:
-        """On a live peer the graceful terminate records the kill for its exit."""
-        pin_agent(
-            spawn_agent(
-                config_authority=config_authority,
-                database_gate=database_gate,
-                local_machine=machine_identity,
-            )
-        )
-        peer_id = meiva.agents.spawn()
-        result = meiva.agents.terminate(peer_id, kill_all_shell_sessions=True)
-        assert result.shell_sessions == meiva.agents.ShellSessionsKill(
-            when=ShellSessionKillTiming.AT_EXIT, killed=[]
-        )
-        assert result.attached is None
-        assert db_conn.execute(
-            "SELECT payload FROM inbound_messages WHERE agent_id = %s AND kind = 'terminate'",
-            (peer_id,),
-        ).fetchone() == ({"kill_all_shell_sessions": True},)
-
-    def test_already_terminated_keeps_old_style_compare(
-        self, db_conn: psycopg.Connection, self_agent: int
-    ) -> None:
-        """The str-carrier contract holds for the already-dead result too."""
-        peer_id = meiva.agents.spawn()
-        db_conn.execute("UPDATE agents_meta SET status = 'terminated' WHERE id = %s", (peer_id,))
-        db_conn.commit()
-
-        result = meiva.agents.terminate(peer_id)
-
-        assert result == "already_terminated"
-        assert result == TerminateResult.ALREADY_TERMINATED
-        assert result.status is TerminateResult.ALREADY_TERMINATED
-        assert result.shell_sessions is None
-
-    # meiva:note
-    # The home runner's report of the kill (`now`, with the killed ids) comes back verbatim.
-    def test_terminate_reports_the_shell_session_kill(
-        self, db_conn: psycopg.Connection, self_agent: int
-    ) -> None:
-        report = {"when": "now", "killed": [2, 5]}
-        answer = completed({"status": "already_terminated", "shell_sessions": report})
-        with runner_ops(
-            db_conn, "runner-x", {"spawn-launch": launched, "lifecycle": answer}
-        ) as runner:
-            peer_id = meiva.agents.spawn(
-                machine="runner-x",
-            )
-            result = meiva.agents.terminate(peer_id, kill_all_shell_sessions=True)
-
-        assert result.shell_sessions == meiva.agents.ShellSessionsKill(
-            when=ShellSessionKillTiming.NOW, killed=[2, 5]
-        )
-        (terminate,) = runner.payloads("lifecycle")
-        assert terminate["path"] == f"/api/agents/{peer_id}/terminate"
-        assert terminate["body"]["kill_all_shell_sessions"] is True
-
-    # meiva:note
-    # A gateway answer outside the shared timing enum is an error, not a guess. The real
-    # gateway validates its own answer, so this one is scripted on the wire.
-    @pytest.mark.parametrize("when", ["later", "", None])
-    def test_terminate_rejects_unknown_shell_cleanup_timing(
-        self, self_agent: int, when: object
-    ) -> None:
-        answer = httpx.Response(
-            200,
-            json={
-                "status": "enqueued",
-                "shell_sessions": {"when": when, "killed": []},
-            },
-        )
-        with gateway_wire(answer), pytest.raises(ValueError, match="ShellSessionKillTiming"):
-            meiva.agents.terminate(7, kill_all_shell_sessions=True)
-
-    def test_rejects_non_string_message_before_gateway_call(self, self_agent: int) -> None:
-        with (
-            gateway_wire() as requests,
-            pytest.raises(TypeError, match="message must be a string, got int"),
-        ):
-            meiva.agents.terminate(7, message=42)  # pyright: ignore[reportArgumentType]
-        assert requests == []
 
 
 class TestSendMessage:

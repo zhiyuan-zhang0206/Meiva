@@ -27,7 +27,6 @@ def gateway_requests(sdk_environment: MeivaContext) -> Iterator[list[httpx.Reque
         responses = {
             "/api/keyed/v1/agents": {"id": 42},
             "/api/agents/7/system-note": {"inbound_id": 81},
-            "/api/agents/7/resurrect": {"status": "spawned"},
             "/api/agents/7/messages": None,
         }
         return httpx.Response(200, json=responses[request.url.path])
@@ -125,24 +124,12 @@ class TestAgentsEntries:
             "content": "note",
             "note_tag": "context",
             "source": "agent:1",
-            "resurrect": True,
         }
         assert request.headers["Idempotency-Key"] == "note-intent"
-
-    def test_resurrect_prompt_unwraps(self, gateway_requests: list[httpx.Request]) -> None:
-        assert agents.resurrect(7, ("wake up",)) == "spawned"  # pyright: ignore[reportArgumentType]
-        [request] = gateway_requests
-        assert (request.method, request.url.path) == ("POST", "/api/agents/7/resurrect")
-        assert json.loads(request.content) == {"prompt": "wake up", "resurrected_by": "agent:1"}
-
-    def test_resurrect_rejects_none_prompt(self, no_gateway_http: None) -> None:
-        with pytest.raises(TypeError, match="prompt must be a string, got None"):
-            agents.resurrect(7, None)  # pyright: ignore[reportArgumentType]
 
     @pytest.mark.parametrize(
         ("call", "match"),
         [
-            pytest.param(lambda: agents.terminate(("7",)), "agent_id must be int", id="terminate"),  # pyright: ignore[reportArgumentType]
             pytest.param(
                 lambda: agents.restart(("7",), "msg"),  # pyright: ignore[reportArgumentType]
                 "agent_id must be int",

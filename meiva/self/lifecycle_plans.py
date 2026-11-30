@@ -55,7 +55,7 @@ def stored_harness_refusal(action: str, row: tuple[object, ...] | None) -> str |
 
 # meiva:note
 # Whether the caller is a controller attached through an external lease that owns the loop: it
-# ends its own process instead of raising the agent's termination, and needs no identity check.
+# borrows the agent identity and needs no identity check.
 def is_attached_controller(identity: AgentIdentity | None) -> bool:
     return identity is not None and identity.owns_loop and identity.lease is not None
 

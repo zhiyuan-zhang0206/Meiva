@@ -44,13 +44,13 @@ def raise_load_failure() -> None:
 #     parent package), `import meiva.<name>` returns the sentinel (no crash),
 #     but `meiva.<name>.anything` raises a clear "disabled by MEIVA_SDK_DISABLE"
 #     error. help(meiva) does not list disabled modules.
-#   - a dotted path (`self.terminate`, `agents.spawn`, `shell.sessions`) — the
+#   - a dotted path (`self.restart`, `agents.spawn`, `shell.sessions`) — the
 #     leaf is resolved at apply time. If it's a nested submodule (e.g.
 #     `shell.sessions`) it's disabled as a module: deleted from its parent and
 #     its sys.modules entry swapped for the sentinel, so `import meiva.a.b` /
 #     `meiva.a.b.x` raise the same legible "disabled by MEIVA_SDK_DISABLE" error as
 #     a top-level module. If it's a plain attribute / function
-#     (`self.terminate`) it's just deleted; `meiva.<module>.<attr>` then raises
+#     (`self.restart`) it's just deleted; `meiva.<module>.<attr>` then raises
 #     AttributeError. Either way help() stops listing it.
 # Used to scope the SDK to a context — e.g. a benchmark runner that owns the
 # agent lifecycle disables schedules / self / agents / shell.sessions.

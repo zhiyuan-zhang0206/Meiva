@@ -36,29 +36,28 @@ from schedules.plans.schedule_identity import parse_schedule_id
 from schedules.tests.support.gateway_directory import (
     AgentRowSpec,
     DirectoryPage,
-    GatewayRequest,
     serve_gateway,
 )
 
 _LEAD = ReportRecipient("probe-schedule", "MEIVA_PROBE_REPORT_AGENT", "lead", None)
 
 
-def _agents(*rows: tuple[int, str | None, bool]) -> tuple[ListedAgent, ...]:
-    return tuple(ListedAgent(agent_id, label, terminated) for agent_id, label, terminated in rows)
+def _agents(*rows: tuple[int, str | None]) -> tuple[ListedAgent, ...]:
+    return tuple(ListedAgent(agent_id, label) for agent_id, label in rows)
 
 
-def test_an_exact_label_on_the_page_is_found_with_its_liveness() -> None:
-    page = _agents((300, "steward-old", False), (200, "steward", True), (100, "steward", False))
-    assert plan_directory_page(page, 100, "steward") == Found(200, True)
+def test_an_exact_label_on_the_page_is_found() -> None:
+    page = _agents((300, "steward-old"), (200, "steward"), (100, "steward"))
+    assert plan_directory_page(page, 100, "steward") == Found(200)
 
 
 def test_a_label_that_only_contains_the_wanted_one_is_not_a_match() -> None:
-    page = _agents((300, "steward-old", False), (250, "old-steward", False), (240, None, False))
+    page = _agents((300, "steward-old"), (250, "old-steward"), (240, None))
     assert plan_directory_page(page, None, "steward") == NotFound()
 
 
 def test_a_page_without_the_label_continues_at_its_cursor() -> None:
-    assert plan_directory_page(_agents((300, "other", False)), 300, "steward") == NextPage(300)
+    assert plan_directory_page(_agents((300, "other")), 300, "steward") == NextPage(300)
 
 
 def test_an_empty_last_page_ends_the_search() -> None:
@@ -66,8 +65,8 @@ def test_an_empty_last_page_ends_the_search() -> None:
 
 
 def test_the_first_exact_label_wins_even_when_the_cursor_continues() -> None:
-    page = _agents((200, "steward", False))
-    assert plan_directory_page(page, 150, "steward") == Found(200, False)
+    page = _agents((200, "steward"))
+    assert plan_directory_page(page, 150, "steward") == Found(200)
 
 
 def test_a_blank_operator_variable_means_the_label_lookup() -> None:
@@ -126,7 +125,7 @@ def _steward_pages() -> tuple[DirectoryPage, ...]:
             "steward",
             300,
             (
-                AgentRowSpec(200, "steward", "terminated"),
+                AgentRowSpec(200, "steward", "idling"),
                 AgentRowSpec(100, "steward", "idling"),
             ),
             next_cursor=100,
@@ -134,20 +133,17 @@ def _steward_pages() -> tuple[DirectoryPage, ...]:
     )
 
 
-def test_a_terminated_agent_found_on_a_later_page_is_resurrected_with_the_prompt(
+def test_an_agent_found_on_a_later_page_is_messaged(
     sdk_environment: MeivaContext,
 ) -> None:
     with serve_gateway(_steward_pages()) as gateway, gateway.client() as client, use_client(client):
         dispatch = ensure_agent("steward", "work")
 
-    assert dispatch == AgentDispatch(200, "resurrected")
+    assert dispatch == AgentDispatch(200, "messaged")
     assert gateway.directory_cursors() == [None, "300"]
-    assert gateway.requests[-1] == GatewayRequest(
-        "POST",
-        "/api/agents/200/resurrect",
-        {},
-        {"prompt": "work", "resurrected_by": "agent:1"},
-    )
+    message = gateway.requests[-1]
+    assert message.path == "/api/agents/200/messages"
+    assert message.body == {"content": "work", "source": "agent:1"}
 
 
 def test_a_live_agent_is_messaged_instead_of_woken(sdk_environment: MeivaContext) -> None:

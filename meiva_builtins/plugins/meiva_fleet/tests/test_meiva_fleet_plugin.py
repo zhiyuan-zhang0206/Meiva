@@ -55,7 +55,7 @@ def test_plugin_registers_prompt_section(load_activity_plugin: None):
         environ=ENVIRON,
     )
     assert "meiva.agents.send_message" in prompt
-    assert "meiva.self.terminate(message=...)" in prompt
+    assert "send the result to the agent who delegated it" in prompt
     assert "GitHub Issues" in prompt
 
 
@@ -129,7 +129,7 @@ def test_fleet_does_not_duplicate_core_lifecycle(load_activity_plugin: None):
     )
     assert "# Efficient long-running operation" not in section
     assert prompt.count("# Efficient long-running operation") == 1
-    assert "do not plan to terminate it yourself" not in section
+    assert "send the result to the agent who delegated it" in section
     assert "operating contract" in section
 
 

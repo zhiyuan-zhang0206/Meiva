@@ -88,19 +88,11 @@ def test_lifecycle_takes_explicit_source(post: PublicGateway) -> None:
     post.caller_profile = False
     assert post.run("agents", "restart", "42", "-m", "restarting", "--source", "user") == 0
     assert post.requests[-1]["json"] == {"message": "restarting", "source": "user"}
-    assert post.run("agents", "resurrect", "42", "--source", "user", "--no-message") == 0
-    assert post.requests[-1]["json"] == {"resurrected_by": "user"}
-    assert post.run("agents", "kill", "42", "--source", "shell:7", "--no-message") == 0
-    assert post.requests[-1]["json"] == {"force": True, "source": "shell:7"}
 
 
 def test_lifecycle_never_reads_profile(post: PublicGateway) -> None:
     assert post.run("agents", "restart", "42", "-m", "restarting") == 0
     assert post.requests[-1]["json"] == {"message": "restarting"}
-    assert post.run("agents", "resurrect", "42", "--no-message") == 0
-    assert post.requests[-1]["body"] == b""
-    assert post.run("agents", "kill", "42", "--no-message") == 0
-    assert post.requests[-1]["json"] == {"force": True}
 
 
 # meiva:note
@@ -221,9 +213,14 @@ def test_send_invalid_source_exits_cleanly(
     assert post.requests == []
 
 
-def test_lifecycle_invalid_source_exits_cleanly(
-    post: PublicGateway, capsys: pytest.CaptureFixture[str]
+def test_interrupt_rejects_invalid_source_at_parse_time(
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert post.run(mode="kill-handler-invalid") == 2
+    from cli.parsers import build_parser
+
+    with pytest.raises(SystemExit) as exit_info:
+        build_parser().parse_args(
+            ["agents", "interrupt", "42", "--message", "stop", "--source", "bogus"]
+        )
+    assert exit_info.value.code == 2
     assert "Unrecognized inbound source" in capsys.readouterr().err
-    assert post.requests == []

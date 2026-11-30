@@ -53,7 +53,7 @@ _USER_ATTENTION_RULE = (
     "its brief says so: its progress, handoff receipts and closing line stay out of "
     "the user's view. Anti-pattern: after handing a PR or result to the coordinator "
     'through `meiva.agents.send_message`, adding one more visible "handed off" '
-    "summary before terminating. The coordinator owns the user update, and the extra "
+    "summary after reporting the result. The coordinator owns the user update, and the extra "
     "message only lights an unread marker.\n\n"
 )
 
@@ -107,7 +107,7 @@ def _build_user_reply_section(
         f"Keep delegated summaries under {HIDE_FROM_USER}: delivery to the delegator "
         "is complete, and displaying them would duplicate their user update. "
         "This covers progress updates, handoff receipts and the last sentence before "
-        f"you terminate; never follow a `send_message` handoff with a {DISPLAY_TO_USER} "
+        f"you end the turn; never follow a `send_message` handoff with a {DISPLAY_TO_USER} "
         '"handed off" summary. '
         f"Use {DISPLAY_TO_USER} when a human messaged you directly, when your brief says a "
         "human will work with you directly, or for a real human decision your coordinator "

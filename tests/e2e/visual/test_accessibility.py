@@ -6,7 +6,7 @@ from playwright.sync_api import Page
 from tests.e2e._ports import FRONTEND_URL
 
 
-@pytest.mark.scenario("tests.e2e.fakes.scenarios.lifecycle_terminate:build")
+@pytest.mark.scenario("tests.e2e.fakes.scenarios.lifecycle_idle:build")
 def test_first_tab_focuses_skip_link_to_main_content(
     gateway_proc: None,
     frontend_proc: None,

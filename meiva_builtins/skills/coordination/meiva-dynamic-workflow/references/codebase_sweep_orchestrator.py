@@ -354,9 +354,9 @@ def wave5():
         if target_wids:
             wid = target_wids[0]
             critique_text = json.dumps(critiques, ensure_ascii=False, indent=2)
-            meiva.agents.resurrect(
+            meiva.agents.send_message(
                 wid,
-                prompt=f"""FEEDBACK: Your Wave 2 verification work received the following critiques.
+                f"""FEEDBACK: Your Wave 2 verification work received the following critiques.
 
 {critique_text}
 
