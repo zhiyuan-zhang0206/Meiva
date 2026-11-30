@@ -77,14 +77,30 @@ def test_native_timeline_catches_up_when_final_redis_hint_is_lost(
     legacy = history.removesuffix("/v2")
     assert REPLY_TEXT in gateway_get(legacy, timeout=5).text
     message = f"{e2e_env.gateway_url}/api/agents/{agent}/messages"
+    _assert_quote(message, reply["source_key"], reply["seq"])
+    with page.expect_request(lambda request: "/timeline/v2?after_seq=" in request.url):
+        old_client_send = gateway_post(
+            message, json={"source": "user", "content": "Legacy writer input"}, timeout=5
+        )
+    assert old_client_send.status_code == 201, old_client_send.text
+    page.wait_for_selector("text=Legacy writer input", timeout=45_000)
+    agent_host_proc()
+    page.reload()
+    page.wait_for_selector("text=Legacy writer input", timeout=45_000)
+    preserved = gateway_get(history + f"?around_seq={reply['seq']}&limit=1", timeout=5).json()
+    assert preserved["items"][0]["source_key"] == reply["source_key"]
+    _assert_legacy_input_indexed(history, reply["seq"])
+
+
+def _assert_quote(message: str, key: str, seq: str) -> None:
     forged = gateway_post(
         message,
         json={
             "source": "user",
             "content": "Follow-up",
             "quote_v2": {
-                "source_key": reply["source_key"],
-                "seq": reply["seq"],
+                "source_key": key,
+                "seq": seq,
                 "selection": "not in the reply",
             },
         },
@@ -97,29 +113,21 @@ def test_native_timeline_catches_up_when_final_redis_hint_is_lost(
             "source": "user",
             "content": "Follow-up",
             "quote_v2": {
-                "source_key": reply["source_key"],
-                "seq": reply["seq"],
+                "source_key": key,
+                "seq": seq,
                 "selection": REPLY_TEXT,
             },
         },
         timeout=5,
     )
     assert accepted.status_code == 201, accepted.text
-    with page.expect_request(lambda request: "/timeline/v2?after_seq=" in request.url):
-        old_client_send = gateway_post(
-            message, json={"source": "user", "content": "Legacy writer input"}, timeout=5
-        )
-    assert old_client_send.status_code == 201, old_client_send.text
-    page.wait_for_selector("text=Legacy writer input", timeout=45_000)
-    agent_host_proc()
-    page.reload()
-    page.wait_for_selector("text=Legacy writer input", timeout=45_000)
-    preserved = gateway_get(history + f"?around_seq={reply['seq']}&limit=1", timeout=5).json()
-    assert preserved["items"][0]["source_key"] == reply["source_key"]
-    tail = gateway_get(history + f"?after_seq={reply['seq']}", timeout=5).json()
-    assert int(tail["head_seq"]) > int(reply["seq"])
+
+
+def _assert_legacy_input_indexed(history: str, seq: str) -> None:
+    tail = gateway_get(history + f"?after_seq={seq}", timeout=5).json()
+    assert int(tail["head_seq"]) > int(seq)
     assert any(
-        item["kind"] == "input" and item["body"]["text"] == "Legacy writer input"
+        item["kind"] == "input" and item["body"] and item["body"]["text"] == "Legacy writer input"
         for item in tail["items"]
     )
 
