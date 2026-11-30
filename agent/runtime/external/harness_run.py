@@ -10,11 +10,6 @@ from psycopg_pool import PoolTimeout
 
 from agent.db import ClaimedInbound
 from agent.preparation.external import TurnFacts, prepare_external
-from agent.preparation.inbound import is_human_wake_item, prepare_external_inbound
-from agent.preparation.prepare import HOOK_NOTES_KEY
-from agent.preparation.prompt.compaction import ONGOING_COMPACT_REMINDER
-from agent.preparation.prompt.context_notes import ongoing_context
-from agent.preparation.question_context import read_agent_open_questions
 from agent.runtime.control import (
     ModelInterruptedError,
 )
@@ -29,14 +24,12 @@ from agent.runtime.external.harness_foreground import (
     TurnProtocol,
     WakePlan,
     event_generation,
-    plan_wake,
     pop_committed_for_halt,
 )
 from agent.runtime.external.harness_inbox import (
     accepted_watermark,
     commit_handed,
     harness_reply_correction,
-    is_passive,
     mark_input_group,
     recovery_notes_first,
     requeue_handed,
@@ -49,18 +42,13 @@ from agent.runtime.external.harness_interrupt import (
     probe_foreground_idle,
     probe_foreground_stall,
 )
-from agent.runtime.external.harness_render import (
-    native_images,
-    render_messages,
-    skipped_images_note,
-)
+from agent.runtime.external.harness_prompt import compaction_note, render_wake
 from agent.runtime.external.recovery import DeliveryRecovery, HaltedAttempt, RecoveryEvidence
 from agent.runtime.external.turn_input import ForegroundInput
 from agent.runtime.turn_stamp import persist_last_active
 from base.agents.context import MeivaContext
 from base.agents.messages.harness_input_key import row_input_key
 from base.agents.messages.inbound import InboundKind
-from base.agents.questions.render import reinjection_text
 from base.api_contracts.agent_contract import ResumeState, SubmissionBatch
 from base.events.live.projection import LLMDone
 from base.events.live.publisher import AgentEventPublisher
@@ -73,7 +61,6 @@ from base.lm.harness import (
     HarnessInput,
     HarnessNotDeliveredError,
     HarnessSetupError,
-    ImageBlock,
     InputInContext,
     TextBlock,
     TurnCompleted,
@@ -148,8 +135,6 @@ class ForegroundRun:
         self._synthetic: list[tuple[Handed, str]] = []
         self._prompts: dict[str, str] = {}
         self._folded: dict[str, tuple[tuple[Handed, str], ...]] = {}
-        self._images: dict[str, tuple[ImageBlock, ...]] = {}
-        self._inline_image_text: dict[str, str] = {}
         for raw in state.harness_inputs:
             key, prompt = str(raw["key"]), str(raw["prompt"])
             if not prompt.strip():
@@ -586,45 +571,6 @@ class ForegroundRun:
             self._ctx, self._agent_id, [Handed(row_input_key(r.id, r.payload), r.id) for r in rows]
         )
 
-    def _handed_of(self, item: ClaimedInbound) -> tuple[Handed, str]:
-        messages = prepare_external_inbound(self._ctx, item)
-        text = render_messages(messages)
-        images, skipped = native_images(messages)
-        if skipped:
-            text = f"{text}\n\n{skipped_images_note(skipped)}"
-        entry = Handed(
-            row_input_key(item.id, item.payload), item.id, human=is_human_wake_item(item)
-        )
-        self._images[entry.key] = images
-        self._inline_image_text.pop(entry.key, None)
-        if images and not skipped:
-            self._inline_image_text[entry.key] = render_messages(messages, inline_images=True)
-        return entry, text
-
-    async def _render(self, rows: Sequence[ClaimedInbound]) -> list[tuple[Handed, str]]:
-        try:
-            return [self._handed_of(item) for item in rows]
-        except Exception:
-            await self._give_back(rows)
-            raise
-
-    # meiva:note
-    # After the CLI compacted its own context, the next input also lists the agent's unanswered questions
-    # (read from the database). An external CLI has no moment before its compaction, so this is the only
-    # place they are shown to it; an agent with none gets no text.
-    # meiva:link base/lm/harness/docs/harness.md
-    async def _compaction_note(self) -> str:
-        if not self._bridge.context_compacted:
-            return ""
-        questions = reinjection_text(
-            await read_agent_open_questions(self._ctx, self._agent_id),
-            source="read from the database, not from your summary",
-        )
-        ongoing = ongoing_context(self._ctx, self._agent_id)
-        return "\n\n".join(
-            filter(None, (questions, ongoing, ONGOING_COMPACT_REMINDER if ongoing else ""))
-        )
-
     def _begin_delivery(self, handed: Sequence[Handed]) -> None:
         if not self.awaiting_reply:
             self.protocol.has_delivered_output = False
@@ -692,17 +638,11 @@ class ForegroundRun:
             return False
         rows = recovery_notes_first(reserved)
         synthetic, self._synthetic = self._synthetic, []
-        rendered = await self._render(rows)
-        plan = plan_wake(
-            synthetic,
-            [
-                (entry, text, is_passive(row))
-                for row, (entry, text) in zip(rows, rendered, strict=True)
-            ],
-            self._images,
-            inline_image_text=self._inline_image_text,
-            hook_notes_key=HOOK_NOTES_KEY,
-        )
+        try:
+            plan = render_wake(self._ctx, rows, synthetic)
+        except Exception:
+            await self._give_back(rows)
+            raise
         return await self._deliver_plan(rows, plan)
 
     async def _accept_plan(self, plan: WakePlan) -> None:
@@ -728,10 +668,14 @@ class ForegroundRun:
         await requeue_handed(self._ctx, self._agent_id, plan.held)
         if not handed:
             return True
-        compaction_note = await self._compaction_note()
+        compact = (
+            await compaction_note(self._ctx, self._agent_id)
+            if self._bridge.context_compacted
+            else ""
+        )
         await self._prepare_delivery(rows, handed, inputs)
         await self._accept_plan(plan)
-        await self._deliver_inputs(handed, inputs, compaction_note=compaction_note)
+        await self._deliver_inputs(handed, inputs, compaction_note=compact)
         return True
 
     async def _deliver_inputs(
