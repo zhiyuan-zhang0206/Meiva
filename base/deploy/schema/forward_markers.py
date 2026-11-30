@@ -171,7 +171,7 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
     ForwardMigration(
         name="20261201T000000_agent-status-normalization",
         dependencies=frozenset({"20261130T043400_agent-display-to-user"}),
-        sql_sha256="f27a9edb4ecd5136f1491c3599017ed0d637631f28138373d885a4bf4182d3a5",
+        sql_sha256="e9d37c2be2e64081d222d543b5c1171bb0059ee78cc989d66198834e7c589dc1",
         compatible_release=None,
         verify="SELECT NOT EXISTS (SELECT FROM public.agents_meta WHERE status = 'terminated')",
     ),

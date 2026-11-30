@@ -372,13 +372,25 @@ def _evidence_block(
     run: RunInputs, stats: _EventStats, prompts: PromptFields, final_output: str
 ) -> Evidence:
     last_boundary = next(
+        (
+            name
+            for name in reversed(run.log_events)
+            if name in {"agent_release", "status_change", "terminate"}
+        ),
+        None,
+    )
+    release_boundary = next(
         (name for name in reversed(run.log_events) if name in {"agent_release", "status_change"}),
         None,
     )
     return {
         "episode_closed": (
             run.meta.status == "idling"
-            and last_boundary == "agent_release"
+            and (
+                release_boundary == "agent_release"
+                or run.meta.completed_terminate_in_window
+                or (last_boundary == "terminate" and run.meta.legacy_terminate_without_admission)
+            )
             and stats.turns > 0
             and bool(final_output.strip())
         ),
@@ -400,7 +412,9 @@ def _evidence_block(
 
 def build_record(run: RunInputs) -> Record:
     agent_id = run.agent_id
-    spawner, status, last_message_text = run.meta
+    spawner = run.meta.spawner
+    status = run.meta.status
+    last_message_text = run.meta.last_message_text
     prompts = _prompt_fields(spawner, run.inbounds, run.transcript)
 
     stats = _event_stats(run.events)

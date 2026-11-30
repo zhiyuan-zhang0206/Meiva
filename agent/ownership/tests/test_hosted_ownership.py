@@ -126,6 +126,27 @@ async def test_admission_accepts_legacy_terminated_and_refuses_other_machine_row
     ).fetchone() == ("idling", "other-host", None)
 
 
+@pytest.mark.parametrize(("source", "can_admit"), [("user", False), ("self", True)])
+async def test_stale_wake_respects_completed_external_terminate(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    source: str,
+    can_admit: bool,
+) -> None:
+    agent = _agent(db_conn)
+    _ = db_conn.execute("UPDATE agents_meta SET status='terminated' WHERE id=%s", (agent,))
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id, content, kind, source, status) VALUES "
+        "(%s, 'old chat', 'chat', 'user', 'pending'), (%s, '', 'terminate', %s, 'done')",
+        (agent, agent, source),
+    )
+    db_conn.commit()
+    owner = uuid4()
+    admission = await admit_hosted_runtime(aops_pool, agent, "host-test", owner, db=database)
+    assert (admission is not None) is can_admit
+
+
 async def test_admission_is_one_update_that_stamps_the_row(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,

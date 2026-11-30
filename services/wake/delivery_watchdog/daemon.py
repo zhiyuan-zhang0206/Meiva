@@ -17,6 +17,7 @@ from psycopg_pool import ConnectionPool
 from base import telemetry
 from base.agents.incarnation.lifecycle_commands import (
     SYSTEM_NOTICE_SOURCE,
+    after_external_terminate,
 )
 from base.agents.recovery.breaker import FRESH_RECOVERY_CHAT, RECOVERY_BREAKER_CLEAR
 from base.clock import SYSTEM_TIMERS, Clock
@@ -113,7 +114,7 @@ def select_stale_pending(
             "WHERE m.status = 'pending' AND m.kind = 'chat' "
             "  AND agents_meta.status IN ('idling', 'terminated') "
             "  AND m.created_at < now() - make_interval(secs => %s) "
-            f"  AND NOT {SYSTEM_NOTICE_SOURCE} "
+            f"  AND NOT {SYSTEM_NOTICE_SOURCE} AND {after_external_terminate('m')} "
             f"  AND ({RECOVERY_BREAKER_CLEAR} OR ({FRESH_RECOVERY_CHAT})) "
             "ORDER BY m.created_at ASC",
             (threshold_s,),

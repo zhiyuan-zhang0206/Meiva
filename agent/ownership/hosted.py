@@ -49,6 +49,7 @@ from agent.ownership.lifecycle_plan import (
 )
 from agent.ownership.transfer_admission import lock_launchable_placement, lock_local_placement
 from base.agents.epochs.model import RecordExtentReader, SwitchExtents
+from base.agents.incarnation.lifecycle_commands import after_external_terminate
 from base.agents.incarnation.restart_transition import (
     RestartTransition,
     restart_transition_of,
@@ -62,6 +63,7 @@ from base.agents.incarnation.write_lease import (
     matches_runtime_writer,
     read_write_lease,
 )
+from base.agents.messages.inbound import not_passive_inbound
 from base.agents.messages.lifecycle_text import fast_acknowledgement_note
 from base.api_contracts.agent_contract import AgentStatus
 from base.db.protocols import AsyncConnectionLike, AsyncPool, DatabaseLike
@@ -400,6 +402,22 @@ async def admit_hosted_runtime(
     return incarnation
 
 
+async def _only_pre_terminate_work(conn: AsyncConnectionLike, agent_id: int) -> bool:
+    row = await (
+        await conn.execute(
+            "SELECT EXISTS (SELECT 1 FROM inbound_messages m "  # noqa: S608
+            "WHERE m.agent_id = %(agent)s AND m.status = 'pending' "
+            f"AND NOT ({after_external_terminate('m')})) "
+            "AND NOT EXISTS (SELECT 1 FROM inbound_messages m "
+            "WHERE m.agent_id = %(agent)s AND ((m.status = 'pending' "
+            f"AND {not_passive_inbound('m')} AND {after_external_terminate('m')}) "
+            "OR m.status = 'claimed'))",
+            {"agent": agent_id},
+        )
+    ).fetchone()
+    return row == (True,)
+
+
 async def _admit_locked(
     conn: AsyncConnectionLike,
     agent_id: int,
@@ -410,7 +428,9 @@ async def _admit_locked(
 ) -> tuple[UUID, RuntimeIncarnation, Event] | None:
     from base.agents.recovery.breaker import admit_pending_wake_locked
 
-    if not await admit_pending_wake_locked(conn, agent_id):
+    if await _only_pre_terminate_work(conn, agent_id) or not await admit_pending_wake_locked(
+        conn, agent_id
+    ):
         return None
     if row.status == "terminated":
         _ = await set_visibility_async(conn, agent_id, visible=False)

@@ -1,17 +1,23 @@
-# meiva:note
-# Payload markers and resurrection supersession of restart/terminate command rows.
-#
-# A restart/terminate command is an `inbound_messages` row that moves
-# `pending -> claimed -> done`: the host claims it at the turn boundary and its
-# apply (`agent.ownership.hosted.apply_hosted_lifecycle`) executes it and marks it
-# done in one transaction. When its Native admission ends, the owner lock also closes matching
-# foreground interrupts. Gateway takes that same lock to enqueue a stop.
+"""SQL contracts shared by lifecycle admission and inbound claims."""
 
 from typing import LiteralString
 
-# meiva:note
-# System-family chats are notifications. Historical recovery markers do not
-# exempt them or revive a terminated owner. SQL and Python share this predicate.
+COMPLETED_TERMINATE: LiteralString = (
+    "t.kind = 'terminate' AND t.status = 'done' "
+    "AND t.payload->'lifecycle_result' IS NULL "
+    "AND t.payload->>'consumed_without_execution' IS DISTINCT FROM 'true'"
+)
+
+
+def after_external_terminate(alias: LiteralString) -> LiteralString:
+    """Fence old work after external termination and preserve self-terminate handoff."""
+    return (
+        f"NOT EXISTS (SELECT 1 FROM inbound_messages t "  # noqa: S608
+        f"WHERE t.agent_id = {alias}.agent_id AND t.id > {alias}.id "
+        f"AND t.source <> 'self' AND {COMPLETED_TERMINATE})"
+    )
+
+
 SYSTEM_NOTICE_SOURCE: LiteralString = "(m.source = 'system' OR starts_with(m.source, 'system:'))"
 
 
