@@ -9,6 +9,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    NonNegativeInt,
     PrivateAttr,
     SerializerFunctionWrapHandler,
     StrictBool,
@@ -446,6 +447,7 @@ OpKind = Literal[
     "inventory_read",
     "inventory_write",
     "shell_probe",
+    "shell_counts",
     "shell_kill",
     "agent_skill_view",
     "shell_capture",
@@ -534,6 +536,25 @@ class InventoryWritePayload(BaseModel):
 
     plugins: dict[str, bool]
     mcp_servers: dict[str, bool]
+
+
+class ReleaseAgentRequest(BaseModel):
+    hide: StrictBool = False
+    message: UserContent | None = None
+    source: str = Field(default="user", min_length=1, max_length=64)
+
+    @field_validator("source")
+    @classmethod
+    def _validate_source(cls, value: str) -> str:
+        validate_source(value)
+        return value
+
+
+class ReleaseAgentResponse(BaseModel):
+    status: Literal["idling", "terminated"]
+    killed_shell_ids: list[int] = Field(default_factory=list)
+    cancelled_schedule_ids: list[int] = Field(default_factory=list)
+    visibility_supported: bool | None = None
 
 
 class ShellProbePayload(BaseModel):
@@ -693,6 +714,11 @@ class HarnessProbeRow(BaseModel):
 class HarnessProbeResult(BaseModel):
     machine: str
     harnesses: list[HarnessProbeRow]
+
+
+class ShellCountsResult(BaseModel):
+    machine: str
+    counts: dict[int, NonNegativeInt]
 
 
 class ShellProbeResult(BaseModel):

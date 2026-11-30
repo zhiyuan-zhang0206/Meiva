@@ -35,6 +35,10 @@ class _StatusAnswer(_Answer):
     status: str
 
 
+class _VisibilityAnswer(_Answer):
+    supported: bool
+
+
 class _InboundIdAnswer(_Answer):
     inbound_id: int
 
@@ -330,6 +334,12 @@ def patch_label(agent_id: int, label: str, *, source: Literal["user", "self"] = 
     audited as `label_change` with `source`, and every client's view refreshes live.
     """
     _run(plans.patch_label_request(agent_id, label, source), _ctx(None))
+
+
+def set_agent_visibility(agent_id: int, *, visible: bool) -> bool:
+    plan = Request("PATCH", f"/api/agents/{agent_id}/visibility", body={"display_to_user": visible})
+    answer = _transport.json_object(_run(plan, _ctx(None)))
+    return _VisibilityAnswer.model_validate(answer).supported
 
 
 def get_agent(agent_id: int) -> dict[str, object]:

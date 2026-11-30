@@ -159,6 +159,22 @@ export interface paths {
         patch: operations["patch_agent_api_agents__agent_id__patch"];
         trace?: never;
     };
+    "/api/agents/{agent_id}/visibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patch_agent_visibility_api_agents__agent_id__visibility_patch"];
+        trace?: never;
+    };
     "/api/models": {
         parameters: {
             query?: never;
@@ -361,6 +377,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["post_agent_terminate_api_agents__agent_id__terminate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{agent_id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["post_agent_release_api_agents__agent_id__release_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2245,6 +2277,9 @@ export interface components {
             spawner: string;
             fork_source_agent_id: number | null;
             display_to_user: boolean;
+            active_schedules_count: number;
+            active_shells_count: number;
+            active_workers_count: number;
             status: components["schemas"]["AgentStatus"];
             harness: components["schemas"]["Harness"];
             spawned_at: string;
@@ -2284,6 +2319,9 @@ export interface components {
             spawner: string;
             fork_source_agent_id: number | null;
             display_to_user: boolean;
+            active_schedules_count: number;
+            active_shells_count: number;
+            active_workers_count: number;
             status: components["schemas"]["AgentStatus"];
             harness: components["schemas"]["Harness"];
             spawned_at: string;
@@ -2438,6 +2476,13 @@ export interface components {
             last_permanent_reject_reason?: string | null;
         };
         AgentStatus: "running" | "idling" | "terminated";
+        AgentVisibilityPatch: {
+            display_to_user: boolean;
+        };
+        AgentVisibilityResult: {
+            display_to_user: boolean;
+            supported: boolean;
+        };
         AlertWebhookAlert: {
             status: "firing" | "resolved";
             labels?: {
@@ -2916,6 +2961,7 @@ export interface components {
         InboundKind: "chat" | "system_note" | "compact_summary" | "compact_request" | "interrupt" | "terminate" | "restart" | "resurrect" | "fork" | "heartbeat";
         InspectorBackgroundWork: {
             tasks: components["schemas"]["BackgroundTask"][];
+            meiva_workers?: components["schemas"]["MeivaWorker"][];
             shells_available: boolean;
             subagents_state: "available" | "offline" | "unsupported";
         };
@@ -3065,6 +3111,16 @@ export interface components {
         };
         MarkSeen: {
             up_to_id: number;
+        };
+        MeivaWorker: {
+            id: number;
+            label: string | null;
+            status: components["schemas"]["AgentStatus"];
+            harness: components["schemas"]["Harness"];
+            last_active_at: string;
+            active: boolean;
+            active_shells_count: number;
+            active_workers_count: number;
         };
         MemoryNoteResponse: {
             path: string;
@@ -3293,6 +3349,17 @@ export interface components {
             source_url: string;
             source_checked_at: string;
             note: string;
+        };
+        ReleaseAgentRequest: {
+            hide: boolean;
+            message?: string | null;
+            source: string;
+        };
+        ReleaseAgentResponse: {
+            status: "idling" | "terminated";
+            killed_shell_ids?: number[];
+            cancelled_schedule_ids?: number[];
+            visibility_supported?: boolean | null;
         };
         ReplySuggestionResponse: {
             offer_id?: number | null;
@@ -4329,6 +4396,39 @@ export interface operations {
             };
         };
     };
+    patch_agent_visibility_api_agents__agent_id__visibility_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentVisibilityPatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentVisibilityResult"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_models_api_models_get: {
         parameters: {
             query?: never;
@@ -4701,6 +4801,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TerminateAgentResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_agent_release_api_agents__agent_id__release_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ReleaseAgentRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseAgentResponse"];
                 };
             };
             422: {

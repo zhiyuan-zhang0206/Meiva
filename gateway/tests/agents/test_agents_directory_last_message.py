@@ -13,6 +13,9 @@ _DIRECTORY_CARD_KEYS = frozenset(
     {
         "agent_id",
         "display_to_user",
+        "active_schedules_count",
+        "active_shells_count",
+        "active_workers_count",
         "spawner",
         "fork_source_agent_id",
         "status",

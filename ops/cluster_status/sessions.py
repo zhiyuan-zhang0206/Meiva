@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -29,7 +30,7 @@ from base.cluster import session_name
 from base.sessions.backend import PtySessionBackend, get_shell_backend
 from base.sessions.protocol import SessionBackend
 from ops.cluster_status.listing import SessionStart, session_rows
-from ops.cluster_status.model import trim_captured_lines
+from ops.cluster_status.model import AGENT_SHELL_RE, trim_captured_lines
 from ops.cluster_status.shell_plans import (
     ListedShell,
     confirm_kill_all,
@@ -42,6 +43,7 @@ from ops.rpc_schemas import SessionInfo, ShellInfo
 
 __all__ = [
     "ShellNotFoundError",
+    "agent_shell_counts",
     "agent_shell_sessions",
     "capture_shell",
     "collect_sessions",
@@ -113,6 +115,17 @@ def collect_sessions(
     *, service_backend: SessionBackend, shell_backend: SessionBackend, now: datetime
 ) -> tuple[SessionInfo, ...]:
     return session_rows((*_degraded_starts(service_backend), *_degraded_starts(shell_backend)), now)
+
+
+def agent_shell_counts(*, home: Path) -> dict[int, int]:
+    # meiva:link gateway/inspect/docs/inspect.md
+    sessions = get_shell_backend(home=home).list_sessions(_cluster_prefix())
+    counts = Counter(
+        int(match.group(1))
+        for name in sessions
+        if (match := AGENT_SHELL_RE.search(name)) is not None
+    )
+    return dict(counts)
 
 
 def _agent_shells(backend: SessionBackend, agent_id: int, now: datetime) -> tuple[ListedShell, ...]:

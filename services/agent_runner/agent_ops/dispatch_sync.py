@@ -157,6 +157,7 @@ def dispatch_sync(
             ).model_dump(mode="json")
         case (
             "shell_probe"
+            | "shell_counts"
             | "shell_kill"
             | "shell_capture"
             | "schedule_capture"
@@ -268,6 +269,10 @@ def _agent_arm(
 ) -> dict[str, object]:
 
     match kind:
+        case "shell_counts":
+            return cluster.shell_counts_op(home=home, machine=local_machine.name()).model_dump(
+                mode="json"
+            )
         case "shell_probe":
             sp = ShellProbePayload.model_validate(payload)
             return cluster.shell_probe_op(sp.agent_id, home=home, now=now).model_dump(mode="json")

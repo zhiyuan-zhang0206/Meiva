@@ -65,6 +65,7 @@ from ops.lifecycle.hosted_turn import (
     cancel_hosted_turn,
     cancel_hosted_turn_best_effort,
     prepare_harness_switch,
+    release_agent_on_host,
 )
 from ops.lifecycle.launch import (
     launch_agent_op as launch_agent_op,
@@ -97,6 +98,8 @@ from ops.lifecycle.termination import (
 from ops.rpc_schemas import (
     ExplicitResurrectOpRequest,
     InterruptAgentResponse,
+    ReleaseAgentRequest,
+    ReleaseAgentResponse,
     RestartAgentRequest,
     RestartAgentResponse,
     ResurrectAgentRequest,
@@ -692,7 +695,7 @@ async def restart_agent_op(
 
 _LIFECYCLE_PATH = re.compile(
     r"^/api/agents/(?P<id>\d+)/"
-    r"(?P<action>terminate|resurrect-explicit|"
+    r"(?P<action>terminate|release|resurrect-explicit|"
     r"resurrect-if-pending-work|restart|restart-scheduled|interrupt)$"
 )
 
@@ -725,7 +728,11 @@ async def lifecycle_op(
     trigger_inbound_id: int | None = None,
     trigger_inbound_kind: WakeTriggerKind | None = None,
 ) -> (
-    TerminateAgentResponse | ResurrectAgentResponse | RestartAgentResponse | InterruptAgentResponse
+    TerminateAgentResponse
+    | ReleaseAgentResponse
+    | ResurrectAgentResponse
+    | RestartAgentResponse
+    | InterruptAgentResponse
 ):
     m = _LIFECYCLE_PATH.match(path)
     if m is None:
@@ -741,6 +748,12 @@ async def lifecycle_op(
     if action == "interrupt":
         return await interrupt_hosted_turn_op(
             agent_id, host=local_agent_host(home, health_port=agent_host_port)
+        )
+    if action == "release":
+        return await release_agent_on_host(
+            agent_id,
+            ReleaseAgentRequest.model_validate(body),
+            host=local_agent_host(home, health_port=agent_host_port),
         )
     if action == "terminate":
         return await terminate_agent_op(
@@ -759,7 +772,7 @@ async def lifecycle_op(
             ExplicitResurrectOpRequest.model_validate(body),
         )
     if action == "resurrect-if-pending-work":
-        request = _pending_work_resurrection_request(body, trigger_inbound_id)
+        request = resurrect_plan.pending_work_resurrection_request(body, trigger_inbound_id)
         return await resurrect_agent_op(
             db,
             bus,
@@ -783,15 +796,3 @@ async def lifecycle_op(
             require_quiescent=action == "restart-scheduled",
         )
     raise AssertionError(f"unreachable: action={action!r}")
-
-
-def _pending_work_resurrection_request(
-    body: dict[str, object], trigger_inbound_id: int | None
-) -> ResurrectAgentRequest:
-    """Keep the guarded resurrection boundary independent of action routing."""
-    if trigger_inbound_id is None:
-        raise ValueError("resurrect-if-pending-work requires trigger inbound")
-    request = ResurrectAgentRequest.model_validate(body)
-    if request.resurrected_by != "system":
-        raise ValueError("resurrect-if-pending-work requires resurrected_by='system'")
-    return request
