@@ -82,17 +82,28 @@ def queue_snapshot(directory: Path, *, max_bytes: int) -> dict[str, QueueReceipt
     if any(directory / f"{stem}.json" not in paths for stem in delivered):
         return Indeterminate("ambiguous")
     budget -= len(index)
+    receipts = _read_unique_receipts(
+        paths.keys() - {directory, index_path}, delivered, directory.parent.parent.name, budget
+    )
+    if isinstance(receipts, Indeterminate):
+        return receipts
+    if any(file_signature(path.stat()) != signature for path, signature in paths.items()):
+        return Indeterminate("source_changed")
+    return receipts
+
+
+def _read_unique_receipts(
+    paths: set[Path], delivered: dict[str, object], session: str, budget: int
+) -> dict[str, QueueReceipt] | Indeterminate:
     matches: dict[str, list[QueueReceipt]] = {}
-    for path in paths.keys() - {directory, index_path}:
+    for path in paths:
         message = read_bytes(path, budget)
         if isinstance(message, Indeterminate):
             return message
         budget -= len(message)
-        key = _message_key(message, directory.parent.parent.name, path.stem)
+        key = _message_key(message, session, path.stem)
         if key is not None:
             matches.setdefault(key, []).append(QueueReceipt(path.stem, path.stem in delivered))
-    if any(file_signature(path.stat()) != signature for path, signature in paths.items()):
-        return Indeterminate("source_changed")
     return {key: receipts[0] for key, receipts in matches.items() if len(receipts) == 1}
 
 

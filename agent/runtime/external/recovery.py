@@ -151,11 +151,16 @@ class DeliveryRecovery:
             attempt.committed, attempt.taken_back, record, absent, confirmed
         )
 
-    async def _strict_halt(self, attempt: HaltedAttempt, plan: Reconciled | None) -> HaltedInputs:
+    async def _confirmed_output_keys(self, attempt: HaltedAttempt) -> tuple[str, ...]:
         keys = list(dict.fromkeys(item.key for item in (*attempt.committed, *attempt.unsettled)))
         output = self.evidence.output
-        evidence = await output(keys) if keys and output is not None else {}
-        answered = tuple(key for key in keys if isinstance(evidence.get(key), ConfirmedOutput))
+        if not keys or output is None:
+            return ()
+        evidence = await output(keys)
+        return tuple(key for key in keys if isinstance(evidence.get(key), ConfirmedOutput))
+
+    async def _strict_halt(self, attempt: HaltedAttempt, plan: Reconciled | None) -> HaltedInputs:
+        answered = await self._confirmed_output_keys(attempt)
         in_context = {item.key for item in plan.commit} if plan is not None else set[str]()
         confirmed = in_context | set(answered) | {item.key for item in attempt.committed}
         commit = tuple(item for item in attempt.unsettled if item.key in confirmed)
@@ -195,11 +200,8 @@ class DeliveryRecovery:
         return ready
 
     async def adopt_claimed(self) -> RecoveryAdoption:
-        if self.direct and (due := await due_continuation(self.ctx, self.agent_id)) is not None:
-            work, expired = due
-            adopted = await self._recover_continuation(work, expired=expired)
-            if adopted is not None:
-                return adopted
+        if (adopted := await self._adopt_due_continuation()) is not None:
+            return adopted
         claimed = await claimed_deliverable(
             self.ctx, self.agent_id, direct=self.direct, include_deferred=True
         )
@@ -222,21 +224,23 @@ class DeliveryRecovery:
                 _ = await mark_unconfirmed(self.ctx, self.agent_id, handed, self.on_commit)
             return RecoveryAdoption()
         _ = await self._apply(plan)
-        if not self.direct:
-            deferred = {
-                row.id for row in rows if (row.payload or {}).get(EXTERNAL_DEFERRED) is True
-            }
-            keep = tuple(item for item in plan.keep if not deferred.intersection(item.row_ids))
-            settled = (*plan.commit, *keep)
-            if not settled:
-                return RecoveryAdoption()
-            newest = max((row for item in settled for row in item.row_ids), default=0)
-            resume = (Handed(f"reconciled-resume-{newest}", None), RESUME_AFTER_RESTART)
-            return RecoveryAdoption(keep, resume)
+        if self.direct:
+            return await self._adopt_provider_queue(rows, plan.keep)
+        return _adopt_legacy(rows, plan)
+
+    async def _adopt_due_continuation(self) -> RecoveryAdoption | None:
+        if self.direct and (due := await due_continuation(self.ctx, self.agent_id)) is not None:
+            work, expired = due
+            return await self._recover_continuation(work, expired=expired)
+        return None
+
+    async def _adopt_provider_queue(
+        self, rows: Sequence[ClaimedInbound], queued: tuple[Handed, ...]
+    ) -> RecoveryAdoption:
         marked = {row.id for row in rows if (row.payload or {}).get(EXTERNAL_STDIN_CONTINUATION)}
-        fresh = tuple(item for item in plan.keep if not marked.intersection(item.row_ids))
+        fresh = tuple(item for item in queued if not marked.intersection(item.row_ids))
         await defer_reconciliation(
-            self.ctx, self.agent_id, [item for item in plan.keep if item not in fresh]
+            self.ctx, self.agent_id, [item for item in queued if item not in fresh]
         )
         if not fresh:
             return RecoveryAdoption()
@@ -292,6 +296,18 @@ class DeliveryRecovery:
             return
         _ = await self._apply(plan)
         await defer_reconciliation(self.ctx, self.agent_id, plan.keep)
+
+
+def _adopt_legacy(rows: Sequence[ClaimedInbound], plan: Reconciled) -> RecoveryAdoption:
+    deferred = {row.id for row in rows if (row.payload or {}).get(EXTERNAL_DEFERRED) is True}
+    keep = tuple(item for item in plan.keep if not deferred.intersection(item.row_ids))
+    settled = (*plan.commit, *keep)
+    if not settled:
+        return RecoveryAdoption()
+    newest = max((row for item in settled for row in item.row_ids), default=0)
+    return RecoveryAdoption(
+        keep, (Handed(f"reconciled-resume-{newest}", None), RESUME_AFTER_RESTART)
+    )
 
 
 def _advance_queue(work: ContinuationWork, keep: tuple[Handed, ...]) -> RecoveryAdoption:
