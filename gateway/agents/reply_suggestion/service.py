@@ -13,6 +13,7 @@ from langchain_core.messages import AIMessage
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.agent_contract import AgentStatus
+from base.api_contracts.user_delivery import UserMessage
 from base.db import Database
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.call import extract_text
@@ -154,14 +155,17 @@ class ReplySuggestionService:
         keys: ProviderKeys | None,
         recall: Callable[[str], Awaitable[str]],
         record_items: Callable[[], Awaitable[list[TimelineItem]]],
+        publications: Callable[[], Awaitable[list[UserMessage]]] | None = None,
     ) -> ReplySuggestionResponse:
         status = await asyncio.to_thread(get_agent_status, db, agent_id)
         if not policy.enabled:
             return _none("disabled")
 
+        supplied = await publications() if publications is not None else None
+
         def read_inputs() -> SuggestionContext:
             with db.connect() as conn:
-                return read_context(conn, agent_id)
+                return read_context(conn, agent_id, supplied)
 
         context = await asyncio.to_thread(read_inputs)
         if status is not AgentStatus.IDLING and not context.has_prompt:

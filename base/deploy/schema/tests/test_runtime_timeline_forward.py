@@ -1,0 +1,58 @@
+from dataclasses import replace
+
+import psycopg
+import pytest
+
+from base.deploy.schema.forward_apply import apply_forward_sql, verify_forward_contract
+from base.deploy.schema.forward_markers import (
+    FORWARD_MIGRATIONS,
+    RUNTIME_PUBLICATION_FEED_INDEX,
+    RUNTIME_PUBLICATION_REFERENCE,
+    RUNTIME_TIMELINE_INDEX,
+    forward_by_name,
+)
+from base.deploy.schema.migration_errors import MigrationFailed
+from base.deploy.schema.migration_layout import MIGRATIONS_DIR
+from base.deploy.schema.migrations import apply_pending_migrations
+
+
+def test_e_recognizes_index_and_refuses_to_apply_unpinned_marker(
+    db_conn: psycopg.Connection,
+) -> None:
+    markers = forward_by_name(FORWARD_MIGRATIONS)
+    for name in (
+        RUNTIME_TIMELINE_INDEX,
+        RUNTIME_PUBLICATION_REFERENCE,
+        RUNTIME_PUBLICATION_FEED_INDEX,
+    ):
+        marker = markers[name]
+        assert marker.compatible_release is None
+        verify_forward_contract(db_conn, marker)
+    with pytest.raises(MigrationFailed):
+        verify_forward_contract(
+            db_conn, replace(markers[RUNTIME_TIMELINE_INDEX], verify="SELECT false")
+        )
+
+
+def test_ordinary_upgrade_skips_timeline_and_expand_preserves_old_publications(
+    db_url: str,
+) -> None:
+    root = MIGRATIONS_DIR
+    names = (RUNTIME_TIMELINE_INDEX, RUNTIME_PUBLICATION_REFERENCE, RUNTIME_PUBLICATION_FEED_INDEX)
+    markers = forward_by_name(FORWARD_MIGRATIONS)
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        conn.execute("DROP INDEX IF EXISTS agent_publications_visible_by_agent")
+        conn.execute("ALTER TABLE agent_publications DROP COLUMN runtime_source_key")
+        conn.execute(
+            "DROP TABLE agent_runtime_streams, agent_runtime_events, agent_runtime_legacy_aliases, "
+            "agent_runtime_import_proofs, agent_runtime_effect_cursors, agent_runtime_effects CASCADE"
+        )
+        conn.execute("DELETE FROM schema_migrations WHERE name=ANY(%s)", (list(names),))
+        apply_pending_migrations(
+            conn, machine_name=lambda: "test-runner", migrations_dir=root, home=root.parent
+        )
+        assert conn.execute("SELECT to_regclass('agent_runtime_streams')").fetchone() == (None,)
+        for name in names:
+            sql_path = next(root.rglob(f"{name}.sql"))
+            apply_forward_sql(conn, markers[name], sql_path)
+            verify_forward_contract(conn, markers[name])

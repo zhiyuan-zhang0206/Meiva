@@ -1,0 +1,62 @@
+from uuid import uuid4
+
+import psycopg
+import pytest
+
+from base.agents.history.runtime_locators import source_key
+from base.agents.runtime_events.model import key_bytes
+from gateway.tests.auth.gateway_config import gateway_test_client
+from gateway.tests.events.test_questions_endpoint import seed_agent
+
+pytestmark = pytest.mark.usefixtures("gateway_data_plane")
+
+
+def test_timeline_route_negotiates_old_schema_and_unpublished_stream(
+    db_conn: psycopg.Connection,
+) -> None:
+    agent = seed_agent(db_conn)
+    path = f"/api/agents/{agent}/timeline"
+    with gateway_test_client() as client:
+        old = client.get(path).json()
+        assert client.get(path + "/v2").json() == {"route": "legacy", "legacy_route": path}
+        assert client.get(path + "/v2?after_seq=00").status_code == 422
+        assert client.get(path + "/v2?after_seq=9223372036854775808").status_code == 422
+        assert client.get(path).json() == old
+        assert client.get(f"/api/agents/{agent + 1000}/timeline/v2").status_code == 404
+
+
+def test_active_timeline_scans_hidden_events_and_resets_outside_floor(
+    db_conn: psycopg.Connection,
+) -> None:
+    agent = seed_agent(db_conn)
+    context = uuid4()
+    hidden_key = key_bytes(source_key(agent, "source", "hidden", "phase"))
+    visible_key = key_bytes(source_key(agent, "source", "visible", "phase"))
+    head = 2**53 + 1
+    with db_conn.transaction():
+        db_conn.execute(
+            "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by) VALUES (%s,0,'meiva','birth') "
+            "ON CONFLICT DO NOTHING",
+            (agent,),
+        )
+        db_conn.execute(
+            "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active,last_seq,retention_floor) "
+            "VALUES (%s,0,%s,true,%s,%s)",
+            (agent, context, head, head - 2),
+        )
+        for seq, key, visible in ((head - 1, hidden_key, False), (head, visible_key, True)):
+            db_conn.execute(
+                "INSERT INTO agent_runtime_events(agent_id,seq,epoch,context_id,kind,source_key,"
+                "semantic_digest,provenance,visible,quote_eligible,fact_code) "
+                "VALUES (%s,%s,0,%s,'phase_changed',%s,%s,'host',%s,false,2)",
+                (agent, seq, context, key, bytes(32), visible),
+            )
+    path = f"/api/agents/{agent}/timeline/v2"
+    with gateway_test_client() as client:
+        reset = client.get(path + "?after_seq=0").json()
+        assert reset["reset_window"] and reset["retention_floor"] == str(head - 2)
+        hidden = client.get(path + f"?after_seq={head - 2}&limit=1").json()
+        assert hidden["items"] == [] and hidden["scanned_through"] == str(head - 1)
+        visible = client.get(path + f"?after_seq={head - 1}").json()
+        assert visible["head_seq"] == str(head)
+        assert visible["items"][0]["body"] == {"type": "phase_changed", "phase": "idle"}

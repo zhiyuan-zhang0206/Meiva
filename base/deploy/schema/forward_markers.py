@@ -110,7 +110,87 @@ SELECT NOT EXISTS (
 )
 """
 
+RUNTIME_TIMELINE_INDEX = "20261130T064808_runtime-timeline-index"
+RUNTIME_PUBLICATION_REFERENCE = "20261130T064809_runtime-publication-reference"
+RUNTIME_PUBLICATION_FEED_INDEX = "20261130T064810_runtime-publication-reference-feed-index"
+
+# meiva:link base/deploy/schema/docs/migrations.md
+_RUNTIME_TIMELINE_CONTRACT: LiteralString = """
+WITH objects AS (
+    SELECT oid, relname, relrowsecurity FROM pg_class
+    WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
+      AND relname IN ('agent_runtime_streams', 'agent_runtime_events',
+                      'agent_runtime_legacy_aliases', 'agent_runtime_import_proofs',
+                      'agent_runtime_effect_cursors', 'agent_runtime_effects')
+), definition AS (
+    SELECT o.relname, 0 AS part, o.relrowsecurity::text AS value FROM objects o
+    UNION ALL
+    SELECT o.relname, 1, a.attname || ':' || format_type(a.atttypid, a.atttypmod)
+           || ':' || a.attnotnull || ':' || COALESCE(pg_get_expr(d.adbin, d.adrelid), '')
+    FROM objects o JOIN pg_attribute a ON a.attrelid = o.oid
+    LEFT JOIN pg_attrdef d ON d.adrelid = o.oid AND d.adnum = a.attnum
+    WHERE a.attnum > 0 AND NOT a.attisdropped
+    UNION ALL
+    SELECT o.relname, 2, pg_get_constraintdef(c.oid)
+    FROM objects o JOIN pg_constraint c ON c.conrelid = o.oid
+    UNION ALL
+    SELECT o.relname, 3, pg_get_indexdef(i.indexrelid) || ':' || i.indisvalid
+    FROM objects o JOIN pg_index i ON i.indrelid = o.oid
+    UNION ALL
+    SELECT o.relname, 4, p.polname || ':' || p.polcmd::text || ':'
+           || pg_get_expr(p.polqual, p.polrelid) || ':'
+           || COALESCE(pg_get_expr(p.polwithcheck, p.polrelid), '')
+    FROM objects o JOIN pg_policy p ON p.polrelid = o.oid
+)
+SELECT encode(sha256(convert_to(
+    string_agg(relname || ':' || part || ':' || value, E'\n' ORDER BY relname, part, value COLLATE "C"),
+    'UTF8'
+)), 'hex') = '88e0c992121381c919e114af36f4dbddebed5292c372ea2341e07945fa2f09c9'
+FROM definition
+"""
+_RUNTIME_PUBLICATION_CONTRACT: LiteralString = """
+SELECT EXISTS (
+        SELECT FROM pg_attribute
+        WHERE attrelid='public.agent_publications'::regclass
+          AND attname='runtime_source_key' AND atttypid='bytea'::regtype
+          AND NOT attnotnull AND NOT atthasdef AND NOT attisdropped
+    ) AND EXISTS (
+        SELECT FROM pg_constraint
+        WHERE conrelid='public.agent_publications'::regclass
+          AND conname='agent_publications_runtime_source_check' AND contype='c'
+          AND encode(sha256(convert_to(replace(pg_get_constraintdef(oid), ' NOT VALID', ''), 'UTF8')), 'hex')
+              = '6bb1c36c2c8d6c8016b94c0b267d5f28179bb8481b1261176ce71e4593e7cd2c'
+    )
+"""
+
 FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
+    ForwardMigration(
+        name="20261130T064808_runtime-timeline-index",
+        dependencies=frozenset({"20261129T225515_runtime-record-bindings"}),
+        sql_sha256="d153deca6a42d9a10a3198c7ffd045c43748e1190da176f7e3b07db161a09227",
+        compatible_release=None,
+        verify=_RUNTIME_TIMELINE_CONTRACT,
+    ),
+    ForwardMigration(
+        name="20261130T064809_runtime-publication-reference",
+        dependencies=frozenset({RUNTIME_TIMELINE_INDEX}),
+        sql_sha256="fb4a0e1a35b2d9e48383ec5a208ef72e7a233868fd69891d9e6b2939bfbbb939",
+        compatible_release=None,
+        verify=_RUNTIME_PUBLICATION_CONTRACT,
+    ),
+    ForwardMigration(
+        name="20261130T064810_runtime-publication-reference-feed-index",
+        dependencies=frozenset({RUNTIME_PUBLICATION_REFERENCE}),
+        sql_sha256="05cc23911f803092d72f4298019e3f18d736421e27bcd9c0d84289dc1e2efdd2",
+        compatible_release=None,
+        verify=_RUNTIME_PUBLICATION_CONTRACT,
+        index=ConcurrentIndex(
+            schema="public",
+            name="agent_publications_visible_by_agent",
+            definition="CREATE INDEX agent_publications_visible_by_agent ON public.agent_publications USING btree (agent_id, id) WHERE ((content IS NOT NULL) OR (runtime_source_key IS NOT NULL))",
+            lock_timeout_ms=500,
+        ),
+    ),
     ForwardMigration(
         name="20261130T043400_agent-display-to-user",
         dependencies=frozenset({RESET_ANCHOR}),

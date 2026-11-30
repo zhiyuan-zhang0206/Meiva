@@ -1,0 +1,281 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from uuid import UUID
+
+from psycopg import Connection
+from psycopg.rows import class_row, tuple_row
+
+from base.agents.history.runtime_locators import (
+    NativeBodyBatch,
+    NativeBodyLocator,
+    RecordBodyBatch,
+    RecordBodyLocator,
+)
+from base.agents.runtime_events.model import FAULTS, GAP_REASONS, PHASES, wire_key
+from base.api_contracts.runtime_event import (
+    RuntimeBodyState,
+    RuntimeEventBody,
+    RuntimeEventKind,
+    RuntimeEventV2,
+    RuntimeFaultBody,
+    RuntimeGapBody,
+    RuntimeInputAckBody,
+    RuntimeMembershipBody,
+    RuntimePhaseBody,
+    RuntimeProvenance,
+    RuntimeTimingBody,
+)
+from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
+
+
+@dataclass(frozen=True)
+class Stream:
+    last_seq: int
+    retention_floor: int
+    epoch: int
+    context_id: UUID
+
+
+@dataclass(frozen=True)
+class EventRow:
+    agent_id: int
+    seq: int
+    epoch: int
+    context_id: UUID
+    kind: str
+    source_key: bytes
+    turn_id: UUID | None
+    block_id: UUID | None
+    provenance: str
+    binding_id: UUID | None
+    checkpoint_id: str | None
+    start_pos: int | None
+    end_pos: int | None
+    block_pos: int | None
+    anchor_digest: bytes | None
+    fact_ref: int | None
+    fact_code: int | None
+    related_key: bytes | None
+    member_from: int | None
+    member_to: int | None
+
+    def event(
+        self, body: RuntimeEventBody | None = None, *, state: RuntimeBodyState | None = None
+    ) -> RuntimeEventV2:
+        if body is None:
+            body = self._control_body()
+        if body is not None:
+            state = RuntimeBodyState.AVAILABLE
+        elif state is None:
+            state = (
+                RuntimeBodyState.REVISION_PENDING
+                if self.binding_id is not None or self.checkpoint_id is not None
+                else RuntimeBodyState.NO_BODY
+            )
+        return RuntimeEventV2(
+            schema_version=2,
+            agent_id=self.agent_id,
+            seq=str(self.seq),
+            epoch=self.epoch,
+            context_id=str(self.context_id),
+            kind=RuntimeEventKind(self.kind),
+            source_key=wire_key(self.source_key),
+            turn_id=str(self.turn_id) if self.turn_id else None,
+            block_id=str(self.block_id) if self.block_id else None,
+            provenance=RuntimeProvenance(self.provenance),
+            body_state=state,
+            body=body,
+        )
+
+    def _control_body(self) -> RuntimeEventBody | None:
+        match self.kind:
+            case "input_ack":
+                if not (self.fact_ref is not None):
+                    raise ValueError("Incomplete runtime index state")
+                return RuntimeInputAckBody(inbound_id=self.fact_ref)
+            case "phase_changed":
+                if not (self.fact_code is not None):
+                    raise ValueError("Incomplete runtime index state")
+                return RuntimePhaseBody(phase=PHASES[self.fact_code])
+            case "context_membership":
+                return RuntimeMembershipBody(
+                    first_seq=str(self.member_from), last_seq=str(self.member_to)
+                )
+            case "timing_amendment":
+                if not (self.related_key is not None and self.fact_ref is not None):
+                    raise ValueError("Incomplete runtime index state")
+                return RuntimeTimingBody(
+                    related_source_key=wire_key(self.related_key), duration_ms=self.fact_ref
+                )
+            case "fault":
+                if not (self.fact_code is not None):
+                    raise ValueError("Incomplete runtime index state")
+                return RuntimeFaultBody(code=FAULTS[self.fact_code])
+            case "history_gap":
+                if not (self.fact_code is not None):
+                    raise ValueError("Incomplete runtime index state")
+                return RuntimeGapBody(reason=GAP_REASONS[self.fact_code])
+            case _:
+                return None
+
+    def record_locator(self) -> RecordBodyLocator:
+        if not (self.start_pos is not None and self.end_pos is not None):
+            raise ValueError("Incomplete runtime index state")
+        if not (self.block_pos is not None and self.anchor_digest is not None):
+            raise ValueError("Incomplete runtime index state")
+        return RecordBodyLocator(
+            seq=str(self.seq),
+            source_key=wire_key(self.source_key),
+            start=self.start_pos,
+            end=self.end_pos,
+            block=self.block_pos,
+            anchor=self.anchor_digest.hex(),
+        )
+
+    def native_locator(self) -> NativeBodyLocator:
+        if not (self.start_pos is not None):
+            raise ValueError("Incomplete runtime index state")
+        if not (self.block_pos is not None and self.anchor_digest is not None):
+            raise ValueError("Incomplete runtime index state")
+        return NativeBodyLocator(
+            seq=str(self.seq),
+            source_key=wire_key(self.source_key),
+            position=self.start_pos,
+            block=self.block_pos,
+            anchor=self.anchor_digest.hex(),
+        )
+
+
+@dataclass(frozen=True)
+class RecordBinding:
+    agent_id: int
+    epoch: int
+    harness: str
+    session_id: str
+    binding_id: UUID
+    machine: str
+    binding_revision: int
+    placement_revision: int
+    record_revision: str
+    floor: int
+    sealed_end: int
+    seal_anchor: str
+
+    def batch(self, rows: list[EventRow]) -> RecordBodyBatch:
+        return RecordBodyBatch.model_validate(
+            {
+                "wire_version": 1,
+                "agent_id": self.agent_id,
+                "epoch": self.epoch,
+                "harness": self.harness,
+                "session_id": self.session_id,
+                "binding_id": self.binding_id,
+                "binding_revision": self.binding_revision,
+                "placement_revision": self.placement_revision,
+                "record_revision": self.record_revision,
+                "floor": self.floor,
+                "sealed_end": self.sealed_end,
+                "seal_anchor": self.seal_anchor,
+                "locators": tuple(row.record_locator() for row in rows),
+            }
+        )
+
+
+def active_stream(conn: Connection, agent_id: int) -> Stream | None:
+    if (
+        conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_TIMELINE_INDEX,)
+        ).fetchone()
+        is None
+    ):
+        return None
+    with conn.cursor(row_factory=class_row(Stream)) as cur:
+        cur.execute(
+            "SELECT last_seq, retention_floor, epoch, context_id FROM agent_runtime_streams "
+            "WHERE agent_id=%s AND active",
+            (agent_id,),
+        )
+        return cur.fetchone()
+
+
+def page(
+    conn: Connection, agent_id: int, stream: Stream, *, first: int, last: int
+) -> list[EventRow]:
+    with conn.cursor(row_factory=class_row(EventRow)) as cur:
+        cur.execute(
+            """
+            SELECT e.agent_id, e.seq, e.epoch, e.context_id, e.kind, e.source_key,
+                   e.turn_id, e.block_id, e.provenance, e.binding_id, e.checkpoint_id,
+                   e.start_pos, e.end_pos, e.block_pos, e.anchor_digest,
+                   e.fact_ref, e.fact_code, e.related_key, e.member_from, e.member_to
+            FROM agent_runtime_events e
+            WHERE e.agent_id=%s AND e.seq BETWEEN %s AND %s AND e.visible
+              AND (e.context_id=%s OR EXISTS (
+                  SELECT FROM agent_runtime_events m
+                  WHERE m.agent_id=e.agent_id AND m.context_id=%s
+                    AND m.kind='context_membership' AND m.seq<=%s
+                    AND e.seq BETWEEN m.member_from AND m.member_to
+              ))
+            ORDER BY e.seq
+            """,
+            (agent_id, first, last, stream.context_id, stream.context_id, stream.last_seq),
+        )
+        return cur.fetchall()
+
+
+def publication_event(conn: Connection, agent_id: int, key: bytes) -> EventRow | None:
+    with conn.cursor(row_factory=class_row(EventRow)) as cur:
+        cur.execute(
+            """
+            SELECT e.agent_id, e.seq, e.epoch, e.context_id, e.kind, e.source_key,
+                   e.turn_id, e.block_id, e.provenance, e.binding_id, e.checkpoint_id,
+                   e.start_pos, e.end_pos, e.block_pos, e.anchor_digest,
+                   e.fact_ref, e.fact_code, e.related_key, e.member_from, e.member_to
+            FROM agent_runtime_events e JOIN agent_runtime_streams s USING (agent_id)
+            WHERE e.agent_id=%s AND e.source_key=%s AND s.active
+                AND e.visible AND e.kind='reply' AND e.provenance IN ('native','provider')
+            """,
+            (agent_id, key),
+        )
+        return cur.fetchone()
+
+
+def record_bindings(conn: Connection, rows: list[EventRow]) -> dict[UUID, RecordBinding]:
+    keys = list({row.binding_id for row in rows if row.binding_id is not None})
+    if not keys:
+        return {}
+    with conn.cursor(row_factory=class_row(RecordBinding)) as cur:
+        cur.execute(
+            """
+            SELECT b.agent_id,b.epoch,b.harness,b.session_id,b.binding_id,b.machine,
+                   b.revision AS binding_revision,b.placement_revision,w.record_revision,
+                   w.epoch_start AS floor,w.complete_position AS sealed_end,w.anchor_digest AS seal_anchor
+            FROM runtime_record_bindings b JOIN runtime_source_watermarks w USING (binding_id)
+            WHERE b.binding_id=ANY(%s) AND b.session_id IS NOT NULL AND w.source_kind='record'
+              AND w.seal_id IS NOT NULL
+            """,
+            (keys,),
+        )
+        return {binding.binding_id: binding for binding in cur.fetchall()}
+
+
+def native_manifest_visible[Row](conn: Connection[Row], batch: NativeBodyBatch) -> bool:
+    with conn.cursor(row_factory=tuple_row) as cur:
+        cur.execute(
+            """
+            SELECT COUNT(*) FROM agent_runtime_events e
+            JOIN agent_runtime_streams s USING (agent_id)
+            WHERE e.agent_id=%s AND e.epoch=%s AND e.seq=ANY(%s)
+              AND e.checkpoint_id=%s AND e.end_pos=%s AND e.visible AND s.active
+            """,
+            (
+                batch.agent_id,
+                batch.epoch,
+                [int(loc.seq) for loc in batch.locators],
+                batch.checkpoint_id,
+                batch.sealed_end,
+            ),
+        )
+        row = cur.fetchone()
+        return row is not None and row[0] == len(batch.locators)

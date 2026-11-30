@@ -2468,6 +2468,82 @@
         }
       }
     },
+    "/api/agents/{agent_id}/timeline/v2": {
+      "get": {
+        "summary": "Get Runtime Timeline",
+        "operationId": "get_runtime_timeline_api_agents__agent_id__timeline_v2_get",
+        "parameters": [
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Agent Id"
+            }
+          },
+          {
+            "name": "after_seq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,18})$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After Seq"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 128,
+              "minimum": 1,
+              "default": 128,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LegacyTimelineRoute"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TimelinePage"
+                    }
+                  ],
+                  "title": "Response Get Runtime Timeline Api Agents  Agent Id  Timeline V2 Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/agents/{agent_id}/timeline/window": {
       "get": {
         "summary": "Get Reading Window",
@@ -12683,6 +12759,25 @@
         "title": "LastMessageResponse",
         "description": "GET /api/agents/{id}/last-message response — the text of the last\nAI message, or None when no AI message with text content exists yet."
       },
+      "LegacyTimelineRoute": {
+        "properties": {
+          "route": {
+            "type": "string",
+            "const": "legacy",
+            "title": "Route",
+            "default": "legacy"
+          },
+          "legacy_route": {
+            "type": "string",
+            "title": "Legacy Route"
+          }
+        },
+        "type": "object",
+        "required": [
+          "legacy_route"
+        ],
+        "title": "LegacyTimelineRoute"
+      },
       "LivenessState": {
         "type": "string",
         "enum": [
@@ -15842,6 +15937,437 @@
         "title": "RunTimelineWindow",
         "description": "The inclusive time window one response covers."
       },
+      "RuntimeAttachmentBody": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "attachment",
+            "title": "Type",
+            "default": "attachment"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "mime": {
+            "type": "string",
+            "title": "Mime"
+          },
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "url",
+          "mime"
+        ],
+        "title": "RuntimeAttachmentBody"
+      },
+      "RuntimeBodyState": {
+        "type": "string",
+        "enum": [
+          "available",
+          "no_body",
+          "offline",
+          "timeout",
+          "budget_exhausted",
+          "revision_pending",
+          "withdrawn",
+          "expired"
+        ],
+        "title": "RuntimeBodyState"
+      },
+      "RuntimeEventKind": {
+        "type": "string",
+        "enum": [
+          "input",
+          "prompt",
+          "standing_note",
+          "system_return",
+          "reply",
+          "reasoning",
+          "tool_call",
+          "tool_result",
+          "attachment",
+          "timing_amendment",
+          "compact",
+          "harness_switch",
+          "input_ack",
+          "turn_opened",
+          "turn_ended",
+          "phase_changed",
+          "context_membership",
+          "fault",
+          "history_gap"
+        ],
+        "title": "RuntimeEventKind"
+      },
+      "RuntimeEventV2": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "const": 2,
+            "title": "Schema Version"
+          },
+          "agent_id": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "exclusiveMinimum": 0.0,
+            "title": "Agent Id"
+          },
+          "seq": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "Seq"
+          },
+          "epoch": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Epoch"
+          },
+          "context_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Context Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RuntimeEventKind"
+          },
+          "source_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$",
+            "title": "Source Key"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          },
+          "block_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Id"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/RuntimeProvenance"
+          },
+          "body_state": {
+            "$ref": "#/components/schemas/RuntimeBodyState"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RuntimeTextBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RuntimeAttachmentBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RuntimeInputAckBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RuntimePhaseBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RuntimeMembershipBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RuntimeTimingBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RuntimeFaultBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RuntimeGapBody"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "type",
+                  "mapping": {
+                    "attachment": "#/components/schemas/RuntimeAttachmentBody",
+                    "context_membership": "#/components/schemas/RuntimeMembershipBody",
+                    "fault": "#/components/schemas/RuntimeFaultBody",
+                    "history_gap": "#/components/schemas/RuntimeGapBody",
+                    "input_ack": "#/components/schemas/RuntimeInputAckBody",
+                    "phase_changed": "#/components/schemas/RuntimePhaseBody",
+                    "text": "#/components/schemas/RuntimeTextBody",
+                    "timing_amendment": "#/components/schemas/RuntimeTimingBody"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "schema_version",
+          "agent_id",
+          "seq",
+          "epoch",
+          "context_id",
+          "kind",
+          "source_key",
+          "turn_id",
+          "block_id",
+          "provenance",
+          "body_state"
+        ],
+        "title": "RuntimeEventV2"
+      },
+      "RuntimeFaultBody": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "fault",
+            "title": "Type",
+            "default": "fault"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "auth",
+              "quota",
+              "transport",
+              "rejected",
+              "delivery_unknown",
+              "execution"
+            ],
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "RuntimeFaultBody"
+      },
+      "RuntimeGapBody": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "history_gap",
+            "title": "Type",
+            "default": "history_gap"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "withdrawn",
+              "expired",
+              "unrecoverable"
+            ],
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "RuntimeGapBody"
+      },
+      "RuntimeInputAckBody": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "input_ack",
+            "title": "Type",
+            "default": "input_ack"
+          },
+          "inbound_id": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "exclusiveMinimum": 0.0,
+            "title": "Inbound Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "inbound_id"
+        ],
+        "title": "RuntimeInputAckBody"
+      },
+      "RuntimeMembershipBody": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "context_membership",
+            "title": "Type",
+            "default": "context_membership"
+          },
+          "first_seq": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "First Seq"
+          },
+          "last_seq": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "Last Seq"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "first_seq",
+          "last_seq"
+        ],
+        "title": "RuntimeMembershipBody"
+      },
+      "RuntimePhaseBody": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "phase_changed",
+            "title": "Type",
+            "default": "phase_changed"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "active_foreground",
+              "waiting_background",
+              "idle"
+            ],
+            "title": "Phase"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "phase"
+        ],
+        "title": "RuntimePhaseBody"
+      },
+      "RuntimeProvenance": {
+        "type": "string",
+        "enum": [
+          "native",
+          "provider",
+          "inbound",
+          "host",
+          "inherited",
+          "unattributed"
+        ],
+        "title": "RuntimeProvenance"
+      },
+      "RuntimeTextBody": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "text",
+            "title": "Type",
+            "default": "text"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "RuntimeTextBody"
+      },
+      "RuntimeTimingBody": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "timing_amendment",
+            "title": "Type",
+            "default": "timing_amendment"
+          },
+          "related_source_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$",
+            "title": "Related Source Key"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "minimum": 0.0,
+            "title": "Duration Ms"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "related_source_key",
+          "duration_ms"
+        ],
+        "title": "RuntimeTimingBody"
+      },
       "ScheduleCreate": {
         "properties": {
           "name": {
@@ -18162,6 +18688,51 @@
         ],
         "title": "TimelineItem",
         "description": "One element of a timeline view: of LangGraph state.messages for the\nbuilt-in harness, using the inbound_messages table as a timestamp anchor\nand impersonation history expanded at its checkpoint marker, or of a CLI's\nsession record for an external one (ids `h<offset>.<n>`).\n\n`item_id` is the stable key coordinating frontend timeline with\nstreaming SSE; the current segment uses `f\"{msg_idx}.{block_idx}\"`\n(msg_idx = position in state.messages; for other message types\nblock_idx=0). Cold-loaded compact history prefixes that local position\nwith `s<rank>.<boundary_checkpoint_id>.`; it never enters the live SSE\nmerge path. Items of a harness epoch before the agent's current one\n(an earlier harness the agent switched away from) carry the further\nprefix `e<seq>.`, and the synthesized switch marker is `e<seq>.sw`; the\ncurrent epoch's ids are never prefixed. For an\nAIMessage, text/thinking are content blocks (block_idx = their content\nposition) and each tool call gets `block_idx = <number of text/thinking\ncontent blocks> + <ordinal in msg.tool_calls>` — a provider-agnostic\nrule derived from langchain's normalized `tool_calls` view, so it holds\nwhether the provider carries tool calls inside `content` (anthropic\n`tool_use` blocks) or only in the separate `tool_calls` list\n(gemini / openai). During streaming, the frontend uses `*_start`\nevent's `item_id` to create items; after commit, the same rule\nrecomputes id, and matching ids on both sides means the same logical\nitem. On merge, the snapshot version wins, avoiding race bugs from\nts-heuristic matching."
+      },
+      "TimelinePage": {
+        "properties": {
+          "route": {
+            "type": "string",
+            "const": "v2",
+            "title": "Route",
+            "default": "v2"
+          },
+          "head_seq": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "title": "Head Seq"
+          },
+          "retention_floor": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "title": "Retention Floor"
+          },
+          "scanned_through": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "title": "Scanned Through"
+          },
+          "reset_window": {
+            "type": "boolean",
+            "title": "Reset Window",
+            "default": false
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RuntimeEventV2"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "head_seq",
+          "retention_floor",
+          "scanned_through",
+          "items"
+        ],
+        "title": "TimelinePage"
       },
       "TimelineResponse": {
         "properties": {

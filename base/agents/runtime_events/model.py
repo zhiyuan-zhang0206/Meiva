@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import base64
+from enum import StrEnum
+from hashlib import sha256
+from typing import Annotated, Self
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from base.agents.history.runtime_locators import Digest, Position
+from base.api_contracts.runtime_event import Epoch, RuntimeEventKind, RuntimeProvenance, SourceKey
+from base.api_contracts.user_delivery import UserDeliveryMode
+
+MAX_SEAL_EVENTS = 128
+MAX_SEAL_EFFECTS = 128
+PHASES = ("active_foreground", "waiting_background", "idle")
+GAP_REASONS = ("withdrawn", "expired", "unrecoverable")
+FAULTS = ("auth", "quota", "transport", "rejected", "delivery_unknown", "execution")
+
+
+def key_bytes(key: str) -> bytes:
+    return base64.urlsafe_b64decode(key + "=")
+
+
+def wire_key(key: bytes) -> str:
+    return base64.urlsafe_b64encode(key).decode("ascii").rstrip("=")
+
+
+def publication_receipt_digest(business_key: str, source_key: bytes, mode: str) -> bytes:
+    return sha256(
+        b"runtime-publication:v1\0" + mode.encode() + b"\0" + source_key + business_key.encode()
+    ).digest()
+
+
+class IndexedEvent(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    epoch: Epoch
+    context_id: UUID
+    kind: RuntimeEventKind
+    source_key: SourceKey
+    semantic_digest: Digest
+    provenance: RuntimeProvenance
+    visible: bool
+    quote_eligible: bool = False
+    turn_id: UUID | None = None
+    block_id: UUID | None = None
+    binding_id: UUID | None = None
+    checkpoint_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    start_pos: Position | None = None
+    end_pos: Position | None = None
+    block_pos: Position | None = None
+    anchor_digest: Digest | None = None
+    fact_ref: Position | None = None
+    fact_code: Annotated[int, Field(strict=True, ge=0, le=5)] | None = None
+    related_key: SourceKey | None = None
+    member_from: Position | None = None
+    member_to: Position | None = None
+
+
+class EffectKind(StrEnum):
+    USAGE = "usage"
+    PUBLICATION = "publication"
+
+
+class EffectIntent(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: EffectKind
+    business_key: str = Field(min_length=1, max_length=512)
+    receipt_digest: Digest
+    receipt_ref: UUID | None = None
+    source_key: SourceKey | None = None
+    delivery_mode: UserDeliveryMode | None = None
+
+    @model_validator(mode="after")
+    def check_owner(self) -> Self:
+        if self.kind is EffectKind.USAGE:
+            if self.delivery_mode is not None:
+                raise ValueError("Usage has no delivery mode")
+        elif (
+            self.source_key is None
+            or self.receipt_ref is not None
+            or self.delivery_mode not in (UserDeliveryMode.NAIVE, UserDeliveryMode.PREFIX)
+        ):
+            raise ValueError(
+                "Automatic publication requires a reply key and original delivery mode"
+            )
+        elif bytes.fromhex(self.receipt_digest) != publication_receipt_digest(
+            self.business_key, key_bytes(self.source_key), self.delivery_mode.value
+        ):
+            raise ValueError(
+                "The publication effect digest must cover the original delivery identity"
+            )
+        return self
+
+
+class SealBatch(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    epoch: Epoch
+    context_id: UUID
+    events: tuple[IndexedEvent, ...] = Field(max_length=MAX_SEAL_EVENTS)
+    effects: tuple[EffectIntent, ...] = Field(default=(), max_length=MAX_SEAL_EFFECTS)
+
+
+class TimelineConflictError(ValueError):
+    pass

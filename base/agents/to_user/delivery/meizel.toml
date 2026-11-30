@@ -1,6 +1,8 @@
-exports = ["ports.py", "store.py"]
+exports = ["ports.py", "reference.py", "store.py", "visibility.py"]
 
 [uses]
+"reference.py" = ["store.py", "visibility.py"]
+"store.py" = ["visibility.py"]
 "tests" = ["store.py"]
 
 [purity]

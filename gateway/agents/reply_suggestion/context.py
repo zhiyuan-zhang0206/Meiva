@@ -8,6 +8,8 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 from pydantic import TypeAdapter
 
+from base.api_contracts.user_delivery import UserMessage
+
 
 @dataclass(frozen=True)
 class SuggestionContext:
@@ -20,14 +22,23 @@ class SuggestionContext:
         return "\n\n".join(f"[{label}]\n{text}" for label, text in self.parts)
 
 
-def read_context(conn: Connection, agent_id: int) -> SuggestionContext:
+def read_context(
+    conn: Connection, agent_id: int, resolved: list[UserMessage] | None = None
+) -> SuggestionContext:
     with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            "SELECT id,content,suggestions FROM agent_publications WHERE agent_id=%s "
-            "AND content IS NOT NULL ORDER BY id DESC LIMIT 5",
-            (agent_id,),
-        )
-        publications = cur.fetchall()
+        if resolved is None:
+            cur.execute(
+                "SELECT id,content,suggestions FROM agent_publications WHERE agent_id=%s "
+                "AND content IS NOT NULL ORDER BY id DESC LIMIT 5",
+                (agent_id,),
+            )
+            publications = cur.fetchall()
+        else:
+            publications = [
+                {"id": item.id, "content": item.content, "suggestions": item.suggestions}
+                for item in resolved
+                if item.content is not None
+            ]
         cur.execute(
             "SELECT id,title,content,question FROM agent_questions WHERE agent_id=%s "
             "AND resolved_at IS NULL ORDER BY id DESC LIMIT 5",
@@ -43,7 +54,9 @@ def read_context(conn: Connection, agent_id: int) -> SuggestionContext:
     candidates: list[str] = []
     for row in publications:
         candidates.extend(TypeAdapter(list[str]).validate_python(row["suggestions"]))
-        row["content"] = row["content"][:1600]
+        content: object = row["content"]
+        if isinstance(content, str):
+            row["content"] = content[:1600]
     for row in questions:
         row["content"] = (row["content"] or "")[:1600]
     for row in feedback:

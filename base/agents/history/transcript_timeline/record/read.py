@@ -15,6 +15,7 @@ from base.agents.history.transcript_timeline.project import (
 from base.agents.history.transcript_timeline.record.harness import (
     entry_reader,
     input_wire_ids,
+    reply_key,
     wire_id,
 )
 from base.api_contracts.reading import ReadingSourceUnavailableError, ReadingUnavailableReason
@@ -267,7 +268,7 @@ def read_sealed_record_bodies(
     )
     if file.watch_signature() != revision:
         return {}
-    items = {item.item.item_id: item.item for item in projected.items}
+    items = {item.item.item_id: item for item in projected.items}
     matched: dict[str, TimelineItem] = {}
     for locator in batch.locators:
         if locator.start in enriched.unavailable_offsets:
@@ -277,7 +278,13 @@ def read_sealed_record_bodies(
             continue
         item = items.get(f"h{locator.start}.{locator.block}")
         if item is not None:
-            matched[locator.seq] = item
+            matched[locator.seq] = item.item
+            if item.item.kind == "agent_chat" and item.item.user_facing:
+                matched[locator.seq] = item.item.model_copy(
+                    update={
+                        "publication_key": reply_key(batch.harness, item.key, batch.session_id),
+                    }
+                )
     return matched
 
 

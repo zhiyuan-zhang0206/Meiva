@@ -1,0 +1,253 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from uuid import UUID
+
+from psycopg import AsyncConnection
+
+from base.agents.incarnation.write_lease import lock_runtime_writer
+from base.agents.runtime_events.model import (
+    EffectIntent,
+    EffectKind,
+    IndexedEvent,
+    SealBatch,
+    TimelineConflictError,
+    key_bytes,
+)
+from base.db.rows import aquery_one
+from base.db.transaction import AsyncConnectionSource, async_write_transaction
+from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
+
+
+@dataclass(frozen=True)
+class _Head:
+    last_seq: int
+
+
+@dataclass(frozen=True)
+class _EffectCursor:
+    last_no: int
+    contiguous_acked: int
+
+
+@dataclass(frozen=True)
+class _Hole:
+    effect_no: int
+
+
+async def append_seal(
+    pool: AsyncConnectionSource, incarnation: RuntimeIncarnation, batch: SealBatch
+) -> int | None:
+    async with async_write_transaction(pool) as conn:
+        await lock_runtime_writer(conn, incarnation)
+        return await append_under_owner_lock(conn, incarnation, batch)
+
+
+async def append_under_owner_lock(
+    conn: AsyncConnection, incarnation: RuntimeIncarnation, batch: SealBatch
+) -> int | None:
+    lease = incarnation.write_lease
+    if lease is None or lease.epoch != batch.epoch:
+        raise StaleIncarnationError("Runtime timeline requires the current epoch lease")
+    agent_id = incarnation.agent_id
+    stream = await aquery_one(
+        conn,
+        _Head,
+        "SELECT last_seq FROM agent_runtime_streams WHERE agent_id=%s AND active FOR UPDATE",
+        (agent_id,),
+    )
+    if stream is None:
+        return None
+    head = await append_events(conn, agent_id, stream.last_seq, batch.events)
+    if head != stream.last_seq:
+        await conn.execute(
+            "UPDATE agent_runtime_streams SET last_seq=%s, epoch=%s, context_id=%s WHERE agent_id=%s",
+            (head, batch.epoch, batch.context_id, agent_id),
+        )
+    for kind in EffectKind:
+        intents = tuple(effect for effect in batch.effects if effect.kind is kind)
+        if intents:
+            await _register_effects(conn, agent_id, kind, intents)
+    return head
+
+
+async def append_events(
+    conn: AsyncConnection, agent_id: int, head: int, events: Sequence[IndexedEvent]
+) -> int:
+    for event in events:
+        key = key_bytes(event.source_key)
+        digest = bytes.fromhex(event.semantic_digest)
+        existing = await (
+            await conn.execute(
+                "SELECT semantic_digest FROM agent_runtime_events WHERE agent_id=%s AND source_key=%s",
+                (agent_id, key),
+            )
+        ).fetchone()
+        if existing is not None:
+            if existing[0] != digest:
+                raise TimelineConflictError("A source key has different sealed semantics")
+            continue
+        head += 1
+        result = await conn.execute(
+            """
+            INSERT INTO agent_runtime_events (
+                agent_id, seq, epoch, context_id, kind, source_key, semantic_digest,
+                turn_id, block_id, provenance, visible, quote_eligible, binding_id, checkpoint_id,
+                start_pos, end_pos, block_pos, anchor_digest, fact_ref, fact_code,
+                related_key, member_from, member_to
+            )
+            SELECT %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+            WHERE %s::uuid IS NULL OR EXISTS (
+                SELECT FROM runtime_record_bindings b
+                WHERE b.binding_id=%s AND b.agent_id=%s AND b.epoch=%s
+            )
+            """,
+            (
+                agent_id,
+                head,
+                event.epoch,
+                event.context_id,
+                event.kind.value,
+                key,
+                digest,
+                event.turn_id,
+                event.block_id,
+                event.provenance.value,
+                event.visible,
+                event.quote_eligible,
+                event.binding_id,
+                event.checkpoint_id,
+                event.start_pos,
+                event.end_pos,
+                event.block_pos,
+                bytes.fromhex(event.anchor_digest) if event.anchor_digest else None,
+                event.fact_ref,
+                event.fact_code,
+                key_bytes(event.related_key) if event.related_key else None,
+                event.member_from,
+                event.member_to,
+                event.binding_id,
+                event.binding_id,
+                agent_id,
+                event.epoch,
+            ),
+        )
+        if result.rowcount != 1:
+            raise TimelineConflictError("A record binding belongs to another source scope")
+    return head
+
+
+async def _register_effects(
+    conn: AsyncConnection, agent_id: int, kind: EffectKind, intents: tuple[EffectIntent, ...]
+) -> None:
+    await conn.execute(
+        "INSERT INTO agent_runtime_effect_cursors (agent_id, kind) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+        (agent_id, kind.value),
+    )
+    cursor = await aquery_one(
+        conn,
+        _EffectCursor,
+        "SELECT last_no,contiguous_acked FROM agent_runtime_effect_cursors WHERE agent_id=%s AND kind=%s FOR UPDATE",
+        (agent_id, kind.value),
+    )
+    if cursor is None:
+        raise ValueError("Incomplete runtime index state")
+    head = cursor.last_no
+    for effect in intents:
+        key = key_bytes(effect.source_key) if effect.source_key is not None else None
+        mode = effect.delivery_mode.value if effect.delivery_mode is not None else None
+        identity = (effect.receipt_ref, bytes.fromhex(effect.receipt_digest), key, mode)
+        existing = await (
+            await conn.execute(
+                "SELECT receipt_ref,receipt_digest,source_key,delivery_mode FROM agent_runtime_effects "
+                "WHERE agent_id=%s AND kind=%s AND business_key=%s",
+                (agent_id, kind.value, effect.business_key),
+            )
+        ).fetchone()
+        if existing is not None:
+            if tuple(existing) != identity:
+                raise TimelineConflictError("An effect key has different sealed semantics")
+            continue
+        head += 1
+        state = (
+            "missing_evidence"
+            if kind is EffectKind.USAGE and effect.receipt_ref is None
+            else "pending"
+        )
+        result = await conn.execute(
+            """
+            INSERT INTO agent_runtime_effects (
+                agent_id, kind, business_key, effect_no, receipt_ref, receipt_digest,
+                source_key, delivery_mode, state
+            )
+            SELECT %s,%s,%s,%s,%s,%s,%s,%s,%s
+            WHERE %s <> 'publication' OR EXISTS (
+                SELECT FROM agent_runtime_events WHERE agent_id=%s AND source_key=%s
+                    AND visible AND kind='reply' AND provenance IN ('native','provider')
+                    AND (binding_id IS NOT NULL OR checkpoint_id IS NOT NULL)
+            )
+            """,
+            (
+                agent_id,
+                kind.value,
+                effect.business_key,
+                head,
+                *identity,
+                state,
+                kind.value,
+                agent_id,
+                key,
+            ),
+        )
+        if result.rowcount != 1:
+            raise TimelineConflictError("A publication effect needs an original visible reply")
+    if head != cursor.last_no:
+        await conn.execute(
+            "UPDATE agent_runtime_effect_cursors SET last_no=%s WHERE agent_id=%s AND kind=%s",
+            (head, agent_id, kind.value),
+        )
+
+
+@dataclass(frozen=True)
+class PendingEffect:
+    effect_no: int
+    business_key: str
+    receipt_ref: UUID | None
+    receipt_digest: bytes
+    source_key: bytes | None
+    delivery_mode: str | None
+
+
+async def acknowledge(
+    conn: AsyncConnection, agent_id: int, kind: EffectKind, effect_no: int, digest: bytes
+) -> int:
+    cursor = await aquery_one(
+        conn,
+        _EffectCursor,
+        "SELECT last_no,contiguous_acked FROM agent_runtime_effect_cursors WHERE agent_id=%s AND kind=%s FOR UPDATE",
+        (agent_id, kind.value),
+    )
+    if cursor is None:
+        raise TimelineConflictError("Unknown effect partition")
+    result = await conn.execute(
+        "UPDATE agent_runtime_effects SET state='acked' "
+        "WHERE agent_id=%s AND kind=%s AND effect_no=%s AND receipt_digest=%s",
+        (agent_id, kind.value, effect_no, digest),
+    )
+    if result.rowcount != 1:
+        raise TimelineConflictError("The effect outcome does not match the sealed receipt")
+    hole = await aquery_one(
+        conn,
+        _Hole,
+        "SELECT effect_no FROM agent_runtime_effects WHERE agent_id=%s AND kind=%s "
+        "AND effect_no>%s AND state<>'acked' ORDER BY effect_no LIMIT 1",
+        (agent_id, kind.value, cursor.contiguous_acked),
+    )
+    watermark = cursor.last_no if hole is None else hole.effect_no - 1
+    if watermark != cursor.contiguous_acked:
+        await conn.execute(
+            "UPDATE agent_runtime_effect_cursors SET contiguous_acked=%s WHERE agent_id=%s AND kind=%s",
+            (watermark, agent_id, kind.value),
+        )
+    return watermark

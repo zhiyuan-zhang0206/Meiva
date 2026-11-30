@@ -4,11 +4,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
+from base.agents.to_user.delivery.reference import StoredPublication, read_publications
 from base.agents.to_user.delivery.store import (
     DeliveryConflictError,
     advance_seen,
     delivery_mode,
-    messages,
     publish,
     seen_id,
 )
@@ -23,6 +23,7 @@ from base.db.transaction import write_transaction
 from base.events.live.announce import publish_agent_updated
 from gateway.agents.eval_guard import deny_isolated_result_read
 from gateway.agents.keyed_operations import existing_receipt, operation_key, save_receipt
+from gateway.agents.to_user.publication_body import publication_body
 from gateway.http.config import gateway_clock, gateway_config, gateway_state
 
 router = APIRouter()
@@ -45,21 +46,23 @@ async def get_messages(
     after_id: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int | None, Query(ge=1, le=100)] = None,
 ) -> UserMessageFeed:
-    def read() -> UserMessageFeed:
+    def read() -> tuple[UserDeliveryMode, int, list[StoredPublication]]:
         with gateway_state(request).db_pool.connection() as conn:
             mode = delivery_mode(conn, agent_id, gateway_config(request).user_delivery_mode)
-            return UserMessageFeed(
-                mode=mode,
-                seen_id=seen_id(conn, agent_id),
-                items=messages(
-                    conn, agent_id, pending_only=pending, after_id=after_id, limit=limit
-                ),
-            )
+            seen = seen_id(conn, agent_id)
+            floor = max(after_id, seen) if pending else after_id
+            return mode, seen, read_publications(conn, agent_id, floor=floor, limit=limit)
 
     try:
-        return await asyncio.to_thread(read)
+        mode, seen, rows = await asyncio.to_thread(read)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
+    items: list[UserMessage] = []
+    for row in rows:
+        hydrated = await publication_body(request, row)
+        if hydrated is not None:
+            items.append(hydrated)
+    return UserMessageFeed(mode=mode, seen_id=seen, items=items)
 
 
 @router.post("/api/agents/{agent_id}/user-messages", status_code=201)
