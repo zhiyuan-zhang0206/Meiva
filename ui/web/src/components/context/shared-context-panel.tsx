@@ -101,7 +101,12 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
         <div className={cn(MIN_W_0, MIN_H_0, FLEX_1, FLEX, FLEX_COL)}>
           {inspecting ? (
             <div data-testid="shared-inspector" className={cn(MIN_H_0, FLEX_1, FLEX)}>
-              <InspectorPanel agentId={agentId} />
+              <InspectorPanel
+                agentId={agentId}
+                onWorkerNavigate={mobile ? onClose : maximized
+                  ? () => useWorkspaceFileStore.getState().setMaximized(false)
+                  : undefined}
+              />
             </div>
           ) : isViewingFile && !showingOngoing ? (
             <WorkspaceFileView key={`${agentId}:${machineOf(activeFile)}:${activeFile.path}:${activeFile.lineRange ?? ""}`} agentId={agentId} target={activeFile} />

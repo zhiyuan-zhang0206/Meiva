@@ -67,6 +67,9 @@ interface UISlice {
   mobileInspectorOpen: boolean;
   setMobileInspectorOpen: (open: boolean) => void;
 
+  inspectorFocus: InspectorActivitySection | null;
+  setInspectorFocus: (section: UISlice["inspectorFocus"]) => void;
+
   /** Inspector aggregate window. Session-scoped selection for the panel's
    *  cost and activity reads; null = all time. */
   inspectorHours: number | null;
@@ -122,12 +125,14 @@ interface ClusterSlice {
 // Combined Store
 // =============================================================
 
+export type InspectorActivitySection = "schedules" | "shells" | "subagents";
+
 export type Store = UISlice & ClusterSlice;
 
 export const useStore = create<Store>()((set) => ({
   // -- UI defaults --
   activeId: null,
-  setActiveId: (id) => set({ activeId: id }),
+  setActiveId: (id) => set((s) => s.activeId === id ? s : { activeId: id, inspectorFocus: null }),
 
   composerFocusToken: 0,
   focusComposer: () => set((s) => ({ composerFocusToken: s.composerFocusToken + 1 })),
@@ -140,6 +145,9 @@ export const useStore = create<Store>()((set) => ({
 
   mobileInspectorOpen: false,
   setMobileInspectorOpen: (open) => set({ mobileInspectorOpen: open }),
+
+  inspectorFocus: null,
+  setInspectorFocus: (section) => set({ inspectorFocus: section }),
 
   inspectorHours: 24,
   setInspectorHours: (hours) => set({ inspectorHours: hours }),

@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import type { InspectorActivitySection } from "@/lib/state/store";
+
 import { Spinner } from "@/components/ui/spinner";
 import { FLEX, FLEX_COL } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
@@ -11,6 +13,7 @@ export function Section({
   action,
   loading,
   hideSpinner,
+  focusTarget,
   children,
 }: {
   icon: ReactNode;
@@ -19,12 +22,15 @@ export function Section({
   action?: ReactNode;
   loading?: boolean;
   hideSpinner?: boolean;
+  focusTarget?: InspectorActivitySection;
   children?: ReactNode;
 }) {
   return (
     <section
       className="space-y-1.5"
-      aria-label={loading ? `${title} loading` : undefined}
+      data-inspector-section={focusTarget}
+      tabIndex={focusTarget ? -1 : undefined}
+      aria-label={loading ? `${title} loading` : focusTarget ? title : undefined}
       aria-busy={loading ? true : undefined}
     >
       {loading ? (

@@ -585,6 +585,7 @@
 }
 
 .agent-row-pill {
+  --agent-row-background: var(--sidebar);
   padding-top: 4px;
   padding-bottom: 4px;
   border-radius: 6px;
@@ -596,25 +597,27 @@
 }
 
 .agent-row-pill-active {
-  background-color: #FFFFFF;
+  --agent-row-background: #FFFFFF;
+  background-color: var(--agent-row-background);
   color: #6E727A;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 0 0 1px rgba(0, 0, 0, 0.075);
 }
 
 .dark .agent-row-pill-active {
-  background-color: #35342E;
+  --agent-row-background: var(--sidebar-accent);
   color: #9498A0;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.09);
 }
 
 .agent-row-pill:not(.agent-row-pill-active):hover {
-  background-color: rgba(255, 255, 255, 0.85);
+  --agent-row-background: color-mix(in srgb, white 85%, var(--sidebar));
+  background-color: var(--agent-row-background);
   color: #6E727A;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03), 0 0 0 1px rgba(0, 0, 0, 0.045);
 }
 
 .dark .agent-row-pill:not(.agent-row-pill-active):hover {
-  background-color: rgba(255, 255, 255, 0.06);
+  --agent-row-background: color-mix(in srgb, white 6%, var(--sidebar));
   color: #9498A0;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.05);
 }

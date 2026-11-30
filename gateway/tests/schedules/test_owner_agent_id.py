@@ -5,6 +5,8 @@ from fastapi.testclient import TestClient
 
 from base.api_contracts.idempotency import keyed_headers
 from base.db import create_agent
+from base.events.live.bus import EventBus
+from base.events.live.tests.live_capture import recorded_events
 from gateway.tests.schedules.api_support import schedule_client
 
 
@@ -206,3 +208,40 @@ def test_idempotent_create_replay_preserves_created_by_agent_id(
     assert replay.json()["id"] == first.json()["id"]
     assert replay.json()["owner_agent_id"] is None
     assert replay.json()["created_by_agent_id"] == creator
+
+
+def test_owned_schedule_mutations_publish_roster_invalidations(
+    db_conn: psycopg.Connection,
+    event_bus: EventBus,
+) -> None:
+    owner = _owner(db_conn)
+    with schedule_client() as client, recorded_events(event_bus) as received:
+
+        def count() -> int:
+            roster = client.get("/api/agents/roster")
+            assert roster.status_code == 200, roster.text
+            return next(
+                row["active_schedules_count"]
+                for row in roster.json()["agents"]
+                if row["agent_id"] == owner
+            )
+
+        assert count() == 0
+        created = _post(client, "sidebar", owner_agent_id=owner)
+        assert created.status_code == 201, created.text
+        path = f"/api/schedules/{created.json()['id']}"
+        assert count() == 1
+        for method, url, body, expected_count in [
+            ("PUT", path, {"owner_agent_id": None}, 0),
+            ("PUT", path, {"owner_agent_id": owner}, 1),
+            ("POST", f"{path}/disable", None, 0),
+            ("PUT", path, {"enabled": True}, 1),
+            ("DELETE", path, None, 0),
+        ]:
+            response = client.request(method, url, json=body)
+            assert response.status_code == 200, response.text
+            assert count() == expected_count
+
+    assert [event["agent_id"] for event in received if event["role"] == "agent_updated"] == [
+        owner
+    ] * 6

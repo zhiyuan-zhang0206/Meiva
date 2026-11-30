@@ -24,15 +24,34 @@ beforeAll(installMenuPolyfills);
 afterEach(cleanup);
 beforeEach(resetSidebarTestState);
 
-describe("Tree render depth (sub-agent indent)", () => {
-  it("forked agent → renders indented under its spawner (depth=1)", () => {
+describe("Tree render depth and hidden agents", () => {
+  beforeEach(() => {
     state.agents = [
       makeAgent({ agent_id: 1, spawner: "user" }),
       makeAgent({ agent_id: 2, spawner: "agent:1", fork_source_agent_id: 1 }),
+      makeAgent({ agent_id: 3, spawner: "agent:2", display_to_user: false, label: "Hidden reviewer" }),
+      makeAgent({ agent_id: 4, spawner: "agent:3" }),
     ];
+  });
+
+  it("renders a fork directly under its spawner", () => {
     wrap(<AgentSidebar {...handlers} />);
     expect(treeGuideDepths(1)).toEqual([]);
     expect(treeGuideDepths(2)).toEqual([0]);
+  });
+
+  it("folds hidden live rows while preserving visible descendants and search", () => {
+    wrap(<AgentSidebar {...handlers} />);
+    expect(queryRow(3)).toBeNull();
+    expect(treeGuideDepths(4)).toEqual([0, 1]);
+    fireEvent.click(screen.getByText("Hidden (1)"));
+    expect(queryRow(3)).toBeTruthy();
+    fireEvent.click(screen.getByText("Hidden (1)"));
+    expect(queryRow(3)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Search agents" }));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Hidden reviewer" } });
+    fireEvent.click(screen.getByTestId("overlay-result-3"));
+    expect(useStore.getState().activeId).toBe(3);
   });
 });
 

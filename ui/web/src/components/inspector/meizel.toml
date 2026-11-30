@@ -1,7 +1,7 @@
 exports = ["context-breakdown-body.tsx", "inspector-panel.tsx", "inspector-section.tsx"]
 
 [uses]
-"background-tasks-section.tsx" = ["background-task-details.tsx", "inspector-section.tsx"]
+"background-tasks-section.tsx" = ["background-task-details.tsx", "meiva-worker-row.tsx", "inspector-section.tsx"]
 "context-breakdown-body.tsx" = ["context-sections.tsx"]
 "context-breakdown.test.tsx" = ["context-breakdown.tsx"]
 "context-breakdown.tsx" = ["context-breakdown-body.tsx", "context-meter.tsx"]

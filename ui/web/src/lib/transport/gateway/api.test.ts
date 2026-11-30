@@ -230,6 +230,15 @@ describe("write endpoints", () => {
     expect(json(request)).toEqual({ prompt: "wake up and resume" });
   });
 
+  it("updates visibility with a boolean PATCH and returns the effective value", async () => {
+    const result = { display_to_user: false, supported: true };
+    answer = () => ({ kind: "json", body: result });
+    expect(await api().patchAgentVisibility(5, false)).toEqual(result);
+    const [request] = requests();
+    expect([request.method, request.path]).toEqual(["PATCH", "/api/agents/5/visibility"]);
+    expect(json(request)).toEqual({ display_to_user: false });
+  });
+
   it("patchAgentLabel PATCHes /api/agents/{id} with label body", async () => {
     await api().patchAgentLabel(5, "New Name");
     const [request] = requests();

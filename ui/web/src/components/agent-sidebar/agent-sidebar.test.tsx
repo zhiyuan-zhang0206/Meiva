@@ -255,14 +255,14 @@ describe("SidebarBody empty / tree / spawning placeholder", () => {
     state.activeId = 5;
     state.pendingSpawnCount = 1;
     wrap(<AgentSidebar {...handlers} />);
-    expect(rowButton(5).classList.contains("bg-sidebar-accent")).toBe(false);
+    expect(Boolean(rowButton(5).closest(".agent-row-pill-active"))).toBe(false);
   });
 
   it("no pending + activeId=5 → the row carries the active highlight", () => {
     state.agents = [makeAgent({ agent_id: 5 })];
     state.activeId = 5;
     wrap(<AgentSidebar {...handlers} />);
-    expect(rowButton(5).classList.contains("bg-sidebar-accent")).toBe(true);
+    expect(Boolean(rowButton(5).closest(".agent-row-pill-active"))).toBe(true);
   });
 
   it("agent in pendingActions → the row shows its terminating spinner", () => {
