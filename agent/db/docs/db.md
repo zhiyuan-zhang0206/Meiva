@@ -27,12 +27,15 @@ or a blocked graph invocation.
   [Hosted Native](../../../services/docs/agent_runner_side/checkpoint-writes.md#hosted-native-invocation).
   External harness delivery uses its own durable record. The standalone
   graph keeps its existing settlement path under the owner lock.
-- **Interrupt attribution** uses a typed stop ticket on Hosted Native. The Host
-  reads eligible pending or already-claimed controls under the original writer
-  lock. Its invocation records the first effective stop with the command ID,
-  trusted source, target generation and turn, scope, and deadline. Lifecycle
-  dispatch still acknowledges restart and terminate through their existing
-  path. `pending_interrupt_reason` serves the standalone and external watchers.
+- **Interrupt attribution** uses a durable Native stop ticket. The Gateway
+  records the trusted command and its admission target with the interrupt
+  note and optional chat. The Host reserves a ticket under the original
+  writer lock and fixes the lease, generation, turn, scope, and deadline.
+  The graph confirms which operation actually stopped and the saver seals
+  its receipt. A reply that outlives its target is closed as target gone,
+  and the next admission fences tickets for the previous target. The
+  lifecycle dispatcher applies restart and terminate in its existing order.
+  `pending_interrupt_reason` serves the standalone and external watchers.
 - **Wake delivery**: queue writers publish a Redis wake after durable insertion.
   The host subscription handles delivery; its durable scan recovers missed
   publishes. Redis is a notification channel, not the queue authority.

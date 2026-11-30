@@ -143,6 +143,33 @@ async def test_cli_send_as_external_agent_reaches_the_agent_as_that_agent(
     )
 
 
+async def test_same_key_replay_after_native_claim_preserves_the_original_input(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    *,
+    machine_identity: MachineIdentityReader,
+) -> None:
+    incarnation = await _admit(db_conn, aops_pool, database)
+    assert incarnation.write_lease is not None
+    path = f"/api/agents/{incarnation.agent_id}/messages"
+    headers = {"Authorization": f"Bearer {_SECRET}", **keyed_headers(str(uuid4()))}
+    request = {"content": "Keep the original input", "source": _EXTERNAL}
+
+    with authenticated_gateway(machine=machine_identity) as client:
+        first = client.post(path, headers=headers, json=request)
+        assert first.status_code == 201, first.text
+        await _claimed_text(aops_pool, incarnation)
+
+        replay = client.post(path, headers=headers, json=request)
+        assert replay.status_code == 201, replay.text
+        assert replay.json()["inbound_id"] == first.json()["inbound_id"]
+        assert replay.json()["duplicate"] is True
+
+        conflict = client.post(path, headers=headers, json={**request, "content": "different"})
+        assert conflict.status_code == 409, conflict.text
+
+
 async def test_a_system_sourced_chat_reaches_the_agent_as_a_system_note(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,

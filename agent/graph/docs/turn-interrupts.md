@@ -2,16 +2,18 @@
 
 A public interrupt (`POST /api/agents/{id}/interrupt`) first commits, in one transaction, a
 `lifecycle_interrupt` system note (who interrupted), the interrupter's message as an ordinary `chat`
-inbound and, for an external harness, a control row of `kind='interrupt'`; only then is the turn
+inbound and, for a running Native turn with a write lease or an external harness, a control row of
+`kind='interrupt'`. Only then is the turn
 interrupted. The agent's first input afterwards is that note and message, in id order, so it learns
 who interrupted it and why before anything else (a heartbeat can only come later). See
 [the decision](../../../docs/decisions/agents/graph/2026-11-12-interrupt-carries-a-message.md).
 
-For native Meiva turns the gateway then asks the home host to cancel the running Task. The in-flight
-node unwinds, the settle boundary idles the agent, and the host starts the next turn at once from the
-wake the message left (`cancel_turn(rearm=True)`). See
-[Hosted Turn Cancel](../exec/docs/hosted-turn-cancel.md). A native agent gets no control row: that
-durable row was removed on purpose.
+For a leased Native turn the delivery transaction records the target generation, write lease and
+admission time alongside the trusted source. The Host's foreground stop path claims the command for
+its current graph invocation and assigns the deadline. The node unwinds, then the Host records the
+stop outcome with the Native checkpoint seal. A stop accepted during an old admission cannot affect
+the next admission. A Native turn running on a Host without a write lease uses the compatibility
+path described in [Hosted Turn Cancel](../exec/docs/hosted-turn-cancel.md).
 
 For a running external harness the control row is the interrupt. The foreground watcher asks the
 adapter to interrupt while it keeps reading the session. The harness's terminal event ends the turn, and the
@@ -25,11 +27,12 @@ is left one passive note (`Your running turn was interrupted by user.`). Passive
 answer: the agent is never made to run a model turn for it. It is nevertheless in the agent's history and
 on the timeline as soon as the interrupt has taken effect:
 
-- **Native.** The gateway publishes a wake for the note like any inbound. The host rearms the cancelled
-  turn's successor, whose claim takes the note into `state.messages` (a quiet-note batch: `quiet_notes`
+- **Native.** The gateway commits the control row before the note and publishes a wake for the note
+  like any inbound. The host runs a successor, whose claim takes the note into
+  `state.messages` (a quiet-note batch: `quiet_notes`
   in `_decide.py`) and returns to claim with `halted`, so the agent idles again with no model call. The
   row is consumed by that claim, so the next input does not carry it a second time. If the wake or the
-  host is lost between the cancel and the claim, the row simply stays pending and rides in the next real
+  host is lost before the note claim, the row stays pending and rides in the next real
   input's claim, once, as before this change. That idle invocation is a hosted turn with no model
   call, so it admits the runtime (`status` running then idling again, `last_admission_at`, two
   `status_change` events, a turn span and one concurrency slot for a few database round trips). None
@@ -42,16 +45,15 @@ on the timeline as soon as the interrupt has taken effect:
   `pending` until the next real input and rides in that input's text, which is how the CLI's context
   learns of the stop and how the note reaches the record-backed timeline once delivered.
 
-An interrupt request still pending when an invocation starts is stale (its turn ended on its own first)
-and is settled at once. An interrupt of an agent with no running turn writes no note and no control row:
-its message is an ordinary chat.
+An interrupt whose target has already ended is settled without stopping a successor. An interrupt of
+an agent with no running turn writes only its optional message as ordinary chat.
 
 Terminate remains a durable inbound. The two-second DB poll in
 `agent/graph/interrupt/` (`watch_for_interrupt`, cadence `INTERRUPT_POLL_S`) observes a pending terminate row during
 LLM/exec, halts and returns to claim, which routes termination to `END`. A pending restart
-joins the poll after a grace, below. The `kind='interrupt'` row is an external harness's only: its claim
-handler keeps the agent alive and idle, and the foreground watcher (`InterruptScope.FOREGROUND`) reads it.
-A native node's watcher never meets one, because a native interrupt cancels the turn Task instead.
+joins the poll after a grace, below. The external harness foreground watcher
+(`InterruptScope.FOREGROUND`) reads `kind='interrupt'`. Hosted Native nodes use the current
+invocation's typed stop request for interrupt, terminate and restart.
 
 A terminate **yields to a message the death decision did not see**: a chat
 co-batched with a self-initiated terminate (`meiva.self.terminate()` — the chat
@@ -78,12 +80,12 @@ Node-level discard semantics differ, and deliberately so:
 - **llm_node** discards the partial generation whole — nothing was committed, so
   there is nothing worth keeping.
 - **exec_node** keeps partial stdout/stderr when its watcher fires and attributes the tool result to
-  the first observed row: `[cancelled by user]` for a user terminate,
-  `[cancelled by system]` for another source's terminate (maintenance, an external system command),
-  `[interrupted by restart]` for a restart. The watcher retains that
+  the first effective stop: `[cancelled by user]` for a user's interrupt or terminate,
+  `[cancelled by system]` for a stop from another source, and `[interrupted by restart]`
+  for a restart. The watcher retains that
   attribution through subprocess cleanup; a later inbound cannot relabel it.
   Existing side effects are not undone or replayed.
-- A user stop, `meiva.agents.interrupt` or a host cancel (`POST /cancel-turn`) cancels the turn Task
+- A host cancel (`POST /cancel-turn`) cancels the turn Task
   instead, so the running exec is killed (see [Hosted Turn Cancel](../exec/docs/hosted-turn-cancel.md))
   without writing a result. The unpaired tool call then receives the synthetic
   `[interrupted: no result was recovered ...]` result (`INTERRUPTED_TOOL_RESULT`,
@@ -131,8 +133,7 @@ claim renders the note and the model runs from the checkpoint. The lease-control
 graph and never queues the note; a hard kill or a cancelled drain leaves the
 checkpoint's turn abandoned, since each turn's first invocation starts halted.
 
-An accepted native cancel remains bound to its original work across action
-boundaries; a later chat or work UUID cannot consume that command.
+An accepted Native foreground stop stays bound to its original invocation across action boundaries.
 
 ## The agent's own restart waits for the turn to end, on any harness
 

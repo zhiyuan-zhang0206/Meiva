@@ -21,7 +21,7 @@ from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
     ("kind", "source", "state", "status"),
     [
         ("chat", "user", "pending", "idling"),
-        ("chat", "agent:42", "pending", "idling"),
+        ("chat", "agent:{peer}", "pending", "idling"),
         ("chat", "external_agent:codex", "pending", "idling"),
         ("restart", "agent:42", "pending", "idling"),
         ("terminate", "user", "pending", "idling"),
@@ -81,7 +81,7 @@ async def test_pending_scan_and_admission_share_the_breaker(
     _ = db_conn.execute(
         "INSERT INTO inbound_messages(agent_id,content,kind,source,status) "
         "VALUES(%s,'explicit input',%s,%s,%s)",
-        (aid, kind, source, state),
+        (aid, kind, source.format(peer=aid + 1), state),
     )
     db_conn.commit()
     assert await scan_rows(aops_pool, machine_identity.name()) == [aid]

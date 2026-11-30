@@ -9,6 +9,7 @@ from langgraph.graph import END
 from psycopg_pool import AsyncConnectionPool
 
 from agent.db import ClaimedInbound
+from agent.graph.claim.harness_inbox import claimed_deliverable
 from agent.graph.claim.node import claim_node, settle_claimed_batch
 from agent.graph.claim.tests.claim_support import (
     await_inbound_visible,
@@ -403,3 +404,32 @@ async def test_an_unclaimed_passive_note_rides_in_the_next_real_inputs_claim(
     texts = [str(m.content) for m in cast("list[AnyMessage]", cmd.update["messages"])]
     assert len(texts) == 2
     assert "interrupted by user." in texts[0] and "carry on" in texts[1]
+
+
+async def test_native_claim_is_ineligible_for_external_reconciliation(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+    config_authority: ConfigAuthority,
+    machine_identity: MachineIdentityReader,
+    model_catalog: ModelCatalog,
+    redis_url: str,
+) -> None:
+    agent_id = spawn_agent(
+        catalog=model_catalog,
+        authority=config_authority,
+        database_gate=database_gate,
+        machine=machine_identity,
+    )
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id, content, kind, source, status, claimed_at, payload) "
+        "VALUES (%s, 'native', 'chat', 'user', 'claimed', now(), "
+        "jsonb_build_object('native_claim_lease', 'native-lease', 'harness_reconcile_deferred', 'native')), "
+        "(%s, 'external', 'chat', 'user', 'claimed', now(), NULL)",
+        (agent_id, agent_id),
+    )
+    db_conn.commit()
+    ctx = make_runtime(ops_pool=aops_pool, database_gate=database_gate).context
+    for include_deferred in (False, True):
+        claims = await claimed_deliverable(ctx, agent_id, include_deferred=include_deferred)
+        assert [claim.content for claim in claims] == ["external"]

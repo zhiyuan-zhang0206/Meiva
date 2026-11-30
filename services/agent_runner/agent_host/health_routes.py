@@ -23,8 +23,7 @@ def _json_object(body: bytes) -> dict[str, object] | None:
 
 
 # meiva:note
-# A `POST /cancel-turn` handler — the interrupt of a native turn, force terminate and wedged
-#     recovery primitive.
+# A `POST /cancel-turn` handler for force terminate, wedged recovery and Native hosts without a write lease.
 #
 #     Body: `{"agent_id": <int>, "rearm": <bool, optional>}`; `rearm` starts the next turn at once
 #     when a wake arrived during the cancelled one (an interrupt's message). Cancels the agent's running turn task with the

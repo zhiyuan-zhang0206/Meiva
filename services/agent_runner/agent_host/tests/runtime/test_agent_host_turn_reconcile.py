@@ -5,6 +5,12 @@ from langgraph.checkpoint.base import empty_checkpoint
 from psycopg_pool import AsyncConnectionPool
 
 from agent.db import claim_inbound_batch
+from agent.db.native_stop import (
+    claim_stall_request,
+    claim_stop_request,
+    fence_retired_stops,
+    seal_unwound_stop,
+)
 from agent.ownership.tests.ownership_support import admit_owner, agent_row, insert
 from base.agents.birth.spawn import latest_checkpoint_id
 from base.agents.history.checkpoint import alatest_checkpoint_id
@@ -16,6 +22,7 @@ from base.native_process.runtime_incarnation import (
     ClaimAttempt,
     RowDisposition,
     RowVerdict,
+    StopReceipt,
 )
 from services.agent_runner.agent_host.daemon import build_checkpointer
 from services.agent_runner.agent_host.invocation.native_checkpoint import (
@@ -120,3 +127,101 @@ async def test_save_to_seal_failure_keeps_both_latest_and_fork_at_the_committed_
         assert latest_checkpoint_id(cursor, agent) == final["id"]
     assert _status(db_conn, first) == ("done",)
     assert _status(db_conn, fresh) == ("claimed",)
+
+
+async def test_native_stop_reuses_its_ticket_and_fences_it_on_new_admission(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, database_gate: ProcessDbGate
+) -> None:
+    agent = agent_row(db_conn)
+    owner = await admit_owner(aops_pool, agent, database_gate)
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id, kind, source, content) "
+        "VALUES (%s, 'interrupt', 'user', '')",
+        (agent,),
+    )
+    db_conn.commit()
+
+    ticket = await claim_stop_request(aops_pool, owner, 1, None)
+    assert ticket is not None and ticket.source == "user"
+    assert await claim_stop_request(aops_pool, owner, 1, None) == ticket
+    assert await claim_stop_request(aops_pool, owner, 2, None) is None
+
+    await fence_retired_stops(aops_pool, owner, 2)
+    assert _status(db_conn, ticket.command_id) == ("done",)
+    assert db_conn.execute(
+        "SELECT payload->>'native_stop_result' FROM inbound_messages WHERE id=%s",
+        (ticket.command_id,),
+    ).fetchone() == ("fenced",)
+
+
+async def test_host_stall_claim_and_unwind_keep_system_attribution(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, database_gate: ProcessDbGate
+) -> None:
+    agent = agent_row(db_conn)
+    owner = await admit_owner(aops_pool, agent, database_gate)
+    ticket = await claim_stall_request(aops_pool, owner, 1, 2.0)
+    assert (ticket.kind, ticket.source, ticket.reason, ticket.scope) == (
+        "stall",
+        "system:stall_guard",
+        "system",
+        "foreground",
+    )
+    assert _status(db_conn, ticket.command_id) == ("claimed",)
+    receipt = StopReceipt(request=ticket, state="stopped")
+    for _retry in range(2):
+        await seal_unwound_stop(aops_pool, owner, receipt, ticket)
+    assert _status(db_conn, ticket.command_id) == ("done",)
+    assert db_conn.execute(
+        "SELECT payload->>'native_stop_result' FROM inbound_messages WHERE id=%s",
+        (ticket.command_id,),
+    ).fetchone() == ("stopped",)
+
+
+async def test_queued_interrupt_before_second_bind_has_lost_its_target(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, database_gate: ProcessDbGate
+) -> None:
+    agent = agent_row(db_conn)
+    owner = await admit_owner(aops_pool, agent, database_gate)
+    row = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id, kind, source, content, payload) "
+        "SELECT id, 'interrupt', 'user', '', jsonb_build_object('native_stop_target', "
+        "jsonb_build_object('lease_id', write_lease_id, 'generation', runtime_generation, "
+        "'admission_at', last_admission_at)) FROM agents_meta WHERE id=%s RETURNING id",
+        (agent,),
+    ).fetchone()
+    assert row is not None
+    db_conn.commit()
+    await fence_retired_stops(aops_pool, owner, 2)
+    assert await claim_stop_request(aops_pool, owner, 2, None) is None
+    assert db_conn.execute(
+        "SELECT status, payload->>'native_stop_result' FROM inbound_messages WHERE id=%s", row
+    ).fetchone() == ("done", "target_gone")
+
+
+async def test_stop_claim_cannot_overtake_the_durable_lifecycle_head(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, database_gate: ProcessDbGate
+) -> None:
+    agent = agent_row(db_conn)
+    owner = await admit_owner(aops_pool, agent, database_gate)
+    restart = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id,kind,source,content) "
+        "VALUES (%s,'restart','user','') RETURNING id",
+        (agent,),
+    ).fetchone()
+    assert restart is not None
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id,kind,source,content) "
+        "VALUES (%s,'terminate','user','')",
+        (agent,),
+    )
+    db_conn.commit()
+    assert await claim_stop_request(aops_pool, owner, 1, None) is None
+
+    _ = db_conn.execute(
+        "UPDATE inbound_messages SET created_at=now()-interval '1 minute' WHERE id=%s", restart
+    )
+    db_conn.commit()
+    ticket = await claim_stop_request(aops_pool, owner, 1, None)
+    assert ticket is not None and ticket.command_id == restart[0]
+    [head] = await claim_inbound_batch(aops_pool, agent, incarnation=owner)
+    assert head.id == ticket.command_id and head.durable_lifecycle

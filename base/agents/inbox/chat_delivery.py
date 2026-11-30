@@ -14,10 +14,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import psycopg
+from psycopg import sql
 from psycopg.pq import TransactionStatus
 from psycopg.types.json import Jsonb
 
 from base import telemetry
+from base.agents.messages.inbound import business_inbound_payload
 from base.agents.messages.inbound_provenance import (
     InboundProvenance,
     content_sha256,
@@ -28,6 +30,11 @@ from base.db import fetch_one
 from base.db.rows import IdRow, query_one
 from base.telemetry.audit_events import record_audit
 from base.telemetry.tracing import current_carrier
+
+_READ_CHAT_BY_KEY = sql.SQL(
+    "SELECT id, agent_id, content, kind, source, {payload}, status "
+    "FROM inbound_messages WHERE client_message_id = %s"
+).format(payload=sql.SQL(business_inbound_payload()))
 
 
 class ClientMessageConflictError(ValueError):
@@ -113,8 +120,7 @@ def reconcile_chat_inbound(
     payload = caller_payload(source, payload)
     with db.cursor() as cur:
         cur.execute(
-            "SELECT id, agent_id, content, kind, source, payload, status "
-            "FROM inbound_messages WHERE client_message_id = %s",
+            _READ_CHAT_BY_KEY,
             (client_message_id,),
         )
         row = cur.fetchone()
@@ -220,8 +226,7 @@ def insert_chat_inbound_in_transaction(
             raise RuntimeError("a NULL client message id cannot conflict")
         with db.cursor() as cur:
             cur.execute(
-                "SELECT id, agent_id, content, kind, source, payload, status "
-                "FROM inbound_messages WHERE client_message_id = %s",
+                _READ_CHAT_BY_KEY,
                 (client_message_id,),
             )
             receipt = _matching_receipt(

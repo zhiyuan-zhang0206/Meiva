@@ -6,7 +6,7 @@ Preserving the request prefix preserves its cache opportunity. Forced summarizat
 
 ## Clean replacement
 
-Every applied compact clears the entire messages channel and parks its summary behind a newly established standing head through INIT_CONTEXT. Raw conversation is never retained as a tail; claim defers co-batched chats to pending. Hosted Native retains the exact prior attempt verdicts for the checkpoint seal, including those whose messages the compaction removes.
+Every applied compact clears the entire messages channel and parks its summary behind a newly established standing head through INIT_CONTEXT. Claim defers co-batched chats to pending. In Hosted Native, the Host publishes the compact checkpoint and returns those exact chat attempts to pending in one database transaction. The graph waits for that commit before advancing. Hosted Native retains the exact prior attempt verdicts for the final seal, including those whose messages the compaction removes.
 
 Framework lifecycle markers may follow the summary. RemoveMessage operations are channel instructions, not summary content. History dumps are taken before the wipe and their notes go only into the fresh tail: inserting a note inside an AI/tool pair would break provider message ordering. Both paths stamp the summary message type and, when present, the live compact run id so timeline readers can join it to the running operation.
 

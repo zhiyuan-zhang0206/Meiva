@@ -32,7 +32,7 @@ async def _apply_attempt(
         "status = CASE %s WHEN 'consume' THEN 'done' WHEN 'defer' THEN 'pending' ELSE status END, "
         "claimed_at = CASE WHEN %s = 'defer' THEN NULL ELSE claimed_at END, "
         "payload = CASE WHEN %s = 'unknown' THEN payload || '{\"native_execution_unknown\":true}' "
-        "ELSE NULLIF(payload - 'native_claim_lease', '{}'::jsonb) END "
+        "ELSE NULLIF(payload - ARRAY['native_claim_lease', 'harness_reconcile_deferred'], '{}'::jsonb) END "
         "WHERE agent_id=%s AND id=%s AND kind='chat' AND status='claimed' "
         "AND claimed_at=%s AND payload->>'native_claim_lease'=%s RETURNING id",
         (
@@ -52,25 +52,6 @@ async def _apply_attempt(
         )
 
 
-async def defer_native_attempts(
-    pool: AsyncConnectionPool,
-    incarnation: RuntimeIncarnation,
-    attempts: tuple[ClaimAttempt, ...],
-) -> None:
-    lease = incarnation.write_lease
-    if lease is None:
-        raise ValueError("Native deferral requires a write lease")
-    async with async_write_transaction(pool) as conn, conn.cursor(row_factory=tuple_row) as cursor:
-        await lock_inbound_owner(conn, incarnation.agent_id, incarnation=incarnation)
-        for attempt in sorted(attempts, key=lambda entry: entry.row_id):
-            await _apply_attempt(
-                cursor,
-                incarnation.agent_id,
-                str(lease.id),
-                RowVerdict(attempt=attempt, disposition=RowDisposition.DEFER),
-            )
-
-
 async def apply_checkpoint_seal(
     cursor: AsyncCursor[tuple[object, ...]], seal: CheckpointSeal
 ) -> None:
@@ -78,8 +59,7 @@ async def apply_checkpoint_seal(
     if len(set(attempts)) != len(attempts):
         raise ValueError("Native checkpoint contains duplicate attempt verdicts")
     for verdict in sorted(seal.verdicts, key=lambda entry: entry.attempt.row_id):
-        # meiva:link services/docs/agent_runner_side/checkpoint-writes.md
-        if verdict.disposition is not RowDisposition.DEFER:
+        if seal.final or verdict.disposition is RowDisposition.DEFER:
             await _apply_attempt(cursor, seal.agent_id, str(seal.lease_id), verdict)
 
 

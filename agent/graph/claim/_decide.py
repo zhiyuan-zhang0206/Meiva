@@ -8,7 +8,6 @@ from langgraph.types import Command
 
 from agent import state as _state
 from agent.db import finalize_claimed_inbounds
-from agent.db.native_settlement import defer_native_attempts
 from agent.graph.claim._batch import defer_chats_to_pending
 from agent.graph.claim._dispatch import BatchState
 from agent.graph.claim._routing import ClaimGoto, Routing
@@ -158,11 +157,7 @@ async def _defer_compacted_chats(ctx: MeivaContext, agent_id: int, row_ids: list
             ctx.ops_pool, agent_id, row_ids, incarnation=ctx.original_incarnation
         )
         return
-    if ctx.ops_pool is None:
-        raise RuntimeError("Native deferred input requires its operations pool")
-    attempts = turn.unsettled_attempts(row_ids)
-    await defer_native_attempts(ctx.ops_pool, ctx.require_original_incarnation(agent_id), attempts)
-    for attempt in attempts:
+    for attempt in turn.unsettled_attempts(row_ids):
         turn.record(attempt, RowDisposition.DEFER)
 
 

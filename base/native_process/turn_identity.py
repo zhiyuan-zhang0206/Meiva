@@ -16,6 +16,7 @@ from base.native_process.runtime_incarnation import (
     ClaimAttempt,
     RowDisposition,
     RowVerdict,
+    StopReceipt,
     StopRequest,
 )
 from base.native_process.stop_timing import CANCEL_UNWIND_TIMEOUT_S
@@ -200,7 +201,9 @@ class NativeTurn:
         self.turn = turn
         self.poll_stop = poll_stop
         self._verdicts: dict[ClaimAttempt, RowDisposition] = {}
-        self._seen_stops: set[int] = set()
+        self._requests: dict[int, StopRequest] = {}
+        self._effective_stops: set[int] = set()
+        self.active_stop: StopRequest | None = None
         self.first_stop: StopRequest | None = None
 
     def record(self, attempt: ClaimAttempt, disposition: RowDisposition) -> None:
@@ -220,26 +223,54 @@ class NativeTurn:
     def accept_stop(self, request: StopRequest) -> bool:
         if (request.lease_id, request.turn) != (self.lease_id, self.turn):
             raise ValueError("stop request targets a different Native turn")
-        if request.command_id in self._seen_stops:
+        if request.command_id in self._effective_stops or self.active_stop is not None:
             return False
-        self._seen_stops.add(request.command_id)
+        saved = self._requests.setdefault(request.command_id, request)
+        if saved != request:
+            raise ValueError("Native stop claim changed after assignment")
+        self.active_stop = request
         return True
 
     def settle_stop(self, request: StopRequest, *, effective: bool) -> None:
-        if not effective:
-            self._seen_stops.discard(request.command_id)
-        elif self.first_stop is None:
-            self.first_stop = request
+        if self._requests.get(request.command_id) != request:
+            raise ValueError("Native stop must be claimed before settlement")
+        if self.active_stop == request:
+            self.active_stop = None
+        if effective:
+            self._effective_stops.add(request.command_id)
+            if self.first_stop is None:
+                self.first_stop = request
 
-    def checkpoint(self, *, final: bool) -> dict[str, object]:
+    def stop_receipts(self, *, final: bool) -> tuple[StopReceipt, ...]:
+        return tuple(
+            StopReceipt(
+                request=request,
+                state="stopped" if request.command_id in self._effective_stops else "target_gone",
+            )
+            for request in self._requests.values()
+            if final or request.command_id in self._effective_stops
+        )
+
+    def checkpoint(self, *, final: bool, publish_deferrals: bool = False) -> dict[str, object]:
+        verdicts = self._checkpoint_verdicts(publish_deferrals=publish_deferrals)
         return CheckpointSeal(
             agent_id=self.agent_id,
             lease_id=self.lease_id,
             turn=self.turn,
             final=final,
-            verdicts=tuple(
-                RowVerdict(attempt=attempt, disposition=disposition)
-                for attempt, disposition in self._verdicts.items()
-            ),
+            verdicts=verdicts,
             first_stop=self.first_stop,
+            stop_receipts=self.stop_receipts(final=final),
         ).model_dump(mode="json")
+
+    def _checkpoint_verdicts(self, *, publish_deferrals: bool) -> tuple[RowVerdict, ...]:
+        verdicts: list[RowVerdict] = []
+        for attempt, disposition in tuple(self._verdicts.items()):
+            published_disposition = disposition
+            if disposition is RowDisposition.DEFER:
+                if publish_deferrals:
+                    del self._verdicts[attempt]
+                else:
+                    published_disposition = RowDisposition.UNKNOWN
+            verdicts.append(RowVerdict(attempt=attempt, disposition=published_disposition))
+        return tuple(verdicts)

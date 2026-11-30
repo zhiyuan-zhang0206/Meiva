@@ -689,7 +689,7 @@
   "base/events/declarations/delivery.py": 4,
   "base/events/declarations/execution.py": 10,
   "base/events/declarations/gateway.py": 23,
-  "base/events/declarations/host.py": 10,
+  "base/events/declarations/host.py": 8,
   "base/events/declarations/lifecycle.py": 13,
   "base/events/declarations/llm.py": 5,
   "base/events/declarations/maintenance.py": 13,

@@ -216,9 +216,8 @@ async def _kill_shell_sessions_now(
 
 
 # meiva:note
-# The interruption of a native agent's turn, after the gateway committed the note and the message.
-# An external harness is interrupted through its interrupt row and the adapter instead: the host
-# task owns the session, so cancelling that task would also close its background work.
+# Cancel the foreground of a Native runner without a write lease after the gateway commits
+# the note and message. Durable controls go directly to their runtime's stop owner.
 async def interrupt_hosted_turn_op(
     agent_id: int, *, host: LocalAgentHost
 ) -> InterruptAgentResponse:

@@ -53,15 +53,19 @@ A Native graph emits evidence for each reserved chat as a row ID and the
 database-assigned `claimed_at` for that attempt. The claim records the
 invocation's lease in the reserved row. A completed graph step carries
 `consume` for a chat incorporated into context, `defer` for an exact attempt
-returned to pending before a compact, or `unknown` for a reservation without
+returned to pending by the compact checkpoint, or `unknown` for a reservation without
 delivery evidence. An unknown attempt remains claimed for inspection. The
-standalone graph keeps its existing claim and settlement path.
+reservation excludes it from External wake and reconciliation after a harness
+switch. The standalone graph uses its own claim and settlement path.
 
-The Host saver commits the final checkpoint, its staged step writes, and
-the attempt verdicts in a single PostgreSQL transaction under the original
-owner lock. A final graph step always includes a messages delta, even when
-empty, so LangGraph joins that step's write task before the saver needs the
-staged writes. A retry of the same checkpoint ID and seal reuses the durable
+The Host saver commits a settlement checkpoint, its staged step writes, and
+its applicable attempt verdicts in a single PostgreSQL transaction under the
+original owner lock. Compaction deferrals settle at the compact checkpoint so the
+next claim can reserve a new attempt. The final checkpoint settles the remaining
+attempts. A settlement step includes a messages delta, even when empty, so
+LangGraph joins that step's write task before the saver needs the staged writes.
+Hosted Native advances synchronously after the checkpoint commits. A retry of
+the same checkpoint ID and seal reuses the durable
 receipt. A rollback leaves earlier checkpoints and their original verdict
 evidence intact. Cold reconstruction only reconciles attempts bearing a
 retired lease and uses their exact attempt identities. Attempts that predate the

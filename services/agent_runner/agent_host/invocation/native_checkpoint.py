@@ -10,10 +10,12 @@ from psycopg import AsyncConnection
 from psycopg.rows import DictRow, tuple_row
 
 from agent.db.native_settlement import apply_checkpoint_seal
+from agent.db.native_stop import apply_stop_receipts
 from base.native_process.runtime_incarnation import (
     NATIVE_CHECKPOINT_CHANNEL,
     NATIVE_CHECKPOINT_METADATA,
     CheckpointSeal,
+    RowDisposition,
     RuntimeIncarnation,
 )
 
@@ -42,7 +44,7 @@ class NativeCheckpointWrites:
             if (
                 channel == NATIVE_CHECKPOINT_CHANNEL
                 and value is not None
-                and CheckpointSeal.model_validate(value).final
+                and _needs_settlement(CheckpointSeal.model_validate(value))
             ):
                 self.by_parent.setdefault(parent, []).append(
                     FinalWrites(writes, task_id, task_path)
@@ -65,6 +67,14 @@ def final_checkpoint_writes(config: RunnableConfig) -> NativeCheckpointWrites | 
 
 class _NativeMetadata(CheckpointMetadata):
     native_checkpoint: dict[str, object]
+
+
+def _needs_settlement(seal: CheckpointSeal) -> bool:
+    return (
+        seal.final
+        or bool(seal.stop_receipts)
+        or any(row.disposition is RowDisposition.DEFER for row in seal.verdicts)
+    )
 
 
 def native_checkpoint_seal(
@@ -98,11 +108,12 @@ async def save_with_native_seal(
     if target["checkpoint_ns"] != "":
         raise ValueError("Native checkpoint seals require the root namespace")
     evidence = seal.model_dump(mode="json")
-    if seal.final and await _seal_already_committed(conn, target, evidence):
+    settles = _needs_settlement(seal)
+    if settles and await _seal_already_committed(conn, target, evidence):
         return {"configurable": target}
     sealed_metadata: _NativeMetadata = {**metadata, "native_checkpoint": evidence}
     saved = await saver.aput(config, checkpoint, sealed_metadata, new_versions)
-    if not seal.final:
+    if not settles:
         return saved
     staged = final_checkpoint_writes(config)
     parent = configurable.get("checkpoint_id")
@@ -110,11 +121,12 @@ async def save_with_native_seal(
         staged.by_parent.get(parent) if staged is not None and isinstance(parent, str) else None
     )
     if not batches:
-        raise RuntimeError("final Native checkpoint has no staged step writes")
+        raise RuntimeError("Native settlement checkpoint has no staged step writes")
     for batch in batches:
         await saver.aput_writes(config, batch.writes, batch.task_id, batch.task_path)
     async with conn.cursor(row_factory=tuple_row) as cursor:
         await apply_checkpoint_seal(cursor, seal)
+        await apply_stop_receipts(cursor, seal)
     return saved
 
 

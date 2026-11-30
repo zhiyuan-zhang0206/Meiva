@@ -306,38 +306,6 @@ EVENTS: dict[str, EventSpec] = {
         "the checkpoint",
         tier="anomaly",
     ),
-    # Settled-abort reconcile (task #3615): dispose claims at settlement.
-    "host_abort_reconcile_skipped": telemetry_event(
-        "host_abort_reconcile_skipped",
-        "the settled hosted turn abort skipped the immediate inbound reconcile "
-        "(fail-closed) — the claimed rows are left to the next cold admission. "
-        "Carries the reason: the runtime ownership was already replaced "
-        "(ownership_lost — the replacement disposes the rows)",
-        tier="noise",
-    ),
-    "host_abort_reconcile_failed": telemetry_event(
-        "host_abort_reconcile_failed",
-        "the immediate inbound reconcile at a settled hosted turn abort raised "
-        "— the host does not treat it as fatal and the next cold admission "
-        "retries the disposal of the claimed rows",
-        tier="anomaly",
-    ),
-    # Finished-turn reconcile (task #3999): dispose claims after checkpoint flush.
-    "host_turn_reconcile_skipped": telemetry_event(
-        "host_turn_reconcile_skipped",
-        "the finished hosted turn skipped the immediate inbound reconcile "
-        "(fail-closed) — the claimed rows are left to the next cold admission. "
-        "Carries the reason: the runtime ownership was already replaced "
-        "(ownership_lost — the replacement disposes the rows)",
-        tier="noise",
-    ),
-    "host_turn_reconcile_failed": telemetry_event(
-        "host_turn_reconcile_failed",
-        "the immediate inbound reconcile at a finished hosted turn raised "
-        "— the host does not treat it as fatal and the next cold admission "
-        "retries the disposal of the claimed rows",
-        tier="anomaly",
-    ),
     "host_admission_wait_exceeded": telemetry_event(
         "host_admission_wait_exceeded",
         "a hosted turn has queued at the host admission gate "

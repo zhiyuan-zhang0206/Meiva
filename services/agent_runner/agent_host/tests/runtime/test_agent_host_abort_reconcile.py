@@ -70,12 +70,12 @@ async def test_cold_reconstruction_uses_retired_evidence_and_preserves_new_reser
     for _retry in range(2):
         await consume_claimed_inbounds(aops_pool, agent, incarnation=second, unknown_execution=True)
     assert db_conn.execute(
-        "SELECT id, status, payload->'native_execution_unknown' "
+        "SELECT id, status, payload->'native_execution_unknown', payload->>'harness_reconcile_deferred' "
         "FROM inbound_messages WHERE agent_id=%s ORDER BY id",
         (agent,),
     ).fetchall() == [
-        (old, "done", None) if has_proof else (old, "claimed", True),
-        (fresh, "claimed", None),
+        (old, "done", None, None) if has_proof else (old, "claimed", True, "native"),
+        (fresh, "claimed", None, "native"),
     ]
     if has_proof:
         assert second.write_lease is not None
