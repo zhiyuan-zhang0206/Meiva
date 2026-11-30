@@ -275,7 +275,7 @@ async def await_foreground(
     execute: Callable[[], Awaitable[None]],
     *,
     foreground_turn: Callable[[], str | None] | None = None,
-    terminal_turn: Callable[[str], bool | None] | None = None,
+    terminal_turn: Callable[[str, int], bool | None] | None = None,
 ) -> CancelReport | None:
     resources = ctx.hosted_resources
     async with (
@@ -340,11 +340,11 @@ async def _settle_external_stop(
     bridge: TurnEngine,
     target: ExternalStop,
     report: CancelReport | None,
-    terminal_turn: Callable[[str], bool | None],
+    terminal_turn: Callable[[str, int], bool | None],
 ) -> None:
     if report is None or target.turn_id is None or report.turn_id != target.turn_id:
         return
-    interrupted = terminal_turn(target.turn_id)
+    interrupted = terminal_turn(target.turn_id, target.process_generation)
     if report.settled is True and not report.remaining and interrupted is not None:
         state = "stopped" if interrupted else "target_gone"
         await record_stop(ctx, agent_id, target, state=state, report=report)

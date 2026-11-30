@@ -5,12 +5,15 @@ from psycopg.types.json import Jsonb
 
 from agent.ownership.inbound import lock_inbound_owner
 from base.agents.context import MeivaContext
+from base.agents.incarnation.write_lease import runtime_write_is_current
+from base.db.protocols import AsyncPool
 from base.db.rows import aquery_all
 from base.db.transaction import async_write_transaction
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.cancel import CancelReport
 from base.lm.harness.engine import CloseEvidence
 from base.lm.harness.process import process_proven_gone
+from base.native_process.runtime_incarnation import RuntimeIncarnation
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +103,43 @@ async def record_stop(
         )
 
 
+async def record_harness_exit(
+    pool: AsyncPool,
+    agent_id: int,
+    exit_code: int | None,
+    incarnation: RuntimeIncarnation | None,
+) -> None:
+    async with async_write_transaction(pool) as conn:
+        if not await runtime_write_is_current(agent_id, incarnation, conn):
+            return
+        _ = await conn.execute(
+            "UPDATE agents_meta SET harness_exit_code = %s, harness_exit_at = now() WHERE id = %s",
+            (exit_code, agent_id),
+        )
+
+
+async def record_retired_stops(
+    pool: AsyncPool, incarnation: RuntimeIncarnation, close: CloseEvidence
+) -> None:
+    agent_id = incarnation.agent_id
+    async with async_write_transaction(pool) as conn:
+        if not await runtime_write_is_current(agent_id, incarnation, conn):
+            return
+        _ = await conn.execute(
+            "UPDATE inbound_messages SET payload=jsonb_set(payload,'{external_stop,close}',%s::jsonb) "
+            "WHERE agent_id=%s AND kind='interrupt' AND status='claimed' "
+            "AND payload->'external_stop'->'target'@>jsonb_build_object("
+            "'runtime_generation',%s::text,'process_generation',%s::int,'session_id',%s::text)",
+            (
+                Jsonb(asdict(close)),
+                agent_id,
+                str(incarnation.generation),
+                close.generation,
+                close.session_id,
+            ),
+        )
+
+
 def close_proves_isolation(close: object, *, same_machine: bool) -> bool:
     if not is_object_dict(close):
         return False
@@ -122,6 +162,8 @@ def _gone_identity(item: object) -> bool:
 
 
 def cancel_residue_gone(cancel: object) -> bool:
+    if cancel is None:
+        return True
     if not is_object_dict(cancel) or not is_object_list(residue := cancel.get("remaining")):
         return False
     return all(

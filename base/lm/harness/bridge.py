@@ -22,10 +22,8 @@ from base.lm.harness.engine import (
     ForegroundStallProof,
     ForegroundStallReporting,
     HarnessSession,
-    HarnessTurn,
     SilenceFloorReporting,
     TimingRefreshing,
-    completed_turn,
 )
 from base.lm.harness.events import (
     BridgeEvent,
@@ -33,15 +31,12 @@ from base.lm.harness.events import (
     InputInContext,
     InputLost,
     InputRejected,
-    SessionClosed,
     SessionFailed,
-    SessionFaulted,
     SessionStarted,
-    StreamEnd,
     TurnCompleted,
-    TurnFaulted,
 )
-from base.lm.harness.faults import fault_message, session_recycle_reason
+from base.lm.harness.failure import HarnessClosedError, HarnessNotDeliveredError, HarnessSetupError
+from base.lm.harness.faults import session_recycle_reason
 from base.lm.harness.handoff import (
     ContextRefresh,
     Handoff,
@@ -68,71 +63,6 @@ from base.lm.harness.session import (
     lost_work_note,
 )
 from base.log import logger
-
-
-class HarnessTurnFaultedError(RuntimeError):
-    def __init__(
-        self,
-        message: str,
-        *,
-        outcome: HarnessTurn | None = None,
-        turn_id: str | None = None,
-        retire_session: bool | None = None,
-        retire_reason: str | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.outcome = outcome
-        self.turn_id = turn_id if turn_id is not None else (outcome.turn_id if outcome else None)
-        self.retire_session = (
-            (outcome is None or retire_reason is not None)
-            if retire_session is None
-            else retire_session
-        )
-        self.retire_reason = (
-            retire_reason
-            if retire_reason is not None
-            else ("session unavailable" if self.retire_session else None)
-        )
-
-
-class HarnessClosedError(RuntimeError):
-    def __init__(self, message: str, *, stream_end: StreamEnd | None = None) -> None:
-        super().__init__(message)
-        self.stream_end = stream_end
-
-
-# meiva:note
-# The harness sent nothing for longer than the agent's `harness_turn_stall_seconds` while an input it
-# was handed or a turn it began was still unsettled. Nothing in the protocol ends such a wait: a CLI
-# that took an input without acting on it (Claude Code drops a user message whose uuid it already
-# holds, after echoing it) or hung mid-turn would hold the invocation forever, the agent showing as
-# running. The session is retired, so a CLI that is still alive cannot act on the inputs later.
-# meiva:link agent/graph/docs/harness-foreground.md
-class HarnessTurnStalledError(HarnessTurnFaultedError):
-    def __init__(self, message: str, *, silent_seconds: float, stall_seconds: float) -> None:
-        super().__init__(message, retire_session=True, retire_reason="turn stalled")
-        self.silent_seconds = silent_seconds
-        self.stall_seconds = stall_seconds
-
-
-# meiva:note
-# A turn that never got a session, or that the session refused to accept. It is a
-# different failure from a turn that died mid-flight: nothing was sent, so there is no
-# half-written transcript to reconcile — but from the graph's side both mean the same
-# thing, and both settle the turn as a reported abort rather than a host crash.
-# meiva:link base/lm/harness/docs/harness.md
-class HarnessSetupError(RuntimeError):
-    pass
-
-
-# meiva:note
-# The session could not take the batch: nothing was handed to the harness, so the inputs can go back to the
-# queue and be delivered again, unlike a failure after the hand-over, where whether they arrived is unknown.
-# meiva:link base/lm/harness/docs/delivery.md
-class HarnessNotDeliveredError(HarnessSetupError):
-    def __init__(self, message: str, *, keys: frozenset[str] | None = None) -> None:
-        super().__init__(message)
-        self.keys = keys
 
 
 class HarnessBridge:
@@ -794,42 +724,3 @@ class HarnessBridge:
             self._browser_caller = None
         if self._registrations is not None:
             self._registrations.delete(self._agent_id)
-
-
-# meiva:note
-# What an event means for whoever is waiting on the session, as the error it raises there, or None when
-# it is no failure. A turn that ended in error (and was not interrupted) or a failure that names a turn is
-# that turn's fault; a failure of the session itself or its closing is the session's, never a turn's
-# verdict, and no reader may infer a turn from it (#5663). `outcome` carries what a faulted turn
-# produced so its usage is still accounted.
-# meiva:link base/lm/harness/docs/attribution.md
-def fault_of_event(harness: Harness, event: BridgeEvent) -> Exception | None:
-    if isinstance(event, TurnCompleted):
-        if event.is_error and not event.interrupted:
-            outcome = completed_turn(event, "")
-            recycle_reason = session_recycle_reason(outcome)
-            return HarnessTurnFaultedError(
-                fault_message(harness.value, outcome),
-                outcome=outcome,
-                retire_session=recycle_reason is not None,
-                retire_reason=recycle_reason,
-            )
-        return None
-    if isinstance(event, TurnFaulted):
-        return HarnessTurnFaultedError(event.error, turn_id=event.turn_id)
-    if isinstance(event, SessionFailed):
-        return HarnessClosedError(
-            f"harness session failed: {event.error}", stream_end=event.stream_end
-        )
-    if isinstance(event, SessionClosed):
-        return HarnessClosedError(f"harness session closed: {event.reason}")
-    if isinstance(event, SessionFaulted):
-        # meiva:note
-        # The retired shape, emitted by an adapter that has not migrated yet. It splits the same way:
-        # naming a turn is turn-scoped, naming none is the session's own failure. It is checked last
-        # because the two events above are also instances of it.
-        # meiva:link base/lm/harness/docs/harness.md
-        if event.turn_id is None:
-            return HarnessClosedError(f"harness session failed: {event.error}")
-        return HarnessTurnFaultedError(event.error)
-    return None

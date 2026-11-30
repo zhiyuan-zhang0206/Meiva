@@ -3,7 +3,13 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Callable
 
-from base.lm.harness.events import BridgeEvent, TurnOrigin, TurnStarted
+from base.lm.harness.events import (
+    BridgeEvent,
+    SessionClosed,
+    SessionFailed,
+    TurnOrigin,
+    TurnStarted,
+)
 from base.log import logger
 
 # meiva:note
@@ -17,7 +23,8 @@ from base.log import logger
 # subscribed when it begins (the agent is idle), yet it has to be presented, exactly once. The pump keeps
 # that turn's events from its start until a subscriber has read its `TurnStarted`, calls `own_turn` so
 # the owner wakes the agent, and primes whoever subscribes next with what the turn has produced so far.
-# Read means read: an event still unread in a subscription that closed is not a presented turn.
+# An unpresented session end has the same wake and replay guarantee. Read means read: an
+# event still unread in a subscription that closed remains available to its successor.
 # meiva:link base/lm/harness/docs/delivery.md
 
 
@@ -70,6 +77,7 @@ class EventPump:
         self._own: dict[str, list[BridgeEvent]] = {}
         self._subscriptions: set[Subscription] = set()
         self._ended = False
+        self._end: SessionFailed | SessionClosed | None = None
 
     @property
     def ended(self) -> bool:
@@ -77,13 +85,15 @@ class EventPump:
 
     @property
     def has_unpresented_turn(self) -> bool:
-        return bool(self._own)
+        return bool(self._own) or self._end is not None
 
     def subscribe(self) -> Subscription:
         subscription = Subscription(self)
         for events in self._own.values():
             for event in events:
                 subscription.offer(event)
+        if self._end is not None:
+            subscription.offer(self._end)
         if self._ended:
             subscription.offer(None)
         else:
@@ -91,6 +101,8 @@ class EventPump:
         return subscription
 
     def read(self, event: BridgeEvent) -> None:
+        if event is self._end:
+            self._end = None
         if isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS:
             _ = self._own.pop(event.turn_id, None)
 
@@ -113,9 +125,12 @@ class EventPump:
             async for event in self._events:
                 self._observe(event)
                 began = self._keep_own_turn(event)
+                ended = isinstance(event, (SessionFailed, SessionClosed))
+                if ended:
+                    self._end = event
                 for subscription in tuple(self._subscriptions):
                     subscription.offer(event)
-                if began and self._own_turn is not None:
+                if (began or ended) and self._own_turn is not None:
                     self._own_turn()
         except asyncio.CancelledError:
             raise

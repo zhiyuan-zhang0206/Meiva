@@ -146,7 +146,7 @@ class ForegroundRun:
             self._synthetic.append((Handed(key, None), prompt))
         self.last_key = f"inbound-turn-{agent_id}"
         self.interrupted = False
-        self._terminal_turns: dict[str, bool] = {}
+        self._terminal_turns: dict[tuple[int, str], bool] = {}
         self._stop_requested = False
         self._correcting = False
         self._turn_ended = False
@@ -194,7 +194,7 @@ class ForegroundRun:
                     and self.fg.can_wait_on_background
                     and self.fg.turns == frozenset((parked_turn_id,))
                 )
-                or (not self.fg.turns and self._turn_ended)
+                or (not self.fg.turns and (self._turn_ended or not self._turn_inputs))
             )
         )
 
@@ -207,8 +207,8 @@ class ForegroundRun:
         self._changed.set()
         return next(iter(self.fg.turns)) if len(self.fg.turns) == 1 else None
 
-    def terminal_turn(self, turn_id: str) -> bool | None:
-        return self._terminal_turns.get(turn_id)
+    def terminal_turn(self, turn_id: str, generation: int) -> bool | None:
+        return self._terminal_turns.get((generation, turn_id))
 
     def pending_inputs(self) -> list[dict[str, str]]:
         return [{"key": handed.key, "prompt": prompt} for handed, prompt in self._synthetic]
@@ -418,7 +418,7 @@ class ForegroundRun:
                 self.protocol.has_delivered_output = False
                 self._taken_back_for_abort = ()
             self._turn_ended = True
-            self._terminal_turns[turn.turn_id] = turn.interrupted
+            self._terminal_turns[(event.generation, turn.turn_id)] = turn.interrupted
             if turn.interrupted:
                 self.interrupted = True
             else:

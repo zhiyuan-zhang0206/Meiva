@@ -1,14 +1,6 @@
 from __future__ import annotations
 
-from base.lm.harness.bridge import (
-    HarnessBridge,
-    HarnessClosedError,
-    HarnessNotDeliveredError,
-    HarnessSetupError,
-    HarnessTurnFaultedError,
-    HarnessTurnStalledError,
-    fault_of_event,
-)
+from base.lm.harness.bridge import HarnessBridge
 from base.lm.harness.delivery import (
     HarnessInput,
     ImageBlock,
@@ -60,6 +52,14 @@ from base.lm.harness.events import (
     UnsolicitedSink,
     Usage,
     is_droppable,
+)
+from base.lm.harness.failure import (
+    HarnessClosedError,
+    HarnessNotDeliveredError,
+    HarnessSetupError,
+    HarnessTurnFaultedError,
+    HarnessTurnStalledError,
+    fault_of_event,
 )
 from base.lm.harness.faults import (
     fault_is_quota_exhaustion,

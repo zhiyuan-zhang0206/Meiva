@@ -18,6 +18,7 @@ from psycopg_pool import AsyncConnectionPool, PoolTimeout
 from pydantic import BaseModel
 
 from agent.ownership.hosted import explain_admission_refusal
+from agent.runtime.external.session import record_retired_stops
 from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
 from base.agents.context.identity import AgentIdentity
@@ -177,6 +178,7 @@ class AgentHost:
         self._sessions = HarnessSessions(
             self._registrations,
             record_exit=partial(record_harness_exit, self._control_pool),
+            record_close=partial(record_retired_stops, self._control_pool),
             clock=policy.clock_factory(),
         )
         self._rejected_configs: dict[int, str] = {}
@@ -562,13 +564,9 @@ class AgentHost:
         runtimes = list(self._runtimes.items())
         self._runtimes.clear()
         for agent_id, runtime in runtimes:
-            bridge = runtime.harness_bridge
-            if bridge is None:
-                continue
-            try:
-                await bridge.close(reason="host shutdown")
-            except Exception:
-                logger.exception(
+            error = await self._sessions.close_resident(agent_id, runtime)
+            if error is not None:
+                logger.opt(exception=error).warning(
                     "closing an external harness session failed during shutdown",
                     event="harness_close_failed",
                     agent_id=agent_id,

@@ -27,6 +27,8 @@ from agent.runtime.external.harness_read_sink import ReadTimelineSink
 from agent.runtime.external.harness_run import ForegroundRun
 from agent.runtime.external.lost_turn import report_lost_turn
 from agent.runtime.external.output_evidence import output_evidence
+from agent.runtime.external.stop import record_harness_exit as record_harness_exit
+from agent.runtime.external.stop import record_retired_stops as record_retired_stops
 from agent.runtime.external.stop import recover_external_stops
 from agent.runtime.external.turn_input import ForegroundInput
 from base.agents.context import MeivaContext
@@ -224,6 +226,13 @@ def _authentication_rejected(
     )
 
 
+async def _persist_exit(ctx: MeivaContext, agent_id: int, bridge: TurnEngine) -> None:
+    if ctx.ops_pool is not None and bridge.exit_code is not None:
+        await record_harness_exit(
+            ctx.ops_pool, agent_id, bridge.exit_code, ctx.original_incarnation
+        )
+
+
 async def _finish_harness_abort(
     ctx: MeivaContext,
     agent_id: int,
@@ -248,6 +257,8 @@ async def _finish_harness_abort(
             else "session unavailable"
         )
         closed = await _retire_failed_session(bridge, reason=reason)
+        if run.hosted:
+            await _persist_exit(ctx, agent_id, bridge)
         if auth_target is not None and isinstance(bridge, HarnessBridge):
             await finish_auth_retirement(ctx, agent_id, auth_target, bridge, closed=closed)
     if halt_reason is not None and not run.protocol.has_delivered_output:
@@ -420,6 +431,8 @@ async def _run_foreground(
         return ExternalTurnResult(run.protocol.non_human_wake, [], exc.reason)
     except (HarnessTurnFaultedError, HarnessClosedError, HarnessSetupError) as exc:
         if await _retire_for_clean_exit(bridge, run, exc):
+            if run.hosted:
+                await _persist_exit(ctx, agent_id, bridge)
             projector.post(projector.sink.finish)
             logger.info(
                 "harness session closed after delivering replies while waiting on background "
