@@ -193,6 +193,8 @@ class SpawnAgentRequest(BaseModel):
         # Same legal set as the claim-side wrap — single-sourced via
         # base.agents.messages.envelope.validate_source.
         if self.prompt_source is not None:
+            if self.prompt is None:
+                raise ValueError("prompt required when prompt_source is given")
             validate_source(self.prompt_source)
         is_agent_spawner = self.spawner.startswith("agent:") and self.spawner != "agent:"
         if (

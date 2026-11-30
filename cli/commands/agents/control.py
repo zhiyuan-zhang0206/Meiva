@@ -136,8 +136,7 @@ def cmd_agents_release(
         f"cancelled {len(answer.cancelled_schedule_ids)} schedules"
     )
     if answer.visibility_supported is False:
-        print("meiva: this database does not support agent visibility", file=sys.stderr)
-        return 1
+        print("meiva: hide skipped (agent visibility migration not applied)", file=sys.stderr)
     return 0
 
 

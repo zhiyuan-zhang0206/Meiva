@@ -50,6 +50,9 @@ importers:
       d3-zoom:
         specifier: ^3.0.0
         version: 3.0.1
+      get-nonce:
+        specifier: 1.0.1
+        version: 1.0.1
       katex:
         specifier: ^0.16.47
         version: 0.16.47
