@@ -19,7 +19,7 @@ import {
 } from "./inspector-test-mock";
 
 const shell: BackgroundTask = {
-  task_id: "shell:5", kind: "shell", label: "Watch build", status: "running", inspectable: true,
+  task_id: "shell:5", kind: "shell", shell_session_id: 5, label: "Watch build", status: "running", inspectable: true,
 };
 const child: BackgroundTask = {
   task_id: "subagent:docs", kind: "subagent", label: "Index docs", harness: "codex",
@@ -56,6 +56,42 @@ it("opens only the requested shell and keeps its existing monitor link", async (
   expect(screen.queryByText("Build ready")).toBeNull();
   expect(getBackgroundTask).toHaveBeenCalledTimes(1);
   expect(getAgentShell).toHaveBeenCalledTimes(1);
+});
+
+it("distinguishes shells with the same label by session ID before opening either", async () => {
+  getAgentInspectLive.mockResolvedValue(liveFixture({
+    background_work: {
+      tasks: [shell, { ...shell, task_id: "shell:9", shell_session_id: 9 }],
+      shells_available: true,
+      subagents_state: "available",
+    },
+  }));
+  render(<InspectorPanel agentId={1} />);
+
+  expect(await screen.findByRole("button", { name: /Watch build.*Shell · #5/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Watch build.*Shell · #9/ })).toBeTruthy();
+  expect(getBackgroundTask).not.toHaveBeenCalled();
+  expect(getAgentShell).not.toHaveBeenCalled();
+});
+
+it("shows the monitor link during capture and cancels capture on close", async () => {
+  let captureSignal: AbortSignal | undefined;
+  getBackgroundTask.mockResolvedValue({ kind: "shell", task: shell, shell_session_id: 5 });
+  getAgentShell.mockImplementation((_agent, _session, _lines, signal) => {
+    captureSignal = signal;
+    return new Promise(() => undefined);
+  });
+  render(<InspectorPanel agentId={1} />);
+
+  const trigger = await screen.findByRole("button", { name: /Watch build/ });
+  fireEvent.click(trigger);
+  const monitor = await screen.findByRole("link", { name: "Open shell monitor" });
+  expect(monitor.getAttribute("href")).toBe("/shell/1/5");
+  expect(screen.getByText("Loading output…")).toBeTruthy();
+  await waitFor(() => expect(captureSignal).toBeDefined());
+  fireEvent.click(trigger);
+  await waitFor(() => expect(captureSignal?.aborted).toBe(true));
+  expect(screen.queryByRole("link", { name: "Open shell monitor" })).toBeNull();
 });
 
 it("keeps the shell monitor link when output capture fails", async () => {

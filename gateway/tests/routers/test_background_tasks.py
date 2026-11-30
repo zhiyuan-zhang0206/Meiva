@@ -104,6 +104,7 @@ def test_list_and_switch_open_zero_child_files(
     live = AgentInspectLive.model_validate_json(response.content)
     assert live.background_work is not None
     assert [row.kind for row in live.background_work.tasks] == ["shell", "subagent"]
+    assert live.background_work.tasks[0].shell_session_id == 7
     assert live.background_work.tasks[1] == owner.task
     assert client.get(f"/api/agents/{other_id}/inspect/live").status_code == 200
     assert owner.opens == 0

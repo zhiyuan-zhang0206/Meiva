@@ -27,21 +27,21 @@ const ON_DEMAND_QUERY_OPTIONS = {
 } as const;
 
 export function BackgroundTaskDetails({
-  id, agentId, task, legacyShell,
+  id, agentId, task, legacyShellSessionId,
 }: {
   id: string;
   agentId: number;
   task: BackgroundTask;
-  legacyShell: boolean;
+  legacyShellSessionId?: number;
 }) {
   const client = useApi();
   const t = useTranslations("inspector");
   const [cursor, setCursor] = useState<string>();
   const result = useQuery({
     queryKey: ["inspector-background-task", agentId, task.task_id, cursor],
-    queryFn: ({ signal }) => legacyShell
-      ? { kind: "shell" as const, shell_session_id: Number(task.task_id.slice("shell:".length)), task }
-      : client.getBackgroundTask(agentId, task.task_id, cursor, signal),
+    queryFn: ({ signal }) => legacyShellSessionId === undefined
+      ? client.getBackgroundTask(agentId, task.task_id, cursor, signal)
+      : { kind: "shell" as const, shell_session_id: legacyShellSessionId, task },
     ...ON_DEMAND_QUERY_OPTIONS,
   });
   const detail = result.data;

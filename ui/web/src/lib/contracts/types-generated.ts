@@ -2468,6 +2468,7 @@ export interface components {
             keeps_session_alive?: boolean | null;
             inspectable: boolean;
             uptime_seconds?: number | null;
+            shell_session_id?: number | null;
         };
         BackgroundTaskUnavailable: {
             kind: "unavailable";

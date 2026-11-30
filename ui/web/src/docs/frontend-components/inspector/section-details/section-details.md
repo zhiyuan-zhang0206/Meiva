@@ -29,13 +29,13 @@ exclusively in the Inspector and on `/insights/run/{agentId}` — the composer
 carries no context meter (user ruling 2026-11-01).
 
 **Background Tasks.** Shells and sub-agents have peer rows with a label, kind and
-status. Shells retain their elapsed runtime. Opening a row mounts one detail
-query and displays the shell output tail or one bounded page of child output.
-Refresh and pagination are explicit. Closing a row or the panel, or switching
-agents, unmounts its detail query and aborts any in-flight fetch. An expanded
-shell uses the resolved locator for its monitor link at `/shell/{agentId}/{shellId}`
-and keeps the link if the output preview fails. A partial
-observation names the unavailable source and preserves the rows that are known.
+status. Shell rows show the session ID and elapsed runtime. Opening a row loads
+details and displays the shell output tail or one bounded page of child output.
+Refresh and pagination are explicit. Closing a row or panel, or switching
+agents, unmounts its queries and aborts in-flight fetches. The monitor link at
+`/shell/{agentId}/{shellId}` is visible after the locator resolves, including while
+the output preview is loading or has failed. Partial observations keep known
+rows and name the unavailable source.
 
 **Schedules.** Renders the agent's associated schedules from the live snapshot —
 both schedules owned by the agent (`owner_agent_id = agent_id`) and cluster-level

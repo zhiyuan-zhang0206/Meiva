@@ -29,15 +29,19 @@ export function BackgroundTasksSection({ inspect }: { inspect: AgentInspectLive 
   const [selected, setSelected] = useState<string>();
   const { background_work: work } = inspect;
   const shellsAvailable = work?.shells_available ?? inspect.shells_available === true;
-  const tasks: BackgroundTask[] = work?.tasks ?? (shellsAvailable ? inspect.shells.map((shell) => ({
-    task_id: `shell:${shell.id}`,
-    kind: "shell",
-    status: "running",
-    label: shell.name ?? null,
-    started_at: shell.created_at,
-    uptime_seconds: shell.uptime_seconds,
-    inspectable: Number.isSafeInteger(shell.id) && shell.id >= 0,
-  })) : []);
+  const tasks: BackgroundTask[] = work?.tasks ?? (shellsAvailable ? inspect.shells.map((shell) => {
+    const inspectable = Number.isSafeInteger(shell.id) && shell.id >= 0;
+    return {
+      task_id: `shell:${shell.id}`,
+      kind: "shell",
+      status: "running",
+      label: shell.name ?? null,
+      started_at: shell.created_at,
+      uptime_seconds: shell.uptime_seconds,
+      inspectable,
+      shell_session_id: inspectable ? shell.id : undefined,
+    };
+  }) : []);
   if (selected !== undefined && !tasks.some((task) => task.task_id === selected)) {
     setSelected(undefined);
   }
@@ -92,7 +96,9 @@ function BackgroundTaskRow({
       <span className={cn(MIN_W_0, FLEX_1)}>
         <span className="block break-words text-xs font-medium">{task.label ?? t("unnamed")}</span>
         <span className="block text-[10.5px] text-muted-foreground">
-          {task.harness ? `${kind} · ${harnessLabel(task.harness)}` : kind}
+          {kind}
+          {task.kind === "shell" && task.shell_session_id != null && ` · #${task.shell_session_id}`}
+          {task.harness && ` · ${harnessLabel(task.harness)}`}
         </span>
       </span>
       <span className="shrink-0 text-right text-[10.5px] text-muted-foreground">
@@ -116,7 +122,12 @@ function BackgroundTaskRow({
         </button>
       ) : <div className={rowStyle}>{content}</div>}
       {open && (
-        <BackgroundTaskDetails id={panelId} agentId={agentId} task={task} legacyShell={legacyShell} />
+        <BackgroundTaskDetails
+          id={panelId}
+          agentId={agentId}
+          task={task}
+          legacyShellSessionId={legacyShell ? task.shell_session_id ?? undefined : undefined}
+        />
       )}
     </li>
   );

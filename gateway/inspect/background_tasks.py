@@ -29,7 +29,8 @@ def shell_task(shell: ShellInfo) -> BackgroundTask:
         started_at=shell.created_at,
         uptime_seconds=shell.uptime_seconds,
         keeps_session_alive=False,
-        inspectable=True,
+        inspectable=shell.id >= 0,
+        shell_session_id=shell.id if shell.id >= 0 else None,
     )
 
 

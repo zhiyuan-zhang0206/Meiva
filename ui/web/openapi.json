@@ -9528,6 +9528,18 @@
               }
             ],
             "title": "Uptime Seconds"
+          },
+          "shell_session_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shell Session Id"
           }
         },
         "type": "object",

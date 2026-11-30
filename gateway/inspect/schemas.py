@@ -108,6 +108,7 @@ class BackgroundTask(BaseModel):
     keeps_session_alive: bool | None = None
     inspectable: bool
     uptime_seconds: NonNegativeInt | None = None
+    shell_session_id: NonNegativeInt | None = None
 
 
 class SubagentTaskSnapshot(BaseModel):
