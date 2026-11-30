@@ -16,6 +16,7 @@ from base.lm.harness.registry import FileSessionRegistry
 from base.lm.harness.session.transcript.record_file import BLOCK_BYTES
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
+from services.agent_runner.agent_host.runtime_timeline import seal_record_timeline
 from services.agent_runner.agent_host.scheduling.record_recovery.effects import (
     announce_refreshes,
     stage_refresh,
@@ -49,7 +50,7 @@ class HostRecordRecovery:
         self._pool = pool
         self._bus = bus
         self._machine = machine
-        store = RecordStore(pool)
+        store = RecordStore(pool, timeline=seal_record_timeline)
 
         def new_id() -> UUID:
             return UUID(bytes=rng.randbytes(16), version=4)

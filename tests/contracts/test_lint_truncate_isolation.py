@@ -30,7 +30,7 @@ def _truncate_list_from_provisioning() -> set[str]:
 
 
 _MIGRATIONS_DIR = _REPO_ROOT / "migrations"
-_CREATE_TABLE_RE = re.compile(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+)")
+_CREATE_TABLE_RE = re.compile(r"CREATE TABLE (?:IF NOT EXISTS )?(?:\w+\.)?(\w+)")
 
 _SQL_LINE_COMMENT_RE = re.compile(r"--[^\n]*")
 _SQL_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
@@ -141,7 +141,7 @@ def test_strip_sql_comments_neutralizes_comment_ddl_citations() -> None:
         "-- inline in the agent_questions CREATE TABLE, because agent_questions is defined\n"
         "CREATE TABLE real_table (id BIGSERIAL);\n"
         "/* block comment: DROP TABLE ghost_block; */\n"
-        "CREATE TABLE other_real (id BIGSERIAL);\n"
+        "CREATE TABLE public.other_real (id BIGSERIAL);\n"
     )
     cleaned = _strip_sql_comments(text)
     assert "agent_questions CREATE TABLE" not in cleaned

@@ -3,15 +3,25 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
+from uuid import uuid4
 
 import psycopg
 import pytest
+from langchain_core.messages import AIMessage
+from langgraph.checkpoint.base import empty_checkpoint
+from langgraph.checkpoint.postgres import PostgresSaver
 
+from base.agents.history.runtime_locators import anchor_digest, source_key
+from base.agents.runtime_events.model import key_bytes
+from base.agents.to_user.delivery.reference import record_reference
+from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db import Database
 from base.host.env.tests.env_files import unit_env_path
 from base.lm.catalog import ModelCatalog
@@ -179,3 +189,121 @@ def test_explicit_decision_model_overrides_reach_the_native_adapter(
     assert receipt[0]["model"] == expected_wire_model
     expected_keys = ["q0"] if model == "gemini-decision-1" else ["useful_reply"]
     assert list(as_object(receipt[0]["questions"])) == expected_keys
+
+
+def _publish_checkpoint_reference(
+    db_conn: psycopg.Connection, db_url: str, aid: int, *, message_id: str, body: str
+) -> int:
+    message = AIMessage(id=message_id, content=body)
+    context = uuid4()
+    checkpoint = empty_checkpoint()
+    checkpoint["channel_values"] = {"messages": [message]}
+    checkpoint["channel_versions"] = {"messages": "review-source"}
+    with PostgresSaver.from_conn_string(db_url) as saver:
+        saver.put(
+            {"configurable": {"thread_id": str(aid), "checkpoint_ns": ""}},
+            checkpoint,
+            {"source": "input", "step": 2, "parents": {}},
+            {"messages": "review-source"},
+        )
+    key = key_bytes(source_key(aid, checkpoint["id"], message_id, "body"))
+    with db_conn.transaction():
+        db_conn.execute(
+            "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by) "
+            "VALUES (%s,0,'meiva','birth') ON CONFLICT DO NOTHING",
+            (aid,),
+        )
+        db_conn.execute(
+            "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active,last_seq) "
+            "VALUES (%s,0,%s,true,1)",
+            (aid, context),
+        )
+        db_conn.execute(
+            "INSERT INTO agent_runtime_events(agent_id,seq,epoch,context_id,kind,source_key,"
+            "semantic_digest,provenance,visible,quote_eligible,checkpoint_id,"
+            "start_pos,end_pos,block_pos,anchor_digest) "
+            "VALUES (%s,1,0,%s,'reply',%s,%s,'native',true,true,%s,0,1,0,%s)",
+            (
+                aid,
+                context,
+                key,
+                bytes(32),
+                checkpoint["id"],
+                bytes.fromhex(anchor_digest(message.model_dump(mode="json"))),
+            ),
+        )
+        publication = record_reference(
+            db_conn,
+            aid,
+            message_id,
+            key,
+            mode=UserDeliveryMode.NAIVE,
+            created_at=datetime.now(UTC),
+        )
+        assert db_conn.execute(
+            "SELECT content FROM agent_publications WHERE id=%s", (publication.id,)
+        ).fetchone() == (None,)
+    return publication.id
+
+
+def _assert_publication_feed(
+    harness: Harness, expected: list[tuple[int, str]], *, in_current_timeline: bool
+) -> None:
+    aid = harness.agent_id
+    body = expected[0][1]
+    with gateway_test_client(catalog=harness.catalog) as client:
+        timeline = client.get(f"/api/agents/{aid}/timeline")
+        assert timeline.status_code == 200, timeline.text
+        assert (body in timeline.text) == in_current_timeline
+        feed = client.get(f"/api/agents/{aid}/user-messages")
+        assert feed.status_code == 200, feed.text
+        assert [(row["id"], row["content"]) for row in feed.json()["items"]] == expected
+
+
+@pytest.mark.parametrize("in_current_timeline", [False, True])
+def test_reference_body_does_not_enter_suggestion_offer(
+    harness: Harness, db_conn: psycopg.Connection, db_url: str, in_current_timeline: bool
+) -> None:
+    aid = harness.agent_id
+    body = "isolated-publication-body-canary-9387-9209"
+    message_id = "review-reply"
+    publication_id = _publish_checkpoint_reference(
+        db_conn, db_url, aid, message_id=message_id, body=body
+    )
+    current = (
+        AIMessage(id=message_id, content=body)
+        if in_current_timeline
+        else AIMessage(id="current-reply", content="Should I continue with the plan?")
+    )
+    harness.store([current])
+    sdk_body = "Explicit SDK publication snapshot"
+    sdk = db_conn.execute(
+        "INSERT INTO agent_publications (agent_id,source_key,mode,content,suggestions) "
+        "VALUES (%s,'sdk:update','sdk',%s,'[]') RETURNING id",
+        (aid, sdk_body),
+    ).fetchone()
+    assert sdk is not None
+    db_conn.commit()
+    _assert_publication_feed(
+        harness,
+        [(publication_id, body), (sdk[0], sdk_body)],
+        in_current_timeline=in_current_timeline,
+    )
+    response = post(harness, reply_suggestion_gate_model="liquid-d1.2-ultra")
+    assert response.status_code == 200, response.text
+    offer_id = response.json()["offer_id"]
+    assert offer_id is not None, response.text
+    stored = db_conn.execute(
+        "SELECT context FROM reply_suggestion_offers WHERE id=%s", (offer_id,)
+    ).fetchone()
+    assert stored is not None
+    saved = stored[0]
+    assert body in json.dumps(harness.wire.gate_receipts())
+    assert body in json.dumps(harness.wire.draft_receipts())
+    assert body not in saved, "Reference-backed reply was copied into saved suggestion context"
+    label, formal = saved.split("\n", 1)
+    assert label == "[Formal messages]"
+    assert json.loads(formal) == [
+        {"id": publication_id, "reference": True},
+        {"id": sdk[0], "content": sdk_body, "suggestions": []},
+    ]

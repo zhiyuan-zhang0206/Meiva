@@ -393,3 +393,22 @@ def test_runner_stages_the_unread_notification_with_its_delivery(runner_db: str)
         ("alert", f"unread:{agent_id}", "Builder", "first"),
         ("replace", f"unread:{agent_id}", "Builder", "second"),
     ]
+
+
+def test_timeline_convergence_preserves_reader_and_writer_columns(runner_db: str) -> None:
+    grant_runner(runner_db)
+    with psycopg.connect(runner_db) as conn:
+        row = conn.execute(
+            """
+            SELECT has_table_privilege('meiva_gateway','agent_runtime_events','SELECT'),
+                   has_table_privilege('meiva_gateway','agent_runtime_events','INSERT'),
+                   has_table_privilege('meiva_gateway','agent_runtime_effects','SELECT'),
+                   has_table_privilege('meiva_runner','agent_runtime_events','INSERT'),
+                   has_table_privilege('meiva_runner','agent_runtime_events','UPDATE'),
+                   has_column_privilege('meiva_runner','agent_runtime_streams','active','UPDATE'),
+                   has_column_privilege('meiva_runner','agent_runtime_streams','last_seq','UPDATE'),
+                   has_column_privilege('meiva_runner','agent_runtime_effects','state','UPDATE'),
+                   has_column_privilege('meiva_runner','agent_runtime_effects','receipt_digest','UPDATE')
+            """
+        ).fetchone()
+    assert row == (True, False, False, True, False, False, True, True, False)

@@ -141,15 +141,30 @@ def test_gateway_group_holds_the_full_dml_surface(authority_postgres: AuthorityC
         "sequence": {"USAGE", "SELECT", "UPDATE"},
         "routine": {"EXECUTE"},
     }
-    append_only = set(groups_module.GATEWAY_APPEND_ONLY_TABLES)
+    restricted = {table: {"UPDATE", "DELETE"} for table in groups_module.GATEWAY_APPEND_ONLY_TABLES}
+    restricted.update(
+        {
+            "agent_runtime_events": {"INSERT", "UPDATE", "DELETE"},
+            "agent_runtime_streams": {"INSERT", "UPDATE", "DELETE"},
+            "agent_runtime_legacy_aliases": required["table"],
+            "agent_runtime_import_proofs": required["table"],
+            "agent_runtime_effect_cursors": required["table"],
+            "agent_runtime_effects": required["table"],
+        }
+    )
     missing = [
         row[:3]
         for row in rows
         if row[2] in required[row[0]]
         and not row[3]
-        and not (row[0] == "table" and row[1] in append_only and row[2] in {"UPDATE", "DELETE"})
+        and not (row[0] == "table" and row[2] in restricted.get(row[1], set()))
     ]
     assert missing == []
+    assert [
+        row[:3]
+        for row in rows
+        if row[0] == "table" and row[2] in restricted.get(row[1], set()) and row[3]
+    ] == []
     forbidden = {"TRUNCATE", "REFERENCES", "TRIGGER"}
     assert [row[:3] for row in rows if row[2] in forbidden and row[3]] == []
     maintained = {row[1] for row in rows if row[2] == "MAINTAIN" and row[3]}

@@ -10,6 +10,7 @@ from base.deploy.schema.migration_layout import MIGRATIONS_DIR
 from base.deploy.schema.migrations import apply_pending_migrations
 from base.deploy.schema.tests.migration_support import (
     SCHEMA_SQL,
+    remove_publication_references,
     restore_pre_split_names,
     throwaway_database,
 )
@@ -101,6 +102,7 @@ def test_split_migration_keeps_rows_and_converges_with_a_fresh_baseline(
             _previous_state(conn)
         with psycopg.connect(fresh, autocommit=True) as conn:
             conn.execute(cast(LiteralString, SCHEMA_SQL.read_text()))
+            remove_publication_references(conn)
 
         with psycopg.connect(old) as conn:
             applied = apply_pending_migrations(

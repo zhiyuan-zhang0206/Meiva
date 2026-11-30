@@ -347,6 +347,7 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
         note="merged SSE (global + active-agent + alerts) — one reconnect replaces three; subscribing mid-pause just idles and the frontend reconciles on open"
     ),
     ("GET", "/api/agents/{agent_id}/timeline"): RouteContract(),
+    ("GET", "/api/agents/{agent_id}/timeline/v2"): RouteContract(),
     ("GET", "/api/agents/{agent_id}/timeline/window"): RouteContract(
         note="source-owned reading window with verified anchor or directional cursor"
     ),

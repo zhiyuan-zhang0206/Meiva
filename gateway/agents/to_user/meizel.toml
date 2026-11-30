@@ -1,6 +1,7 @@
-exports = ["document.py", "publications.py"]
+exports = ["document.py", "publication_body.py", "publications.py"]
 
 [uses]
+"publications.py" = ["publication_body.py"]
 "document.py" = ["raw_receipt.py"]
 "raw_receipt.py" = []
 "tests" = ["document.py"]

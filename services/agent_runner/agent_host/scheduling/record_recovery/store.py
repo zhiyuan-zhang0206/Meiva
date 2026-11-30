@@ -6,8 +6,10 @@ from uuid import UUID
 
 from psycopg import AsyncConnection, sql
 
+from base.agents.runtime_events.model import SealBatch
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.native_process.runtime_incarnation import RuntimeIncarnation
+from services.agent_runner.agent_host.runtime_timeline import SealTimeline
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
     RECOVERABLE_EPOCH_SCOPE,
     WriterGuard,
@@ -54,9 +56,11 @@ class RecordStore:
         pool: AsyncConnectionSource,
         *,
         writer_guard: WriterGuard = current_writer,
+        timeline: SealTimeline | None = None,
     ) -> None:
         self.pool = pool
         self._guard = writer_guard
+        self._timeline = timeline
 
     async def register(
         self,
@@ -144,6 +148,7 @@ class RecordStore:
         seal_id: UUID,
         *,
         reduce: Reducer,
+        timeline_batch: SealBatch | None = None,
     ) -> bool:
         binding = prepared.binding
         _ = incarnation.require_agent(binding.agent_id)
@@ -157,12 +162,26 @@ class RecordStore:
                 await _persist_prefix_check(conn, prepared)
                 return False
             digest = _batch_digest(prepared)
+            if timeline_batch is not None:
+                if prepared.watermark.source_kind != RECORD or any(
+                    event.binding_id not in (None, binding.binding_id)
+                    or (event.end_pos is not None and event.end_pos > prepared.batch.cut.position)
+                    for event in timeline_batch.events
+                ):
+                    raise ValueError("Timeline events must belong to the sealed parent record")
+                digest = sha256(
+                    bytes.fromhex(digest) + timeline_batch.model_dump_json().encode()
+                ).hexdigest()
             if await _already_sealed(conn, prepared, seal_id, digest):
                 return False
             await _require_current(conn, prepared)
             ledger_pending = await reconcile_ledger(conn, prepared)
             fresh = await _stage_facts(conn, prepared)
             pending = await reduce(conn, prepared, fresh)
+            if timeline_batch is not None:
+                if self._timeline is None or timeline_batch.epoch != binding.epoch:
+                    raise ValueError("Timeline batch needs the corresponding source seal port")
+                await self._timeline(conn, incarnation, timeline_batch)
             await _advance(conn, prepared, seal_id, digest, (*ledger_pending, *pending))
         return True
 
