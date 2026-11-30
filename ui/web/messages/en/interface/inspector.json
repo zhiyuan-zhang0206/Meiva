@@ -37,7 +37,7 @@
   "refreshTask": "Refresh output",
   "taskFirstPage": "First page",
   "taskNextPage": "Next page",
-  "openShellMonitor": "Open shell monitor",
+  "openShellMonitor": "Open shell monitor #{id}",
   "sectionSchedules": "Schedules",
   "scheduleScopeCluster": "Cluster",
   "scheduleStatusRunning": "Running",
