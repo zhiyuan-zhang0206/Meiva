@@ -322,3 +322,15 @@ def read_jsonl(
         if cut != ZERO_CUT or end not in (None, 0):
             raise SourceUnprovenError("a previously anchored source is missing") from None
         return FileBatch(cut, (), more=False, stamp=None)
+
+
+def read_sealed_rows(
+    path: Path, start: int, end: int, budget: ReadBudget
+) -> tuple[tuple[SourceCandidate, ...], bool]:
+    if probe(path) is None:
+        raise FileNotFoundError(path)
+    with path.open("rb") as handle:
+        stamp = _file_stamp(fstat(handle.fileno()))
+        _ = handle.seek(start)
+        data, more = _read_tail(handle, stamp[2], start, end, budget)
+        return _candidates(start, data, _record_candidate), more

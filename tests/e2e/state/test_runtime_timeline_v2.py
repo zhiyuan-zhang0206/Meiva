@@ -9,6 +9,7 @@ from base.agents.history.runtime_locators import source_key
 from base.agents.runtime_events.model import key_bytes
 from base.config import settings
 from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
+from base.sessions.tests.poll_until import poll_until
 from scripts.verify.scripted_reply import REPLY_TEXT
 from tests.e2e._credentials import gateway_get, gateway_post
 from tests.e2e.fixture_environment import E2EEnv
@@ -37,6 +38,7 @@ def test_native_timeline_catches_up_when_final_redis_hint_is_lost(
     page.fill('[data-testid="composer-input"]', "What is 1+2?")
     page.click('[data-testid="composer-send"]')
     page.wait_for_selector(f"text={REPLY_TEXT}", timeout=45_000)
+    _assert_native_usage_settled(agent)
 
     public = gateway_get(history, timeout=5).json()
     assert public["route"] == "v2"
@@ -90,6 +92,30 @@ def test_native_timeline_catches_up_when_final_redis_hint_is_lost(
     preserved = gateway_get(history + f"?around_seq={reply['seq']}&limit=1", timeout=5).json()
     assert preserved["items"][0]["source_key"] == reply["source_key"]
     _assert_legacy_input_indexed(history, reply["seq"])
+
+
+def _assert_native_usage_settled(agent: int) -> None:
+    def settled() -> tuple[bool, object]:
+        with psycopg.connect(settings.data_plane.db_url) as conn:
+            current = conn.execute(
+                """
+                SELECT c.last_no, c.contiguous_acked, count(l.call_id)
+                FROM agent_runtime_effect_cursors c
+                JOIN agent_runtime_effects e USING (agent_id, kind)
+                LEFT JOIN llm_usage_ledger l ON l.call_id=e.business_key AND l.agent_id=e.agent_id
+                WHERE c.agent_id=%s AND c.kind='usage'
+                GROUP BY c.last_no,c.contiguous_acked
+                """,
+                (agent,),
+            ).fetchone()
+        return current == (2, 2, 2), current
+
+    poll_until(
+        settled,
+        timeout=45,
+        interval=0.2,
+        what="two Native checkpoint calls acked by the usage worker",
+    )
 
 
 def _assert_quote(message: str, key: str, seq: str) -> None:

@@ -147,6 +147,33 @@ other processes even if their producers exited without signalling.
   occurrence time and available slots. A receipt from a different cluster
   remains pending for its ledger owner.
 
+### Runtime timeline seals
+
+With the timeline stream active and the usage receipt expansion applied, Native
+checkpoints seal their metered calls and the External record owner seals the
+staged reports for its verified session. Each usage effect names the original
+ledger key and a private receipt or recovery locator. An External turn records
+its original process generation and call locator when it starts. A terminal
+report can fulfill that locator once, with the exact frozen booking from the
+canonical usage emitter. A Native call with a provider request ID can stay
+pending until its original ledger row is available. A Native call whose original
+identity is unavailable records missing evidence. Explicit call attribution is
+bound to the admitted agent. Report completeness and fault status accompany the
+private snapshot.
+
+The Host's usage worker reads the original ledger owner before attempting a
+write and again before acknowledging an effect. The same business key and
+semantically equivalent original price snapshot are required. Repricing a
+previously unpriced row follows the existing repricing policy. The worker has
+its own connection pools and ordered cursor. Later receipts can be reconciled
+while an evidence gap holds the contiguous acknowledgement waterline. Public
+history, publication, and usage advance independently.
+
+The runner-only receipt table stores the ledger payload and source identities.
+It has no field for messages, media, or tool results. The forward migration is
+optional at startup. Until it is applied, the existing live receipt and direct
+usage paths continue to own accounting.
+
 ### Recover a receipt logged during a storage failure
 
 `submit` returns `staged` after durable admission or `fallback_logged` if a
@@ -189,3 +216,12 @@ LLM usage is attributed to agents. The independent
 selects IDs, windows, and birth ancestry. `base/telemetry/metrics/usage.py` owns its
 read-only aggregation over the ledger, for any window or from its first report. Threshold
 notifications leave convergence, preservation, and handoff to the agent.
+
+
+### Sealed runtime usage recovery
+
+External recording associates each live turn with its provider turn ID, accepted-input wire ID, or exact provider record position. B4 stores a witness from the confirmed parent range and seals a receipt only when that witness is within the cut for the same session and process generation. The usage consumer reads the witnessed bytes through the original binding, checks their B4 digests, and parses provider metering there. Native recovery reads the exact checkpoint and matches the original lease, turn and business key. Both recovery paths use the price contract captured when the original call was recorded.
+
+The first pending receipt anchors recovery of the whole external turn. Once the cut proves the terminal record, the consumer freezes all witnessed accounting units with their original numbered business keys and opening snapshot. It registers newly discovered receipts and effects in the same transaction that resolves the first receipt. Each effect then uses the normal ledger writer and acknowledgement path. Claude Code reports one aggregate accounting unit even when its turn contains several model calls.
+
+The usage consumer freezes recovered evidence before calling the ledger owner. Closed sources without sufficient evidence resolve to `missing_evidence` and leave a gap in the contiguous usage watermark. An open range can acquire further verified evidence. A rejected writer never hands accounting to the compatibility receipt queue.

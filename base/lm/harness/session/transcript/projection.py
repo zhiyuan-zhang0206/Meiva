@@ -194,7 +194,8 @@ class Projector:
             self._fed += 1
             self._dispatch(entry)
         self._release(everything=release_held)
-        return self._out.freeze()
+        active = self._current or _IMPLICIT_TURN
+        return replace(self._out.freeze(), active_turn=None if active in self._closed else active)
 
     def _release(self, *, everything: bool) -> None:
         for call_id, orphaned in list(self._orphans.items()):

@@ -147,3 +147,4 @@ class Projection:
     turns_closed: tuple[TurnClosed, ...] = ()
     anomalies: tuple[AnomalyReport, ...] = ()
     usage: tuple[MessageUsage, ...] = ()
+    active_turn: str | None = None

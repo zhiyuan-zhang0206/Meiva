@@ -91,6 +91,10 @@ def timeline_id(source: str, entity: str) -> UUID:
     return uuid5(NAMESPACE_URL, f"meiva:runtime:{source}:{entity}")
 
 
+def external_input_turn_id(origin: str, generation: int, input_key: str) -> UUID:
+    return timeline_id(origin, f"input/{generation}/{input_key}")
+
+
 def item_kind(item: TimelineItem) -> RuntimeEventKind | None:
     return _ITEM_KINDS.get(item.kind)
 

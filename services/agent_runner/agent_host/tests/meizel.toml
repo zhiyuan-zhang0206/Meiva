@@ -1,4 +1,4 @@
-exports = ["host_policy.py", "lifecycle", "runtime", "table_faults.py"]
+exports = ["host_policy.py", "lifecycle", "runtime", "runtime_timeline_fixture.py", "table_faults.py"]
 
 [uses]
 "agent_host" = ["host_policy.py", "runtime"]
