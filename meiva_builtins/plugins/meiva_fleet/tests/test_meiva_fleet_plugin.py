@@ -10,7 +10,7 @@ import pytest
 
 import meiva
 import meiva.agents
-from agent.graph.prompt.system_prompt import build_system_prompt
+from agent.preparation.prompt.system_prompt import build_system_prompt
 from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices
 from base.packages.plugin_providers import build_model_catalog

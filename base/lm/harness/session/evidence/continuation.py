@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, get_args
@@ -11,9 +12,13 @@ from base.lm.harness.session.evidence.model import InputAttempt, PersistedUndeli
 
 
 def continuation_key(originals: tuple[PersistedUndelivered, ...]) -> str:
+    return continuation_key_from_attempts(item.attempt.attempt_id for item in originals)
+
+
+def continuation_key_from_attempts(attempt_ids: Iterable[str]) -> str:
     digest = hashlib.sha256()
-    for item in originals:
-        raw = item.attempt.attempt_id.encode()
+    for attempt_id in attempt_ids:
+        raw = attempt_id.encode()
         digest.update(len(raw).to_bytes(8, "big"))
         digest.update(raw)
     return f"reconciled-resume-{digest.hexdigest()}"

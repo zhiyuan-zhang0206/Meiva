@@ -244,6 +244,7 @@ def install(
     report: Reporter | None = None,
     *,
     face_mode: FaceMode = FaceMode.SURFACE,
+    guard_surface: bool = False,
     config_images: PluginConfigImages,
     sampling: SamplingPolicyOwner,
     **options: Unpack[InstallOptions],
@@ -261,7 +262,8 @@ def install(
     setattr(meiva_module(), SLOT, LOADING)
     build = Build()
     admitted: list[tuple[str, PluginContributions]] = []
-    external_boundary = ExternalImportBoundary() if face_mode is FaceMode.EXTERNAL else None
+    graph_free = face_mode is FaceMode.EXTERNAL or guard_surface
+    external_boundary = ExternalImportBoundary() if graph_free else None
     disabled = list(options.get("disabled_entries", ()))
     try:
         if disabled:
@@ -286,6 +288,7 @@ def install(
                 PluginFlagError,
                 plugin_errors.SchemaDriftError,
                 plugin_errors.InvalidConfigData,
+                ExternalPreparationUnavailableError,
             ) as exc:
                 partial = build.undo[mark:]
                 del build.undo[mark:]
@@ -302,9 +305,7 @@ def install(
         metered = metering.install(
             sampling,
             clients=clients,
-            surface=metering.read_surface(
-                meiva_module(), resolve_properties=face_mode is not FaceMode.EXTERNAL
-            ),
+            surface=metering.read_surface(meiva_module(), resolve_properties=not graph_free),
         )
         build.undo.append(MeteringAdded(metered))
     except BaseException as exc:

@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from types import MappingProxyType
 from typing import Literal
 
@@ -37,6 +38,8 @@ class PreparationHook:
     settle: Callable[[HookState, int, tuple[HookCallPlan, ...], HookPayload], HookUpdate] | None = (
         None
     )
+
+    apply_effect: Callable[[Path, str], None] | None = None
 
     def __post_init__(self) -> None:
         if not self.name or self.schema_version < 1:

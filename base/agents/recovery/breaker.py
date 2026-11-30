@@ -12,13 +12,14 @@ from datetime import datetime
 from typing import Final, LiteralString
 
 import psycopg
+from psycopg.rows import class_row
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from base.agents.incarnation.write_lease import runtime_write_is_current
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.harness_input_key import HANDBACK_COUNT_FIELD
 from base.db.protocols import AsyncConnectionLike, AsyncCursor, AsyncPool
-from base.db.rows import aquery_one
 from base.db.transaction import async_write_transaction
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
@@ -42,7 +43,14 @@ PERMANENT_REJECT_REASON_BILLING: Final = "billing"
 # the agent's `harness_turn_stall_seconds`.
 HALT_REASON_QUOTA_EXHAUSTED: Final = "quota_exhausted"
 HALT_REASON_TURN_STALLED: Final = "turn_stalled"
-HARNESS_HALT_REASONS: Final = (HALT_REASON_QUOTA_EXHAUSTED, HALT_REASON_TURN_STALLED)
+HALT_REASON_HARNESS_AUTH: Final = "harness_authentication"
+HALT_REASON_PREPARATION_IMPORT: Final = "preparation_import_required"
+HARNESS_HALT_REASONS: Final = (
+    HALT_REASON_QUOTA_EXHAUSTED,
+    HALT_REASON_TURN_STALLED,
+    HALT_REASON_HARNESS_AUTH,
+    HALT_REASON_PREPARATION_IMPORT,
+)
 
 _COUNT_REJECTED_TURN: LiteralString = (
     "UPDATE agents_meta SET permanent_reject_streak = permanent_reject_streak + 1, "
@@ -69,9 +77,11 @@ class _StreakRow:
 
 
 async def _record_halt_rows(
-    conn: psycopg.AsyncConnection, agent_id: int, reason: str, *, missing_context: str
+    conn: AsyncConnectionLike, agent_id: int, reason: str, *, missing_context: str
 ) -> _StreakRow:
-    row = await aquery_one(conn, _StreakRow, _COUNT_REJECTED_TURN, (reason, agent_id))
+    async with conn.cursor(row_factory=class_row(_StreakRow)) as cur:
+        _ = await cur.execute(_COUNT_REJECTED_TURN, (reason, agent_id))
+        row = await cur.fetchone()
     if row is None:
         raise RuntimeError(f"agent {agent_id} disappeared while {missing_context}")
     await conn.execute(_HOLD_PRE_HALT_INBOUNDS, (row.recovery_halted_at, agent_id))
@@ -118,7 +128,7 @@ async def record_permanent_reject_turn(
 # caller's transaction (the one that requeues the turn's rows, so the rows are never pending on an
 # agent that is not halted). The same streak as a permanent rejection, and the same way out: a fresh
 # chat or an operator restart (`admit_pending_wake`), then a completed turn. No wake window is written.
-async def record_harness_halt(conn: psycopg.AsyncConnection, agent_id: int, reason: str) -> None:
+async def record_harness_halt(conn: AsyncConnectionLike, agent_id: int, reason: str) -> None:
     if reason not in HARNESS_HALT_REASONS:
         raise ValueError(f"unknown harness halt reason {reason!r}")
     _ = await _record_halt_rows(
@@ -189,14 +199,16 @@ FRESH_RECOVERY_CHAT: LiteralString = (
 
 # meiva:note
 # Correlated against the unaliased agents_meta row. NULL refuses the wake;
-# FALSE admits without touching the halt; TRUE admits a fresh chat and clears
-# the halt. A claimed command must be settled even when the owner has halted.
+# FALSE admits without touching the halt. TRUE admits a fresh chat. An
+# authentication halt also needs its original isolation and a verified credential revision.
+# A claimed command must be settled even when the owner has halted.
 # A pending command needs operator intent: the claim itself cannot precede admission.
 PENDING_WAKE_RETRIES_HALT: LiteralString = (
     f"CASE WHEN {RECOVERY_BREAKER_CLEAR} OR EXISTS ("  # noqa: S608
     "SELECT 1 FROM inbound_messages m WHERE m.agent_id=agents_meta.id "
     "AND m.kind IN ('restart','terminate') "
     f"AND (m.status='claimed' OR (m.status='pending' AND {OPERATOR_RECOVERY_SOURCE}))) THEN FALSE "
+    f"WHEN agents_meta.last_permanent_reject_reason = '{HALT_REASON_PREPARATION_IMPORT}' THEN NULL "
     "WHEN EXISTS (SELECT 1 FROM inbound_messages m WHERE m.agent_id=agents_meta.id "
     f"AND m.status='pending' AND m.kind='chat' AND {FRESH_RECOVERY_CHAT}) THEN TRUE END"
 )
@@ -230,26 +242,71 @@ async def admit_pending_wake_locked(conn: AsyncConnectionLike, agent_id: int) ->
 # meiva:note
 # The streak, reason, cutoff and breaker-owned until-human window leave together.
 # The stranded-wake cooldown belongs to another writer and survives this reset.
+# Authentication clears with the exact verified retirement receipt under the owner's lock.
 _CLEAR_PERMANENT_REJECT_HALT: LiteralString = (
     "UPDATE agents_meta SET permanent_reject_streak = 0, "
     "last_permanent_reject_reason = NULL, recovery_halted_at = NULL, "
     "wake_suppressed_until = CASE WHEN wake_suppress_reason = %s THEN NULL "
     "ELSE wake_suppressed_until END, "
     "wake_suppress_reason = CASE WHEN wake_suppress_reason = %s THEN NULL "
-    "ELSE wake_suppress_reason END "
-    "WHERE id = %s"
+    "ELSE wake_suppress_reason END"
+)
+_CLEAR_RETRYABLE_HALT: LiteralString = (
+    _CLEAR_PERMANENT_REJECT_HALT
+    + " WHERE id = %s AND last_permanent_reject_reason IS DISTINCT FROM %s"
 )
 
 
 async def clear_permanent_reject_halt(cur: AsyncCursor[tuple[object, ...]], agent_id: int) -> None:
     await cur.execute(
-        _CLEAR_PERMANENT_REJECT_HALT,
-        (SUPPRESS_REASON_PERMANENT_REJECT, SUPPRESS_REASON_PERMANENT_REJECT, agent_id),
+        _CLEAR_RETRYABLE_HALT,
+        (
+            SUPPRESS_REASON_PERMANENT_REJECT,
+            SUPPRESS_REASON_PERMANENT_REJECT,
+            agent_id,
+            HALT_REASON_HARNESS_AUTH,
+        ),
     )
 
 
 def clear_permanent_reject_halt_sync(cur: psycopg.Cursor, agent_id: int) -> None:
     cur.execute(
-        _CLEAR_PERMANENT_REJECT_HALT,
-        (SUPPRESS_REASON_PERMANENT_REJECT, SUPPRESS_REASON_PERMANENT_REJECT, agent_id),
+        _CLEAR_RETRYABLE_HALT,
+        (
+            SUPPRESS_REASON_PERMANENT_REJECT,
+            SUPPRESS_REASON_PERMANENT_REJECT,
+            agent_id,
+            HALT_REASON_HARNESS_AUTH,
+        ),
     )
+
+
+async def clear_preparation_import_halt(conn: AsyncConnectionLike, agent_id: int) -> None:
+    _ = await conn.execute(
+        _CLEAR_PERMANENT_REJECT_HALT + " WHERE id = %s AND last_permanent_reject_reason = %s",
+        (
+            SUPPRESS_REASON_PERMANENT_REJECT,
+            SUPPRESS_REASON_PERMANENT_REJECT,
+            agent_id,
+            HALT_REASON_PREPARATION_IMPORT,
+        ),
+    )
+
+
+async def clear_verified_harness_auth_halt(
+    conn: AsyncConnectionLike, agent_id: int, *, revision: str, expected_retirement: object
+) -> bool:
+    changed = await conn.execute(
+        _CLEAR_PERMANENT_REJECT_HALT + ", harness_auth_retirement = harness_auth_retirement || "
+        "jsonb_build_object('resumed_credential_revision',%s::text) WHERE id=%s "
+        "AND last_permanent_reject_reason=%s AND harness_auth_retirement=%s::jsonb",
+        (
+            SUPPRESS_REASON_PERMANENT_REJECT,
+            SUPPRESS_REASON_PERMANENT_REJECT,
+            revision,
+            agent_id,
+            HALT_REASON_HARNESS_AUTH,
+            Jsonb(expected_retirement),
+        ),
+    )
+    return changed.rowcount == 1

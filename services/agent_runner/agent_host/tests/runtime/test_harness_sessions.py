@@ -297,9 +297,12 @@ async def test_a_closed_session_records_its_exit_code(tmp_path: Path, exit_code:
         await owner.aclose()
 
 
-async def test_a_failed_close_records_nothing(tmp_path: Path) -> None:
+@pytest.mark.parametrize("exit_code", [None, 9])
+async def test_a_failed_close_records_its_observed_exit(
+    tmp_path: Path, exit_code: int | None
+) -> None:
     recorder = ExitRecorder()
-    engine = ClosingEngine(RuntimeError("CLI transport did not close"), exit_code=9)
+    engine = ClosingEngine(RuntimeError("CLI transport did not close"), exit_code=exit_code)
     owner = HarnessSessions(RegistrationStore(tmp_path), record_exit=recorder, clock=system_clock())
     await owner.start()
     try:
@@ -308,7 +311,7 @@ async def test_a_failed_close_records_nothing(tmp_path: Path) -> None:
         engine.release.set()
         with pytest.raises(RuntimeError, match="did not close"):
             await owner.join(42)
-        assert recorder.writes == []
+        assert recorder.writes == ([] if exit_code is None else [(42, exit_code)])
     finally:
         engine.release.set()
         await owner.aclose()

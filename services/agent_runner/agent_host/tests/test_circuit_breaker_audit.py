@@ -6,7 +6,7 @@ import psycopg
 from psycopg import sql
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.llm_errors import FatalProviderError
+from agent.llm.errors import FatalProviderError
 from agent.state import CircuitState
 from agent.turn.runloop import handle_fatal_llm_error
 from base.agents.context import MeivaContext

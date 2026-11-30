@@ -34,4 +34,4 @@ def reconcile_inputs(
     if path is None:
         return None
     rows = read_jsonl_rows(path)
-    return {key: judge(rows, key) for key in keys}
+    return {key: judge(rows, key, session_id=session_id) for key in keys}

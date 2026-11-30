@@ -1,6 +1,9 @@
 import pytest
 
-from agent.startup.permission_notice import PermissionNotice, permission_notice
+from agent.preparation.desktop_permissions.permission_notice import (
+    PermissionNotice,
+    permission_notice,
+)
 
 
 def test_one_fault_keeps_its_own_headline_and_diagnostic() -> None:

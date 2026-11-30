@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from os import DirEntry, scandir
 from pathlib import Path
 
-from agent.graph.hooks.user_delivery import capture_keyed_items
-from agent.graph.llm_stream.harness_overlay import LiveOverlay
+from agent.llm.user_delivery import capture_keyed_items
+from agent.runtime.external.harness_overlay import LiveOverlay
 from base.agents.context import MeivaContext
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use

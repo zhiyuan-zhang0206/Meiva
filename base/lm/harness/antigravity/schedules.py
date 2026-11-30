@@ -189,9 +189,15 @@ class Schedules:
             updated.append(replace(timer, waited=True) if timer.armed else timer)
         return replace(self, timers=tuple(updated))
 
-    def on_input(self, turn_id: str, *, monotonic_now: float) -> Schedules:
+    @property
+    def timer_ids(self) -> frozenset[str]:
+        return frozenset(timer.tool_use_id for timer in self.timers)
+
+    def on_input(
+        self, turn_id: str, *, monotonic_now: float, prior_timers: frozenset[str] | None = None
+    ) -> Schedules:
         return self._prune_on_activity(
-            turn_id, monotonic_now=monotonic_now, drop_any_conditional=True
+            turn_id, monotonic_now=monotonic_now, drop_any_conditional=True, eligible=prior_timers
         )
 
     def on_wakeup(self, turn_id: str, *, monotonic_now: float) -> Schedules:
@@ -370,12 +376,15 @@ class Schedules:
         monotonic_now: float,
         drop_armed_conditional: bool = False,
         drop_any_conditional: bool = False,
+        eligible: frozenset[str] | None = None,
     ) -> Schedules:
         if not self.timers:
             return self
         kept: list[ActiveTimer] = []
         for timer in self.timers:
-            if timer.turn_id != turn_id:
+            if timer.turn_id != turn_id or (
+                eligible is not None and timer.tool_use_id not in eligible
+            ):
                 kept.append(timer)
                 continue
             if timer.armed and monotonic_now >= timer.due_monotonic:

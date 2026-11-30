@@ -15,8 +15,8 @@ from base.agents.context import MeivaContext
 from base.events.live.publisher import AgentEventPublisher
 from base.events.live.tests.rng import seeded_auth_retry
 from base.native_process.runtime_incarnation import RuntimeIncarnation
+from services.agent_runner.agent_host.lifecycle import context_driver as driver
 
-from ...invocation import driver
 from ...runtime import TurnOutcome
 
 

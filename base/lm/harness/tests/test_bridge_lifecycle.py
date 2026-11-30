@@ -17,6 +17,8 @@ from base.lm.harness import (
     Handoff,
     HarnessBridge,
     HarnessClosedError,
+    HarnessInput,
+    HarnessNotDeliveredError,
     HarnessTurnFaultedError,
 )
 from base.lm.harness.base_session import SessionBinding
@@ -441,6 +443,55 @@ async def test_claude_synthetic_auth_failure_retires_subprocess_and_next_turn_re
         assert len(sdk.clients) == 2, "next wake must spawn a fresh claude subprocess"
         assert sdk.clients[1].options.resume == "session-1"
     finally:
+        await bridge.close()
+
+
+async def test_auth_observation_holds_submit_until_the_retirement_owner_acts(
+    tmp_path: Path,
+) -> None:
+    sdk = FakeSDK(
+        [
+            [Finish(ResultMessage(subtype="success", is_error=True, api_error_status=401))],
+            [Say("replacement must stay unused")],
+        ]
+    )
+
+    def new_session(_handle: str) -> ClaudeSession:
+        return ClaudeSession(
+            BridgeConfig(cwd=tmp_path),
+            environ={},
+            sdk=sdk,
+            probe=ScriptedProbe(),
+            binding=SessionBinding(),
+            clock=system_clock(),
+        )
+
+    bridge = HarnessBridge(
+        Harness.CLAUDE_CODE,
+        7,
+        new_session,
+        timestamp_prefix=lambda: "",
+        registration_ttl_seconds=3600,
+        clock=system_clock(),
+        handle_rng=SecureRandom(random.SystemRandom()),
+        controller_pid=os.getpid(),
+    )
+    subscription = await bridge.subscribe()
+    try:
+        await bridge.deliver([HarnessInput.of("original", "original input")])
+        await until(lambda: bridge.auth_retirement_pending)
+        with pytest.raises(HarnessNotDeliveredError, match="authentication failed"):
+            await bridge.deliver(
+                [HarnessInput.of("later", "late input while retirement is pending")]
+            )
+        successor = await bridge.subscribe()
+        successor.close()
+        assert len(sdk.clients) == 1
+        assert len(sdk.clients[0].queries) == 1
+        assert not sdk.clients[0].disconnected
+    finally:
+        subscription.close()
+        await bridge.retire("retirement owner committed")
         await bridge.close()
 
 

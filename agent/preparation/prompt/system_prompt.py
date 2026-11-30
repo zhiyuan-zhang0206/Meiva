@@ -4,7 +4,6 @@ import hashlib
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from agent.hooks.history_dump import workspace_section_hint
 from base.agents.to_user import DOCUMENT_FILENAME, ONGOING_FILENAME
 from base.api_contracts.agent_contract import Harness
 from base.host.env.agent_slices import AgentSlices
@@ -24,6 +23,7 @@ from .conversation import (
     harness_user_reply_section,
     user_reply_section,
 )
+from .history_dump_hint import workspace_section_hint
 from .live import (
     SectionInputs,
     effective_sdk_expand,

@@ -1,0 +1,8 @@
+exports = ["failure_shapes.py"]
+
+[uses]
+"__init__.py" = ["failure_shapes.py"]
+
+[purity]
+"__init__.py" = { mode = "off", why = "the shell orders a hosted invocation's task group and event publisher awaits using the pure exception decision in failure_shapes.py" }
+"failure_shapes.py" = "strict"

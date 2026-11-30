@@ -15,10 +15,10 @@ from typing import TypedDict
 import httpx
 import pytest
 
-from agent.graph.prompt.capabilities import recall_candidates
-from agent.graph.prompt.skill_selection import SkillView
 from agent.graph.recall.skill_recall import recall_skills
 from agent.messages import InboundTimes, inbound_message
+from agent.preparation.prompt.capabilities import recall_candidates
+from agent.preparation.prompt.skill_selection import SkillView
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.config.tests.configuration import defaults
 from base.host.boundary.json_values import is_object_dict

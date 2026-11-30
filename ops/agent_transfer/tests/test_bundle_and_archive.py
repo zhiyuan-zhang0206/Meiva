@@ -16,6 +16,7 @@ import pytest
 from base import paths
 from ops.agent_transfer.archive_io import (
     extract_verified_workspace,
+    import_preparation_journal,
     pack_workspace,
     preflight_workspace_budget,
     prepare_target_workspace,
@@ -32,6 +33,7 @@ from ops.agent_transfer.budget import (
 from ops.agent_transfer.bundle_plan import (
     SYMLINK_NORMALIZED_MODE,
     decode_bundle,
+    encode_bundle,
     validate_relpath,
     verify_disk_snapshot,
 )
@@ -394,3 +396,42 @@ def test_the_refusal_names_the_settings_that_move_the_ceilings() -> None:
     assert (
         f"settings.transfer.max_workspace_bytes ({config.field_alias('max_workspace_bytes')})"
     ) == WORKSPACE_TRANSFER_BYTES_SETTING
+
+
+def test_preparation_journal_round_trips_inside_sealed_transfer(tmp_path: Path) -> None:
+    source_home = tmp_path / "source"
+    target_home = tmp_path / "target"
+    source = paths.external_preparation_journal_dir(home=source_home) / "7"
+    target = paths.external_preparation_journal_dir(home=target_home) / "7"
+    records = {
+        Path("0") / ("a" * 64 + ".json"): b'{"activation":"verified"}',
+        Path("0") / ("b" * 64 + ".json"): b'{"phase":"dispatching"}',
+        Path("1") / ("c" * 64 + ".json"): b'{"confirmed":true}',
+    }
+    for relative, content in records.items():
+        path = source / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _ = path.write_bytes(content)
+    stale = target / "1" / ("d" * 64 + ".json")
+    stale.parent.mkdir(parents=True)
+    _ = stale.write_bytes(b"old-target-data")
+    manifest, bundle = pack_workspace(
+        home=source_home,
+        agent_id=7,
+        transfer_id="12" * 16,
+        source_machine="source",
+        killed_shell_sessions=[],
+        limits=_ROOMY_LIMITS,
+    )
+    assert len(manifest.preparation_journal) == 3
+    decoded, tar_bytes = decode_bundle(
+        bundle, expected_agent_id=7, expected_transfer_id="12" * 16, limits=_ROOMY_LIMITS
+    )
+    corrupted = decoded.preparation_journal[0].model_copy(update={"sha256": "0" * 64})
+    wrong = decoded.model_copy(update={"preparation_journal": [corrupted]})
+    with pytest.raises(WorkspaceTransferCorruptError, match="journal digest"):
+        _ = encode_bundle(wrong, tar_bytes, limits=_ROOMY_LIMITS)
+    for _ in range(2):
+        import_preparation_journal(target_home, decoded)
+    assert not stale.exists()
+    assert {p.relative_to(target): p.read_bytes() for p in target.rglob("*.json")} == records

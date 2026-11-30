@@ -174,6 +174,18 @@ class PsutilChildProbe:
             return
 
 
+def process_proven_gone(pid: int, started_at: float | None = None) -> bool:
+    try:
+        process = psutil.Process(pid)
+        return process.status() == psutil.STATUS_ZOMBIE or (
+            started_at is not None and process.create_time() != started_at
+        )
+    except psutil.NoSuchProcess:
+        return True
+    except psutil.Error:
+        return False
+
+
 def _command(process: psutil.Process) -> str:
     try:
         parts = process.cmdline()
@@ -409,7 +421,7 @@ class ProcessFamily:
         timeout: float,
         clock: WaitClock,
         poll_seconds: float,
-    ) -> None:
+    ) -> bool:
         self.observe_session(include_marked=include_marked)
         self.kill()
         deadline = clock.monotonic() + timeout
@@ -419,6 +431,7 @@ class ProcessFamily:
             remaining = self._remaining()
         if remaining:
             raise CloseResidueError(harness, agent_id, remaining, self._probe)
+        return self._started is not None
 
     def _remaining(self) -> dict[int, float | None]:
         return {pid: started for pid, started in self._known.items() if self._is_member(pid)}

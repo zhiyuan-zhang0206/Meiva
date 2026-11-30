@@ -12,8 +12,8 @@ from zoneinfo import ZoneInfo
 
 from langchain_core.messages import BaseMessage
 
-from agent.graph.prompt.context_notes import RANK_CLUSTER_MEMORY, RANK_TIMEZONE, timezone_note
-from agent.graph.prompt.note_text import timezone_text
+from agent.preparation.prompt.context_notes import RANK_CLUSTER_MEMORY, RANK_TIMEZONE, timezone_note
+from agent.preparation.prompt.note_text import timezone_text
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.kwargs import NoteTag

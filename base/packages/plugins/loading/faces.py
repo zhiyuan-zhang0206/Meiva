@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -86,11 +87,44 @@ class LoadedExtensions:
     config_images: PluginConfigImages
 
 
+def _load_selected_faces(
+    enabled: Sequence[tuple[str, Path]],
+    faces: tuple[str, ...],
+    *,
+    report: load_report.Reporter | None,
+    boundary: ExternalImportBoundary | None,
+    guard_surface: bool,
+) -> list[tuple[str, Path]]:
+    loaded: list[tuple[str, Path]] = []
+    for name, plugin_dir in enabled:
+        try:
+            with boundary.for_plugin(name) if boundary is not None else nullcontext():
+                pkg = pkg_of(plugin_dir)
+                if (
+                    safe_load_plugin_module(
+                        plugin_dir / f"{SURFACE_MODULE}.py", name=name, pkg=pkg, report=report
+                    )
+                    is None
+                ):
+                    continue
+                for face in faces[1:]:
+                    _load_face(name, plugin_dir, pkg=pkg, module=face, report=report)
+        except ExternalPreparationUnavailableError as exc:
+            if not guard_surface:
+                raise
+            load_report.reporter(report)(name, exc)
+            continue
+        loaded.append((name, plugin_dir))
+
+    return loaded
+
+
 def import_faces(
     *,
     mode: FaceMode = FaceMode.NATIVE,
     report: load_report.Reporter | None = None,
     validate_state: StateGate | None = None,
+    guard_surface: bool = False,
     home: Path,
 ) -> LoadedExtensions:
     """Load only the faces allowed by the selected execution mode.
@@ -101,8 +135,10 @@ def import_faces(
     mode = FaceMode(mode)
     faces = _FACES[mode]
     config_images = DiskPluginConfigImages(home.resolve())
-    boundary = ExternalImportBoundary() if mode is FaceMode.EXTERNAL else None
-    strict = _external_report(report) if boundary is not None else None
+    if guard_surface and mode is not FaceMode.SURFACE:
+        raise ValueError("guard_surface applies to the shared SDK surface")
+    boundary = ExternalImportBoundary() if mode is FaceMode.EXTERNAL or guard_surface else None
+    strict = _external_report(report) if mode is FaceMode.EXTERNAL else None
     discovered, config = discovered_and_config(report, home=home, enabled_missing=strict)
     if strict is not None:
         report = strict
@@ -114,25 +150,16 @@ def import_faces(
         for name, plugin_dir in enabled:
             _require_external_face(name, plugin_dir)
 
-    for name, plugin_dir in enabled:
-        with boundary.for_plugin(name) if boundary is not None else nullcontext():
-            pkg = pkg_of(plugin_dir)
-            if (
-                safe_load_plugin_module(
-                    plugin_dir / f"{SURFACE_MODULE}.py", name=name, pkg=pkg, report=report
-                )
-                is None
-            ):
-                continue
-            for face in faces[1:]:
-                _load_face(name, plugin_dir, pkg=pkg, module=face, report=report)
+    loaded = _load_selected_faces(
+        enabled, faces, report=report, boundary=boundary, guard_surface=guard_surface
+    )
 
     registry = build_registry(
         faces,
         report,
         validate_state=validate_state,
         home=home,
-        plugin_dirs=enabled if boundary is not None else None,
+        plugin_dirs=loaded if boundary is not None else None,
         external_boundary=boundary,
     )
     return LoadedExtensions(config, registry, config_images)

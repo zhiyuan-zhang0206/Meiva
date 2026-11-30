@@ -6,8 +6,8 @@ from pathlib import Path
 
 import psycopg
 
-from agent.graph.claim.harness_read_sink import ReadTimelineSink
 from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.harness_read_sink import ReadTimelineSink
 from base.agents.context import MeivaContext
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock

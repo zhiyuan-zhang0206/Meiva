@@ -200,7 +200,7 @@ async def boot_agent_scope(
 
     from meiva.ui import ask
 
-    from .startup import notify_desktop_permissions_at_startup
+    from .preparation.desktop_permissions import notify_desktop_permissions_at_startup
 
     await notify_desktop_permissions_at_startup(home, ask=ask)
 

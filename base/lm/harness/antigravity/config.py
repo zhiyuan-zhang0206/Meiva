@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.antigravity.schedules import (
     BACKGROUND_REPLY_SECONDS,
     UNBOUNDED_SCHEDULE_SECONDS,
@@ -16,6 +18,21 @@ from base.lm.harness.antigravity.schedules import (
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 DEFAULT_MODEL = "gemini-4-argon-high"
 MINIMUM_ACP_VERSION = (1, 5, 14)
+
+
+def require_acp_version(initialized: dict[str, object]) -> None:
+    if initialized.get("protocolVersion") != 1:
+        raise RuntimeError("agy does not support ACP protocol version 1")
+    info = initialized.get("agentInfo")
+    version = info.get("version") if is_object_dict(info) else None
+    match = (
+        re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:\+.+)?", version) if isinstance(version, str) else None
+    )
+    if match is None or tuple(map(int, match.groups())) < MINIMUM_ACP_VERSION:
+        minimum = ".".join(map(str, MINIMUM_ACP_VERSION))
+        raise RuntimeError(
+            f"lossless ACP steering requires agy {minimum} or later, got {version!r}"
+        )
 
 
 def resolve_antigravity_cli_model(model: str, reasoning_effort: str | None = None) -> str:

@@ -13,8 +13,8 @@ from langchain_core.messages import AIMessageChunk, HumanMessage
 from agent.graph._callbacks import RedisStreamHandler
 from agent.graph.llm._stream import stream_llm
 from agent.graph.llm.tests.llm_support import ScriptedModel, end_turn_chunk, sink_publisher
-from agent.graph.llm_errors import LLMStreamStallTimeoutError, LLMStreamTruncatedError
 from agent.graph.llm_stream.stream import stream_message
+from agent.llm.errors import LLMStreamStallTimeoutError, LLMStreamTruncatedError
 from base.agents.observation.turn_progress import TurnProgress
 from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices

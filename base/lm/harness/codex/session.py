@@ -67,6 +67,8 @@ from base.lm.harness.events import (
     InterruptConfirmed,
     SessionFailed,
     SessionStarted,
+    StreamEnd,
+    StreamEndReason,
     TurnFaulted,
     TurnOrigin,
     TurnStarted,
@@ -288,11 +290,14 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             return
         self._persist_pending()
         self._closed = True
-        watched = watch_tree(self._probe, self._transport.pid)
+        pid = self._transport.pid
+        observable = pid is not None and self._probe.started_at(pid) is not None
+        watched = watch_tree(self._probe, pid)
         self._commands = OpenCommands()
         await self._close_tasks()
         await self._transport.close()
-        await settle_close(
+        self._exit_code = self._transport.returncode
+        settled = await settle_close(
             self._probe,
             watched,
             "codex",
@@ -300,7 +305,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             agent_id=self.agent_id,
             clock=self._clock,
         )
-        self._exit_code = self._transport.returncode
+        self._close_isolated = settled if observable else None
         self._finish_close(reason)
 
     @property
@@ -748,7 +753,20 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             return
         self._observed.clear()
         self._app_server_gone = True
-        self._emit(SessionFailed(error=f"app-server: {reason}"))
+        code = self._transport.returncode
+        category = (
+            self._transport.stream_end_reason
+            if isinstance(self._transport, StdioAppServer)
+            else StreamEndReason.UNKNOWN_EOF
+        )
+        if code not in (None, 0):
+            category = StreamEndReason.PROCESS_ERROR
+        self._emit(
+            SessionFailed(
+                f"app-server: {reason} (exit code: {code})",
+                StreamEnd(category, generation=self.generation, exit_code=code),
+            )
+        )
         self._fail_active(TransportClosedError(reason))
 
     def _turn_record(self, turn_id: str) -> TurnRecord:

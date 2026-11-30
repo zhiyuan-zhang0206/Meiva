@@ -22,7 +22,11 @@ from ops.agent_transfer.budget import (
     over_budget_error,
 )
 from ops.agent_transfer.errors import WorkspaceTransferCorruptError
-from ops.rpc_schemas.transfer import WorkspaceBundleManifest, WorkspaceManifestEntry
+from ops.agent_transfer.preparation_manifest import check_preparation_journal
+from ops.rpc_schemas.transfer import (
+    WorkspaceBundleManifest,
+    WorkspaceManifestEntry,
+)
 
 BUNDLE_MAGIC = b"MEIVA_WS_V1\n"
 # meiva:note
@@ -126,6 +130,7 @@ def encode_bundle(
     actual_sha = hashlib.sha256(tar_bytes).hexdigest()
     if len(tar_bytes) != manifest.tar_bytes or actual_sha != manifest.tar_sha256:
         raise WorkspaceTransferCorruptError("manifest tar digest or length does not match payload")
+    check_preparation_journal(manifest, limits=limits)
     manifest_bytes = manifest.model_dump_json().encode("utf-8")
     stream = BUNDLE_MAGIC + len(manifest_bytes).to_bytes(4, "big") + manifest_bytes + tar_bytes
     check_bundle_stream_size(len(stream), limits=limits)
@@ -163,6 +168,7 @@ def decode_bundle(
     files_count, total_bytes = check_workspace_limits(manifest.entries, limits=limits)
     if manifest.files_count != files_count or manifest.total_file_bytes != total_bytes:
         raise WorkspaceTransferCorruptError("workspace bundle summary counters are inconsistent")
+    check_preparation_journal(manifest, limits=limits)
     tar_bytes = bundle_bytes[manifest_end:]
     if len(tar_bytes) != manifest.tar_bytes:
         raise WorkspaceTransferCorruptError(

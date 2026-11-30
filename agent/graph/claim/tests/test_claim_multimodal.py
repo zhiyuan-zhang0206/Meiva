@@ -21,7 +21,7 @@ import pytest
 from langchain_core.messages import HumanMessage
 
 from agent.db import ClaimedInbound
-from agent.graph.claim._chat_inbound import build_chat_inbound
+from agent.preparation.chat_inbound import build_chat_inbound
 from base.agents.messages.kwargs import read_meiva_kwargs
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock import Clock

@@ -18,7 +18,11 @@ class PanelObservation(BaseModel):
 
 def prepare_reminder(payload: HookPayload, compact_version: int, facts: HookPayload) -> HookUpdate:
     state = MeivaToUserState.model_validate(payload)
-    if not state.panel_written:
+    observed_version = facts.get("panel_version")
+    new_write = isinstance(observed_version, str) and observed_version != payload.get(
+        "panel_version"
+    )
+    if not state.panel_written and not new_write:
         return HookUpdate()
     observation = PanelObservation.model_validate(facts)
     updated, note = panel_update(
@@ -34,6 +38,7 @@ def prepare_reminder(payload: HookPayload, compact_version: int, facts: HookPayl
             "panel_written": updated.panel_written,
             "last_seen_compact": updated.last_seen_compact,
             "reminded": reminded,
+            **({"panel_version": observed_version} if isinstance(observed_version, str) else {}),
         },
         note=note,
     )

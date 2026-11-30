@@ -129,6 +129,7 @@ def _run_probe(
             str(_PROBE),
             str(_REPO_ROOT),
             mode,
+            *(("guard",) if handle is not None else ()),
         ],
         cwd=_REPO_ROOT,
         env=env,
@@ -165,16 +166,6 @@ def _write_home_env(
     )
 
 
-def _seed_checkpoint(db_url: str, agent_id: int) -> None:
-    from langchain_core.runnables import RunnableConfig
-    from langgraph.checkpoint.base import empty_checkpoint
-    from langgraph.checkpoint.postgres import PostgresSaver
-
-    with PostgresSaver.from_conn_string(db_url) as saver:
-        cfg: RunnableConfig = {"configurable": {"thread_id": str(agent_id), "checkpoint_ns": ""}}
-        _ = saver.put(cfg, empty_checkpoint(), {}, {})
-
-
 def _setup_live_harness_home(
     tmp_path: Path,
     *,
@@ -193,7 +184,6 @@ def _setup_live_harness_home(
         database_gate=database_gate,
         machine=machine_identity,
     )
-    _seed_checkpoint(db_url, agent_id)
     home = tmp_path / f"home-{harness}"
     home.mkdir()
     handle = _handle()
@@ -228,6 +218,7 @@ def _setup_live_harness_home(
 
 
 def _assert_cold_attached(report: dict[str, Any]) -> None:
+    assert report["graph_modules"] == [] and report["graph_import_attempts"] == []
     assert (report["bound_before"], report["installed_at_import"], report["bound_after"]) == (
         False,
         False,

@@ -157,16 +157,6 @@ def _write_home_env(
     )
 
 
-def _seed_checkpoint(db_url: str, agent_id: int) -> None:
-    from langchain_core.runnables import RunnableConfig
-    from langgraph.checkpoint.base import empty_checkpoint
-    from langgraph.checkpoint.postgres import PostgresSaver
-
-    with PostgresSaver.from_conn_string(db_url) as saver:
-        cfg: RunnableConfig = {"configurable": {"thread_id": str(agent_id), "checkpoint_ns": ""}}
-        _ = saver.put(cfg, empty_checkpoint(), {}, {})
-
-
 def test_cold_harness_get_neighbors_without_depth_or_limit_attaches_and_reads_config_defaults(
     tmp_path: Path,
     db_conn: psycopg.Connection[Any],
@@ -184,7 +174,6 @@ def test_cold_harness_get_neighbors_without_depth_or_limit_attaches_and_reads_co
         database_gate=database_gate,
         machine=machine_identity,
     )
-    _seed_checkpoint(db_url, agent_id)
     peer_id = agent_id + 10
     home = tmp_path / "home"
     home.mkdir()

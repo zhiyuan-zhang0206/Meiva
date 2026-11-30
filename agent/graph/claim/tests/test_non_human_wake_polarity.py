@@ -12,8 +12,8 @@ from agent.graph.claim._dispatch import BatchState, resolve_non_human_wake
 from agent.graph.claim._routing import Routing
 from agent.graph.claim.node import claim_node_impl, settle_claimed_batch
 from agent.graph.claim.tests.claim_support import make_runtime, thread_config
-from agent.graph.claim.turn_stamp import persist_last_active
 from agent.messages import NoteTag
+from agent.runtime.turn_stamp import persist_last_active
 from agent.state import AgentState
 from base.agents.history.transcript_timeline.items import ReplyPolicy
 from base.agents.history.transcript_timeline.project import RecordProjector

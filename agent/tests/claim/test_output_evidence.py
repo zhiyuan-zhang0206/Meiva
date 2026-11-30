@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import zstandard
 
-from agent.graph.claim.harness_read_sink import recorded_output_keys_in_file
+from agent.runtime.external.harness_read_sink import recorded_output_keys_in_file
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.antigravity.reconciliation.output_evidence import (
     AgySegmentReceipt,

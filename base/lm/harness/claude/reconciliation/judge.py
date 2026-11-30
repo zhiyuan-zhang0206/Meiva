@@ -18,9 +18,15 @@ from base.lm.harness.delivery import Reconciliation
 # deliver it (observed on CLI 2.1.301), so it proves nothing and the answer for such an input is
 # NOT_FOUND. The transcript format is the CLI's own, not a published interface.
 # meiva:link base/lm/harness/claude/docs/claude.md
-def judge(rows: Iterable[Mapping[str, object]], key: str) -> Reconciliation:
+def judge(
+    rows: Iterable[Mapping[str, object]], key: str, *, session_id: str | None = None
+) -> Reconciliation:
     wanted = key_uuid(key)
     for row in rows:
+        if row.get("isSidechain") is True or (
+            session_id is not None and row.get("sessionId", session_id) != session_id
+        ):
+            continue
         if row.get("type") == "user" and row.get("uuid") == wanted:
             return Reconciliation.IN_CONTEXT
         attachment = row.get("attachment")

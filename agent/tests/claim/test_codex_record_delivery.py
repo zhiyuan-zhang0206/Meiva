@@ -29,7 +29,7 @@ from agent.graph.claim.tests.harness_support import (
     row_status,
     runtime,
 )
-from agent.graph.llm_errors import FatalLLMStreamError
+from agent.llm.errors import FatalLLMStreamError
 from agent.ownership.tests.ownership_support import agent_row
 from agent.state import AgentState
 from base.agents.context import HostedTurnResources, MeivaContext

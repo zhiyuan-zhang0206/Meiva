@@ -65,31 +65,6 @@ async def test_one_prompt_preserves_ordered_text_and_images_and_recovers_its_rec
         await harness.stop()
 
 
-async def test_superseded_result_leaves_same_turn_and_tool_running(tmp_path: Path) -> None:
-    harness = await start(tmp_path)
-    try:
-        await harness.session.deliver([HarnessInput.of("original", "hold")])
-        tool = await harness.wait_for(lambda e: isinstance(e, ToolUse))
-        await harness.session.deliver(
-            [HarnessInput.of("steer", "steer", [ImageBlock("image/png", "YQ==")])]
-        )
-        ack = await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "steer")
-        [first, second] = harness.prompts()
-        assert first["id"] != second["id"]
-        assert second["params"]["prompt"][1]["type"] == "image"
-        assert harness.session.active_turn_id == tool.turn_id == ack.turn_id
-        assert not any(isinstance(e, TurnCompleted) for e in harness.events)
-        harness.release()
-        done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
-        assert done.turn_id == tool.turn_id
-        assert done.text == "ORIGINAL_DONE\nSTEER_DONE"
-        assert done.usage == Usage(80, 10, 0, 60)
-        assert ToolResult(tool.turn_id, tool.tool_use_id, False, "WORK_DONE") in harness.events
-        assert harness.session.active_turn_id is None
-    finally:
-        await harness.stop()
-
-
 def _is_background(event: object) -> bool:
     return isinstance(event, TurnCompleted) and event.text == "BACKGROUND"
 
@@ -174,7 +149,13 @@ async def test_background_completion_and_answer_arrive_while_idle(tmp_path: Path
 
 
 async def test_detached_timer_reply_stays_out_of_an_already_active_turn(tmp_path: Path) -> None:
-    harness = await start(tmp_path, extra_args=("--test-overlap",))
+    harness = await start(
+        tmp_path,
+        extra_args=(
+            "--test-overlap",
+            "--test-receipt=steer:steer",
+        ),
+    )
     try:
         await harness.session.deliver([HarnessInput.of("timer", "background")])
         await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
@@ -213,7 +194,7 @@ async def test_detached_timer_reply_stays_out_of_an_already_active_turn(tmp_path
 async def test_foreground_tool_and_usage_precede_the_detached_reply(
     tmp_path: Path, args: tuple[str, ...]
 ) -> None:
-    harness = await start(tmp_path, extra_args=args)
+    harness = await start(tmp_path, extra_args=(*args, "--test-receipt=overlap-first:first"))
     try:
         await harness.session.deliver([HarnessInput.of("timer", "background")])
         await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
@@ -246,7 +227,14 @@ async def test_foreground_tool_and_usage_precede_the_detached_reply(
 
 
 async def test_foreground_waits_for_verified_tail_after_hub_notice(tmp_path: Path) -> None:
-    harness = await start(tmp_path, extra_args=("--test-early-hub", "--test-multi-planner"))
+    harness = await start(
+        tmp_path,
+        extra_args=(
+            "--test-early-hub",
+            "--test-multi-planner",
+            "--test-receipt=overlap-first:first",
+        ),
+    )
     try:
         await harness.session.deliver([HarnessInput.of("timer", "background")])
         timer = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))

@@ -5,8 +5,8 @@ from collections.abc import Iterator
 
 import pytest
 
-from agent.graph.prompt.live import SectionInputs, read_live_sdk
-from agent.graph.prompt.system_prompt import sdk_expand_section
+from agent.preparation.prompt.live import SectionInputs, read_live_sdk
+from agent.preparation.prompt.system_prompt import sdk_expand_section
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
 from base.config import FIELD_INFOS
 from base.config.service_read import ConfigAuthority

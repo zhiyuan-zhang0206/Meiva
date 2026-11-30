@@ -268,7 +268,7 @@ def _selected_skill_targets(wanted: list[str], loaded: list[Skill]) -> set[str]:
 # meiva:note
 # Keep explicit commands plus skill commands selected as prompt capabilities.
 #
-# This intentionally mirrors ``agent.graph.prompt.capabilities.resolve_prompt_skills``: ``*``
+# This intentionally mirrors ``agent.preparation.prompt.capabilities.resolve_prompt_skills``: ``*``
 # selects all loaded skills; otherwise a configured value matches the dotted identifier first,
 # `<namespace>.*` subtrees second, and the bare frontmatter name third under the common
 # dash/underscore fold. Only skill-as-command entries are narrowed; explicit command files remain

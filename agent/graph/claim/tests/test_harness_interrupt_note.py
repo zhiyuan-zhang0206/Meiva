@@ -21,8 +21,6 @@ import pytest
 from langgraph.runtime import Runtime
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.claim.harness_interrupt import TimelineNotifications, announce_interrupt
-from agent.graph.claim.harness_read_sink import ReadTimelineSink, SessionFileLookup
 from agent.graph.claim.harness_turn import harness_turn_node, run_harness_turn
 from agent.graph.claim.tests.harness_support import (
     FakeEngine,
@@ -42,8 +40,10 @@ from agent.graph.claim.tests.harness_support import (
 from agent.graph.claim.tests.harness_support import harness_runtime as harness_runtime
 from agent.graph.claim.tests.test_harness_turn import config, runtime
 from agent.graph.claim.tests.test_harness_turn import hosted_resources as hosted_resources
-from agent.graph.llm_errors import FatalLLMStreamError, HarnessTurnHaltedError
+from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
 from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.harness_interrupt import TimelineNotifications, announce_interrupt
+from agent.runtime.external.harness_read_sink import ReadTimelineSink, SessionFileLookup
 from agent.state import AgentState
 from base.agents.history.transcript_timeline.record.harness import reply_key, session_file
 from base.agents.recovery.breaker import HALT_REASON_QUOTA_EXHAUSTED

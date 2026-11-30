@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 
 from base.api_contracts.agent_contract import DrivenContext
 from services.agent_runner.agent_host import TurnOutcome
-from services.agent_runner.agent_host.invocation.failure_shapes import (
+from services.agent_runner.agent_host.lifecycle.context_driver.failure_shapes import (
     cleanup_failure,
     sole_invocation_error,
 )

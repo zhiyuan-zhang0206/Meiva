@@ -13,7 +13,6 @@ import pytest
 from langgraph.runtime import Runtime
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.claim.harness_read_sink import ReadTimelineSink
 from agent.graph.claim.harness_turn import harness_turn_node
 from agent.graph.claim.tests.claim_support import snapshot_items, timeline_items
 from agent.graph.claim.tests.harness_support import (
@@ -32,8 +31,9 @@ from agent.graph.claim.tests.harness_support import (
     harness_runtime as harness_runtime,
 )
 from agent.graph.claim.tests.test_harness_turn import config, runtime
-from agent.graph.llm_errors import FatalLLMStreamError
+from agent.llm.errors import FatalLLMStreamError
 from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.harness_read_sink import ReadTimelineSink
 from agent.state import AgentState
 from base.agents.context import HostedTurnResources, MeivaContext
 from base.agents.history.transcript_timeline.items import ReplyPolicy

@@ -33,6 +33,7 @@ from base.lm.harness.antigravity.tests.fake_wire import (
     reactive_exit,
     reactive_reply,
     record,
+    record_user_input,
     result,
     update,
 )
@@ -616,14 +617,6 @@ def regular_prompt(transcript: Path, request: int, command: str) -> None:
 
 def prompt_text(data: dict[str, Any]) -> str:
     return "".join(b["text"] for b in data["params"]["prompt"] if b["type"] == "text")
-
-
-def record_user_input(transcript: Path, text: str, *, written: bool) -> None:
-    if written:
-        record(
-            transcript,
-            {"type": "USER_INPUT", "content": f"<USER_REQUEST>\n{text}\n</USER_REQUEST>"},
-        )
 
 
 def handle_prompt(

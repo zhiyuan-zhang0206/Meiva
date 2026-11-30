@@ -16,6 +16,7 @@ from uuid import UUID
 import psycopg
 from pydantic import BaseModel
 
+from base.agents.birth.fork_source import LEGACY_PROVIDER_FORK_PREFIX
 from base.agents.incarnation.visibility import has_visibility_column
 from base.agents.observation.evidence import (
     AgentAvailability,
@@ -341,6 +342,9 @@ def _row_to_snapshot(
     model, effort = agent_model_and_effort(
         row.config_overlay, row.birth_config, catalog=catalog, default_model=default_model
     )
+    checkpoint = row.fork_source_checkpoint_id
+    if checkpoint is not None and checkpoint.startswith(LEGACY_PROVIDER_FORK_PREFIX):
+        checkpoint = None
     return AgentSnapshot.model_validate(
         {
             "agent_id": row.id,
@@ -348,7 +352,7 @@ def _row_to_snapshot(
             "last_launch_attempt_id": row.last_launch_attempt_id,
             "spawner": row.spawner,
             "fork_source_agent_id": row.fork_source_agent_id,
-            "fork_source_checkpoint_id": row.fork_source_checkpoint_id,
+            "fork_source_checkpoint_id": checkpoint,
             "status": AgentStatus(row.status),
             "harness": row.harness,
             "spawned_at": row.spawned_at,

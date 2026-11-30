@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
-from typing import TypeGuard
 
 from langchain_core.messages import BaseMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
@@ -15,79 +14,29 @@ from langgraph.types import Command
 from agent import state as _state
 from agent.messages import NoteTag, system_note_message
 from agent.nodes import INIT_CONTEXT, NodeName
+from agent.preparation.external_context import build_grounded_handoff
+from agent.preparation.external_context import cluster_facts as cluster_facts
 from agent.preparation.prepare import synthetic_input
+from agent.preparation.prompt.context_notes import (
+    context_notes,
+    ongoing_context,
+)
+from agent.preparation.prompt.live import skill_view
+from agent.preparation.prompt.skill_selection import indexed_skill_identifiers
+from agent.preparation.prompt.system_prompt import build_system_prompt
+from agent.preparation.question_context import read_agent_open_questions
 from agent.state import CapabilitiesState, ContextReset
 from base.agents.context import MeivaContext, agent_id_from_config
-from base.agents.messages.delivery.retry_io import retryable_database_error
 from base.agents.messages.kwargs import read_meiva_kwargs
 from base.agents.questions.render import reinjection_text
 from base.api_contracts.agent_contract import Harness
-from base.host.atomic_io import write_text_atomic
-from base.lm.harness.handoff import ClusterFact, Handoff, instructions_path
-from base.lm.harness.wiring import HANDOFF_INSTRUCTION, handoff_for
+from base.lm.harness.handoff import Handoff
 from base.log import logger
-from base.paths import workspace_dir
 
 from .claim import route_target
 from .claim.harness_render import pending_messages, render_messages
 from .hooks.cwd import ValidateCwdAfterInitHook
-from .hooks.question_context import read_agent_open_questions
 from .node_log import StallConfig, node_lifecycle
-from .prompt.context_notes import (
-    context_notes,
-    machine_clause,
-    ongoing_context,
-    own_label,
-)
-from .prompt.live import effective_sdk_disable, skill_view
-from .prompt.sdk_scope import disabled_by_sdk_config
-from .prompt.skill_selection import indexed_skill_identifiers
-from .prompt.system_prompt import build_harness_system_prompt, build_system_prompt
-
-
-def _is_object_list(value: object) -> TypeGuard[list[object]]:
-    return isinstance(value, list)
-
-
-_CLUSTER_QUERY_ATTEMPTS = 3
-
-
-def _query_machines(ctx: MeivaContext) -> list[tuple[object, ...]]:
-    for attempt in range(1, _CLUSTER_QUERY_ATTEMPTS + 1):
-        try:
-            with ctx.sql.cursor() as cur:
-                cur.execute(
-                    "SELECT name, role, description FROM machines WHERE paused_at IS NULL ORDER BY name"
-                )
-                return cur.fetchall()
-        except Exception as exc:
-            if attempt >= _CLUSTER_QUERY_ATTEMPTS or not retryable_database_error(exc):
-                raise
-            ctx.sql.close()
-    raise AssertionError("unreachable")
-
-
-def cluster_facts(ctx: MeivaContext) -> tuple[ClusterFact, ...]:
-    if ctx.ops_pool is None or ctx.identity is None:
-        machine = machine_clause(ctx)
-        return (ClusterFact(machine, "agent-runner"),) if machine else ()
-    try:
-        rows = _query_machines(ctx)
-    except Exception:
-        logger.opt(exception=True).warning(
-            "Failed to query machines table for handoff cluster facts; using local machine clause"
-        )
-        machine = machine_clause(ctx)
-        return (ClusterFact(machine, "agent-runner"),) if machine else ()
-    facts: list[ClusterFact] = []
-    for name, role, description in rows:
-        if _is_object_list(role):
-            role_str = ", ".join(str(r) for r in role) or "host"
-        else:
-            role_str = str(role or "host")
-        desc = f"{role_str} ({description})" if description else role_str
-        facts.append(ClusterFact(str(name), desc))
-    return tuple(facts)
 
 
 def _load_context_notes(ctx: MeivaContext) -> Sequence[BaseMessage]:
@@ -103,7 +52,7 @@ def _seed_harness_timeline(
 ) -> tuple[Handoff | None, Sequence[BaseMessage]]:
     if ctx.ops_pool is not None and warm_session and not tail:
         return None, ()
-    handoff = _build_grounded_handoff(ctx, agent_id=agent_id)
+    handoff = build_grounded_handoff(ctx, agent_id=agent_id)
     if tail:
         return handoff, _load_context_notes(ctx)
     ongoing = ongoing_context(ctx, agent_id)
@@ -164,7 +113,7 @@ async def _establish_external_harness_context(
         # meiva:note
         # Keep the on-disk instructions file current across warm restarts and live
         # config/overlay edits without mutating the running session's handoff object.
-        _build_grounded_handoff(ctx, agent_id=agent_id)
+        build_grounded_handoff(ctx, agent_id=agent_id)
     indexed = (
         set(state.capabilities.indexed)
         if warm_session and not reset.tail and state.capabilities.indexed
@@ -183,7 +132,7 @@ async def _establish_external_harness_context(
         "context_reset": ContextReset(),
     }
     if target in ("before_turn", "harness_turn") and reset.tail:
-        grounded = handoff or _build_grounded_handoff(ctx, agent_id=agent_id)
+        grounded = handoff or build_grounded_handoff(ctx, agent_id=agent_id)
         inputs, view = _reset_inputs(
             grounded, notes, reset.tail, await _open_questions_note(ctx, agent_id, reset)
         )
@@ -192,92 +141,6 @@ async def _establish_external_harness_context(
     return Command[NodeName](update=ext_update, goto=target)
 
 
-def _build_grounded_handoff(ctx: MeivaContext, *, agent_id: int) -> Handoff:
-    slices = ctx.require_agent()
-    catalog = ctx.require_catalog()
-    extensions = ctx.plugin_registry()
-    prompt_body = build_harness_system_prompt(
-        extensions,
-        slices,
-        agent_id=agent_id,
-        catalog=catalog,
-        home=ctx.require_meiva_home(),
-        environ=ctx.require_environ(),
-        harness=ctx.harness,
-    )
-    instruction_parts = [p for p in (prompt_body, HANDOFF_INSTRUCTION) if p]
-    instruction = "\n\n".join(instruction_parts)
-    label = (
-        own_label(ctx, agent_id) if ctx.ops_pool is not None and ctx.identity is not None else None
-    )
-    cluster = cluster_facts(ctx)
-    from base.lm.registry import resolve_setting
-
-    handoff = handoff_for(
-        ctx.harness,
-        model=slices.brain.llm_model,
-        reasoning_effort=resolve_setting(
-            "reasoning_effort",
-            model=slices.brain.llm_model,
-            models=catalog.models,
-            explicit=slices.overrides.reasoning_effort,
-        )
-        or None,
-        agent_id=agent_id,
-        machine=machine_clause(ctx) or "",
-        workspace=workspace_dir(agent_id, home=ctx.require_meiva_home()),
-        home=ctx.require_meiva_home(),
-        instruction=instruction,
-        label=label,
-        cluster=cluster,
-        contributions=tuple(hc for _, hc in extensions.harness_contributions(ctx.harness)),
-    )
-    from base.agents.messages.reply_intent import delivery_disabled_entries
-
-    disabled = effective_sdk_disable(
-        (*slices.prompt.sdk_disable, *delivery_disabled_entries(slices.prompt.user_delivery_mode))
-    )
-    filtered_entries = tuple(
-        entry
-        for entry in handoff.entries
-        if entry.name == "meiva"
-        or not disabled_by_sdk_config(entry.name.removeprefix("meiva."), disabled)
-    )
-    return _with_instructions_file(replace(handoff, entries=filtered_entries))
-
-
-# meiva:note
-# An external CLI compacts its own context, and a compaction can summarize the first message
-# away with the standing instructions in it. The same document is therefore saved in the agent's
-# workspace and the message ends by naming it. The file is written before the pointer exists, so
-# a failed write leaves the pointer out rather than send the agent to a missing file; it costs
-# the safety net, not the turn, so it logs a warning instead of failing the wake. This runs in
-# the runner process on the agent's own machine, the one that owns the workspace.
-# meiva:link agent/graph/docs/harness-turn.md
-def _with_instructions_file(handoff: Handoff) -> Handoff:
-    path = instructions_path(handoff.workspace)
-    try:
-        write_text_atomic(path, handoff.render(), mode=0o600, sync_file=False)
-    except OSError:
-        logger.opt(exception=True).warning(
-            "Could not save the handoff instructions to {path}; the first message will carry "
-            "no pointer to it",
-            path=str(path),
-            event="handoff_instructions_file_failed",
-            agent_id=handoff.agent_id,
-        )
-        return handoff
-    return handoff.with_reference_file(path)
-
-
-# meiva:link agent/graph/docs/context-notes/context-notes.md
-# meiva:note
-# A context rebuilt from a compaction (the reset carries the summary as its tail) opens with the
-# agent's still-unanswered questions, read from the database so the agent need not have kept them in
-# its summary. Auto compaction, a compaction request and a summary the agent wrote all rebuild their
-# context here. A first context, a restart and a fork have no summary tail and show nothing: a fork is a
-# new agent, so it never reads the source agent's questions.
-# meiva:link meiva_builtins/plugins/meiva_fleet/docs/ask.md
 async def _open_questions_note(
     ctx: MeivaContext, agent_id: int, reset: ContextReset
 ) -> list[BaseMessage]:

@@ -1,7 +1,9 @@
-exports = ["usage.py"]
+exports = ["errors.py", "usage.py", "user_delivery.py"]
+
 
 [uses]
 "tests" = ["usage.py"]
+"user_delivery.py" = ["errors.py"]
 
 [purity]
 "__init__.py" = "strict"

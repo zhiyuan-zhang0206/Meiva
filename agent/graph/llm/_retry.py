@@ -9,7 +9,7 @@ from __future__ import annotations
 import contextlib
 
 from agent.graph.hooks.compact import CompactionFailedError
-from agent.graph.llm_errors import (
+from agent.llm.errors import (
     FatalLLMStreamError,
     FatalProviderError,
 )

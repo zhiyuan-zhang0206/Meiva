@@ -322,7 +322,8 @@ def test_back_forward_keeps_scroll_position_without_blank_frames(e2e_env: E2EEnv
 
     sid = _run_scenario(page, e2e_env.agent_url, gateway_url, agent_id)
     shell_link = f'a[href="/shell/{agent_id}/{sid}"]'
-    page.wait_for_selector(shell_link, timeout=60_000)
+    page.reload()
+    page.wait_for_selector(shell_link, timeout=15_000)
 
     _place_timeline_reader(page)
 

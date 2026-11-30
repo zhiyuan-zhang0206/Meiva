@@ -50,12 +50,13 @@ from langgraph.types import Command
 from agent import state as _state
 from agent.db import ClaimedInbound, claim_inbound_batch
 from agent.graph._attach_drain import build_attach_drain
-from agent.graph.hooks.user_delivery import delivery_baseline
 from agent.graph.node_log import StallConfig, flush_node_exit_aggregate, node_lifecycle
+from agent.llm.user_delivery import delivery_baseline
 from agent.messages import has_conversation
 from agent.nodes import BEFORE_TURN, CLAIM, END
 from agent.ownership.inbound import RuntimeOwnershipLostError
 from agent.preparation.prepare import synthetic_input
+from agent.runtime.external.harness_inbox import claimed_deliverable, peek_head_batch
 from base.agents.context import MeivaContext, agent_id_from_config
 from base.agents.messages.inbound import InboundKind
 from base.api_contracts.agent_contract import Harness
@@ -82,7 +83,6 @@ from ._present import (
     publish_inbound_committed,
 )
 from ._routing import ClaimGoto, resolve_routing, route_target
-from .harness_inbox import claimed_deliverable, peek_head_batch
 from .harness_render import render_messages
 from .turn_end import settle_turn_end, with_native_checkpoint
 

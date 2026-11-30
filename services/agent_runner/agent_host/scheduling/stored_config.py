@@ -5,6 +5,7 @@ import json
 from dataclasses import dataclass
 from uuid import UUID
 
+from base.agents.birth.fork_source import decode_legacy_provider_fork
 from base.lm.harness.session.evidence.fork import PinnedFork
 
 __all__ = ["StoredConfig", "config_fingerprint"]
@@ -47,11 +48,18 @@ class StoredConfig:
     fork_clone_op_id: UUID | None = None
     fork_source_locator: str | None = None
     fork_source_machine: str | None = None
+    fork_source_checkpoint_id: str | None = None
 
     @property
     def pinned_fork(self) -> PinnedFork | None:
         if self.fork_clone_op_id is None:
-            return None
+            if self.fork_source_agent_id is None or self.harness not in ("codex", "claude_code"):
+                return None
+            source = decode_legacy_provider_fork(self.fork_source_checkpoint_id)
+            if source is None:
+                return None
+            operation, machine, locator = source
+            return PinnedFork(operation, self.fork_source_agent_id, locator, machine)
         if (
             self.fork_source_agent_id is None
             or not self.fork_source_locator

@@ -31,6 +31,7 @@ EXTERNAL_FORK_BIRTH = "20261128T155000_external-fork-birth"
 
 RUNTIME_TRANSFER_MARKER = "20261129T221252_runtime-transfer-fence"
 RUNTIME_WRITE_LEASE_MARKER = "20261129T221343_runtime-write-lease"
+EXTERNAL_PREPARATION_MARKER = "20261130T012445_external-preparation"
 
 _RUNTIME_RECORD_BINDINGS_CONTRACT: LiteralString = """
 WITH columns(relation, expected) AS (
@@ -212,6 +213,29 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
         sql_sha256="165e6551a85d7fce8dcd8f8324a15ba3e2293dd785e9de92eb02aa03f9e2837b",
         compatible_release=None,
         verify=_RUNTIME_RECORD_BINDINGS_CONTRACT,
+    ),
+    ForwardMigration(
+        name="20261130T012445_external-preparation",
+        dependencies=frozenset(
+            {"20261125T062000_agent-harness-epochs", RUNTIME_WRITE_LEASE_MARKER}
+        ),
+        sql_sha256="ba9e4fe49b9f6e31042beb84576615b3ab717d3cbc372d58b831f4299294cded",
+        compatible_release=None,
+        verify="""
+            SELECT
+                (SELECT array_agg(attname || ':' || format_type(atttypid, atttypmod)
+                                  ORDER BY attname)
+                 FROM pg_attribute
+                 WHERE attrelid = to_regclass('public.runtime_external_preparation')
+                   AND attnum > 0 AND attnotnull AND NOT attisdropped)
+                    = ARRAY['agent_id:bigint', 'document:jsonb', 'epoch:integer', 'record_key:text']
+                AND EXISTS (
+                    SELECT 1 FROM pg_constraint
+                    WHERE conrelid = to_regclass('public.runtime_external_preparation')
+                      AND contype = 'p'
+                      AND pg_get_constraintdef(oid) = 'PRIMARY KEY (agent_id, epoch, record_key)'
+                )
+        """,
     ),
 )
 

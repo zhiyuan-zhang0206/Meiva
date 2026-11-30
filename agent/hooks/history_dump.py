@@ -41,6 +41,7 @@ from pathlib import Path
 from langchain_core.messages import AnyMessage, HumanMessage
 
 from agent.messages import NoteTag, system_note_message
+from agent.preparation.prompt.history_dump_hint import DUMP_DIRNAME
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.host.env.agent_slices import HistoryDump
 from base.log import logger
@@ -48,7 +49,6 @@ from base.log import logger
 from .dump_name import dump_filename
 
 # Subdirectory of the agent workspace holding the dumps.
-_DUMP_DIRNAME = "message-history"
 
 
 def dump_history(
@@ -75,7 +75,7 @@ def dump_history(
     if not config.history_dump_enabled:
         return None
     try:
-        d = workspace / _DUMP_DIRNAME
+        d = workspace / DUMP_DIRNAME
         d.mkdir(parents=True, exist_ok=True)
         path = d / dump_filename(messages, now)
         with path.open("w", encoding="utf-8") as f:
@@ -136,24 +136,4 @@ def history_dump_note(path: Path, *, inputs: TimestampPolicy, created_at: dateti
         tag=NoteTag.HISTORY_DUMP,
         picked_up_at=created_at,
         created_at=created_at,
-    )
-
-
-def workspace_section_hint(config: HistoryDump) -> str:
-    """The ``# Workspace`` system-prompt sentence: where the dumps live and the
-    grep recipe for recovering details the compact summary dropped. Empty while
-    the feature is off, so the section never points at a folder that stays
-    empty.
-
-    Lives beside the feature (not in ``agent/graph/prompt/system_prompt.py``) so the
-    folder name comes from ``_DUMP_DIRNAME`` and the gate from the same
-    settings read as the dump itself; that module also sits at its line-budget
-    ceiling, so the call site is one line.
-    """
-    if not config.history_dump_enabled:
-        return ""
-    return (
-        f" Pre-compact message history is dumped under `{_DUMP_DIRNAME}/` "
-        "(JSONL, one message per line) — grep it to recover details lost to "
-        f"compaction, e.g. `grep -rn 'keyword' {_DUMP_DIRNAME}/`."
     )

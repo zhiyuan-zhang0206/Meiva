@@ -1,4 +1,18 @@
-exports = ["attachments.py", "prepare.py", "recall"]
+exports = ["attachments.py", "chat_inbound.py", "external_context.py", "inbound.py", "prompt", "question_context.py", "desktop_permissions", "external", "prepare.py", "recall"]
+
+[uses]
+"external_context.py" = ["prompt"]
+"inbound.py" = ["chat_inbound.py", "prompt"]
+"external" = ["prepare.py", "prompt", "recall"]
+"prompt" = ["recall"]
 
 [purity]
-"." = "strict"
+"." = { mode = "off", why = "shared preparation composes pure input and hook reductions with explicit SDK, upload, and persistence ports" }
+"__init__.py" = "strict"
+"attachments.py" = "strict"
+"prepare.py" = "strict"
+"recall" = "strict"
+"chat_inbound.py" = { mode = "off", why = "reads authorized inbound image uploads according to attachment metadata" }
+"external_context.py" = { mode = "off", why = "renders the handoff from injected context, samples cluster facts and writes the workspace instructions" }
+"inbound.py" = { mode = "off", why = "prepares claimed inbound rows for the runtime using its explicit context, clock, and upload client" }
+"question_context.py" = { mode = "off", why = "reads unanswered prompts from the injected gateway client" }

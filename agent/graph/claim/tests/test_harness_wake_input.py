@@ -16,7 +16,6 @@ import pytest
 from langgraph.runtime import Runtime
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.claim.harness_foreground import Foreground, Handed
 from agent.graph.claim.harness_turn import harness_turn_node
 from agent.graph.claim.tests.claim_support import scalar, scalar_int
 from agent.graph.claim.tests.harness_support import (
@@ -31,8 +30,9 @@ from agent.graph.claim.tests.harness_support import (
 )
 from agent.graph.claim.tests.test_harness_turn import config, runtime
 from agent.graph.claim.tests.test_harness_turn import hosted_resources as hosted_resources
-from agent.graph.llm_errors import FatalLLMStreamError, HarnessTurnHaltedError
+from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
 from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.harness_foreground import Foreground, Handed
 from agent.state import AgentState
 from base.agents.context import MeivaContext
 from base.config.tests.configuration import defaults
@@ -428,7 +428,7 @@ async def test_a_refused_synthetic_only_wake_is_handed_over_again_as_the_same_on
 
 
 def test_plan_wake_merges_synthetic_inputs_and_keeps_a_single_one_as_it_was() -> None:
-    from agent.graph.claim.harness_foreground import Handed, plan_wake
+    from agent.runtime.external.harness_foreground import Handed, plan_wake
 
     one = (Handed("control-1", None), "restarted")
     two = (Handed("hook-notes-1", None), "note")
@@ -446,8 +446,8 @@ def test_plan_wake_merges_synthetic_inputs_and_keeps_a_single_one_as_it_was() ->
 def test_plan_wake_bounds_the_images_of_the_merged_input_not_of_each_row() -> None:
     import base64
 
-    from agent.graph.claim.harness_foreground import Handed, plan_wake
     from agent.graph.claim.harness_render import MAX_IMAGE_BYTES
+    from agent.runtime.external.harness_foreground import Handed, plan_wake
     from base.lm.harness import ImageBlock
 
     data = base64.b64encode(b"x" * MAX_IMAGE_BYTES).decode("ascii")
@@ -470,7 +470,7 @@ def test_plan_wake_bounds_the_images_of_the_merged_input_not_of_each_row() -> No
 
 
 def test_plan_wake_makes_a_block_per_message_with_its_images_behind_it() -> None:
-    from agent.graph.claim.harness_foreground import Handed, plan_wake
+    from agent.runtime.external.harness_foreground import Handed, plan_wake
     from base.lm.harness import ImageBlock, TextBlock
 
     image = ImageBlock(mime_type="image/png", data_base64="aGk=")
@@ -582,8 +582,8 @@ async def test_passive_rows_are_not_handed_over_when_the_only_row_that_is_not_pa
 def test_the_note_about_left_out_images_follows_the_last_message_before_the_hook_note() -> None:
     import base64
 
-    from agent.graph.claim.harness_foreground import Handed, plan_wake
     from agent.graph.claim.harness_render import MAX_IMAGE_BYTES, skipped_images_note
+    from agent.runtime.external.harness_foreground import Handed, plan_wake
     from base.lm.harness import ImageBlock, TextBlock
 
     data = base64.b64encode(b"x" * MAX_IMAGE_BYTES).decode("ascii")
@@ -608,7 +608,7 @@ def test_the_note_about_left_out_images_follows_the_last_message_before_the_hook
 
 
 def test_passive_rows_alone_are_held_and_never_become_the_wake() -> None:
-    from agent.graph.claim.harness_foreground import Handed, plan_wake
+    from agent.runtime.external.harness_foreground import Handed, plan_wake
 
     passive = (Handed("inbound-2", 2), "interrupted", True)
     blank = (Handed("inbound-1", 1), "  ", False)

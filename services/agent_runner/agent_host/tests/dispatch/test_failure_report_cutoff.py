@@ -15,7 +15,7 @@ from redis.asyncio.client import PubSub
 
 from agent.graph import build_graph
 from agent.graph.exec.tests.process_inputs import live_parent_facts
-from agent.graph.llm_errors import FatalProviderError
+from agent.llm.errors import FatalProviderError
 from agent.ownership.hosted import admit_hosted_runtime
 from agent.ownership.tests.ownership_support import PublicationDefectBus
 from agent.state import BaseAgentState

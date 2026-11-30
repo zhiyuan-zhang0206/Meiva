@@ -1,33 +1,31 @@
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from agent import state as _state
-from agent.preparation.attachments import (
+from agent.runtime.external.harness_render import (
     MAX_IMAGE_BYTES as MAX_IMAGE_BYTES,
 )
-from agent.preparation.attachments import (
+from agent.runtime.external.harness_render import (
     MAX_INPUT_IMAGE_BYTES as MAX_INPUT_IMAGE_BYTES,
 )
-from agent.preparation.attachments import (
+from agent.runtime.external.harness_render import (
     fit_input_images as fit_input_images,
 )
-from agent.preparation.attachments import (
-    native_images_from_content,
-    render_harness_content,
+from agent.runtime.external.harness_render import (
+    native_images as native_images,
 )
-from agent.preparation.attachments import (
+from agent.runtime.external.harness_render import (
+    render_message as render_message,
+)
+from agent.runtime.external.harness_render import (
+    render_messages as render_messages,
+)
+from agent.runtime.external.harness_render import (
     skipped_images_note as skipped_images_note,
 )
-from base.agents.messages.kwargs import read_meiva_kwargs
-from base.lm.content import message_content
-from base.lm.harness import ImageBlock
 
 
-# meiva:note
-# Filter out agent replies from a sequence of messages.
 # meiva:link agent/graph/docs/harness-turn.md
 def pending_messages(
     messages_or_state: _state.AgentState | Sequence[BaseMessage],
@@ -38,23 +36,3 @@ def pending_messages(
         else messages_or_state
     )
     return [message for message in messages if not isinstance(message, (AIMessage, ToolMessage))]
-
-
-def render_messages(messages: Sequence[BaseMessage], *, inline_images: bool = False) -> str:
-    return "\n\n".join(
-        render_message(message, inline_images=inline_images) for message in messages
-    ).strip()
-
-
-def render_message(message: BaseMessage, *, inline_images: bool = False) -> str:
-    kwargs = read_meiva_kwargs(message)
-    return render_harness_content(
-        message_content(message),
-        uploads=kwargs.get("meiva_image_uploads"),
-        body_start=kwargs.get("meiva_inbound_body_start"),
-        inline_images=inline_images,
-    )
-
-
-def native_images(messages: Sequence[BaseMessage]) -> tuple[tuple[ImageBlock, ...], int]:
-    return native_images_from_content(message_content(message) for message in messages)

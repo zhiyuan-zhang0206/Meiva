@@ -57,6 +57,8 @@ class TextDelta:
 class AssistantText:
     turn_id: str
     text: str
+    input_keys: tuple[str, ...] = ()
+    generation: int = 0
 
 
 # meiva:note
@@ -189,6 +191,7 @@ class TurnFaulted(SessionFaulted):
 
 class StreamEndReason(StrEnum):
     CLEAN_EOF = "clean_eof"
+    UNKNOWN_EOF = "unknown_eof"
     PROTOCOL_ERROR = "protocol_error"
     PROCESS_ERROR = "process_error"
 
@@ -197,6 +200,14 @@ class StreamEndReason(StrEnum):
 class StreamEnd:
     reason: StreamEndReason
     parked_turn_id: str | None = None
+    generation: int = 0
+    exit_code: int | None = None
+
+
+def eof_reason(exit_code: int | None) -> StreamEndReason:
+    if exit_code is None:
+        return StreamEndReason.UNKNOWN_EOF
+    return StreamEndReason.CLEAN_EOF if exit_code == 0 else StreamEndReason.PROCESS_ERROR
 
 
 # meiva:note

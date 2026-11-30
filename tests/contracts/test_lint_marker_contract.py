@@ -43,7 +43,7 @@ def _is_validated_inbound_tag(tag: ast.expr) -> bool:
     return (
         isinstance(tag, ast.Call)
         and isinstance(tag.func, ast.Name)
-        and tag.func.id == "_system_note_tag"
+        and tag.func.id == "system_note_tag"
     )
 
 

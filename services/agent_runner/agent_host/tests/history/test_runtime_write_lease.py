@@ -11,7 +11,6 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.checkpoint import flush_checkpoint
 from agent.db import claim_inbound_batch
-from agent.graph.claim.turn_stamp import persist_last_active
 from agent.ownership.hosted import (
     admit_hosted_runtime,
     apply_hosted_lifecycle,
@@ -19,6 +18,7 @@ from agent.ownership.hosted import (
     stamp_turn_fatal,
 )
 from agent.ownership.inbound import RuntimeOwnershipLostError, lock_inbound_owner
+from agent.runtime.turn_stamp import persist_last_active
 from agent.startup import consume_claimed_inbounds
 from base.agents.context import MeivaContext
 from base.agents.history.checkpoint import attach_trace_to_checkpoint

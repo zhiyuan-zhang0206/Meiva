@@ -21,27 +21,27 @@ from langgraph.types import Command
 
 from agent import state as _state
 from agent.graph._callbacks import RedisStreamHandler
-from agent.graph.claim.turn_stamp import persist_last_active
 from agent.graph.hooks.compact import auto_compact_for_llm
-from agent.graph.hooks.user_delivery import (
-    capture_reply,
-    delivery_end_reminder,
-    with_pending_deliveries,
-)
-from agent.graph.llm_errors import (
-    FatalLLMStreamError,
-    FatalProviderError,
-    LLMRetryBudgetExceededError,
-    LLMStreamTruncatedError,
-)
 from agent.graph.llm_stream.chunk import assemble_final_message
 from agent.graph.llm_stream.chunk import validate_stop_reason as validate_stop_reason
 from agent.graph.node_log import StallConfig, node_lifecycle
 from agent.graph.tool_calls import code_from_args
 from agent.hooks.understanding_chunks import due_chunk_update
+from agent.llm.errors import (
+    FatalLLMStreamError,
+    FatalProviderError,
+    LLMRetryBudgetExceededError,
+    LLMStreamTruncatedError,
+)
 from agent.llm.usage import log_llm_usage
+from agent.llm.user_delivery import (
+    capture_reply,
+    delivery_end_reminder,
+    with_pending_deliveries,
+)
 from agent.messages.reply_visibility import has_invalid_reply_visibility, reply_visibility_note
 from agent.nodes import BEFORE_TURN, CLAIM, EXEC
+from agent.runtime.turn_stamp import persist_last_active
 from agent.state_channels import CircuitState
 from base.agents.context import MeivaContext, agent_id_from_config
 from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs

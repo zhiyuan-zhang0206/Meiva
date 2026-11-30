@@ -300,6 +300,8 @@ echo "ok convergence: schema.sql == baseline + ordinary migrations net schema"
 
 echo "-> reconstruct a pre-lease schema for explicit forward apply"
 psql -d "$FULL_DB" -v ON_ERROR_STOP=1 -q <<'SQL'
+DROP TABLE runtime_external_preparation;
+DELETE FROM schema_migrations WHERE name = '20261130T012445_external-preparation';
 DROP TRIGGER agents_meta_clear_invalid_runtime_write_lease ON agents_meta;
 DROP FUNCTION clear_invalid_runtime_write_lease();
 ALTER TABLE agents_meta DROP COLUMN write_lease_id, DROP COLUMN runtime_activation_version;

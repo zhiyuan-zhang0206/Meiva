@@ -21,9 +21,9 @@ from agent.graph.llm.tests.llm_support import (
     end_turn_chunk,
     llm_runtime,
 )
-from agent.graph.llm_errors import LLMStreamStallTimeoutError
 from agent.graph.llm_stream.deadlines import StreamBounds
 from agent.graph.llm_stream.stream import consume_stream_with_stall_timeout, stream_bounds
+from agent.llm.errors import LLMStreamStallTimeoutError
 from agent.state import AgentState
 from base.config.tests.configuration import defaults
 from base.db.code_version_gate import ProcessDbGate

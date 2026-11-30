@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from agent.graph.prompt.sdk_scope import (
+from agent.preparation.prompt.sdk_scope import (
     ExpandPlan,
     disabled_by_sdk_config,
     expand_plan,

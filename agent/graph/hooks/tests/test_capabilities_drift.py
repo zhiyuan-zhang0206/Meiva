@@ -26,9 +26,9 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.graph.hooks.capabilities import newly_installed_skills
 from agent.graph.hooks.framework import framework_hooks
-from agent.graph.prompt.capabilities import NEW_SKILLS_MAX_ENTRIES
-from agent.graph.prompt.live import skill_view
-from agent.graph.prompt.skill_selection import index_drift, indexed_skill_identifiers
+from agent.preparation.prompt.capabilities import NEW_SKILLS_MAX_ENTRIES
+from agent.preparation.prompt.live import skill_view
+from agent.preparation.prompt.skill_selection import index_drift, indexed_skill_identifiers
 from agent.state import AgentState, CapabilitiesState
 from base import paths
 from base.agents.context import MeivaContext

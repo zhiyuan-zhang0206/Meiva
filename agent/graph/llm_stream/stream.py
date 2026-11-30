@@ -9,7 +9,6 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, AnyMessage
 
-from agent.graph.llm_errors import LLMStreamStallTimeoutError
 from agent.graph.llm_stream.chunk import assemble_final_message
 from agent.graph.llm_stream.deadlines import (
     StreamBounds,
@@ -18,6 +17,7 @@ from agent.graph.llm_stream.deadlines import (
     total_spent,
 )
 from agent.llm import execute_code
+from agent.llm.errors import LLMStreamStallTimeoutError
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.errors import normalize_provider_transport_error

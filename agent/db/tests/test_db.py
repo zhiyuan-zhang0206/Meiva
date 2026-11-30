@@ -435,4 +435,4 @@ def test_claimed_inbound_from_row_keeps_created_at_and_claimed_at():
 def test_a_pending_interrupt_row_names_the_reason(
     row: tuple[str, str], reason: InterruptReason
 ) -> None:
-    assert PendingInterrupt(*row).reason is reason
+    assert PendingInterrupt(1, *row).reason is reason

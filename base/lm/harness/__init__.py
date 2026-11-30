@@ -1,14 +1,6 @@
 from __future__ import annotations
 
-from base.lm.harness.bridge import (
-    HarnessBridge,
-    HarnessClosedError,
-    HarnessNotDeliveredError,
-    HarnessSetupError,
-    HarnessTurnFaultedError,
-    HarnessTurnStalledError,
-    fault_of_event,
-)
+from base.lm.harness.bridge import HarnessBridge
 from base.lm.harness.delivery import (
     HarnessInput,
     ImageBlock,
@@ -21,6 +13,8 @@ from base.lm.harness.engine import (
     BackgroundWaitReporting,
     EventSubscription,
     ForegroundIdleReporting,
+    ForegroundStallProof,
+    ForegroundStallReporting,
     HarnessSession,
     HarnessTurn,
     SilenceFloorReporting,
@@ -86,6 +80,14 @@ from base.lm.harness.session import (
     BackgroundWorkReporting,
     encode_items,
 )
+from base.lm.harness.session.failure import (
+    HarnessClosedError,
+    HarnessNotDeliveredError,
+    HarnessSetupError,
+    HarnessTurnFaultedError,
+    HarnessTurnStalledError,
+    fault_of_event,
+)
 
 __all__ = [
     "HANDLE_ENV",
@@ -103,6 +105,8 @@ __all__ = [
     "EventSubscription",
     "FileSessionRegistry",
     "ForegroundIdleReporting",
+    "ForegroundStallProof",
+    "ForegroundStallReporting",
     "Handoff",
     "HarnessBridge",
     "HarnessCause",

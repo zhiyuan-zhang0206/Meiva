@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from agent.graph.prompt.capabilities import McpServer
-from agent.graph.prompt.live import read_mcp_servers, read_skills, read_view, skill_view
 from agent.graph.tests.prompt.skill_support import write_skill
+from agent.preparation.prompt.capabilities import McpServer
+from agent.preparation.prompt.live import read_mcp_servers, read_skills, read_view, skill_view
 from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices
 from base.packages.extensions import install_registry
@@ -69,7 +69,7 @@ def test_unresolved_inject_names_warn_each_time_the_view_is_read(
         {"skills_to_inject_into_system_prompt": ["alpha", "ghost"]}, default_reader=defaults()
     ).prompt
 
-    with caplog.at_level("WARNING", logger="agent.graph.prompt.live"):
+    with caplog.at_level("WARNING", logger="agent.preparation.prompt.live"):
         skill_view(prompt, home=meiva_home(), environ=ENVIRON)
         skill_view(prompt, home=meiva_home(), environ=ENVIRON)
 

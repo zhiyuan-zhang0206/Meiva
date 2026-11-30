@@ -17,21 +17,27 @@ from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
 
 from agent.process_boot import boot_agent_scope
+from agent.runtime.external.session import record_harness_exit as record_harness_exit
+from base.agents.birth.harness import verified_credential_revision
+from base.agents.birth.harness_credentials import credential_revision
 from base.agents.context.browser_identity import BrowserAuthority
 from base.agents.inbox.harness_notice import insert_harness_notice
-from base.agents.incarnation.write_lease import runtime_write_is_current
 from base.agents.model.birth_config import uses_harness_model_selection
 from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.db import Database
-from base.db.transaction import async_write_transaction
 from base.events.live.bus import EventBus
 from base.host.env.agent_slices import AgentBrain, AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.factory import validate_model_launch
-from base.lm.harness import BackgroundWorkReporting, UnsolicitedOutput, UnsolicitedSink
-from base.lm.harness.engine import TurnEngine
+from base.lm.harness import (
+    BackgroundWorkReporting,
+    HarnessBridge,
+    UnsolicitedOutput,
+    UnsolicitedSink,
+)
+from base.lm.harness.engine import CloseEvidence, CredentialAuthority, TurnEngine
 from base.lm.harness.handoff import HarnessContribution
 from base.lm.harness.process import CloseResidueError
 from base.lm.harness.registration import RegistrationStore, SecureRandom
@@ -451,21 +457,7 @@ async def read_last_active_at(pool: AsyncConnectionPool, agent_id: int) -> datet
 
 
 ExitRecorder = Callable[[int, int | None, RuntimeIncarnation | None], Awaitable[None]]
-
-
-async def record_harness_exit(
-    pool: AsyncConnectionPool,
-    agent_id: int,
-    exit_code: int | None,
-    incarnation: RuntimeIncarnation | None,
-) -> None:
-    async with async_write_transaction(pool) as conn:
-        if not await runtime_write_is_current(agent_id, incarnation, conn):
-            return
-        _ = await conn.execute(
-            "UPDATE agents_meta SET harness_exit_code = %s, harness_exit_at = now() WHERE id = %s",
-            (exit_code, agent_id),
-        )
+CloseRecorder = Callable[[RuntimeIncarnation, CloseEvidence], Awaitable[None]]
 
 
 async def build_runtime(
@@ -522,6 +514,24 @@ async def build_runtime(
         home=home,
         fork_source=fork_source,
     )
+    if bridge is not None:
+        credential_home = Path(harness_environ["HOME"]) if harness_environ.get("HOME") else home
+
+        async def read_revision() -> str | None:
+            return await asyncio.to_thread(
+                credential_revision, harness, home=credential_home, environ=harness_environ
+            )
+
+        async def verify_revision(previous: str) -> str | None:
+            return await asyncio.to_thread(
+                verified_credential_revision,
+                harness,
+                home=credential_home,
+                environ=harness_environ,
+                previous=previous,
+            )
+
+        bridge.credential_authority = CredentialAuthority(read_revision, verify_revision)
     return AgentRuntime(
         fingerprint=fingerprint,
         llm=llm,
@@ -570,11 +580,17 @@ class HarnessCloseFenceError(RuntimeError):
 # meiva:link agent/graph/docs/harness-turn.md
 class HarnessSessions:
     def __init__(
-        self, registrations: RegistrationStore, *, record_exit: ExitRecorder, clock: Clock
+        self,
+        registrations: RegistrationStore,
+        *,
+        record_exit: ExitRecorder,
+        clock: Clock,
+        record_close: CloseRecorder | None = None,
     ) -> None:
         self._registrations = registrations
         self._clock = clock
         self._store_exit = record_exit
+        self._store_close = record_close
         self._tasks = asyncio.TaskGroup()
         self._started = False
         self._pending: set[asyncio.Task[BaseException | None]] = set()
@@ -706,6 +722,13 @@ class HarnessSessions:
     # One agent's failed teardown is a retained admission fence, not a TaskGroup
     # failure that cancels the other agents' teardown tasks.
     # meiva:link agent/graph/docs/harness-turn.md
+    async def close_resident(self, agent_id: int, runtime: AgentRuntime) -> BaseException | None:
+        if runtime.harness_bridge is None:
+            return None
+        return await self._close(
+            agent_id, runtime.harness_bridge, "host shutdown", runtime.incarnation
+        )
+
     async def _close(
         self,
         agent_id: int,
@@ -713,12 +736,24 @@ class HarnessSessions:
         reason: str,
         incarnation: RuntimeIncarnation | None,
     ) -> BaseException | None:
+        failure = None
         try:
             await bridge.close(reason=reason)
         except BaseException as error:
-            return error
-        await self._record_exit(agent_id, bridge.exit_code, incarnation)
-        return None
+            failure = error
+        if failure is None or bridge.exit_code is not None:
+            await self._record_exit(agent_id, bridge.exit_code, incarnation)
+        if (
+            self._store_close is not None
+            and incarnation is not None
+            and isinstance(bridge, HarnessBridge)
+            and (close := bridge.last_retirement) is not None
+        ):
+            try:
+                await self._store_close(incarnation, close)
+            except Exception as error:
+                return failure or error
+        return failure
 
     # meiva:note
     # The exit status is a diagnostic, not part of the teardown contract: a write that

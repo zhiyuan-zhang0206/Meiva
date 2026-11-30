@@ -4,9 +4,9 @@ exports = ["__init__.py", "archive_io.py", "budget.py", "claims.py", "harness_tr
 "__init__.py" = ["budget.py", "bundle_plan.py", "errors.py"]
 "agy_protobuf.py" = []
 "agy_transfer.py" = ["agy_protobuf.py"]
-"archive_io.py" = ["budget.py", "bundle_plan.py", "errors.py"]
+"archive_io.py" = ["budget.py", "bundle_plan.py", "errors.py", "preparation_manifest.py"]
 "budget.py" = ["errors.py"]
-"bundle_plan.py" = ["budget.py", "errors.py"]
+"bundle_plan.py" = ["budget.py", "errors.py", "preparation_manifest.py"]
 "claims.py" = ["errors.py", "results.py"]
 "harness_transfer.py" = ["agy_transfer.py", "errors.py"]
 "limits.py" = ["budget.py"]
@@ -15,9 +15,12 @@ exports = ["__init__.py", "archive_io.py", "budget.py", "claims.py", "harness_tr
 "results.py" = ["errors.py"]
 "tests" = ["agy_protobuf.py", "archive_io.py", "budget.py", "bundle_plan.py", "errors.py", "harness_transfer.py", "local_generation.py"]
 
+"preparation_manifest.py" = ["budget.py", "errors.py"]
+
 [purity]
 "__init__.py" = "strict"
 "agy_protobuf.py" = "strict"
 "budget.py" = "strict"
 "bundle_plan.py" = "strict"
 "errors.py" = "strict"
+"preparation_manifest.py" = "strict"

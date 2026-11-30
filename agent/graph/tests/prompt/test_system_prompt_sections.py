@@ -11,9 +11,9 @@ from collections.abc import Callable
 
 import pytest
 
-from agent.graph.prompt.live import LiveSdk, SectionInputs
-from agent.graph.prompt.skill_selection import SkillView
-from agent.graph.prompt.system_prompt import (
+from agent.preparation.prompt.live import LiveSdk, SectionInputs
+from agent.preparation.prompt.skill_selection import SkillView
+from agent.preparation.prompt.system_prompt import (
     FRAMEWORK_SECTIONS,
     HARNESS_FRAMEWORK_SECTIONS,
     INVEST_IN_THE_FUTURE_SECTION,
@@ -687,7 +687,7 @@ def test_long_running_operation_without_fleet():
 
 
 def test_harness_sdk_expand_section_exposes_restart_terminate_pause_and_identity() -> None:
-    from agent.graph.prompt.system_prompt import harness_sdk_expand_section
+    from agent.preparation.prompt.system_prompt import harness_sdk_expand_section
 
     rendered = harness_sdk_expand_section(_inputs(agent__sdk_expand_in_system_prompt=[]))
     assert "## meiva.self" in rendered

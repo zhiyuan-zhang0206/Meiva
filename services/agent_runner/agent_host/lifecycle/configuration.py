@@ -5,11 +5,12 @@
 import random
 from collections.abc import Callable
 from dataclasses import replace
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 
 from base.agents.context.clients import ClientSet
 from base.agents.messages.timestamp_policy import TimestampSource
+from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.configuration import clock_config_from_boot
 from base.cluster.machine import MachineIdentityReader
@@ -23,7 +24,12 @@ from base.lm.harness.registration import SecureRandom
 from base.lm.harness.wiring import HarnessOtlp
 from base.native_process.loaded_commit import LoadedCommit
 from base.native_process.stop_timing import CANCEL_UNWIND_TIMEOUT_S
+from base.packages.plugins.extensions import ExtensionRegistry
+from base.packages.plugins.load_report import reporter
+from base.packages.plugins.loading import ExternalPreparationUnavailableError, FaceMode, StateGate
+from base.packages.plugins.loading.faces import import_faces
 from base.telemetry.process_logging import init_gateway_process
+from meiva.sdk_surface.extensions import load_extensions
 from meiva.sdk_surface.installation import Installation
 from services.agent_runner.agent_host.pools import PoolBounds
 from services.agent_runner.agent_host.runtime import (
@@ -39,6 +45,7 @@ __all__ = [
     "handoff_source",
     "host_policy",
     "initialize_logging",
+    "load_host_installation",
     "load_installation",
     "pool_bounds",
 ]
@@ -174,6 +181,62 @@ def load_installation(
     if installation is None:
         raise RuntimeError("the plugin load did not install its SDK surface")
     return installation
+
+
+def _runtime_extensions(
+    home: Path, rejected_surfaces: set[str], *, validate_native_state: StateGate
+) -> Callable[[Harness], ExtensionRegistry]:
+    @cache
+    def registry(mode: FaceMode) -> ExtensionRegistry:
+        validate_state = validate_native_state if mode is FaceMode.NATIVE else None
+        loaded = import_faces(mode=mode, home=home, validate_state=validate_state)
+        rejected = tuple(name for name, _ in loaded.registry.plugins if name in rejected_surfaces)
+        if rejected and mode is FaceMode.EXTERNAL:
+            raise ExternalPreparationUnavailableError(
+                f"SDK surface refused enabled External plugin(s): {', '.join(rejected)}"
+            )
+        return ExtensionRegistry(
+            tuple(entry for entry in loaded.registry.plugins if entry[0] not in rejected_surfaces)
+        )
+
+    def for_harness(harness: Harness) -> ExtensionRegistry:
+        return registry(FaceMode.NATIVE if harness is Harness.MEIVA else FaceMode.EXTERNAL)
+
+    return for_harness
+
+
+def load_host_installation(
+    config: ConfigBoot,
+    *,
+    clients: ClientSet,
+    rng: random.Random,
+    home: Path,
+    disabled_entries: tuple[str, ...],
+    validate_native_state: StateGate,
+) -> tuple[Installation, Callable[[Harness], ExtensionRegistry]]:
+    rejected: set[str] = set()
+    log_failure = reporter(None)
+
+    def record_failure(plugin: str, error: BaseException) -> None:
+        rejected.add(plugin)
+        log_failure(plugin, error)
+
+    installation = load_installation(
+        config,
+        clients=clients,
+        load_extensions=partial(
+            load_extensions,
+            mode=FaceMode.SURFACE,
+            guard_surface=True,
+            report=record_failure,
+        ),
+        rng=rng,
+        home=home,
+        disabled_entries=disabled_entries,
+    )
+    return installation, _runtime_extensions(
+        home, rejected, validate_native_state=validate_native_state
+    )
 
 
 def initialize_logging(

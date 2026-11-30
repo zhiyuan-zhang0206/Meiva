@@ -11,26 +11,44 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TypeGuard
 
 from langchain_core.messages import BaseMessage
 
 from agent import state as _state
 from agent.db import ClaimedInbound
-from agent.graph.claim._chat_inbound import build_chat_inbound
 from agent.graph.hooks import compact
 from agent.graph.hooks.compact import (
     COMPACT_MAX_ATTEMPTS,
     conversation_messages,
 )
-from agent.graph.prompt import context_notes
 from agent.hooks.compact_events import emit_compact_finished, emit_compact_started
 from agent.messages import NoteTag, system_note_message
 from agent.nodes import BEFORE_TURN, CLAIM, END
 from agent.ownership.hosted import turn_crash_marked
+from agent.preparation.inbound import (
+    fork_marker_text as fork_marker_text,
+)
+from agent.preparation.inbound import (
+    is_human_wake_item as is_human_wake_item,
+)
+from agent.preparation.inbound import (
+    prepare_chat_inbound as prepare_chat_inbound,
+)
+from agent.preparation.inbound import (
+    prepare_heartbeat_inbound as prepare_heartbeat_inbound,
+)
+from agent.preparation.inbound import (
+    prepare_steered_inbound as prepare_steered_inbound,
+)
+from agent.preparation.inbound import (
+    prepare_system_note_inbound as prepare_system_note_inbound,
+)
+from agent.preparation.inbound import (
+    system_note_tag,
+)
+from agent.preparation.prompt import context_notes
 from base.agents.context import MeivaContext
-from base.agents.messages.envelope import sender_class
 from base.agents.messages.inbound import PASSIVE_INBOUND_KEY, InboundKind
 from base.agents.messages.kwargs import MeivaMsgType
 from base.agents.messages.lifecycle_text import (
@@ -79,61 +97,6 @@ class BatchState:
     quiet_notes: int = 0
 
 
-# meiva:note
-# Ordinary claim and foreground steering share inbound message construction across chat, system
-# notes, and heartbeats.
-# meiva:link agent/messages/docs/message-format.md
-def prepare_chat_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMessage]:
-    return [
-        build_chat_inbound(
-            item,
-            picked_up_at=ctx.require_clock().now(),
-            envelope_inputs=ctx.timestamp_policy(),
-            expand_command=ctx.require_commands().expand,
-            gateway=lambda: ctx.gateway,
-        )
-    ]
-
-
-def prepare_system_note_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMessage]:
-    now = ctx.require_clock().now()
-    return [
-        system_note_message(
-            content=item.content,
-            tag=_system_note_tag(item.payload),
-            picked_up_at=now,
-            created_at=item.created_at,
-            inputs=ctx.timestamp_policy(),
-        )
-    ]
-
-
-def prepare_heartbeat_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMessage]:
-    now = ctx.require_clock().now()
-    return [
-        system_note_message(
-            content=item.content,
-            tag=NoteTag.HEARTBEAT,
-            picked_up_at=now,
-            created_at=now,
-            inputs=ctx.timestamp_policy(),
-        )
-    ]
-
-
-def prepare_steered_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMessage]:
-    kind = InboundKind(item.kind)
-    match kind:
-        case InboundKind.CHAT:
-            return prepare_chat_inbound(ctx, item)
-        case InboundKind.SYSTEM_NOTE:
-            return prepare_system_note_inbound(ctx, item)
-        case InboundKind.HEARTBEAT:
-            return prepare_heartbeat_inbound(ctx, item)
-        case _:
-            raise ValueError(f"Inbound kind is not steerable: {item.kind!r} (id={item.id})")
-
-
 async def _handle_chat(
     ctx: MeivaContext,
     item: ClaimedInbound,
@@ -144,24 +107,6 @@ async def _handle_chat(
     st.committed_chat_ids.append(item.id)
 
 
-def _system_note_tag(payload: dict[str, object] | None) -> NoteTag:
-    """The NoteTag for a system_note inbound, carried in its payload.
-
-    `note_tag` is the one payload key this kind reads; missing, non-string,
-    or unknown fails loud rather than silently defaulting — a wrong tag is a
-    writer bug and renders as the wrong timeline chip.
-    """
-    if not payload:
-        raise ValueError("system_note inbound requires a payload with 'note_tag'")
-    raw = payload.get("note_tag")
-    if not isinstance(raw, str):
-        raise TypeError(f"system_note inbound 'note_tag' must be a NoteTag value, got {raw!r}")
-    try:
-        return NoteTag(raw)
-    except ValueError as exc:
-        raise ValueError(f"system_note inbound 'note_tag' {raw!r} is not a NoteTag value") from exc
-
-
 # meiva:note
 # SYSTEM_NOTE inbound: render as a system note (system_marker), not chat.
 async def _handle_system_note(
@@ -169,7 +114,7 @@ async def _handle_system_note(
     item: ClaimedInbound,
     st: BatchState,
 ) -> None:
-    tag = _system_note_tag(item.payload)
+    tag = system_note_tag(item.payload)
     st.new_msgs.extend(prepare_system_note_inbound(ctx, item))
     if tag is NoteTag.LIFECYCLE_RESTART and st.next_goto == CLAIM:
         st.next_goto = BEFORE_TURN
@@ -473,24 +418,6 @@ async def _handle_resurrect(
 
 
 # meiva:note
-# The marker a fork appends after its inherited history. An external harness fork resumes a CLI
-# session whose working directory was the source's: the CLI is told the new one by its own
-# environment note, and the marker repeats it so the fact does not depend on that note. `workspace`
-# is None for a native fork, whose conversation holds no directory.
-# meiva:link base/lm/harness/docs/fork.md
-def fork_marker_text(prefix: str, source: str, agent_id: int, workspace: Path | None) -> str:
-    where = "" if workspace is None else f" Your working directory is now {workspace}."
-    return (
-        f"{prefix}You have been forked from {source}. "
-        f"You are now a new, independent agent with id {agent_id} — the "
-        f"conversation above is inherited from {source}, not your own "
-        f"history. Identity, memory and skill notes in that history belong "
-        f"to {source}; the notes below this marker are yours. "
-        f"Continue as agent {agent_id}.{where}"
-    )
-
-
-# meiva:note
 # A fork appends its lifecycle marker and its own context notes after the inherited history and never rewrites that history: the inherited messages stay byte-identical so the first fork of a checkpoint reuses the provider prefix cache its source warmed. The marker states that the identity, memory and skill notes above it belong to the source; the shared memory index is not re-grafted.
 # meiva:link agent/graph/docs/context-notes/context-notes.md
 async def _handle_fork(
@@ -525,7 +452,7 @@ async def _handle_fork(
     # Old fork rows carry no payload: skip.
     tail_skills = (item.payload or {}).get("tail_skills")
     if _is_object_list(tail_skills):
-        from agent.graph.prompt.context_notes import fork_tail_skills_note
+        from agent.preparation.prompt.context_notes import fork_tail_skills_note
 
         note = fork_tail_skills_note(
             [s for s in tail_skills if isinstance(s, str)],
@@ -613,12 +540,6 @@ def _is_continuation_item(item: ClaimedInbound) -> bool:
     if item.kind == InboundKind.SYSTEM_NOTE and isinstance(item.payload, dict):
         return item.payload.get("note_tag") == NoteTag.LIFECYCLE_RESTART.value
     return False
-
-
-def is_human_wake_item(item: ClaimedInbound) -> bool:
-    return item.kind in (InboundKind.CHAT, InboundKind.RESURRECT) and (
-        sender_class(item.source) == "user"
-    )
 
 
 def _is_dispatched_for_polarity(

@@ -15,13 +15,13 @@ from pathlib import Path
 import pytest
 from langchain_core.messages import BaseMessage
 
-from agent.graph.prompt.context_notes import (
+from agent.graph.tests.prompt.skill_support import skill_view, write_skill
+from agent.preparation.prompt.context_notes import (
     fork_tail_skills_note,
     preloaded_note,
     preloaded_skills_note,
 )
-from agent.graph.prompt.skill_selection import resolve_prompt_skills
-from agent.graph.tests.prompt.skill_support import skill_view, write_skill
+from agent.preparation.prompt.skill_selection import resolve_prompt_skills
 from base.agents.context import MeivaContext
 from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.timestamp_policy import TimestampPolicy

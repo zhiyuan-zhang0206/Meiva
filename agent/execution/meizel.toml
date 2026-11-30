@@ -1,4 +1,4 @@
-exports = ["agent_traceback.py", "child.py", "protocol.py"]
+exports = ["agent_traceback.py", "child.py", "parent_facts.py", "protocol.py"]
 
 [uses]
 "child.py" = ["agent_traceback.py", "delivery_plan.py", "protocol.py"]

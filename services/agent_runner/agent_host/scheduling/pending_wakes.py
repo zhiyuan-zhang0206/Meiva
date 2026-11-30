@@ -6,7 +6,13 @@ import psycopg
 from psycopg import sql as pgsql
 from psycopg_pool import AsyncConnectionPool
 
-from base.agents.messages.inbound import not_passive_inbound
+from base.agents.messages.inbound import (
+    EXTERNAL_DEFERRED,
+    EXTERNAL_INBOUND_KINDS,
+    EXTERNAL_LATE_RECORD_CHECK,
+    external_continuation_ready,
+    not_passive_inbound,
+)
 from base.agents.recovery.breaker import PENDING_WAKE_RETRIES_HALT
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import (
     OwnerRecordRecovery,
@@ -41,14 +47,24 @@ async def scan_rows(
                     "AND claimed.status='claimed') "
                     "OR (agents_meta.status='idling' AND agents_meta.harness <> 'meiva' AND EXISTS ("
                     "SELECT 1 FROM inbound_messages handed "
-                    "WHERE handed.agent_id=agents_meta.id AND handed.status='claimed' "
-                    "AND handed.kind IN ('chat','system_note','heartbeat') "
-                    "AND COALESCE(handed.payload->>'harness_reconcile_deferred','')='')))"
+                    "WHERE handed.agent_id=agents_meta.id AND handed.kind = ANY(%s) "
+                    "AND ((handed.status='claimed' "
+                    "AND handed.payload->>'native_claim_lease' IS NULL "
+                    "AND {handed_not_passive} "
+                    "AND (NOT COALESCE(handed.payload ? %s, false) "
+                    "OR handed.payload ? %s)) OR ({continuation_ready})))))"
                 ).format(
                     not_passive=pgsql.SQL(not_passive_inbound("pending")),
+                    handed_not_passive=pgsql.SQL(not_passive_inbound("handed")),
                     recovery=pgsql.SQL(PENDING_WAKE_RETRIES_HALT),
+                    continuation_ready=pgsql.SQL(external_continuation_ready("handed")),
                 ),
-                (machine,),
+                (
+                    machine,
+                    list(EXTERNAL_INBOUND_KINDS),
+                    EXTERNAL_DEFERRED,
+                    EXTERNAL_LATE_RECORD_CHECK,
+                ),
             )
         ).fetchall()
     return await merge_wakes([row[0] for row in rows], machine, recovery)

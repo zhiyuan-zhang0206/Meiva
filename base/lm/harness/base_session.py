@@ -78,10 +78,12 @@ class ActiveTurn:
         key: str,
         blocks: tuple[InputBlock, ...],
         prepare: InputPreparation | None = None,
+        accepted_input_watermark: int = 0,
     ) -> None:
         self.turn_id = turn_id
         self.input_key = key
         self.blocks = blocks
+        self.accepted_input_watermark = accepted_input_watermark
         self._prepare = prepare
         self.started_at: float | None = None
         self.provider_turn_id: str | None = None
@@ -92,7 +94,7 @@ class ActiveTurn:
         self.denials: list[str] = []
 
     def prepare_input(self) -> HarnessInput:
-        entry = HarnessInput(self.input_key, self.blocks)
+        entry = HarnessInput(self.input_key, self.blocks, self.accepted_input_watermark)
         return self._prepare(entry) if self._prepare is not None else entry
 
     @property
@@ -151,6 +153,7 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         self._model: str | None = config.model
         self._baseline: dict[int, str] = {}
         self._closed = False
+        self._close_isolated: bool | None = None
         self._dropped_deltas = 0
         self._resumed_existing = False
         self._record: SessionRecord | None = None
@@ -177,6 +180,10 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
 
     async def close(self, *, reason: str = "closed") -> None:
         raise NotImplementedError
+
+    @property
+    def close_isolated(self) -> bool | None:
+        return self._close_isolated
 
     async def interrupt(self, *, turn_id: str | None = None) -> object:
         raise NotImplementedError
@@ -316,6 +323,7 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
             key=entry.key,
             blocks=entry.blocks,
             prepare=prepare,
+            accepted_input_watermark=entry.accepted_input_watermark,
         )
         self._discard_unconsumed_events()
         self._active = turn
