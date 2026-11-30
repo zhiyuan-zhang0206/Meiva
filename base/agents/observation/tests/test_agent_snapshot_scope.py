@@ -7,7 +7,7 @@ import pytest
 from psycopg import sql
 
 from base.agents.observation import snapshot
-from base.agents.observation.roster import LIVE_SQL, AgentCard, list_directory, select_roster
+from base.agents.observation.roster import AgentCard, list_directory, live_sql, select_roster
 from base.config import ConfigBoot, settings
 from base.db import Database
 from base.db.tests.fakes import fake_database
@@ -247,7 +247,7 @@ def test_roster_attention_skips_resolved_and_unrelated_questions(
             FROM generate_series(1,20000)i
         """)
         cur.execute("ANALYZE agent_questions")
-        cur.execute(sql.SQL("EXPLAIN (ANALYZE, FORMAT JSON) ") + LIVE_SQL)
+        cur.execute(sql.SQL("EXPLAIN (ANALYZE, FORMAT JSON) ") + live_sql(db_conn))
         row = cur.fetchone()
         assert row is not None
         plan: dict[str, Any] = row[0][0]["Plan"]

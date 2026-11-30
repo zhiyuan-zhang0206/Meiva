@@ -16,6 +16,7 @@ from uuid import UUID
 import psycopg
 from pydantic import BaseModel
 
+from base.agents.incarnation.visibility import has_visibility_column
 from base.agents.observation.evidence import (
     AgentAvailability,
     AgentObservation,
@@ -129,6 +130,7 @@ class OpenQuestion(BaseModel):
 # lookup as the message API's image-content gate.
 class AgentSnapshot(BaseModel):
     agent_id: int
+    display_to_user: bool = True
     spawner: str
     fork_source_agent_id: int | None
     fork_source_checkpoint_id: str | None
@@ -294,6 +296,7 @@ def db_now(conn: psycopg.Connection) -> datetime:
 @dataclass(frozen=True)
 class _SnapshotRow:
     id: int
+    display_to_user: bool
     spawner: str
     fork_source_agent_id: int | None
     fork_source_checkpoint_id: str | None
@@ -341,6 +344,7 @@ def _row_to_snapshot(
     return AgentSnapshot.model_validate(
         {
             "agent_id": row.id,
+            "display_to_user": row.display_to_user,
             "last_launch_attempt_id": row.last_launch_attempt_id,
             "spawner": row.spawner,
             "fork_source_agent_id": row.fork_source_agent_id,
@@ -389,10 +393,11 @@ def select_one(
 ) -> AgentSnapshot | None:
     """Look up a single agent's snapshot; returns None when the row does not exist."""
     now = db_now(conn)
+    visibility = "a.display_to_user" if has_visibility_column(conn) else "TRUE"
     row = query_one(
         conn,
         _SnapshotRow,
-        f"SELECT {_FULL_COLS} {_FROM} WHERE a.id = %s {_GROUP}",
+        f"SELECT {_FULL_COLS}, {visibility} AS display_to_user {_FROM} WHERE a.id = %s {_GROUP}",
         (agent_id,),
     )
     return (

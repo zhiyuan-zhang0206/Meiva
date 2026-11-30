@@ -22,6 +22,7 @@ from base.agents.birth.harness import resolve_birth_harness
 from base.agents.epochs.write import birth_epoch
 from base.agents.history.checkpoint_copy import copy_checkpoint_chain
 from base.agents.inbox.insert import insert_spawn_prompt_in_transaction
+from base.agents.incarnation.visibility import hide_at_birth
 from base.agents.labels import spawn_prompt_with_label
 from base.agents.model.birth_config import (
     HARNESS_MODEL_SELECTION_KEY,
@@ -449,6 +450,7 @@ def insert_agent_birth(
     fork_tail_skills: list[str] | None = None,
     harness: str | None = None,
     harness_defaults: Mapping[str, object] | None = None,
+    display_to_user: bool = True,
     creation_key: str | None = None,
     creation_request_hash: str | None = None,
 ) -> AgentBirth:
@@ -515,6 +517,8 @@ def insert_agent_birth(
     )
     if launch_row is None:
         raise RuntimeError("expected exactly one row: spawn: insert agent meta")
+    if not display_to_user:
+        hide_at_birth(conn, new_id)
     launch_attempt_id = launch_row.last_launch_attempt_id
     cur.execute(
         *birth_epoch(new_id, harness=born_harness, model=_birth_model(config, birth_config))

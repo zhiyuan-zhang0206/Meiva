@@ -16,6 +16,9 @@ _AGENT_TOKEN = re.compile(r"^agent_token:([1-9][0-9]*)$")
 SOURCE_VERIFIED_BY_MAX_LENGTH = 120
 SOURCE_TRANSPORT_MAX_LENGTH = 80
 CONTENT_HASH_LENGTH = 64
+HUMAN_SESSION_FACT = "user_session"
+TRUSTED_NETWORK_FACT = "trusted_network"
+HUMAN_CREDENTIAL_FACTS = frozenset({"cluster_bearer", HUMAN_SESSION_FACT, TRUSTED_NETWORK_FACT})
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +27,10 @@ class InboundProvenance:
 
     source_verified_by: str | None
     source_transport: str
+
+    @property
+    def is_human(self) -> bool:
+        return self.source_verified_by in HUMAN_CREDENTIAL_FACTS
 
     def __post_init__(self) -> None:
         if (
@@ -44,6 +51,10 @@ def source_assertion_match(source: str, provenance: InboundProvenance) -> bool |
     if token_match is None:
         return None
     return int(source_match.group(1)) == int(token_match.group(1))
+
+
+def is_human_message(source: str, provenance: InboundProvenance | None) -> bool:
+    return source == "user" and provenance is not None and provenance.is_human
 
 
 def content_sha256(content: str) -> str:

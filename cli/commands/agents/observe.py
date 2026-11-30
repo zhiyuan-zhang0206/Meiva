@@ -20,6 +20,7 @@ from cli.boundary.gateway_read import fetch, print_json, render_table
 
 
 class _Agent(BaseModel):
+    display_to_user: bool = True
     agent_id: int
     label: str | None
     status: str
@@ -60,6 +61,7 @@ def cmd_agents_get(access: GatewayAccess, agent_id: int, *, as_json: bool) -> in
     print(f"id:                {agent.agent_id}")
     print(f"label:             {agent.label or ''}")
     print(f"status:            {agent.status}")
+    print(f"display_to_user:   {str(agent.display_to_user).lower()}")
     print(f"machine:           {agent.machine} ({agent.liveness_state})")
     print(f"harness:           {agent.harness}")
     print(f"llm_model:         {agent.llm_model or ''}")

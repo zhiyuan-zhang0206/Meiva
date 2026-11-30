@@ -12,6 +12,7 @@ from gateway.tests.support.openapi_document.document import openapi_document
 _DIRECTORY_CARD_KEYS = frozenset(
     {
         "agent_id",
+        "display_to_user",
         "spawner",
         "fork_source_agent_id",
         "status",
@@ -178,6 +179,7 @@ class TestList:
             "query",
             "before_id",
             "limit",
+            "display_to_user",
         }
 
     @pytest.mark.usefixtures("gateway_local_runner")

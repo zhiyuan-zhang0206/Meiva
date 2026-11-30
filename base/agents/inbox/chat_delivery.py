@@ -19,10 +19,12 @@ from psycopg.pq import TransactionStatus
 from psycopg.types.json import Jsonb
 
 from base import telemetry
+from base.agents.incarnation.visibility import promote_on_human_contact
 from base.agents.messages.inbound import business_inbound_payload
 from base.agents.messages.inbound_provenance import (
     InboundProvenance,
     content_sha256,
+    is_human_message,
     source_assertion_match,
 )
 from base.api_contracts.caller_identity import caller_payload
@@ -48,6 +50,7 @@ class ChatInboundReceipt:
     inbound_id: int
     inserted: bool
     pending: bool
+    visibility_promoted: bool = False
 
 
 class ChatInboundCommittedError(RuntimeError):
@@ -238,7 +241,10 @@ def insert_chat_inbound_in_transaction(
                 payload=payload,
             )
     else:
-        receipt = ChatInboundReceipt(inbound_id=inserted.id, inserted=True, pending=True)
+        promoted = is_human_message(source, provenance) and promote_on_human_contact(db, agent_id)
+        receipt = ChatInboundReceipt(
+            inbound_id=inserted.id, inserted=True, pending=True, visibility_promoted=promoted
+        )
 
     prepared_event: telemetry.Event | None = None
     if receipt.inserted and source.startswith("agent:"):

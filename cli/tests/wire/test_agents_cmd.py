@@ -28,6 +28,7 @@ def test_agents_ls_renders_rows(wire: PublicGateway, capsys: pytest.CaptureFixtu
                 {
                     **_agent_row(1, "idling", "runner-a", "alpha"),
                     "workspace": "/runner/local/workspaces/agent-1",
+                    "display_to_user": False,
                 },
                 _agent_row(22, "terminated", "runner-long", None),
             ],
@@ -43,9 +44,9 @@ def test_agents_ls_renders_rows(wire: PublicGateway, capsys: pytest.CaptureFixtu
     }
     out = capsys.readouterr().out
     assert out.splitlines() == [
-        "id  status      machine      label",
-        " 1  idling      runner-a     alpha",
-        "22  terminated  runner-long  ",
+        "id  status      machine      display_to_user  label",
+        " 1  idling      runner-a     false            alpha",
+        "22  terminated  runner-long  true             ",
     ]
     assert "/runner/local/workspaces" not in out
 

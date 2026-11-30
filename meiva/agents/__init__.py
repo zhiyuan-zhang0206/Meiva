@@ -265,6 +265,8 @@ def spawn(
     machine: str | None = None,
     config_overlay: dict[str, object] | None = None,
     label: str | None = None,
+    *,
+    display_to_user: bool = False,
 ) -> int:
     """Start a new agent; does not block.
 
@@ -273,7 +275,11 @@ def spawn(
 
     `prompt` is the first message — make it self-contained; omit it to leave the agent idling.
     `label` names the new agent's role, which peers and the fleet view show; omit it to let the
-    system name the agent. `machine` defaults to yours (for a fork of a "claude_code" or "codex" agent, to the source's machine, the only one it can be born on). `config_overlay` carries per-agent config
+    system name the agent. `display_to_user` defaults to False for a spawn or fork.
+    Set it to True to make the agent visible to the user from birth. Databases
+    awaiting the visibility migration treat every agent as visible.
+
+    `machine` defaults to yours (for a fork of a "claude_code" or "codex" agent, to the source's machine, the only one it can be born on). `config_overlay` carries per-agent config
     fields; keys it does not name follow the shared default. Identity config you do not name
     (the inject/expand lists, prompt shaping) is frozen at spawn; operational knobs follow the
     shared default. A model and its reasoning effort are chosen together and neither has a
@@ -313,6 +319,7 @@ def spawn(
         machine=machine,
         config=config_overlay,
         label=label,
+        display_to_user=display_to_user,
     )
 
 
@@ -378,12 +385,14 @@ def spawn_impl(
     machine: str | None,
     config: dict[str, object] | None,
     label: str | None,
+    display_to_user: bool,
 ) -> int:
     prompt = coerce_str(prompt, "prompt", allow_none=True)
     fork_from = coerce_typed(fork_from, "fork_from", int, allow_none=True)
     machine = coerce_str(machine, "machine", allow_none=True)
     config = coerce_typed(config, "config", dict, allow_none=True)
     label = coerce_str(label, "label", allow_none=True)
+    display_to_user = coerce_typed(display_to_user, "display_to_user", bool)
     from base.agents.model.overlay_columns import split_overlay_columns
 
     harness, fields = split_overlay_columns(config)
@@ -399,6 +408,7 @@ def spawn_impl(
         machine=_spawn_machine(machine, fork_from),
         config=config,
         label=label,
+        display_to_user=display_to_user,
         idempotency_key=process_context.current_context().sdk_operation_uid(),
     )
 

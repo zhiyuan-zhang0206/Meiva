@@ -95,6 +95,7 @@ from ops.lifecycle.termination import (
     publish_force_terminate_inbound as publish_force_terminate_inbound,
 )
 from ops.rpc_schemas import (
+    ExplicitResurrectOpRequest,
     InterruptAgentResponse,
     RestartAgentRequest,
     RestartAgentResponse,
@@ -277,11 +278,7 @@ async def resurrect_agent_op(
     trigger_inbound_id: int | None = None,
     trigger_inbound_kind: WakeTriggerKind | None = None,
 ) -> ResurrectAgentResponse:
-    """Commit hosted resurrection intent, then publish a wake to the home host.
-
-    `trigger_inbound_id` carries the internal auto-resurrect CAS to the home
-    runner; manual resurrects omit it and may reopen a closed hosted agent.
-    """
+    """Commit hosted resurrection for explicit recovery or an exact pending input."""
     from base.agents.recovery.breaker import is_operator_recovery_source
 
     s = await asyncio.to_thread(get_agent_status, db, agent_id)
@@ -302,6 +299,7 @@ async def resurrect_agent_op(
             agent_id,
             resurrected_by=body.resurrected_by,
             prompt=body.prompt,
+            human_prompt=isinstance(body, ExplicitResurrectOpRequest) and body.human_prompt,
             trigger_inbound_id=trigger_inbound_id,
             trigger_inbound_kind=trigger_inbound_kind,
         )
@@ -758,7 +756,7 @@ async def lifecycle_op(
             db,
             bus,
             agent_id,
-            ResurrectAgentRequest.model_validate(body),
+            ExplicitResurrectOpRequest.model_validate(body),
         )
     if action == "resurrect-if-pending-work":
         request = _pending_work_resurrection_request(body, trigger_inbound_id)

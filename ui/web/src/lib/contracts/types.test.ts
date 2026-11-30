@@ -11,7 +11,7 @@ const availability: NonNullable<WireAgentRow["availability"]> = {
 const detail: Required<WireAgentRow> = {
   llm_model: null, reasoning_effort: null, config_overlay: null,
   last_launch_attempt_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-  agent_id: 7, spawner: "user", harness: "meiva", fork_source_agent_id: null,
+  agent_id: 7, display_to_user: false, spawner: "user", harness: "meiva", fork_source_agent_id: null,
   fork_source_checkpoint_id: "detail-only-checkpoint", status: "idling",
   spawned_at: "2026-09-01T00:00:00Z",
   last_active_at: "2026-09-01T00:00:00Z", last_inbound_at: "2026-09-01T00:00:00Z",
@@ -25,7 +25,7 @@ const detail: Required<WireAgentRow> = {
   permanent_reject_streak: 0, last_permanent_reject_reason: null,
 };
 const wireCard: Required<WireAgentCard> = {
-  agent_id: 9, spawner: "user", harness: "meiva", fork_source_agent_id: null, status: "running",
+  agent_id: 9, display_to_user: true, spawner: "user", harness: "meiva", fork_source_agent_id: null, status: "running",
   spawned_at: "2026-09-01T00:00:00Z",
   last_active_at: "2026-09-01T00:00:00Z", last_inbound_at: "2026-09-01T00:00:00Z",
   label: "card", machine: "test-host", supports_vision: true, liveness_state: "unknown",

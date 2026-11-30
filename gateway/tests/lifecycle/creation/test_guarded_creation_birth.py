@@ -122,7 +122,9 @@ def test_original_manifest_precedes_mutable_config_and_defaults(
         "SELECT config_overlay FROM agents_meta WHERE id=%s", (agent_id,)
     ).fetchone() == (changed,)
     key, digest, _ = _snapshot(db_conn)
-    expected = creation_request_hash(SpawnAgentRequest.model_validate(body).model_dump(mode="json"))
+    expected = creation_request_hash(
+        SpawnAgentRequest.model_validate(body).model_dump(mode="json", exclude={"display_to_user"})
+    )
     assert digest == expected
     assert key == principal_key(AuthPrincipal("cluster", "administrator"), "POST", PATH, "intent")
 
@@ -224,7 +226,7 @@ def test_same_key_birth_transaction_freezes_concurrent_winner(
     assert row is not None and row[0] == successful.json()["id"]
     assert row[1] == creation_request_hash(
         SpawnAgentRequest.model_validate(bodies[responses.index(successful)]).model_dump(
-            mode="json"
+            mode="json", exclude={"display_to_user"}
         )
     )
     assert db_conn.execute("SELECT last_launch_attempt_id FROM agents_meta").fetchone() == (row[2],)
@@ -256,3 +258,14 @@ def test_native_launch_ack_loss_recovers_same_attempt(
     assert all(call.payload["agent_id"] == retry.json()["id"] for call in attempts)
     assert db_conn.execute("SELECT count(*) FROM inbound_messages").fetchone() == (1,)
     assert _snapshot(db_conn) == snapshot
+
+
+def test_explicit_hidden_birth_conflicts_with_prior_visible_intent(
+    client: GatewayTestClient,
+) -> None:
+    visible = client.post(PATH, json=BODY, headers=HEADERS)
+    explicit_visible = client.post(PATH, json={**BODY, "display_to_user": True}, headers=HEADERS)
+    hidden = client.post(PATH, json={**BODY, "display_to_user": False}, headers=HEADERS)
+    assert visible.status_code == explicit_visible.status_code == 201
+    assert visible.json()["id"] == explicit_visible.json()["id"]
+    assert hidden.status_code == 409

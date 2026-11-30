@@ -19,10 +19,12 @@ from psycopg_pool import ConnectionPool
 
 from base.agents.inbox.insert import insert_inbound_message_in_transaction
 from base.agents.inbox.wake import publish_inbound_wake
+from base.agents.incarnation.visibility import promote_on_human_contact
 from base.agents.messages.inbound import InboundKind
 from base.agents.messages.inbound_provenance import InboundProvenance
 from base.api_contracts.ask import AnswerQuestions
 from base.db.transaction import write_transaction
+from base.events.live.announce import publish_agent_updated
 from base.events.notifications.publish import stage_open_questions
 from gateway.agents.inbound_provenance import request_inbound_provenance
 from gateway.agents.keyed_operations import existing_receipt, keyed_request_key, save_receipt
@@ -116,6 +118,8 @@ async def post_answers(
     inbound_id = receipt["inbound_id"]
     if not isinstance(inbound_id, int):
         raise TypeError("question inbound receipt must be an integer")
+    if receipt.get("visibility_promoted") is True:
+        await publish_agent_updated(state.bus, agent_id)
     await asyncio.to_thread(publish_inbound_wake, state.db, state.bus, agent_id, str(inbound_id))
     content = receipt["content"]
     if not isinstance(content, str):
@@ -159,5 +163,7 @@ def resolve_once(
                 cur, agent_id, content, source, provenance=provenance
             )
         receipt: dict[str, object] = {"inbound_id": inbound_id, "content": content}
+        if source == "system:question-reply" and provenance.is_human:
+            receipt["visibility_promoted"] = promote_on_human_contact(conn, agent_id)
         save_receipt(conn, path, key, body, receipt)
     return receipt

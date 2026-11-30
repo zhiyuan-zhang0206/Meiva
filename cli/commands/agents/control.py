@@ -66,6 +66,7 @@ def _explicit_caller(source: str | None, *, field: str = "source") -> dict[str, 
 # meiva:note
 # The small subset rendered by ``meiva agents ls``.
 class _AgentListItem(BaseModel):
+    display_to_user: bool = True
     agent_id: int
     status: str
     machine: str
@@ -121,12 +122,17 @@ def cmd_agents_ls(
     id_w = max(len("id"), *(len(str(r.agent_id)) for r in rows))
     status_w = max(len("status"), *(len(r.status) for r in rows))
     machine_w = max(len("machine"), *(len(r.machine) for r in rows))
-    print(f"{'id'.rjust(id_w)}  {'status'.ljust(status_w)}  {'machine'.ljust(machine_w)}  label")
+    visibility_header = "display_to_user"
+    print(
+        f"{'id'.rjust(id_w)}  {'status'.ljust(status_w)}  {'machine'.ljust(machine_w)}  "
+        f"{visibility_header}  label"
+    )
     for r in rows:
         tail = " ".join(part for part in (r.label or "", r.halt_marker()) if part)
         print(
             f"{str(r.agent_id).rjust(id_w)}  {r.status.ljust(status_w)}  "
-            f"{r.machine.ljust(machine_w)}  {tail}"
+            f"{r.machine.ljust(machine_w)}  "
+            f"{str(r.display_to_user).lower().ljust(len(visibility_header))}  {tail}"
         )
     if page.next_cursor is not None:
         print(f"(more agents: repeat with --before-id {page.next_cursor})")

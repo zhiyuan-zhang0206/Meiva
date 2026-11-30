@@ -23,6 +23,7 @@ from base.agents.upload_delivery.paths import STAGED_FILE_TTL_SECONDS
 from base.api_contracts.agent_contract import AgentNotFound
 from base.cluster.machine import MachineIdentityReader
 from base.db import Database
+from base.events.live.announce import publish_agent_updated
 from base.events.live.bus import EventBus
 from gateway.http.middleware.stopping import is_stopping
 from gateway.upload_delivery.failure_plan import CopyFailure, receiver_failure, terminal_failure
@@ -158,6 +159,7 @@ class UploadRecovery:
         (a message or heartbeat) delivers it.
         """
         try:
+            await publish_agent_updated(self.bus, agent_id)
             await self.native(publish_inbound_wake, self.db, self.bus, agent_id, str(inbound_id))
             await resurrect_if_terminated(
                 self.db,

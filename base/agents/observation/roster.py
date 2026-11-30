@@ -15,6 +15,7 @@ import psycopg
 from psycopg import sql
 from pydantic import BaseModel, TypeAdapter
 
+from base.agents.incarnation.visibility import has_visibility_column
 from base.agents.observation.evidence import (
     AgentAvailability,
     AgentObservation,
@@ -44,6 +45,7 @@ class AgentLineage(BaseModel):
 # meiva:note
 # Scalar list state; selected-agent details and question bodies are separate reads.
 class AgentCard(AgentLineage):
+    display_to_user: bool = True
     status: AgentStatus
     harness: Harness
     spawned_at: datetime
@@ -130,7 +132,7 @@ _CARD_FROM = """
 # UNION (not UNION ALL) deduplicates ancestors shared by many live agents and
 # terminates even on corrupt cyclic links. Fork-source existence takes priority;
 # an absent source falls back to the triggering agent, matching the tree model.
-LIVE_SQL = sql.SQL("""
+_LIVE_SQL = sql.SQL("""
     WITH RECURSIVE selected AS MATERIALIZED (
         SELECT id FROM agents_meta WHERE status <> 'terminated'
     ), lineage AS (
@@ -146,7 +148,7 @@ LIVE_SQL = sql.SQL("""
                       THEN substring(child.spawner FROM 7)::bigint END END
         )
     ), cards AS (
-        SELECT {columns} {source} ORDER BY a.id
+        SELECT {columns}, {visibility} AS display_to_user {source} ORDER BY a.id
     )
     SELECT
         COALESCE((SELECT json_agg(cards) FROM cards), '[]'::json) AS cards,
@@ -154,7 +156,14 @@ LIVE_SQL = sql.SQL("""
             SELECT id AS agent_id, spawner, fork_source_agent_id FROM lineage
             WHERE id NOT IN (SELECT id FROM selected) ORDER BY id
         ) links), '[]'::json) AS links
-""").format(columns=sql.SQL(_CARD_COLUMNS), source=sql.SQL(_CARD_FROM))
+""")
+
+
+def live_sql(conn: psycopg.Connection) -> sql.Composed:
+    visibility = "a.display_to_user" if has_visibility_column(conn) else "TRUE"
+    return _LIVE_SQL.format(
+        columns=sql.SQL(_CARD_COLUMNS), source=sql.SQL(_CARD_FROM), visibility=sql.SQL(visibility)
+    )
 
 
 # meiva:note
@@ -235,7 +244,7 @@ def select_roster(
 ) -> AgentRoster:
     """Read live cards and their ancestor closure from the same database snapshot."""
     now = db_now(conn)
-    row = query_one(conn, _LiveRow, LIVE_SQL)
+    row = query_one(conn, _LiveRow, live_sql(conn))
     if row is None:
         raise RuntimeError("roster aggregate did not return a row")
     return AgentRoster(
@@ -247,6 +256,14 @@ def select_roster(
     )
 
 
+def _directory_search_id(query: str) -> int | None:
+    token = query.removeprefix("#")
+    if len(token) > 19 or not token.isascii() or not token.isdecimal():
+        return None
+    numeric_id = int(token)
+    return numeric_id if numeric_id <= 9223372036854775807 else None
+
+
 def list_directory(
     conn: psycopg.Connection,
     *,
@@ -255,6 +272,7 @@ def list_directory(
     query: str = "",
     before_id: int | None = None,
     limit: int = 100,
+    display_to_user: bool | None = None,
     default_model: str | None = None,
 ) -> AgentDirectoryPage:
     """Read one bounded page; search matches a label substring or exact numeric ID."""
@@ -266,7 +284,11 @@ def list_directory(
         "all": sql.SQL("true"),
     }
     conditions = [predicates[scope]]
+    visibility = "a.display_to_user" if has_visibility_column(conn) else "TRUE"
     params: list[int | str | None] = []
+    if display_to_user is not None:
+        conditions.append(sql.SQL(f"{visibility} = %s"))
+        params.append(display_to_user)
     if before_id is not None:
         conditions.append(sql.SQL("a.id < %s"))
         params.append(before_id)
@@ -279,13 +301,7 @@ def list_directory(
         conditions.append(
             sql.SQL("(position(lower(%s) in lower(COALESCE(t.label, ''))) > 0 OR a.id = %s)")
         )
-        token = query.removeprefix("#")
-        numeric_id = (
-            int(token) if len(token) <= 19 and token.isascii() and token.isdecimal() else None
-        )
-        if numeric_id is not None and numeric_id > 9223372036854775807:
-            numeric_id = None
-        params.extend([query, numeric_id])
+        params.extend([query, _directory_search_id(query)])
     params.append(limit + 1)
     statement = sql.SQL("""
         WITH selected AS MATERIALIZED (
@@ -293,7 +309,7 @@ def list_directory(
             WHERE {where} ORDER BY a.id DESC LIMIT %s
         )
         SELECT row_to_json(cards) AS card FROM (
-            SELECT {columns} {source} ORDER BY a.id DESC
+            SELECT {columns}, {visibility} AS display_to_user {source} ORDER BY a.id DESC
         ) cards
     """).format(
         where=sql.SQL(" AND ").join(conditions),
@@ -301,6 +317,7 @@ def list_directory(
             _CARD_COLUMNS + ", a.permanent_reject_streak, a.last_permanent_reject_reason"
         ),
         source=sql.SQL(_CARD_FROM),
+        visibility=sql.SQL(visibility),
     )
     now = db_now(conn)
     rows = query_all(conn, _CardJsonRow, statement, params)

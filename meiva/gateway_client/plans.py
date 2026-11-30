@@ -57,6 +57,7 @@ class SpawnIntent:
     machine: str | None
     config: dict[str, object] | None
     label: str | None
+    display_to_user: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +88,8 @@ def spawn_request(intent: SpawnIntent, idempotency_key: str) -> Request:
         body["config"] = intent.config
     if intent.label is not None:
         body["label"] = intent.label
+    if intent.display_to_user:
+        body["display_to_user"] = True
     return Request("POST", "/api/keyed/v1/agents", body=body, idempotency_key=key)
 
 

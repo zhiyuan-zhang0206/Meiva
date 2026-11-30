@@ -7,17 +7,25 @@ low-level lifecycle contracts live in ops/agents/tests/test_agents_internals.py.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 
 import httpx
 import psycopg
 import pytest
+from fastapi.testclient import TestClient
 
 import meiva
+from base.agents.inbox.chat_delivery import insert_chat_inbound_in_transaction
+from base.agents.messages.inbound_provenance import InboundProvenance
 from base.api_contracts.agent_contract import ShellSessionKillTiming
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.service_read import ConfigAuthority
 from base.db.code_version_gate import ProcessDbGate
+from base.deploy.schema.forward_apply import apply_forward_sql
+from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS
+from base.deploy.schema.migration_layout import MIGRATIONS_DIR, list_migration_files
+from base.deploy.schema.migrations import assert_schema_current
 from gateway.tests.agents.sdk_support import (
     agent_machine,
     gateway_wire,
@@ -26,6 +34,7 @@ from gateway.tests.agents.sdk_support import (
 )
 from gateway.tests.agents.sdk_support import sdk_via_gateway as sdk_via_gateway
 from gateway.tests.agents.sdk_support import self_agent as self_agent
+from gateway.tests.auth.gateway_config import spawn_via_http
 from gateway.tests.support.runner_ops.ops_stub import completed, launched, runner_ops
 from meiva.agents import AgentNotFound, ForkSourceEmpty, TerminateResult
 from meiva.tests.fixtures.pin_agent import pin_agent
@@ -80,9 +89,7 @@ class TestSpawn:
             )
             != first
         )
-        from httpx2 import HTTPStatusError
-
-        with pytest.raises(HTTPStatusError, match="409"):
+        with pytest.raises(httpx.HTTPStatusError, match="409"):
             replay_sdk_write(
                 "public-create-a",
                 meiva.agents.spawn,
@@ -575,3 +582,206 @@ class TestSendMessage:
         assert inbound_rows(db_conn, peer_id) == [
             ("you got mail", "chat", f"agent:{self_agent}"),
         ]
+
+
+@pytest.fixture
+def expanded_visibility(db_conn: psycopg.Connection, db_url: str) -> Iterator[None]:
+    marker = next(m for m in FORWARD_MIGRATIONS if m.name.endswith("_agent-display-to-user"))
+    files = dict(list_migration_files(migrations_dir=MIGRATIONS_DIR))
+    db_conn.commit()
+    apply_forward_sql(db_conn, marker, files[marker.name])
+    try:
+        assert_schema_current(db_url)
+        yield
+    finally:
+        db_conn.rollback()
+        with db_conn.transaction():
+            _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN display_to_user")
+            _ = db_conn.execute("DELETE FROM schema_migrations WHERE name = %s", (marker.name,))
+
+
+def _visible(client: TestClient, agent_id: int) -> bool:
+    response = client.get(f"/api/agents/{agent_id}")
+    assert response.status_code == 200, response.text
+    return response.json()["display_to_user"] is True
+
+
+def _filtered_ids(client: TestClient, visible: bool) -> set[int]:
+    response = client.get("/api/agents", params={"display_to_user": str(visible).lower()})
+    assert response.status_code == 200, response.text
+    return {row["agent_id"] for row in response.json()["agents"]}
+
+
+def _send_user_chat(client: TestClient, agent_id: int, key: str) -> None:
+    response = client.post(
+        f"/api/agents/{agent_id}/messages",
+        headers={"Idempotency-Key": key, "Idempotency-Scope": "principal-v1"},
+        json={"source": "user", "content": "Hello"},
+    )
+    assert response.status_code == 201, response.text
+
+
+def test_unexpanded_database_accepts_spawn_and_contact(
+    db_url: str, sdk_via_gateway: TestClient, self_agent: int
+) -> None:
+    assert_schema_current(db_url)
+    assert _visible(sdk_via_gateway, self_agent)
+    child = meiva.agents.spawn(prompt="Work")
+    assert _visible(sdk_via_gateway, child)
+    _send_user_chat(sdk_via_gateway, child, "old-db-message")
+    assert _visible(sdk_via_gateway, child)
+    assert child in _filtered_ids(sdk_via_gateway, True)
+    assert _filtered_ids(sdk_via_gateway, False) == set()
+
+
+def test_birth_and_fork_defaults(
+    expanded_visibility: None,
+    db_conn: psycopg.Connection,
+    sdk_via_gateway: TestClient,
+    self_agent: int,
+) -> None:
+    assert _visible(sdk_via_gateway, self_agent)
+    human_birth = spawn_via_http(sdk_via_gateway)
+    assert human_birth.status_code == 201, human_birth.text
+    assert _visible(sdk_via_gateway, human_birth.json()["id"])
+    hidden = meiva.agents.spawn()
+    visible = meiva.agents.spawn(display_to_user=True)
+    assert not _visible(sdk_via_gateway, hidden)
+    assert _visible(sdk_via_gateway, visible)
+
+    _ = db_conn.execute(
+        "INSERT INTO checkpoints (thread_id, checkpoint_id, checkpoint, metadata) "
+        "VALUES (%s, 'fork-point', '{}'::jsonb, '{}'::jsonb)",
+        (str(hidden),),
+    )
+    db_conn.commit()
+    hidden_fork = meiva.agents.spawn(fork_from=hidden)
+    visible_fork = meiva.agents.spawn(fork_from=hidden, display_to_user=True)
+    human_fork = spawn_via_http(sdk_via_gateway, {"fork_from": hidden})
+    assert human_fork.status_code == 201, human_fork.text
+    explicit_hidden = spawn_via_http(
+        sdk_via_gateway,
+        {
+            "fork_from": hidden,
+            "display_to_user": False,
+            "prompt_source": "user",
+            "prompt": "Start here",
+        },
+    )
+    assert explicit_hidden.status_code == 201, explicit_hidden.text
+    assert {hidden, hidden_fork, explicit_hidden.json()["id"]} == _filtered_ids(
+        sdk_via_gateway, False
+    )
+    assert {visible, visible_fork, human_fork.json()["id"]} <= _filtered_ids(sdk_via_gateway, True)
+    assert {hidden, visible} <= {row.agent_id for row in meiva.agents.list_agents().agents}
+
+
+def test_only_human_contact_promotes_once(
+    expanded_visibility: None,
+    db_conn: psycopg.Connection,
+    sdk_via_gateway: TestClient,
+    self_agent: int,
+) -> None:
+    child = meiva.agents.spawn()
+    meiva.agents.send_message(child, "Peer chat")
+    external = sdk_via_gateway.post(
+        f"/api/agents/{child}/messages",
+        json={"source": "external_agent:test", "content": "External chat"},
+    )
+    assert external.status_code == 201, external.text
+    note = sdk_via_gateway.post(
+        f"/api/agents/{child}/system-note",
+        headers={"Idempotency-Key": "system-note", "Idempotency-Scope": "principal-v1"},
+        json={"source": "user", "content": "Note", "note_tag": "lifecycle_interrupt"},
+    )
+    assert note.status_code == 201, note.text
+    assert not _visible(sdk_via_gateway, child)
+
+    _send_user_chat(sdk_via_gateway, child, "human-send")
+    assert _visible(sdk_via_gateway, child)
+    version = db_conn.execute("SELECT xmin FROM agents_meta WHERE id = %s", (child,)).fetchone()
+    _send_user_chat(sdk_via_gateway, child, "human-send")
+    _send_user_chat(sdk_via_gateway, child, "another-human-send")
+    assert (
+        db_conn.execute("SELECT xmin FROM agents_meta WHERE id = %s", (child,)).fetchone()
+        == version
+    )
+
+
+@pytest.mark.parametrize("message", [None, "Stop and read this"])
+def test_human_interrupt_promotes(
+    expanded_visibility: None,
+    sdk_via_gateway: TestClient,
+    self_agent: int,
+    message: str | None,
+) -> None:
+    child = meiva.agents.spawn()
+    response = sdk_via_gateway.post(
+        f"/api/agents/{child}/interrupt", json={"source": "user", "message": message}
+    )
+    assert response.status_code == 200, response.text
+    assert _visible(sdk_via_gateway, child)
+
+
+def test_server_provenance_and_transaction_rollback(
+    expanded_visibility: None,
+    db_conn: psycopg.Connection,
+    sdk_via_gateway: TestClient,
+    self_agent: int,
+) -> None:
+    child = meiva.agents.spawn()
+    _ = db_conn.execute("SELECT 1")
+    machine_receipt, _ = insert_chat_inbound_in_transaction(
+        db_conn,
+        agent_id=child,
+        content="Machine asserted user",
+        source="user",
+        payload=None,
+        client_message_id=None,
+        provenance=InboundProvenance("machine_token:runner", "http"),
+    )
+    assert not machine_receipt.visibility_promoted
+    db_conn.commit()
+    assert not _visible(sdk_via_gateway, child)
+
+    _ = db_conn.execute("SELECT 1")
+    human_receipt, _ = insert_chat_inbound_in_transaction(
+        db_conn,
+        agent_id=child,
+        content="Uncommitted human chat",
+        source="user",
+        payload=None,
+        client_message_id=None,
+        provenance=InboundProvenance("user_session", "http"),
+    )
+    assert human_receipt.visibility_promoted
+    assert not _visible(sdk_via_gateway, child)
+    db_conn.rollback()
+    assert not _visible(sdk_via_gateway, child)
+    assert (
+        db_conn.execute(
+            "SELECT id FROM inbound_messages WHERE id = %s", (human_receipt.inbound_id,)
+        ).fetchone()
+        is None
+    )
+
+
+def test_human_resurrection_prompt_promotes(
+    expanded_visibility: None,
+    db_conn: psycopg.Connection,
+    sdk_via_gateway: TestClient,
+    self_agent: int,
+) -> None:
+    child = meiva.agents.spawn()
+    _ = db_conn.execute(
+        "UPDATE agents_meta SET status = 'terminated', termination_source = 'user' WHERE id = %s",
+        (child,),
+    )
+    db_conn.commit()
+    response = sdk_via_gateway.post(
+        f"/api/agents/{child}/resurrect", json={"prompt": "Read after resuming"}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "spawned"
+    assert _visible(sdk_via_gateway, child)
+    assert ("Read after resuming", "chat", "user") in inbound_rows(db_conn, child)
