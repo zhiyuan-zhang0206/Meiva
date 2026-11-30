@@ -1,7 +1,9 @@
+import json
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
+from hashlib import sha256
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -15,8 +17,10 @@ from psycopg_pool import AsyncConnectionPool
 from agent.ownership.hosted import admit_hosted_runtime
 from agent.runtime.native.seal import NATIVE_TIMELINE_TURN
 from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
+from base.agents.history.transcript_timeline.record.harness import wire_id
 from base.agents.runtime_events.model import TimelineConflictError
 from base.api_contracts.usage import (
+    ExternalUsageStage,
     ExternalUsageTurn,
     UsageEvidence,
     UsageEvidenceStatus,
@@ -48,15 +52,15 @@ from services.agent_runner.agent_host.timeline.usage_effects import (
     reconcile_usage_effect,
 )
 
-_MACHINE = "runtime-usage-tests"
-_SESSION = "01a1cefe-1b10-7702-84c6-59faba75cdf8"
-_MODEL = "gemini-4-neon"
-_CLUSTER = "usage-fixture"
+USAGE_MACHINE = "runtime-usage-tests"
+PROVIDER_SESSION = "01a1cefe-1b10-7702-84c6-59faba75cdf8"
+USAGE_MODEL = "gemini-4-neon"
+USAGE_CLUSTER = "usage-fixture"
 _BODY = "private-transcript-body-canary"
 
 
 @dataclass(frozen=True)
-class _Case:
+class UsageCase:
     incarnation: RuntimeIncarnation
     harness: str
 
@@ -67,21 +71,21 @@ class _Case:
     def call(self, index: int) -> str:
         if self.harness == "meiva":
             return f"api:provider:google:agent-{self.agent}-request-{index}"
-        return f"harness:{self.harness}:{self.agent}:{_SESSION}:7:turn-2:{index}"
+        return f"harness:{self.harness}:{self.agent}:{PROVIDER_SESSION}:7:turn-2:{index}"
 
 
-def _entry(case: _Case, index: int) -> UsageLedgerEntry:
+def usage_entry(case: UsageCase, index: int) -> UsageLedgerEntry:
     return UsageLedgerEntry(
         call_id=case.call(index),
         occurred_at=datetime(2026, 11, 30, tzinfo=UTC),
         agent_id=case.agent,
-        machine=_MACHINE,
-        cluster=_CLUSTER,
+        machine=USAGE_MACHINE,
+        cluster=USAGE_CLUSTER,
         source=None if case.harness == "meiva" else case.harness,
         billing="api" if case.harness == "meiva" else "subscription",
         usage_kind="agent",
-        model=_MODEL,
-        requested_model=_MODEL,
+        model=USAGE_MODEL,
+        requested_model=USAGE_MODEL,
         provider="google",
         provider_request_id=f"agent-{case.agent}-request-{index}",
         calls=1,
@@ -105,13 +109,21 @@ async def usage_case(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
-) -> _Case:
-    harness = str(request.param)
-    session = None if harness == "meiva" else _SESSION
+) -> UsageCase:
+    return await create_usage_case(str(request.param), db_conn, aops_pool, database)
+
+
+async def create_usage_case(
+    harness: str,
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+) -> UsageCase:
+    session = None if harness == "meiva" else PROVIDER_SESSION
     agent = create_agent(db_conn)
     _ = db_conn.execute(
         "INSERT INTO agents_meta(id,status,machine,harness) VALUES (%s,'idling',%s,%s)",
-        (agent, _MACHINE, harness),
+        (agent, USAGE_MACHINE, harness),
     )
     _ = db_conn.execute(
         "INSERT INTO agent_harness_epochs(agent_id,seq,harness,session_id,source_start,switched_by) "
@@ -123,12 +135,18 @@ async def usage_case(
         (agent, uuid4()),
     )
     db_conn.commit()
-    incarnation = await admit_hosted_runtime(aops_pool, agent, _MACHINE, uuid4(), db=database)
+    incarnation = await admit_hosted_runtime(aops_pool, agent, USAGE_MACHINE, uuid4(), db=database)
     assert incarnation is not None and incarnation.write_lease is not None
-    return _Case(incarnation, harness)
+    return UsageCase(incarnation, harness)
 
 
-async def _native_seal(pool: AsyncConnectionPool, case: _Case) -> str:
+async def seal_native_usage_fixture(
+    pool: AsyncConnectionPool,
+    case: UsageCase,
+    *,
+    recovery_pricing: str | None = None,
+    metered: bool = False,
+) -> str:
     owner = case.incarnation
     lease = owner.write_lease
     assert lease is not None
@@ -136,13 +154,17 @@ async def _native_seal(pool: AsyncConnectionPool, case: _Case) -> str:
         AIMessage(
             id=f"answer-{index}",
             content=_BODY,
+            usage_metadata={"input_tokens": 850, "output_tokens": 13, "total_tokens": 863}
+            if metered and index == 0
+            else None,
             additional_kwargs={
                 "meiva_usage_evidence": {
                     "lease_id": str(lease.id),
                     "turn": 2,
                     "business_key": case.call(index),
-                    "model": _MODEL,
-                    "payload": encode_receipt(_entry(case, index)).decode() if index else None,
+                    "model": USAGE_MODEL,
+                    "payload": encode_receipt(usage_entry(case, index)).decode() if index else None,
+                    "pricing": recovery_pricing if not index else None,
                 }
             },
         )
@@ -176,27 +198,31 @@ async def _native_seal(pool: AsyncConnectionPool, case: _Case) -> str:
     return checkpoint["id"]
 
 
-async def _reduce(
+async def reduce_without_effects(
     _conn: psycopg.AsyncConnection, _source: PreparedSource, _fresh: tuple[SourceCandidate, ...]
 ) -> tuple[str, ...]:
     return ()
 
 
-async def _external_seal(pool: AsyncConnectionPool, case: _Case, record: Path) -> UUID:
-    _ = record.write_text(
-        '{"type":"fixture","id":"provider-row","body":"private-transcript-body-canary"}\n'
+async def _external_seal(pool: AsyncConnectionPool, case: UsageCase, record: Path) -> UUID:
+    selector, opening = provider_turn_open(case.harness, "turn-2")
+    _ = record.write_text(json.dumps(opening) + "\n")
+    spec = BindingSpec(uuid4(), case.agent, 0, PROVIDER_SESSION, case.harness, USAGE_MACHINE, 0, 7)
+    source = SourceRegistration(
+        "record", PROVIDER_SESSION, record, "v1", ZERO_CUT, ZERO_CUT, ZERO_CUT
     )
-    spec = BindingSpec(uuid4(), case.agent, 0, _SESSION, case.harness, _MACHINE, 0, 7)
-    source = SourceRegistration("record", _SESSION, record, "v1", ZERO_CUT, ZERO_CUT, ZERO_CUT)
     store = RecordStore(pool)
     owner = case.incarnation
     assert await store.register(owner, spec, sources=(source,), writer_closed=True)
     evidence = (
-        UsageEvidence(case.call(0), _MODEL, UsageEvidenceStatus.PENDING),
-        UsageEvidence(case.call(1), _MODEL, UsageEvidenceStatus.PARTIAL, _entry(case, 1)),
+        UsageEvidence(case.call(0), USAGE_MODEL, UsageEvidenceStatus.PENDING),
+        UsageEvidence(case.call(1), USAGE_MODEL, UsageEvidenceStatus.PARTIAL, usage_entry(case, 1)),
     )
-    assert await stage_external_usage(
-        pool, owner, ExternalUsageTurn(_SESSION, 7, "turn-2", evidence)
+    assert (
+        await stage_external_usage(
+            pool, owner, ExternalUsageTurn(PROVIDER_SESSION, 7, "turn-2", evidence, selector)
+        )
+        is ExternalUsageStage.STAGED
     )
     scanner = RecordRecovery(
         store,
@@ -204,11 +230,34 @@ async def _external_seal(pool: AsyncConnectionPool, case: _Case, record: Path) -
         scan_limit=8,
         check_interval_s=0,
     )
-    (prepared,) = await scanner.prepare(owner, _MACHINE)
+    (prepared,) = await scanner.prepare(owner, USAGE_MACHINE)
     seal_id = uuid4()
-    assert await store.seal(owner, prepared, seal_id, reduce=_reduce)
-    assert not await store.seal(owner, prepared, seal_id, reduce=_reduce)
+    assert await store.seal(owner, prepared, seal_id, reduce=reduce_without_effects)
+    assert not await store.seal(owner, prepared, seal_id, reduce=reduce_without_effects)
     return seal_id
+
+
+def provider_turn_open(harness: str, turn: str) -> tuple[str, dict[str, object]]:
+    stamp = "2026-11-30T00:00:00Z"
+    if harness == "codex":
+        return f"turn:{turn}", {
+            "type": "event_msg",
+            "timestamp": stamp,
+            "payload": {"type": "task_started", "turn_id": turn},
+        }
+    if harness == "claude_code":
+        return f"input:{turn}", {
+            "type": "user",
+            "uuid": wire_id(harness, turn),
+            "timestamp": stamp,
+            "message": {"role": "user", "content": _BODY},
+        }
+    return f"input:{turn}", {
+        "type": "USER_INPUT",
+        "status": "DONE",
+        "created_at": stamp,
+        "content": f"<USER_REQUEST>\n<!-- meiva-input:{sha256(turn.encode()).hexdigest()} -->\n{_BODY}\n</USER_REQUEST>",
+    }
 
 
 class _ProcessExitedError(Exception):
@@ -216,7 +265,7 @@ class _ProcessExitedError(Exception):
 
 
 async def test_seal_preserves_original_usage_and_ledger_commit_survives_lost_ack(
-    usage_case: _Case,
+    usage_case: UsageCase,
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
@@ -224,29 +273,37 @@ async def test_seal_preserves_original_usage_and_ledger_commit_survives_lost_ack
 ) -> None:
     case = usage_case
     await _assert_sealed_source(db_conn, aops_pool, case, tmp_path)
-    first, second = _usage_effects(db_conn, case.agent)
+    first, second = usage_effects(db_conn, case.agent)
     receipts = db_conn.execute(
         "SELECT payload FROM agent_runtime_usage_receipts WHERE agent_id=%s AND payload IS NOT NULL",
         (case.agent,),
     ).fetchall()
-    assert receipts == [(encode_receipt(_entry(case, 1)),)]
+    assert receipts == [(encode_receipt(usage_entry(case, 1)),)]
     assert _BODY not in repr(receipts)
-    assert _ledger_count(db_conn, case.agent) == 0
+    assert ledger_count(db_conn, case.agent) == 0
 
     read = partial(read_usage_row, database.connect)
     real_write = usage_writer(database.connect)
-    settle = UsageSettlement(read, real_write, _CLUSTER)
-    assert not await reconcile_usage_effect(aops_pool, settle, first)
+    settle = UsageSettlement(read, real_write, USAGE_CLUSTER)
+    if case.harness != "meiva":
+        assert not await reconcile_usage_effect(aops_pool, settle, first)
 
     restarted = await _assert_commit_and_restart(aops_pool, db_conn, settle, second)
 
-    original = _entry(case, 0)
+    original = usage_entry(case, 0)
     if case.harness == "meiva":
         assert real_write(original)
     else:
-        evidence = UsageEvidence(first.business_key, _MODEL, UsageEvidenceStatus.FAULTED, original)
-        assert await stage_external_usage(
-            aops_pool, case.incarnation, ExternalUsageTurn(_SESSION, 7, "turn-2", (evidence,))
+        evidence = UsageEvidence(
+            first.business_key, USAGE_MODEL, UsageEvidenceStatus.FAULTED, original
+        )
+        assert (
+            await stage_external_usage(
+                aops_pool,
+                case.incarnation,
+                ExternalUsageTurn(PROVIDER_SESSION, 7, "turn-2", (evidence,)),
+            )
+            is ExternalUsageStage.STAGED
         )
         assert _cursor(db_conn, case.agent) == (2, 0)
     assert await reconcile_usage_effect(aops_pool, settle, first)
@@ -256,15 +313,15 @@ async def test_seal_preserves_original_usage_and_ledger_commit_survives_lost_ack
 
 def _assert_settled_watermarks(
     db_conn: psycopg.Connection,
-    case: _Case,
+    case: UsageCase,
     restarted: UsageSettlement,
     effects: tuple[UsageEffect, UsageEffect],
 ) -> None:
     first, second = effects
     assert _cursor(db_conn, case.agent) == (2, 2)
-    assert _ledger_count(db_conn, case.agent) == 2
-    assert restarted.read(first.business_key) == _entry(case, 0)
-    assert restarted.read(second.business_key) == _entry(case, 1)
+    assert ledger_count(db_conn, case.agent) == 2
+    assert restarted.read(first.business_key) == usage_entry(case, 0)
+    assert restarted.read(second.business_key) == usage_entry(case, 1)
     if case.harness == "meiva":
         assert db_conn.execute(
             "SELECT last_no,contiguous_acked FROM agent_runtime_effect_cursors "
@@ -279,7 +336,7 @@ async def _assert_commit_and_restart(
     settle: UsageSettlement,
     second: UsageEffect,
 ) -> UsageSettlement:
-    def unexpected_write(_entry: UsageLedgerEntry) -> bool:
+    def unexpected_write(usage_entry: UsageLedgerEntry) -> bool:
         raise AssertionError("the original ledger row already exists")
 
     def commit_then_exit(entry: UsageLedgerEntry) -> bool:
@@ -288,9 +345,9 @@ async def _assert_commit_and_restart(
 
     with pytest.raises(_ProcessExitedError):
         _ = await reconcile_usage_effect(
-            aops_pool, UsageSettlement(settle.read, commit_then_exit, _CLUSTER), second
+            aops_pool, UsageSettlement(settle.read, commit_then_exit, USAGE_CLUSTER), second
         )
-    assert _ledger_count(db_conn, second.agent_id) == 1
+    assert ledger_count(db_conn, second.agent_id) == 1
     assert _cursor(db_conn, second.agent_id) == (2, 0)
 
     def mismatched_price(key: str) -> UsageLedgerEntry:
@@ -298,21 +355,21 @@ async def _assert_commit_and_restart(
         assert booking is not None
         return replace(booking, cost_usd=Decimal("0.0063"))
 
-    conflicting = UsageSettlement(mismatched_price, unexpected_write, _CLUSTER)
+    conflicting = UsageSettlement(mismatched_price, unexpected_write, USAGE_CLUSTER)
     with pytest.raises(TimelineConflictError):
         _ = await reconcile_usage_effect(aops_pool, conflicting, second)
     assert _cursor(db_conn, second.agent_id) == (2, 0)
 
-    restarted = UsageSettlement(settle.read, unexpected_write, _CLUSTER)
+    restarted = UsageSettlement(settle.read, unexpected_write, USAGE_CLUSTER)
     assert await reconcile_usage_effect(aops_pool, restarted, second)
     return restarted
 
 
 async def _assert_sealed_source(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, case: _Case, tmp_path: Path
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, case: UsageCase, tmp_path: Path
 ) -> None:
     if case.harness == "meiva":
-        checkpoint = await _native_seal(aops_pool, case)
+        checkpoint = await seal_native_usage_fixture(aops_pool, case)
         assert db_conn.execute(
             "SELECT DISTINCT native_checkpoint_id FROM agent_runtime_usage_receipts WHERE agent_id=%s",
             (case.agent,),
@@ -326,7 +383,7 @@ async def _assert_sealed_source(
         ).fetchall() == [(seal_id, "7")]
 
 
-def _usage_effects(conn: psycopg.Connection, agent: int) -> list[UsageEffect]:
+def usage_effects(conn: psycopg.Connection, agent: int) -> list[UsageEffect]:
     with conn.cursor(row_factory=class_row(UsageEffect)) as cursor:
         _ = cursor.execute(
             "SELECT agent_id,effect_no,business_key,receipt_ref,receipt_digest "
@@ -346,7 +403,7 @@ def _cursor(conn: psycopg.Connection, agent: int) -> tuple[object, ...] | None:
     return row
 
 
-def _ledger_count(conn: psycopg.Connection, agent: int) -> int:
+def ledger_count(conn: psycopg.Connection, agent: int) -> int:
     row = conn.execute(
         "SELECT count(*) FROM llm_usage_ledger WHERE agent_id=%s", (agent,)
     ).fetchone()

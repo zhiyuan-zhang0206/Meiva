@@ -99,7 +99,7 @@ class ForegroundRun:
         state: ForegroundInput,
         publisher: AgentEventPublisher,
         *,
-        open_usage: Callable[[TurnStarted], Awaitable[None]],
+        usage: harness_activity.TurnUsage,
         check_completed_record: Callable[[], Awaitable[HarnessSetupError | None]],
         stall_seconds: float,
         keys_with_recorded_output: Callable[[Sequence[str]], Awaitable[frozenset[str]]]
@@ -111,7 +111,7 @@ class ForegroundRun:
             raise ValueError(f"stall_seconds must be positive, got {stall_seconds!r}")
         self._ctx, self._agent_id, self._bridge = ctx, agent_id, bridge
         self._projector = projector
-        self._open_usage = open_usage
+        self._usage = usage
         self._check_completed_record = check_completed_record
         self._recovery = DeliveryRecovery(
             ctx,
@@ -356,9 +356,7 @@ class ForegroundRun:
             )
             return
         if (fault := fault_of_event(self._ctx.harness, event)) is not None:
-            await harness_activity.stage_fault_usage(
-                self._ctx, self._agent_id, self._bridge.model, fault
-            )
+            await self._usage.faulted(fault)
             raise fault
         settlements = self._advance_foreground(event)
         if self.protocol.observe(event):
@@ -366,7 +364,7 @@ class ForegroundRun:
         match event:
             case TurnStarted(turn_id=turn_id, keys=keys):
                 self._reply_watermarks.opening[turn_id] = frozenset(keys)
-                await self._open_usage(event)
+                await self._usage.opened(event)
             case AssistantText(turn_id=turn_id, text=text):
                 await self._on_assistant_text(turn_id, text)
             case InputInContext(key=key, turn_id=turn_id):
@@ -401,9 +399,7 @@ class ForegroundRun:
         if turn.text.strip() and not turn.is_error:
             await self._record_assistant_reply()
         try:
-            await harness_activity.stage_turn_usage(
-                self._ctx, self._agent_id, self._bridge.model, turn
-            )
+            await self._usage.finished(turn)
         finally:
             self._projector.post(
                 partial(

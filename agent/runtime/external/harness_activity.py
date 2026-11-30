@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from concurrent.futures import Future
+from dataclasses import replace
 
 from base.agents.context import MeivaContext
 from base.agents.model.harness_models import resolve_harness_catalog_model
 from base.api_contracts.usage import (
     CaptureUsageBooking,
+    ExternalUsageStage,
     ExternalUsageTurn,
     ScheduledUsageReceipt,
     UsageEvidence,
@@ -18,9 +20,10 @@ from base.api_contracts.usage import (
     UsageReceiptTarget,
 )
 from base.lm.catalog import ModelCatalog
-from base.lm.harness import HarnessTurnFaultedError, TurnStarted, Usage
+from base.lm.harness import HarnessTurnFaultedError, TurnOrigin, TurnStarted, Usage
 from base.lm.harness.engine import HarnessTurn
 from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
+from base.lm.pricing.usage_snapshot import UsagePricing
 from base.lm.usage import UsageFields
 from base.lm.usage.receipt import log_receipted_usage_fields
 from base.log import logger
@@ -37,10 +40,15 @@ def resolve_pricing_model(raw_model: str, catalog: ModelCatalog) -> str:
 
 
 async def stage_turn_usage(
-    ctx: MeivaContext, agent_id: int, model: str | None, turn: HarnessTurn
+    ctx: MeivaContext,
+    agent_id: int,
+    model: str | None,
+    turn: HarnessTurn,
+    *,
+    opening: ExternalUsageTurn | None = None,
 ) -> None:
     receipts = ctx.usage_receipts
-    if receipts is not None and await _stage_sealed_usage(ctx, agent_id, model, turn, receipts):
+    if await _stage_sealed_usage(ctx, agent_id, model, turn, opening):
         return
     if receipts is None:
         await asyncio.to_thread(log_turn_usage, ctx, agent_id, model, turn)
@@ -65,36 +73,76 @@ async def stage_turn_usage(
         )
 
 
-async def stage_open_usage(
-    ctx: MeivaContext, agent_id: int, model: str | None, event: TurnStarted, session_id: str | None
-) -> None:
-    stage = ctx.stage_external_usage
-    if stage is None or session_id is None or event.generation <= 0:
-        return
-    pricing_model = _turn_pricing_model(ctx, model)
-    identity = _usage_identity(ctx, agent_id, session_id, event.generation, event.turn_id)
-    locator = UsageEvidence(f"{identity}:0", pricing_model, UsageEvidenceStatus.PENDING)
-    _ = await stage(ExternalUsageTurn(session_id, event.generation, event.turn_id, (locator,)))
+class TurnUsage:
+    def __init__(
+        self,
+        ctx: MeivaContext,
+        agent_id: int,
+        model: Callable[[], str | None],
+        session_id: Callable[[], str | None],
+    ) -> None:
+        self._ctx = ctx
+        self._agent_id = agent_id
+        self._model = model
+        self._session_id = session_id
+        self._openings: dict[str, ExternalUsageTurn] = {}
 
-
-async def stage_fault_usage(
-    ctx: MeivaContext, agent_id: int, model: str | None, fault: Exception
-) -> None:
-    if not isinstance(fault, HarnessTurnFaultedError) or fault.outcome is None:
-        return
-    try:
-        if ctx.usage_receipts is None or ctx.stage_external_usage is not None:
-            await stage_turn_usage(ctx, agent_id, model, fault.outcome)
-        else:
-            log_turn_usage(ctx, agent_id, model, fault.outcome, receipts=ctx.usage_receipts)
-    except Exception as error:
-        logger.warning(
-            "Failed to record faulted harness usage ({error_type})",
-            event="harness_usage_log_failed",
-            error_type=type(error).__name__,
-            agent_id=agent_id,
-            turn_id=fault.outcome.turn_id,
+    async def opened(self, event: TurnStarted) -> None:
+        stage = self._ctx.stage_external_usage
+        session_id = self._session_id()
+        if stage is None or session_id is None or event.generation <= 0:
+            return
+        model = _turn_pricing_model(self._ctx, self._model())
+        key = _usage_identity(
+            self._ctx, self._agent_id, session_id, event.generation, event.turn_id
         )
+        locator = UsageEvidence(f"{key}:0", model, UsageEvidenceStatus.PENDING)
+        catalog = self._ctx.require_catalog()
+        ledger = catalog.usage_ledger() if catalog.usage_ledger is not None else None
+        now = self._ctx.require_clock().now()
+        pricing = (
+            UsagePricing.capture(model, catalog.prices, ledger, now, now).encode()
+            if ledger is not None
+            else None
+        )
+        outcome = ExternalUsageTurn(
+            session_id, event.generation, event.turn_id, (locator,), _record_key(event), pricing
+        )
+        self._openings[event.turn_id] = outcome
+        _ = await stage(outcome)
+
+    async def finished(self, turn: HarnessTurn) -> None:
+        await stage_turn_usage(
+            self._ctx,
+            self._agent_id,
+            self._model(),
+            turn,
+            opening=self._openings.pop(turn.turn_id, None),
+        )
+
+    async def faulted(self, fault: Exception) -> None:
+        if not isinstance(fault, HarnessTurnFaultedError) or fault.outcome is None:
+            return
+        try:
+            await self.finished(fault.outcome)
+        except Exception as error:
+            logger.warning(
+                "Failed to record faulted harness usage ({error_type})",
+                event="harness_usage_log_failed",
+                error_type=type(error).__name__,
+                agent_id=self._agent_id,
+                turn_id=fault.outcome.turn_id,
+            )
+
+
+def _record_key(event: TurnStarted) -> str | None:
+    if event.provider_turn_id is not None:
+        return f"turn:{event.provider_turn_id}"
+    if event.origin is TurnOrigin.INPUT and event.keys:
+        return f"input:{event.keys[0]}"
+    if event.record_start is not None:
+        return f"position:{event.record_start}"
+    return None
 
 
 async def _stage_sealed_usage(
@@ -102,10 +150,10 @@ async def _stage_sealed_usage(
     agent_id: int,
     model: str | None,
     turn: HarnessTurn,
-    fallback: ScheduledUsageReceipt,
+    opening: ExternalUsageTurn | None,
 ) -> bool:
     stage = ctx.stage_external_usage
-    if stage is None or not turn.session_id or turn.generation <= 0:
+    if stage is None:
         return False
     captured: dict[str, UsageLedgerEntry] = {}
 
@@ -119,12 +167,30 @@ async def _stage_sealed_usage(
         _external_evidence(f"{identity}:{index}", model_id, turn, captured)
         for index in range(max(1, len(_reported_units(turn))))
     )
-    outcome = ExternalUsageTurn(turn.session_id, turn.generation, turn.turn_id, evidence)
+    outcome = ExternalUsageTurn(turn.session_id or "", turn.generation, turn.turn_id, evidence)
+
+    if opening is not None and (opening.session_id, opening.generation, opening.turn_id) == (
+        outcome.session_id,
+        outcome.generation,
+        outcome.turn_id,
+    ):
+        outcome = replace(opening, evidence=evidence)
+    handled = True
 
     async def persist() -> None:
-        if not await stage(outcome):
-            for entry in captured.values():
-                _ = fallback.schedule(entry, fallback.write, lambda: None)
+        nonlocal handled
+        if await stage(outcome) is not ExternalUsageStage.COMPATIBILITY:
+            return
+        if (fallback := ctx.usage_receipts) is None:
+            handled = False
+            return
+        jobs = [
+            fallback.schedule(entry, fallback.write, lambda: None) for entry in captured.values()
+        ]
+        if jobs:
+            _ = await asyncio.gather(
+                *(asyncio.wrap_future(job) for job in jobs), return_exceptions=True
+            )
 
     resources = ctx.hosted_resources
     if resources is not None and resources.service is not None:
@@ -132,7 +198,7 @@ async def _stage_sealed_usage(
         await asyncio.shield(task)
     else:
         await persist()
-    return True
+    return handled
 
 
 def _external_evidence(

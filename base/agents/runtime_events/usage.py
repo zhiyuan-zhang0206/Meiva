@@ -40,6 +40,9 @@ class StagedUsage:
     model: str
     status: str
     payload: bytes | None
+    record_key: str | None
+    pricing: str | None
+    native_checkpoint_id: str | None
 
     def digest(self) -> bytes:
         return sha256(b"runtime-usage-receipt:v1\0" + _SEALED_USAGE.dump_json(self)).digest()
@@ -48,9 +51,7 @@ class StagedUsage:
         return replace(self, status=UsageEvidenceStatus.PENDING.value, payload=None)
 
     def matches_digest(self, digest: bytes) -> bool:
-        return digest == self.digest() or (
-            self.harness != "meiva" and digest == self.locator().digest()
-        )
+        return digest == self.digest() or (digest == self.locator().digest())
 
     def intent(self) -> EffectIntent:
         return EffectIntent(
@@ -75,7 +76,14 @@ async def usage_schema[Row](conn: AsyncConnection[Row]) -> bool:
     )
 
 
-def freeze_usage(origin: UsageOrigin, evidence: UsageEvidence) -> StagedUsage:
+def freeze_usage(
+    origin: UsageOrigin,
+    evidence: UsageEvidence,
+    *,
+    record_key: str | None = None,
+    pricing: str | None = None,
+    checkpoint_id: str | None = None,
+) -> StagedUsage:
     entry = evidence.entry
     if entry is not None and (
         entry.call_id != evidence.business_key
@@ -98,12 +106,13 @@ def freeze_usage(origin: UsageOrigin, evidence: UsageEvidence) -> StagedUsage:
         evidence.model,
         evidence.status.value,
         encode_receipt(entry) if entry is not None else None,
+        record_key,
+        pricing,
+        checkpoint_id,
     )
 
 
-async def stage_receipt[Row](
-    conn: AsyncConnection[Row], receipt: StagedUsage, *, checkpoint_id: str | None = None
-) -> StagedUsage:
+async def stage_receipt[Row](conn: AsyncConnection[Row], receipt: StagedUsage) -> StagedUsage:
     # meiva:link base/lm/usage/README.md
     parameters = {
         "receipt_id": receipt.receipt_id,
@@ -117,16 +126,19 @@ async def stage_receipt[Row](
         "model": receipt.model,
         "status": receipt.status,
         "payload": receipt.payload,
-        "checkpoint_id": checkpoint_id,
+        "checkpoint_id": receipt.native_checkpoint_id,
+        "record_key": receipt.record_key,
+        "pricing": receipt.pricing,
     }
     result = await conn.execute(
         """
         INSERT INTO agent_runtime_usage_receipts (
             receipt_id, agent_id, epoch, harness, session_id, generation, turn_id,
-            business_key, model, status, payload, native_checkpoint_id
+            business_key, model, status, payload, native_checkpoint_id, record_key, pricing
         ) VALUES (
             %(receipt_id)s, %(agent_id)s, %(epoch)s, %(harness)s, %(session_id)s, %(generation)s,
-            %(turn_id)s, %(business_key)s, %(model)s, %(status)s, %(payload)s, %(checkpoint_id)s
+            %(turn_id)s, %(business_key)s, %(model)s, %(status)s, %(payload)s, %(checkpoint_id)s,
+            %(record_key)s, %(pricing)s
         ) ON CONFLICT (agent_id, business_key) DO NOTHING
         """,
         parameters,
@@ -140,12 +152,7 @@ async def stage_receipt[Row](
         if receipt.payload is None:
             return existing
         if existing.status == UsageEvidenceStatus.PENDING:
-            _ = await conn.execute(
-                "UPDATE agent_runtime_usage_receipts SET status=%s,payload=%s "
-                "WHERE receipt_id=%s AND status='pending'",
-                (receipt.status, receipt.payload, receipt.receipt_id),
-            )
-            return receipt
+            return await resolve_receipt(conn, receipt)
     if not _equivalent(existing, receipt):
         logger.warning(
             "Sealed usage evidence conflicts for agent {agent_id} receipt {receipt_id}",
@@ -177,7 +184,7 @@ async def fetch_receipt[Row](
         StagedUsage,
         """
         SELECT receipt_id, agent_id, epoch, harness, session_id, generation, turn_id,
-               business_key, model, status, payload
+               business_key, model, status, payload, record_key, pricing, native_checkpoint_id
         FROM agent_runtime_usage_receipts WHERE receipt_id=%s AND agent_id=%s
         """,
         (receipt_id, agent_id),
@@ -194,10 +201,15 @@ async def unsealed_bindings[Row](
         _Binding,
         """
         SELECT b.binding_id FROM runtime_record_bindings b
-        WHERE b.binding_id=ANY(%s) AND b.state='active' AND EXISTS (
+        WHERE b.binding_id=ANY(%s) AND b.state IN ('active','recovering') AND EXISTS (
             SELECT 1 FROM agent_runtime_usage_receipts u
             WHERE u.agent_id=b.agent_id AND u.epoch=b.epoch AND u.harness=b.harness
-              AND u.session_id=b.session_id AND u.seal_id IS NULL
+              AND u.session_id=b.session_id AND u.generation=b.process_generation::text
+              AND u.seal_id IS NULL AND EXISTS (
+                  SELECT 1 FROM runtime_source_facts f
+                  WHERE f.binding_id=b.binding_id AND f.source_kind='record'
+                    AND f.fact_key=u.record_key
+              )
         )
         """,
         (list(binding_ids),),
@@ -210,27 +222,76 @@ class _Binding:
     binding_id: UUID
 
 
+async def resolve_receipt[Row](conn: AsyncConnection[Row], receipt: StagedUsage) -> StagedUsage:
+    updated = await conn.execute(
+        "UPDATE agent_runtime_usage_receipts SET status=%s,payload=%s "
+        "WHERE receipt_id=%s AND status='pending'",
+        (receipt.status, receipt.payload, receipt.receipt_id),
+    )
+    if updated.rowcount == 1:
+        return receipt
+    saved = await fetch_receipt(conn, receipt.receipt_id, receipt.agent_id)
+    if saved is None:
+        raise RuntimeError("Usage receipt disappeared during resolution")
+    return saved
+
+
+async def external_turn_locator[Row](
+    conn: AsyncConnection[Row], origin: UsageOrigin
+) -> tuple[str | None, str | None]:
+    row = await aquery_one(
+        conn,
+        _TurnLocator,
+        """
+            SELECT record_key,pricing FROM agent_runtime_usage_receipts
+            WHERE (agent_id,epoch,harness,session_id,generation,turn_id)=(%s,%s,%s,%s,%s,%s)
+            ORDER BY business_key LIMIT 1
+            """,
+        (
+            origin.agent_id,
+            origin.epoch,
+            origin.harness,
+            origin.session_id,
+            origin.generation,
+            origin.turn_id,
+        ),
+    )
+    return (row.record_key, row.pricing) if row is not None else (None, None)
+
+
+@dataclass(frozen=True, slots=True)
+class _TurnLocator:
+    record_key: str | None
+    pricing: str | None
+
+
 async def seal_external_receipts[Row](
-    conn: AsyncConnection[Row], binding_id: UUID, seal_id: UUID
+    conn: AsyncConnection[Row], binding_id: UUID, seal_id: UUID, cut: int
 ) -> tuple[EffectIntent, ...]:
     rows = await aquery_all(
         conn,
         StagedUsage,
         """
-        SELECT u.receipt_id, u.agent_id, u.epoch, u.harness, u.session_id, u.generation, u.turn_id,
-               u.business_key, u.model, u.status, u.payload
-        FROM agent_runtime_usage_receipts u
-        JOIN runtime_record_bindings b
-          ON (u.agent_id,u.epoch,u.harness,u.session_id)=(b.agent_id,b.epoch,b.harness,b.session_id)
-        WHERE b.binding_id=%s AND b.state='active' AND u.seal_id IS NULL
-        ORDER BY u.turn_id,u.business_key LIMIT %s
-        """,
-        (binding_id, MAX_SEAL_EFFECTS),
-    )
-    if rows:
-        _ = await conn.execute(
-            "UPDATE agent_runtime_usage_receipts SET binding_id=%s, seal_id=%s "
-            "WHERE receipt_id=ANY(%s) AND seal_id IS NULL",
-            (binding_id, seal_id, [row.receipt_id for row in rows]),
+        WITH proved AS (
+            SELECT u.receipt_id, f.source_offset
+            FROM runtime_record_bindings b
+            JOIN runtime_source_watermarks w ON w.binding_id=b.binding_id AND w.source_kind='record'
+            JOIN agent_runtime_usage_receipts u
+              ON (u.agent_id,u.epoch,u.harness,u.session_id)=(b.agent_id,b.epoch,b.harness,b.session_id)
+              AND u.generation=b.process_generation::text
+            JOIN runtime_source_facts f ON f.binding_id=b.binding_id AND f.source_kind='record'
+              AND f.fact_key=u.record_key
+            WHERE b.binding_id=%s AND b.state IN ('active','recovering') AND u.seal_id IS NULL
+              AND f.source_offset >= w.legacy_settled_cut AND f.source_offset < %s
+            ORDER BY f.source_offset,u.business_key LIMIT %s
         )
-    return tuple(row.intent() for row in rows)
+        UPDATE agent_runtime_usage_receipts u SET binding_id=%s,seal_id=%s,record_start=p.source_offset
+        FROM proved p WHERE u.receipt_id=p.receipt_id AND u.seal_id IS NULL
+        RETURNING u.receipt_id,u.agent_id,u.epoch,u.harness,u.session_id,u.generation,u.turn_id,
+                  u.business_key,u.model,u.status,u.payload,u.record_key,u.pricing,u.native_checkpoint_id
+        """,
+        (binding_id, cut, MAX_SEAL_EFFECTS, binding_id, seal_id),
+    )
+    return tuple(
+        row.intent() for row in sorted(rows, key=lambda row: (row.turn_id, row.business_key))
+    )

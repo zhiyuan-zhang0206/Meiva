@@ -631,7 +631,7 @@ class AgentHost:
             usage_receipts=self._usage_receipts,
             seal_native_usage=usage_enabled and runtime.harness is Harness.MEIVA,
             stage_external_usage=partial(stage_external_usage, self._control_pool, incarnation)
-            if usage_enabled and runtime.harness is not Harness.MEIVA
+            if runtime.harness is not Harness.MEIVA
             else None,
             provider_keys=self._policy.provider_keys,
             event_publisher=event_publisher,

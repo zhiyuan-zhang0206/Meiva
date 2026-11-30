@@ -169,7 +169,7 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
     ForwardMigration(
         name="20261130T113100_runtime-usage-receipts",
         dependencies=frozenset({RUNTIME_TIMELINE_INDEX}),
-        sql_sha256="a419cbe6693919c7839ce6cc9d2e5c95f11215ea093e7313f901f0e280d4e69d",
+        sql_sha256="f1596a95d07de15d72dc6d790331f95d8c54ac47de3f24f4b1a6405421966541",
         compatible_release=None,
         verify="""
             SELECT
@@ -182,6 +182,7 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
                         'session_id:text', 'generation:text', 'turn_id:text',
                         'business_key:character varying(512)', 'model:text', 'status:text',
                         'payload:bytea', 'native_checkpoint_id:character varying(128)',
+                        'record_key:text', 'pricing:text', 'record_start:bigint',
                         'binding_id:uuid', 'seal_id:uuid']
                 AND EXISTS (
                     SELECT FROM pg_constraint

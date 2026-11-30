@@ -216,3 +216,10 @@ LLM usage is attributed to agents. The independent
 selects IDs, windows, and birth ancestry. `base/telemetry/metrics/usage.py` owns its
 read-only aggregation over the ledger, for any window or from its first report. Threshold
 notifications leave convergence, preservation, and handoff to the agent.
+
+
+### Sealed runtime usage recovery
+
+External recording associates each live turn with its provider turn ID, accepted-input wire ID, or exact provider record position. B4 stores a witness from the confirmed parent range and seals a receipt only when that witness is within the cut for the same session and process generation. The usage consumer reads the witnessed bytes through the original binding, checks their B4 digests, and parses provider metering there. Native recovery reads the exact checkpoint and matches the original lease, turn and business key. Both recovery paths use the price contract captured when the original call was recorded.
+
+The usage consumer freezes recovered evidence before calling the ledger owner. Closed sources without sufficient evidence resolve to `missing_evidence` and leave a gap in the contiguous usage watermark. An open range can acquire further verified evidence. A rejected writer never hands accounting to the compatibility receipt queue.

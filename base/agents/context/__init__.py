@@ -58,7 +58,7 @@ from base.agents.sdk.operation_ids import OperationIds
 from base.agents.sdk.tally import SdkCallTally
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.preparation import HookPayload
-from base.api_contracts.usage import ExternalUsageTurn, ScheduledUsageReceipt
+from base.api_contracts.usage import ExternalUsageStage, ExternalUsageTurn, ScheduledUsageReceipt
 from base.clock import Clock, Timers
 from base.clock.ids import new_uuid
 from base.cluster.machine import MachineIdentityReader
@@ -183,7 +183,7 @@ class MeivaContext:
 
     usage_receipts: ScheduledUsageReceipt | None = None
     seal_native_usage: bool = False
-    stage_external_usage: Callable[[ExternalUsageTurn], Awaitable[bool]] | None = None
+    stage_external_usage: Callable[[ExternalUsageTurn], Awaitable[ExternalUsageStage]] | None = None
 
     # meiva:note
     # The provider API keys this run's process composition root holds, for the decision calls

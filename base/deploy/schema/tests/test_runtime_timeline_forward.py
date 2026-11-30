@@ -76,10 +76,15 @@ def test_ordinary_upgrade_skips_timeline_and_expand_preserves_old_publications(
         check_schema_version(conn, migrations_dir=root)
         old_floor = read_minimum_code_version(conn)
         minimum = raise_minimum(conn, observed=old_floor, minimum=old_floor + 1)
-        with psycopg.connect(url, application_name=f"meiva:test:v{old_floor}") as stale:
+        with psycopg.connect(
+            url, autocommit=True, application_name=f"meiva:test:v{old_floor}"
+        ) as stale:
             assert stale.execute("SELECT 1").fetchone() == (1,)
             with pytest.raises(MigrationError, match="Drain stale"):
                 require_drained_writers(conn, minimum=minimum, pooler_clients=())
+            assert conn.execute(
+                "SELECT pg_terminate_backend(%s, 1000)", (stale.info.backend_pid,)
+            ).fetchone() == (True,)
         require_drained_writers(conn, minimum=minimum, pooler_clients=())
         ended: list[int] = []
         gate = ProcessDbGate(version=lambda: old_floor, process="test", end_process=ended.append)

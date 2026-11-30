@@ -114,6 +114,15 @@ class ExternalUsageTurn:
     generation: int
     turn_id: str
     evidence: tuple[UsageEvidence, ...]
+    record_key: str | None = None
+    pricing: str | None = None
+
+
+class ExternalUsageStage(StrEnum):
+    STAGED = "staged"
+    COMPATIBILITY = "compatibility"
+    REJECTED = "rejected"
+    DEFERRED = "deferred"
 
 
 @dataclass(frozen=True, slots=True)

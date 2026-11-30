@@ -1,22 +1,35 @@
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from uuid import UUID
 
 from psycopg import Error as DatabaseError
+from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from base.agents.runtime_events.model import MAX_SEAL_EFFECTS, EffectKind, TimelineConflictError
 from base.agents.runtime_events.store import acknowledge
-from base.agents.runtime_events.usage import StagedUsage, fetch_receipt, usage_schema
-from base.api_contracts.usage import UsageLedgerEntry, UsageLedgerWriteError
+from base.agents.runtime_events.usage import (
+    StagedUsage,
+    fetch_receipt,
+    resolve_receipt,
+    usage_schema,
+)
+from base.api_contracts.usage import UsageEvidenceStatus, UsageLedgerEntry, UsageLedgerWriteError
 from base.db import Database
 from base.db.rows import aquery_all
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.db.usage_ledger import read_usage_row, same_sealed_usage
-from base.lm.usage.receipt import decode_receipt
+from base.lm.pricing.usage_snapshot import UsagePricing
+from base.lm.usage.receipt import decode_receipt, encode_receipt
 from base.log import logger
+from services.agent_runner.agent_host.timeline.usage_recovery import (
+    CheckpointUsageReader,
+    RecoveryStatus,
+    read_checkpoint_usage,
+    recover_usage,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,10 +46,14 @@ class UsageSettlement:
     read: Callable[[str], UsageLedgerEntry | None]
     write: Callable[[UsageLedgerEntry], bool]
     cluster: str
+    checkpoint: CheckpointUsageReader | None = None
 
     def __call__(self, receipt: StagedUsage) -> bool:
         original = self.read(receipt.business_key)
         frozen = decode_receipt(receipt.payload) if receipt.payload is not None else None
+        if frozen is None and original is not None and receipt.pricing is not None:
+            pricing = UsagePricing.decode(receipt.pricing)
+            frozen = pricing.apply(original)
         if frozen is not None and frozen.cluster != self.cluster:
             raise TimelineConflictError("Usage receipt belongs to a different ledger cluster")
         if original is None and frozen is not None:
@@ -78,13 +95,49 @@ async def reconcile_usage_effect(
         or not receipt.matches_digest(effect.receipt_digest)
     ):
         raise TimelineConflictError("Usage effect does not match its private receipt")
-    if not await asyncio.to_thread(settle, receipt):
+    if receipt.status == UsageEvidenceStatus.MISSING:
         return False
+    if not await asyncio.to_thread(settle, receipt):
+        if receipt.status != UsageEvidenceStatus.PENDING:
+            return False
+        receipt = await _recover_receipt(pool, receipt, effect, settle.checkpoint)
+        if receipt.payload is None or not await asyncio.to_thread(settle, receipt):
+            return False
     async with async_write_transaction(pool) as conn:
         _ = await acknowledge(
             conn, effect.agent_id, EffectKind.USAGE, effect.effect_no, effect.receipt_digest
         )
     return True
+
+
+async def _recover_receipt(
+    pool: AsyncConnectionSource,
+    receipt: StagedUsage,
+    effect: UsageEffect,
+    checkpoint: CheckpointUsageReader | None,
+) -> StagedUsage:
+    result = await recover_usage(pool, receipt, checkpoint)
+    if result is RecoveryStatus.WAITING:
+        return receipt
+    if result is RecoveryStatus.MISSING:
+        resolved = replace(receipt, status=UsageEvidenceStatus.MISSING.value)
+    else:
+        if not _original_call(receipt, result, result.cluster):
+            raise TimelineConflictError("Recovered usage belongs to a different call")
+        status = UsageEvidenceStatus.COMPLETE if result.complete else UsageEvidenceStatus.PARTIAL
+        resolved = replace(receipt, status=status.value, payload=encode_receipt(result))
+    async with async_write_transaction(pool) as conn:
+        saved = await resolve_receipt(conn, resolved)
+        if saved.status == UsageEvidenceStatus.MISSING:
+            _ = await conn.execute(
+                """
+                UPDATE agent_runtime_effects SET state='missing_evidence'
+                WHERE agent_id=%s AND kind='usage' AND effect_no=%s
+                    AND receipt_digest=%s AND state='pending'
+                """,
+                (effect.agent_id, effect.effect_no, effect.receipt_digest),
+            )
+    return saved
 
 
 async def _pending_usage(
@@ -135,7 +188,7 @@ async def run_usage_worker(
     interval: float,
     write: Callable[[UsageLedgerEntry], bool],
 ) -> None:
-    ledger_pool = db.pool(min_size=0, max_size=1, timeout=interval)
+    ledger_pool = db.pool(min_size=0, max_size=1, timeout=interval, row_factory=dict_row)
     try:
         async with db.async_pool(
             AsyncConnectionPool, min_size=0, max_size=1, timeout=interval
@@ -144,6 +197,7 @@ async def run_usage_worker(
                 partial(read_usage_row, ledger_pool.connection),
                 write,
                 cluster,
+                checkpoint=partial(read_checkpoint_usage, ledger_pool.connection),
             )
             after = (0, 0)
             while True:

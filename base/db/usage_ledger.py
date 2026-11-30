@@ -97,8 +97,8 @@ def _same_report(existing: UsageLedgerEntry, incoming: UsageLedgerEntry) -> bool
     )
 
 
-def read_usage_row(
-    connect: Callable[[], AbstractContextManager[psycopg.Connection]], call_id: str
+def read_usage_row[Row](
+    connect: Callable[[], AbstractContextManager[psycopg.Connection[Row]]], call_id: str
 ) -> UsageLedgerEntry | None:
     with connect() as conn, conn.cursor(row_factory=class_row(UsageLedgerEntry)) as cur:
         cur.execute(_FIND, (call_id,))

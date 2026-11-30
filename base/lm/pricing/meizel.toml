@@ -1,10 +1,12 @@
-exports = ["archive.py", "cache_writes.py", "catalog.py"]
+exports = ["archive.py", "cache_writes.py", "catalog.py", "usage_snapshot.py"]
 
 [uses]
 "__init__.py" = ["catalog.py"]
 "archive.py" = ["__init__.py"]
+"usage_snapshot.py" = ["__init__.py"]
 
 [purity]
 "__init__.py" = "strict"
 "cache_writes.py" = "strict"
 "catalog.py" = "strict"
+"usage_snapshot.py" = "strict"

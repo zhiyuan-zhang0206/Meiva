@@ -41,6 +41,9 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     SourceRegistration,
     SourceWatermark,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.usage_records import (
+    stage_usage_witnesses,
+)
 
 type HandoffVerifier = Callable[
     [AsyncConnection, BindingSpec, tuple[SourceRegistration, ...]], Awaitable[bool]
@@ -192,13 +195,14 @@ class RecordStore:
     ) -> None:
         if (
             source.watermark.source_kind != RECORD
-            or source.binding.state != "active"
             or source.batch.stamp is None
-            or source.batch.more
             or not await usage_schema(conn)
         ):
             return
-        effects = await seal_external_receipts(conn, source.binding.binding_id, seal_id)
+        await stage_usage_witnesses(conn, source)
+        effects = await seal_external_receipts(
+            conn, source.binding.binding_id, seal_id, source.batch.cut.position
+        )
         await append_usage_effects(conn, source.binding.agent_id, effects)
 
     async def _append_timeline(

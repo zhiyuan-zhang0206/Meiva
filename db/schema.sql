@@ -631,11 +631,15 @@ CREATE TABLE IF NOT EXISTS public.agent_runtime_usage_receipts (
     status TEXT NOT NULL CHECK (status IN ('complete', 'partial', 'faulted', 'interrupted', 'pending', 'missing')),
     payload BYTEA CHECK (octet_length(payload) BETWEEN 1 AND 8192),
     native_checkpoint_id VARCHAR(128),
+    record_key TEXT CHECK (length(record_key) BETWEEN 1 AND 1024),
+    pricing TEXT,
+    record_start BIGINT CHECK (record_start >= 0),
     binding_id UUID,
     seal_id UUID,
     UNIQUE (agent_id, business_key),
     CHECK ((payload IS NULL) = (status IN ('pending', 'missing'))),
     CHECK ((binding_id IS NULL) = (seal_id IS NULL)),
+    CHECK ((binding_id IS NULL) = (record_start IS NULL)),
     CHECK (
         (harness = 'meiva' AND native_checkpoint_id IS NOT NULL AND seal_id IS NULL)
         OR (harness <> 'meiva' AND native_checkpoint_id IS NULL)
@@ -649,11 +653,12 @@ CREATE FUNCTION public.guard_runtime_usage_receipt() RETURNS trigger
     LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
 BEGIN
     IF (OLD.status, OLD.payload) IS DISTINCT FROM (NEW.status, NEW.payload)
-       AND (OLD.harness = 'meiva' OR OLD.status <> 'pending' OR NEW.payload IS NULL) THEN
-        RAISE EXCEPTION 'runtime usage evidence can be fulfilled once for its original external call';
+       AND OLD.status <> 'pending' THEN
+        RAISE EXCEPTION 'runtime usage evidence can be resolved once for its original call';
     END IF;
     IF OLD.seal_id IS NOT NULL
-       AND (OLD.binding_id, OLD.seal_id) IS DISTINCT FROM (NEW.binding_id, NEW.seal_id) THEN
+       AND (OLD.binding_id, OLD.seal_id, OLD.record_start)
+           IS DISTINCT FROM (NEW.binding_id, NEW.seal_id, NEW.record_start) THEN
         RAISE EXCEPTION 'runtime usage evidence already belongs to a seal';
     END IF;
     RETURN NEW;
@@ -671,7 +676,7 @@ BEGIN
     END IF;
     IF to_regrole('meiva_runner') IS NOT NULL THEN
         GRANT SELECT, INSERT ON public.agent_runtime_usage_receipts TO meiva_runner;
-        GRANT UPDATE (binding_id, seal_id, status, payload) ON public.agent_runtime_usage_receipts TO meiva_runner;
+        GRANT UPDATE (binding_id, seal_id, record_start, status, payload) ON public.agent_runtime_usage_receipts TO meiva_runner;
     END IF;
 END;
 $$;
