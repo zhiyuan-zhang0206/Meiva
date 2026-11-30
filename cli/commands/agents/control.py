@@ -24,7 +24,12 @@ from base.host.net import http_dial
 from base.host.net.resilience import ExponentialBackoff, Policy, retry
 from base.host.net.transport_errors import RETRYABLE_NETWORK_ERRORS
 from cli.boundary.json_body import loads, response_object
-from ops.rpc_schemas import CompactAgentResponse, InterruptAgentResponse, TransferAgentResponse
+from ops.rpc_schemas import (
+    CompactAgentResponse,
+    InterruptAgentResponse,
+    ReleaseAgentResponse,
+    TransferAgentResponse,
+)
 
 _TIMEOUT_S = 15.0
 _TRANSFER_TIMEOUT_S = 120.0
@@ -86,6 +91,54 @@ class _AgentListItem(BaseModel):
 class _AgentPage(BaseModel):
     agents: list[_AgentListItem]
     next_cursor: int | None
+
+
+class _VisibilityAnswer(BaseModel):
+    display_to_user: bool
+    supported: bool
+
+
+def cmd_agents_visibility(access: GatewayAccess, agent_id: int, *, visible: bool) -> int:
+    response = http_dial.patch(
+        _api(access, f"agents/{agent_id}/visibility"),
+        json={"display_to_user": visible},
+        timeout=_TIMEOUT_S,
+        headers=gateway_auth_headers(access),
+    )
+    response.raise_for_status()
+    answer = _VisibilityAnswer.model_validate_json(response.content)
+    if not answer.supported:
+        print("meiva: this database does not support agent visibility", file=sys.stderr)
+        return 1
+    print(f"agent {agent_id} display_to_user: {str(answer.display_to_user).lower()}")
+    return 0
+
+
+def cmd_agents_release(
+    access: GatewayAccess,
+    agent_id: int,
+    *,
+    hide: bool,
+    message: str | None,
+    source: str | None,
+) -> int:
+    response = http_dial.post(
+        _api(access, f"agents/{agent_id}/release"),
+        json={**_explicit_caller(source), "hide": hide, "message": message},
+        timeout=_TIMEOUT_S,
+        headers=gateway_auth_headers(access),
+    )
+    response.raise_for_status()
+    answer = ReleaseAgentResponse.model_validate_json(response.content)
+    print(
+        f"agent {agent_id}: {answer.status}, "
+        f"closed {len(answer.killed_shell_ids)} shells, "
+        f"cancelled {len(answer.cancelled_schedule_ids)} schedules"
+    )
+    if answer.visibility_supported is False:
+        print("meiva: this database does not support agent visibility", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _api(access: GatewayAccess, path: str) -> str:

@@ -692,3 +692,25 @@ def test_scheduled_lifecycle_wire(
 def test_scheduled_lifecycle_needs_explicit_source(wire: PublicGateway, action: str) -> None:
     extra = ["--to", "runner-b", "--operation-key", "move-later"] if action == "transfer" else []
     assert wire.run("agents", action, "42", "--at", "+60s", "--message", "wrap up", *extra) == 2
+
+
+@pytest.mark.parametrize(("command", "visible"), [("hide", False), ("unhide", True)])
+def test_visibility_commands_send_strict_boolean(
+    wire: PublicGateway, command: str, visible: bool
+) -> None:
+    seen = wire.respond("patch", {"display_to_user": visible, "supported": True})
+    assert wire.run("agents", command, "42") == 0
+    assert seen["url"] == f"{wire.url}/api/agents/42/visibility"
+    assert seen["json"] == {"display_to_user": visible}
+
+
+def test_release_command_sends_flags_and_provenance(wire: PublicGateway) -> None:
+    seen = wire.respond("post", {"status": "idling", "visibility_supported": True})
+    assert (
+        wire.run(
+            "agents", "release", "42", "--hide", "--message", "Clean up", "--source", "agent:9"
+        )
+        == 0
+    )
+    assert seen["url"] == f"{wire.url}/api/agents/42/release"
+    assert seen["json"] == {"hide": True, "message": "Clean up", "source": "agent:9"}

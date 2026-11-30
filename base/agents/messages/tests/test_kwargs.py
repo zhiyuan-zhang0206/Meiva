@@ -32,6 +32,7 @@ def test_note_tag_value_set() -> None:
         "to_user_soft_limit",
         "lifecycle_terminate",
         "lifecycle_restart",
+        "lifecycle_release",
         "lifecycle_interrupt",
         "lifecycle_resurrect",
         "lifecycle_fork",

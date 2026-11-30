@@ -57,7 +57,7 @@ def _validated_operation_key(value: str) -> str:
 def _nonblank_message(value: str) -> str:
     stripped = value.strip()
     if not stripped:
-        raise argparse.ArgumentTypeError("--message cannot be empty; pass --no-message instead")
+        raise argparse.ArgumentTypeError("--message cannot be empty")
     return stripped
 
 
@@ -572,6 +572,32 @@ def _add_message_choice(*parsers: argparse.ArgumentParser) -> None:
         )
 
 
+def _h_agents_visibility(args: argparse.Namespace) -> int:
+    from cli.commands.agents.visibility import cmd_visibility
+
+    return cmd_visibility(args)
+
+
+def _h_agents_release(args: argparse.Namespace) -> int:
+    from cli.commands.agents.visibility import cmd_release
+
+    return cmd_release(args)
+
+
+def _add_visibility_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    for name in ("hide", "unhide"):
+        parser = sub.add_parser(name, help=f"{name} an agent in the user's sidebar")
+        parser.add_argument("agent_id", type=int)
+        parser.set_defaults(func=_h_agents_visibility)
+
+    release = sub.add_parser("release", help="reclaim a live agent's runtime resources")
+    release.add_argument("agent_id", type=int)
+    release.add_argument("--hide", action="store_true", help="also hide the agent in the sidebar")
+    release.add_argument("--message", type=_nonblank_message, help="note for the agent's next turn")
+    _add_source_argument(release)
+    release.set_defaults(func=_h_agents_release)
+
+
 def _add_compact_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     agents_compact_p = sub.add_parser(
         "compact",
@@ -621,6 +647,7 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     agents_interrupt_p.set_defaults(func=_h_agents_interrupt)
 
     _add_compact_parser(agents_sub)
+    _add_visibility_parsers(agents_sub)
 
     agents_restart_p = agents_sub.add_parser(
         "restart", help="restart the agent in place (history preserved unless the harness changes)"

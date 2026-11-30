@@ -53,11 +53,13 @@ from base.packages.composer_commands import CommandCatalog
 from base.packages.plugins.config_view import resolve_agent_plugin_pins
 from base.packages.plugins.extensions import EMPTY, ExtensionRegistry
 from base.paths import harness_registrations_dir, harness_sessions_dir, workspace_path
+from ops.rpc_schemas import ReleaseAgentRequest, ReleaseAgentResponse
 from services.agent_runner.agent_host.dispatcher import TurnScheduler
 from services.agent_runner.agent_host.lifecycle.context_driver import drive_context
 from services.agent_runner.agent_host.lifecycle.personal_dream import (
     check_and_remind_personal_dream,
 )
+from services.agent_runner.agent_host.lifecycle.release import release_resources
 from services.agent_runner.agent_host.lifecycle.shells import reap_and_announce_corpses
 from services.agent_runner.agent_host.lifecycle.shutdown import close_host_resources
 from services.agent_runner.agent_host.lifecycle.workspace_hygiene import (
@@ -542,9 +544,20 @@ class AgentHost:
         if runtime is not None:
             self._sessions.retire(agent_id, runtime)
 
-    async def retire_transfer_runtime(self, agent_id: int) -> None:
+    async def retire_agent_runtime(self, agent_id: int) -> None:
         self.drop_agent(agent_id)
         await self._sessions.join(agent_id)
+
+    async def release(self, agent_id: int, body: ReleaseAgentRequest) -> ReleaseAgentResponse:
+        await self.retire_agent_runtime(agent_id)
+        return await release_resources(
+            agent_id,
+            body,
+            pool=self._control_pool,
+            bus=self._bus,
+            machine=self._machine,
+            home=self._home,
+        )
 
     async def _close_runtimes(self) -> None:
         runtimes = list(self._runtimes.items())

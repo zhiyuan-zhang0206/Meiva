@@ -36,6 +36,7 @@ from base.packages.skills import project_skill_roots
 from base.packages.skills.tree import Skill
 from ops.cluster_status import (
     ClusterStatus,
+    agent_shell_counts,
     agent_shell_sessions,
     capture_shell,
     kill_shell,
@@ -49,6 +50,7 @@ from ops.rpc_schemas import (
     OpsCommandItem,
     ScheduleCaptureResult,
     ShellCaptureResult,
+    ShellCountsResult,
     ShellKillResult,
     ShellProbeResult,
 )
@@ -136,6 +138,10 @@ def harness_probe_op(
             for row in probe_local_harnesses(now=now, environ=environ)
         ],
     )
+
+
+def shell_counts_op(*, home: Path, machine: str) -> ShellCountsResult:
+    return ShellCountsResult(machine=machine, counts=agent_shell_counts(home=home))
 
 
 # meiva:note

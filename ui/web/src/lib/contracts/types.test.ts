@@ -25,6 +25,7 @@ const detail: Required<WireAgentRow> = {
   permanent_reject_streak: 0, last_permanent_reject_reason: null,
 };
 const wireCard: Required<WireAgentCard> = {
+  active_schedules_count: 1, active_shells_count: 2, active_workers_count: 3,
   agent_id: 9, display_to_user: true, spawner: "user", harness: "meiva", fork_source_agent_id: null, status: "running",
   spawned_at: "2026-09-01T00:00:00Z",
   last_active_at: "2026-09-01T00:00:00Z", last_inbound_at: "2026-09-01T00:00:00Z",

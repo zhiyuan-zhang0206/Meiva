@@ -13,6 +13,7 @@ from typing import assert_never
 
 from base.agents.messages.inbound import InboundKind, WakeTriggerKind, validate_wake_trigger_kind
 from base.api_contracts.agent_contract import ResurrectResult
+from ops.rpc_schemas import ResurrectAgentRequest
 
 __all__ = [
     "AfterSpawn",
@@ -122,3 +123,15 @@ def plan_after_result(result: ResurrectResult) -> tuple[AfterSpawn, ...]:
             return ()
         case _:
             assert_never(result)
+
+
+def pending_work_resurrection_request(
+    body: dict[str, object], trigger_inbound_id: int | None
+) -> ResurrectAgentRequest:
+    # meiva:link ops/lifecycle/docs/termination-tests.md
+    if trigger_inbound_id is None:
+        raise ValueError("resurrect-if-pending-work requires trigger inbound")
+    request = ResurrectAgentRequest.model_validate(body)
+    if request.resurrected_by != "system":
+        raise ValueError("resurrect-if-pending-work requires resurrected_by='system'")
+    return request

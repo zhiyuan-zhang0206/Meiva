@@ -115,6 +115,7 @@ from .health_routes import (
     cancel_turn_route,
     drain_transfer_source_route,
     prepare_harness_switch_route,
+    release_agent_route,
     stats_route,
 )
 from .host import AgentHost
@@ -659,10 +660,11 @@ async def run(
                     ("POST", "/cancel-turn"): cancel_turn_route(scheduler),
                     ("POST", "/drain-transfer-source"): drain_transfer_source_route(
                         scheduler,
-                        retire_runtime=host.retire_transfer_runtime,
+                        retire_runtime=host.retire_agent_runtime,
                         pid=os.getpid(),
                         home=home,
                     ),
+                    ("POST", "/release-agent"): release_agent_route(scheduler, host.release),
                     ("POST", "/prepare-harness-switch"): prepare_harness_switch_route(host),
                 },
             ),

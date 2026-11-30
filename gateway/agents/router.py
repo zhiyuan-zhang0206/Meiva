@@ -8,17 +8,25 @@ from psycopg_pool import ConnectionPool
 
 from base import telemetry
 from base.agents.birth.creation_identity import CreationConflictError
+from base.agents.incarnation.visibility import set_visibility
 from base.agents.labels import publish_label_updated
 from base.agents.observation import roster
 from base.agents.observation import snapshot as snapshot_module
 from base.api_contracts.agent_contract import AgentNotFound
+from base.db.rows import IdRow, query_one
 from base.db.transaction import write_transaction
+from base.events.live.announce import publish_agent_updated
 from base.telemetry.audit_events import prepare_event_log, record_audit
 from gateway.agents.creation import (
     create_and_launch_agent,
     scoped_creation_key,
 )
-from gateway.agents.schemas import AgentRow, LabelPatchRequest
+from gateway.agents.schemas import (
+    AgentRow,
+    AgentVisibilityPatch,
+    AgentVisibilityResult,
+    LabelPatchRequest,
+)
 from gateway.http.auth.request_principal import PRINCIPAL_SCOPE, SCOPE_HEADER, has_human_credential
 from gateway.http.config import gateway_clock, gateway_ensure_harnesses, gateway_rpc, gateway_state
 from gateway.http.model_catalog import (
@@ -29,6 +37,7 @@ from gateway.http.model_catalog import (
 )
 from gateway.inspect import neighbors
 from gateway.inspect.schemas import BornChainResponse, BornChainRow
+from gateway.inspect.shell_activity import read_shell_activity
 from gateway.schemas.models import ModelsResponse
 from ops.rpc_schemas import (
     SpawnAgentRequest,
@@ -51,6 +60,35 @@ async def patch_agent(agent_id: int, body: LabelPatchRequest, request: Request) 
     )
     await publish_label_updated(gateway_state(request).bus, agent_id, new_label)
     return Response(status_code=204)
+
+
+def _patch_visibility_blocking(
+    pool: ConnectionPool, agent_id: int, *, visible: bool
+) -> bool | None:
+    with write_transaction(pool) as conn:
+        row = query_one(conn, IdRow, "SELECT id FROM agents_meta WHERE id = %s", (agent_id,))
+        if row is None:
+            raise AgentNotFound(f"agent {agent_id} does not exist")
+        return set_visibility(conn, agent_id, visible=visible)
+
+
+@router.patch(
+    "/api/agents/{agent_id}/visibility",
+    description="Set agent visibility. Older databases report their effective visible default.",
+)
+async def patch_agent_visibility(
+    agent_id: int, body: AgentVisibilityPatch, request: Request
+) -> AgentVisibilityResult:
+    state = gateway_state(request)
+    changed = await asyncio.to_thread(
+        _patch_visibility_blocking, state.db_pool, agent_id, visible=body.display_to_user
+    )
+    if changed:
+        await publish_agent_updated(state.bus, agent_id)
+    return AgentVisibilityResult(
+        display_to_user=True if changed is None else body.display_to_user,
+        supported=changed is not None,
+    )
 
 
 @router.get(
@@ -107,7 +145,7 @@ def get_models(request: Request) -> ModelsResponse:
     "/api/agents",
     description="Read one directory page. History is explicit and never fetched implicitly.",
 )
-def get_agents(
+async def get_agents(
     request: Request,
     scope: Annotated[roster.AgentDirectoryScope, Query()] = "live",
     query: Annotated[str, Query(max_length=200)] = "",
@@ -116,31 +154,53 @@ def get_agents(
     display_to_user: Annotated[bool | None, Query()] = None,
 ) -> roster.AgentDirectoryPage:
 
-    with gateway_state(request).db_pool.connection() as conn:
-        return roster.list_directory(
-            conn,
-            catalog=catalog_for_observation(request_catalog(request)),
-            scope=scope,
-            query=query,
-            before_id=before_id,
-            limit=limit,
-            display_to_user=display_to_user,
-            default_model=request_default_model(request),
-        )
+    state = gateway_state(request)
+    shells = await read_shell_activity(
+        state.db,
+        rpc=gateway_rpc(request),
+        timeout_s=state.gateway_config.status_probe_timeout_seconds,
+    )
+
+    def read() -> roster.AgentDirectoryPage:
+        with state.db_pool.connection() as conn:
+            return roster.list_directory(
+                conn,
+                catalog=catalog_for_observation(request_catalog(request)),
+                scope=scope,
+                query=query,
+                before_id=before_id,
+                limit=limit,
+                display_to_user=display_to_user,
+                default_model=request_default_model(request),
+                shell_counts=shells,
+            )
+
+    return await asyncio.to_thread(read)
 
 
 @router.get(
     "/api/agents/roster",
     description="Read the live tree and its necessary ancestor links in one snapshot.",
 )
-def get_agent_roster(request: Request) -> roster.AgentRoster:
+async def get_agent_roster(request: Request) -> roster.AgentRoster:
 
-    with gateway_state(request).db_pool.connection() as conn:
-        return roster.select_roster(
-            conn,
-            catalog=catalog_for_observation(request_catalog(request)),
-            default_model=request_default_model(request),
-        )
+    state = gateway_state(request)
+    shells = await read_shell_activity(
+        state.db,
+        rpc=gateway_rpc(request),
+        timeout_s=state.gateway_config.status_probe_timeout_seconds,
+    )
+
+    def read() -> roster.AgentRoster:
+        with state.db_pool.connection() as conn:
+            return roster.select_roster(
+                conn,
+                catalog=catalog_for_observation(request_catalog(request)),
+                default_model=request_default_model(request),
+                shell_counts=shells,
+            )
+
+    return await asyncio.to_thread(read)
 
 
 def _patch_label_blocking(

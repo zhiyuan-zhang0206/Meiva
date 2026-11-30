@@ -247,7 +247,7 @@ def test_roster_attention_skips_resolved_and_unrelated_questions(
             FROM generate_series(1,20000)i
         """)
         cur.execute("ANALYZE agent_questions")
-        cur.execute(sql.SQL("EXPLAIN (ANALYZE, FORMAT JSON) ") + live_sql(db_conn))
+        cur.execute(sql.SQL("EXPLAIN (ANALYZE, FORMAT JSON) ") + live_sql(db_conn), ("{}",))
         row = cur.fetchone()
         assert row is not None
         plan: dict[str, Any] = row[0][0]["Plan"]

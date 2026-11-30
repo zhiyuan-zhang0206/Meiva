@@ -25,6 +25,9 @@ MACHINE_ENDPOINTS_PATH = "/api/cluster/machine-endpoints"
 
 ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
     ("PATCH", "/api/agents/{agent_id}"): RouteContract(note="label patch — CAS update"),
+    ("PATCH", "/api/agents/{agent_id}/visibility"): RouteContract(
+        note="set one visibility value; repeats with no intervening write leave it unchanged"
+    ),
     ("GET", "/api/models"): RouteContract(),
     ("GET", "/api/agents"): RouteContract(note="bounded agent directory page"),
     ("GET", "/api/agents/roster"): RouteContract(
@@ -191,6 +194,10 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
     ),
     ("GET", "/api/inventory"): RouteContract(),
     ("PUT", "/api/inventory"): RouteContract(note="full inventory replace — PUT is idempotent"),
+    ("POST", "/api/agents/{agent_id}/release"): RouteContract(
+        Idempotency.NON_IDEMPOTENT,
+        note="a repeat drains the current turn and records its optional note again",
+    ),
     ("POST", "/api/agents/{agent_id}/terminate"): RouteContract(
         Idempotency.NON_IDEMPOTENT, note="termination is not bound to the observed incarnation"
     ),

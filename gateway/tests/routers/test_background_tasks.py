@@ -6,6 +6,8 @@ import psycopg
 import pytest
 
 from base.api_contracts.agent_contract import Harness
+from base.events.live.bus import EventBus
+from base.events.live.tests.live_capture import recorded_events
 from gateway.inspect.router import subagent_inspection
 from gateway.inspect.schemas import (
     AgentInspectLive,
@@ -170,3 +172,163 @@ def test_shell_detail_offline_and_unauthorized(db_conn: psycopg.Connection) -> N
     with gateway_test_client() as client:
         result = BackgroundTaskUnavailable.model_validate_json(client.get(url).content)
         assert result.reason == "offline"
+
+
+def _assert_inspector_workers(
+    client: GatewayTestClient,
+    parent: int,
+    *,
+    active: set[int],
+    idle: int,
+    shelled: int,
+    relay: int,
+) -> None:
+    response = client.get(f"/api/agents/{parent}/inspect/live")
+    assert response.status_code == 200, response.text
+    live = AgentInspectLive.model_validate_json(response.content)
+    assert live.background_work is not None
+    workers = live.background_work.meiva_workers
+    assert {worker.id for worker in workers[:3]} == active
+    assert [worker.id for worker in workers[3:]] == [idle]
+    assert {worker.id: worker.active_workers_count for worker in workers}[relay] == 1
+    assert {worker.id: worker.active_shells_count for worker in workers}[shelled] == 2
+
+
+def test_directory_and_inspector_batch_hidden_worker_activity(db_conn: psycopg.Connection) -> None:
+    parent, running, shelled, idle, relay, leaf, visible, ended = [
+        _agent(db_conn, Harness.MEIVA) for _ in range(8)
+    ]
+    try:
+        _ = db_conn.execute(
+            "ALTER TABLE agents_meta ADD COLUMN display_to_user BOOLEAN NOT NULL DEFAULT TRUE"
+        )
+        _ = db_conn.execute(
+            "UPDATE agents_meta SET spawner = %s WHERE id = ANY(%s)",
+            (f"agent:{parent}", [running, shelled, idle, relay, visible, ended]),
+        )
+        _ = db_conn.execute(
+            "UPDATE agents_meta SET spawner = %s WHERE id = %s", (f"agent:{relay}", leaf)
+        )
+        _ = db_conn.execute(
+            "UPDATE agents_meta SET display_to_user = FALSE WHERE id = ANY(%s)",
+            ([running, shelled, idle, relay, leaf, ended],),
+        )
+        _ = db_conn.execute(
+            "UPDATE agents_meta SET status = 'running' WHERE id = ANY(%s)",
+            ([running, leaf, visible],),
+        )
+        _ = db_conn.execute("UPDATE agents_meta SET status = 'terminated' WHERE id = %s", (ended,))
+        _ = db_conn.execute(
+            "INSERT INTO schedules (name, script, command, machine, owner_agent_id, "
+            "trigger_kind, interval_seconds, enabled) "
+            "VALUES ('enabled', '', 'pass', 'runner-a', %s, 'every', 60, TRUE), "
+            "('disabled', '', 'pass', 'runner-a', %s, 'every', 60, FALSE)",
+            (parent, parent),
+        )
+        db_conn.commit()
+        shell_counts = completed(
+            {"machine": "runner-a", "counts": {str(parent): 1, str(shelled): 2}}
+        )
+        with (
+            runner_ops(
+                db_conn,
+                "runner-a",
+                {"shell_counts": shell_counts, "shell_probe": completed({"shells": []})},
+            ) as runner,
+            gateway_test_client() as client,
+        ):
+            page = client.get("/api/agents", params={"limit": 1, "query": f"#{parent}"})
+            assert page.status_code == 200, page.text
+            assert len(runner.calls_of("shell_counts")) == 1
+            (card,) = page.json()["agents"]
+            assert (
+                card["active_schedules_count"],
+                card["active_shells_count"],
+                card["active_workers_count"],
+            ) == (1, 1, 3)
+            roster = client.get("/api/agents/roster")
+            assert roster.status_code == 200, roster.text
+            assert {row["agent_id"]: row for row in roster.json()["agents"]}[parent][
+                "active_workers_count"
+            ] == 3
+            _assert_inspector_workers(
+                client,
+                parent,
+                active={running, shelled, relay},
+                idle=idle,
+                shelled=shelled,
+                relay=relay,
+            )
+            assert len(runner.calls_of("shell_counts")) == 3
+            assert runner.payloads("shell_probe") == [{"agent_id": parent}]
+
+            _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN display_to_user")
+            db_conn.commit()
+            old = client.get("/api/agents", params={"query": f"#{parent}"}).json()["agents"][0]
+            assert old["active_workers_count"] == 0
+            assert old["active_schedules_count"] == old["active_shells_count"] == 1
+            response = client.get(f"/api/agents/{parent}/inspect/live")
+            assert response.json()["background_work"]["meiva_workers"] == []
+    finally:
+        db_conn.rollback()
+        _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN IF EXISTS display_to_user")
+        db_conn.commit()
+
+
+def test_visibility_patch_broadcasts_changes_and_rejects_coercion(
+    db_conn: psycopg.Connection, event_bus: EventBus
+) -> None:
+    target = _agent(db_conn, Harness.MEIVA)
+    path = f"/api/agents/{target}/visibility"
+    with gateway_test_client() as client:
+        old = client.patch(path, json={"display_to_user": False})
+        assert old.json() == {"display_to_user": True, "supported": False}
+        assert client.patch(path, json={"display_to_user": "false"}).status_code == 422
+        assert client.patch(path, json={"display_to_user": 1}).status_code == 422
+        assert (
+            client.patch(
+                f"/api/agents/{target + 1}/visibility", json={"display_to_user": True}
+            ).status_code
+            == 404
+        )
+
+        try:
+            _ = db_conn.execute(
+                "ALTER TABLE agents_meta ADD COLUMN display_to_user BOOLEAN NOT NULL DEFAULT TRUE"
+            )
+            db_conn.commit()
+            with recorded_events(event_bus) as received:
+                for visible in (False, False, True):
+                    response = client.patch(path, json={"display_to_user": visible})
+                    assert response.json() == {"display_to_user": visible, "supported": True}
+                    assert db_conn.execute(
+                        "SELECT display_to_user FROM agents_meta WHERE id = %s", (target,)
+                    ).fetchone() == (visible,)
+            assert [
+                event["agent_id"] for event in received if event["role"] == "agent_updated"
+            ] == [target, target]
+        finally:
+            db_conn.rollback()
+            _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN IF EXISTS display_to_user")
+            db_conn.commit()
+
+
+def test_release_routes_to_the_home_runner(db_conn: psycopg.Connection) -> None:
+    target = _agent(db_conn, Harness.CODEX)
+    route = f"/api/agents/{target}/release"
+    body = {"hide": True, "message": "Close resources", "source": "agent:27"}
+    receipt = {
+        "status": "idling",
+        "visibility_supported": True,
+        "killed_shell_ids": [0, 2],
+        "cancelled_schedule_ids": [1],
+    }
+    with (
+        runner_ops(db_conn, "runner-a", {"lifecycle": completed(receipt)}) as runner,
+        gateway_test_client() as client,
+    ):
+        assert client.post(route, json={"hide": "true"}).status_code == 422
+        response = client.post(route, json=body)
+        assert response.status_code == 200, response.text
+        assert response.json() == receipt
+        assert runner.payloads("lifecycle") == [{"path": route, "body": body}]
