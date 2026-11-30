@@ -9,6 +9,7 @@ from agent.messages import system_note_message
 from base.agents.context import MeivaContext
 from base.agents.history.timeline import ai_message_items
 from base.agents.history.timeline_item import TimelineItem
+from base.agents.incarnation.write_lease import runtime_write_is_current_sync
 from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.reply_intent import SDK_DELIVERY_RULE
 from base.agents.messages.timestamp_policy import TimestampPolicy
@@ -17,7 +18,7 @@ from base.agents.to_user.delivery.store import (
     latest_decision,
     messages,
     pending_context,
-    publish,
+    record_publication,
 )
 from base.api_contracts.user_delivery import PublishMessage, UserDeliveryMode
 from base.events.live.announce import publish_agent_updated
@@ -73,11 +74,18 @@ async def capture_keyed_items(
         return
     now = ctx.require_clock().now()
 
-    def write() -> None:
+    incarnation = ctx.original_incarnation
+    if incarnation is not None:
+        _ = incarnation.require_agent(agent_id)
+
+    def write() -> bool:
+        inserted = False
         with ctx.require_db().connect() as conn:
+            if incarnation is not None and not runtime_write_is_current_sync(conn, incarnation):
+                return False
             for key, item in visible:
                 try:
-                    publish(
+                    _, created = record_publication(
                         conn,
                         agent_id,
                         key,
@@ -87,6 +95,7 @@ async def capture_keyed_items(
                         if item.created_at
                         else now,
                     )
+                    inserted |= created
                 except DeliveryConflictError:
                     if not tolerate_conflicts:
                         raise
@@ -97,8 +106,10 @@ async def capture_keyed_items(
                         source_key=key,
                     )
 
-    await asyncio.to_thread(write)
-    await publish_agent_updated(ctx.require_bus(), agent_id)
+        return inserted
+
+    if await asyncio.to_thread(write):
+        await publish_agent_updated(ctx.require_bus(), agent_id)
 
 
 async def capture_reply(ctx: MeivaContext, agent_id: int, message: AIMessage) -> None:

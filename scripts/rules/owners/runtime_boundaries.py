@@ -10,8 +10,9 @@ from meizel.api import Fact, lint_common
 
 _CLAIM = "agent/graph/claim/"
 _EXTERNAL = "agent/runtime/external/"
+_CONTROL = "agent/runtime/control/"
 _EXTERNAL_DRIVER = "services/agent_runner/agent_host/lifecycle/external_driver.py"
-_EXTERNAL_EXECUTION = (_EXTERNAL, "agent/preparation/", _EXTERNAL_DRIVER)
+_EXTERNAL_EXECUTION = (_EXTERNAL, _CONTROL, "agent/preparation/", _EXTERNAL_DRIVER)
 _FOREGROUND = (_CLAIM, _EXTERNAL)
 _ADMISSION = "gateway/message_admission/"
 _QUOTE_SOURCE = _ADMISSION + "quote_source.py"
@@ -91,7 +92,9 @@ def _execution_boundary(fact: Fact) -> str | None:
         fact.dst.startswith(("agent/graph/", "agent/startup/", "agent/runtime/native/"))
         or fact.dst in {"agent/state.py", "agent/checkpoint.py"}
     ):
-        return "keep external runtime and shared preparation independent of the native graph"
+        return (
+            "keep external runtime, shared control and preparation independent of the native graph"
+        )
     return None
 
 

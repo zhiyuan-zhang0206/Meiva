@@ -41,6 +41,12 @@ _TABLE = decisions.decision_table(allowances.parse(_POLICY)[0])
             "independent of the native graph",
         ),
         (
+            "agent/runtime/control/_watch.py",
+            "agent/graph/__init__.py",
+            ("build_graph",),
+            "independent of the native graph",
+        ),
+        (
             "agent/preparation/external/__init__.py",
             "agent/checkpoint.py",
             ("AgentGraph",),
