@@ -109,7 +109,8 @@ titles, in the sidebar and the timeline's Working header alike, start at their
 left edge and reach their right edge together, whatever their width or depth.
 Offline agents suppress the working title shimmer on the row and report their
 offline state in the hover peek card's status slot. Positive active schedule,
-shell and hidden worker counts render as muted buttons beside the attention mark.
+shell and hidden worker counts render as corner badges on muted Clock, Terminal
+and Bot buttons beside the attention mark.
 They select the agent, open the Inspector and focus the matching subsection
 after the live snapshot arrives. The attention mark itself is decided by `agentAttention`
 (`lib/agents/agent-attention.ts`) and shared by the hover card: an unresolved

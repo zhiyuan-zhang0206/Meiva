@@ -51,6 +51,7 @@ it("exposes the shell monitor before opening the requested output preview", asyn
   expect(monitor.closest("li")).toBe(trigger.closest("li"));
   expect(monitor.closest("button")).toBeNull();
   expect(childTrigger.closest("li")?.querySelector("a")).toBeNull();
+  expect(childTrigger.querySelector("svg.lucide-bot")).toBeTruthy();
   expect(getBackgroundTask).not.toHaveBeenCalled();
   expect(getAgentShell).not.toHaveBeenCalled();
 

@@ -102,6 +102,29 @@ it("keeps time off the row even when an older client saved a time display mode",
   expect(getByRole("button", { name: "#1 · Draft review" }).textContent).toBe("#1 · Draft review");
 });
 
+it("places activity counts in icon badges and opens the matching section", () => {
+  const inspect = vi.fn();
+  render(
+    <AgentRow
+      {...baseProps}
+      agent={ag(1, { active_schedules_count: 3, active_shells_count: 0, active_workers_count: 12 })}
+      depth={0}
+      ancestorsIsLast={[]}
+      onInspect={inspect}
+    />,
+  );
+
+  const schedule = screen.getByRole("button", { name: "3 active schedules" });
+  const workers = screen.getByRole("button", { name: "12 active workers" });
+  expect(schedule.querySelector("svg.lucide-clock")).toBeTruthy();
+  expect(workers.querySelector("svg.lucide-bot")).toBeTruthy();
+  expect(workers.querySelector("span[aria-hidden=true]")?.textContent).toBe("12");
+  expect(screen.queryByRole("button", { name: /running shell/ })).toBeNull();
+  fireEvent.click(schedule);
+  fireEvent.click(workers);
+  expect(inspect.mock.calls).toEqual([["schedules"], ["subagents"]]);
+});
+
 describe("AgentRow response indicators", () => {
   it("puts the orange unread dot at the end of the row by default", () => {
     const { getByRole } = render(
