@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import uuid4
+
 import psycopg
 
 from base.agents.inbox.harness_notice import HARNESS_NOTICE_SOURCE, insert_harness_notice
@@ -7,6 +9,7 @@ from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.db import Database, create_agent
 from base.events.live.bus import EventBus
+from base.native_process.runtime_incarnation import RuntimeIncarnation
 
 
 def test_a_harness_report_becomes_a_chat_inbound(
@@ -21,7 +24,14 @@ def test_a_harness_report_becomes_a_chat_inbound(
     agent_id = create_agent(db_conn)
     text = "Background task bhd09i69m reported completed.\nOutput file: /tmp/tasks/bhd09i69m.output"
 
-    inbound_id = insert_harness_notice(database, event_bus, agent_id, text)
+    incarnation = RuntimeIncarnation(agent_id, uuid4(), uuid4())
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "INSERT INTO agents_meta(id, status, runtime_generation, runtime_owner) "
+            "VALUES(%s, 'running', %s, %s)",
+            (agent_id, incarnation.generation, incarnation.owner),
+        )
+    inbound_id = insert_harness_notice(database, event_bus, incarnation, text)
 
     row = db_conn.execute(
         "SELECT kind, source, content, status FROM inbound_messages WHERE id=%s", (inbound_id,)

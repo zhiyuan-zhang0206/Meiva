@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -14,6 +14,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from loguru import logger
 
 from agent.checkpoint import AgentGraph, flush_checkpoint
+from agent.ownership.hosted import LifecycleApplyAttempt
 from agent.turn.runloop import PendingTurnFailure, publish_turn_failure, settle_turn_failure
 from agent.turn.trace_checkpoint import attach_trace_checkpoint_ref
 from base.agents.context import MeivaContext
@@ -64,6 +65,7 @@ class PendingWorkResult:
         self.result = result
         self.checkpoint_flushed = checkpoint_flushed
         self.trace_attached = trace_attached
+        self.lifecycle_attempt = LifecycleApplyAttempt()
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,7 @@ class InvocationHooks:
     home: Path
     bus: EventBus | None = None
     read_extent: RecordExtentReader | None = None
+    join_session: Callable[[int], Awaitable[None]] | None = None
 
 
 # meiva:note
@@ -124,7 +127,9 @@ async def finish_completed_invocation(
     )
     async with database_phase():
         if plan.flush_checkpoint:
-            await flush_checkpoint(checkpoints.saver, agent_id)
+            await flush_checkpoint(
+                checkpoints.saver, agent_id, incarnation=ctx.original_incarnation
+            )
             pending.checkpoint_flushed = True
         seed_latest_checkpoint_messages(checkpoints.reconstruction, pending.result.get("messages"))
         if plan.attach_trace:
@@ -134,6 +139,8 @@ async def finish_completed_invocation(
         case ApplyLifecycle(resume_turn=resume_turn):
             incarnation = ctx.require_original_incarnation(agent_id)
             hooks.drop_agent(agent_id)
+            if hooks.join_session is not None:
+                await hooks.join_session(agent_id)
             bus = hooks.bus or ctx.require_bus()
             async with database_phase():
                 kind = await apply_lifecycle_command(
@@ -143,6 +150,7 @@ async def finish_completed_invocation(
                     resume_turn=resume_turn,
                     home=hooks.home,
                     read_extent=hooks.read_extent,
+                    attempt=pending.lifecycle_attempt,
                 )
             logger.info(
                 "hosted lifecycle return settled",

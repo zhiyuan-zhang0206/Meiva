@@ -1,0 +1,167 @@
+# meiva:link agent/ownership/README.md
+
+from dataclasses import dataclass
+from typing import LiteralString
+from uuid import UUID
+
+from psycopg import AsyncConnection, Connection
+from psycopg.rows import DictRow, class_row
+
+from base.db.protocols import AsyncConnectionLike
+from base.deploy.schema.forward_markers import RUNTIME_WRITE_LEASE_MARKER
+from base.native_process.runtime_incarnation import (
+    HOSTED_WRITE_ACTIVATION_VERSION,
+    RuntimeIncarnation,
+    RuntimeWriteLease,
+    StaleIncarnationError,
+)
+
+
+@dataclass(frozen=True)
+class LockedOwner:
+    status: str
+    machine: str
+    harness: str
+    session_index: int
+    generation: UUID | None
+    owner: UUID | None
+    lease_id: UUID | None
+    activation_version: int | None
+
+    @property
+    def requires_lease(self) -> bool:
+        return self.activation_version is not None or self.lease_id is not None
+
+
+type WriteConnection = AsyncConnectionLike | AsyncConnection[DictRow]
+
+_OWNER_QUERY: LiteralString = (
+    "SELECT m.status, m.machine, m.harness, m.session_index, "
+    "m.runtime_generation AS generation, m.runtime_owner AS owner, "
+)
+_OWNER_ACTIVE: LiteralString = (
+    "m.write_lease_id AS lease_id, m.runtime_activation_version AS activation_version "
+)
+_OWNER_COMPATIBLE: LiteralString = (
+    "(to_jsonb(m)->>'write_lease_id')::uuid AS lease_id, "
+    "(to_jsonb(m)->>'runtime_activation_version')::int AS activation_version "
+)
+_OWNER_KEY: LiteralString = "FROM agents_meta m WHERE m.id = %s FOR UPDATE"
+
+
+async def lock_owner(
+    conn: WriteConnection, agent_id: int, *, expects_lease: bool = False
+) -> LockedOwner | None:
+    field = _OWNER_ACTIVE if expects_lease else _OWNER_COMPATIBLE
+    async with conn.cursor(row_factory=class_row(LockedOwner)) as cur:
+        _ = await cur.execute(_OWNER_QUERY + field + _OWNER_KEY, (agent_id,))
+        return await cur.fetchone()
+
+
+async def lease_schema_applied(conn: AsyncConnectionLike) -> bool:
+    async with conn.cursor() as cur:
+        _ = await cur.execute(
+            "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE name = %s)",
+            (RUNTIME_WRITE_LEASE_MARKER,),
+        )
+        return await cur.fetchone() == (True,)
+
+
+@dataclass(frozen=True)
+class _Route:
+    seq: int
+    session_id: str | None
+
+
+_ROUTE_SQL: LiteralString = (
+    "SELECT seq, session_id FROM agent_harness_epochs "
+    "WHERE agent_id = %s AND ended_at IS NULL FOR SHARE"
+)
+
+
+def _routed_lease(
+    row: LockedOwner, route: _Route | None, lease_id: UUID, activation_version: int
+) -> RuntimeWriteLease:
+    return RuntimeWriteLease(
+        lease_id,
+        row.machine,
+        row.harness,
+        route.seq if route is not None else None,
+        route.session_id if route is not None else None,
+        activation_version,
+    )
+
+
+async def read_write_lease(
+    conn: WriteConnection, agent_id: int, row: LockedOwner, lease_id: UUID, activation_version: int
+) -> RuntimeWriteLease:
+    async with conn.cursor(row_factory=class_row(_Route)) as cur:
+        _ = await cur.execute(_ROUTE_SQL, (agent_id,))
+        route = await cur.fetchone()
+    return _routed_lease(row, route, lease_id, activation_version)
+
+
+def _matches_owner(incarnation: RuntimeIncarnation, row: LockedOwner) -> bool:
+    if (
+        row.status not in ("running", "idling")
+        or row.owner != incarnation.owner
+        or row.generation != incarnation.generation
+    ):
+        return False
+    lease = incarnation.write_lease
+    if lease is None:
+        return not row.requires_lease
+    return row.lease_id == lease.id and row.activation_version == HOSTED_WRITE_ACTIVATION_VERSION
+
+
+async def matches_runtime_writer(
+    conn: WriteConnection, incarnation: RuntimeIncarnation, row: LockedOwner
+) -> bool:
+    if not _matches_owner(incarnation, row):
+        return False
+    lease = incarnation.write_lease
+    return (
+        lease is None
+        or await read_write_lease(
+            conn, incarnation.agent_id, row, lease.id, HOSTED_WRITE_ACTIVATION_VERSION
+        )
+        == lease
+    )
+
+
+def runtime_write_is_current_sync(conn: Connection, incarnation: RuntimeIncarnation) -> bool:
+    lease = incarnation.write_lease
+    field = _OWNER_COMPATIBLE if lease is None else _OWNER_ACTIVE
+    with conn.cursor(row_factory=class_row(LockedOwner)) as cur:
+        _ = cur.execute(_OWNER_QUERY + field + _OWNER_KEY, (incarnation.agent_id,))
+        row = cur.fetchone()
+    if row is None or not _matches_owner(incarnation, row):
+        return False
+    if lease is None:
+        return True
+    with conn.cursor(row_factory=class_row(_Route)) as cur:
+        _ = cur.execute(_ROUTE_SQL, (incarnation.agent_id,))
+        route = cur.fetchone()
+    return _routed_lease(row, route, lease.id, HOSTED_WRITE_ACTIVATION_VERSION) == lease
+
+
+async def lock_runtime_writer(
+    conn: WriteConnection, incarnation: RuntimeIncarnation
+) -> LockedOwner:
+    row = await lock_owner(
+        conn, incarnation.agent_id, expects_lease=incarnation.write_lease is not None
+    )
+    if row is not None and await matches_runtime_writer(conn, incarnation, row):
+        return row
+    raise StaleIncarnationError(f"stale runtime write for agent {incarnation.agent_id}")
+
+
+async def runtime_write_is_current(
+    agent_id: int, incarnation: RuntimeIncarnation | None, conn: AsyncConnectionLike
+) -> bool:
+    if incarnation is None:
+        row = await lock_owner(conn, agent_id)
+        return row is None or (not row.requires_lease and row.status != "held")
+    _ = incarnation.require_agent(agent_id)
+    row = await lock_owner(conn, agent_id, expects_lease=incarnation.write_lease is not None)
+    return row is not None and await matches_runtime_writer(conn, incarnation, row)

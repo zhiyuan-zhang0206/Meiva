@@ -1,12 +1,16 @@
 # meiva:link agent/startup/docs/admission.md
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 
 from loguru import logger
 from psycopg.rows import class_row
 
-from base.agents.incarnation.workspace_generation import read_workspace_generation
+from base.agents.incarnation.workspace_generation import (
+    lock_workspace_generation_marker,
+    read_workspace_generation,
+)
 from base.db.protocols import AsyncConnectionLike
 
 
@@ -19,6 +23,14 @@ class _Placement:
 @dataclass(frozen=True)
 class _Launch:
     harnesses: list[str]
+
+
+def lock_local_placement(stack: ExitStack, home: Path | None, agent_id: int) -> Path | None:
+    if home is None:
+        return None
+    return stack.enter_context(
+        lock_workspace_generation_marker(home=home, agent_id=agent_id, blocking=False)
+    )
 
 
 async def lock_launchable_placement(

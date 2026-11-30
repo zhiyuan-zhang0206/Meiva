@@ -20,10 +20,7 @@ from psycopg_pool import AsyncConnectionPool, PoolTimeout
 from pydantic import BaseModel
 
 from agent.graph.node_log import flush_node_exit_aggregate
-from agent.ownership.hosted import (
-    admit_hosted_runtime,
-    explain_admission_refusal,
-)
+from agent.ownership.hosted import explain_admission_refusal
 from agent.startup import consume_claimed_inbounds
 from agent.state import BaseAgentState
 from agent.turn.runloop import PendingTurnFailure, emit_error_event, graph_config
@@ -95,8 +92,9 @@ from services.agent_runner.agent_host.runtime import (
     read_last_active_at,
     record_harness_exit,
     refresh_cached_runtime,
+    resident_incarnation,
 )
-from services.agent_runner.agent_host.scheduling.admission import TurnAdmission
+from services.agent_runner.agent_host.scheduling.admission import AdmissionAttempts, TurnAdmission
 from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
 from services.agent_runner.agent_host.scheduling.wake_screening import (
     is_runnable,
@@ -188,6 +186,7 @@ class AgentHost:
         # What the graph and this host share across turns: handed to every turn's context.
         self.turn_progress = TurnProgress()
         self.admission = TurnAdmission(policy.max_concurrent_turns)
+        self._admission_attempts = AdmissionAttempts(policy.rng, self._control_pool, home=home)
         self.stats = HostStats()
         self._resource_service = HostedServiceResources()
 
@@ -239,12 +238,6 @@ class AgentHost:
         async with self.admission.admit(agent_id):
             pins = resolve_agent_config_pins(stored.config_overlay, stored.birth_config)
             plugin_pins = resolve_agent_plugin_pins(stored.config_overlay, self._plugin_configs)
-            # The stored model configuration is admitted before ANY turn work,
-            # the status flip included: a wake whose model cannot build is
-            # consumed without a turn (#2344), and a pin the registry has
-            # withdrawn is normalized in place so this turn — and the usage
-            # attribution and exec children it feeds — runs the model that
-            # serves.
             if not admit_stored_model(
                 pins,
                 agent_id=agent_id,
@@ -258,14 +251,7 @@ class AgentHost:
                 default_model=self._policy.default_model,
             ):
                 return
-            incarnation = await admit_hosted_runtime(
-                self._control_pool,
-                agent_id,
-                self._machine,
-                self._owner,
-                db=self._db,
-                home=self._home,
-            )
+            incarnation = await self._claim_runtime(agent_id, stored.fingerprint)
             if incarnation is None:
                 refused = await explain_admission_refusal(
                     self._control_pool, agent_id, self._machine
@@ -278,14 +264,7 @@ class AgentHost:
                 return
             self.stats.turns_started += 1
             outcome = TurnOutcome(exited=False, crashed=False)
-            # Admission is durable before its optional live announce; every await
-            # after that commit stays inside the settlement boundary so a
-            # cancelled/half-open publish cannot strand a false `running` row.
-            self._in_flight.add(agent_id)
             try:
-                # The identity and the recovery scope wrap the whole turn; the agent's
-                # configuration travels as its slices (the exec child gets it via the
-                # re-emitted overlay env — see the module docstring).
                 with recovery_reconstruction_scope(
                     self._checkpointer, str(agent_id)
                 ) as reconstruction:
@@ -312,15 +291,7 @@ class AgentHost:
                         resources=resources,
                         checkpoints=checkpoints,
                     )
-                    # meiva:note
-                    # A finished turn is a log line, not a notification: it asks the
-                    # user nothing, and at the measured 16k-34k turns a day
-                    # fleet-wide the ping was noise. The durable record is telemetry
-                    # plus the settled agent row; this DEBUG line (the file sink
-                    # records DEBUG) keeps it greppable without flooding INFO.
-                    # meiva:link base/events/notifications/README.md
-                    if not outcome.crashed:
-                        logger.debug("hosted turn finished for agent {agent_id}", agent_id=agent_id)
+                    logger.debug("hosted turn finished for agent {agent_id}", agent_id=agent_id)
             except asyncio.CancelledError:
                 # meiva:note
                 # A cancelled turn (stale-turn scan, cancel route, force terminate, shutdown)
@@ -364,6 +335,29 @@ class AgentHost:
                     outcome,
                 )
             await self._run_post_turn_checks(agent_id, outcome)
+
+    async def _claim_runtime(self, agent_id: int, fingerprint: str) -> RuntimeIncarnation | None:
+        self._evict()
+        cached = self._runtimes.get(agent_id)
+        resident = resident_incarnation(cached, fingerprint)
+        self._in_flight.add(agent_id)
+        try:
+            if resident is None and cached is not None and cached.harness_bridge is not None:
+                self.drop_agent(agent_id)
+            await self._sessions.join(agent_id)
+            incarnation = await self._admission_attempts.claim(
+                agent_id,
+                self._machine,
+                self._owner,
+                db=self._db,
+                resident=resident,
+            )
+        except BaseException:
+            self._in_flight.discard(agent_id)
+            raise
+        if incarnation is None:
+            self._in_flight.discard(agent_id)
+        return incarnation
 
     async def _run_post_turn_checks(self, agent_id: int, outcome: TurnOutcome) -> None:
         if not outcome.completed_idle or outcome.crashed or outcome.aborted or outcome.exited:
@@ -439,6 +433,7 @@ class AgentHost:
             retire=self._sessions.retire,
             policy=self._policy.cache,
             monotonic=self._cache_monotonic,
+            incarnation=incarnation,
         )
 
     # meiva:note
@@ -490,17 +485,15 @@ class AgentHost:
                 timestamp_prefix=lambda: self._handoff_stamping.policy().prefix(),
             ),
             contributions=tuple(hc for _, hc in self._extensions.harness_contributions(harness)),
-            unsolicited=partial(self._report_unsolicited, agent_id),
+            unsolicited=partial(self._report_unsolicited, incarnation),
         )
 
-    # meiva:note
-    # The session's sink for output that belonged to no turn (#5663). It runs on the
-    # adapter's read loop, so it only hands the report to the owner that writes it off
-    # the loop; the write is an ordinary inbound, which is what makes the agent take a
-    # turn over it.
     # meiva:link base/lm/harness/docs/attribution.md
-    def _report_unsolicited(self, agent_id: int, event: UnsolicitedOutput) -> None:
-        self._sessions.notify(agent_id, event, db=self._db, bus=self._bus)
+    def _report_unsolicited(
+        self, incarnation: RuntimeIncarnation | None, event: UnsolicitedOutput
+    ) -> None:
+        if incarnation is not None:
+            self._sessions.notify(incarnation, event, db=self._db, bus=self._bus)
 
     def _evict(self) -> None:
         """Evict settled runtimes by idle age and least-recent use."""
@@ -693,6 +686,7 @@ class AgentHost:
             ["meiva", f"agent-{agent_id}", "hosted"],
             {"agent_id": agent_id, "hosted": True},
             ctx.require_agent().kernel.checkpoint_interval,
+            incarnation=ctx.original_incarnation,
         )
         turn = 0
         while True:
@@ -723,6 +717,7 @@ class AgentHost:
                             wake_resumed=self._wake_resumed,
                             home=self._home,
                             read_extent=extent_reader_at(self._home, self._policy.environ),
+                            join_session=self._sessions.join,
                         ),
                     )
                     if outcome is not None:

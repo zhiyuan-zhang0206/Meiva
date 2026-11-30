@@ -14,12 +14,14 @@ from typing import Final, LiteralString
 import psycopg
 from psycopg_pool import AsyncConnectionPool
 
+from base.agents.incarnation.write_lease import runtime_write_is_current
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.harness_input_key import HANDBACK_COUNT_FIELD
-from base.db.protocols import AsyncCursor, AsyncPool
+from base.db.protocols import AsyncConnectionLike, AsyncCursor, AsyncPool
 from base.db.rows import aquery_one
 from base.db.transaction import async_write_transaction
 from base.log import logger
+from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 
 HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS = 1
 
@@ -77,7 +79,11 @@ async def _record_halt_rows(
 
 
 async def record_permanent_reject_turn(
-    pool: AsyncConnectionPool, agent_id: int, reason: str
+    pool: AsyncConnectionPool,
+    agent_id: int,
+    reason: str,
+    *,
+    incarnation: RuntimeIncarnation | None = None,
 ) -> int:
     """Count a rejected turn and set its suppression window under the same row lock.
 
@@ -90,6 +96,8 @@ async def record_permanent_reject_turn(
     the original provider rejection.
     """
     async with async_write_transaction(pool) as conn:
+        if not await runtime_write_is_current(agent_id, incarnation, conn):
+            raise StaleIncarnationError(f"stale recovery write for agent {agent_id}")
         row = await _record_halt_rows(
             conn, agent_id, reason, missing_context="recording a permanent rejection"
         )
@@ -202,7 +210,12 @@ async def admit_pending_wake(pool: AsyncPool, agent_id: int) -> bool:
         await cur.execute("SELECT id FROM agents_meta WHERE id=%s FOR UPDATE", (agent_id,))
         if await cur.fetchone() is None:
             return False
-        await cur.execute(
+        return await admit_pending_wake_locked(conn, agent_id)
+
+
+async def admit_pending_wake_locked(conn: AsyncConnectionLike, agent_id: int) -> bool:
+    async with conn.cursor() as cur:
+        _ = await cur.execute(
             f"SELECT {PENDING_WAKE_RETRIES_HALT} FROM agents_meta WHERE id=%s",  # noqa: S608
             (agent_id,),
         )

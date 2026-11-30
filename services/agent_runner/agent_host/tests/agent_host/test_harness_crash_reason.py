@@ -14,6 +14,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.graph import build_graph
 from agent.graph.exec.tests.process_inputs import live_parent_facts
+from agent.ownership.hosted import admit_hosted_runtime, settle_hosted_runtime
 from base.agents.inbox.insert import insert_inbound_message
 from base.agents.observation.snapshot import select_one
 from base.api_contracts.agent_contract import Harness
@@ -42,6 +43,7 @@ from base.sessions.tests.poll_until import poll_until_async
 from ops.agents.wake import transition_terminated_to_unclaimed_idling
 from services.agent_runner.agent_host.daemon import build_checkpointer
 from services.agent_runner.agent_host.dispatcher import InboundWakeDispatcher, TurnScheduler
+from services.agent_runner.agent_host.host import AgentHost
 from services.agent_runner.agent_host.runtime import AgentRuntime
 from services.agent_runner.agent_host.scheduling.wake_screening import read_stored_config
 from services.agent_runner.agent_host.tests.host_policy import configured_policy
@@ -120,15 +122,21 @@ def _bridge_for(session: _ScriptedHarnessSession, agent_id: int) -> HarnessBridg
 
 
 async def _pin_cached_bridge(
-    host: Any, pool: AsyncConnectionPool[Any], agent_id: int, bridge: HarnessBridge
+    host: AgentHost, pool: AsyncConnectionPool[Any], agent_id: int, bridge: HarnessBridge
 ) -> None:
     stored = await read_stored_config(pool, agent_id)
     assert stored is not None
+    incarnation = await admit_hosted_runtime(
+        pool, agent_id, host._machine, host._owner, db=host._db
+    )
+    assert incarnation is not None
+    assert await settle_hosted_runtime(pool, incarnation, bus=host._bus)
     host._runtimes[agent_id] = AgentRuntime(
         fingerprint=stored.fingerprint,
         llm=None,
         harness=Harness.CLAUDE_CODE,
         harness_bridge=bridge,
+        incarnation=incarnation,
     )
 
 
@@ -154,13 +162,6 @@ async def test_startup_failure_persists_sanitized_reason_and_clears_stale_exit(
         control_pool=aops_pool,
         bus=event_bus,
     )
-    # meiva:note
-    # Seed a stale exit_code=0 from an earlier session to verify startup crash does not leave it.
-    db_conn.execute(
-        "UPDATE agents_meta SET harness_exit_code = 0, harness_exit_at = now() WHERE id = %s",
-        (agent_id,),
-    )
-    db_conn.commit()
     proxy_val = "fixture-proxypass"
     bearer_val = "fixture-bearer-999"
     session = _ScriptedHarnessSession(
@@ -174,12 +175,20 @@ async def test_startup_failure_persists_sanitized_reason_and_clears_stale_exit(
         exit_code=None,
     )
     await _pin_cached_bridge(host, aops_pool, agent_id, _bridge_for(session, agent_id))
+    # meiva:note
+    # Seed a stale exit_code=0 from an earlier session to verify startup crash does not leave it.
+    db_conn.execute(
+        "UPDATE agents_meta SET harness_exit_code = 0, harness_exit_at = now() WHERE id = %s",
+        (agent_id,),
+    )
+    db_conn.commit()
     insert_inbound_message(
         db_conn, agent_id, "start worker", "agent:1", bus=event_bus, database=database
     )
 
     try:
         await asyncio.wait_for(host.run_turn(agent_id), 15)
+        await host._sessions.join(agent_id)
         db_conn.execute(
             "UPDATE agents_meta SET last_turn_fatal_at = now() - interval '20 minutes' "
             "WHERE id = %s",
@@ -311,6 +320,7 @@ async def test_first_turn_stream_fault_reaps_closes_child_records_exit_and_clear
 
     try:
         await asyncio.wait_for(host.run_turn(agent_id), 15)
+        await host._sessions.join(agent_id)
         db_conn.execute(
             "UPDATE agents_meta SET last_turn_fatal_at = now() - interval '20 minutes' "
             "WHERE id = %s",

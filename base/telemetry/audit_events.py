@@ -42,7 +42,7 @@ branching on a payload's fields; do not model display-only events.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Literal
 
 import psycopg
@@ -238,11 +238,18 @@ def record_audit_standalone(
     telemetry.emit_prepared(event, producer=producer)
 
 
-async def record_audit_standalone_async(pool: AsyncConnectionPool, event: telemetry.Event) -> None:
+async def record_audit_standalone_async(
+    pool: AsyncConnectionPool,
+    event: telemetry.Event,
+    *,
+    authorize: Callable[[AsyncConnectionLike], Awaitable[bool]] | None = None,
+) -> None:
     """:func:`record_audit_standalone` over an async pool."""
     from base.db.transaction import async_write_transaction
 
     async with async_write_transaction(pool) as conn:
+        if authorize is not None and not await authorize(conn):
+            return
         await record_audit_async(conn, event)
     telemetry.emit_prepared(event)
 
@@ -312,9 +319,14 @@ def record_audit_reported(
     telemetry.emit_prepared(event, capture=capture, producer=producer)
 
 
-async def record_audit_reported_async(pool: AsyncConnectionPool, event: telemetry.Event) -> None:
+async def record_audit_reported_async(
+    pool: AsyncConnectionPool,
+    event: telemetry.Event,
+    *,
+    authorize: Callable[[AsyncConnectionLike], Awaitable[bool]] | None = None,
+) -> None:
     """:func:`record_audit_reported` over an async pool."""
     try:
-        await record_audit_standalone_async(pool, event)
+        await record_audit_standalone_async(pool, event, authorize=authorize)
     except Exception as exc:
         _report_unrecorded(event, exc)

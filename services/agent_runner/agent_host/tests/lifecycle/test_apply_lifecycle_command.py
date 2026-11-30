@@ -26,6 +26,7 @@ from base.clock import SYSTEM_TIMERS
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config import settings
 from base.db.code_version_gate import ProcessDbGate
+from base.db.tests.lost_ack import AsyncLostAckPool
 from base.events.live.bus import EventBus, EventBusConfig
 from base.log.tests.log_records import LogRecords
 from base.native_process.runtime_incarnation import RuntimeIncarnation
@@ -70,22 +71,33 @@ def _browser_release_attempts(records: LogRecords, agent_id: int) -> list[str]:
     return [m for m in records.messages("DEBUG") if f"agent {agent_id} browser-page release" in m]
 
 
+@pytest.mark.parametrize(
+    ("lose_commit_ack", "fail_readback"), [(False, False), (True, False), (True, True)]
+)
 async def test_a_terminate_retains_shell_recovery_evidence_when_the_service_is_unavailable(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     event_bus: EventBus,
     bus_tap: BusTap,
     loguru_records: LogRecords,
+    lose_commit_ack: bool,
+    fail_readback: bool,
     *,
     database_gate: ProcessDbGate,
 ) -> None:
     owner = await _claimed_terminate(db_conn, aops_pool, database_gate, kill_shells=True)
     await bus_tap.agent_updated_ids()
 
+    faults = AsyncLostAckPool(aops_pool, fail_readback=fail_readback)
     kind = await apply_lifecycle_command(
-        aops_pool, owner, bus=event_bus, resume_turn=False, home=meiva_home()
+        faults if lose_commit_ack else aops_pool,
+        owner,
+        bus=event_bus,
+        resume_turn=False,
+        home=meiva_home(),
     )
 
+    assert faults.lost == lose_commit_ack and faults.readback_failed == fail_readback
     assert kind == "terminate"
     assert await bus_tap.agent_updated_ids() == [owner.agent_id]
     assert len(_browser_release_attempts(loguru_records, owner.agent_id)) == 1

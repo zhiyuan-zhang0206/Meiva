@@ -20,10 +20,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
+import psycopg
 import pytest
 
 from base.cluster.machine import MachineRoles
 from base.deploy.lifecycle import start_serving
+from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS
+from base.deploy.schema.migrations import applied_migration_names
 from base.host.proc import run_bounded
 from base.host.runtime_interpreter import LoadedRuntimeIdentity, source_digest
 from base.host.system.tests.fake_commands import fake_host
@@ -368,3 +371,10 @@ def gateway_listener() -> Generator[Gateway]:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def forget_newest_required_migration(conn: psycopg.Connection) -> str:
+    name = max(applied_migration_names(conn) - {marker.name for marker in FORWARD_MIGRATIONS})
+    _ = conn.execute("DELETE FROM schema_migrations WHERE name = %s", (name,))
+    conn.commit()
+    return name

@@ -1,34 +1,46 @@
 # Agent Runtime Ownership
 
-`agents_meta.runtime_generation` and `runtime_owner` identify the admitted hosted
-runtime. The generation scopes an agent incarnation; the owner identifies the host
-boot. A delayed task of an older incarnation cannot settle a newer one, because
-every write compares both.
+`agents_meta` carries the host boot (`runtime_owner`), the ownership generation
+and the write lease (`write_lease_id`). A grant in the same host boot can keep
+the ownership generation and still mints a new write lease. Each queued saver,
+inbox, lifecycle or audit operation carries the admission it started under.
 
-The protection is the single host: root holds one agent-host per machine and home
-(a flock and a stop-before-start order), and the daemon takes its own flock, so no
-second host admits the same agent. An agent's `machine` is set at birth and changes
-through cross-machine transfer. The host only admits rows placed on its machine.
+## Admission and writes
 
-## Admission
+`admit_hosted_runtime()` locks the owner, checks placement and the recovery
+breaker, and records the admission attempt ID and complete runtime token in the
+same transaction. An unknown commit is resolved against that record on a fresh
+connection. Replaying the same attempt returns its original token, even if a
+subsequent grant has already superseded it. The Host retains an unresolved
+attempt across wakes until it reads the committed result or gets a definitive
+refusal.
+Returning the foreground slot sets the row to `idling`. When the same external
+session is resident and the route still matches, it can borrow the slot again
+using its existing lease. A fresh grant always generates a new UUID. Changing
+placement, harness, generation, owner or entering `terminated` clears the
+previous lease in the row update. Transferred agents also require a committed
+launch record and a matching ready workspace generation. Admission holds the
+local workspace generation lock across its PostgreSQL transaction.
 
-`admit_hosted_runtime()` checks the circuit breaker and locks the current placement before its
-`UPDATE` that claims this machine's `running` or `idling` row. It sets `running`,
-the host boot as `runtime_owner` and `last_admission_at`; the generation survives
-while the same boot admits again and is minted (`gen_random_uuid()`) otherwise, so
-a new boot, or a restart that cleared the identity, starts a new incarnation.
-Transferred agents also require the current launch record and matching local ready marker.
-An executed restart leaves the row unowned and unadmitted: a host that crashed
-mid-turn restarts, admits the agent again and runs any command still pending. A host
-that is exiting refuses new turns in process (`TurnScheduler.stop_admission`).
+The [transaction fence](../../base/agents/incarnation/write_lease.py) takes the
+owner row before the active epoch and session binding. Each operation uses that
+connection for its write. Acquire checkpoint and pending-write locks before
+inbox/control locks, then append the audit rows. Sample source extents and join
+a retiring session outside the transaction. The immediate harness switch
+rechecks the sampled owner and route before changing the epoch. The host binds
+provider reports to the bridge's original token and wakes the inbox after commit.
+Reports from a revoked lease remain local, including after a same-boot regrant.
 
-The host settles its machine's `running` rows to `idling` once, when it starts
-(`settle_running_rows_at_start`): no turn survives the previous host. The beat
-terminates crash-marked idling rows past `CORPSE_REAP_GRACE_S`
-(`corpse_reap.py`); `last_turn_fatal_at` is the positive death signal.
+The [forward migration](../../base/deploy/schema/docs/migrations.md#forward-migrations-during-a-mixed-version-rollout)
+adds the nullable lease, activation version and revocation trigger. Existing admissions retain the
+legacy generation/owner contract until the first new grant after apply. Fresh
+databases carry the marker in the baseline. The compatibility release registers
+the marker with an unpinned release SHA, so production apply requires the
+documented follow-up pin and fleet checks.
 
-Restart releases the identity for a new generation. `settle_hosted_runtime()`
-matches the original incarnation.
+The host settles its machine's `running` rows to `idling` at startup. The beat
+terminates crash-marked idling rows past its grace using `last_turn_fatal_at`.
+New host boots mint a fresh generation and lease at the next admission.
 
 ## Entry points
 
@@ -50,11 +62,15 @@ A restart or terminate command is an `inbound_messages` row that moves
 `pending -> claimed -> done`. The claim node claims the oldest open command at a
 turn boundary (`agent.db.claim_inbound_batch`, returned alone) and the graph
 ends the turn. `apply_hosted_lifecycle` then fences on the incarnation's
-generation and owner, executes the command and marks it done in **one
+generation, owner and lease, executes the command and marks it done in **one
 transaction**: restart idles the row and releases its runtime identity, so the
 next admission mints a new generation; terminate writes `terminated`, keeps the
-identity and closes every open terminate of the agent. No pointer, target,
-applied or observed stage exists, so no command can be left half applied. A
+generation and owner as historical identity and closes every open terminate of
+the agent. The applied command holds the release receipt, keyed by command ID
+and the original lease. After an unknown commit it restores the harness switch,
+shell cutoff and ancestor notification that drive post-commit work. The
+lifecycle wrapper carries the command ID across a failed receipt connection
+and resolves that command before running its follow-up. A
 command claimed by a host that died before applying is claimed again by the
 replacement. Resurrection closes every older open command as superseded, so a
 restart or terminate queued in the previous life cannot act on the next.

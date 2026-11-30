@@ -4,10 +4,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
+from typing import LiteralString
+from uuid import UUID
 
+from psycopg import Connection
 from psycopg_pool import ConnectionPool
 
-from base.agents.epochs.model import RecordExtentReader
+from base.agents.epochs.model import RecordExtentReader, SwitchExtents
 from base.agents.epochs.write import (
     Statement,
     SwitchFacts,
@@ -52,6 +56,44 @@ def read_restart_status_and_harness_blocking(
     return row.status, row.harness
 
 
+_TRANSITION_SOURCE_SQL: LiteralString = (
+    "SELECT m.status, m.harness, m.runtime_owner, m.runtime_generation, "
+    "to_jsonb(m)->>'write_lease_id' AS lease_id, m.session_index, "
+    "m.harness_configured_at FROM agents_meta m WHERE m.id = %s"
+)
+_TRANSITION_ROUTE_SQL: LiteralString = (
+    "SELECT seq, session_id FROM agent_harness_epochs WHERE agent_id = %s AND ended_at IS NULL"
+)
+
+
+@dataclass(frozen=True)
+class _TransitionSource:
+    status: str
+    harness: str
+    runtime_owner: UUID | None
+    runtime_generation: UUID | None
+    lease_id: str | None
+    session_index: int
+    harness_configured_at: datetime | None
+
+
+def _transition_source(
+    conn: Connection, agent_id: int, *, lock: bool
+) -> tuple[_TransitionSource, tuple[object, ...] | None]:
+    source = query_one(
+        conn,
+        _TransitionSource,
+        _TRANSITION_SOURCE_SQL + (" FOR UPDATE" if lock else ""),
+        (agent_id,),
+    )
+    if source is None:
+        raise AgentNotFound(f"agent {agent_id} does not exist")
+    route = conn.execute(
+        _TRANSITION_ROUTE_SQL + (" FOR SHARE" if lock else ""), (agent_id,)
+    ).fetchone()
+    return source, route
+
+
 def update_harness_transition_meta_blocking(
     db_pool: ConnectionPool,
     agent_id: int,
@@ -61,18 +103,20 @@ def update_harness_transition_meta_blocking(
     read_extent: RecordExtentReader,
 ) -> None:
     overlay = split_overlay_columns(body.config_overlay).fields
-    with write_transaction(db_pool) as conn:
-        row = query_one(
-            conn,
-            _StatusAndHarness,
-            "SELECT status, harness FROM agents_meta WHERE id = %s FOR UPDATE",
-            (agent_id,),
+    if overlay and target_harness == "meiva":
+        normalize_overlay_llm_model(overlay, models=catalog.models)
+    with db_pool.connection() as conn:
+        sampled = _transition_source(conn, agent_id, lock=False)
+    stored_harness = sampled[0].harness
+    extents = SwitchExtents()
+    if stored_harness != target_harness:
+        extents = SwitchExtents(
+            leaving=read_extent(agent_id, stored_harness),
+            arriving=read_extent(agent_id, target_harness),
         )
-        if row is None:
-            raise AgentNotFound(f"agent {agent_id} does not exist")
-        stored_harness = row.harness
-        if overlay and target_harness == "meiva":
-            normalize_overlay_llm_model(overlay, models=catalog.models)
+    with write_transaction(db_pool) as conn:
+        if _transition_source(conn, agent_id, lock=True) != sampled:
+            raise ValueError(f"agent {agent_id} changed while sampling its harness extent")
         statements: list[Statement] = [merge_overlay(agent_id, overlay)] if overlay else []
         if stored_harness == target_harness:
             statements.extend(store_harness(agent_id, target_harness))
@@ -86,8 +130,8 @@ def update_harness_transition_meta_blocking(
                         model=model if isinstance(model, str) else None,
                         by=switched_by_of(body.source, agent_id),
                         message=body.message,
-                        leaving=read_extent(agent_id, stored_harness),
-                        arriving=read_extent(agent_id, target_harness),
+                        leaving=extents.leaving,
+                        arriving=extents.arriving,
                     ),
                 )
             )

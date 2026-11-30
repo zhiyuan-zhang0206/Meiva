@@ -28,6 +28,7 @@ class ForwardMigration:
 
 
 RUNTIME_TRANSFER_MARKER = "20261129T221252_runtime-transfer-fence"
+RUNTIME_WRITE_LEASE_MARKER = "20261129T221343_runtime-write-lease"
 
 FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
     ForwardMigration(
@@ -46,6 +47,32 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
             "AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.agents_meta'::regclass "
             "AND tgname = 'guard_runtime_transfer_placement' AND tgenabled = 'O')"
         ),
+    ),
+    ForwardMigration(
+        name="20261129T221343_runtime-write-lease",
+        dependencies=frozenset(),
+        sql_sha256="dcfb06dac5e909e557aa1786f116d9ed2f7ce2c6fbcd3b8c61915d8771e29fe3",
+        compatible_release=None,
+        verify="""
+            SELECT EXISTS (
+                SELECT 1 FROM pg_attribute
+                WHERE attrelid = 'public.agents_meta'::regclass AND attname = 'write_lease_id'
+                  AND atttypid = 'uuid'::regtype AND NOT attnotnull AND NOT atthasdef
+                  AND NOT attisdropped
+            ) AND EXISTS (
+                SELECT 1 FROM pg_attribute
+                WHERE attrelid = 'public.agents_meta'::regclass
+                  AND attname = 'runtime_activation_version'
+                  AND atttypid = 'integer'::regtype AND NOT attnotnull AND NOT atthasdef
+                  AND NOT attisdropped
+            ) AND EXISTS (
+                SELECT 1 FROM pg_trigger
+                WHERE tgrelid = 'public.agents_meta'::regclass
+                  AND tgname = 'agents_meta_clear_invalid_runtime_write_lease'
+                  AND tgfoid = 'public.clear_invalid_runtime_write_lease()'::regprocedure
+                  AND tgenabled = 'O' AND NOT tgisinternal
+            )
+        """,
     ),
 )
 

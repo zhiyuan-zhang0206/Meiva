@@ -5,8 +5,11 @@
 import asyncio
 from pathlib import Path
 
+from psycopg import OperationalError
+
 from agent.ownership.corpse_reap import ReapedCorpse, reap_crash_corpses
 from agent.ownership.hosted import (
+    LifecycleApplyAttempt,
     LifecycleKind,
     apply_hosted_lifecycle,
 )
@@ -140,10 +143,20 @@ async def apply_lifecycle_command(
     resume_turn: bool,
     home: Path,
     read_extent: RecordExtentReader | None = None,
+    attempt: LifecycleApplyAttempt | None = None,
 ) -> LifecycleKind | None:
-    applied = await apply_hosted_lifecycle(
-        pool, incarnation, resume_turn=resume_turn, read_extent=read_extent
-    )
+    attempt = attempt if attempt is not None else LifecycleApplyAttempt()
+    try:
+        applied = await apply_hosted_lifecycle(
+            pool, incarnation, resume_turn=resume_turn, read_extent=read_extent, attempt=attempt
+        )
+    except OperationalError:
+        if attempt.command_id is None:
+            raise
+        applied = await apply_hosted_lifecycle(
+            pool, incarnation, resume_turn=resume_turn, read_extent=read_extent, attempt=attempt
+        )
+    attempt.command_id = None
     if applied is None:
         return None
     if applied.kind == "terminate":

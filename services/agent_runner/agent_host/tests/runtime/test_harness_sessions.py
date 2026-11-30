@@ -15,6 +15,7 @@ from base.lm.harness import EventSubscription, HarnessInput, Reconciliation, Reg
 from base.lm.harness.antigravity import AgyTransport, AntigravityConfig
 from base.lm.harness.process import CloseResidueError
 from base.log.tests.log_records import LogRecords
+from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.runtime import (
     AgentRuntime,
     HarnessCloseFenceError,
@@ -92,7 +93,9 @@ class ExitRecorder:
     def __init__(self) -> None:
         self.writes: list[tuple[int, int | None]] = []
 
-    async def __call__(self, agent_id: int, exit_code: int | None) -> None:
+    async def __call__(
+        self, agent_id: int, exit_code: int | None, _incarnation: RuntimeIncarnation | None
+    ) -> None:
         self.writes.append((agent_id, exit_code))
 
 

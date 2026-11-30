@@ -39,7 +39,10 @@ from cli.commands.lifecycle.start.cold_start import (
 )
 from cli.commands.lifecycle.start.cold_start_plan import ColdStep
 from cli.commands.lifecycle.start.start_config import read_start_config
-from cli.commands.lifecycle.tests.startup.start_harness import StartRun
+from cli.commands.lifecycle.tests.startup.start_harness import (
+    StartRun,
+    forget_newest_required_migration,
+)
 
 RUNNER = frozenset({"agent-runner"})
 GATEWAY = frozenset({"gateway"})
@@ -342,16 +345,6 @@ def test_a_gateways_data_plane_step_that_fails_ends_the_preparation_with_its_cod
     assert "migration" not in capsys.readouterr().out
 
 
-def _forget_newest_migration(db_conn: psycopg.Connection) -> str:
-    newest = db_conn.execute(
-        "SELECT name FROM schema_migrations ORDER BY name DESC LIMIT 1"
-    ).fetchone()
-    assert newest is not None
-    db_conn.execute("DELETE FROM schema_migrations WHERE name = %s", newest)
-    db_conn.commit()
-    return str(newest[0])
-
-
 # meiva:note
 # 2026-11-11: a gateway whose root survived the update (`--keep-shell-sessions`) found a live root
 # and refused the migrations the new code carries, so the whole production update stopped. With no
@@ -365,7 +358,7 @@ def test_a_live_root_start_applies_the_pending_migrations_when_no_database_servi
 ) -> None:
     run = start_run
     cold, _spans = _cold(run)
-    forgotten = _forget_newest_migration(db_conn)
+    forgotten = forget_newest_required_migration(db_conn)
     try:
         assert live_schema_behind(db_url), "the database lacks a migration the checkout carries"
 
@@ -395,7 +388,7 @@ def test_a_live_root_start_applies_nothing_while_a_database_service_runs(
 ) -> None:
     run = start_run
     cold, _spans = _cold(run)
-    forgotten = _forget_newest_migration(db_conn)
+    forgotten = forget_newest_required_migration(db_conn)
     try:
         rc = prepare_live_migrations(
             cold,
