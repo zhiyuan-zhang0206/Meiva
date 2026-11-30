@@ -80,6 +80,8 @@ from base.events.live.publisher import AgentEventPublisher
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
+from base.native_process.runtime_incarnation import NATIVE_CHECKPOINT_CHANNEL
+from base.native_process.turn_identity import NativeTurn
 
 from ._crop import CropLimits
 from ._dispatch import CrashFacts, DispatchKind, DispatchPlan, plan_dispatch
@@ -98,6 +100,7 @@ from ._result import (
 from ._result import (
     ExecLifecycle as ExecLifecycle,
 )
+from ._result import ExecLifecycleKind
 from ._result import (
     ExecResult as ExecResult,
 )
@@ -289,19 +292,23 @@ async def run_agent_code(
                 ctx,
                 cancel_event,
                 chunk_publisher,
-                state=state.model_dump(),
+                state=state.model_dump(exclude={NATIVE_CHECKPOINT_CHANNEL}),
                 config_overlay=config_overlay,
                 execution_identity=execution_identity,
             ),
             agent_id,
             timeout_seconds=ctx.require_agent().read("sandbox", "exec_node_timeout_seconds"),
         )
+        if isinstance(outcome[0], ExecCancelled):
+            cancel_event.effect_confirmed = True
     # Wall-clock surfaced on the code_output item ("ran in 1.3s"); cancel /
     # timeout still report the honest time-before-stop.
     exec_ms = round((time.monotonic() - exec_started) * 1000)
     result, payload = outcome
     if isinstance(result, ExecCancelled) and cancel_event.is_set():
         result = replace(result, reason=cancel_event.reason)
+    if isinstance(result, ExecLifecycle) and ctx.native_turn is not None:
+        await _remember_self_stop(ctx.native_turn, result.kind)
     if payload is not None and payload.state_update_error is not None:
         # The child reported a tampered slot (agent set meiva.state_update to a
         # non-dict) — raise the TypeError the child would have raised.
@@ -312,6 +319,14 @@ async def run_agent_code(
     attachments = plugin_state_update.pop("attach", None)
     sdk_calls = payload.sdk_calls if payload is not None else None
     return result, plugin_state_update, exec_ms, attachments, sdk_calls
+
+
+async def _remember_self_stop(turn: NativeTurn, kind: ExecLifecycleKind) -> None:
+    if kind == ExecLifecycleKind.SYSTEM_HALT or turn.first_stop is not None:
+        return
+    request = await turn.poll_stop("restart" if kind == ExecLifecycleKind.RESTART else "terminate")
+    if request is not None and turn.accept_stop(request):
+        turn.settle_stop(request, effective=True)
 
 
 def _emit_exec_boot_failed(agent_id: int, crash: CrashFacts) -> None:

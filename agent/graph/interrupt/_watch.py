@@ -42,11 +42,11 @@ from contextlib import asynccontextmanager
 
 from agent.db import pending_interrupt_reason
 from agent.graph.node_log import awaiter_chain_lines
-from base.agents.messages.inbound import InterruptScope
+from base.agents.messages.inbound import InterruptReason, InterruptScope
 from base.db.transaction import AsyncConnectionSource
 from base.log import logger
 from base.native_process.stop_timing import INTERRUPT_POLL_S
-from base.native_process.turn_identity import HostedTurnResources
+from base.native_process.turn_identity import HostedTurnResources, NativeTurn
 
 from ._model import InterruptEvent
 from ._plan import (
@@ -77,11 +77,18 @@ async def watch_for_interrupt(
     *,
     poll_s: float,
     scope: InterruptScope = InterruptScope.ALL,
+    native_turn: NativeTurn | None = None,
 ) -> None:
     while not stop.is_set():
-        step = watch_step(
-            await pending_interrupt_reason(pool, agent_id, scope=scope), stopped=stop.is_set()
-        )
+        if native_turn is not None:
+            request = await native_turn.poll_stop(None)
+            if request is not None and not stop.is_set() and native_turn.accept_stop(request):
+                event.set_request(request)
+                return
+            reason = None
+        else:
+            reason = await pending_interrupt_reason(pool, agent_id, scope=scope)
+        step = watch_step(reason, stopped=stop.is_set())
         if isinstance(step, Fire):
             event.set(step.reason)
             return
@@ -103,6 +110,7 @@ class _OwnedWatch:
         exit_timeout_s: float,
     ) -> None:
         self.resources = resources
+        self.native_turn = resources.native_turn
         self.agent_id = agent_id
         self.event = event
         self.stop = stop
@@ -115,7 +123,13 @@ class _OwnedWatch:
         cancelled = False
         try:
             await watch_for_interrupt(
-                pool, self.event, self.agent_id, self.stop, poll_s=poll_s, scope=scope
+                pool,
+                self.event,
+                self.agent_id,
+                self.stop,
+                poll_s=poll_s,
+                scope=scope,
+                native_turn=self.native_turn,
             )
         except asyncio.CancelledError:
             cancelled = True
@@ -135,7 +149,9 @@ class _OwnedWatch:
                     action is FailureAction.WARN_AND_INTERRUPT
                     and scope is not InterruptScope.FOREGROUND
                 ):
-                    self.event.set()
+                    self.event.set(
+                        InterruptReason.SYSTEM if self.native_turn else InterruptReason.USER
+                    )
         finally:
             if self.late:
                 logger.info(
@@ -159,6 +175,8 @@ class _OwnedWatch:
                 await asyncio.wait({task}, timeout=max(0, deadline - loop.time()))
             except asyncio.CancelledError as error:
                 cancellation = error
+        if self.native_turn is not None and self.event.request is not None:
+            self.native_turn.settle_stop(self.event.request, effective=self.event.effect_confirmed)
         verdict = exit_verdict(
             unwound=task.done(), error=self.error, primary=primary, cancellation=cancellation
         )

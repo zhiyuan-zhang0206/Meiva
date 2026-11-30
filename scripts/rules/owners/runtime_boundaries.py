@@ -24,6 +24,14 @@ _RECORD_LOCATION = frozenset({"record_location", "session_file", "unreadable_fil
 _PROJECTION_EVENTS = frozenset({"TimelineSnapshot", "InboundCommitted"})
 
 
+_NATIVE_SETTLEMENT = "agent/db/native_settlement.py"
+_NATIVE_SETTLEMENT_CALLERS = {
+    "agent/db/__init__.py": ("NATIVE_CLAIM_LEASE",),
+    "agent/startup/__init__.py": ("recover_native_attempts",),
+    "services/agent_runner/agent_host/invocation/native_checkpoint.py": ("apply_checkpoint_seal",),
+}
+
+
 def _claim_projection(fact: Fact) -> bool:
     if fact.dst == _SINK:
         return fact.src != _CLAIM + "harness_turn.py" or fact.names != ("ReadTimelineSink",)
@@ -70,6 +78,8 @@ def _direct_usage(fact: Fact) -> bool:
 def _repair(fact: Fact) -> str | None:
     if lint_common.is_test_path(fact.src):
         return None
+    if fact.dst == _NATIVE_SETTLEMENT and _NATIVE_SETTLEMENT_CALLERS.get(fact.src) != fact.names:
+        return "use the Native reservation, recovery or saver entry at its owning boundary"
     if (fact.src.startswith(_CLAIM) or fact.dst == _SINK) and _claim_projection(fact):
         return "keep timeline projection in the notification-only ReadTimelineSink"
     if (fact.src.startswith(_ADMISSION) or fact.dst == _LEGACY_QUOTE) and _admission_projection(

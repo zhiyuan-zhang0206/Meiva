@@ -1,4 +1,5 @@
 import psycopg
+from psycopg.types.json import Jsonb
 
 from base.agents.inbox.compact import insert_compact_request_inbound
 from base.agents.inbox.insert import insert_inbound_message
@@ -289,3 +290,28 @@ def test_pending_carries_the_persisted_quote_and_null_without_one(
     assert quoted["quote"]["text"] == "a selected passage"
     assert quoted["quote"]["source_agent_id"] == 7
     assert plain["quote"] is None
+
+
+def test_external_pending_excludes_retained_native_claims(db_conn: psycopg.Connection) -> None:
+    tid = _seed_agent(db_conn)
+    _ = db_conn.execute("UPDATE agents_meta SET harness='codex' WHERE id=%s", (tid,))
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id, content, kind, source, status, claimed_at, payload) "
+        "VALUES (%s, 'native', 'chat', 'user', 'claimed', now(), %s), "
+        "(%s, 'external', 'chat', 'user', 'claimed', now(), %s)",
+        (
+            tid,
+            Jsonb({"native_claim_lease": "lease", "harness_reconcile_deferred": "native"}),
+            tid,
+            Jsonb({"quote": QUOTE_PAYLOAD}),
+        ),
+    )
+    db_conn.commit()
+
+    with gateway_test_client() as client:
+        response = client.get(f"/api/agents/{tid}/pending")
+
+    assert response.status_code == 200
+    [item] = response.json()
+    assert item["content"] == "external"
+    assert item["quote"]["text"] == QUOTE_PAYLOAD["text"]

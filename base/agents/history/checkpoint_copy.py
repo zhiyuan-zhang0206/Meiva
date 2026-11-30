@@ -100,6 +100,7 @@ def copy_checkpoint_chain(
         raise ForkCheckpointNotFound(
             f"checkpoint {source_checkpoint_id!r} does not exist in thread {source_agent_id}"
         )
+    # meiva:link services/docs/agent_runner_side/checkpoint-writes.md
     cur.execute(
         """
         WITH RECURSIVE chain AS (
@@ -122,7 +123,7 @@ def copy_checkpoint_chain(
                w.channel, w.type, w.blob
           FROM checkpoint_writes w
           JOIN chain ON chain.checkpoint_id = w.checkpoint_id
-         WHERE w.thread_id = %(src)s
+         WHERE w.thread_id = %(src)s AND w.checkpoint_id <> %(ckpt)s
         """,
         {"src": str(source_agent_id), "ckpt": source_checkpoint_id, "new": str(new_agent_id)},
     )

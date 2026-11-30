@@ -67,7 +67,7 @@ from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.harness.engine import TurnEngine
 from base.native_process.runtime_incarnation import RuntimeIncarnation
-from base.native_process.turn_identity import HostedTurnResources
+from base.native_process.turn_identity import HostedTurnResources, NativeTurn
 
 __all__ = [
     "BusFactory",
@@ -203,6 +203,10 @@ class MeivaContext:
     not need an inbound queue (graph runs one round of ainvoke per case);
     pass None so _claim takes the container early-return path without
     touching the queue."""
+
+    @property
+    def native_turn(self) -> NativeTurn | None:
+        return self.hosted_resources.native_turn if self.hosted_resources is not None else None
 
     db: Database | None = None
     """The cluster Postgres handle, for the code a node calls that opens its own connection."""

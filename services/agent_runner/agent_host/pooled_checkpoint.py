@@ -35,6 +35,11 @@ from base.agents.incarnation.write_lease import lock_owner, lock_runtime_writer
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_mapping, object_of
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
+from services.agent_runner.agent_host.invocation.native_checkpoint import (
+    final_checkpoint_writes,
+    native_checkpoint_seal,
+    save_with_native_seal,
+)
 
 # meiva:note
 # Default 64 MiB byte cap mirrors `DaemonSettings.host_checkpoint_blob_cache_mb` (32 warm agents x ~2 MiB).
@@ -604,7 +609,14 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
                             f"namespace={configurable['checkpoint_ns']!r} parent={parent}"
                         )
             lease = AsyncPostgresSaver(conn=conn, serde=self.serde)
-            saved_config = await lease.aput(config, checkpoint, metadata, new_versions)
+            seal = native_checkpoint_seal(checkpoint, new_versions, incarnation)
+            saved_config = (
+                await lease.aput(config, checkpoint, metadata, new_versions)
+                if seal is None
+                else await save_with_native_seal(
+                    conn, lease, config, checkpoint, metadata, new_versions, seal
+                )
+            )
             return bind_checkpoint_incarnation(saved_config, incarnation)
 
     async def aput_writes(
@@ -615,6 +627,14 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
         task_path: str = "",
     ) -> None:
         thread_id = _thread_id(config)
+        staged = final_checkpoint_writes(config)
+        parent = get_checkpoint_id(config)
+        if (
+            staged is not None
+            and parent is not None
+            and staged.stage(parent, writes, task_id, task_path)
+        ):
+            return
         async with self._pool.connection() as conn, conn.transaction():
             await self._verify_owner(conn, thread_id, incarnation=checkpoint_incarnation(config))
             lease = AsyncPostgresSaver(conn=conn, serde=self.serde)

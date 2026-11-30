@@ -140,6 +140,7 @@ async def claimed_deliverable(
             sql.SQL(
                 "SELECT {columns} FROM inbound_messages "
                 "WHERE agent_id=%(agent)s AND status='claimed' AND kind = ANY(%(kinds)s) "
+                "AND payload->>'native_claim_lease' IS NULL "
                 "AND (%(deferred)s OR COALESCE(payload->>'harness_reconcile_deferred', '') = '') "
                 "ORDER BY created_at ASC, id ASC"
             ).format(columns=sql.SQL(_COLUMNS)),

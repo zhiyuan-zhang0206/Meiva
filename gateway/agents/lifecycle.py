@@ -429,7 +429,16 @@ async def _restart_request(
 
 @router.post(
     "/api/agents/{agent_id}/interrupt",
-    description="Interrupt the agent's running turn without terminating the agent, and tell it why.\n\nOne transaction writes, in order, a note that the turn was interrupted by `source`, the\n`message` as an ordinary chat from `source`, and for an external harness the interrupt request its\nforeground reacts to. Only after that commits is the turn interrupted: a native turn on the home\nrunner, an external harness's CLI through its foreground watcher. The message is therefore\nqueued whether or not the interruption lands, and an unreachable home runner is an error with the\nmessage still queued. `interrupted` means a turn was running; `not_running` means it was not, and\nthe message was delivered like any other chat (a terminated agent is resurrected by it).\n\n`message` is required unless `source` is `user`: the web stop button has no text, and the agent\nis then left a note that its turn was interrupted by the user, without being woken.",
+    description=(
+        "Interrupt a running turn without terminating the agent.\n\n"
+        "A running target gets a note, an optional chat and a durable interrupt command. "
+        "The command targets the Native admission or the External foreground. "
+        "For a Native runner without a write lease, the gateway forwards the interrupt "
+        "to its home runner after committing the note and chat. "
+        "`interrupted` means a running target accepted the request. "
+        "`not_running` means any message was delivered like a normal chat.\n\n"
+        "The user may omit the message to leave a passive stop note."
+    ),
 )
 async def post_agent_interrupt(
     agent_id: int, request: Request, body: InterruptAgentRequest
@@ -449,7 +458,7 @@ async def post_agent_interrupt(
     )
     if not delivery.running:
         return InterruptAgentResponse(status=InterruptResult.NOT_RUNNING)
-    if delivery.external:
+    if delivery.durable:
         return InterruptAgentResponse(status=InterruptResult.INTERRUPTED)
     forwarded = await forward_to_home_machine(
         agent_id,

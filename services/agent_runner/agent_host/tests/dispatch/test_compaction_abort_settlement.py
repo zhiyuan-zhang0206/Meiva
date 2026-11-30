@@ -121,4 +121,4 @@ async def test_compaction_abort_leaves_no_corpse_marker_and_still_reports(
     ).fetchone() == ("idling", True)
     assert db_conn.execute(
         "SELECT status FROM inbound_messages WHERE id=%s", (claimed[0],)
-    ).fetchone() == ("done",)
+    ).fetchone() == ("claimed",)

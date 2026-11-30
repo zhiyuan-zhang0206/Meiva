@@ -46,3 +46,35 @@ This is a check-and-commit guarantee, not a foreign key or a guard against every
 later retention operation. The row lock blocks deletion during this transaction;
 it cannot prevent a later explicitly authorized deletion.
 No historical branch is rewritten or repaired by a failed save.
+
+## Hosted Native invocation
+
+A Native graph emits evidence for each reserved chat as a row ID and the
+database-assigned `claimed_at` for that attempt. The claim records the
+invocation's lease in the reserved row. A completed graph step carries
+`consume` for a chat incorporated into context, `defer` for an exact attempt
+returned to pending by the compact checkpoint, or `unknown` for a reservation without
+delivery evidence. An unknown attempt remains claimed for inspection. The
+reservation excludes it from External wake and reconciliation after a harness
+switch. The standalone graph uses its own claim and settlement path.
+
+The Host saver commits a settlement checkpoint, its staged step writes, and
+its applicable attempt verdicts in a single PostgreSQL transaction under the
+original owner lock. Compaction deferrals settle at the compact checkpoint so the
+next claim can reserve a new attempt. The final checkpoint settles the remaining
+attempts. A settlement step includes a messages delta, even when empty, so
+LangGraph joins that step's write task before the saver needs the staged writes.
+Hosted Native advances synchronously after the checkpoint commits. A retry of
+the same checkpoint ID and seal reuses the durable
+receipt. A rollback leaves earlier checkpoints and their original verdict
+evidence intact. Cold reconstruction only reconciles attempts bearing a
+retired lease and uses their exact attempt identities. Attempts that predate the
+lease marker remain untouched because their custody cannot be established.
+
+Ordinary latest reads and Native fork selection use committed root checkpoints.
+A committed intermediate checkpoint can contain an unresolved tool call. The
+birth transaction copies the selected checkpoint and the writes of its
+ancestors, and the child's repair hook supplies the missing `[interrupted]`
+result. Writes anchored on the selected checkpoint describe work *after* the
+cut and stay with the parent. The copied history carries no authority to settle
+the parent's inbounds.

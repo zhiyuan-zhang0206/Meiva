@@ -2,7 +2,7 @@ exports = ["corpse_reap.py", "hosted.py", "inbound.py", "tests"]
 
 [uses]
 "corpse_reap.py" = ["audit_payloads.py", "lifecycle_plan.py"]
-"hosted.py" = ["audit_payloads.py", "hosted_receipts.py", "lifecycle_plan.py", "transfer_admission.py"]
+"hosted.py" = ["audit_payloads.py", "hosted_receipts.py", "inbound.py", "lifecycle_plan.py", "transfer_admission.py"]
 "hosted_receipts.py" = ["lifecycle_plan.py"]
 "inbound.py" = ["lifecycle_plan.py"]
 "tests" = ["audit_payloads.py", "corpse_reap.py", "hosted.py", "lifecycle_plan.py"]

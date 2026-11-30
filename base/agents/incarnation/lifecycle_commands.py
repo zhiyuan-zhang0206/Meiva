@@ -4,7 +4,8 @@
 # A restart/terminate command is an `inbound_messages` row that moves
 # `pending -> claimed -> done`: the host claims it at the turn boundary and its
 # apply (`agent.ownership.hosted.apply_hosted_lifecycle`) executes it and marks it
-# done in one transaction. Nothing else is recorded about a command's life.
+# done in one transaction. When its Native admission ends, the owner lock also closes matching
+# foreground interrupts. Gateway takes that same lock to enqueue a stop.
 
 from collections.abc import Mapping
 from typing import LiteralString
@@ -76,6 +77,20 @@ TRIGGER_AFTER_KILL_COMMAND: LiteralString = (
 # self-terminate that won the claim first), and the requester's kill still rides
 # that death. A force terminate kills only when asked itself.
 KILL_ALL_SHELL_SESSIONS = "kill_all_shell_sessions"
+
+CLOSE_NATIVE_FOREGROUND_STOPS: LiteralString = (
+    "UPDATE inbound_messages i SET status='done', "
+    "payload=i.payload || jsonb_build_object('native_stop_result', %s::text) "
+    "FROM agents_meta m WHERE m.id=%s AND i.agent_id=m.id AND m.harness='meiva' "
+    "AND i.kind='interrupt' AND i.status IN ('pending','claimed') "
+    "AND i.payload->>'native_stop_result' IS NULL "
+    "AND COALESCE(i.payload->'native_stop_request',i.payload->'native_stop_target')"
+    "->>'lease_id'=to_jsonb(m)->>'write_lease_id' "
+    "AND COALESCE(i.payload->'native_stop_request',i.payload->'native_stop_target')"
+    "->>'generation'=m.runtime_generation::text "
+    "AND (COALESCE(i.payload->'native_stop_request',i.payload->'native_stop_target')"
+    "->>'admission_at')::timestamptz=m.last_admission_at"
+)
 
 
 # meiva:note

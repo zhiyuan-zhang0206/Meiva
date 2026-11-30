@@ -36,6 +36,7 @@ from base.lm.harness import (
     HarnessClosedError,
     HarnessTurnStalledError,
     StreamEndReason,
+    ToolUse,
 )
 from base.lm.harness.antigravity.session import AgySession
 from base.lm.harness.antigravity.tests.support import (
@@ -146,8 +147,7 @@ async def test_open_antigravity_turn_exit_uses_current_evidence_and_exit_reason(
             assert loguru_records.events("llm_turn_aborted") == []
             return
         await _assert_aborted_exit(turn, ctx, agent_id, reason, loguru_records)
-        if reason is StreamEndReason.PROTOCOL_ERROR:
-            assert bridge.exit_code == 0
+        assert not bridge.session_active
 
 
 async def _expire_evidence_after_eof(session: AgySession, cwd: Path, timers: TurnTimers) -> None:
@@ -180,8 +180,28 @@ async def _assert_aborted_exit(
     assert len(loguru_records.events("llm_turn_aborted")) == 1
 
 
+async def _release_tool_and_wait_for_graph(bridge: HarnessBridge, cwd: Path) -> None:
+    observer = await bridge.subscribe()
+    try:
+        (cwd / "release-reactive-tool").touch()
+        while (event := await observer.get()) is not None:
+            if isinstance(event, ToolUse) and event.tool_use_id == "reactive-work":
+                break
+        else:
+            pytest.fail("the fake ACP peer did not publish its foreground tool")
+    finally:
+        observer.close()
+    pump = bridge._pump
+    assert pump is not None
+    await wait_until(
+        lambda: not any(sub.unread for sub in pump._subscriptions), "graph read the foreground tool"
+    )
+
+
 async def test_empty_wakes_cannot_extend_stall_or_duplicate_a_blocked_parent_rpc(
-    tmp_path: Path, db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
+    tmp_path: Path,
+    db_conn: psycopg.Connection,
+    harness_runtime: RuntimeFixture,
 ) -> None:
     agent_id = agent_row(db_conn)
     inbound = insert_row(db_conn, agent_id, "chat", "user", "check the planner")
@@ -196,10 +216,12 @@ async def test_empty_wakes_cannot_extend_stall_or_duplicate_a_blocked_parent_rpc
             agent_id,
             timers,
             "--test-reactive-tool-boundary",
+            "--test-hold-reactive-tool",
             rpc_address=rpc.address,
         ) as (session, bridge, _, turn),
     ):
         await wait_until(lambda: row_status(db_conn, inbound) == "done", "input in context")
+        await _release_tool_and_wait_for_graph(bridge, tmp_path)
         transport, turn_id = session._transport, session.active_turn_id
         assert transport is not None and turn_id is not None
         first = callers.create_task(bridge.foreground_idle([turn_id]))
@@ -210,14 +232,9 @@ async def test_empty_wakes_cannot_extend_stall_or_duplicate_a_blocked_parent_rpc
         second = callers.create_task(bridge.foreground_idle([turn_id]))
         timers.advance(897.5)
         for _ in range(4):
-            await asyncio.sleep(0.5)
-            timers.advance(0.5)
-            bridge.notify_inbound()
+            await timers.advance_and_probe(bridge, 0.5)
             assert bridge.session_active and not turn.done()
             assert transport._wait_probe is probe and not probe.done()
-        assert timers.monotonic() == 899.5
-        await asyncio.sleep(0.5)
-        assert not probe.done()
         timers.advance(0.5)
         bridge.notify_inbound()
         async with asyncio.timeout(5):

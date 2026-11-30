@@ -340,7 +340,7 @@ class TurnScheduler:
     #         row to the caller: the task unwinds, the settle boundary idles the row,
     #         and the next wake starts a fresh turn.
     #
-    #         `rearm` is an interrupt's: `_pump` restarts a successor only after a completed turn,
+    #         `rearm` is for interrupts without a write lease. `_pump` restarts a successor only after a completed turn,
     #         so a wake recorded while the cancelled turn ran (the interrupt's own message) would
     #         wait for the next scan. With `rearm`, the unwound turn's pending wake starts the next
     #         turn at once. A force terminate does not ask: it ends the agent.

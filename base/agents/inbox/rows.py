@@ -4,6 +4,9 @@ from datetime import datetime
 from typing import NamedTuple
 
 import psycopg
+from psycopg import sql
+
+from base.agents.messages.inbound import business_inbound_payload
 
 
 class InboundRow(NamedTuple):
@@ -32,14 +35,17 @@ class InboundRow(NamedTuple):
 def list_pending_inbounds(db: psycopg.Connection, agent_id: int) -> list[InboundRow]:
     with db.cursor() as cur:
         cur.execute(
-            "SELECT ib.id, ib.content, ib.kind, ib.source, ib.status, ib.created_at, "
-            "       ib.claimed_at, ib.payload "
-            "FROM inbound_messages ib "
-            "WHERE ib.agent_id = %s AND ib.kind = 'chat' "
-            "AND (ib.status = 'pending' OR (ib.status = 'claimed' AND EXISTS ("
-            "  SELECT 1 FROM agents_meta am WHERE am.id = ib.agent_id AND am.harness <> 'meiva'"
-            "))) "
-            "ORDER BY ib.created_at ASC, ib.id ASC",
+            sql.SQL(
+                "SELECT ib.id, ib.content, ib.kind, ib.source, ib.status, ib.created_at, "
+                "       ib.claimed_at, {payload} "
+                "FROM inbound_messages ib "
+                "WHERE ib.agent_id = %s AND ib.kind = 'chat' "
+                "AND (ib.status = 'pending' OR (ib.status = 'claimed' "
+                "  AND ib.payload->>'native_claim_lease' IS NULL AND EXISTS ("
+                "    SELECT 1 FROM agents_meta am WHERE am.id = ib.agent_id AND am.harness <> 'meiva'"
+                "))) "
+                "ORDER BY ib.created_at ASC, ib.id ASC"
+            ).format(payload=sql.SQL(business_inbound_payload("ib.payload"))),
             (agent_id,),
         )
         return [InboundRow(*row) for row in cur.fetchall()]

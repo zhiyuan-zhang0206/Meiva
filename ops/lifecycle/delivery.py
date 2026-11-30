@@ -13,7 +13,9 @@ import asyncio
 import functools
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import NamedTuple
+from uuid import UUID
 
 import psycopg
 from psycopg_pool import ConnectionPool
@@ -38,6 +40,7 @@ from base.db.rows import query_one
 from base.db.transaction import write_transaction
 from base.events.live.announce import publish_agent_updated_sync
 from base.events.live.bus import EventBus
+from base.native_process.runtime_incarnation import NATIVE_STOP_TARGET, NativeInterruptTarget
 from base.telemetry.audit_events import prepare_event_log, record_audit
 from ops import lifecycle as ops
 from ops.agents import get_agent_status
@@ -260,6 +263,20 @@ def _reconcile_blocking(
 class _InterruptTarget:
     status: str
     harness: str
+    runtime_generation: UUID | None
+    write_lease_id: UUID | None
+    last_admission_at: datetime | None
+
+    def native_interrupt_target(self) -> NativeInterruptTarget | None:
+        if self.harness != Harness.MEIVA or self.write_lease_id is None:
+            return None
+        if self.runtime_generation is None or self.last_admission_at is None:
+            raise ValueError("Native interrupt requires a complete runtime admission")
+        return NativeInterruptTarget(
+            generation=self.runtime_generation,
+            lease_id=self.write_lease_id,
+            admission_at=self.last_admission_at,
+        )
 
 
 # meiva:note
@@ -268,6 +285,7 @@ class InterruptDelivery(NamedTuple):
     running: bool
     external: bool
     chat: ChatInboundReceipt | None
+    durable: bool
 
 
 # meiva:note
@@ -275,8 +293,9 @@ class InterruptDelivery(NamedTuple):
 #
 #     The target row is locked first, so "running" is read against agent admission and settlement.
 #     A running target gets, in id order, a note saying its turn was interrupted by `source`, the
-#     message as an ordinary chat from `source`, and (external harness only) the interrupt control
-#     row its foreground watcher reacts to; the control row comes last, behind the input it
+#     message as an ordinary chat from `source`, and the interrupt control for an external harness
+#     or a Native runner with a write lease. The Native control names the admission observed under
+#     the same lock. The control row comes last, behind the input it
 #     accompanies (a stop, which has no input, writes it first). A message to an agent with no running turn is a plain chat: no note, no control
 #     row. Without a message (the web stop button) the note is passive: it never makes the agent
 #     answer anything, and an idle agent is left alone. A native agent's passive note still publishes a
@@ -326,9 +345,17 @@ class _InterruptRows:
     wakes: list[int] = field(default_factory=list[int])
     events: list[telemetry.Event | None] = field(default_factory=list[telemetry.Event | None])
 
-    def control(self) -> None:
+    def control(self, target: NativeInterruptTarget | None) -> None:
+        payload: dict[str, object] | None = (
+            None if target is None else {NATIVE_STOP_TARGET: target.model_dump(mode="json")}
+        )
         inbound_id, event = insert_inbound_message_in_transaction(
-            self.cur, self.agent_id, "", self.source, kind=InboundKind.INTERRUPT.value
+            self.cur,
+            self.agent_id,
+            "",
+            self.source,
+            kind=InboundKind.INTERRUPT.value,
+            payload=payload,
         )
         self.events.append(event)
         self.wakes.append(inbound_id)
@@ -387,20 +414,22 @@ def _write_interrupt_rows(
     *,
     running: bool,
     external: bool,
+    native_target: NativeInterruptTarget | None,
     message: str | None,
     provenance: InboundProvenance | None,
 ) -> ChatInboundReceipt | None:
     chat: ChatInboundReceipt | None = None
-    control_first = running and external and message is None
+    durable = external or native_target is not None
+    control_first = running and durable and message is None
     if control_first:
-        rows.control()
+        rows.control(native_target)
     if running:
         rows.note(with_message=message is not None, wake=message is not None or not external)
     if message is not None:
         chat = rows.chat(message, provenance)
     if running:
-        if external and not control_first:
-            rows.control()
+        if durable and not control_first:
+            rows.control(native_target)
         rows.audit(chat)
     return chat
 
@@ -418,24 +447,34 @@ def _interrupt_blocking(
         target = query_one(
             conn,
             _InterruptTarget,
-            "SELECT status, harness FROM agents_meta WHERE id = %s FOR UPDATE",
+            "SELECT status, harness, runtime_generation, "
+            "(to_jsonb(m)->>'write_lease_id')::uuid AS write_lease_id, last_admission_at "
+            "FROM agents_meta m WHERE id = %s FOR UPDATE",
             (agent_id,),
         )
         if target is None:
             raise AgentNotFound(f"agent {agent_id} does not exist")
         running = AgentStatus(target.status) is AgentStatus.RUNNING
         external = Harness(target.harness) is not Harness.MEIVA
+        native_target = target.native_interrupt_target() if running else None
         with conn.transaction(), conn.cursor() as cur:
             rows = _InterruptRows(conn, cur, agent_id, source)
             chat = _write_interrupt_rows(
-                rows, running=running, external=external, message=message, provenance=provenance
+                rows,
+                running=running,
+                external=external,
+                native_target=native_target,
+                message=message,
+                provenance=provenance,
             )
     for event in rows.events:
         if event is not None:
             telemetry.emit_prepared(event)
     for inbound_id in rows.wakes:
         publish_inbound_wake(db, bus, agent_id, str(inbound_id))
-    return InterruptDelivery(running, external, chat)
+    return InterruptDelivery(
+        running, external, chat, running and (external or native_target is not None)
+    )
 
 
 def _agent_of(source: str) -> int | None:

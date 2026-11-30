@@ -7,9 +7,8 @@
 - `wrap_saver_writes_with_nstep_interval` — throttle checkpoint writes to
   every Nth super-step while keeping aput_writes in lockstep and exposing a
   final-state flush
-- `consume_claimed_inbounds` — consume any 'claimed' chat inbound rows the
-  agent's last runtime step left behind (cold admission, database recovery,
-  or a hosted turn's end or abort); never redelivered
+- `consume_claimed_inbounds` — reconcile retired Native attempts at cold admission,
+  or apply the standalone consumer's interrupted-claim policy
 - `notify_desktop_permissions_at_startup` — surface broken Screen Recording
   or Accessibility permission (detected at converge) to the user, exactly once
 """
@@ -433,16 +432,14 @@ async def consume_claimed_inbounds(
     incarnation: RuntimeIncarnation | None,
     unknown_execution: bool = False,
 ) -> None:
-    """Consume the `'claimed'` chat rows an interrupted turn left behind.
-
-    The host calls it under the admitted incarnation's single-flight on cold
-    runtime construction, on database recovery, and at a hosted turn's settled
-    end or abort. A claim is consumed whether or not its work reached the
-    checkpoint: its result is unknown, and it is never redelivered. The inbound
-    owner lock fences concurrent control decisions; the caller must retain that
-    identity.
-    """
+    """Reconcile reserved chats under the original runtime fence at admission."""
     from agent.db import finalize_claimed_inbounds
+    from agent.db.native_settlement import recover_native_attempts
+
+    if incarnation is not None and incarnation.write_lease is not None:
+        if unknown_execution:
+            await recover_native_attempts(ops_pool, incarnation.require_agent(agent_id))
+        return
 
     consumed = await finalize_claimed_inbounds(
         ops_pool, agent_id, incarnation=incarnation, unknown_execution=unknown_execution
