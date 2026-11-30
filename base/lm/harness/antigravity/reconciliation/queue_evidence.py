@@ -97,7 +97,10 @@ def queue_snapshot(directory: Path, *, max_bytes: int) -> dict[str, QueueReceipt
 
 
 def _message_key(message: bytes, session: str, message_id: str) -> str | None:
-    fields = json_object(message)
+    try:
+        fields = json_object(message)
+    except ValueError as exc:
+        raise AgyInterfaceError("a queued message has no stepPayload") from exc
     payload = fields.get("stepPayload")
     sender = fields.get("sender")
     if isinstance(payload, str):
@@ -118,7 +121,7 @@ def _message_key(message: bytes, session: str, message_id: str) -> str | None:
         and sender != "user"
     ):
         return None
-    raise AgyInterfaceError("Malformed queued message stepPayload")
+    raise AgyInterfaceError("a queued message has no stepPayload")
 
 
 def _valid_message_id(value: str) -> bool:

@@ -18,7 +18,7 @@ from base.agents.messages.inbound import (
     EXTERNAL_STDIN_CONTINUATION,
 )
 from base.db.transaction import async_write_transaction
-from base.lm.harness.session.evidence.continuation import (
+from base.lm.harness.session.evidence import (
     ContinuationState,
     continuation_key_from_attempts,
 )

@@ -20,8 +20,16 @@ from base.lm.harness.antigravity.tests.support import (
     write_summaries,
     write_trajectory,
 )
-from base.lm.harness.delivery import HarnessInput
-from base.lm.harness.events import AssistantText, SessionFailed, ToolResult, ToolUse
+from base.lm.harness.delivery import HarnessInput, ImageBlock
+from base.lm.harness.events import (
+    AssistantText,
+    InputInContext,
+    SessionFailed,
+    ToolResult,
+    ToolUse,
+    TurnCompleted,
+    Usage,
+)
 
 
 class _ProbeTimers(ManualTimers):
@@ -30,10 +38,10 @@ class _ProbeTimers(ManualTimers):
 
 
 async def _start_wait(
-    tmp_path: Path, *, watermark: int = 0
+    tmp_path: Path, *, watermark: int = 0, extra_args: tuple[str, ...] = ()
 ) -> tuple[Harness, list[str], ManualTimers]:
     timers = _ProbeTimers()
-    harness = await start(tmp_path, clock=clock_over(timers))
+    harness = await start(tmp_path, clock=clock_over(timers), extra_args=extra_args)
     try:
         await harness.session.deliver(
             [replace(HarnessInput.of("wait", "reactive"), accepted_input_watermark=watermark)]
@@ -103,7 +111,9 @@ async def test_in_flight_probe_does_not_certify_a_same_generation_steer(
     tmp_path: Path,
 ) -> None:
     write_trajectory(tmp_path / "trajectory.json")
-    harness, turns, _ = await _start_wait(tmp_path, watermark=37)
+    harness, turns, _ = await _start_wait(
+        tmp_path, watermark=37, extra_args=("--test-receipt=steer:steer",)
+    )
     session = harness.session
     control = tmp_path / "rpc-control"
     control.mkdir()
@@ -121,6 +131,7 @@ async def test_in_flight_probe_does_not_certify_a_same_generation_steer(
         assert await pending is None
         assert session.generation == generation
         assert await session.foreground_stall_proof(turns, accepted_input_watermark=37) is None
+        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "steer")
         proof = await session.foreground_stall_proof(turns, accepted_input_watermark=38)
         assert proof is not None and proof.generation == generation
         assert proof.accepted_input_watermark == 38
@@ -566,3 +577,32 @@ async def test_slow_trajectory_body_has_a_total_deadline_and_closes_with_the_cli
         finally:
             rpc.stop.set()
             await harness.stop()
+
+
+async def test_superseded_result_leaves_same_turn_and_tool_running(tmp_path: Path) -> None:
+    harness = await start(tmp_path)
+    try:
+        await harness.session.deliver([HarnessInput.of("original", "hold")])
+        tool = await harness.wait_for(lambda e: isinstance(e, ToolUse))
+        await harness.session.deliver(
+            [HarnessInput.of("steer", "steer", [ImageBlock("image/png", "YQ==")])]
+        )
+        original_ack = await harness.wait_for(
+            lambda e: isinstance(e, InputInContext) and e.key == "original"
+        )
+        assert not any(isinstance(e, InputInContext) and e.key == "steer" for e in harness.events)
+        [first, second] = harness.prompts()
+        assert first["id"] != second["id"]
+        assert second["params"]["prompt"][1]["type"] == "image"
+        assert harness.session.active_turn_id == tool.turn_id == original_ack.turn_id
+        assert not any(isinstance(e, TurnCompleted) for e in harness.events)
+        harness.release()
+        done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        ack = await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "steer")
+        assert done.turn_id == tool.turn_id == ack.turn_id
+        assert done.text == "ORIGINAL_DONE\nSTEER_DONE"
+        assert done.usage == Usage(80, 10, 0, 60)
+        assert ToolResult(tool.turn_id, tool.tool_use_id, False, "WORK_DONE") in harness.events
+        assert harness.session.active_turn_id is None
+    finally:
+        await harness.stop()

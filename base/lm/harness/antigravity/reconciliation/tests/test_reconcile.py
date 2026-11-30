@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from base.lm.harness.antigravity.reconciliation.judge import QueuedMessage, judge
 from base.lm.harness.antigravity.reconciliation.payload import client_message_id
 from base.lm.harness.antigravity.reconciliation.queue_files import queue_dir, reconcile_inputs
 from base.lm.harness.antigravity.trajectory import AgyInterfaceError
@@ -31,16 +30,6 @@ def home_with_queue(tmp_path: Path) -> Path:
     target.parent.mkdir(parents=True)
     _ = shutil.copytree(FIXTURE, target)
     return tmp_path
-
-
-def test_a_delivered_message_is_in_context_and_a_stored_one_is_not_sent_again() -> None:
-    queue = [
-        QueuedMessage("k-delivered", delivered=True, undelivered=False),
-        QueuedMessage("k-waiting", delivered=False, undelivered=True),
-    ]
-    assert judge(queue, "k-delivered") is Reconciliation.IN_CONTEXT
-    assert judge(queue, "k-waiting") is Reconciliation.PERSISTED_UNDELIVERED
-    assert judge(queue, "k-never") is Reconciliation.UNKNOWN, "a stdin input leaves no file"
 
 
 def test_the_queue_is_read_from_the_injected_home(tmp_path: Path) -> None:

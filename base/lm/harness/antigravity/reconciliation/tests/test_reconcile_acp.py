@@ -34,14 +34,14 @@ def sent(path: Path, key: str, text: str, floor: int = 0) -> None:
     )
 
 
-def test_an_input_sent_then_recorded_is_in_context_even_if_the_host_died_before_binding_it(
+def test_same_text_without_an_independent_key_does_not_confirm_delivery(
     tmp_path: Path,
 ) -> None:
     path = record_of(tmp_path)
     sent(path, "k1", "B")
     write(path, "B")
     answers = reconcile_acp_inputs(tmp_path, SESSION, ["k1"])
-    assert answers == {"k1": Reconciliation.IN_CONTEXT}
+    assert answers == {"k1": Reconciliation.UNKNOWN}
 
 
 def test_an_input_sent_but_not_recorded_is_not_confirmed_by_an_equal_earlier_row(

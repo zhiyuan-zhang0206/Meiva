@@ -1,6 +1,7 @@
-exports = ["continuation.py", "entries.py", "fork.py", "model.py", "record.py"]
+exports = ["entries.py", "fork.py", "model.py", "record.py"]
 
 [uses]
+"__init__.py" = ["continuation.py"]
 "continuation.py" = ["model.py"]
 "entries.py" = []
 "model.py" = []

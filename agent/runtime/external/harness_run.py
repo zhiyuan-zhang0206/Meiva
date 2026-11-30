@@ -255,7 +255,7 @@ class ForegroundRun:
 
     async def _recheck_kept(self) -> None:
         work = self._continuation_work
-        keys = self._kept | ({work.key} if work else set())
+        keys = self._kept | ({work.key} if work else set[str]())
         if work is None:
             await self._recovery.recheck(tuple(item for item in self.fg.handed if item.key in keys))
         else:

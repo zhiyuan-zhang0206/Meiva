@@ -157,7 +157,7 @@ class DeliveryRecovery:
         evidence = await output(keys) if keys and output is not None else {}
         answered = tuple(key for key in keys if isinstance(evidence.get(key), ConfirmedOutput))
         in_context = {item.key for item in plan.commit} if plan is not None else set[str]()
-        confirmed = in_context | set(answered)
+        confirmed = in_context | set(answered) | {item.key for item in attempt.committed}
         commit = tuple(item for item in attempt.unsettled if item.key in confirmed)
         await defer_reconciliation(
             self.ctx,

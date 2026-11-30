@@ -80,8 +80,8 @@ its context. Such a row is delivered again only when the harness's own durable r
 Codex's rollout, Antigravity's message-queue files) shows it is not there, and nothing is guessed when the record
 cannot tell. Re-delivering a row the record already holds would not be a harmless duplicate: Claude Code drops a
 user message whose uuid its session already holds, after echoing it (see [halted turns](#halted-turns) below). `bridge.reconcile(keys)` reads the record once and answers, per
-input, `IN_CONTEXT`, `PERSISTED_UNDELIVERED`, `NOT_FOUND` or `UNKNOWN`; `plan_reconciliation` (pure, in
-`claim/harness_foreground.py`) turns the answers into one decision per input:
+input, `IN_CONTEXT`, `PERSISTED_UNDELIVERED`, `NOT_FOUND` or `UNKNOWN`. The standalone Graph compatibility
+path interprets those answers as follows:
 
 | Record says | The row |
 |---|---|
