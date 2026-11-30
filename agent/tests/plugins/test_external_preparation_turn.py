@@ -391,15 +391,7 @@ async def test_confirmed_preparation_drops_bodies_and_preserves_receipts(
     assert await prepare() is None
     await confirm_external(ctx, agent_id, attempt_id="compact-me")
     assert len(calls) == 1
-    async with preparation_transaction(ctx, agent_id) as store:
-        receipt = await store.attempt("compact-me")
-        assert receipt is not None and receipt.confirmed and receipt.note_digest
-        assert receipt.planned == () and receipt.deltas is receipt.note is None
-        call_receipts = [call for hook in receipt.receipts for call in hook.calls]
-        assert len(call_receipts) == 1
-        assert call_receipts[0].result_digest is not None
-        assert call_receipts[0].intent.key.provider_key() == calls[0]
-        assert not call_receipts[0].usage_unknown
+    await _assert_terminal_receipt(ctx, agent_id, expected_key=calls[0])
     if expanded:
         documents = db_conn.execute(
             "SELECT document::text FROM runtime_external_preparation WHERE agent_id=%s",
@@ -411,6 +403,18 @@ async def test_confirmed_preparation_drops_bodies_and_preserves_receipts(
         content = "".join(path.read_text(encoding="utf-8") for path in root.rglob("*.json"))
     assert "fixture-inbound-text" not in content
     assert "fixture-memory-text" not in content
+
+
+async def _assert_terminal_receipt(ctx: MeivaContext, agent_id: int, *, expected_key: str) -> None:
+    async with preparation_transaction(ctx, agent_id) as store:
+        receipt = await store.attempt("compact-me")
+        assert receipt is not None and receipt.confirmed and receipt.note_digest
+        assert receipt.planned == () and receipt.deltas is receipt.note is None
+        call_receipts = [call for hook in receipt.receipts for call in hook.calls]
+        assert len(call_receipts) == 1
+        assert call_receipts[0].result_digest is not None
+        assert call_receipts[0].intent.key.provider_key() == expected_key
+        assert not call_receipts[0].usage_unknown
 
 
 @pytest.mark.usefixtures("expanded")

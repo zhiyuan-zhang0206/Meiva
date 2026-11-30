@@ -250,6 +250,23 @@ def test_sdk_external_fork_keeps_pinned_source_across_birth_expansion(
         assert (
             sdk(fork_from=source, config=None, idempotency_key="expanded-0") == expanded_children[0]
         )
+    _assert_pinned_fork_sources(db_conn, source, legacy_children, expanded_children)
+    assert all(
+        _harness(db_conn, child) == harness.value for child in legacy_children + expanded_children
+    )
+    assert (
+        runner.payloads("harness_fork_locator")
+        == [{"agent_id": source, "harness": harness.value}] * 4
+    )
+    assert len(wire.distinct()) == 5
+
+
+def _assert_pinned_fork_sources(
+    db_conn: psycopg.Connection,
+    source: int,
+    legacy_children: list[int],
+    expanded_children: list[int],
+) -> None:
     assert len(set(legacy_children + expanded_children)) == 4
     rows = db_conn.execute(
         "SELECT id, fork_source_checkpoint_id, fork_source_machine, "
@@ -271,14 +288,6 @@ def test_sdk_external_fork_keeps_pinned_source_across_birth_expansion(
         assert isinstance(operation, UUID)
         operations.add(operation)
     assert len(operations) == 4
-    assert all(
-        _harness(db_conn, child) == harness.value for child in legacy_children + expanded_children
-    )
-    assert (
-        runner.payloads("harness_fork_locator")
-        == [{"agent_id": source, "harness": harness.value}] * 4
-    )
-    assert len(wire.distinct()) == 5
 
 
 @pytest.mark.parametrize(
