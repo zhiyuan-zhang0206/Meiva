@@ -12,10 +12,8 @@ import type { Api } from "../transport/api";
 import { cacheOnlyApi } from "../transport/tests/api/api-provider";
 import { ApiProvider } from "../transport/transport-context";
 import {
-  SIDEBAR_SORT_DEFAULT,
   STATS_WINDOW_DEFAULT,
   useSidebarCollapsed,
-  useSidebarSort,
   useStatsDashboard,
   useStatsWindow,
 } from "./sidebar";
@@ -67,52 +65,6 @@ function createSettingsRig(initial: Record<string, unknown> = {}) {
     );
   return { wrapper, putCalls, client };
 }
-
-describe("useSidebarSort (DB-backed)", () => {
-  it("default sort is id descending", () => {
-    const { wrapper } = createSettingsRig();
-    const { result } = renderHook(() => useSidebarSort(), { wrapper });
-    expect(result.current.sort).toEqual(SIDEBAR_SORT_DEFAULT);
-    expect(SIDEBAR_SORT_DEFAULT).toEqual({ key: "id", dir: "desc" });
-  });
-
-  it("reads a stored valid sort", () => {
-    const { wrapper } = createSettingsRig({
-      "display.sidebar_sort": { key: "status", dir: "asc" },
-    });
-    const { result } = renderHook(() => useSidebarSort(), { wrapper });
-    expect(result.current.sort).toEqual({ key: "status", dir: "asc" });
-  });
-
-  it("malformed stored value (not an object) → default kept", () => {
-    const { wrapper } = createSettingsRig({
-      "display.sidebar_sort": "not-an-object",
-    });
-    const { result } = renderHook(() => useSidebarSort(), { wrapper });
-    expect(result.current.sort).toEqual(SIDEBAR_SORT_DEFAULT);
-  });
-
-  it("out-of-range key/dir → default kept", () => {
-    const { wrapper } = createSettingsRig({
-      "display.sidebar_sort": { key: "bogus", dir: "sideways" },
-    });
-    const { result } = renderHook(() => useSidebarSort(), { wrapper });
-    expect(result.current.sort).toEqual(SIDEBAR_SORT_DEFAULT);
-  });
-
-  it("setSort writes display.sidebar_sort", async () => {
-    const { wrapper, putCalls } = createSettingsRig();
-    const { result } = renderHook(() => useSidebarSort(), { wrapper });
-    act(() => result.current.setSort({ key: "last_active", dir: "desc" }));
-    await waitFor(() => {
-      expect(result.current.sort).toEqual({ key: "last_active", dir: "desc" });
-      expect(putCalls.at(-1)).toEqual({
-        key: "display.sidebar_sort",
-        value: { key: "last_active", dir: "desc" },
-      });
-    });
-  });
-});
 
 describe("useSidebarCollapsed", () => {
   it("setCollapsed writes display.sidebar_collapsed", async () => {

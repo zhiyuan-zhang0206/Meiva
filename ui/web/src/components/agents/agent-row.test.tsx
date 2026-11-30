@@ -49,7 +49,7 @@ beforeAll(() => {
 
 // meiva:note
 // AgentRow uses useQuery(["status"]) (machine badge) and useUserSettings
-// (opt-in signals) — wrap in QueryClientProvider so the hooks work. The fake
+// (action confirmations) — wrap in QueryClientProvider so the hooks work. The fake
 // transport REJECTS the settings reads: no real network in tests. On CI there is no
 // gateway (fetches would spray ECONNREFUSED); locally a live gateway is
 // worse — real prod settings would leak into the merged settings map and
@@ -332,7 +332,7 @@ describe("AgentRow lifecycle markers", () => {
     }
   });
 
-  it.each(["running", "idling"] as const)("omits the legacy %s dot even with additional markers enabled", (status) => {
+  it.each(["running", "idling"] as const)("omits the legacy %s dot with a legacy status setting", (status) => {
     const { container } = renderWithSettings(
       <AgentRow {...baseProps} agent={ag(1, { status })} depth={0} ancestorsIsLast={[]} />,
       { "display.show_agent_status": true },
@@ -353,19 +353,13 @@ describe("AgentRow lifecycle markers", () => {
     expect(container.querySelector(".agent-title-working")).toBeNull();
   });
 
-  it("offline: omits the grey dot even with additional status markers enabled", () => {
-    const { container } = renderWithSettings(
-      <AgentRow
-        {...baseProps}
-        agent={ag(1, { status: "running", liveness_state: "offline" })}
-        depth={0}
-        ancestorsIsLast={[]}
-      />,
-      { "display.show_agent_status": true },
-    );
-    expect(statusDot(container)).toBeNull();
-    expect(container.querySelector(".agent-title-working")).toBeNull();
-  });
+  it.each([{ status: "terminated" as const }, { display_to_user: false }])(
+    "mutes the title of a historical or hidden row (%j)",
+    (overrides) => {
+      const { getByText } = render(<AgentRow {...baseProps} agent={ag(1, overrides)} depth={0} ancestorsIsLast={[]} />);
+      expect(getByText("#1").classList.contains("text-muted-foreground")).toBe(true);
+    },
+  );
 });
 
 // meiva:note

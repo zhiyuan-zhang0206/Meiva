@@ -1,11 +1,7 @@
 "use client";
 
-// The sidebar renders one live tree with minimal ancestry. Opening history
-// mounts an independent, bounded directory page; selected conversations remain
-// addressable by ID regardless of directory membership.
-
 import { useQueryClient } from "@tanstack/react-query";
-import { PanelLeft, Search, X } from "lucide-react";
+import { Eye, EyeOff, PanelLeft, Search, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useCallback, useRef, useState } from "react";
 
@@ -14,7 +10,7 @@ import { useBreakpoint } from "@/lib/layout/breakpoint";
 import { AGENTS_QUERY_KEY, AGENT_DIRECTORY_QUERY_KEY, AGENT_DETAIL_QUERY_KEY } from "@/lib/fold/agents";
 import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import { errMsg } from "@/lib/contracts/errors";
-import { useSidebarCollapsed, useSidebarViewMode } from "@/lib/agents/sidebar";
+import { useSidebarCollapsed } from "@/lib/agents/sidebar";
 import { useStore } from "@/lib/state/store";
 import { useUserSettings } from "@/lib/state/use-user-settings";
 
@@ -23,7 +19,6 @@ import { SidebarFooter } from "./footer";
 import { SidebarHeader } from "./header";
 import { SearchOverlay } from "./search-overlay";
 import { SidebarIconButton } from "./icon-button";
-import { SidebarSettingsPopover } from "./settings-popover";
 import { SpawnPopover } from "./spawn-popover";
 import type { DesktopProps, MobileProps, Props } from "./types";
 import { FLEX, FLEX_COL, ICON_SIZE_CLASS } from "@/lib/layout/layout";
@@ -45,16 +40,9 @@ export function AgentSidebar(props: Props) {
   // remains the only thing that collapses it.
   // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
   const collapsed = collapsedSetting;
-  const { viewMode, setViewMode } = useSidebarViewMode();
-  // Show-terminated is a DB-backed user setting (display.show_terminated), the
-  // single source of truth shared with the Display settings page — toggling
-  // either place updates the same ["user-settings"] cache, so they stay in
-  // lockstep across the sidebar and settings. Default false
-  // (USER_SETTING_DEFAULTS); opaque non-boolean DB values remain opt-out.
-  // This setting opens the bounded archive; live ancestry is a separate read.
-  const { settings: userSettings, setSetting } = useUserSettings();
-  const showTerminated = userSettings["display.show_terminated"] === true;
-  const setShowTerminated = (v: boolean) => setSetting("display.show_terminated", v);
+  const { settings, setSetting } = useUserSettings();
+  const showAll = settings["display.show_terminated"] === true;
+  const onToggleShowAll = () => setSetting("display.show_terminated", !showAll);
   const queryClient = useQueryClient();
 
   // -- Read UI state from the store --
@@ -109,7 +97,10 @@ export function AgentSidebar(props: Props) {
   const handleRename = (id: number, label: string) => {
     client
       .patchAgentLabel(id, label)
-      .then(() => queryClient.invalidateQueries({ queryKey: ["agents"] }))
+      .then(() => Promise.all([
+        queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: AGENT_DIRECTORY_QUERY_KEY }),
+      ]))
       .catch((err: unknown) => {
         // Rename is a user-initiated action — a silent console.error left the
         // user thinking the new label stuck (Task #1051).
@@ -137,14 +128,11 @@ export function AgentSidebar(props: Props) {
         pendingSpawnCount={pendingSpawnCount}
         isLoading={props.isLoading}
         onRename={handleRename}
-        showTerminated={showTerminated}
-        onToggleTerminated={() => setShowTerminated(!showTerminated)}
+        showAll={showAll}
+        onToggleShowAll={onToggleShowAll}
         collapsed={collapsed}
         onToggleCollapsed={() => setCollapsed(!collapsedSetting)}
         onSearchOpen={openSearch}
-        setCollapsed={setCollapsed}
-        viewMode={viewMode}
-        onToggleViewMode={() => setViewMode(viewMode === "tree" ? "flat" : "tree")}
       />
       ) : (
       <MobileSidebar
@@ -164,16 +152,13 @@ export function AgentSidebar(props: Props) {
         pendingSpawnCount={pendingSpawnCount}
         isLoading={props.isLoading}
         onRename={handleRename}
-        showTerminated={showTerminated}
-        onToggleTerminated={() => setShowTerminated(!showTerminated)}
-        viewMode={viewMode}
-        onToggleViewMode={() => setViewMode(viewMode === "tree" ? "flat" : "tree")}
+        showAll={showAll}
+        onToggleShowAll={onToggleShowAll}
         mobileOpen={mobileSidebarOpen}
         onMobileClose={() => setMobileSidebarOpen(false)}
         onSearchOpen={openSearch}
       />
       )}
-      {/* Search spans the live roster. The archive has its own server search. */}
       <SearchOverlay
         open={searchOpen}
         onClose={closeSearch}
@@ -186,9 +171,24 @@ export function AgentSidebar(props: Props) {
   );
 }
 
+function ShowAllButton({ showAll, onClick }: { showAll: boolean; onClick: () => void }) {
+  const t = useTranslations("sidebar");
+  const Icon = showAll ? Eye : EyeOff;
+  return (
+    <SidebarIconButton
+      label={t("showAllAgents")}
+      title={t(showAll ? "hideHiddenAgents" : "showAllAgents")}
+      aria-pressed={showAll}
+      onClick={onClick}
+    >
+      <Icon className={ICON_SIZE_CLASS} />
+    </SidebarIconButton>
+  );
+}
+
 function DesktopSidebar(props: DesktopProps) {
   const t = useTranslations("sidebar");
-  const { collapsed, onSearchOpen, onToggleCollapsed, viewMode, onToggleViewMode, showTerminated, onToggleTerminated } = props;
+  const { collapsed, onSearchOpen, onToggleCollapsed, showAll, onToggleShowAll } = props;
   if (collapsed) return null;
 
   return (
@@ -199,9 +199,7 @@ function DesktopSidebar(props: DesktopProps) {
       // block layout, the agent-list ScrollArea's flex-1/min-h-0 stopped
       // bounding, and the WHOLE aside — header, spawn/toolbar bars and the
       // fixed footer — scrolled together). overflow-x-hidden is a hard
-      // backstop: SidebarBody's own controls (spawn selects, sort buttons)
-      // truncate to fit the available panel width, but this guarantees no
-      // horizontal scrollbar can ever appear even if a control slips past that. h-full +
+      // backstop for the horizontal scrollbar. h-full +
       // w-full let react-resizable-panels own the outer column dimensions.
       className={cn("relative h-full w-full bg-sidebar overflow-x-hidden", FLEX, FLEX_COL)}
     >
@@ -213,12 +211,7 @@ function DesktopSidebar(props: DesktopProps) {
             <SidebarIconButton label={t("searchAgents")} onClick={onSearchOpen}>
               <Search className={ICON_SIZE_CLASS} />
             </SidebarIconButton>
-            <SidebarSettingsPopover
-              viewMode={viewMode}
-              onToggleViewMode={onToggleViewMode}
-              showTerminated={showTerminated}
-              onToggleTerminated={onToggleTerminated}
-            />
+            <ShowAllButton showAll={showAll} onClick={onToggleShowAll} />
             <SpawnPopover variant="icon" onSpawn={props.onSpawn} />
             <SidebarIconButton
               label={t("hideSidebar")}
@@ -239,12 +232,7 @@ function DesktopSidebar(props: DesktopProps) {
 
 function MobileSidebar(props: MobileProps) {
   const t = useTranslations("sidebar");
-  // meiva:note
-  // The drawer keeps the same four controls as the rail: the body is a list, so
-  // create and the display settings live in its header on every width. Without
-  // this the drawer lost both when the body's spawn bar and toolbar went away.
-  // meiva:link ui/web/src/docs/frontend-components/frontend-components.md
-  const { mobileOpen, onMobileClose, onSearchOpen, viewMode, onToggleViewMode, showTerminated, onToggleTerminated } = props;
+  const { mobileOpen, onMobileClose, onSearchOpen, showAll, onToggleShowAll } = props;
   if (!mobileOpen) return null;
   return (
     <div
@@ -265,12 +253,7 @@ function MobileSidebar(props: MobileProps) {
               <SidebarIconButton label={t("searchAgents")} onClick={onSearchOpen}>
                 <Search className={ICON_SIZE_CLASS} />
               </SidebarIconButton>
-              <SidebarSettingsPopover
-                viewMode={viewMode}
-                onToggleViewMode={onToggleViewMode}
-                showTerminated={showTerminated}
-                onToggleTerminated={onToggleTerminated}
-              />
+              <ShowAllButton showAll={showAll} onClick={onToggleShowAll} />
               <SpawnPopover variant="icon" onSpawn={props.onSpawn} />
               <SidebarIconButton label={t("closeSidebar")} onClick={onMobileClose}>
                 <X className={ICON_SIZE_CLASS} />

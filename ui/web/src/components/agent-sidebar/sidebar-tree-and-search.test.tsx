@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { SIDEBAR_SORT_DEFAULT } from "@/lib/agents/sidebar";
 import { useStore } from "@/lib/state/store";
 import { transport } from "@/test-support/fake-api";
 
@@ -9,6 +8,8 @@ import {
   handlers,
   installMenuPolyfills,
   makeAgent,
+  openRowMenu,
+  rowItem,
   resetSidebarTestState,
   queryRow,
   rowOrder,
@@ -24,187 +25,125 @@ beforeAll(installMenuPolyfills);
 afterEach(cleanup);
 beforeEach(resetSidebarTestState);
 
-describe("Tree render depth and hidden agents", () => {
+describe("Show all agents", () => {
+  const showAllButton = () => screen.getByRole("button", { name: "Show all agents" });
+
   beforeEach(() => {
     state.agents = [
-      makeAgent({ agent_id: 1, spawner: "user" }),
-      makeAgent({ agent_id: 2, spawner: "agent:1", fork_source_agent_id: 1 }),
+      makeAgent({ agent_id: 1 }),
+      makeAgent({ agent_id: 2, spawner: "agent:1", status: "terminated" }),
       makeAgent({ agent_id: 3, spawner: "agent:2", display_to_user: false, label: "Hidden reviewer" }),
       makeAgent({ agent_id: 4, spawner: "agent:3" }),
     ];
   });
 
-  it("renders a fork directly under its spawner", () => {
+  it("keeps the default tree quiet and preserves the nearest visible ancestor", () => {
     wrap(<AgentSidebar {...handlers} />);
-    expect(treeGuideDepths(1)).toEqual([]);
+    expect(showAllButton().getAttribute("aria-pressed")).toBe("false");
+    expect(showAllButton().getAttribute("title")).toBe("Show all agents");
+    expect(rowOrder()).toEqual(["1", "4"]);
+    expect(treeGuideDepths(4)).toEqual([0]);
+    expect(screen.queryByRole("button", { name: /^Hidden/ })).toBeNull();
+    expect(transport.listAgents).not.toHaveBeenCalled();
+  });
+
+  it("persists both toggle states and restores full lineage in the same list", async () => {
+    wrap(<AgentSidebar {...handlers} />);
+    fireEvent.click(showAllButton());
+    await screen.findByText("#2");
+    expect(transport.putSetting).toHaveBeenCalledWith("display.show_terminated", true);
+    expect(showAllButton().getAttribute("aria-pressed")).toBe("true");
+    expect(showAllButton().getAttribute("title")).toBe("Hide hidden agents");
+    expect(rowOrder()).toEqual(["1", "2", "3", "4"]);
     expect(treeGuideDepths(2)).toEqual([0]);
+    expect(treeGuideDepths(4)).toEqual([0, 1, 2]);
+    expect(rowItem(1).parentElement).toBe(rowItem(2).parentElement);
+    expect(screen.queryByText("Agent history")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Hidden/ })).toBeNull();
+
+    fireEvent.click(showAllButton());
+    await waitFor(() => expect(rowOrder()).toEqual(["1", "4"]));
+    expect(transport.putSetting).toHaveBeenLastCalledWith("display.show_terminated", false);
   });
 
-  it("folds hidden live rows while preserving visible descendants and search", () => {
+  it("reads a stored true setting and restores hidden rows through the context menu", async () => {
+    state.showAll = true;
+    transport.patchAgentVisibility.mockResolvedValue({ display_to_user: true, supported: true });
     wrap(<AgentSidebar {...handlers} />);
-    expect(queryRow(3)).toBeNull();
-    expect(treeGuideDepths(4)).toEqual([0, 1]);
-    fireEvent.click(screen.getByText("Hidden (1)"));
-    expect(queryRow(3)).toBeTruthy();
-    fireEvent.click(screen.getByText("Hidden (1)"));
-    expect(queryRow(3)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Search agents" }));
-    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Hidden reviewer" } });
-    fireEvent.click(screen.getByTestId("overlay-result-3"));
-    expect(useStore.getState().activeId).toBe(3);
+    expect(showAllButton().getAttribute("aria-pressed")).toBe("true");
+    openRowMenu(3);
+    fireEvent.click(await screen.findByText("Show in sidebar"));
+    await waitFor(() => expect(transport.patchAgentVisibility).toHaveBeenCalledWith(3, true));
   });
-});
 
-describe("terminated toggle (behind the sidebar settings popover)", () => {
-  // meiva:note
-  // The display toolbar that sat under the tree is gone: the archive toggle now
-  // lives in the settings popover, so every case opens it first.
-  // meiva:link ui/web/src/docs/frontend-components/frontend-components.md
-  const openSettings = () => fireEvent.click(screen.getByTestId("sidebar-settings"));
-  const toggle = (name: "Show terminated agents" | "Hide terminated agents") =>
-    screen.getByRole("button", { name });
-  it("archive is reachable without preloading terminated agents", () => {
-    state.agents = [makeAgent({ agent_id: 1, status: "idling" })];
-    wrap(<AgentSidebar {...handlers} />);
-    expect(screen.queryByRole("button", { name: "Show terminated agents" })).toBeNull();
-    openSettings();
-    expect(toggle("Show terminated agents")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Hide terminated agents" })).toBeNull();
-  });
-  it("showTerminated=false → toggle reads 'Show terminated agents', terminated rows hidden, live row stays", () => {
-    state.agents = [
-      makeAgent({ agent_id: 1, status: "idling" }),
-      makeAgent({ agent_id: 2, status: "terminated" }),
-      makeAgent({ agent_id: 3, status: "terminated" }),
-    ];
-    state.showTerminated = false;
-    wrap(<AgentSidebar {...handlers} />);
-    openSettings();
-    expect(toggle("Show terminated agents").textContent).not.toMatch(/\d/);
-    expect(queryRow(1)).not.toBeNull();
-    expect(queryRow(2)).toBeNull();
-    expect(queryRow(3)).toBeNull();
-  });
-  it("opening history fetches bounded archived rows separately", async () => {
-    state.agents = [
-      makeAgent({ agent_id: 1, status: "idling" }),
-      makeAgent({ agent_id: 2, status: "terminated" }),
-    ];
-    state.showTerminated = true;
-    wrap(<AgentSidebar {...handlers} />);
-    openSettings();
-    expect(toggle("Hide terminated agents")).toBeTruthy();
-    await waitFor(() => expect(queryRow(2)).not.toBeNull());
-  });
-  it("malformed persisted setting stays opt-out", () => {
-    state.agents = [
-      makeAgent({ agent_id: 1, status: "idling" }),
-      makeAgent({ agent_id: 2, status: "terminated" }),
-    ];
+  it("treats a malformed stored setting as disabled", () => {
     state.userSettings["display.show_terminated"] = "true";
     wrap(<AgentSidebar {...handlers} />);
-    openSettings();
-    expect(toggle("Show terminated agents")).toBeTruthy();
-    expect(queryRow(2)).toBeNull();
+    expect(showAllButton().getAttribute("aria-pressed")).toBe("false");
+    expect(rowOrder()).toEqual(["1", "4"]);
   });
-  it("all agents terminated + hidden → toggle still shows so they can be revealed", () => {
-    state.agents = [makeAgent({ agent_id: 2, status: "terminated" })];
-    state.showTerminated = false;
-    wrap(<AgentSidebar {...handlers} />);
-    openSettings();
-    expect(toggle("Show terminated agents")).toBeTruthy();
-    expect(queryRow(2)).toBeNull();
-  });
-  it("click toggle → setSetting(display.show_terminated, !showTerminated)", async () => {
-    state.agents = [makeAgent({ agent_id: 2, status: "terminated" })];
-    state.showTerminated = false;
-    wrap(<AgentSidebar {...handlers} />);
-    openSettings();
-    fireEvent.click(toggle("Show terminated agents"));
-    await waitFor(() =>
-      expect(transport.putSetting).toHaveBeenCalledWith("display.show_terminated", true),
-    );
-  });
-  it("toggle button carries no title tooltip (the visible label covers a11y)", () => {
-    state.agents = [makeAgent({ agent_id: 2, status: "terminated" })];
-    state.showTerminated = false;
-    wrap(<AgentSidebar {...handlers} />);
-    openSettings();
-    expect(toggle("Show terminated agents").getAttribute("title")).toBeNull();
-  });
-});
 
-describe("agent tree: live child of a terminated parent mounts on the nearest visible ancestor (#312 regression)", () => {
-  const lineageRoster = () => [
-    makeAgent({ agent_id: 228, spawner: "user", status: "idling" }),
-    makeAgent({ agent_id: 240, spawner: "agent:228", status: "terminated" }),
-    makeAgent({ agent_id: 312, spawner: "agent:240", status: "idling" }),
-  ];
-  it("terminated hidden (default): 312 nests under 228, no orphan root, 240 row hidden", () => {
-    state.showTerminated = false;
-    state.agents = lineageRoster();
+  it("loads older agents into the same tree in bounded pages", async () => {
+    state.showAll = true;
+    const parent = makeAgent({ agent_id: 1, status: "terminated" });
+    const child = makeAgent({ agent_id: 2, spawner: "agent:1", status: "terminated" });
+    state.agents = [];
+    transport.listAgents
+      .mockResolvedValueOnce({ agents: [child], next_cursor: 2 })
+      .mockResolvedValueOnce({ agents: [parent], next_cursor: null });
     wrap(<AgentSidebar {...handlers} />);
-    expect(treeGuideDepths(228)).toEqual([]);
-    expect(treeGuideDepths(312)).toEqual([0]);
-    expect(queryRow(240)).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Load more agents" }));
+    await screen.findByText("#1");
+    expect(transport.listAgents).toHaveBeenLastCalledWith(expect.objectContaining({
+      scope: "terminated", limit: 50, beforeId: 2,
+    }));
+    expect(rowOrder()).toEqual(["1", "2"]);
+    expect(treeGuideDepths(2)).toEqual([0]);
+    expect(screen.queryByRole("button", { name: "Load more agents" })).toBeNull();
   });
-  it("opening archive preserves the live tree and exposes the historical row separately", async () => {
-    state.showTerminated = true;
-    state.agents = lineageRoster();
-    wrap(<AgentSidebar {...handlers} />);
-    expect(treeGuideDepths(228)).toEqual([]);
-    await waitFor(() => expect(queryRow(240)).not.toBeNull());
-    expect(treeGuideDepths(240)).toEqual([]);
-    expect(treeGuideDepths(312)).toEqual([0]);
-  });
-});
 
-describe("Flat view mode", () => {
-  it("sort lives behind the sidebar settings button, not in a toolbar", () => {
-    state.sidebarViewMode = "flat";
-    state.agents = [makeAgent({ agent_id: 1 }), makeAgent({ agent_id: 2 })];
+  it("keeps live rows visible and lets history retry on failure", async () => {
+    state.showAll = true;
+    transport.listAgents.mockRejectedValueOnce(new Error("unavailable"));
     wrap(<AgentSidebar {...handlers} />);
-    expect(screen.queryByLabelText("Sort by id descending")).toBeNull();
-    fireEvent.click(screen.getByTestId("sidebar-settings"));
-    expect(screen.getByText("ID")).toBeTruthy();
+    const retry = await screen.findByRole("button", { name: "Retry loading agents" });
+    expect(queryRow(1)).toBeTruthy();
+    fireEvent.click(retry);
+    expect(await screen.findByText("#2")).toBeTruthy();
   });
-  it("sort popover: opening shows the three keys; clicking the active key flips direction", async () => {
-    state.sidebarViewMode = "flat";
-    state.agents = [makeAgent({ agent_id: 2 }), makeAgent({ agent_id: 1 })];
+
+  it.each([
+    ["hidden reviewer", 3],
+    ["#2", 2],
+  ])("searches the full directory for %s with the toggle off", async (query, id) => {
     wrap(<AgentSidebar {...handlers} />);
-    fireEvent.click(screen.getByTestId("sidebar-settings"));
-    expect(screen.getByText("Sort by")).toBeTruthy();
-    expect(screen.getByText("ID")).toBeTruthy();
-    expect(screen.getByText("Activity")).toBeTruthy();
-    expect(screen.getByText("Status")).toBeTruthy();
-    fireEvent.click(screen.getByText("ID"));
-    // meiva:note
-    // Clicking the active key again flips the direction; the row shows the arrow.
-    // meiva:link ui/web/src/docs/frontend-components/frontend-components.md
-    await waitFor(() =>
-      expect(screen.getByText("ID").closest("button")?.textContent).toContain("↑"),
-    );
+    fireEvent.click(screen.getByLabelText("Search agents"));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: query } });
+    fireEvent.click(await screen.findByTestId(`overlay-result-${id}`));
+    expect(useStore.getState().activeId).toBe(id);
+    expect(transport.listAgents).toHaveBeenLastCalledWith(expect.objectContaining({ scope: "all", query }));
+    expect(queryRow(id)).toBeNull();
   });
-  it("renders agents as flat list when viewMode=flat", () => {
-    state.sidebarViewMode = "flat";
-    state.agents = [makeAgent({ agent_id: 1 }), makeAgent({ agent_id: 2 })];
+
+  it("keeps fork lineage and descending sibling order with stored flat and sort preferences", () => {
+    state.userSettings = {
+      "display.sidebar_view_mode": "flat",
+      "display.sidebar_sort": { key: "id", dir: "asc" },
+    };
+    state.agents = [
+      makeAgent({ agent_id: 1 }),
+      makeAgent({ agent_id: 2, fork_source_agent_id: 1 }),
+      makeAgent({ agent_id: 3 }),
+    ];
     wrap(<AgentSidebar {...handlers} />);
-    expect(queryRow(1)).not.toBeNull();
-    expect(queryRow(2)).not.toBeNull();
-  });
-  it("defaults to id descending; clicking the active key reverses direction", async () => {
-    state.sidebarViewMode = "flat";
-    state.agents = [makeAgent({ agent_id: 2 }), makeAgent({ agent_id: 1 })];
-    wrap(<AgentSidebar {...handlers} />);
-    expect(rowOrder()).toEqual(["2", "1"]);
-    fireEvent.click(screen.getByTestId("sidebar-settings"));
-    fireEvent.click(screen.getByText("ID"));
-    await waitFor(() => expect(rowOrder()).toEqual(["1", "2"]));
+    expect(rowOrder()).toEqual(["3", "1", "2"]);
+    expect(treeGuideDepths(2)).toEqual([0]);
+    expect(screen.queryByRole("button", { name: "Sidebar settings" })).toBeNull();
   });
 });
 
 describe("Header layout + search overlay (task #723)", () => {
-  it("expanded header: search, settings, create, collapse - one row, four icons", () => {
+  it("expanded header: search, show all, create, collapse - one row, four icons", () => {
     state.agents = [makeAgent({ agent_id: 1 })];
     wrap(<AgentSidebar {...handlers} />);
     const header = screen.getByText("Meiva").closest("header")!;
@@ -213,7 +152,7 @@ describe("Header layout + search overlay (task #723)", () => {
     );
     expect(labels.filter(Boolean)).toEqual([
       "Search agents",
-      "Sidebar settings",
+      "Show all agents",
       "Create agent",
       "Hide sidebar",
     ]);
@@ -225,7 +164,7 @@ describe("Header layout + search overlay (task #723)", () => {
     fireEvent.click(screen.getByLabelText("Search agents"));
     expect(screen.getByLabelText("Search agent")).toBeTruthy();
   });
-  it("typing pushes the query to the store; picking a result selects + closes", () => {
+  it("typing pushes the query to the store; picking a result selects + closes", async () => {
     state.agents = [
       makeAgent({ agent_id: 1, label: "alpha" }),
       makeAgent({ agent_id: 2, label: "beta" }),
@@ -236,7 +175,7 @@ describe("Header layout + search overlay (task #723)", () => {
     expect(screen.getByTestId("overlay-result-2")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Search agent"), { target: { value: "beta" } });
     expect(useStore.getState().searchQuery).toBe("beta");
-    fireEvent.click(screen.getByTestId("overlay-result-2"));
+    fireEvent.click(await screen.findByTestId("overlay-result-2"));
     expect(useStore.getState().activeId).toBe(2);
     expect(screen.queryByLabelText("Search agent")).toBeNull();
   });
@@ -323,38 +262,6 @@ describe("Search is overlay-only (task #750: sidebar list is NOT filtered)", () 
   });
 });
 
-describe("agent status quick toggle (display.show_agent_status)", () => {
-  const openSettings = () => fireEvent.click(screen.getByTestId("sidebar-settings"));
-  it("defaults off → the settings popover offers the 'Show agent status' toggle", () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    wrap(<AgentSidebar {...handlers} />);
-    openSettings();
-    const btn = screen.getByRole("button", { name: "Show agent status" });
-    expect(btn.getAttribute("aria-pressed")).toBe("false");
-  });
-  it("click toggle (off) → setSetting('display.show_agent_status', true)", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    wrap(<AgentSidebar {...handlers} />);
-    openSettings();
-    fireEvent.click(screen.getByRole("button", { name: "Show agent status" }));
-    await waitFor(() =>
-      expect(transport.putSetting).toHaveBeenCalledWith("display.show_agent_status", true),
-    );
-  });
-  it("enabled → toggle reads 'Hide agent status'; click → setSetting(false)", async () => {
-    state.userSettings = { "display.show_agent_status": true };
-    state.agents = [makeAgent({ agent_id: 1 })];
-    wrap(<AgentSidebar {...handlers} />);
-    openSettings();
-    const btn = screen.getByRole("button", { name: "Hide agent status" });
-    expect(btn.getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(btn);
-    await waitFor(() =>
-      expect(transport.putSetting).toHaveBeenCalledWith("display.show_agent_status", false),
-    );
-  });
-});
-
 describe("no aggregate attention count in the header", () => {
   it("agents with pending questions add no cross-agent count or link to the header", () => {
     state.agents = [
@@ -367,11 +274,7 @@ describe("no aggregate attention count in the header", () => {
 });
 
 describe("stable ID ordering (RCS: no resort on status / activity change)", () => {
-  it("default sort is pinned to id descending", () => {
-    expect(SIDEBAR_SORT_DEFAULT).toEqual({ key: "id", dir: "desc" });
-  });
   it("status + last_active_at changes never reorder rows under the default sort", () => {
-    state.sidebarViewMode = "flat";
     state.agents = [
       makeAgent({ agent_id: 1, status: "idling", last_active_at: "2026-05-15T03:00:00Z" }),
       makeAgent({ agent_id: 2, status: "idling", last_active_at: "2026-05-15T02:00:00Z" }),

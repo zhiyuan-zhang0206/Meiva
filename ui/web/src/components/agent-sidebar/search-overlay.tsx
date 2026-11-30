@@ -2,20 +2,18 @@
 
 import { Search, X } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { AgentRow } from "@/lib/contracts/types";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
-// Task #723: search moved from an inline sidebar box to a floating overlay —
-// a dimmed backdrop + a centered, shadowed panel (command-palette style), so
-// search stays reachable even when the sidebar is collapsed. Task #750 (user
-// ruling): the overlay is fully independent — the sidebar list is NOT filtered
-// while typing; the query lives in the store only so the overlay input keeps
-// its text across open/close. Results are agent-id DESCENDING. Picking a
-// result selects the agent and closes.
+import { DirectoryControls, useSidebarDirectory } from "./directory";
+
+const SEARCH_DELAY_MS = 200;
+const MAX_QUERY_LENGTH = 200;
+
 export function SearchOverlay({
   open,
   onClose,
@@ -32,6 +30,16 @@ export function SearchOverlay({
   onSelect: (id: number) => void;
 }) {
   const t = useTranslations("sidebar");
+  const query = searchQuery.trim().slice(0, MAX_QUERY_LENGTH);
+  const [settledQuery, setSettledQuery] = useState("");
+  useEffect(() => {
+    if (!open) return;
+    const timer = setTimeout(() => setSettledQuery(query), SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [open, query]);
+  const searching = open && query !== "" && query === settledQuery;
+  const directory = useSidebarDirectory("all", searching, settledQuery);
+
   // Esc closes the overlay.
   useEffect(() => {
     if (!open) return;
@@ -44,19 +52,11 @@ export function SearchOverlay({
 
   if (!open) return null;
 
-  const q = searchQuery.trim().toLowerCase();
-  // #750 (user ruling): the overlay list is always ordered by agent id
-  // DESCENDING (newest first), matching the sidebar's flat-list default —
-  // both with and without a query.
-  const results = (q
-    ? agents.filter(
-        (a) =>
-          (a.label?.toLowerCase().includes(q) ?? false) ||
-          String(a.agent_id).includes(q),
-      )
-    : agents.filter((agent) => agent.display_to_user !== false)
-  ).slice()
-    .sort((a, b) => b.agent_id - a.agent_id);
+  const results = query
+    ? (searching ? directory.data?.pages.flatMap((page) => page.agents) ?? [] : [])
+    : agents.filter((agent) => agent.display_to_user !== false && agent.status !== "terminated")
+      .sort((a, b) => b.agent_id - a.agent_id);
+  const reportNoMatch = results.length === 0 && (!query || (searching && directory.isSuccess));
 
   return (
     <div className="fixed inset-x-0 top-0 z-50 h-[var(--visual-viewport-height,100dvh)] w-[var(--visual-viewport-width,100%)] pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
@@ -81,6 +81,7 @@ export function SearchOverlay({
             data-form-type="other"
             data-1p-ignore=""
             data-lpignore="true"
+            maxLength={MAX_QUERY_LENGTH}
             value={searchQuery}
             onChange={(e) => onSearchQueryChange(e.target.value)}
             placeholder={t("searchPlaceholder")}
@@ -98,13 +99,13 @@ export function SearchOverlay({
           )}
         </div>
         <ScrollArea viewportClassName="max-h-[min(45vh,calc(var(--visual-viewport-height,100dvh)-6rem))]">
-        <ul className="py-1">
-          {results.length === 0 ? (
-            <li className="px-3 py-2.5 text-xs text-muted-foreground">
-              {t("noMatch", { query: searchQuery })}
-            </li>
-          ) : (
-            results.map((a) => (
+          <ul className="py-1">
+            {reportNoMatch && (
+              <li className="px-3 py-2.5 text-xs text-muted-foreground">
+                {t("noMatch", { query: searchQuery })}
+              </li>
+            )}
+            {results.map((a) => (
               <li key={a.agent_id}>
                 <button
                   type="button"
@@ -122,13 +123,11 @@ export function SearchOverlay({
                   </span>
                 </button>
               </li>
-            ))
-          )}
-        </ul>
+            ))}
+          </ul>
+          {searching && <DirectoryControls directory={directory} />}
         </ScrollArea>
       </div>
     </div>
   );
 }
-
-// ── Expanded sidebar body ──

@@ -1,14 +1,12 @@
 # Agent Sidebar
 
-The rail is a list with one header row above it. That row holds search, the
-awaiting-reply badge (opt-in), the display controls (sliders, not a gear — the footer's Control entry already is one), create, and collapse;
-the body below it shows the live tree or flat list. A compact Hidden disclosure at
-the end appears when the live roster contains manually or initially hidden agents.
-Hidden ancestors remain available for lineage so their visible descendants still
-nest under the nearest visible ancestor. Search includes hidden live cards when a
-query is present. The row context menu changes visibility through the
-gateway and refreshes the roster. Opening a hidden conversation leaves its visibility
-intact. Sending a message lets the gateway promote it and publish the roster update.
+The desktop rail and mobile drawer share one agent tree. The header carries
+search, **Show all agents**, create, and close. By default the tree shows live
+agents with sidebar visibility enabled. Hidden and historical ancestors still
+connect their visible descendants to the nearest visible ancestor. The row
+context menu updates sidebar visibility through the gateway. Opening a hidden
+conversation leaves its visibility intact. Sending a message lets the gateway
+promote it and publish the roster update.
 
 ## Footer icon row
 
@@ -66,14 +64,14 @@ Keeping the panel behind the footer trigger means the closed sidebar spends no
 height on numbers a reader checks occasionally (the old inline bar occupied a
 row permanently).
 
-## Display settings popover
+## Show all agents
 
-The sliders button opens view (tree / flat, `display.*` user setting), the sort key and
-its direction, the extra status markers toggle and the terminated archive. Those four
-were a permanent toolbar row for settings a user picks once. Clicking the
-active sort key flips the direction; the arrow shows which way it points. The
-awaiting count is not a setting and not here: it is a live signal, so it sits
-in the header as a badge.
+The eye toggle persists its state under the existing `display.show_terminated`
+user setting. It reveals hidden live rows and loads historical rows into the
+same tree, with **Load more agents** advancing through the directory in bounded
+pages. Hidden and historical titles use a muted color. The separate search
+overlay queries the full directory by label or ID (including `#ID`), independent
+of the toggle. Theme and appearance are configured in Control → Settings.
 
 ## Create popover
 
@@ -87,10 +85,6 @@ gating stay with [Creation Availability](creation-availability/creation-availabi
 An empty roster replaces the list with one explanatory line and a full-width
 create button, because a bare + does not explain itself to someone who has
 never spawned an agent.
-
-The mobile drawer carries the same settings and create controls: the body is
-shared with the rail, so a control that lives only in the rail's header would
-silently disappear on a phone.
 
 ## Quiet defaults and state
 
@@ -147,8 +141,7 @@ is visible, the hook advances the cursor through one idempotent
 `POST /api/keyed/v1/agents/{id}/user-messages/seen` with the highest id the page has
 fetched; records the page has not received are never claimed. A failed advance is
 retried after 1 s, 3 s and 9 s, then waits for the next trigger (a newer record or a
-refetched feed). Additional lifecycle
-markers remain opt-in through `display.show_agent_status`.
+refetched feed).
 Rows keep timestamps in the hover card. Labels truncate with a single-line
 ellipsis (`truncate`) so long names and deep
 tree indents never wrap or vary row height. On fine pointers (`!useCoarsePointer()`),
