@@ -31,6 +31,7 @@ class FixtureOwner:
         self.parent = parent
         self.transcript = transcript
         self.opens = 0
+        self.list_timed_out = False
         self.unavailable: Literal["forbidden", "offline"] | None = None
         self.task = BackgroundTask(
             task_id="subagent:fixture",
@@ -43,6 +44,8 @@ class FixtureOwner:
 
     async def list_tasks(self, agent_id: int, machine: str) -> SubagentTaskSnapshot:
         assert machine == "runner-a"
+        if self.list_timed_out:
+            raise TimeoutError
         return SubagentTaskSnapshot(tasks=[self.task] if agent_id == self.parent else [])
 
     async def read_task(
@@ -109,6 +112,42 @@ def test_list_and_switch_open_zero_child_files(
     assert live.background_work.tasks[0].shell_session_id == 7
     assert live.background_work.tasks[1] == owner.task
     assert client.get(f"/api/agents/{other_id}/inspect/live").status_code == 200
+    assert owner.opens == 0
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+def test_production_inspector_reports_missing_cli_inventory_as_unsupported(
+    db_conn: psycopg.Connection, harness: Harness
+) -> None:
+    parent = _agent(db_conn, harness)
+    with (
+        runner_ops(db_conn, "runner-a", {"shell_probe": completed({"shells": []})}),
+        gateway_test_client() as client,
+    ):
+        response = client.get(f"/api/agents/{parent}/inspect/live")
+
+    assert response.status_code == 200, response.text
+    work = AgentInspectLive.model_validate_json(response.content).background_work
+    assert work is not None
+    assert work.shells_available
+    assert work.subagents_state == "unsupported"
+    assert work.tasks == []
+    assert work.meiva_workers == []
+
+
+def test_cli_inventory_timeout_preserves_shells(
+    fixture_owner: tuple[GatewayTestClient, FixtureOwner, int],
+) -> None:
+    client, owner, _ = fixture_owner
+    owner.list_timed_out = True
+    response = client.get(f"/api/agents/{owner.parent}/inspect/live")
+
+    assert response.status_code == 200, response.text
+    work = AgentInspectLive.model_validate_json(response.content).background_work
+    assert work is not None
+    assert work.subagents_state == "offline"
+    assert work.shells_available
+    assert [task.task_id for task in work.tasks] == ["shell:7"]
     assert owner.opens == 0
 
 
@@ -187,6 +226,7 @@ def _assert_inspector_workers(
     assert response.status_code == 200, response.text
     live = AgentInspectLive.model_validate_json(response.content)
     assert live.background_work is not None
+    assert live.background_work.subagents_state == "unsupported"
     workers = live.background_work.meiva_workers
     assert {worker.id for worker in workers[:3]} == active
     assert [worker.id for worker in workers[3:]] == [idle]

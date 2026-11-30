@@ -371,6 +371,15 @@ class TestSpawn:
             resp = spawn_via_http(client, {"prompt": "   "})
         assert resp.status_code == 422
 
+    @pytest.mark.parametrize("prompt_fields", [{}, {"prompt": None}, {"prompt": ""}])
+    def test_spawn_prompt_source_without_prompt_returns_422(
+        self, db_conn: psycopg.Connection, prompt_fields: dict[str, str | None]
+    ) -> None:
+        with gateway_test_client() as client:
+            response = spawn_via_http(client, {"prompt_source": "user", **prompt_fields})
+        assert response.status_code == 422
+        assert "prompt" in response.text
+
     def test_spawn_prompt_without_prompt_source_returns_422(
         self,
         db_conn: psycopg.Connection,

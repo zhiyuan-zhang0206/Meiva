@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { AgentRow as AgentRowType } from "@/lib/contracts/types";
 
 import { AgentRow } from "./agent-row";
+import { NonceProvider } from "@/lib/auth/nonce-context";
 import { fakeBrowser, type FakeBrowser } from "@/lib/browser/testing";
 import { renderWithBrowser as rtlRender } from "@/test-support/render";
 import { WallClockProvider } from "@/lib/transport/transport-context";
@@ -159,6 +160,22 @@ describe("AgentRow right-click context menu", () => {
   function openMenu(row: HTMLElement) {
     fireEvent.contextMenu(row);
   }
+
+  it("nonces the Radix scroll-lock stylesheet when the menu opens", async () => {
+    const { container } = render(
+      <NonceProvider value="response-nonce">
+        <AgentRow {...baseProps} agent={ag(1)} depth={0} ancestorsIsLast={[]} />
+      </NonceProvider>,
+    );
+    openMenu(container.querySelector("li")!);
+    expect(await screen.findByRole("menu")).toBeTruthy();
+
+    await waitFor(() => {
+      const scrollLock = Array.from(document.head.querySelectorAll("style"))
+        .find((style) => style.textContent.includes("data-scroll-locked"));
+      expect(scrollLock?.getAttribute("nonce")).toBe("response-nonce");
+    });
+  });
 
   it("alive agent: menu shows Restart / Terminate / Fork / Fork with prompt / Kill", () => {
     const { container } = render(
