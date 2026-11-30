@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import hashlib
 import json
-import re
 import signal
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
@@ -15,7 +14,11 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness.antigravity.acp import validate_envelope
-from base.lm.harness.antigravity.config import MINIMUM_ACP_VERSION, AntigravityConfig
+from base.lm.harness.antigravity.config import (
+    MINIMUM_ACP_VERSION,
+    AntigravityConfig,
+    require_acp_version,
+)
 from base.lm.harness.antigravity.rpc import (
     LIVE_SUBMIT_TIMEOUT_SECONDS,
     AntigravityServer,
@@ -50,10 +53,8 @@ from base.lm.harness.session import SessionClosedError
 from base.log import logger
 
 # meiva:note
-# A single NDJSON line can carry a large tool result or accumulated turn state;
-# chunked 64 KiB reads assemble lines without `StreamReader.readline()`'s 8 MiB
-# separator limit while capping one frame at 256 MiB so an unterminated stream
-# from a wedged child cannot grow memory without bound.
+# Chunked reads accept large tool results beyond StreamReader's separator limit.
+# The frame ceiling bounds memory if a child never terminates a line.
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 MAX_FRAME_BYTES = 256 * 1024 * 1024
 
@@ -246,7 +247,7 @@ class AgyTransport:
             )
         except (TransportClosedError, OSError) as exc:
             raise await self._startup_error(exc) from exc
-        self._require_acp_version(initialized)
+        require_acp_version(initialized)
         initialized_at = self._clock.monotonic()
         params: dict[str, object] = {"cwd": str(self._config.cwd), "mcpServers": []}
         if resume is not None:
@@ -288,22 +289,6 @@ class AgyTransport:
             f"agy ACP startup failed (requires agy {minimum} or later, exit={process.returncode}): "
             f"{error}\n{stderr}"
         )
-
-    def _require_acp_version(self, initialized: dict[str, object]) -> None:
-        if initialized.get("protocolVersion") != 1:
-            raise RuntimeError("agy does not support ACP protocol version 1")
-        info = initialized.get("agentInfo")
-        version = info.get("version") if is_object_dict(info) else None
-        match = (
-            re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:\+.+)?", version)
-            if isinstance(version, str)
-            else None
-        )
-        if match is None or tuple(map(int, match.groups())) < MINIMUM_ACP_VERSION:
-            minimum = ".".join(map(str, MINIMUM_ACP_VERSION))
-            raise RuntimeError(
-                f"lossless ACP steering requires agy {minimum} or later, got {version!r}"
-            )
 
     async def _request(self, method: str, params: dict[str, object]) -> dict[str, object]:
         request_id = self.next_request_id()
