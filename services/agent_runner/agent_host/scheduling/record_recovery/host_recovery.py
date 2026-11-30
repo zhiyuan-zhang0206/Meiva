@@ -10,10 +10,11 @@ from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from agent.ownership.inbound import RuntimeOwnershipLostError
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.user_delivery import UserDeliveryMode
 from base.events.live.bus import EventBus
 from base.lm.harness.registration import SecureRandom
 from base.lm.harness.registry import FileSessionRegistry
-from base.lm.harness.session.transcript.record_file import BLOCK_BYTES
+from base.lm.harness.session.transcript.record_file import BLOCK_BYTES, UnreadRows
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.runtime_timeline import seal_record_timeline
@@ -26,9 +27,11 @@ from services.agent_runner.agent_host.scheduling.record_recovery.launches import
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.store import (
+    PublishHead,
     RecordStore,
     StaleSourceError,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.timeline import RecordTimeline
 
 _SOURCE_READ = ReadBudget(max_bytes=BLOCK_BYTES, max_rows=256, max_prefix_bytes=BLOCK_BYTES)
 _SCAN_PAGE = 64
@@ -46,11 +49,18 @@ class HostRecordRecovery:
         environ: Mapping[str, str],
         machine: str,
         rng: SecureRandom,
+        delivery_mode: UserDeliveryMode = UserDeliveryMode.SDK,
+        publish_head: PublishHead | None = None,
     ) -> None:
         self._pool = pool
         self._bus = bus
         self._machine = machine
-        store = RecordStore(pool, timeline=seal_record_timeline)
+        store = RecordStore(
+            pool,
+            timeline=seal_record_timeline,
+            produce_timeline=RecordTimeline(delivery_mode, UnreadRows()),
+            publish_head=publish_head,
+        )
 
         def new_id() -> UUID:
             return UUID(bytes=rng.randbytes(16), version=4)

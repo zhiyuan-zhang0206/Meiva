@@ -3,5 +3,8 @@
   "role": "chat_delta",
   "item_id": "5.0",
   "content": "hello",
-  "non_human_wake": false
+  "non_human_wake": false,
+  "explicit_visibility": false,
+  "delivery_mode": null,
+  "source_message_id": null
 }

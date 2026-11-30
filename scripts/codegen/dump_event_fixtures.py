@@ -39,6 +39,23 @@ def _samples() -> dict[str, dict[str, object]]:
     Python wire test will not catch it."""
     agent_id = 7
     return {
+        "timeline_head": {
+            "role": "timeline_head",
+            "agent_id": agent_id,
+            "head_seq": "9007199254740993",
+            "freshness": "fresh",
+        },
+        "timeline_draft": {
+            "role": "timeline_draft",
+            "agent_id": agent_id,
+            "epoch": 0,
+            "context_id": "context",
+            "turn_id": "turn",
+            "block_id": "block",
+            "delta_seq": "1",
+            "op": "append",
+            "text": "draft",
+        },
         "chat_start": {"role": "chat_start", "agent_id": agent_id, "item_id": "5.0"},
         "chat_delta": {
             "role": "chat_delta",

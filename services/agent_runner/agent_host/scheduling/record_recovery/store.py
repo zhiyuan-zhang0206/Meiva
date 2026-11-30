@@ -50,6 +50,12 @@ type Reducer = Callable[
 ]
 
 
+type ProduceTimeline = Callable[
+    [AsyncConnection, RuntimeIncarnation, PreparedSource], Awaitable[int | None]
+]
+type PublishHead = Callable[[int, int], Awaitable[None]]
+
+
 class RecordStore:
     def __init__(
         self,
@@ -57,10 +63,14 @@ class RecordStore:
         *,
         writer_guard: WriterGuard = current_writer,
         timeline: SealTimeline | None = None,
+        produce_timeline: ProduceTimeline | None = None,
+        publish_head: PublishHead | None = None,
     ) -> None:
         self.pool = pool
         self._guard = writer_guard
         self._timeline = timeline
+        self._produce_timeline = produce_timeline
+        self._publish_head = publish_head
 
     async def register(
         self,
@@ -161,29 +171,46 @@ class RecordStore:
                 await _require_current(conn, prepared)
                 await _persist_prefix_check(conn, prepared)
                 return False
-            digest = _batch_digest(prepared)
-            if timeline_batch is not None:
-                if prepared.watermark.source_kind != RECORD or any(
-                    event.binding_id not in (None, binding.binding_id)
-                    or (event.end_pos is not None and event.end_pos > prepared.batch.cut.position)
-                    for event in timeline_batch.events
-                ):
-                    raise ValueError("Timeline events must belong to the sealed parent record")
-                digest = sha256(
-                    bytes.fromhex(digest) + timeline_batch.model_dump_json().encode()
-                ).hexdigest()
+            digest = _timeline_digest(prepared, timeline_batch)
             if await _already_sealed(conn, prepared, seal_id, digest):
                 return False
             await _require_current(conn, prepared)
             ledger_pending = await reconcile_ledger(conn, prepared)
             fresh = await _stage_facts(conn, prepared)
             pending = await reduce(conn, prepared, fresh)
-            if timeline_batch is not None:
-                if self._timeline is None or timeline_batch.epoch != binding.epoch:
-                    raise ValueError("Timeline batch needs the corresponding source seal port")
-                await self._timeline(conn, incarnation, timeline_batch)
+            head = await self._append_timeline(conn, incarnation, prepared, timeline_batch)
             await _advance(conn, prepared, seal_id, digest, (*ledger_pending, *pending))
+        if head is not None and self._publish_head is not None:
+            await self._publish_head(incarnation.agent_id, head)
         return True
+
+    async def _append_timeline(
+        self,
+        conn: AsyncConnection,
+        incarnation: RuntimeIncarnation,
+        prepared: PreparedSource,
+        batch: SealBatch | None,
+    ) -> int | None:
+        if batch is not None:
+            if self._timeline is None or batch.epoch != prepared.binding.epoch:
+                raise ValueError("Timeline batch needs the corresponding source seal port")
+            return await self._timeline(conn, incarnation, batch)
+        if self._produce_timeline is None:
+            return None
+        return await self._produce_timeline(conn, incarnation, prepared)
+
+
+def _timeline_digest(prepared: PreparedSource, batch: SealBatch | None) -> str:
+    digest = _batch_digest(prepared)
+    if batch is None:
+        return digest
+    if prepared.watermark.source_kind != RECORD or any(
+        event.binding_id not in (None, prepared.binding.binding_id)
+        or (event.end_pos is not None and event.end_pos > prepared.batch.cut.position)
+        for event in batch.events
+    ):
+        raise ValueError("Timeline events must belong to the sealed parent record")
+    return sha256(bytes.fromhex(digest) + batch.model_dump_json().encode()).hexdigest()
 
 
 def _approved_sources(

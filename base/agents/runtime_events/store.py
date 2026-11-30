@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from psycopg import AsyncConnection, sql
+from psycopg.rows import tuple_row
 
 from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.agents.runtime_events.model import (
@@ -62,8 +63,8 @@ async def append_seal(
         return await append_under_owner_lock(conn, incarnation, batch)
 
 
-async def append_under_owner_lock(
-    conn: AsyncConnection, incarnation: RuntimeIncarnation, batch: SealBatch
+async def append_under_owner_lock[Row](
+    conn: AsyncConnection[Row], incarnation: RuntimeIncarnation, batch: SealBatch
 ) -> int | None:
     lease = incarnation.write_lease
     if lease is None or lease.epoch != batch.epoch:
@@ -90,8 +91,8 @@ async def append_under_owner_lock(
     return head
 
 
-async def append_events(
-    conn: AsyncConnection, agent_id: int, head: int, events: Sequence[IndexedEvent]
+async def append_events[Row](
+    conn: AsyncConnection[Row], agent_id: int, head: int, events: Sequence[IndexedEvent]
 ) -> int:
     if not events:
         return head
@@ -162,8 +163,8 @@ async def append_events(
     return head
 
 
-async def _require_same_scope(
-    conn: AsyncConnection, agent_id: int, bindings: set[_BindingScope]
+async def _require_same_scope[Row](
+    conn: AsyncConnection[Row], agent_id: int, bindings: set[_BindingScope]
 ) -> None:
     matches = await aquery_all(
         conn,
@@ -175,7 +176,9 @@ async def _require_same_scope(
         raise TimelineConflictError("A record binding belongs to another source scope")
 
 
-async def _insert_event_batch(conn: AsyncConnection, rows: list[tuple[object, ...]]) -> None:
+async def _insert_event_batch[Row](
+    conn: AsyncConnection[Row], rows: list[tuple[object, ...]]
+) -> None:
     values = sql.SQL("({})").format(sql.SQL(",").join([sql.Placeholder()] * len(rows[0])))
     _ = await conn.execute(
         sql.SQL(
@@ -192,8 +195,8 @@ async def _insert_event_batch(conn: AsyncConnection, rows: list[tuple[object, ..
     )
 
 
-async def _register_effects(
-    conn: AsyncConnection, agent_id: int, kind: EffectKind, intents: tuple[EffectIntent, ...]
+async def _register_effects[Row](
+    conn: AsyncConnection[Row], agent_id: int, kind: EffectKind, intents: tuple[EffectIntent, ...]
 ) -> None:
     await conn.execute(
         "INSERT INTO agent_runtime_effect_cursors (agent_id, kind) VALUES (%s,%s) ON CONFLICT DO NOTHING",
@@ -212,13 +215,13 @@ async def _register_effects(
         key = key_bytes(effect.source_key) if effect.source_key is not None else None
         mode = effect.delivery_mode.value if effect.delivery_mode is not None else None
         identity = (effect.receipt_ref, bytes.fromhex(effect.receipt_digest), key, mode)
-        existing = await (
-            await conn.execute(
+        async with conn.cursor(row_factory=tuple_row) as cur:
+            await cur.execute(
                 "SELECT receipt_ref,receipt_digest,source_key,delivery_mode FROM agent_runtime_effects "
                 "WHERE agent_id=%s AND kind=%s AND business_key=%s",
                 (agent_id, kind.value, effect.business_key),
             )
-        ).fetchone()
+            existing = await cur.fetchone()
         if existing is not None:
             if tuple(existing) != identity:
                 raise TimelineConflictError("An effect key has different sealed semantics")
@@ -271,6 +274,17 @@ class PendingEffect:
     receipt_digest: bytes
     source_key: bytes | None
     delivery_mode: str | None
+
+
+async def mark_publication_missing_evidence(
+    conn: AsyncConnection, agent_id: int, effect: PendingEffect
+) -> None:
+    await conn.execute(
+        "UPDATE agent_runtime_effects SET state='missing_evidence' "
+        "WHERE agent_id=%s AND kind='publication' AND effect_no=%s "
+        "AND receipt_digest=%s AND state='pending'",
+        (agent_id, effect.effect_no, effect.receipt_digest),
+    )
 
 
 async def acknowledge(

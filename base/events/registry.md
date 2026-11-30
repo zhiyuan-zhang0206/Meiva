@@ -398,6 +398,8 @@ same origin as persistent events but uses an independent schema.
 | `question_resolved` | ✓ |
 | `reasoning_delta` | — |
 | `reasoning_start` | — |
+| `timeline_draft` | — |
+| `timeline_head` | — |
 | `timeline_snapshot` | — |
 | `to_user_changed` | ✓ |
 | `token_usage` | — |

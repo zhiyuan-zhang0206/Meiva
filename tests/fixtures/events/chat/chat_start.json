@@ -2,5 +2,8 @@
   "agent_id": 7,
   "role": "chat_start",
   "item_id": "5.0",
-  "non_human_wake": false
+  "non_human_wake": false,
+  "explicit_visibility": false,
+  "delivery_mode": null,
+  "source_message_id": null
 }

@@ -66,6 +66,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
+from base.lm.harness import BridgeEvent
 from base.lm.harness.engine import TurnEngine
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.turn_identity import HostedTurnResources, NativeTurn
@@ -193,6 +194,8 @@ class MeivaContext:
     points assert non-None. `emit()` is non-blocking, so a slow central Redis
     degrades the live view instead of stalling the agent's control flow (the
     exec poll loop that watches cancel/deadline, the llm stream loop)."""
+
+    observe_external_timeline: Callable[[BridgeEvent, str | None], Awaitable[None]] | None = None
 
     ops_pool: AsyncConnectionPool | None = None
     """Pool for all kernel-side transactional SQL (claim_inbound_batch /

@@ -1,11 +1,11 @@
-exports = ["host_recovery.py", "files.py", "locators.py", "model.py", "owner.py", "scanner.py", "store.py", "tests"]
+exports = ["files.py", "host_recovery.py", "locators.py", "model.py", "owner.py", "scanner.py", "store.py", "tests", "timeline.py"]
 
 [purity]
 "__init__.py" = "strict"
 
 [uses]
 "effects.py" = ["catalog.py", "files.py", "model.py"]
-"host_recovery.py" = ["effects.py", "files.py", "launches.py", "owner.py", "scanner.py", "store.py"]
+"host_recovery.py" = ["effects.py", "files.py", "launches.py", "owner.py", "scanner.py", "store.py", "timeline.py"]
 "launches.py" = ["catalog.py", "files.py", "locators.py", "model.py", "store.py"]
 "catalog.py" = ["files.py", "model.py"]
 "ledger.py" = ["model.py"]
@@ -16,3 +16,4 @@ exports = ["host_recovery.py", "files.py", "locators.py", "model.py", "owner.py"
 "sidecars.py" = ["files.py"]
 "store.py" = ["catalog.py", "files.py", "ledger.py", "model.py"]
 "tests" = ["scanner.py", "store.py", "files.py", "import_proof.py", "locators.py", "model.py", "sidecars.py"]
+"timeline.py" = ["model.py"]

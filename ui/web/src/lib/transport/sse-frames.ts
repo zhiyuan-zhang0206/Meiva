@@ -1,3 +1,4 @@
+import type { TimelineSignal } from "../contracts/types";
 import type { SystemEvent } from "../contracts/types";
 
 const MAX_PARSE_FAILURES = 3;
@@ -21,10 +22,6 @@ function isSystemEventObject(item: unknown): item is SystemEvent {
   return typeof item === "object" && item !== null;
 }
 
-function asSingleSystemEvent(_item: unknown): _item is SystemEvent {
-  return true;
-}
-
 export function classifySystemFrame(raw: string): SystemFrame {
   let parsed: unknown;
   try {
@@ -44,7 +41,7 @@ export function classifySystemFrame(raw: string): SystemFrame {
   if (isHeartbeatPayload(parsed)) {
     return { kind: "heartbeat" };
   }
-  return { kind: "events", events: asSingleSystemEvent(parsed) ? [parsed] : [] };
+  return { kind: "events", events: isSystemEventObject(parsed) ? [parsed] : [] };
 }
 
 export function selectedAgentEvents(events: SystemEvent[], activeId: number | null): SystemEvent[] {
@@ -55,4 +52,33 @@ export function selectedAgentEvents(events: SystemEvent[], activeId: number | nu
 export function nextParseFailures(failures: number): { failures: number; reopen: boolean } {
   const next = failures + 1;
   return next >= MAX_PARSE_FAILURES ? { failures: 0, reopen: true } : { failures: next, reopen: false };
+}
+
+function isSequence(value: unknown): value is string {
+  return typeof value === "string" && /^(0|[1-9][0-9]{0,18})$/.test(value)
+    && BigInt(value) <= BigInt("9223372036854775807");
+}
+
+export function readTimelineSignal(value: unknown): TimelineSignal | null {
+  if (typeof value !== "object" || value === null || !("role" in value) || !("agent_id" in value)) return null;
+  const { agent_id } = value;
+  if (typeof agent_id !== "number" || !Number.isSafeInteger(agent_id) || agent_id <= 0) return null;
+  if (value.role === "timeline_head" && "head_seq" in value && isSequence(value.head_seq)
+      && "freshness" in value && (value.freshness === "fresh" || value.freshness === "stale")) {
+    return { role: value.role, agent_id, head_seq: value.head_seq, freshness: value.freshness };
+  }
+  if (value.role === "timeline_draft" && "epoch" in value && typeof value.epoch === "number"
+      && "context_id" in value && typeof value.context_id === "string"
+      && "turn_id" in value && typeof value.turn_id === "string"
+      && "block_id" in value && (value.block_id === null || typeof value.block_id === "string")
+      && "delta_seq" in value && isSequence(value.delta_seq) && value.delta_seq !== "0"
+      && "op" in value && (value.op === "append" || value.op === "clear")
+      && "text" in value && typeof value.text === "string") {
+    return {
+      role: value.role, agent_id, epoch: value.epoch, context_id: value.context_id,
+      turn_id: value.turn_id, block_id: value.block_id, delta_seq: value.delta_seq,
+      op: value.op, text: value.text,
+    };
+  }
+  return null;
 }

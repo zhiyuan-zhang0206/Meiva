@@ -121,13 +121,14 @@ class SessionStore:
         *,
         admitted: Collection[str],
         now: datetime,
+        fresh: bool = False,
     ) -> bool:
         """Whether a session carries an `admitted` mint, exists, is unrevoked and
         has not expired. A mint no longer admitted is refused before the cache and
         the database are consulted."""
         if not session_id or session_mint(session_id) not in admitted:
             return False
-        cached = self._cache.get(session_id)
+        cached = None if fresh else self._cache.get(session_id)
         if cached is not None:
             cache_deadline, expires_at = cached
             if now < cache_deadline and now < expires_at:
@@ -150,6 +151,9 @@ class SessionStore:
         expires_at = row.expires_at
         if row.revoked_at is not None or expires_at <= now:
             return False
+
+        if fresh:
+            return True
 
         self._cache[session_id] = (min(now + _CACHE_TTL, expires_at), expires_at)
         with suppress(KeyError):

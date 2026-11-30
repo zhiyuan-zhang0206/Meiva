@@ -37,7 +37,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 from typing import Any, cast
 
@@ -601,7 +601,7 @@ def agent_host_proc(
     gateway_proc: str,
     pty_sessions_proc: None,
     agent_host_health_reservation: PortReservation,
-) -> Iterator[None]:
+) -> Iterator[Callable[[], None]]:
     """Run the local agent host with this test's model and machine identity."""
     cmd = [
         sys.executable,
@@ -622,20 +622,22 @@ def agent_host_proc(
     env["MEIVA_AGENT_HOST_HEALTH_PORT"] = str(agent_host_health_port)
     log_path = _LOG_DIR / f"agent-host-{_E2E_SUFFIX}.log"
     agent_host_health_reservation.release()
-    with managed_proc(cmd, env=env, label="agent-host", log_path=str(log_path)) as proc:
-        try:
-            wait_for_port(
-                "127.0.0.1", agent_host_health_port, timeout=30.0, process=proc, label="agent-host"
+    with contextlib.ExitStack() as running:
+
+        def restart_host() -> None:
+            running.close()
+            proc = running.enter_context(
+                managed_proc(cmd, env=env, label="agent-host", log_path=str(log_path))
             )
-        except RuntimeError as e:
-            code = proc.poll()
-            state = f"exited with code {code}" if code is not None else "still running"
-            raise RuntimeError(
-                f"{e}; agent-host daemon {state}; log tail:\n{proc_log_tail(str(log_path))}"
-            ) from e
-        # Direct-process fixture gate: this suite does not prove root custody.
-        Path(gateway_proc).write_text("ready\n")
-        yield
+            try:
+                wait_for_port("127.0.0.1", agent_host_health_port, process=proc, label="agent-host")
+            except RuntimeError as e:
+                raise RuntimeError(f"{e}\n{proc_log_tail(str(log_path))}") from e
+            # Direct-process fixture gate: this suite does not prove root custody.
+            Path(gateway_proc).write_text("ready\n")
+
+        restart_host()
+        yield restart_host
 
 
 @pytest.fixture
@@ -687,7 +689,7 @@ def ops_proc(gateway_proc: str, agent_host_health_reservation: PortReservation) 
 
 
 @pytest.fixture
-def spawned_agent(ops_proc: None, agent_host_proc: None, truncated_db: None) -> Iterator[int]:
+def spawned_agent(ops_proc: None, agent_host_proc: object, truncated_db: None) -> Iterator[int]:
     """Allocate an idle agent via the gateway; the host runs it when work arrives."""
     resp = post_spawn(GATEWAY_URL, {"spawner": "user"}, timeout=30.0)
     resp.raise_for_status()

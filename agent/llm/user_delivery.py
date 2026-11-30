@@ -13,6 +13,7 @@ from base.agents.incarnation.write_lease import runtime_write_is_current_sync
 from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.reply_intent import SDK_DELIVERY_RULE
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.agents.runtime_events.reader import reference_delivery_active
 from base.agents.to_user.delivery.store import (
     DeliveryConflictError,
     latest_decision,
@@ -82,6 +83,8 @@ async def capture_keyed_items(
         inserted = False
         with ctx.require_db().connect() as conn:
             if incarnation is not None and not runtime_write_is_current_sync(conn, incarnation):
+                return False
+            if incarnation is not None and reference_delivery_active(conn, agent_id):
                 return False
             for key, item in visible:
                 try:

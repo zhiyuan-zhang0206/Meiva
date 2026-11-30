@@ -46,6 +46,7 @@ from pydantic import (
     model_serializer,
 )
 
+from base.api_contracts.runtime_event import AgentId, ConfirmedSeq, Epoch, OpaqueId, Seq
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -406,6 +407,28 @@ class TimelineSnapshot(_Base):
         return data
 
 
+class TimelineHead(_Base):
+    role: Literal["timeline_head"] = "timeline_head"
+    agent_id: AgentId
+    head_seq: Seq
+    freshness: Literal["fresh", "stale"]
+
+
+class TimelineDraft(_Base):
+    role: Literal["timeline_draft"] = "timeline_draft"
+    agent_id: AgentId
+    epoch: Epoch
+    context_id: OpaqueId
+    turn_id: OpaqueId
+    block_id: OpaqueId | None
+    delta_seq: ConfirmedSeq
+    op: Literal["append", "clear"]
+    text: Annotated[str, Field(max_length=16384)]
+
+
+TimelineSignal = TimelineHead | TimelineDraft
+
+
 class InboundCommitted(_Base):
     """The claim node envelope-wrapped a chat inbound into a
     HumanMessage and wrote into LangGraph state.messages; publishes
@@ -545,6 +568,8 @@ Event = Annotated[
     | LLMKeepalive
     | LLMDone
     | TimelineSnapshot
+    | TimelineHead
+    | TimelineDraft
     | AgentSpawned
     | AgentUpdated
     | QuestionAsked
@@ -584,6 +609,8 @@ ROLE_CLASSES: tuple[tuple[type[Event], bool], ...] = (
     (LLMKeepalive, False),
     (LLMDone, False),
     (TimelineSnapshot, False),
+    (TimelineHead, False),
+    (TimelineDraft, False),
     (AgentSpawned, True),
     (AgentUpdated, True),
     (QuestionAsked, True),

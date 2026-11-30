@@ -58,6 +58,7 @@ function isShareMessage(raw: unknown): raw is Message {
 }
 
 export interface SseShareConfig {
+  timeline?: boolean;
   readonly base: string;
   readonly merged: ReadonlySet<SseChannel>;
   readonly solo: boolean;
@@ -117,7 +118,7 @@ export class ProfileSseTransport {
   ) {
     this.tabId = env.newTabId();
     this.timers = env.timers ?? defaultTimers;
-    const channel = config.solo ? null : (env.openChannel?.(NAME) ?? null);
+    const channel = config.solo ? null : (env.openChannel?.(this.profileName) ?? null);
     if (channel) {
       channel.onmessage = (event: MessageEvent<unknown>) => this.receive(event.data);
     }
@@ -202,7 +203,7 @@ export class ProfileSseTransport {
     this.pendingLock = controller;
     const locks = this.env.locks;
     if (locks === null) throw new Error("shared SSE lock manager missing");
-    void locks.request(NAME, { mode: "exclusive", signal: controller.signal }, () => {
+    void locks.request(this.profileName, { mode: "exclusive", signal: controller.signal }, () => {
       if (!this.participating) return Promise.resolve();
       this.leader = true;
       this.currentLeader = this.tabId;
@@ -349,8 +350,12 @@ export class ProfileSseTransport {
     this.openSource("merged", this.mergedUrl(this.detailUnion));
   }
 
+  private get profileName(): string {
+    return this.config.timeline ? `${NAME}-timeline-v2` : NAME;
+  }
+
   private mergedUrl(union: string): string {
-    return mergedStreamUrl(this.config.base, this.config.merged, union);
+    return mergedStreamUrl(this.config.base, this.config.merged, union, this.config.timeline);
   }
 
   private stopLeader(): void {

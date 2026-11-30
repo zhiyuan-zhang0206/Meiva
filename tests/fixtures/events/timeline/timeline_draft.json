@@ -1,0 +1,11 @@
+{
+  "agent_id": 7,
+  "role": "timeline_draft",
+  "epoch": 0,
+  "context_id": "context",
+  "turn_id": "turn",
+  "block_id": "block",
+  "delta_seq": "1",
+  "op": "append",
+  "text": "draft"
+}

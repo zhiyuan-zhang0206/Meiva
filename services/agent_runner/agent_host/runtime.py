@@ -25,6 +25,7 @@ from base.agents.context.browser_identity import BrowserAuthority
 from base.agents.inbox.harness_notice import insert_harness_notice
 from base.agents.model.birth_config import uses_harness_model_selection
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Clock
 from base.db import Database
 from base.events.live.bus import EventBus
@@ -140,6 +141,7 @@ class HostPolicy:
     workspace_hygiene: WorkspaceHygienePolicy = field(default_factory=WorkspaceHygienePolicy)
     personal_dream: PersonalDreamPolicy = field(default_factory=PersonalDreamPolicy)
     harness_otlp: HarnessOtlp | None = None
+    user_delivery_mode: UserDeliveryMode = UserDeliveryMode.SDK
 
     def resolve_slices(
         self,

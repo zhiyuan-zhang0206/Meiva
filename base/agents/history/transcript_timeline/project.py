@@ -58,6 +58,7 @@ class Projected:
     turns_closed: int
     opened_turns: frozenset[str]
     turn_start: int | None
+    closed_turn_ids: tuple[str, ...] = ()
 
 
 class RecordProjector:
@@ -124,6 +125,7 @@ class RecordProjector:
             turns_closed=len(projection.turns_closed),
             opened_turns=frozenset(observed.turn for observed in projection.turns_observed),
             turn_start=_turn_start(every),
+            closed_turn_ids=tuple(closed.turn for closed in projection.turns_closed),
         )
 
     # meiva:note

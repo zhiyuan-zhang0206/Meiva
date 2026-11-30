@@ -8,6 +8,7 @@ from psycopg import OperationalError
 from psycopg_pool import PoolTimeout
 
 from agent.runtime.native.seal import (
+    NATIVE_TIMELINE_TURN,
     with_final_checkpoint_writes,
 )
 from agent.runtime.native_contract import NativeStopAuthority
@@ -43,7 +44,12 @@ async def bind_native_turn(
     scope.native_turn.deliver_stop = deliver_stop or scope.native_turn.accept_stop
     # meiva:link services/docs/agent_runner_side/checkpoint-writes.md
     return (
-        native_checkpoint_config(config),
+        native_checkpoint_config(
+            {
+                **config,
+                "configurable": {**config.get("configurable", {}), NATIVE_TIMELINE_TURN: number},
+            }
+        ),
         {**input_update, NATIVE_CHECKPOINT_CHANNEL: None},
     )
 

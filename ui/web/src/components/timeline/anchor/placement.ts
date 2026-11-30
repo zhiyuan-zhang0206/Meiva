@@ -54,6 +54,7 @@ export interface PlacementInputs {
 export interface PlacementEffects {
   place: (anchor: ViewAnchor, options?: { smooth?: boolean }) => void;
   loadOlder: () => void;
+  loadAround?: (locator: string) => boolean;
   cancelOlder: () => void;
   // meiva:note
   // A reload bookmark that can never land is dropped, so the next reload opens on the tail.
@@ -279,6 +280,11 @@ export class PlacementMachine {
     const baseline = search?.baseline ?? oldest;
     const prepended = baseline === null ? 0 : Math.max(0, inputs.items.findIndex((item) => item.item_id === baseline));
     const usedForDelivery = goal.kind === "first" ? inputs.reveal.olderPages ?? 0 : 0;
+    const locator = goal.kind === "row" ? goal.place.identity.locator : undefined;
+    if (pages === 0 && oldest !== null && locator && effects.loadAround?.(locator)) {
+      this.goal = { ...goal, search: { pages: 1, requested: oldest, baseline: oldest, sawLoading: false } };
+      return false;
+    }
     const budget = pages + usedForDelivery < this.bounds.maxPages && prepended < this.bounds.maxItems;
     if (!budget || !inputs.hasMoreOlder || !inputs.canLoadOlder || oldest === null || baseline === null) return giveUp();
     this.goal = { ...goal, search: { pages: pages + 1, requested: oldest, baseline, sawLoading: false } };

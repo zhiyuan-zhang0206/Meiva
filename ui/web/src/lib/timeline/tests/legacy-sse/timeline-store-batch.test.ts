@@ -1,8 +1,8 @@
 import { act } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useTimelineStore } from "../timeline-store";
-import type { BackendTimelineItem, SystemEvent } from "../../contracts/types";
+import { useTimelineStore } from "../../timeline-store";
+import type { BackendTimelineItem, SystemEvent } from "../../../contracts/types";
 
 let idCounter = 0;
 function item(overrides: Partial<BackendTimelineItem>): BackendTimelineItem {

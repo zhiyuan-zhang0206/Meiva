@@ -1,7 +1,8 @@
-exports = ["image-dimensions-cache.ts", "reveal", "timeline-store.ts", "timeline-width.ts", "timeline.ts", "use-timeline.ts"]
+exports = ["image-dimensions-cache.ts", "reveal", "timeline-store.ts", "timeline-width.ts", "timeline.ts", "use-runtime-timeline.ts", "use-timeline.ts"]
 
 [uses]
-"tests" = ["timeline-plan.ts", "timeline-store.ts", "timeline.ts", "use-timeline.ts"]
+"use-runtime-timeline.ts" = ["runtime-timeline-store.ts", "use-timeline.ts"]
+"tests" = ["runtime-timeline-store.ts", "timeline-plan.ts", "timeline-store.ts", "timeline.ts", "use-runtime-timeline.ts", "use-timeline.ts"]
 "epoch-cursor.test.ts" = ["timeline-plan.ts", "timeline-store-events.ts"]
 "record-offset-ids.test.ts" = ["timeline-store-events.ts"]
 "timeline-scenarios.test.ts" = ["timeline.ts"]

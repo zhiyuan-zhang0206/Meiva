@@ -10,10 +10,10 @@ export function mergedChannels(merged: ReadonlySet<SseChannel>): readonly SseCha
   return MERGED_ORDER.filter((ch) => merged.has(ch));
 }
 
-export function mergedStreamUrl(base: string, merged: ReadonlySet<SseChannel>, union: string): string {
+export function mergedStreamUrl(base: string, merged: ReadonlySet<SseChannel>, union: string, timeline = false): string {
   const channels = mergedChannels(merged).map((ch) => WIRE_CHANNEL[ch]).join(",");
   const agents = merged.has("systemAll") ? `&agents=${union === "" ? "0" : union}` : "";
-  return `${base}/api/stream?channels=${channels}${agents}`;
+  return `${base}/api/stream?channels=${channels}${agents}${timeline ? "&timeline=2" : ""}`;
 }
 
 export function detailUnion(interests: Iterable<{ activeId: number | null }>): string {

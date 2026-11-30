@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
@@ -84,6 +84,7 @@ from services.agent_runner.agent_host.runtime import (
     refresh_cached_runtime,
     resident_incarnation,
 )
+from services.agent_runner.agent_host.runtime_timeline import active_scope
 from services.agent_runner.agent_host.scheduling.admission import AdmissionAttempts, TurnAdmission
 from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
 from services.agent_runner.agent_host.scheduling.record_recovery.host_recovery import (
@@ -97,6 +98,7 @@ from services.agent_runner.agent_host.settlement import (
     close_hosted_turn,
     wait_shielded_task,
 )
+from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts, NativeDrafts
 
 
 class AgentHost:
@@ -121,6 +123,7 @@ class AgentHost:
         handoff_stamping: TimestampSource,
         clients: ClientSet | None = None,
         usage_receipts: ScheduledUsageReceipt | None = None,
+        publish_timeline_head: Callable[[int, int], Awaitable[None]] | None = None,
         extensions: ExtensionRegistry = EMPTY,
         commands: CommandCatalog | None = None,
         plugin_configs: Mapping[str, BaseModel] | None = None,
@@ -132,6 +135,7 @@ class AgentHost:
         self._db = db
         self._catalog = catalog
         self._usage_receipts = usage_receipts
+        self._publish_timeline_head = publish_timeline_head
         self._policy = policy
         self._cache_monotonic = policy.clock_factory().timers.monotonic
         self._handoff_stamping = handoff_stamping
@@ -161,6 +165,8 @@ class AgentHost:
             environ=policy.harness_environ,
             machine=self._machine,
             rng=policy.rng,
+            delivery_mode=policy.user_delivery_mode,
+            publish_head=publish_timeline_head,
         )
         self._registrations = RegistrationStore(harness_registrations_dir(home=home))
         self._sessions = HarnessSessions(
@@ -572,6 +578,16 @@ class AgentHost:
                 )
         await self._sessions.aclose()
 
+    async def _timeline_drafts(
+        self, incarnation: RuntimeIncarnation, resources: HostedTurnResources | None
+    ) -> NativeDrafts | None:
+        lease = incarnation.write_lease
+        if resources is None or lease is None or lease.harness != "meiva":
+            return None
+        async with self._control_pool.connection() as conn:
+            scope = await active_scope(conn, incarnation.agent_id, self._policy.user_delivery_mode)
+        return NativeDrafts(scope, lease, resources) if scope is not None else None
+
     async def _drive_turns(
         self,
         agent_id: int,
@@ -586,6 +602,18 @@ class AgentHost:
             self._bus.channel,
             agent_id=agent_id,
             auth_retry=self._bus.auth_retry,
+            live_companion=await self._timeline_drafts(incarnation, resources),
+        )
+        external_drafts = (
+            ExternalDrafts(
+                self._control_pool,
+                incarnation,
+                self._policy.user_delivery_mode,
+                event_publisher.emit,
+                self._publish_timeline_head,
+            )
+            if runtime.harness is not Harness.MEIVA
+            else None
         )
         ctx = MeivaContext(
             machine=self._machine_identity,
@@ -595,6 +623,7 @@ class AgentHost:
             usage_receipts=self._usage_receipts,
             provider_keys=self._policy.provider_keys,
             event_publisher=event_publisher,
+            observe_external_timeline=external_drafts.observe if external_drafts else None,
             db=self._db,
             clock_factory=self._policy.clock_factory,
             meiva_home=self._home,
@@ -646,6 +675,8 @@ class AgentHost:
                 ),
             )
         await self._record_recovery.after_turn(incarnation)
+        if external_drafts is not None:
+            await external_drafts.finish()
         return outcome
 
     async def _get_native_factory(self) -> NativeSessionFactory:

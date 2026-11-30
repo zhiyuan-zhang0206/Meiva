@@ -1,11 +1,12 @@
 exports = ["daemon.py", "host.py", "host_beat.py", "invocation", "lifecycle", "runtime.py", "settlement.py", "tests"]
 
 [uses]
+"timeline" = ["runtime_timeline.py"]
 "scheduling" = ["runtime_timeline.py"]
-"daemon.py" = ["dispatcher.py", "exec_memory_guard.py", "health_routes.py", "host.py", "host_beat.py", "lifecycle", "pools.py", "process_shutdown.py", "stdout_log.py"]
+"daemon.py" = ["dispatcher.py", "exec_memory_guard.py", "health_routes.py", "host.py", "host_beat.py", "lifecycle", "pools.py", "process_shutdown.py", "runtime_timeline.py", "timeline", "stdout_log.py"]
 "dispatcher.py" = ["scheduling"]
 "health_routes.py" = ["dispatcher.py", "host.py", "runtime.py"]
-"host.py" = ["dispatcher.py", "invocation", "lifecycle", "runtime.py", "scheduling", "settlement.py"]
+"host.py" = ["dispatcher.py", "invocation", "lifecycle", "runtime.py", "runtime_timeline.py", "scheduling", "settlement.py", "timeline"]
 "host_beat.py" = ["dispatcher.py", "host.py"]
 "invocation" = ["__init__.py", "db_recovery.py", "lifecycle"]
 "lifecycle" = ["__init__.py", "pools.py", "runtime.py"]
@@ -13,7 +14,7 @@ exports = ["daemon.py", "host.py", "host_beat.py", "invocation", "lifecycle", "r
 "recovery" = ["host.py", "tests"]
 "runtime.py" = ["__init__.py", "scheduling"]
 "settlement.py" = ["runtime.py"]
-"tests" = ["daemon.py", "dispatcher.py", "exec_memory_guard.py", "health_routes.py", "host.py", "host_beat.py", "invocation", "lifecycle", "pools.py", "runtime.py", "runtime_timeline.py", "scheduling", "settlement.py", "stdout_log.py"]
+"tests" = ["daemon.py", "dispatcher.py", "exec_memory_guard.py", "health_routes.py", "host.py", "host_beat.py", "invocation", "lifecycle", "pools.py", "runtime.py", "runtime_timeline.py", "scheduling", "settlement.py", "stdout_log.py", "timeline"]
 
 [purity]
 "__init__.py" = "strict"

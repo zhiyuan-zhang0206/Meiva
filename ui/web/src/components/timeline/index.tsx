@@ -59,6 +59,8 @@ interface Props {
   streamingCode?: boolean;
 
   turnActive?: boolean;
+  runtimeCoordinates?: boolean;
+  onLoadAround?: (seq: string) => void;
 
   // meiva:note
   // Page-clock fallback anchor when a live work block or pending activity window has no
@@ -102,6 +104,8 @@ export const TimelineView = memo(function TimelineView({
   viewportObserverFactory,
   streamingCode = false,
   turnActive = false,
+  runtimeCoordinates = false,
+  onLoadAround,
   lastEventAt = 0,
   hasMoreOlder = false,
   loadingOlder = false,
@@ -248,8 +252,9 @@ export const TimelineView = memo(function TimelineView({
     loading,
     hasMoreOlder,
     loadingOlder,
-    currentEpoch,
+    currentEpoch: runtimeCoordinates ? null : currentEpoch,
     onLoadOlder,
+    onLoadAround,
     onCancelBackgroundLoadOlder,
     reveal,
     openingShown,
@@ -402,7 +407,7 @@ export const TimelineView = memo(function TimelineView({
   }, [controls]);
 
   const navigateQuote = useCallback((quote: Quote) => {
-    if (!quote.source_message_id && quote.source_inbound_id == null) {
+    if (!quote.source_seq && !quote.source_message_id && quote.source_inbound_id == null) {
       setQuoteStatus(t("quoteUnavailable"));
       return;
     }
@@ -414,7 +419,8 @@ export const TimelineView = memo(function TimelineView({
     const { quote, pages } = quoteRequest;
     const item = canonicalItems.find((candidate) =>
       quote.source_agent_id === Number(threadKey) &&
-      (quote.source_message_id ? candidate.source_message_id === quote.source_message_id :
+      (quote.source_seq ? candidate.runtimeSeq === quote.source_seq && candidate.item_id === quote.source_item_id :
+        quote.source_message_id ? candidate.source_message_id === quote.source_message_id :
         quote.source_inbound_id != null && (candidate.source_inbound_id ?? candidate.inbound_id) === quote.source_inbound_id) &&
       (quote.source_block_idx == null || candidate.source_block_idx === quote.source_block_idx));
     if (item) {
@@ -424,6 +430,9 @@ export const TimelineView = memo(function TimelineView({
       setQuoteTarget((previous) => ({ itemId: item.item_id, token: (previous?.token ?? 0) + 1 }));
       placement.request({ kind: "row", row: { itemId: item.item_id, rank: rankOf(item, compactBuffer) }, offset: READING_TOP_PX, clearTurnHeader: true });
       setQuoteRequest(null);
+    } else if (!loadingOlder && quote.source_seq && onLoadAround && pages === 0) {
+      setQuoteRequest({ quote, pages: pages + 1 });
+      onLoadAround(quote.source_seq);
     } else if (!loadingOlder && hasMoreOlder && onLoadOlder && pages < 3) {
       setQuoteRequest({ quote, pages: pages + 1 });
       onLoadOlder("reader");
@@ -431,7 +440,7 @@ export const TimelineView = memo(function TimelineView({
       setQuoteStatus(t("quoteUnavailable"));
       setQuoteRequest(null);
     }
-  }, [quoteRequest, canonicalItems, compactBuffer, threadKey, groupEntries, placement, toggleTurn, toggleExpanded, loadingOlder, hasMoreOlder, onLoadOlder, t]);
+  }, [quoteRequest, canonicalItems, compactBuffer, threadKey, groupEntries, placement, toggleTurn, toggleExpanded, loadingOlder, hasMoreOlder, onLoadOlder, onLoadAround, t]);
 
   const [announcedTurnActive, setAnnouncedTurnActive] = useState(turnActive);
   const [turnAnnouncement, setTurnAnnouncement] = useState<string | null>(null);

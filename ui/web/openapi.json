@@ -1554,7 +1554,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AgentMessageIn"
+                "$ref": "#/components/schemas/GatewayMessageIn"
               }
             }
           }
@@ -1749,7 +1749,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AgentMessageIn"
+                "$ref": "#/components/schemas/GatewayMessageIn"
               }
             }
           }
@@ -2596,6 +2596,74 @@
                 }
               ],
               "title": "After Seq"
+            }
+          },
+          {
+            "name": "through_seq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,18})$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Through Seq"
+            }
+          },
+          {
+            "name": "before_seq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,18})$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Seq"
+            }
+          },
+          {
+            "name": "around_seq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,18})$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Around Seq"
+            }
+          },
+          {
+            "name": "fence_after_seq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,18})$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fence After Seq"
             }
           },
           {
@@ -4518,6 +4586,16 @@
             "schema": {
               "type": "integer",
               "title": "Agent Id"
+            }
+          },
+          {
+            "name": "include_timeline",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Include Timeline"
             }
           }
         ],
@@ -6466,6 +6544,23 @@
                 }
               ],
               "title": "Channels"
+            }
+          },
+          {
+            "name": "timeline",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "2",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Timeline"
             }
           }
         ],
@@ -8906,42 +9001,6 @@
         ],
         "title": "AgentMessageEnqueued",
         "description": "POST /messages receipt — durable inbound id plus current agent status.\n\nSame-key retries return the same `inbound_id`; `status` may be recomputed\nbecause auto-resurrection can advance while the client reconciles."
-      },
-      "AgentMessageIn": {
-        "properties": {
-          "content": {
-            "type": "string",
-            "minLength": 1,
-            "title": "Content"
-          },
-          "source": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Source"
-          },
-          "completion_notice": {
-            "type": "boolean",
-            "title": "Completion Notice",
-            "default": false
-          },
-          "quote": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Quote"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "type": "object",
-        "required": [
-          "content",
-          "source"
-        ],
-        "title": "AgentMessageIn"
       },
       "AgentMessagesResponse": {
         "properties": {
@@ -11979,6 +12038,52 @@
         "title": "FleetGraphResponse",
         "description": "GET /api/fleet/graph response.\n\n`snapshot_at` records when the graph snapshot was produced; a response served from the short poll cache keeps\nthat timestamp so clients can show its age."
       },
+      "GatewayMessageIn": {
+        "properties": {
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Content"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Source"
+          },
+          "completion_notice": {
+            "type": "boolean",
+            "title": "Completion Notice",
+            "default": false
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Quote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quote_v2": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuoteV2"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "content",
+          "source"
+        ],
+        "title": "GatewayMessageIn"
+      },
       "GuideDraftRequest": {
         "properties": {
           "nl": {
@@ -14753,6 +14858,18 @@
             "maxLength": 4000,
             "minLength": 1,
             "title": "Text"
+          },
+          "source_seq": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Seq"
           }
         },
         "additionalProperties": false,
@@ -14764,6 +14881,40 @@
           "text"
         ],
         "title": "Quote"
+      },
+      "QuoteV2": {
+        "properties": {
+          "source_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$",
+            "title": "Source Key"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seq"
+          },
+          "selection": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Selection"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_key",
+          "selection"
+        ],
+        "title": "QuoteV2"
       },
       "ReadingWindow": {
         "properties": {
@@ -19014,10 +19165,91 @@
             "pattern": "^(0|[1-9][0-9]{0,18})$",
             "title": "Scanned Through"
           },
+          "active_epoch": {
+            "type": "integer",
+            "title": "Active Epoch"
+          },
+          "active_context_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Active Context Id"
+          },
+          "active_turn_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Turn Id"
+          },
+          "phase": {
+            "type": "string",
+            "title": "Phase"
+          },
+          "older_before_seq": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Older Before Seq"
+          },
+          "fence": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,128}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Fence"
+          },
+          "fence_after_seq": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fence After Seq"
+          },
           "reset_window": {
             "type": "boolean",
             "title": "Reset Window",
             "default": false
+          },
+          "quote_eligible": {
+            "items": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,18})$"
+            },
+            "type": "array",
+            "title": "Quote Eligible"
+          },
+          "rendered": {
+            "patternProperties": {
+              "^(0|[1-9][0-9]{0,18})$": {
+                "$ref": "#/components/schemas/TimelineItem"
+              }
+            },
+            "type": "object",
+            "title": "Rendered"
           },
           "items": {
             "items": {
@@ -19032,6 +19264,15 @@
           "head_seq",
           "retention_floor",
           "scanned_through",
+          "active_epoch",
+          "active_context_id",
+          "active_turn_id",
+          "phase",
+          "older_before_seq",
+          "fence",
+          "fence_after_seq",
+          "quote_eligible",
+          "rendered",
           "items"
         ],
         "title": "TimelinePage"
@@ -19622,6 +19863,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Quote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quote_v2": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuoteV2"
               },
               {
                 "type": "null"
