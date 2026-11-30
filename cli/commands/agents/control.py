@@ -582,6 +582,7 @@ def cmd_agents_transfer(
     agent_id: int,
     *,
     to_machine: str,
+    operation_key: str,
     source: str | None = None,
     message: str | None = None,
     at: str | None = None,
@@ -593,6 +594,7 @@ def cmd_agents_transfer(
         raise ValueError("to_machine cannot be empty")
     payload: dict[str, object] = {
         "to_machine": cleaned_machine,
+        "operation_key": operation_key,
         **_explicit_caller(source),
         **({"message": message} if message is not None else {}),
     }

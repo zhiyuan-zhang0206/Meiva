@@ -2,7 +2,7 @@ exports = ["corpse_reap.py", "hosted.py", "inbound.py", "tests"]
 
 [uses]
 "corpse_reap.py" = ["audit_payloads.py", "lifecycle_plan.py"]
-"hosted.py" = ["audit_payloads.py", "lifecycle_plan.py"]
+"hosted.py" = ["audit_payloads.py", "lifecycle_plan.py", "transfer_admission.py"]
 "inbound.py" = ["lifecycle_plan.py"]
 "tests" = ["audit_payloads.py", "corpse_reap.py", "hosted.py", "lifecycle_plan.py"]
 
@@ -14,3 +14,4 @@ exports = ["corpse_reap.py", "hosted.py", "inbound.py", "tests"]
 "hosted.py" = { mode = "off", why = "the shell that runs the hosted-runtime lifecycle against Postgres: it admits a turn, settles a running row, stamps a turn's fatal marker and applies a claimed restart or terminate command, each in one transaction, then writes the audit rows and emits their events; what to do is decided in lifecycle_plan.py and audit_payloads.py" }
 "inbound.py" = { mode = "off", why = "the shell that takes an agent's runtime row lock for an inbound queue mutation and refuses when the caller no longer owns the row; whether the row is owned is decided by lifecycle_plan.owns_inbound_row" }
 "lifecycle_plan.py" = "strict"
+"transfer_admission.py" = { mode = "off", why = "validates the local workspace generation against the launch identity and placement row in the admission transaction" }

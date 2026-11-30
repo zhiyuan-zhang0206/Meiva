@@ -1,6 +1,7 @@
 # meiva:note
 # Hosted incarnation admission and settlement, replacing status-only writes.
 
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
@@ -37,6 +38,7 @@ from agent.ownership.lifecycle_plan import (
 from agent.ownership.lifecycle_plan import (
     TurnSettlement as TurnSettlement,
 )
+from agent.ownership.transfer_admission import lock_launchable_placement
 from base.agents.epochs.model import RecordExtentReader, SwitchExtents
 from base.agents.inbox.termination_notice import (
     AncestorTerminationNotice,
@@ -46,6 +48,7 @@ from base.agents.incarnation.restart_transition import (
     RestartTransition,
     restart_transition_of,
 )
+from base.agents.incarnation.workspace_generation import lock_workspace_generation_marker
 from base.agents.messages.lifecycle_text import fast_acknowledgement_note
 from base.agents.messages.termination_notice import termination_message_of
 from base.db.protocols import AsyncConnectionLike, AsyncPool, DatabaseLike
@@ -330,25 +333,19 @@ async def apply_hosted_lifecycle(
 
 
 # meiva:note
-# The admission UPDATE's own row: the generation the claim wrote and the status the row left. The
+# The admission UPDATE's own row: the generation the claim wrote. The
 # statement mints the generation when the owner changed (`CASE ... ELSE gen_random_uuid()`), so a
 # row whose generation is not a UUID is one this reader cannot name an incarnation for.
-@dataclass(frozen=True)
-class _AdmissionRow:
-    generation: UUID
-    previous_status: str
-
-    @classmethod
-    def from_row(cls, row: tuple[object, ...]) -> "_AdmissionRow":
-        match row:
-            case (UUID() as generation, str() as previous_status):
-                return cls(generation, previous_status)
-            case _:
-                raise TypeError("an admitted agents_meta row has columns of unexpected types")
+def _admission_generation(row: tuple[object, ...] | None) -> UUID:
+    match row:
+        case (UUID() as generation,):
+            return generation
+        case _:
+            raise TypeError("an admitted agents_meta row has no runtime generation")
 
 
 # meiva:note
-# Admit one turn: the circuit breaker, then one UPDATE.
+# Admit one turn under the circuit breaker and the placement fences.
 #
 #     Only this machine's running or idling row is claimed; a terminated or foreign
 #     row yields None. The generation survives while the same host boot keeps the
@@ -366,40 +363,46 @@ async def admit_hosted_runtime(
 ) -> RuntimeIncarnation | None:
     from base.agents.recovery.breaker import admit_pending_wake
 
-    _ = (db, home)
+    _ = db
     if not await admit_pending_wake(pool, agent_id):
         return None
-    recorded: list[Event] = []
-    async with async_write_transaction(pool) as conn:
-        claimed = await (
-            await conn.execute(
-                "UPDATE agents_meta m SET status='running', runtime_owner=%s, "
-                "runtime_generation = CASE WHEN m.runtime_owner = %s "
-                "AND m.runtime_generation IS NOT NULL "
-                "THEN m.runtime_generation ELSE gen_random_uuid() END, "
-                "last_admission_at = clock_timestamp(), "
-                "last_launch_failure_reason = NULL, last_launch_failure_at = NULL, "
-                "harness_exit_code = NULL, harness_exit_at = NULL "
-                "FROM (SELECT id, status FROM agents_meta WHERE id = %s AND machine = %s "
-                "AND status IN ('running','idling') FOR UPDATE) before "
-                "WHERE m.id = before.id RETURNING m.runtime_generation, before.status",
-                (owner, owner, agent_id, machine),
+    with ExitStack() as local:
+        marker = None
+        if home is not None:
+            try:
+                marker = local.enter_context(
+                    lock_workspace_generation_marker(home=home, agent_id=agent_id, blocking=False)
+                )
+            except BlockingIOError:
+                return None
+        async with async_write_transaction(pool) as conn:
+            previous_status = await lock_launchable_placement(conn, agent_id, machine, marker)
+            if previous_status is None:
+                return None
+            claimed = await (
+                await conn.execute(
+                    "UPDATE agents_meta SET status='running', runtime_owner=%s, "
+                    "runtime_generation = CASE WHEN runtime_owner = %s "
+                    "AND runtime_generation IS NOT NULL "
+                    "THEN runtime_generation ELSE gen_random_uuid() END, "
+                    "last_admission_at = clock_timestamp(), "
+                    "last_launch_failure_reason = NULL, last_launch_failure_at = NULL, "
+                    "harness_exit_code = NULL, harness_exit_at = NULL "
+                    "WHERE id = %s RETURNING runtime_generation",
+                    (owner, owner, agent_id),
+                )
+            ).fetchone()
+            generation = _admission_generation(claimed)
+            incarnation = RuntimeIncarnation(agent_id, generation, owner)
+            admitted_event = prepare_event_log(
+                event_type="status_change",
+                agent_id=agent_id,
+                source="system",
+                payload=admitted_payload(previous_status),
             )
-        ).fetchone()
-        if claimed is None:
-            return None
-        admission = _AdmissionRow.from_row(claimed)
-        incarnation = RuntimeIncarnation(agent_id, admission.generation, owner)
-        admitted_event = prepare_event_log(
-            event_type="status_change",
-            agent_id=agent_id,
-            source="system",
-            payload=admitted_payload(admission.previous_status),
-        )
-        recorded.append(await record_audit_async(conn, admitted_event))
-    for event in recorded:
-        emit_prepared(event)
-    logger.info("hosted runtime admitted", agent_id=agent_id, generation=str(admission.generation))
+            recorded = await record_audit_async(conn, admitted_event)
+    emit_prepared(recorded)
+    logger.info("hosted runtime admitted", agent_id=agent_id, generation=str(generation))
     return incarnation
 
 

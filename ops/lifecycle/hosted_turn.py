@@ -3,14 +3,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 
+from base.daemon.health import PROBE_TIMEOUT_S
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.host.proc import process_alive
+from base.lm.harness.registration import RegistrationStore
+from base.native_process.stop_timing import CANCEL_UNWIND_TIMEOUT_S, CLOCK_READ_TIMEOUT_S
+from base.paths import harness_registrations_dir
 
 _log = logging.getLogger(__name__)
 
@@ -64,6 +70,69 @@ async def cancel_hosted_turn_best_effort(agent_id: int, *, host: LocalAgentHost)
             agent_id,
             exc_info=True,
         )
+
+
+class TransferSourceDrainError(RuntimeError):
+    pass
+
+
+def _source_host_pid(pidfile: Path) -> int | None:
+    try:
+        pid = int(pidfile.read_text(encoding="ascii").strip())
+    except FileNotFoundError:
+        return None
+    if pid <= 0:
+        raise ValueError("host pidfile must name a positive process id")
+    return pid if process_alive(pid) else None
+
+
+def _verify_source_after_drain(
+    agent_id: int, *, home: Path, pidfile: Path, pid: int | None
+) -> None:
+    if _source_host_pid(pidfile) != pid:
+        raise TransferSourceDrainError("source agent host changed during drain")
+    registration = RegistrationStore(harness_registrations_dir(home=home)).read(agent_id)
+    if registration is not None and (
+        registration.agent_id != agent_id
+        or registration.controller_pid <= 0
+        or process_alive(registration.controller_pid)
+    ):
+        raise TransferSourceDrainError("source provider still has a live or invalid registration")
+
+
+async def drain_transfer_source(
+    agent_id: int, *, transfer_id: str, host: LocalAgentHost, pidfile: Path
+) -> None:
+    try:
+        pid = await asyncio.to_thread(_source_host_pid, pidfile)
+        if pid is not None:
+            await _drain_live_source(agent_id, transfer_id=transfer_id, host=host, pid=pid)
+        await asyncio.to_thread(
+            _verify_source_after_drain, agent_id, home=host.home, pidfile=pidfile, pid=pid
+        )
+    except (OSError, ValueError, TypeError, httpx.HTTPError) as exc:
+        raise TransferSourceDrainError(f"cannot verify source writer drain: {exc}") from exc
+
+
+async def _drain_live_source(
+    agent_id: int, *, transfer_id: str, host: LocalAgentHost, pid: int
+) -> None:
+    # meiva:link gateway/agents/docs/agent-transfer.md
+    timeout = 2 * CANCEL_UNWIND_TIMEOUT_S + CLOCK_READ_TIMEOUT_S + PROBE_TIMEOUT_S
+    identity = {"pid": pid, "home": str(host.home), "transfer_id": transfer_id}
+    async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
+        response = await client.post(
+            f"http://127.0.0.1:{host.health_port}/drain-transfer-source",
+            json={"agent_id": agent_id, **identity},
+        )
+        _ = response.raise_for_status()
+    answer = object_of(response.json)
+    if (
+        not is_object_dict(answer)
+        or answer.get("drained") is not True
+        or any(answer.get(field) != value for field, value in identity.items())
+    ):
+        raise TransferSourceDrainError("source agent host replied without a matching drain receipt")
 
 
 async def prepare_harness_switch(agent_id: int, *, host: LocalAgentHost) -> bool:

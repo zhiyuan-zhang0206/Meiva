@@ -238,11 +238,13 @@ def dispatch_in_thread(
 ) -> tuple[OpStatus, dict[str, object]]:
 
     with use_span(span, record_exception=False, set_status_on_exception=False):
+        db, bus = ops_handles(database=database, authority=authority, rng=rng, timers=timers)
         return dispatch_sync(
             kind,
             payload,
             pool=pool,
-            db=ops_handles(database=database, authority=authority, rng=rng, timers=timers)[0],
+            db=db,
+            bus=bus,
             authority=authority,
             image=image,
             local_machine=local_machine,

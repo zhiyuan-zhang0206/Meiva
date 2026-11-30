@@ -1,5 +1,6 @@
 """Resume a terminated agent by preserving its identity and enqueuing a wake."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import LiteralString
@@ -171,6 +172,7 @@ def _prepare_resurrect_attempt(
     restart_note: str | None,
     trigger_inbound_id: int | None,
     trigger_inbound_kind: WakeTriggerKind | None,
+    admit: Callable[[psycopg.Connection], None] | None,
 ) -> telemetry.Event:
     with db.write_transaction() as conn, conn.cursor() as cur:
         latched_machine = _lock_active_home_machine(cur, agent_id)
@@ -192,6 +194,8 @@ def _prepare_resurrect_attempt(
             raise ResurrectAlreadyAlive(
                 f"agent {agent_id} is in {current.value!r} state, not 'terminated'"
             )
+        if admit is not None:
+            admit(conn)
         if current is AgentStatus.TERMINATED:
             resurrect_id = _insert_resurrection_inbound(conn, agent_id, resurrected_by)
             supersede_lifecycle_for_resurrect(conn, agent_id, resurrect_id)
@@ -281,6 +285,7 @@ def resurrect_agent(
     restart_note: str | None = None,
     trigger_inbound_id: int | None = None,
     trigger_inbound_kind: WakeTriggerKind | None = None,
+    admit: Callable[[psycopg.Connection], None] | None = None,
 ) -> int:
     if prompt is not None and restart_note is not None:
         raise ValueError("provide either a resurrection prompt or a restart note")
@@ -297,6 +302,7 @@ def resurrect_agent(
         restart_note=restart_note,
         trigger_inbound_id=trigger_inbound_id,
         trigger_inbound_kind=trigger_inbound_kind,
+        admit=admit,
     )
     telemetry.emit_prepared(prepared_event)
     logger.info(

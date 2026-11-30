@@ -15,10 +15,16 @@ from base.config.service_read import ConfigAuthority
 from base.db import Database
 from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
+from base.lm.harness.registration import HarnessRegistration, RegistrationStore
+from base.paths import harness_registrations_dir
 from ops import lifecycle
-from ops.lifecycle.hosted_turn import LocalAgentHost
+from ops.lifecycle.hosted_turn import (
+    LocalAgentHost,
+    TransferSourceDrainError,
+    drain_transfer_source,
+)
 from ops.lifecycle.tests.loopback.agent_host import serve_agent_host
-from ops.lifecycle.tests.loopback.scripted_post import closed_port
+from ops.lifecycle.tests.loopback.scripted_post import Reply, closed_port, serve_post
 from ops.rpc_schemas import LaunchAgentRequest, TerminateAgentRequest
 
 
@@ -139,3 +145,61 @@ async def test_launch_agent_op_hosted_validation_failure_preserves_its_row(
     assert db_conn.execute(
         "SELECT count(*) FROM inbound_messages WHERE agent_id=%s", (lifecycle_agent_id,)
     ).fetchone() == (0,)
+
+
+_ROUTE = "/drain-transfer-source"
+_TRANSFER_ID = "aa" * 16
+
+
+async def test_offline_source_requires_no_live_provider_registration(tmp_path: Path) -> None:
+    pidfile = tmp_path / "agent-host.pid"
+    host = LocalAgentHost(home=tmp_path, health_port=closed_port())
+    await drain_transfer_source(7, transfer_id=_TRANSFER_ID, host=host, pidfile=pidfile)
+    store = RegistrationStore(harness_registrations_dir(home=tmp_path))
+    store.write(
+        HarnessRegistration(
+            agent_id=7,
+            harness="codex",
+            external_session_id="session-7",
+            machine="source",
+            controller_pid=os.getpid(),
+            handle_sha256="0" * 64,
+            created_at="2026-11-08T00:00:00+00:00",
+            expires_at="2026-11-08T01:00:00+00:00",
+        )
+    )
+    with pytest.raises(TransferSourceDrainError, match="live or invalid registration"):
+        await drain_transfer_source(7, transfer_id=_TRANSFER_ID, host=host, pidfile=pidfile)
+
+
+@pytest.mark.parametrize("matching", [True, False])
+async def test_source_receipt_is_scoped_to_pid_and_home(tmp_path: Path, matching: bool) -> None:
+    pid = os.getpid()
+    pidfile = tmp_path / "agent-host.pid"
+    _ = pidfile.write_text(str(pid), encoding="ascii")
+
+    def handler(body: dict[str, object]) -> Reply:
+        assert body == {
+            "agent_id": 7,
+            "pid": pid,
+            "home": str(tmp_path),
+            "transfer_id": _TRANSFER_ID,
+        }
+        home = tmp_path if matching else tmp_path / "foreign"
+        return Reply({"drained": True, "pid": pid, "home": str(home), "transfer_id": _TRANSFER_ID})
+
+    with serve_post({_ROUTE: handler}) as peer:
+        host = LocalAgentHost(home=tmp_path, health_port=peer.port)
+        if matching:
+            await drain_transfer_source(7, transfer_id=_TRANSFER_ID, host=host, pidfile=pidfile)
+        else:
+            with pytest.raises(TransferSourceDrainError, match="without a matching drain receipt"):
+                await drain_transfer_source(7, transfer_id=_TRANSFER_ID, host=host, pidfile=pidfile)
+
+
+async def test_live_pid_with_unreachable_host_fails_closed(tmp_path: Path) -> None:
+    pidfile = tmp_path / "agent-host.pid"
+    _ = pidfile.write_text(str(os.getpid()), encoding="ascii")
+    host = LocalAgentHost(home=tmp_path, health_port=closed_port())
+    with pytest.raises(TransferSourceDrainError, match="cannot verify source writer drain"):
+        await drain_transfer_source(7, transfer_id=_TRANSFER_ID, host=host, pidfile=pidfile)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -264,6 +265,43 @@ def create_blocking(
     now: datetime,
     key: str | None = None,
 ) -> ScheduleFullRow:
+    row, _ = _create_blocking(pool, body, machine, cluster_timezone, now, key)
+    return row
+
+
+@dataclass(frozen=True)
+class AppointmentRequest:
+    key: str
+    digest: str
+
+    def payload(self) -> dict[str, object]:
+        return {"request_digest": self.digest}
+
+    def lookup(self, pool: ConnectionPool) -> ScheduleFullRow | None:
+        with pool.connection() as conn:
+            return receipts.find(conn, self.key, self.payload())
+
+
+def create_appointment_blocking(
+    pool: ConnectionPool,
+    body: ScheduleCreate,
+    machine: str,
+    cluster_timezone: str,
+    now: datetime,
+    appointment: AppointmentRequest,
+) -> tuple[ScheduleFullRow, bool]:
+    return _create_blocking(pool, body, machine, cluster_timezone, now, None, appointment)
+
+
+def _create_blocking(
+    pool: ConnectionPool,
+    body: ScheduleCreate,
+    machine: str,
+    cluster_timezone: str,
+    now: datetime,
+    key: str | None,
+    appointment: AppointmentRequest | None = None,
+) -> tuple[ScheduleFullRow, bool]:
     now = now.astimezone(UTC)
     prepared = triggers.prepare(body, cluster_timezone=cluster_timezone, now=now)
     _validate_script(prepared.script)
@@ -272,13 +310,19 @@ def create_blocking(
             write_transaction(pool) as conn,
             conn.cursor(row_factory=class_row(InsertedId)) as cur,
         ):
+            if appointment is not None:
+                existing = receipts.begin(conn, appointment.key, appointment.payload())
+                if existing is not None:
+                    return existing, False
             created = creation_receipts.begin(
                 conn,
                 key,
                 {"resource": "schedule", "body": body.model_dump(mode="json"), "machine": machine},
             )
             if created is not None:
-                return _reconstruct_created_row(conn, created, body, machine, cluster_timezone)
+                return _reconstruct_created_row(
+                    conn, created, body, machine, cluster_timezone
+                ), False
             cur.execute(
                 "INSERT INTO schedules "
                 "(name, description, script, command, enabled, status, machine, owner_agent_id, "
@@ -320,6 +364,8 @@ def create_blocking(
             )
             row = query_one(conn, ScheduleFullRow, _FULL_QUERY, (schedule_id,))
             assert row is not None  # noqa: S101
+            if appointment is not None:
+                receipts.finish(conn, appointment.key, row)
             creation_receipts.finish(
                 conn, key, creation_receipts.Creation(row.id, row.created_at, row.updated_at)
             )
@@ -335,7 +381,7 @@ def create_blocking(
             else "owner_agent_id does not exist"
         )
         raise HTTPException(status_code=400, detail=detail) from exc
-    return row
+    return row, True
 
 
 def _owner_machine_blocking(pool: ConnectionPool, owner_agent_id: int) -> str:

@@ -109,7 +109,12 @@ from services.agent_runner.understanding.chunk_consumer import (
 from ...pidfile import acquire_pidfile, pidfile_holds_daemon
 from .dispatcher import InboundWakeDispatcher, TurnScheduler
 from .exec_memory_guard import run_memory_guard_forever
-from .health_routes import cancel_turn_route, prepare_harness_switch_route, stats_route
+from .health_routes import (
+    cancel_turn_route,
+    drain_transfer_source_route,
+    prepare_harness_switch_route,
+    stats_route,
+)
 from .host import AgentHost
 from .host_beat import ownership_beat_completion, report_event_loop_delay
 from .lifecycle.configuration import (
@@ -625,6 +630,12 @@ async def run(
                 extra_routes={
                     ("GET", "/stats"): stats_route(host, scheduler, pid=os.getpid(), home=home),
                     ("POST", "/cancel-turn"): cancel_turn_route(scheduler),
+                    ("POST", "/drain-transfer-source"): drain_transfer_source_route(
+                        scheduler,
+                        retire_runtime=host.retire_transfer_runtime,
+                        pid=os.getpid(),
+                        home=home,
+                    ),
                     ("POST", "/prepare-harness-switch"): prepare_harness_switch_route(host),
                 },
             ),

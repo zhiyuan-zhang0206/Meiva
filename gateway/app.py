@@ -48,7 +48,11 @@ from gateway.agents.history import inbound as inbound_router
 from gateway.agents.history import reading_api as reading_window_router
 from gateway.agents.history import timeline as timeline_router
 from gateway.agents.history import understanding as agents_understanding_router
-from gateway.agents.launch.scheduled_lifecycle import AppointmentAppState
+from gateway.agents.launch.scheduled_lifecycle import (
+    AppointmentAppState,
+    AppointmentIdentity,
+    AppointmentReceipt,
+)
 from gateway.agents.questions import asks as asks_router
 from gateway.agents.questions import feed as questions_feed_router
 from gateway.agents.questions import router as guarded_questions_router
@@ -94,7 +98,10 @@ from gateway.http.auth.session_store import SessionStore, SessionTouchThrottle
 from gateway.http.config import (
     GatewayConfig,
     app_state_as,
+    gateway_clock,
+    gateway_config,
     gateway_config_from_boot,
+    gateway_state,
     placeholder_config,
 )
 from gateway.http.error_handlers import (
@@ -530,6 +537,7 @@ def create_app(
     state.machine_token_acceptance = machine_token_acceptance
     state.agent_transfer_bundles = TransferBundleStore()
     state.lifecycle_schedule_creator = _create_lifecycle_schedule
+    state.lifecycle_schedule_finder = _find_lifecycle_schedule
     app.middleware("http")(cluster_auth_middleware)
 
     app.middleware("http")(latency.latency_middleware)
@@ -736,24 +744,47 @@ def main() -> None:
     _run_gateway(home=paths.meiva_home(), config=config, build_app=_borrowed_app)
 
 
+async def _find_lifecycle_schedule(
+    request: Request, identity: AppointmentIdentity
+) -> AppointmentReceipt | None:
+    appointment = schedules_router.AppointmentRequest(identity.key, identity.digest)
+    row = await asyncio.to_thread(appointment.lookup, gateway_state(request).db_pool)
+    if row is None:
+        return None
+    assert row.run_at is not None  # noqa: S101
+    return AppointmentReceipt(row.id, row.run_at, created=False)
+
+
 async def _create_lifecycle_schedule(
     request: Request,
     name: str,
     run_at: datetime,
     script: str,
     description: str,
-) -> int:
-    schedule = await schedules_router.create_schedule(
-        request,
-        schedules_router.ScheduleCreate(
-            name=name,
-            trigger_kind="at",
-            run_at=run_at,
-            script=script,
-            owner_agent_id=None,
-            description=description,
-            command="python schedule.py",
-            timeout_seconds=600,
-        ),
+    identity: AppointmentIdentity | None,
+) -> AppointmentReceipt:
+    body = schedules_router.ScheduleCreate(
+        name=name,
+        trigger_kind="at",
+        run_at=run_at,
+        script=script,
+        owner_agent_id=None,
+        description=description,
+        command="python schedule.py",
+        timeout_seconds=600,
     )
-    return schedule.id
+    if identity is None:
+        schedule = await schedules_router.create_schedule(request, body)
+        return AppointmentReceipt(schedule.id, run_at, created=True)
+    state = gateway_state(request)
+    row, created = await asyncio.to_thread(
+        schedules_router.create_appointment_blocking,
+        state.db_pool,
+        body,
+        state.machine.name(),
+        gateway_config(request).clock.timezone,
+        gateway_clock(request).now(),
+        schedules_router.AppointmentRequest(identity.key, identity.digest),
+    )
+    assert row.run_at is not None  # noqa: S101
+    return AppointmentReceipt(row.id, row.run_at, created=created)

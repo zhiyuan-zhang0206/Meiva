@@ -7,6 +7,7 @@ import psycopg
 import pytest
 
 from base.cluster.machine import MachineIdentityReader
+from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR
 from base.deploy.schema.migrations import (
     BASELINE_NAME,
@@ -377,7 +378,10 @@ def test_current_reset_converges_complete_history(
             )
             assert RESET_ANCHOR in applied
             check_schema_version(conn, migrations_dir=MIGRATIONS_DIR)
-            expected = required_migration_set(migrations_dir=MIGRATIONS_DIR)
+            deferred = {marker.name for marker in FORWARD_MIGRATIONS} - set(
+                schema_sql_stamped_migration_names()
+            )
+            expected = required_migration_set(migrations_dir=MIGRATIONS_DIR) - deferred
             assert applied_migration_names(conn) == expected
             assert (
                 apply_pending_migrations(

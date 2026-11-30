@@ -6,6 +6,8 @@ from pathlib import Path
 
 import psycopg
 
+from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _PROVISIONING = _REPO_ROOT / "tests" / "fixtures" / "provisioning.py"
 
@@ -47,7 +49,10 @@ def _schema_tables() -> set[str]:
     schema = _strip_sql_comments((_REPO_ROOT / "db" / "schema.sql").read_text(encoding="utf-8"))
     tables.update(_CREATE_TABLE_RE.findall(schema))
     tables.update({"checkpoints", "checkpoint_blobs", "checkpoint_writes", "checkpoint_migrations"})
+    deferred = {marker.name for marker in FORWARD_MIGRATIONS}
     for mig in sorted(_MIGRATIONS_DIR.rglob("*.sql")):
+        if mig.stem in deferred:
+            continue
         text = _strip_sql_comments(mig.read_text(encoding="utf-8"))
         tables.update(_CREATE_TABLE_RE.findall(text))
         tables.difference_update(_DROP_TABLE_RE.findall(text))
@@ -107,8 +112,8 @@ _EXEMPT: dict[str, str] = {
 
 def test_truncate_list_covers_every_public_table(db_url: str) -> None:
     truncate = _truncate_list_from_provisioning()
-    tables = _schema_tables()
     with psycopg.connect(db_url, autocommit=True) as conn:
+        tables = _schema_tables() | _public_tables(conn)
         edges = _fk_edges(conn)
 
     covered = _cascade_closure(truncate, edges)
@@ -122,8 +127,8 @@ def test_truncate_list_covers_every_public_table(db_url: str) -> None:
 
 def test_exemption_list_has_no_stale_entries(db_url: str) -> None:
     truncate = _truncate_list_from_provisioning()
-    tables = _schema_tables()
     with psycopg.connect(db_url, autocommit=True) as conn:
+        tables = _schema_tables() | _public_tables(conn)
         edges = _fk_edges(conn)
 
     covered = _cascade_closure(truncate, edges)

@@ -398,14 +398,13 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
     ),
     ("POST", "/api/agents/{agent_id}/transfer/scheduled-attempt"): RouteContract(
         Idempotency.NON_IDEMPOTENT,
-        note="one strict scheduled transfer attempt; a repeat checks current placement and "
-        "can transfer again after another move and deliver coordination notices again",
+        note="one keyed scheduled transfer attempt; repeats recover the transfer result and "
+        "may repeat coordination notices",
     ),
     ("POST", "/api/agents/{agent_id}/transfer"): RouteContract(
         Idempotency.NON_IDEMPOTENT,
-        note="a repeat after the move is refused (`already on machine`) by the precheck before any "
-        "side effect, but the body names a destination and not the observed placement: a retry "
-        "after the agent moved elsewhere transfers it again",
+        note="requires operation_key in the JSON body; the caller can replay that identity "
+        "to recover the transfer result or the original appointment",
     ),
 }
 

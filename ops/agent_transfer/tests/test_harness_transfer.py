@@ -6,24 +6,28 @@
 
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
 import sqlite3
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from base import paths
 from base.lm.harness import BackgroundItem, BackgroundKind
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from ops.agent_transfer.agy_protobuf import path_to_file_uri
-from ops.agent_transfer.archive_io import pack_workspace, stage_and_activate_workspace
+from ops.agent_transfer.archive_io import pack_workspace
 from ops.agent_transfer.budget import WorkspaceTransferLimits
 from ops.agent_transfer.harness_transfer import (
     apply_harness_transfer,
     claude_project_slug,
     collect_harness_transfers,
 )
-from ops.agent_transfer.operations import finalize_transfer_op
-from ops.rpc_schemas.transfer import WorkspaceTransferFinalizePayload
+from ops.agent_transfer.local_generation import lock_workspace_generation
+from ops.rpc_schemas.transfer import HarnessTransferPayload
 
 _LIMITS = WorkspaceTransferLimits(max_files=1000, max_bytes=16 * 1024 * 1024)
 
@@ -232,7 +236,7 @@ def test_antigravity_transfer_collect_and_apply(tmp_path: Path) -> None:
 
 def test_codex_transfer_collect_and_apply(tmp_path: Path) -> None:
     src_home = tmp_path / "src_home"
-    dst_home = tmp_path / "dst_home"
+    dst_home = tmp_path / "destination-home"
     src_user = tmp_path / "src_user"
     dst_user = tmp_path / "dst_user"
 
@@ -241,26 +245,7 @@ def test_codex_transfer_collect_and_apply(tmp_path: Path) -> None:
     src_cwd = str(paths.workspace_path(src_home, agent_id))
     dst_cwd = str(paths.workspace_path(dst_home, agent_id))
 
-    session_file = paths.harness_sessions_dir(home=src_home) / f"{agent_id}.codex.json"
-    session_file.parent.mkdir(parents=True, exist_ok=True)
-    session_file.write_text(
-        json.dumps(
-            {
-                "agent_id": agent_id,
-                "session_id": session_id,
-                "cwd": src_cwd,
-                "harness": "codex",
-                "generation": 0,
-                "model": "gpt-6-astra",
-                "resumes": 1,
-                "background": [],
-                "context_digests": {},
-                "created_at": "2026-10-28T13:15:27+00:00",
-                "updated_at": "2026-10-28T20:33:10+00:00",
-            }
-        ),
-        encoding="utf-8",
-    )
+    _write_record(src_home, agent_id, "codex", session_id, src_cwd)
 
     rollout_dir = src_user / ".codex" / "sessions" / "2026" / "10" / "28"
     rollout_dir.mkdir(parents=True, exist_ok=True)
@@ -294,6 +279,13 @@ def test_codex_transfer_collect_and_apply(tmp_path: Path) -> None:
         )
         conn.commit()
 
+    dst_index_path = dst_user / ".codex" / "session_index.jsonl"
+    unrelated_index = '{"id":"different-thread","thread_name":"Other thread"}'
+    stale_index = f'{{"id":"{session_id}","thread_name":"Stale title"}}'
+    _ = dst_index_path.write_text(f"{unrelated_index}\n{stale_index}\n", encoding="utf-8")
+    _seed_codex_projection(src_user, [(session_id, rollout_file.stat().st_size)])
+    _seed_codex_projection(dst_user, [("different-thread", 99)])
+
     carried, left_behind = collect_harness_transfers(
         home=src_home, agent_id=agent_id, user_home=src_user
     )
@@ -301,36 +293,93 @@ def test_codex_transfer_collect_and_apply(tmp_path: Path) -> None:
     (payload,) = carried
     assert payload.harness == "codex"
     assert "thread_row" in payload.extra
-    assert "session_index_lines" in payload.extra
 
     apply_harness_transfer(
         home=dst_home, payload=payload, to_machine="dst_runner", user_home=dst_user
     )
 
-    dst_session_file = paths.harness_sessions_dir(home=dst_home) / f"{agent_id}.codex.json"
-    assert dst_session_file.is_file()
-    dst_record = json.loads(dst_session_file.read_text(encoding="utf-8"))
-    assert dst_record["cwd"] == dst_cwd
+    dst_record = FileSessionRegistry(paths.harness_sessions_dir(home=dst_home)).load(
+        agent_id, harness="codex"
+    )
+    assert dst_record is not None and dst_record.cwd == dst_cwd
 
+    target_rollout = dst_user / ".codex" / rollout_file.relative_to(src_user / ".codex")
     with sqlite3.connect(dst_sqlite_path) as conn:
-        cur = conn.cursor()
-        cur.execute("SELECT id, rollout_path, cwd, title FROM threads WHERE id = ?", (session_id,))
-        row = cur.fetchone()
-        assert row is not None
-        assert row[0] == session_id
-        assert row[2] == dst_cwd
-        assert dst_cwd in (
-            dst_user
-            / ".codex"
-            / "sessions"
-            / "2026"
-            / "10"
-            / "28"
-            / f"rollout-2026-10-28T21-15-27-{session_id}.jsonl"
-        ).read_text(encoding="utf-8")
+        assert conn.execute(
+            "SELECT id, rollout_path, cwd, title FROM threads WHERE id = ?", (session_id,)
+        ).fetchone() == (session_id, str(target_rollout), dst_cwd, "Test Thread")
+    assert dst_cwd in target_rollout.read_text(encoding="utf-8")
 
-    dst_index = (dst_user / ".codex" / "session_index.jsonl").read_text(encoding="utf-8")
-    assert session_id in dst_index
+    apply_harness_transfer(home=dst_home, payload=payload, user_home=dst_user)
+    dst_index = dst_index_path.read_text(encoding="utf-8").splitlines()
+    assert dst_index == [
+        unrelated_index,
+        (src_user / ".codex" / "session_index.jsonl").read_text(encoding="utf-8").strip(),
+    ]
+    with sqlite3.connect(dst_user / ".codex" / "thread_history_1.sqlite") as conn:
+        assert conn.execute(
+            "SELECT thread_id, next_rollout_byte_offset FROM thread_history_projection_state "
+            "ORDER BY thread_id"
+        ).fetchall() == [(session_id, target_rollout.stat().st_size), ("different-thread", 99)]
+
+    _assert_codex_requires_declared_store(tmp_path, agent_id, payload)
+    _assert_codex_index_lock(dst_home, dst_user, payload)
+    _assert_codex_refuses_foreign_history_row(dst_home, dst_user, payload)
+
+
+def _seed_codex_projection(home: Path, rows: list[tuple[str, int]]) -> None:
+    with sqlite3.connect(home / ".codex" / "thread_history_1.sqlite") as conn:
+        _ = conn.execute(
+            "CREATE TABLE thread_history_projection_state ("
+            "thread_id TEXT PRIMARY KEY, next_rollout_byte_offset INTEGER NOT NULL)"
+        )
+        _ = conn.executemany("INSERT INTO thread_history_projection_state VALUES (?, ?)", rows)
+
+
+def _assert_codex_requires_declared_store(
+    tmp_path: Path, agent_id: int, payload: HarnessTransferPayload
+) -> None:
+    home = tmp_path / "empty"
+    with pytest.raises(ValueError, match=r"Codex.*state_5\.sqlite"):
+        apply_harness_transfer(home=home, payload=payload, user_home=tmp_path / "missing")
+    assert (
+        FileSessionRegistry(paths.harness_sessions_dir(home=home)).load(agent_id, harness="codex")
+        is None
+    )
+
+
+def _assert_codex_index_lock(home: Path, user_home: Path, payload: HarnessTransferPayload) -> None:
+    lock = user_home / ".codex" / "session_index.jsonl.lock"
+    with lock.open("a+b") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        with pytest.raises(ValueError, match="Cannot restore Codex session"):
+            apply_harness_transfer(home=home, payload=payload, user_home=user_home)
+
+
+def _assert_codex_refuses_foreign_history_row(
+    home: Path, user_home: Path, payload: HarnessTransferPayload
+) -> None:
+    path = user_home / ".codex" / "thread_history_1.sqlite"
+    mixed = payload.model_copy(
+        update={
+            "extra": {
+                **payload.extra,
+                "thread_history": {
+                    "thread_history_projection_state": [
+                        {"thread_id": "different-thread", "next_rollout_byte_offset": 123}
+                    ]
+                },
+            }
+        }
+    )
+    with pytest.raises(ValueError, match="belongs to another thread"):
+        apply_harness_transfer(home=home, payload=mixed, user_home=user_home)
+    with sqlite3.connect(path) as conn:
+        assert conn.execute(
+            "SELECT next_rollout_byte_offset FROM thread_history_projection_state "
+            "WHERE thread_id = ?",
+            ("different-thread",),
+        ).fetchone() == (99,)
 
 
 def test_bundle_pack_and_activate_with_harness_transfer(tmp_path: Path) -> None:
@@ -389,21 +438,21 @@ def test_bundle_pack_and_activate_with_harness_transfer(tmp_path: Path) -> None:
     )
     assert len(manifest.harness_transfers) == 1
 
-    activated = stage_and_activate_workspace(
-        home=dst_home,
-        agent_id=agent_id,
-        transfer_id="11" * 16,
-        bundle_bytes=bundle,
-        limits=_LIMITS,
-    )
-    assert activated.files_count == 1
-
-    apply_harness_transfer(
-        home=dst_home,
-        payload=manifest.harness_transfers[0],
-        to_machine="box-b",
-        user_home=dst_user,
-    )
+    digest = hashlib.sha256(bundle).hexdigest()
+    with lock_workspace_generation(home=dst_home, agent_id=agent_id) as local:
+        _ = local.stage("11" * 16, bundle, digest=digest, limits=_LIMITS)
+        local.begin_promotion("11" * 16, expected_generation=None)
+        activated = local.promote("11" * 16, digest=digest, limits=_LIMITS)
+        assert activated.files_count == 1
+        payload = activated.harness_transfers[0]
+        apply_harness_transfer(
+            home=dst_home,
+            payload=payload,
+            to_machine="box-b",
+            user_home=dst_user,
+        )
+        local.record_harness("11" * 16, payload.harness)
+        local.mark_ready("11" * 16)
 
     dst_ws = paths.workspace_path(dst_home, agent_id)
     assert (dst_ws / "code.py").read_text(encoding="utf-8") == "print('hello')\n"
@@ -412,18 +461,6 @@ def test_bundle_pack_and_activate_with_harness_transfer(tmp_path: Path) -> None:
     assert dst_session.is_file()
     record = json.loads(dst_session.read_text(encoding="utf-8"))
     assert record["cwd"] == str(dst_ws)
-
-    _ = finalize_transfer_op(
-        WorkspaceTransferFinalizePayload(
-            agent_id=agent_id,
-            transfer_id="11" * 16,
-            role="source",
-            harnesses=["claude_code"],
-        ),
-        local_machine="box-a",
-        home=src_home,
-    )
-    assert FileSessionRegistry(paths.harness_sessions_dir(home=src_home)).records(agent_id) == []
 
 
 def _write_record(home: Path, agent_id: int, harness: str, session_id: str, cwd: str) -> None:

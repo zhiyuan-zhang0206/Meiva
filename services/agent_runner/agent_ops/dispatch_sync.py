@@ -16,12 +16,14 @@ from base.cluster.machine import MachineIdentityReader
 from base.config.service_read import ConfigAuthority
 from base.daemon.endpoints import ServiceEndpoint
 from base.db import Database
+from base.events.live.bus import EventBus
 from base.host.system.hostport import Host
 from base.lm.harness.session.transcript.record_file import UnreadRows
 from base.native_process.loaded_commit import LoadedCommit
 from ops import host_config, inventory
 from ops.agent_transfer import WorkspaceTransferLimits
 from ops.agent_transfer.limits import workspace_transfer_limits_from_read_model
+from ops.agent_transfer.operations import TransferRunner
 from ops.cluster import operations as cluster
 from ops.harness_timeline import read_harness_timeline
 from ops.rpc_schemas import (
@@ -73,6 +75,7 @@ def dispatch_sync(
     *,
     pool: ConnectionPool | None,
     db: Database,
+    bus: EventBus,
     authority: ConfigAuthority,
     image: LoadedCommit,
     local_machine: MachineIdentityReader,
@@ -157,16 +160,24 @@ def dispatch_sync(
                 kind, payload, pool, home=home, now=now, environ=host.environ, unread=unread
             )
         case (
-            "workspace_transfer_prepare"
+            "workspace_transfer_seal"
+            | "workspace_transfer_prepare"
             | "workspace_transfer_import"
+            | "workspace_transfer_promote"
+            | "workspace_transfer_ready"
+            | "workspace_transfer_launch"
             | "workspace_transfer_finalize"
             | "workspace_transfer_abort"
         ):
+            if pool is None:
+                raise RuntimeError("Workspace transfers require the native DB pool")
             return _transfer_arm(
                 kind,
                 payload,
-                local_machine=local_machine.name(),
-                home=home,
+                runner=TransferRunner(pool, local_machine.name(), home),
+                db=db,
+                bus=bus,
+                agent_host=agent_host,
                 receiver=receiver,
                 limits=workspace_transfer_limits_from_read_model(authority),
             )
@@ -270,8 +281,10 @@ def _transfer_arm(
     kind: str,
     payload: dict[str, object],
     *,
-    local_machine: str,
-    home: Path,
+    runner: TransferRunner,
+    db: Database,
+    bus: EventBus,
+    agent_host: ServiceEndpoint,
     receiver: ReceiverConfig,
     limits: WorkspaceTransferLimits,
 ) -> tuple[OpStatus, dict[str, object]]:
@@ -282,40 +295,76 @@ def _transfer_arm(
         abort_transfer_op,
         finalize_transfer_op,
         import_workspace_op,
+        launch_transfer_op,
         prepare_target_op,
+        promote_workspace_op,
+        ready_workspace_op,
+        seal_source_op,
     )
-    from ops.rpc_schemas import (
+    from ops.lifecycle import local_agent_host
+    from ops.rpc_schemas.transfer import (
         WorkspaceTransferAbortPayload,
         WorkspaceTransferFinalizePayload,
         WorkspaceTransferImportPayload,
+        WorkspaceTransferLaunchPayload,
         WorkspaceTransferPreparePayload,
+        WorkspaceTransferSealPayload,
     )
 
     try:
         match kind:
+            case "workspace_transfer_seal":
+                seal_source_op(
+                    WorkspaceTransferSealPayload.model_validate(payload),
+                    runner=runner,
+                    db=db,
+                    bus=bus,
+                    host=local_agent_host(runner.home, health_port=agent_host.health_port),
+                    host_pidfile=agent_host.pidfile,
+                )
+                return OpStatus.COMPLETED, {}
             case "workspace_transfer_prepare":
                 prep = WorkspaceTransferPreparePayload.model_validate(payload)
-                return OpStatus.COMPLETED, prepare_target_op(
-                    prep, local_machine=local_machine, home=home
-                ).model_dump(mode="json")
+                return OpStatus.COMPLETED, prepare_target_op(prep, runner=runner).model_dump(
+                    mode="json"
+                )
             case "workspace_transfer_import":
                 imp = WorkspaceTransferImportPayload.model_validate(payload)
                 return OpStatus.COMPLETED, import_workspace_op(
                     imp,
-                    local_machine=local_machine,
-                    home=home,
+                    runner=runner,
                     access=receiver.access,
                     limits=limits,
                 ).model_dump(mode="json")
+            case "workspace_transfer_promote":
+                promote_workspace_op(
+                    WorkspaceTransferPreparePayload.model_validate(payload),
+                    runner=runner,
+                    limits=limits,
+                )
+                return OpStatus.COMPLETED, {}
+            case "workspace_transfer_ready":
+                ready_workspace_op(
+                    WorkspaceTransferPreparePayload.model_validate(payload), runner=runner
+                )
+                return OpStatus.COMPLETED, {}
+            case "workspace_transfer_launch":
+                launch_transfer_op(
+                    WorkspaceTransferLaunchPayload.model_validate(payload),
+                    runner=runner,
+                    db=db,
+                    bus=bus,
+                )
+                return OpStatus.COMPLETED, {}
             case "workspace_transfer_finalize":
                 fin = WorkspaceTransferFinalizePayload.model_validate(payload)
-                return OpStatus.COMPLETED, finalize_transfer_op(
-                    fin, local_machine=local_machine, home=home
-                ).model_dump(mode="json")
+                return OpStatus.COMPLETED, finalize_transfer_op(fin, runner=runner).model_dump(
+                    mode="json"
+                )
             case "workspace_transfer_abort":
                 abt = WorkspaceTransferAbortPayload.model_validate(payload)
                 return OpStatus.COMPLETED, abort_transfer_op(
-                    abt, local_machine=local_machine, home=home
+                    abt, runner=runner, limits=limits
                 ).model_dump(mode="json")
             case _:
                 raise ValueError(f"not a transfer arm: {kind!r}")

@@ -1,8 +1,7 @@
 # meiva:note
-# The four ways a workspace transfer refuses: it conflicts with the agent's state, it is too large for
-# the ceilings it must fit, its bundle is corrupt, or (as the base of all three) it fails for a reason
-# the caller reports verbatim. `reason` is the token a caller turns into its own status code, so the
-# class — not a message match — is what a refusal is judged by.
+# Workspace transfer failures include conflicts, limits, corruption and a staged import that
+# needs its sealed bundle before it can continue. The caller maps the typed `reason` to an
+# HTTP status or a recovery step.
 # meiva:link gateway/agents/docs/agent-transfer.md
 
 from __future__ import annotations
@@ -14,6 +13,10 @@ class WorkspaceTransferError(ValueError):
 
 class WorkspaceTransferConflictError(WorkspaceTransferError):
     reason: str = "transfer_conflict"
+
+
+class WorkspaceTransferBundleRequiredError(WorkspaceTransferError):
+    reason: str = "transfer_bundle_required"
 
 
 class WorkspaceTransferTooLargeError(WorkspaceTransferError):
