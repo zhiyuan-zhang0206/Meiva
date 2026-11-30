@@ -20,7 +20,9 @@ A harness switch applied on the runner closes and opens `agent_harness_epochs` r
 After the record recovery expansion, the runner may insert and update bindings and watermarks.
 It may insert source facts and seal receipts and update the digest of a revised
 timing fact. It may also stage and acknowledge record refresh intents.
-Convergence grants these writes when the expanded tables exist.
+The preparation journal gives the runner SELECT, INSERT, and UPDATE for leased
+attempts and hook state. Convergence grants these writes when each expansion's
+tables exist.
 
 The runner owns the complete `agent_shell_ttls` row lifecycle: it inserts at
 persistent-shell creation, updates on renewal, and deletes after a definitive

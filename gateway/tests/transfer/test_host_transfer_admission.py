@@ -7,23 +7,22 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from threading import Event
-from typing import cast
+from typing import Never
 from uuid import UUID, uuid4
 
 import psycopg
 import pytest
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from langgraph.graph.state import CompiledStateGraph
 
-from agent.db import claim_inbound_batch
-from agent.state import BaseAgentState
-from base.agents.context import MeivaContext
 from base.agents.incarnation.workspace_generation import lock_workspace_generation_marker
 from base.db import Database
 from base.events.live.bus import EventBus
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.jsonl import read_jsonl_rows
 from base.lm.catalog import ModelCatalog
-from base.lm.harness import HarnessBridge
-from base.lm.harness.codex.tests import fake_stdio_server
+from base.lm.harness.registry import FileSessionRegistry
+from base.packages.composer_commands import CommandCatalog
+from base.paths import harness_sessions_dir
+from gateway.tests.transfer.codex_peer import record_path
 from gateway.tests.transfer.test_agent_transfer import TwoRunnerCluster
 from gateway.tests.transfer.test_agent_transfer import two_runners as two_runners
 from gateway.tests.transfer.test_transfer_fences import (
@@ -37,24 +36,12 @@ from services.agent_runner.agent_host.tests.host_policy import (
     configured_policy,
     handoff_timestamps,
 )
-from services.agent_runner.agent_host.tests.runtime.host_support import HostPools, ScriptedGraph
+from services.agent_runner.agent_host.tests.runtime.host_support import HostPools
 from services.agent_runner.agent_host.tests.runtime.host_support import host_pools as host_pools
 
 
-class _ProviderGraph(ScriptedGraph):
-    async def ainvoke(
-        self, _input: object, /, *, config: object, context: MeivaContext
-    ) -> dict[str, object]:
-        incarnation = context.original_incarnation
-        assert incarnation is not None and context.ops_pool is not None
-        batch = await claim_inbound_batch(
-            context.ops_pool, incarnation.agent_id, incarnation=incarnation
-        )
-        assert batch
-        bridge = context.harness_bridge
-        assert isinstance(bridge, HarnessBridge)
-        _ = await bridge.ensure()
-        return {"exit_requested": False, "turn_idle": True, "restart_requested": False}
+async def _unexpected_native_factory() -> Never:
+    raise AssertionError("External transfer wake accessed Native resources")
 
 
 @asynccontextmanager
@@ -105,19 +92,19 @@ def _host(
     catalog: ModelCatalog,
     bin_dir: Path,
 ) -> AgentHost:
+    provider_env = {"HOME": str(home.parent), "CODEX_HOME": str(home.parent / ".codex")}
     return AgentHost(
         pool=pools.workload,
         control_pool=pools.control,
-        checkpointer=cast(AsyncPostgresSaver, object()),
-        graph=cast(
-            CompiledStateGraph[BaseAgentState, MeivaContext, BaseAgentState, BaseAgentState],
-            _ProviderGraph({}),
-        ),
+        native_factory=_unexpected_native_factory,
         machine=configured_machine(name=machine),
         bus=event_bus,
         db=database,
         catalog=catalog,
-        policy=configured_policy(harness_environ={"PATH": str(bin_dir), "HOME": str(home.parent)}),
+        policy=configured_policy(
+            environ=provider_env, harness_environ={**provider_env, "PATH": str(bin_dir)}
+        ),
+        commands=CommandCatalog.system(skills=list, home=home),
         handoff_stamping=handoff_timestamps(),
         home=home,
         runtime_owner=uuid4(),
@@ -151,10 +138,11 @@ async def test_hosts_require_current_ready_generation_to_consume_transfer_wake(
 
     launches = tmp_path / "launches"
     executable = tmp_path / "codex"
+    peer = Path(__file__).with_name("codex_peer.py")
     _ = executable.write_text(
         "#!/bin/sh\n"
         f"echo $$ >> {shlex.quote(str(launches))}\n"
-        f"exec {shlex.quote(sys.executable)} {shlex.quote(fake_stdio_server.__file__)}\n",
+        f"exec {shlex.quote(sys.executable)} {shlex.quote(str(peer))}\n",
         encoding="utf-8",
     )
     executable.chmod(0o700)
@@ -195,14 +183,42 @@ async def test_hosts_require_current_ready_generation_to_consume_transfer_wake(
         if fault == "db_not_ready":
             _set_db_ready(db_conn, transfer_id, ready=True)
         assert await target.pending_inbound_wakes() == [agent_id]
-        await target.run_turn(agent_id)
+        async with asyncio.timeout(30):
+            await target.run_turn(agent_id)
         assert len(launches.read_text(encoding="utf-8").splitlines()) == 1
-        admitted = db_conn.execute(
-            "SELECT workspace_generation, runtime_owner, write_lease_id FROM agents_meta WHERE id=%s",
-            (agent_id,),
-        ).fetchone()
-        assert admitted is not None and admitted[:2] == (transfer_id, target.runtime_owner)
-        assert isinstance(admitted[2], UUID)
+        _assert_consumed_wake(db_conn, agent_id, transfer_id, target.runtime_owner)
+        _assert_record(cluster.home_b, agent_id)
     finally:
         await target.aclose()
         await source.aclose()
+
+
+def _assert_consumed_wake(
+    conn: psycopg.Connection, agent_id: int, transfer_id: str, owner: UUID
+) -> None:
+    admitted = conn.execute(
+        "SELECT workspace_generation, runtime_owner, status, write_lease_id "
+        "FROM agents_meta WHERE id=%s",
+        (agent_id,),
+    ).fetchone()
+    assert admitted is not None and admitted[:3] == (transfer_id, owner, "idling")
+    assert isinstance(admitted[3], UUID)
+    assert conn.execute(
+        "SELECT status FROM inbound_messages WHERE agent_id=%s AND kind='resurrect' "
+        "ORDER BY id DESC LIMIT 1",
+        (agent_id,),
+    ).fetchone() == ("done",)
+
+
+def _assert_record(home: Path, agent_id: int) -> None:
+    registry = FileSessionRegistry(harness_sessions_dir(home=home))
+    session = registry.load(agent_id, harness="codex")
+    assert session is not None
+    rollout = record_path(home.parent / ".codex", session.session_id)
+    fields: list[object] = []
+    for row in read_jsonl_rows(rollout):
+        payload = row["payload"]
+        assert is_object_dict(payload)
+        fields.append(payload.get("type"))
+    assert fields.count("task_started") == 1
+    assert fields.count("task_complete") == 1
