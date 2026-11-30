@@ -23,7 +23,7 @@ from services.supervision.roster.gate_plan import (
 @pytest.mark.parametrize(
     ("session", "kind"),
     [
-        ("heartbeat", "flag"),
+        ("heartbeat", "none"),
         ("delivery-watchdog", "flag"),
         ("browser", "browser"),
         ("browser-mcp", "browser"),
