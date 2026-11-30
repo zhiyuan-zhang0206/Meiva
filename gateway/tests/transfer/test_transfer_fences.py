@@ -16,6 +16,10 @@ import psycopg
 import pytest
 
 from base import paths
+from base.agents.model.birth_config import (
+    EXTERNAL_PREPARATION_BIRTH_VERSION,
+    EXTERNAL_PREPARATION_BIRTH_VERSION_KEY,
+)
 from base.api_contracts.agent_contract import Harness, HarnessBilling
 from base.cluster.machine import gateway_auth_headers
 from base.config.service_read import ConfigAuthority
@@ -218,9 +222,14 @@ def seed_codex_agent(cluster: TwoRunnerCluster, conn: psycopg.Connection) -> int
         )
     agent_id = seed_transfer_agent(conn, status="terminated", harness="codex")
     _ = conn.execute(
-        "UPDATE agents_meta SET birth_config = jsonb_build_object('llm_model', %s::text) "
-        "WHERE id = %s",
-        (_MODEL, agent_id),
+        "UPDATE agents_meta SET birth_config = jsonb_build_object('llm_model', %s::text, "
+        "%s::text, %s::integer) WHERE id = %s",
+        (
+            _MODEL,
+            EXTERNAL_PREPARATION_BIRTH_VERSION_KEY,
+            EXTERNAL_PREPARATION_BIRTH_VERSION,
+            agent_id,
+        ),
     )
     conn.commit()
     return agent_id
