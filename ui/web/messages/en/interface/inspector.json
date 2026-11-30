@@ -19,8 +19,6 @@
   "sectionSubagents": "Sub-Agents",
   "sectionBackgroundShells": "Background Shells",
   "taskCliSubagent": "CLI sub-agent",
-  "noSubagents": "No sub-agents",
-  "noBackgroundShells": "No background shells",
   "shellTasksUnavailable": "Shell status is unavailable",
   "subagentTasksUnavailable": "Sub-agent status is unavailable",
   "taskShell": "Shell",

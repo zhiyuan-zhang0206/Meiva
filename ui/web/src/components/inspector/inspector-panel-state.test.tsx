@@ -55,34 +55,40 @@ describe("InspectorPanel", () => {
         useStore.getState().setInspectorFocus(section);
         setInspectorOpen(true, qc);
       });
-      expect(await screen.findByText("No background shells")).toBeTruthy();
+      await waitFor(() => expect(getAgentInspectLive).toHaveBeenCalled());
+      const selector = `[data-inspector-section="${section}"]`;
+      expect(document.querySelector(selector)).toBeNull();
       expect(useStore.getState().inspectorFocus).toBe(section);
 
       await act(async () => {
         refresh.resolve(fresh);
         await refresh.promise;
       });
-      const selector = `[data-inspector-section="${section}"]`;
       await waitFor(() => expect(document.activeElement?.matches(selector)).toBe(true));
       expect(useStore.getState().inspectorFocus).toBeNull();
     },
   );
 
-  it.each(["missing", "failed"])("clears focus once the live refresh settles with a %s section", async (result) => {
-    const empty = liveFixture({ shells: [] });
+  it.each([
+    ["schedules", "missing"],
+    ["schedules", "failed"],
+    ["shells", "missing"],
+    ["subagents", "missing"],
+  ] as const)("clears %s focus once the live refresh settles (%s)", async (section, result) => {
+    const empty = liveFixture({ shells: [], shells_available: true });
     const qc = createInspectorQueryClient();
     qc.setQueryData(inspectLiveQueryKey(1), empty);
-    useStore.getState().setInspectorFocus("schedules");
+    useStore.getState().setInspectorFocus(section);
     if (result === "failed") getAgentInspectLive.mockRejectedValue(new Error("Refresh failed"));
     else getAgentInspectLive.mockResolvedValue(empty);
 
     render(<InspectorPanel agentId={1} />, qc);
     await waitFor(() => expect(useStore.getState().inspectorFocus).toBeNull());
-    expect(document.querySelector('[data-inspector-section="schedules"]')).toBeNull();
+    expect(document.querySelector(`[data-inspector-section="${section}"]`)).toBeNull();
   });
 
   it.each(["available", "unsupported", undefined] as const)(
-    "shows the empty task state with CLI sub-agent support %s",
+    "omits empty task sections with CLI sub-agent support %s",
     async (state) => {
       getAgentInspectLive.mockResolvedValue(liveFixture({
         shells: [],
@@ -94,22 +100,22 @@ describe("InspectorPanel", () => {
       }));
       render(<InspectorPanel agentId={1} />);
 
-      expect(await screen.findByText("No background shells")).toBeTruthy();
-      expect(screen.queryByText("Sub-agent status is unavailable")).toBeNull();
-      expect(screen.getByText("No sub-agents")).toBeTruthy();
+      await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
+      expect(screen.queryByRole("region", { name: "Background Shells" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "Sub-Agents" })).toBeNull();
       expect(screen.queryByText("Configuration")).toBeNull();
     },
   );
 
-  it("shows a CLI sub-agent observation failure without an empty-state claim", async () => {
+  it("shows the Sub-Agents section when observation fails", async () => {
     getAgentInspectLive.mockResolvedValue(liveFixture({
       background_work: { tasks: [], shells_available: true, subagents_state: "offline" },
     }));
     render(<InspectorPanel agentId={1} />);
 
     expect(await screen.findByText("Sub-agent status is unavailable")).toBeTruthy();
-    expect(screen.queryByText("No sub-agents")).toBeNull();
-    expect(screen.getByText("No background shells")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Sub-Agents" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Background Shells" })).toBeNull();
   });
 
   it("does not render observation details", async () => {
@@ -120,11 +126,11 @@ describe("InspectorPanel", () => {
     expect(screen.queryByText(/Machine probe:/)).toBeNull();
   });
 
-  it("does not report an unavailable shell observation as an empty set", async () => {
+  it("shows the Background Shells section when observation fails", async () => {
     getAgentInspectLive.mockResolvedValue(liveFixture({ shells: [], shells_available: false }));
     render(<InspectorPanel agentId={1} />);
     await waitFor(() => expect(screen.getByText("Shell status is unavailable")).toBeTruthy());
-    expect(screen.queryByText("No background shells")).toBeNull();
+    expect(screen.getByRole("region", { name: "Background Shells" })).toBeTruthy();
   });
 
   it("renders skill-list config keys in canonical dash spelling (display_name)", async () => {

@@ -27,11 +27,13 @@ pending with no matching snapshot, `Section`
 and header controls) so titles do not appear before their data arrives, and
 renders a single centered `Spinner` (`hideSpinner` suppresses a duplicate second
 spinner in `Activity` while `Liveness` is also cold-loading; `Metric` only renders
-resolved string values, user rulings 2026-11-09). `Sub-Agents` and `Background Shells` render when the live snapshot arrives,
-with a count of displayed rows and an explicit empty or unavailable state. `Schedules`, `Configuration`, and `Context` render
-only when their data is present. Sidebar activity icons open the panel and
-focus their corresponding section. If a cached snapshot has no matching rows,
-focus waits for the live refresh to settle.
+resolved string values, user rulings 2026-11-09). `Sub-Agents` and
+`Background Shells` render when the live snapshot has active rows or reports
+an observation failure for the section. `Schedules`, `Configuration`, and
+`Context` render only when their data is present. Sidebar activity icons open
+the panel and focus their corresponding section. If a cached snapshot has no
+matching rows, focus waits for the live refresh to settle. If the section is
+still absent, the panel clears the focus request.
 
 **Single column chrome owner.** `SharedContextPanel` owns the right column's
 outer chrome at every breakpoint — the desktop `document-bar` with the

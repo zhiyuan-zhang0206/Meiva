@@ -110,7 +110,7 @@ describe("InspectorPanel", () => {
     resolveAgentB?.(liveFixture({ agent_id: 2, machine: "agent-b-host", shells: [], config_overlay: {} }));
     await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
     expect(screen.getByText("agent-b-host")).toBeTruthy();
-    expect(screen.getByText("Background Shells")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Background Shells" })).toBeNull();
     expect(screen.queryByText("Configuration")).toBeNull();
   });
 
