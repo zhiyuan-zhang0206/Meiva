@@ -22,7 +22,6 @@ import type {
   UiStatContribution,
 } from "@/lib/contracts/types";
 import type { StatsWindowHours } from "@/lib/agents/sidebar";
-import { SIDEBAR_SORT_DEFAULT } from "@/lib/agents/sidebar";
 import { BREAKPOINT_LG_PX, BREAKPOINT_MD_PX, BREAKPOINT_WIDE_PX } from "@/lib/layout/breakpoint";
 import { FIRING_ALERTS_QUERY_KEY } from "@/lib/notifications/use-firing-alerts";
 import { useStore } from "@/lib/state/store";
@@ -70,10 +69,8 @@ export const state = {
   isLoading: false,
   mobileSidebarOpen: false,
   sidebarCollapsed: false,
-  sidebarViewMode: "tree" as "tree" | "flat",
-  showTerminated: false,
+  showAll: false,
   statsWindowHours: 24 as StatsWindowHours,
-  sort: SIDEBAR_SORT_DEFAULT,
   searchQuery: "",
   userSettings: {} as Record<string, unknown>,
   media: WIDE_MEDIA as Record<string, boolean>,
@@ -88,10 +85,8 @@ export const state = {
 function scenarioSettings(): Record<string, unknown> {
   return {
     "display.sidebar_collapsed": state.sidebarCollapsed,
-    "display.sidebar_view_mode": state.sidebarViewMode,
-    "display.show_terminated": state.showTerminated,
+    "display.show_terminated": state.showAll,
     "display.stats_window_hours": state.statsWindowHours,
-    "display.sidebar_sort": state.sort,
     ...state.userSettings,
   };
 }
@@ -250,13 +245,14 @@ export const handlers = new Proxy(handlerFns, {
 
 export function resetSidebarTestState(): void {
   resetTransport();
-  // meiva:note
-  // The sidebar reads its roster and its label writes through the transport; the archive
-  // list is the terminated half of the state the tests push in.
   transport.patchAgentLabel.mockResolvedValue(undefined);
-  transport.listAgents.mockImplementation(() =>
+  transport.listAgents.mockImplementation(({ scope, query } = {}) =>
     Promise.resolve({
-      agents: state.agents.filter((a) => a.status === "terminated"),
+      agents: state.agents
+        .filter((agent) => scope === "all" || agent.status === "terminated")
+        .filter((agent) => !query || (agent.label ?? "").toLowerCase().includes(query.toLowerCase()) ||
+          query.replace(/^#/, "") === String(agent.agent_id))
+        .sort((a, b) => b.agent_id - a.agent_id),
       next_cursor: null,
     }),
   );
@@ -268,10 +264,8 @@ export function resetSidebarTestState(): void {
   state.pendingSpawnCount = 0;
   state.mobileSidebarOpen = false;
   state.sidebarCollapsed = false;
-  state.sidebarViewMode = "tree";
-  state.showTerminated = false;
+  state.showAll = false;
   state.statsWindowHours = 24;
-  state.sort = SIDEBAR_SORT_DEFAULT;
   state.searchQuery = "";
   state.userSettings = {};
   state.media = WIDE_MEDIA;

@@ -6,7 +6,7 @@
 //
 // Usage:
 //   const { settings, setSetting, isLoading } = useUserSettings();
-//   const showStatusDot = settings["display.show_agent_status"] as boolean;
+//   const showAll = settings["display.show_terminated"] === true;
 //
 // The hook returns the merged settings map (defaults + server values) and
 // a setSetting(key, value) that optimistically updates the cache while

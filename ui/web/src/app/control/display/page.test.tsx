@@ -78,14 +78,13 @@ describe("DisplaySettingsPage", () => {
     // before the first load, instead of handing the control a value it cannot render.
     transport.getSettings.mockResolvedValue({
       settings: [
-        { key: "display.show_agent_status", value: "yes", updated_at: "2026-09-24T00:00:00Z" },
+        { key: "display.theme", value: true, updated_at: "2026-09-24T00:00:00Z" },
         { key: "models.hidden", value: "not-a-list", updated_at: "2026-09-24T00:00:00Z" },
       ],
     });
     renderPage();
 
-    const statusSwitch = await screen.findByRole("switch", { name: "Show agent status dot" });
-    expect(statusSwitch.getAttribute("aria-checked")).toBe("false");
+    expect((await screen.findByLabelText<HTMLInputElement>("System")).checked).toBe(true);
     expect(screen.getByText("Timeline max width")).toBeTruthy();
   });
 
@@ -128,7 +127,7 @@ describe("DisplaySettingsPage", () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByText("Show agent status dot")).toBeTruthy();
+      expect(screen.getByText("Appearance")).toBeTruthy();
     });
 
     expect(screen.queryByText("Show machine name")).toBeNull();
@@ -140,7 +139,12 @@ describe("DisplaySettingsPage", () => {
     expect(screen.queryByText("Timeline colors")).toBeNull();
     expect(screen.queryByText("Context window in the composer")).toBeNull();
     expect(screen.queryByText("Usage bar width")).toBeNull();
-    expect(screen.getByText("Show terminated agents")).toBeTruthy();
+    expect(screen.queryByText("Show terminated agents")).toBeNull();
+    expect(screen.queryByText("Show agent status dot")).toBeNull();
+    expect(screen.queryByText("Show all agents")).toBeNull();
+    const dark = screen.getByLabelText<HTMLInputElement>("Dark");
+    fireEvent.click(dark);
+    await waitFor(() => expect(transport.putSetting).toHaveBeenCalledWith("display.theme", "dark"));
     expect(screen.getByText("Clock format")).toBeTruthy();
     expect(screen.queryByText("Time display mode")).toBeNull();
     expect(screen.getByText("Date format")).toBeTruthy();
@@ -170,24 +174,6 @@ describe("DisplaySettingsPage", () => {
 
     const toggle = await replySuggestionsToggle();
     expect(toggle.getAttribute("aria-checked")).toBe("false");
-  });
-
-  it("treats a malformed show-terminated setting as opt-out", async () => {
-    transport.getSettings.mockResolvedValue({
-      settings: [
-        {
-          key: "display.show_terminated",
-          value: "true",
-          updated_at: "2026-08-27T00:00:00Z",
-        },
-      ],
-    });
-    renderPage();
-
-    const label = await screen.findByText("Show terminated agents");
-    const row = label.parentElement?.parentElement?.parentElement;
-    const toggle = row?.querySelector<HTMLButtonElement>('[role="switch"]');
-    expect(toggle?.getAttribute("aria-checked")).toBe("false");
   });
 
   it("renders the Timeline max width slider with the default pixel width", async () => {

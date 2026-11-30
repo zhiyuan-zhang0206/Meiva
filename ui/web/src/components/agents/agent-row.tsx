@@ -43,7 +43,6 @@ import {
   AGENT_HOVER_WARMUP_MS,
   AgentHoverCard,
   AgentHoverGroup,
-  STATUS_DOT,
   useAgentRowHover,
 } from "./agent-hover-card";
 import { RowActivity } from "./row-activity";
@@ -53,7 +52,6 @@ export {
   AGENT_HOVER_OPEN_DELAY_MS,
   AGENT_HOVER_WARMUP_MS,
   AgentHoverGroup,
-  STATUS_DOT,
 };
 
 // Radix Dialog is needed only after an advanced prompt-taking menu action;
@@ -170,13 +168,8 @@ export function AgentRow({
   const [resurrectOpen, setResurrectOpen] = useState(false);
 
   const { settings: userSettings } = useUserSettings();
-  const showAgentStatus = userSettings["display.show_agent_status"] === true;
   const offline = agent.liveness_state === "offline";
   const working = agent.status === "running" && !offline;
-  const statusMarker =
-    showAgentStatus && agent.status === "terminated"
-      ? STATUS_DOT[agent.status]
-      : null;
   // meiva:note
   // One slot, one indicator: the question mark outranks the orange unread dot.
   // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
@@ -291,11 +284,6 @@ export function AgentRow({
                 !editing && "relative before:absolute before:inset-x-0 before:-inset-y-1",
               )}
             >
-              {statusMarker ? (
-                <span
-                  className={cn("size-1.5 rounded-full shrink-0", statusMarker)}
-                />
-              ) : null}
               {agent.availability?.reason.startsWith("launch_") && (
                 <span className="shrink-0 rounded bg-destructive/15 px-1 text-[9px] text-destructive"
                   title={t("launchFailed")}>
@@ -346,7 +334,12 @@ export function AgentRow({
                   >
                     <span
                       ref={titleRef}
-                      className={cn("truncate", MIN_W_0, working && "agent-title-working")}
+                      className={cn(
+                        "truncate",
+                        MIN_W_0,
+                        working && "agent-title-working",
+                        !active && (!visible || agent.status === "terminated") && "text-muted-foreground",
+                      )}
                     >
                       {displayLabel}
                     </span>

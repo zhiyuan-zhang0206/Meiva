@@ -8,9 +8,6 @@ export interface AgentNode {
   readonly isLast: boolean;
   readonly isFork: boolean;
 }
-export type TreeSortKey = "id" | "last_active" | "status";
-export type TreeSortDir = "asc" | "desc";
-export interface TreeSort { key: TreeSortKey; dir: TreeSortDir }
 export interface BuildAgentTreeOptions {
   hideTerminated?: boolean;
   ancestors?: readonly AgentLineage[];
@@ -23,17 +20,8 @@ function parentOf(agent: AgentLineage, links: Map<number, AgentLineage>): number
   return spawner != null && links.has(spawner) ? spawner : null;
 }
 
-function compare(a: AgentRow, b: AgentRow, sort: TreeSort): number {
-  const sign = sort.dir === "asc" ? 1 : -1;
-  switch (sort.key) {
-    case "id": return sign * (a.agent_id - b.agent_id);
-    case "last_active": return sign * (Date.parse(a.last_active_at) - Date.parse(b.last_active_at));
-    case "status": return sign * a.status.localeCompare(b.status);
-  }
-}
-
 /** Fold current cards plus their ancestor closure in O(nodes + links), before sorting. */
-export function buildAgentTree(agents: readonly AgentRow[], sort: TreeSort = { key: "id", dir: "asc" }, options: BuildAgentTreeOptions = {}): AgentNode[] {
+export function buildAgentTree(agents: readonly AgentRow[], options: BuildAgentTreeOptions = {}): AgentNode[] {
   const links = new Map<number, AgentLineage>(options.ancestors?.map((a) => [a.agent_id, a]));
   for (const agent of agents) links.set(agent.agent_id, agent);
   const parents = new Map([...links].map(([id, agent]) => [id, parentOf(agent, links)]));
@@ -70,7 +58,7 @@ export function buildAgentTree(agents: readonly AgentRow[], sort: TreeSort = { k
   }
   const build = (parent: number | null): AgentNode[] => {
     const children = buckets.get(parent) ?? [];
-    children.sort((a, b) => compare(a, b, sort));
+    children.sort((a, b) => b.agent_id - a.agent_id);
     return children.map((agent, i) => ({ agent, children: build(agent.agent_id), isLast: i === children.length - 1, isFork: agent.fork_source_agent_id != null }));
   };
   return build(null);

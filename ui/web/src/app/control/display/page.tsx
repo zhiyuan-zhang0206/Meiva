@@ -11,9 +11,7 @@ import {
   Bookmark,
   Calendar,
   CalendarClock,
-  CircleDot,
   Clock,
-  EyeOff,
   Layers,
   MessageSquareText,
   MoveHorizontal,
@@ -155,21 +153,7 @@ export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general"
       )}
 
       {advanced && (
-      <SettingsSection id="display-agent-list" title={t("agentListDisplay")}>
-        <ToggleRow
-          icon={CircleDot}
-          label="Show agent status dot"
-          description="Show extra sidebar markers for spawn placeholders, taken-over agents, and terminated agents"
-          value={settings["display.show_agent_status"] === true}
-          onChange={(v) => setSetting("display.show_agent_status", v)}
-        />
-        <ToggleRow
-          icon={EyeOff}
-          label="Show terminated agents"
-          description="Show terminated agents (red status dot) in the sidebar; off shows only live agents"
-          value={settings["display.show_terminated"] === true}
-          onChange={(v) => setSetting("display.show_terminated", v)}
-        />
+      <SettingsSection id="display-timestamps" title={t("timestamps")}>
         <ToggleRow
           icon={CalendarClock}
           label="Show weekday in timestamps"

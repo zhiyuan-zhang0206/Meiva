@@ -41,17 +41,14 @@ export interface InnerProps {
   pendingSpawnCount: number;
   isLoading: boolean;
   onRename: (id: number, label: string) => void;
-  showTerminated: boolean;
-  onToggleTerminated: () => void;
-  viewMode: "tree" | "flat";
-  onToggleViewMode: () => void;
+  showAll: boolean;
+  onToggleShowAll: () => void;
 }
 
 
 export interface DesktopProps extends InnerProps {
   collapsed: boolean;
   onToggleCollapsed: () => void;
-  setCollapsed: (c: boolean) => void;
   /** Opens the floating search overlay (search button in the header / rail). */
   onSearchOpen: () => void;
 }
