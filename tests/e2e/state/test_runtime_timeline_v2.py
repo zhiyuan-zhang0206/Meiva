@@ -7,7 +7,7 @@ from base.agents.history.runtime_locators import source_key
 from base.agents.runtime_events.model import key_bytes
 from base.config import settings
 from scripts.verify.scripted_reply import REPLY_TEXT
-from tests.e2e._credentials import gateway_get
+from tests.e2e._credentials import gateway_get, gateway_post
 from tests.e2e.fixture_environment import E2EEnv
 
 
@@ -36,7 +36,11 @@ def test_native_timeline_catches_up_when_final_redis_hint_is_lost(e2e_env: E2EEn
     public = gateway_get(history, timeout=5).json()
     assert public["route"] == "v2"
     assert any(item["kind"] == "reply" for item in public["items"])
-    reply = next(item for item in public["items"] if item["kind"] == "reply")
+    reply = next(
+        item
+        for item in public["items"]
+        if item["kind"] == "reply" and item.get("body", {}).get("text") == REPLY_TEXT
+    )
     assert key_bytes(reply["source_key"])
     key = source_key(agent, "test-probe", "lost-hint", "history_gap")
     with (
@@ -59,3 +63,37 @@ def test_native_timeline_catches_up_when_final_redis_hint_is_lost(e2e_env: E2EEn
             "UPDATE agent_runtime_streams SET last_seq=last_seq+1 WHERE agent_id=%s", (agent,)
         )
     page.wait_for_selector(f'[data-item-id="{key}"]', timeout=10_000)
+
+    older = gateway_get(history + f"?before_seq={reply['seq']}&limit=1", timeout=5).json()
+    assert int(older["scanned_through"]) < int(reply["seq"])
+    around = gateway_get(history + f"?around_seq={reply['seq']}&limit=1", timeout=5).json()
+    assert around["items"][0]["source_key"] == reply["source_key"]
+    message = f"{e2e_env.gateway_url}/api/agents/{agent}/messages"
+    forged = gateway_post(
+        message,
+        json={
+            "source": "user",
+            "content": "Follow-up",
+            "quote_v2": {
+                "source_key": reply["source_key"],
+                "seq": reply["seq"],
+                "selection": "not in the reply",
+            },
+        },
+        timeout=5,
+    )
+    assert forged.status_code == 422
+    accepted = gateway_post(
+        message,
+        json={
+            "source": "user",
+            "content": "Follow-up",
+            "quote_v2": {
+                "source_key": reply["source_key"],
+                "seq": reply["seq"],
+                "selection": REPLY_TEXT,
+            },
+        },
+        timeout=5,
+    )
+    assert accepted.status_code == 201, accepted.text

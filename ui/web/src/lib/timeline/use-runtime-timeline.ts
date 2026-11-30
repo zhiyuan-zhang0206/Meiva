@@ -2,9 +2,9 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { ConnectionEvent, RuntimeTimelineResponse, TimelineSignal } from "../contracts/types";
+import type { ConnectionEvent, RuntimeTimelineResponse, SystemEvent, TimelineSignal } from "../contracts/types";
 import { useApi } from "../transport/transport-context";
-import { useTimelineSignals } from "../transport/useEventStream";
+import { useAgentEventStream, useTimelineSignals } from "../transport/useEventStream";
 import { compareSeq, RuntimeTimelineStore } from "./runtime-timeline-store";
 import type { UseTimelineResult } from "./use-timeline";
 
@@ -21,6 +21,8 @@ export function useRuntimeTimelineCapability(agentId: number | null) {
     },
   });
 }
+
+const ignoreConnection = () => undefined;
 
 interface Reader {
   kick(): void;
@@ -85,8 +87,10 @@ export function useRuntimeTimeline(agentId: number | null): UseTimelineResult {
           dirty = false;
           if (store.contextId === null) await readTail();
           if (rehydrate || compareSeq(store.scan, store.target) < 0) {
-            const result = await page(api.getRuntimeTimeline(id, { after_seq: store.scan }, session.signal));
+            const before = store.scan;
+            const result = await page(api.getRuntimeTimeline(id, { after_seq: before }, session.signal));
             if (!store.acceptPage(result, "after")) await readTail();
+            if (store.scan === before && compareSeq(store.scan, store.target) < 0) return;
           }
           await fillFence(store.nextFence);
           if (rehydrate) {
@@ -184,7 +188,13 @@ export function useRuntimeTimeline(agentId: number | null): UseTimelineResult {
     if (event.type === "open") reader.current?.open();
   }, [store]);
 
+  const onActivity = useCallback((event: SystemEvent) => {
+    if (event.role === "agent_updated" && event.agent_id === agentId && store.pending(1).length) {
+      reader.current?.open();
+    }
+  }, [agentId, store]);
   useTimelineSignals(agentId !== null, onTimeline, onConnection);
+  useAgentEventStream(onActivity, ignoreConnection, undefined, agentId !== null);
 
   const retryTimeline = useCallback(() => reader.current?.open(), []);
   const loadOlder = useCallback(() => reader.current?.older(), []);

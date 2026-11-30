@@ -6,12 +6,14 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from psycopg import Connection
 from psycopg.rows import dict_row
 from pydantic import BaseModel
 
 from base.agents.history.checkpoint_segment import read_native_body_batch
 from base.agents.history.runtime_locators import MAX_BODY_BATCH, NativeBodyBatch
 from base.agents.history.timeline_item import ResolvedTimelineBody, TimelineItem
+from base.agents.messages.quote import RuntimeQuoteEvidence
 from base.agents.runtime_events import reader
 from base.agents.to_user.delivery.store import delivery_mode
 from base.api_contracts.runtime_event import (
@@ -126,6 +128,27 @@ async def _resolve_external(
     return {int(body.seq): body for body in result.bodies} if result is not None else {}
 
 
+async def resolve_quote_body(
+    request: Request,
+    row: reader.EventRow,
+    bindings: dict[UUID, reader.RecordBinding],
+    mode: UserDeliveryMode,
+) -> RuntimeQuoteEvidence:
+    resolved = (await resolve_rows(request, [row], bindings, mode)).get(row.seq)
+    if resolved is None:
+        return RuntimeQuoteEvidence(RuntimeBodyState.REVISION_PENDING)
+    item = resolved.item
+    if item is None:
+        return RuntimeQuoteEvidence(resolved.body_state)
+    return RuntimeQuoteEvidence(
+        state=resolved.body_state,
+        text=item.payload,
+        author=(item.source or "User") if item.kind == "inbound_chat" else "Agent",
+        created_at=item.created_at,
+        running=bool(item.activity_pending),
+    )
+
+
 def _resolve_native(request: Request, batch: NativeBodyBatch) -> tuple[ResolvedTimelineBody, ...]:
     with (
         gateway_state(request).db.pool(autocommit=True, row_factory=dict_row) as pool,
@@ -182,18 +205,6 @@ def _snapshot(
             return None
         floor, head = stream.retention_floor, stream.last_seq
         first, last, reset = selector.extent(floor, head)
-        turn, phase = reader.turn_state(conn, agent_id, stream)
-        fence = (
-            []
-            if turn is None
-            else reader.turn_fence(
-                conn,
-                agent_id,
-                turn,
-                after=int(selector.fence_after_seq or "0"),
-                limit=MAX_BODY_BATCH + 1,
-            )
-        )
         rows = (
             []
             if reset or selector.fence_after_seq is not None
@@ -206,30 +217,53 @@ def _snapshot(
             )
         )
         return (
-            TimelinePage(
-                head_seq=str(head),
-                retention_floor=str(floor),
-                scanned_through=str(floor if reset else last),
-                active_epoch=stream.epoch,
-                active_context_id=str(stream.context_id),
-                active_turn_id=None if turn is None else str(turn),
-                phase=phase,
-                older_before_seq=str(first) if first > floor + 1 and first <= last else None,
-                fence=[
-                    str(block) if block is not None else None for _, block in fence[:MAX_BODY_BATCH]
-                ],
-                fence_after_seq=str(fence[MAX_BODY_BATCH - 1][0])
-                if len(fence) > MAX_BODY_BATCH
-                else None,
-                reset_window=reset,
-                quote_eligible=[str(row.seq) for row in rows if row.quote_eligible],
-                rendered={},
-                items=[],
-            ),
+            _window(conn, agent_id, stream, selector, first, last, rows, reset=reset),
             rows,
             reader.record_bindings(conn, rows),
             mode,
         )
+
+
+def _window(
+    conn: Connection,
+    agent_id: int,
+    stream: reader.Stream,
+    selector: PageSelector,
+    first: int,
+    last: int,
+    rows: list[reader.EventRow],
+    *,
+    reset: bool,
+) -> TimelinePage:
+    floor, head = stream.retention_floor, stream.last_seq
+    turn, phase = reader.turn_state(conn, agent_id, stream)
+    fence = (
+        []
+        if turn is None
+        else reader.turn_fence(
+            conn,
+            agent_id,
+            turn,
+            after=int(selector.fence_after_seq or "0"),
+            limit=MAX_BODY_BATCH + 1,
+        )
+    )
+    return TimelinePage(
+        head_seq=str(head),
+        retention_floor=str(floor),
+        scanned_through=str(floor if reset else last),
+        active_epoch=stream.epoch,
+        active_context_id=str(stream.context_id),
+        active_turn_id=None if turn is None else str(turn),
+        phase=phase,
+        older_before_seq=str(first) if first > floor + 1 and first <= last else None,
+        fence=[str(block) if block is not None else None for _, block in fence[:MAX_BODY_BATCH]],
+        fence_after_seq=str(fence[MAX_BODY_BATCH - 1][0]) if len(fence) > MAX_BODY_BATCH else None,
+        reset_window=reset,
+        quote_eligible=[str(row.seq) for row in rows if row.quote_eligible],
+        rendered={},
+        items=[],
+    )
 
 
 @router.get("/api/agents/{agent_id}/timeline/v2", dependencies=[Depends(deny_isolated_result_read)])

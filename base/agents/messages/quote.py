@@ -3,10 +3,11 @@
 
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from base.api_contracts.runtime_event import ConfirmedSeq, SourceKey
+from base.api_contracts.runtime_event import ConfirmedSeq, RuntimeBodyState, SourceKey
 
 
 def _absent(value: object) -> bool:
@@ -45,6 +46,15 @@ class QuoteV2(BaseModel):
     @classmethod
     def nonempty_selection(cls, value: str) -> str:
         return Quote.nonempty_selection(value)
+
+
+@dataclass(frozen=True)
+class RuntimeQuoteEvidence:
+    state: RuntimeBodyState
+    text: str | None = None
+    author: str = "Agent"
+    created_at: str | None = None
+    running: bool = False
 
 
 def payload_quote(payload: Mapping[str, object] | None) -> Quote | None:

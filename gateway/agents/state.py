@@ -51,8 +51,7 @@ from gateway.agents.system_note import system_note_blocking as system_note_block
 from gateway.http.config import gateway_config, gateway_rpc, gateway_state
 from gateway.http.model_catalog import request_default_model, require_model_catalog
 from gateway.message_admission.harness import agent_harness
-from gateway.message_admission.quote_source import validate_quote_source
-from gateway.message_admission.runtime_quote import resolve_runtime_quote
+from gateway.message_admission.quote_source import resolve_runtime_quote, validate_quote_source
 from ops import lifecycle as _ops
 from ops.agents import get_agent_status
 from ops.lifecycle.delivery import deliver_chat_inbound, reconcile_chat_delivery

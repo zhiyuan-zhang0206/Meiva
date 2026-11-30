@@ -249,7 +249,10 @@ def turn_state(conn: Connection, agent_id: int, stream: Stream) -> tuple[UUID | 
         )
         rows = cur.fetchall()
     turn = next((row.turn_id for row in rows if row.kind == "turn_opened"), None)
-    phase = next((PHASES[row.fact_code] for row in rows if row.fact_code is not None), "idle")
+    phase = next(
+        (PHASES[row.fact_code] for row in rows if row.fact_code is not None),
+        "active_foreground" if turn is not None else "idle",
+    )
     return turn, phase
 
 

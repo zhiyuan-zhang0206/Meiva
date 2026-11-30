@@ -242,6 +242,7 @@ def project_confirmed_rows(
     policy: ReplyPolicy,
     render_tool: Callable[[str, Mapping[str, object]], str],
     unread: UnreadRows,
+    load_sent: LoadSent,
 ) -> Projected:
     return _items_of(
         rows,
@@ -250,7 +251,7 @@ def project_confirmed_rows(
         complete_only=True,
         policy=policy,
         render_tool=render_tool,
-        load_sent=lambda _until, _wanted: {},
+        load_sent=load_sent,
         unread=unread,
     )
 

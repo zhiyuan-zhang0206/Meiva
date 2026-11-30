@@ -34,7 +34,7 @@ import random
 import secrets
 import signal
 import sys
-from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable
+from collections.abc import Awaitable, Callable, Collection, Coroutine
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -59,7 +59,6 @@ if __name__ == "__main__":
 
 import psycopg
 from psycopg_pool import AsyncConnectionPool
-from pydantic import BaseModel
 
 from agent.execution.parent_facts import ParentFacts
 from agent.llm import execute_code
@@ -136,20 +135,19 @@ from .lifecycle.graceful_exit import (
     write_exit_restart,
 )
 from .lifecycle.instance import take_instance_lock
-from .native_timeline import NativeTimelineWriter
+from .lifecycle.native_checkpoints import build_checkpointer as build_checkpointer
 from .pools import build_control_pool, build_shared_pool
 from .pools import close_host_pools as close_host_pools
 from .process_shutdown import close_host_runtime
 from .process_shutdown import close_joined_host_pools as close_joined_host_pools
 from .process_shutdown import close_process_owners as close_process_owners
-from .runtime_timeline import publish_head
-from .runtime_timeline_effects import run_publication_worker
+from .runtime_timeline import PostCommitHeads
 from .stdout_log import rotate_stdout_log_forever, stdout_log_path
+from .timeline.native import NativeTimelineWriter
+from .timeline.runtime_timeline_effects import run_publication_worker
 
 if TYPE_CHECKING:
-    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-
-    from agent.runtime.native.checkpoint import PublishTimeline, StageTimeline
+    from agent.runtime.native.checkpoint import PublishTimeline
     from agent.runtime.native.session import TurnCheckpoints
 
 
@@ -283,55 +281,6 @@ def background_loops(
     }
 
 
-async def build_checkpointer(
-    pool: AsyncConnectionPool[psycopg.AsyncConnection],
-    plugin_state_classes: Iterable[type[BaseModel]] = (),
-    *,
-    checkpoint_interval: int,
-    expected_owner: UUID | None = None,
-    machine: str | None = None,
-    blob_cache_max_bytes: int | None = None,
-    stage_timeline: StageTimeline | None = None,
-    publish_timeline: PublishTimeline | None = None,
-) -> AsyncPostgresSaver:
-    """One saver for the whole host, over the workload pool.
-
-    `plugin_state_classes` are the BaseModels the loaded plugins declare as state: the checkpoint
-    serde must be allowed to decode them.
-
-    No `setup()` call: the runner role holds no CREATE on the schema by design
-    (task #1236), and the gateway owns langgraph's own migrations. A host booting
-    against a schema that lacks the checkpoint tables fails on first use, loudly,
-    which is the correct outcome for a runner that should never have been
-    pointed at an unmigrated database.
-    """
-    from agent.runtime.native.checkpoint import PooledPostgresSaver
-    from agent.startup import (
-        wrap_saver_writes_with_loud_failure,
-        wrap_saver_writes_with_nstep_interval,
-    )
-    from agent.state import build_checkpoint_serde
-    from base.agents.history.delta_read_compat import wrap_saver_reads_with_delta_reconstruction
-
-    checkpointer = PooledPostgresSaver.from_pool(
-        pool,
-        serde=build_checkpoint_serde(plugin_state_classes),
-        expected_owner=expected_owner,
-        machine=machine,
-        blob_cache_max_bytes=blob_cache_max_bytes,
-        stage_timeline=stage_timeline,
-        publish_timeline=publish_timeline,
-    )
-    wrap_saver_writes_with_loud_failure(checkpointer)
-    wrap_saver_writes_with_nstep_interval(
-        checkpointer, checkpoint_interval, verify_coalesced_write=checkpointer.verify_incarnation
-    )
-    # Transition layer (tasks #3180/#3181): vanilla-era readers must see
-    # delta-written threads' messages. Inert on vanilla-written data.
-    wrap_saver_reads_with_delta_reconstruction(checkpointer)
-    return checkpointer
-
-
 async def open_host_pools(
     workload_pool: AsyncConnectionPool[psycopg.AsyncConnection],
     control_pool: AsyncConnectionPool[psycopg.AsyncConnection],
@@ -401,7 +350,7 @@ async def build_native_checkpoints(
     machine: str,
     parent: ParentFacts,
     rng: random.Random,
-    timeline_bus: EventBus | None = None,
+    timeline_hint: PublishTimeline | None = None,
 ) -> TurnCheckpoints:
     from agent.graph import build_graph  # pyright: ignore[reportUnknownVariableType]
     from agent.turn.hosted import native_runtime_factory
@@ -415,7 +364,7 @@ async def build_native_checkpoints(
         machine=machine,
         blob_cache_max_bytes=config.view.daemon.host_checkpoint_blob_cache_mb * 1024 * 1024,
         stage_timeline=NativeTimelineWriter(config.view.agent.user_delivery_mode),
-        publish_timeline=partial(publish_head, timeline_bus) if timeline_bus is not None else None,
+        publish_timeline=timeline_hint,
     )
     return native_runtime_factory(saver, build_graph(saver, registry, parent=parent, rng=rng))
 
@@ -598,6 +547,7 @@ async def run(
             python=Path(sys.executable),
         )
         usage_receipts = _start_usage_receipts(home, installation.require_catalog())
+        timeline_heads = PostCommitHeads(bus, capacity=max(64, policy.max_concurrent_turns))
         host = AgentHost(
             pool=workload_pool,
             control_pool=control_pool,
@@ -610,7 +560,7 @@ async def run(
                 machine=local_machine,
                 parent=replace(read_parent_facts(), browser_authority=browser_authority),
                 rng=secure_rng,
-                timeline_bus=bus,
+                timeline_hint=timeline_heads.offer,
             ),
             machine=machine,
             bus=bus,
@@ -623,6 +573,7 @@ async def run(
             ),
             policy=replace(policy, browser_authority=browser_authority),
             handoff_stamping=stamping,
+            publish_timeline_head=timeline_heads.offer,
             clients=clients,
             extensions_for=extensions,
             commands=CommandCatalog.system(
@@ -693,6 +644,7 @@ async def run(
                         stdout_log=stdout_log_path(logs_dir=logs_dir(home=home)),
                         home=home,
                     ),
+                    "timeline_heads": timeline_heads.run(),
                     "timeline_publications": run_publication_worker(
                         db,
                         stamping.clock,

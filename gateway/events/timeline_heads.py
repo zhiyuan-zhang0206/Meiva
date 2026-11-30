@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
-from contextlib import suppress
-from types import TracebackType
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from psycopg import Error as DatabaseError
-from psycopg_pool import PoolTimeout
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from base.agents.runtime_events.reader import active_heads
+from base.db import Database
 from base.db.transaction import AsyncConnectionSource
 from base.events.live.projection import TimelineDraft, TimelineHead
 from gateway.http.config import GatewayAppState
@@ -24,45 +24,62 @@ class HeadReader:
         self._read = read
         self._timeout = timeout
         self._waiting: dict[asyncio.Future[dict[int, int] | None], set[int]] = {}
-        self._task: asyncio.Task[None] | None = None
+        self._ready = asyncio.Event()
 
     async def probe(self, agent_ids: set[int]) -> dict[int, int] | None:
         future: asyncio.Future[dict[int, int] | None] = asyncio.get_running_loop().create_future()
         self._waiting[future] = agent_ids
-        if self._task is None:
-            self._task = asyncio.create_task(self._run())
+        self._ready.set()
         try:
             return await future
         finally:
             self._waiting.pop(future, None)
 
+    @asynccontextmanager
+    async def running(self) -> AsyncGenerator[HeadReader, None]:
+        async with asyncio.TaskGroup() as group:
+            task = group.create_task(self._run())
+            try:
+                yield self
+            finally:
+                task.cancel()
+
     async def _run(self) -> None:
-        try:
-            while self._waiting:
-                batch, self._waiting = self._waiting, {}
-                ids = sorted({agent for agents in batch.values() for agent in agents})
-                try:
-                    async with asyncio.timeout(self._timeout):
-                        heads: dict[int, int] = {}
-                        for first in range(0, len(ids), _MAX_HEAD_BATCH):
-                            heads.update(await self._read(ids[first : first + _MAX_HEAD_BATCH]))
-                except (DatabaseError, PoolTimeout, TimeoutError):
-                    for future in batch:
-                        if not future.done():
-                            future.set_result(None)
-                    continue
-                for future, requested in batch.items():
+        while True:
+            await self._ready.wait()
+            self._ready.clear()
+            batch, self._waiting = self._waiting, {}
+            if not batch:
+                continue
+            ids = sorted({agent for agents in batch.values() for agent in agents})
+            try:
+                async with asyncio.timeout(self._timeout):
+                    heads: dict[int, int] = {}
+                    for first in range(0, len(ids), _MAX_HEAD_BATCH):
+                        heads.update(await self._read(ids[first : first + _MAX_HEAD_BATCH]))
+            except (DatabaseError, PoolTimeout, TimeoutError):
+                for future in batch:
                     if not future.done():
-                        future.set_result({key: heads[key] for key in requested if key in heads})
-        finally:
-            self._task = None
+                        future.set_result(None)
+                continue
+            for future, requested in batch.items():
+                if not future.done():
+                    future.set_result({key: heads[key] for key in requested if key in heads})
 
 
 class TimelineHeadsAppState(GatewayAppState):
     timeline_heads: HeadReader
 
 
-def postgres_heads(pool: AsyncConnectionSource) -> ReadHeads:
+async def open_timeline_heads(db: Database, resources: AsyncExitStack) -> HeadReader:
+    pool = db.async_pool(AsyncConnectionPool, min_size=0, max_size=1, timeout=1.0)
+    await resources.enter_async_context(pool)
+    return await resources.enter_async_context(
+        HeadReader(_postgres_heads(pool), timeout=1.0).running()
+    )
+
+
+def _postgres_heads(pool: AsyncConnectionSource) -> ReadHeads:
     async def read(agent_ids: list[int]) -> dict[int, int]:
         async with pool.connection() as conn:
             return await active_heads(conn, agent_ids)
@@ -85,23 +102,16 @@ class TimelineFeed:
         self._monotonic = monotonic
         self._heads: dict[int, TimelineHead] = {}
         self._changed: dict[int, TimelineHead] = {}
-        self._task: asyncio.Task[None] | None = None
         self.frames: asyncio.Queue[list[TimelineHead]] = asyncio.Queue(maxsize=1)
 
-    async def __aenter__(self) -> TimelineFeed:
-        self._task = asyncio.create_task(self._run())
-        return self
-
-    async def __aexit__(
-        self,
-        kind: type[BaseException] | None,
-        error: BaseException | None,
-        trace: TracebackType | None,
-    ) -> None:
-        if self._task is not None:
-            self._task.cancel()
-            with suppress(asyncio.CancelledError):
-                await self._task
+    @asynccontextmanager
+    async def running(self) -> AsyncGenerator[TimelineFeed, None]:
+        async with asyncio.TaskGroup() as group:
+            task = group.create_task(self._run())
+            try:
+                yield self
+            finally:
+                task.cancel()
 
     async def _run(self) -> None:
         deadline = self._monotonic()

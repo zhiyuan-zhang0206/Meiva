@@ -10,7 +10,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.inbound import RuntimeOwnershipLostError
 from base.clock.tests.manual_timers import ManualTimers
-from base.db import create_agent
+from base.db import Database, create_agent
 from base.db.protocols import AsyncConnectionLike
 from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS
 from base.lm.harness.antigravity.timing_store import store_timings, timing_path
@@ -731,3 +731,56 @@ async def test_scan_and_registration_tolerate_pre_forward_schema(
         )
         _ = db_conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (marker,))
         db_conn.commit()
+
+
+async def test_real_record_seal_appends_parent_timeline_locators(
+    intent_db: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    provider_record: _ProviderRecord,
+    database: Database,
+) -> None:
+    from agent.ownership.hosted import admit_hosted_runtime
+    from base.api_contracts.user_delivery import UserDeliveryMode
+    from services.agent_runner.agent_host.scheduling.record_recovery.timeline import RecordTimeline
+
+    db_conn = intent_db
+    _, binding = _binding(db_conn, provider_record)
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "UPDATE agents_meta SET status='idling',runtime_generation=NULL,runtime_owner=NULL "
+            "WHERE id=%s",
+            (binding.agent_id,),
+        )
+        _ = db_conn.execute(
+            "UPDATE agent_harness_epochs SET source_start=0 WHERE agent_id=%s",
+            (binding.agent_id,),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active) "
+            "VALUES (%s,%s,%s,true)",
+            (binding.agent_id, binding.epoch, uuid4()),
+        )
+    db_conn.commit()
+    owner = await admit_hosted_runtime(aops_pool, binding.agent_id, _MACHINE, uuid4(), db=database)
+    assert owner is not None and owner.write_lease is not None
+    store = RecordStore(
+        aops_pool, produce_timeline=RecordTimeline(UserDeliveryMode.SDK, UnreadRows())
+    )
+    initial = SourceRegistration(
+        "record", _SESSION, provider_record.path, "rollout-v1", ZERO_CUT, ZERO_CUT, ZERO_CUT
+    )
+    assert await store.register(owner, binding, sources=(initial,), writer_closed=True)
+    prepared = await _scanner(store).prepare(owner, _MACHINE)
+    assert len(prepared) == 1
+    assert await store.seal(owner, prepared[0], uuid4(), reduce=_stage_candidate_keys)
+    rows = db_conn.execute(
+        """
+        SELECT e.seq,e.kind,e.binding_id,w.complete_position,e.end_pos
+        FROM agent_runtime_events e JOIN runtime_source_watermarks w USING (binding_id)
+        WHERE e.agent_id=%s ORDER BY e.seq
+        """,
+        (binding.agent_id,),
+    ).fetchall()
+    assert rows
+    assert all(row[2] == binding.binding_id and row[4] <= row[3] for row in rows)
+    assert any(row[1] == "reply" for row in rows)

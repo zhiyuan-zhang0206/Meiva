@@ -45,8 +45,7 @@ from gateway.http.config import (
     gateway_state,
     state_as,
 )
-from gateway.message_admission.quote_source import validate_quote_source
-from gateway.message_admission.runtime_quote import resolve_runtime_quote
+from gateway.message_admission.quote_source import resolve_runtime_quote, validate_quote_source
 from gateway.upload_delivery.receipt import StagedUploadRoute
 from gateway.upload_delivery.worker import UploadRecovery
 

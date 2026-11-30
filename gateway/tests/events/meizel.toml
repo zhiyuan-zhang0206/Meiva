@@ -7,6 +7,7 @@ exports = ["event_rows.py", "loki_stub.py", "sse_support.py", "test_questions_en
 "test_loki_rows.py" = ["loki_stub.py"]
 "test_questions_endpoint.py" = ["sse_support.py"]
 "test_questions_resolve_history_live.py" = ["test_questions_endpoint.py"]
+"test_runtime_timeline_heads.py" = ["sse_support.py"]
 "test_sse.py" = ["sse_support.py"]
 "test_sse_merged.py" = ["sse_support.py", "test_sse.py"]
 "test_sse_throttled.py" = ["sse_support.py", "test_sse.py"]

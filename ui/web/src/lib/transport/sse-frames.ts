@@ -22,10 +22,6 @@ function isSystemEventObject(item: unknown): item is SystemEvent {
   return typeof item === "object" && item !== null;
 }
 
-function asSingleSystemEvent(_item: unknown): _item is SystemEvent {
-  return true;
-}
-
 export function classifySystemFrame(raw: string): SystemFrame {
   let parsed: unknown;
   try {
@@ -45,7 +41,7 @@ export function classifySystemFrame(raw: string): SystemFrame {
   if (isHeartbeatPayload(parsed)) {
     return { kind: "heartbeat" };
   }
-  return { kind: "events", events: asSingleSystemEvent(parsed) ? [parsed] : [] };
+  return { kind: "events", events: isSystemEventObject(parsed) ? [parsed] : [] };
 }
 
 export function selectedAgentEvents(events: SystemEvent[], activeId: number | null): SystemEvent[] {

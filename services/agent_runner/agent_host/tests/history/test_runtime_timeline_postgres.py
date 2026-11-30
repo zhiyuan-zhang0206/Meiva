@@ -97,13 +97,13 @@ async def test_native_saver_reopens_the_same_public_stream(
     database: Database,
 ) -> None:
     from langchain_core.messages import AIMessage
-    from langgraph.checkpoint.base import empty_checkpoint
+    from langgraph.checkpoint.base import ChannelVersions, empty_checkpoint
 
     from agent.runtime.native.seal import NATIVE_TIMELINE_TURN
     from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
     from base.api_contracts.user_delivery import UserDeliveryMode
     from services.agent_runner.agent_host.daemon import build_checkpointer
-    from services.agent_runner.agent_host.native_timeline import NativeTimelineWriter
+    from services.agent_runner.agent_host.timeline.native import NativeTimelineWriter
 
     agent = create_agent(db_conn)
     machine = "runtime-timeline-reopen"
@@ -147,7 +147,7 @@ async def test_native_saver_reopens_the_same_public_stream(
         )
         messages.append(AIMessage(id=f"reply-{revision}", content=f"canary-body-{revision}"))
         checkpoint = empty_checkpoint()
-        versions = {"messages": str(revision)}
+        versions: ChannelVersions = {"messages": str(revision)}
         checkpoint["channel_values"]["messages"] = list(messages)
         checkpoint["channel_versions"].update(versions)
         saved = await writer.aput(
@@ -159,7 +159,7 @@ async def test_native_saver_reopens_the_same_public_stream(
             {"source": "loop", "step": revision},
             versions,
         )
-        parent["checkpoint_id"] = str(saved["configurable"]["checkpoint_id"])
+        parent["checkpoint_id"] = str(saved.get("configurable", {})["checkpoint_id"])
     assert hints == [2, 4, 6]
     rows = db_conn.execute(
         "SELECT seq,kind,checkpoint_id FROM agent_runtime_events WHERE agent_id=%s ORDER BY seq",

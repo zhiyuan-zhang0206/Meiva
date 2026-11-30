@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from hashlib import sha256
@@ -180,9 +181,29 @@ async def append_batches[Row](
     return head
 
 
-async def publish_head(bus: EventBus, agent: int, head: int) -> None:
-    hint = TimelineHead(agent_id=agent, head_seq=str(head), freshness="fresh")
-    await bus.publish_best_effort(hint.model_dump_json(), context="runtime_timeline")
+class PostCommitHeads:
+    def __init__(self, bus: EventBus, *, capacity: int) -> None:
+        self._bus = bus
+        self._capacity = capacity
+        self._heads: dict[int, int] = {}
+        self._ready = asyncio.Event()
+
+    async def offer(self, agent: int, head: int) -> None:
+        if agent not in self._heads and len(self._heads) >= self._capacity:
+            del self._heads[next(iter(self._heads))]
+        self._heads[agent] = max(self._heads.get(agent, 0), head)
+        self._ready.set()
+
+    async def run(self) -> None:
+        while True:
+            await self._ready.wait()
+            pending, self._heads = self._heads, {}
+            self._ready.clear()
+            for agent, head in pending.items():
+                hint = TimelineHead(agent_id=agent, head_seq=str(head), freshness="fresh")
+                _ = await self._bus.publish_best_effort(
+                    hint.model_dump_json(), context="runtime_timeline"
+                )
 
 
 async def seal_record_timeline(

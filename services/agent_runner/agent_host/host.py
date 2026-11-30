@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
@@ -98,7 +98,7 @@ from services.agent_runner.agent_host.settlement import (
     close_hosted_turn,
     wait_shielded_task,
 )
-from services.agent_runner.agent_host.timeline_drafts import NativeDrafts
+from services.agent_runner.agent_host.timeline.drafts import NativeDrafts
 
 
 class AgentHost:
@@ -123,6 +123,7 @@ class AgentHost:
         handoff_stamping: TimestampSource,
         clients: ClientSet | None = None,
         usage_receipts: ScheduledUsageReceipt | None = None,
+        publish_timeline_head: Callable[[int, int], Awaitable[None]] | None = None,
         extensions: ExtensionRegistry = EMPTY,
         commands: CommandCatalog | None = None,
         plugin_configs: Mapping[str, BaseModel] | None = None,
@@ -164,6 +165,7 @@ class AgentHost:
             machine=self._machine,
             rng=policy.rng,
             delivery_mode=policy.user_delivery_mode,
+            publish_head=publish_timeline_head,
         )
         self._registrations = RegistrationStore(harness_registrations_dir(home=home))
         self._sessions = HarnessSessions(

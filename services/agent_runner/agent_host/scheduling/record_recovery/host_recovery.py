@@ -1,7 +1,6 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
 from collections.abc import Mapping
-from functools import partial
 from pathlib import Path
 from uuid import UUID
 
@@ -18,7 +17,7 @@ from base.lm.harness.registry import FileSessionRegistry
 from base.lm.harness.session.transcript.record_file import BLOCK_BYTES, UnreadRows
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
-from services.agent_runner.agent_host.runtime_timeline import publish_head, seal_record_timeline
+from services.agent_runner.agent_host.runtime_timeline import seal_record_timeline
 from services.agent_runner.agent_host.scheduling.record_recovery.effects import (
     announce_refreshes,
     stage_refresh,
@@ -28,6 +27,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.launches import
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.store import (
+    PublishHead,
     RecordStore,
     StaleSourceError,
 )
@@ -50,6 +50,7 @@ class HostRecordRecovery:
         machine: str,
         rng: SecureRandom,
         delivery_mode: UserDeliveryMode = UserDeliveryMode.SDK,
+        publish_head: PublishHead | None = None,
     ) -> None:
         self._pool = pool
         self._bus = bus
@@ -58,7 +59,7 @@ class HostRecordRecovery:
             pool,
             timeline=seal_record_timeline,
             produce_timeline=RecordTimeline(delivery_mode, UnreadRows()),
-            publish_head=partial(publish_head, bus),
+            publish_head=publish_head,
         )
 
         def new_id() -> UUID:

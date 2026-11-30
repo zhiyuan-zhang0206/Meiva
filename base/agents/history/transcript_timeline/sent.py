@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
-from psycopg import Connection
+from psycopg import AsyncConnection, Connection
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.messages.harness_input_key import (
@@ -18,6 +18,7 @@ from base.agents.messages.inbound_images import (
 )
 from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.quote import payload_quote
+from base.db.rows import aquery_all
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.session.transcript.entries import InputRow
 from base.log import logger
@@ -125,6 +126,30 @@ def load_sent_rows(
         mine, key=lambda row: (row.created_at or datetime.min.replace(tzinfo=UTC), row.id)
     )
     return Found(ordered, scanned)
+
+
+async def load_sealed_sent_rows(
+    conn: AsyncConnection,
+    agent_id: int,
+    *,
+    wanted: Mapping[str, InputRow],
+    wire_id: Callable[[str], str],
+) -> Found:
+    if not wanted:
+        return Found([], 0)
+    until = max(row.stamp for row in wanted.values()) + CLAIM_SLACK
+    rows = await aquery_all(
+        conn,
+        SentRow,
+        """
+        SELECT id, agent_id, kind, source, content, payload, created_at, claimed_at
+        FROM inbound_messages
+        WHERE agent_id=%s AND created_at <= %s AND kind=ANY(%s) AND claimed_at IS NOT NULL
+        ORDER BY created_at DESC, id DESC LIMIT %s
+        """,
+        (agent_id, until, list(DELIVERABLE_KINDS), MAX_ROWS),
+    )
+    return Found(list(reversed(_matched_rows(rows, wanted, wire_id))), len(rows))
 
 
 def quoted_inbound_matches(

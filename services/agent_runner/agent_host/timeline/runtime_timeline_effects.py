@@ -121,19 +121,23 @@ async def run_publication_worker(
                 try:
                     agents = await _pending_agents(timeline_pool, machine, after, budget)
                     after = agents[-1] if agents and len(agents) == budget else 0
-                    for agent in agents:
-                        try:
-                            await reconcile_effects(
-                                timeline_pool, agent, EffectKind.PUBLICATION, settle
-                            )
-                        except (DeliveryConflictError, TimelineConflictError) as exc:
-                            logger.warning(
-                                "Timeline publication for agent {} awaits reconciliation: {}",
-                                agent,
-                                type(exc).__name__,
-                            )
+                    await _reconcile_agents(timeline_pool, agents, settle)
                 except (DatabaseError, PoolTimeout) as exc:
                     logger.warning("Timeline publication scan deferred: {}", type(exc).__name__)
                 await asyncio.sleep(interval)
     finally:
         await asyncio.to_thread(publish_pool.close)
+
+
+async def _reconcile_agents(
+    pool: AsyncConnectionSource, agents: list[int], settle: SettleEffect
+) -> None:
+    for agent in agents:
+        try:
+            _ = await reconcile_effects(pool, agent, EffectKind.PUBLICATION, settle)
+        except (DeliveryConflictError, TimelineConflictError) as exc:
+            logger.warning(
+                "Timeline publication for agent {} awaits reconciliation: {}",
+                agent,
+                type(exc).__name__,
+            )

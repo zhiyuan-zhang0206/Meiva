@@ -11,8 +11,9 @@ import json
 import logging
 import math
 import time
-from collections.abc import AsyncGenerator, Sequence
-from contextlib import AsyncExitStack, aclosing, suppress
+from collections.abc import AsyncGenerator, Coroutine, Sequence
+from contextlib import AsyncExitStack, aclosing
+from dataclasses import dataclass
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -230,20 +231,34 @@ async def _drain(
     return False
 
 
-async def _prioritized_frames(
-    drain: asyncio.Task[bool], timeline: TimelineFeed
-) -> AsyncGenerator[bytes, None]:
-    while not drain.done() or not timeline.frames.empty():
-        heads = asyncio.create_task(timeline.frames.get())
+async def _drain_result(reading: Coroutine[object, object, bool]) -> bool | Exception:
+    try:
+        return await reading
+    except REDIS_IO_ERRORS + REDIS_ACL_ERRORS as exc:
+        return exc
+
+
+async def _drain_frames(
+    reading: Coroutine[object, object, bool], timeline: TimelineFeed | None
+) -> AsyncGenerator[bytes | bool | Exception, None]:
+    if timeline is None:
+        yield await _drain_result(reading)
+        return
+    async with asyncio.TaskGroup() as group:
+        drain = group.create_task(_drain_result(reading))
         try:
-            await asyncio.wait((drain, heads), return_when=asyncio.FIRST_COMPLETED)
-            if heads.done():
-                yield merged_frame("all", [event.model_dump_json() for event in heads.result()])
+            while not drain.done() or not timeline.frames.empty():
+                heads = group.create_task(timeline.frames.get())
+                await asyncio.wait((drain, heads), return_when=asyncio.FIRST_COMPLETED)
+                if heads.done():
+                    yield merged_frame("all", [event.model_dump_json() for event in heads.result()])
+                else:
+                    heads.cancel()
+            yield drain.result()
+        except GeneratorExit:
+            return
         finally:
-            if not heads.done():
-                heads.cancel()
-                with suppress(asyncio.CancelledError):
-                    await heads
+            drain.cancel()
 
 
 # meiva:note
@@ -354,8 +369,29 @@ async def merged_event_stream(
             )
         ) as frames,
     ):
-        async for frame in frames:
-            yield frame
+        try:
+            async for frame in frames:
+                yield frame
+        except GeneratorExit:
+            return
+
+
+def _disconnect_frames(
+    queues: dict[Channel, ChannelQueue], *, result: bool | Exception
+) -> list[bytes]:
+    if isinstance(result, Exception):
+        _log.warning("sse merged pubsub read failed: %r", result)
+        return [
+            channel_error_frame(channel, f"event stream interrupted: {type(result).__name__}")
+            for channel in queues
+        ]
+    return []
+
+
+@dataclass
+class _StreamCounts:
+    frames: int = 0
+    events: int = 0
 
 
 async def _merged_frames(
@@ -372,7 +408,7 @@ async def _merged_frames(
     flush_interval: float,
     resources: AsyncExitStack,
 ) -> AsyncGenerator[bytes, None]:
-    data_frames = total_events = 0
+    counts = _StreamCounts()
     metrics_opened = False
     try:
         _, errors = await attach_sources(bus, pubsub, channels)
@@ -384,53 +420,24 @@ async def _merged_frames(
         metrics_opened = True
 
         if timeline is not None:
-            await resources.enter_async_context(timeline)
+            await resources.enter_async_context(timeline.running())
         yield b": stream open\n\n"
 
-        last_data_frame = last_comment = time.monotonic()
-        while True:
-            try:
-                reading = _drain(
-                    pubsub, request, flush_interval, queues, agent_filter, bus.auth_retry, timeline
-                )
-                if timeline is None:
-                    disconnected = await reading
-                else:
-                    drain = asyncio.create_task(reading)
-                    try:
-                        async for frame in _prioritized_frames(drain, timeline):
-                            yield frame
-                        disconnected = await drain
-                    finally:
-                        if not drain.done():
-                            drain.cancel()
-                            with suppress(asyncio.CancelledError):
-                                await drain
-            except REDIS_IO_ERRORS + REDIS_ACL_ERRORS as exc:
-                _log.warning("sse merged pubsub read failed: %r", exc)
-                message = f"event stream interrupted: {type(exc).__name__}"
-                for channel in queues:
-                    yield channel_error_frame(channel, message)
-                return
-            if disconnected:
-                return
-
-            now = time.monotonic()
-            frames, events_sent, due = flush_frames(queues, now)
-            for queue, count in due:
-                _report_drops(queue, count)
-            if frames:
-                data_frames += len(frames)
-                total_events += events_sent
-                last_data_frame = last_comment = now
-                for frame in frames:
-                    yield frame
-            else:
-                frame, last_comment, last_data_frame = warm_frame(
-                    now, last_comment, last_data_frame, cadence
-                )
-                if frame is not None:
-                    yield frame
+        async with aclosing(
+            _stream_frames(
+                bus,
+                request,
+                pubsub,
+                agent_filter,
+                cadence,
+                timeline,
+                queues,
+                flush_interval,
+                counts,
+            )
+        ) as frames:
+            async for frame in frames:
+                yield frame
     finally:
         if metrics_opened:
             runtime_metrics.sse_closed("merged")
@@ -440,9 +447,58 @@ async def _merged_frames(
             plan_sources(bus.channel, channels),
             queues,
             opened,
-            data_frames,
-            total_events,
+            counts.frames,
+            counts.events,
         )
+
+
+async def _stream_frames(
+    bus: EventBus,
+    request: Request,
+    pubsub: PubSub,
+    agent_filter: set[int] | None,
+    cadence: SseCadence,
+    timeline: TimelineFeed | None,
+    queues: dict[Channel, ChannelQueue],
+    flush_interval: float,
+    counts: _StreamCounts,
+) -> AsyncGenerator[bytes, None]:
+    last_data_frame = last_comment = time.monotonic()
+    while True:
+        reading = _drain(
+            pubsub, request, flush_interval, queues, agent_filter, bus.auth_retry, timeline
+        )
+        async with aclosing(_drain_frames(reading, timeline)) as drained:
+            async for result in drained:
+                if isinstance(result, bytes):
+                    yield result
+                    continue
+                if result is not False:
+                    pending = _disconnect_frames(queues, result=result)
+                    break
+            else:
+                pending = None
+        if pending is not None:
+            for frame in pending:
+                yield frame
+            return
+
+        now = time.monotonic()
+        frames, events_sent, due = flush_frames(queues, now)
+        for queue, count in due:
+            _report_drops(queue, count)
+        if frames:
+            counts.frames += len(frames)
+            counts.events += events_sent
+            last_data_frame = last_comment = now
+            for frame in frames:
+                yield frame
+        else:
+            frame, last_comment, last_data_frame = warm_frame(
+                now, last_comment, last_data_frame, cadence
+            )
+            if frame is not None:
+                yield frame
 
 
 # meiva:note
@@ -471,7 +527,7 @@ async def get_merged_stream(
             raise HTTPException(
                 422, "Timeline streaming requires a bounded agents filter and the all channel"
             )
-        deny_isolated_result_read(request)
+        await asyncio.to_thread(deny_isolated_result_read, request)
         watched = selected_agents - {0}
         if watched:
             feed = TimelineFeed(

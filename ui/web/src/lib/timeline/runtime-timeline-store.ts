@@ -118,7 +118,7 @@ export class RuntimeTimelineStore {
     if (!previous && this.drafts.size >= 128) return;
     if (previous && compareSeq(event.delta_seq, previous.seq) <= 0) return;
     const contiguous = BigInt(event.delta_seq) === BigInt(previous?.seq ?? "0") + BigInt(1);
-    let text: string | null = null;
+    let text: string | null = event.op === "clear" ? "" : null;
     if (event.op === "append" && contiguous && previous?.text !== null) {
       const next = (previous?.text ?? "") + event.text;
       if (next.length <= 256 * 1024) text = next;
