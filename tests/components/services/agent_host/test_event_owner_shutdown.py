@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -10,6 +9,7 @@ from uuid import uuid4
 import pytest
 
 from base.agents.context.clients import ClientSet
+from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
@@ -22,6 +22,7 @@ from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
+from base.lm.harness.engine import TurnEngine
 from base.log.tests.log_records import LogRecords
 from base.packages.composer_commands import CommandCatalog
 from base.paths import meiva_home, run_dir
@@ -30,6 +31,7 @@ from base.telemetry.delivery.pipeline import EventPipeline
 from base.telemetry.delivery.receipts import Event
 from services.agent_runner.agent_host import daemon
 from services.agent_runner.agent_host.host import AgentHost
+from services.agent_runner.agent_host.runtime import AgentRuntime
 from services.agent_runner.agent_host.tests.host_policy import configured_policy, handoff_timestamps
 
 
@@ -91,6 +93,8 @@ def _host(
 
 
 class _FailingBridge:
+    exit_code: int | None = None
+
     async def close(self, *, reason: str) -> None:
         raise RuntimeError(f"close failed: {reason}")
 
@@ -109,7 +113,12 @@ async def test_a_harness_session_that_fails_to_close_at_shutdown_names_its_agent
     host = _host(
         ClientSet(pipeline_factory=lambda: pipe), model_catalog, database_gate, machine_identity
     )
-    host._runtimes[600374] = cast(Any, SimpleNamespace(harness_bridge=_FailingBridge()))
+    host._runtimes[600374] = AgentRuntime(
+        fingerprint="shutdown",
+        llm=None,
+        harness=Harness.CLAUDE_CODE,
+        harness_bridge=cast(TurnEngine, _FailingBridge()),
+    )
     try:
         await host.aclose()
     finally:
