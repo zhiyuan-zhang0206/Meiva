@@ -312,8 +312,11 @@ async def create_and_launch_agent(
     if not isinstance(raw_model, str):
         raise TypeError("llm_model must be a string")
     default_model = raw_model
+    identity = body.model_dump(
+        mode="json", exclude={"display_to_user"} if body.display_to_user else None
+    )
     request_hash = creation_request_hash(
-        creation_identity if creation_identity is not None else body.model_dump(mode="json")
+        identity if creation_identity is None else creation_identity
     )
     existing = await asyncio.to_thread(creation_receipt, pool, creation_key, request_hash)
     if existing is not None:
@@ -402,6 +405,7 @@ async def create_and_launch_agent(
             harness_defaults=harness_defaults,
             prompt=body.prompt,
             prompt_source=body.prompt_source,
+            display_to_user=body.display_to_user,
             creation_key=creation_key,
             creation_request_hash=request_hash,
         )

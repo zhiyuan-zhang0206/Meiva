@@ -466,6 +466,22 @@
               "default": 100,
               "title": "Limit"
             }
+          },
+          {
+            "name": "display_to_user",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Display To User"
+            }
           }
         ],
         "responses": {
@@ -7895,6 +7911,11 @@
             ],
             "title": "Fork Source Agent Id"
           },
+          "display_to_user": {
+            "type": "boolean",
+            "title": "Display To User",
+            "default": true
+          },
           "status": {
             "$ref": "#/components/schemas/AgentStatus"
           },
@@ -8166,6 +8187,11 @@
               }
             ],
             "title": "Fork Source Agent Id"
+          },
+          "display_to_user": {
+            "type": "boolean",
+            "title": "Display To User",
+            "default": true
           },
           "status": {
             "$ref": "#/components/schemas/AgentStatus"
@@ -8920,6 +8946,11 @@
           "agent_id": {
             "type": "integer",
             "title": "Agent Id"
+          },
+          "display_to_user": {
+            "type": "boolean",
+            "title": "Display To User",
+            "default": true
           },
           "spawner": {
             "type": "string",
@@ -17211,6 +17242,11 @@
             "minLength": 1,
             "title": "Spawner",
             "default": "user"
+          },
+          "display_to_user": {
+            "type": "boolean",
+            "title": "Display To User",
+            "default": true
           },
           "fork_from": {
             "anyOf": [

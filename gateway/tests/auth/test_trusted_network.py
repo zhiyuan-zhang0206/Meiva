@@ -10,15 +10,12 @@ from fastapi import Depends, HTTPException, Request
 from pydantic import ValidationError
 from starlette.testclient import TestClient
 
+from base.agents.messages.inbound_provenance import HUMAN_CREDENTIAL_FACTS, TRUSTED_NETWORK_FACT
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.domains.gateway import GatewaySettings
 from base.host.net.auth import bearer_header, cookie_name
-from gateway.http.auth.request_principal import (
-    HUMAN_CREDENTIAL_FACTS,
-    TRUSTED_NETWORK_FACT,
-    require_human_credential,
-)
+from gateway.http.auth.request_principal import require_human_credential
 from gateway.http.middleware.cors import request_host, trusted_request_hosts
 from gateway.tests.auth.gateway_config import (
     gateway_config_of,

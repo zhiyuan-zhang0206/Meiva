@@ -131,6 +131,7 @@ def create_agent_row(
     fork_tail_skills: list[str] | None = None,
     harness: str | None = None,
     harness_defaults: Mapping[str, object] | None = None,
+    display_to_user: bool = True,
     creation_key: str | None = None,
     creation_request_hash: str | None = None,
 ) -> tuple[int, dict[str, object] | None, int | None, UUID]:
@@ -222,6 +223,7 @@ def create_agent_row(
             fork_tail_skills=fork_tail_skills,
             harness=harness,
             harness_defaults=harness_defaults,
+            display_to_user=display_to_user,
             creation_key=creation_key,
             creation_request_hash=creation_request_hash,
         )

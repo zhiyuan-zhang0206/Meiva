@@ -54,6 +54,7 @@ class AgentRow:
     # status was read (the session's retirement, after the child was reaped).
     harness_exit_code: int | None = None
     harness_exit_at: datetime | None = None
+    display_to_user: bool = True
 
     def __str__(self) -> str:
         label_part = f"{self.label} " if self.label else ""
@@ -222,4 +223,5 @@ def row_from_dict(data: Mapping[str, object]) -> AgentRow:
         ),
         harness_exit_code=optional_integer(data.get("harness_exit_code"), "harness_exit_code"),
         harness_exit_at=optional_timestamp(data.get("harness_exit_at"), "harness_exit_at"),
+        display_to_user=boolean(data.get("display_to_user", True), "display_to_user"),
     )

@@ -2228,6 +2228,7 @@ export interface components {
             agent_id: number;
             spawner: string;
             fork_source_agent_id: number | null;
+            display_to_user: boolean;
             status: components["schemas"]["AgentStatus"];
             harness: components["schemas"]["Harness"];
             spawned_at: string;
@@ -2266,6 +2267,7 @@ export interface components {
             agent_id: number;
             spawner: string;
             fork_source_agent_id: number | null;
+            display_to_user: boolean;
             status: components["schemas"]["AgentStatus"];
             harness: components["schemas"]["Harness"];
             spawned_at: string;
@@ -2387,6 +2389,7 @@ export interface components {
         };
         AgentRow: {
             agent_id: number;
+            display_to_user: boolean;
             spawner: string;
             fork_source_agent_id: number | null;
             fork_source_checkpoint_id: string | null;
@@ -3652,6 +3655,7 @@ export interface components {
         SpawnAgentRequest: {
             prompt?: string | null;
             spawner: string;
+            display_to_user: boolean;
             fork_from?: number | null;
             prompt_source?: string | null;
             machine?: string | null;
@@ -4267,6 +4271,7 @@ export interface operations {
                 query?: string;
                 before_id?: number | null;
                 limit?: number;
+                display_to_user?: boolean | null;
             };
             header?: never;
             path?: never;

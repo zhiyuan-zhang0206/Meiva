@@ -30,8 +30,9 @@ from base.agents.inbox.chat_delivery import (
 )
 from base.agents.inbox.insert import insert_inbound_message_in_transaction
 from base.agents.inbox.wake import publish_inbound_wake
+from base.agents.incarnation.visibility import promote_on_human_contact
 from base.agents.messages.inbound import PASSIVE_INBOUND_KEY, InboundKind
-from base.agents.messages.inbound_provenance import InboundProvenance
+from base.agents.messages.inbound_provenance import InboundProvenance, is_human_message
 from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.lifecycle_text import interrupt_note
 from base.api_contracts.agent_contract import AgentNotFound, AgentStatus, Harness
@@ -137,7 +138,7 @@ async def _finish_chat_delivery(
 ) -> ChatDelivery:
     """Await separate wake, UI and resurrection effects after durable commit."""
     try:
-        if refresh_badge:
+        if refresh_badge or receipt.visibility_promoted:
             await asyncio.to_thread(publish_agent_updated_sync, bus, agent_id)
         if receipt.pending:
             if not receipt.inserted:
@@ -467,6 +468,13 @@ def _interrupt_blocking(
                 message=message,
                 provenance=provenance,
             )
+            promoted = (
+                message is None
+                and is_human_message(source, provenance)
+                and promote_on_human_contact(conn, agent_id)
+            )
+    if promoted:
+        publish_agent_updated_sync(bus, agent_id)
     for event in rows.events:
         if event is not None:
             telemetry.emit_prepared(event)
