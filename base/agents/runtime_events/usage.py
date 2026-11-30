@@ -148,10 +148,10 @@ async def stage_receipt[Row](
             return receipt
     if not _equivalent(existing, receipt):
         logger.warning(
-            "Sealed usage evidence conflicts for agent {} receipt {}",
-            receipt.agent_id,
-            receipt.receipt_id,
+            "Sealed usage evidence conflicts for agent {agent_id} receipt {receipt_id}",
             event="runtime_usage_receipt_conflict",
+            agent_id=receipt.agent_id,
+            receipt_id=str(receipt.receipt_id),
         )
     return existing
 
