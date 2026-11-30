@@ -27,6 +27,8 @@ class ForwardMigration:
     index: ConcurrentIndex | None = None
 
 
+EXTERNAL_FORK_BIRTH = "20261128T155000_external-fork-birth"
+
 RUNTIME_TRANSFER_MARKER = "20261129T221252_runtime-transfer-fence"
 RUNTIME_WRITE_LEASE_MARKER = "20261129T221343_runtime-write-lease"
 
@@ -71,6 +73,43 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
                   AND tgname = 'agents_meta_clear_invalid_runtime_write_lease'
                   AND tgfoid = 'public.clear_invalid_runtime_write_lease()'::regprocedure
                   AND tgenabled = 'O' AND NOT tgisinternal
+            )
+        """,
+    ),
+    ForwardMigration(
+        name="20261128T155000_external-fork-birth",
+        dependencies=frozenset({RESET_ANCHOR}),
+        sql_sha256="3e71fe1cd68227d4a00dbaf493e49a91b34def42b3657ef61cdbb9543dc59ec8",
+        compatible_release=None,
+        verify="""
+        SELECT
+            (SELECT array_agg(attname::text || ':' || atttypid::regtype::text ORDER BY attname)
+             FROM pg_attribute
+             WHERE attrelid = 'public.agents_meta'::regclass AND attnum > 0
+               AND NOT attisdropped AND NOT attnotnull AND NOT atthasdef
+               AND attname IN ('fork_source_kind', 'fork_source_harness', 'fork_source_machine',
+                               'fork_source_locator', 'fork_clone_op_id'))
+                = ARRAY['fork_clone_op_id:uuid', 'fork_source_harness:text',
+                        'fork_source_kind:text', 'fork_source_locator:text',
+                        'fork_source_machine:text']
+            AND EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conrelid = 'public.agents_meta'::regclass AND convalidated
+                  AND conname = 'agents_meta_fork_source_check'
+                  AND contype = 'c'
+                  AND encode(sha256(convert_to(pg_get_constraintdef(oid), 'UTF8')), 'hex')
+                    = '12f5ea2fee7b04c4070264507dca0bd5ceacb22816d55acf48450953b22815fb'
+            )
+            AND EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conrelid = 'public.agents_meta'::regclass AND convalidated
+                  AND conname = 'agents_meta_fork_clone_op_id_key'
+                  AND pg_get_constraintdef(oid) = 'UNIQUE (fork_clone_op_id)'
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conrelid = 'public.agents_meta'::regclass
+                  AND conname = 'agents_meta_fork_pair_check'
             )
         """,
     ),

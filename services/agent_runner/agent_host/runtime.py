@@ -31,17 +31,16 @@ from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.factory import validate_model_launch
 from base.lm.harness import BackgroundWorkReporting, UnsolicitedOutput, UnsolicitedSink
-from base.lm.harness.bridge import HarnessBridge
 from base.lm.harness.engine import TurnEngine
 from base.lm.harness.handoff import HarnessContribution
 from base.lm.harness.process import CloseResidueError
 from base.lm.harness.registration import RegistrationStore, SecureRandom
 from base.lm.harness.registry import SessionRegistry
-from base.lm.harness.wiring import BridgeRootValues, HarnessOtlp, bridge_for
+from base.lm.harness.session.evidence.fork import PinnedFork
+from base.lm.harness.wiring import BridgeRootValues, HarnessOtlp, harness_bridge_for
 from base.lm.registry import resolve_available_model
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
-from base.paths import workspace_dir
 from services.agent_runner.agent_host import TurnOutcome as TurnOutcome
 from services.agent_runner.agent_host.scheduling import stored_config
 
@@ -480,7 +479,7 @@ async def build_runtime(
     home: Path,
     harness: Harness = Harness.MEIVA,
     birth_config: Mapping[str, object] | None = None,
-    fork_source_agent_id: int | None = None,
+    fork_source: int | PinnedFork | None = None,
     registry: SessionRegistry | None = None,
     registrations: RegistrationStore | None = None,
     registration_ttl_seconds: float,
@@ -521,57 +520,13 @@ async def build_runtime(
         contributions=contributions,
         unsolicited=unsolicited,
         home=home,
-        fork_source_agent_id=fork_source_agent_id,
+        fork_source=fork_source,
     )
     return AgentRuntime(
         fingerprint=fingerprint,
         llm=llm,
         harness=harness,
         harness_bridge=bridge,
-    )
-
-
-def harness_bridge_for(
-    agent_id: int,
-    harness: Harness,
-    *,
-    registry: SessionRegistry | None,
-    registrations: RegistrationStore | None,
-    registration_ttl_seconds: float,
-    machine: str,
-    environ: Mapping[str, str],
-    root: BridgeRootValues,
-    model: str | None = None,
-    reasoning_effort: str | None = None,
-    skip_permissions: bool = True,
-    contributions: Iterable[HarnessContribution] = (),
-    unsolicited: UnsolicitedSink | None = None,
-    home: Path,
-    fork_source_agent_id: int | None = None,
-) -> HarnessBridge | None:
-    if harness is Harness.MEIVA:
-        return None
-    if registry is None:
-        raise ValueError(
-            f"an agent on harness {harness.value!r} needs the session registry its resume reads"
-        )
-    return bridge_for(
-        harness,
-        agent_id=agent_id,
-        machine=machine,
-        workspace=workspace_dir(agent_id, home=home),
-        home=home,
-        registry=registry,
-        registrations=registrations,
-        registration_ttl_seconds=registration_ttl_seconds,
-        environ=environ,
-        root=root,
-        model=model,
-        reasoning_effort=reasoning_effort,
-        skip_permissions=skip_permissions,
-        contributions=contributions,
-        unsolicited=unsolicited,
-        fork_source_agent_id=fork_source_agent_id,
     )
 
 

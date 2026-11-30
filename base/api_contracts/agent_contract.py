@@ -369,7 +369,7 @@ class ForkError(Exception):
     """Marker parent class for exceptions `spawn(fork_from=...)` may
     raise — for broad catch.
 
-    Concrete subclasses: `ForkSourceEmpty` (source has no checkpoint) /
+    Concrete subclasses: `ForkSourceEmpty` (source has no forkable checkpoint or provider session) /
     `ForkCheckpointNotFound` (explicit checkpoint id does not exist on
     source) / `ForkConfigChangeNotAllowed` (fork tried to change the
     source's config beyond skill additions). All wire-encoded. The SDK
@@ -390,12 +390,7 @@ class ResurrectAlreadyAlive(ResurrectError): ...  # noqa: N818
 
 
 class ForkSourceEmpty(ForkError, MeivaAgentError):  # noqa: N818 — style consistent with ENOENT
-    """Source agent has no checkpoint — cannot fork.
-
-    Usually the source agent has not run any code yet (after spawn it
-    is idling, waiting for inbound, has not entered LLM/exec). Fork
-    after the source has at least one graph step.
-    """
+    """The source has no usable checkpoint or External session available to fork."""
 
     reason = ErrorReason.FORK_SOURCE_EMPTY
     http_status = 409

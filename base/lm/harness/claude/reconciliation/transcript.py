@@ -18,7 +18,8 @@ from base.lm.harness.delivery import Reconciliation, home_in
 def claude_home(config_dir: Path | None, environ: Mapping[str, str]) -> Path:
     if config_dir is not None:
         return config_dir
-    return Path(home_in(environ)) / ".claude"
+    configured = environ.get("CLAUDE_CONFIG_DIR")
+    return Path(configured) if configured else Path(home_in(environ)) / ".claude"
 
 
 def transcript_path(claude_home: Path, session_id: str) -> Path | None:

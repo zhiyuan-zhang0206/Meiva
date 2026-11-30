@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, replace
+from pathlib import Path
 from types import TracebackType
 from typing import ClassVar, Self
 
@@ -39,6 +40,16 @@ from base.lm.harness.session import (
     SessionClock,
     SessionConfig,
     SessionTotals,
+)
+from base.lm.harness.session.evidence.fork import (
+    CloneEvidence,
+    CloneIntent,
+    CloneJournal,
+    CloneUnknownError,
+    PinnedFork,
+    read_clone_evidence,
+    verify_effect_floor,
+    write_effect_floor,
 )
 
 # meiva:note
@@ -104,6 +115,8 @@ class SessionBinding:
     registry: SessionRegistry | None = None
     unsolicited: UnsolicitedSink | None = None
     fork_source_agent_id: int | None = None
+    pinned_fork: PinnedFork | None = None
+    machine: str | None = None
 
 
 class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
@@ -143,7 +156,13 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         self._record: SessionRecord | None = None
         self._turn_seq = 0
         self._unsolicited_sink = binding.unsolicited
-        self._fork_source_agent_id = binding.fork_source_agent_id
+        self._fork_source_agent_id = (
+            binding.pinned_fork.source_id
+            if binding.pinned_fork is not None
+            else binding.fork_source_agent_id
+        )
+        self._pinned_fork = binding.pinned_fork
+        self._machine = binding.machine
         self._dispatch_held = False
         self._release_timer: asyncio.Task[None] | None = None
         self._unconsumed_events = 0
@@ -408,6 +427,8 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
     def _fork_origin(self, resolved: str | None) -> SessionRecord | None:
         if resolved or self._fork_source_agent_id is None or self._registry is None:
             return None
+        if self._pinned_fork is not None and self._machine != self._pinned_fork.source_machine:
+            raise ForkSourceUnavailableError("an unbound fork must start on its source machine")
         source = self._registry.load(self._fork_source_agent_id, harness=self.harness)
         if source is None:
             raise ForkSourceUnavailableError(
@@ -416,8 +437,51 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
                 f"one, or it runs on another machine); a fork cannot start without its source's "
                 f"conversation"
             )
+        if self._pinned_fork is not None and source.session_id != self._pinned_fork.locator:
+            raise ForkSourceUnavailableError(
+                f"fork source session {self._pinned_fork.locator} is no longer in the registry"
+            )
         self._resumed_existing = True
         return source
+
+    def _clone_path(self) -> Path:
+        if self._registry is None or self.agent_id is None:
+            raise CloneUnknownError("a fork needs a local session registry")
+        operation = str(self._pinned_fork.operation) if self._pinned_fork is not None else "legacy"
+        return self._registry.path(self.agent_id, self.harness).with_suffix(f".clone-{operation}")
+
+    def _clone_journal(self, origin: SessionRecord) -> CloneJournal:
+        path = self._clone_path()
+        if self.agent_id is None:
+            raise CloneUnknownError("a fork needs an owning agent")
+        operation = str(self._pinned_fork.operation) if self._pinned_fork is not None else "legacy"
+        return CloneJournal(
+            path, CloneIntent(operation, origin.session_id, self.agent_id, str(self.config.cwd))
+        )
+
+    def _known_clone(self, resume: str | None) -> CloneEvidence | None:
+        if self._fork_source_agent_id is None or self._registry is None:
+            return None
+        evidence = read_clone_evidence(self._clone_path())
+        if (
+            evidence is not None
+            and resume is not None
+            and evidence.context.child_session_id != resume
+        ):
+            raise CloneUnknownError("clone_unknown: registry and clone evidence disagree")
+        return evidence
+
+    def _bind_clone(self, evidence: CloneEvidence) -> str:
+        if self._registry is None or self.agent_id is None:
+            raise CloneUnknownError("a fork needs a local session registry")
+        verify_effect_floor(evidence.effect_floor)
+        write_effect_floor(
+            self._registry.path(self.agent_id, self.harness).with_suffix(".floor"), evidence
+        )
+        self._session_id = evidence.context.child_session_id
+        self._resumed_existing = True
+        self._bind()
+        return self._session_id
 
     def _resume_from_registry(self) -> str | None:
         if self._registry is None or self.agent_id is None:

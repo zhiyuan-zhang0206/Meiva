@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
+import pytest
 from langgraph.runtime import Runtime
 from psycopg_pool import AsyncConnectionPool
 
@@ -24,6 +25,10 @@ from agent.graph.claim.tests.harness_support import (
 from agent.ownership.tests.ownership_support import agent_row
 from agent.state import AgentState
 from base.agents.context import HostedTurnResources, MeivaContext
+from base.agents.history.transcript_timeline.record.fork_floor import (
+    fork_floor_path,
+    write_fork_floor,
+)
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.seeded_rng import seeded_rng
@@ -179,6 +184,7 @@ def _create_claude_fork_pair(
     return parent_id, child_id, child_folder
 
 
+@pytest.mark.parametrize("sealed", [False, True])
 async def test_claude_fork_turn_publishes_only_child_replies_through_harness_turn_node(
     tmp_path: Path,
     db_conn: psycopg.Connection,
@@ -186,6 +192,7 @@ async def test_claude_fork_turn_publishes_only_child_replies_through_harness_tur
     database_gate: ProcessDbGate,
     hosted_resources: HostedTurnResources,
     live_events: LiveEvents,
+    sealed: bool,
 ) -> None:
     parent_session = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
     child_session = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
@@ -195,25 +202,37 @@ async def test_claude_fork_turn_publishes_only_child_replies_through_harness_tur
     child_ws = workspace_dir(child_id, home=tmp_path / "home")
     row = insert_row(db_conn, child_id, "chat", "user", "child hello")
 
+    inherited = _claude_row(
+        row_type="user",
+        uuid_value="77777777-7777-4777-8777-777777777777"
+        if sealed
+        else "11111111-1111-4111-8111-111111111111",
+        prompt_id="child-turn-1",
+        text="parent question",
+        session_id=child_session,
+        cwd=str(child_ws),
+    ) + _claude_row(
+        row_type="assistant",
+        uuid_value="88888888-8888-4888-8888-888888888888"
+        if sealed
+        else "22222222-2222-4222-8222-222222222222",
+        text="MEIVA_DISPLAY_TO_USER\nparent reply one",
+        session_id=child_session,
+        cwd=str(child_ws),
+    )
+    child_file = child_folder / f"{child_session}.jsonl"
+    if sealed:
+        _ = child_file.write_text(inherited, encoding="utf-8")
+        write_fork_floor(
+            fork_floor_path(tmp_path / "home", child_id, "claude_code"),
+            session_id=child_session,
+            floor=len(inherited.encode()),
+        )
+
     def fork_cli(inputs: Sequence[HarnessInput]) -> Sequence[BridgeEvent]:
         key = inputs[0].key
-        child_file = child_folder / f"{child_session}.jsonl"
-        child_file.write_text(
-            _claude_row(
-                row_type="user",
-                uuid_value="11111111-1111-4111-8111-111111111111",
-                prompt_id="child-turn-1",
-                text="parent question",
-                session_id=child_session,
-                cwd=str(child_ws),
-            )
-            + _claude_row(
-                row_type="assistant",
-                uuid_value="22222222-2222-4222-8222-222222222222",
-                text="MEIVA_DISPLAY_TO_USER\nparent reply one",
-                session_id=child_session,
-                cwd=str(child_ws),
-            )
+        _ = child_file.write_text(
+            inherited
             + _claude_row(
                 row_type="user",
                 uuid_value=key_uuid(key),

@@ -76,13 +76,26 @@ from ops.rpc_schemas.transfer import (
 )
 
 
+class ForkLocatorRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: int = Field(gt=0)
+    harness: Literal[Harness.CLAUDE_CODE, Harness.CODEX]
+
+
+class ForkLocatorResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    locator: str | None = Field(min_length=1, max_length=256)
+
+
 class SpawnAgentRequest(BaseModel):
     """POST /api/keyed/v1/agents request body — for frontend / SDK; frontend does
     not need to know checkpoint ids.
 
-    If `fork_from` is given, the gateway resolves the latest checkpoint
-    internally and passes an explicit id to the underlying create_agent_row
-    (consistent with SDK `meiva.agents.spawn(fork_from=N)` logic).
+    If `fork_from` is given, the gateway resolves the source internally.
+    Native forks pin a checkpoint and External forks pin a provider session
+    on the source runner after schema expansion.
 
     Fork config rule: a fork keeps the source's effective config so the
     inherited context stays cache-valid. The only allowed config change is
@@ -433,6 +446,7 @@ OpKind = Literal[
     "ongoing_read",
     "harness_timeline_read",
     "workspace_transfer_seal",
+    "harness_fork_locator",
     "workspace_transfer_prepare",
     "workspace_transfer_import",
     "workspace_transfer_promote",

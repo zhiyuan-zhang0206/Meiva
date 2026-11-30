@@ -49,6 +49,7 @@ from base.lm.catalog import ModelCatalog
 from base.lm.harness import HarnessBridge, UnsolicitedOutput, format_fatal_reason
 from base.lm.harness.registration import RegistrationStore
 from base.lm.harness.registry import FileSessionRegistry
+from base.lm.harness.session.evidence.fork import PinnedFork
 from base.lm.harness.wiring import BridgeRootValues
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
@@ -281,7 +282,7 @@ class AgentHost:
                         checkpoints=checkpoints,
                         harness=Harness(stored.harness),
                         birth_config=stored.birth_config,
-                        fork_source_agent_id=stored.fork_source_agent_id,
+                        fork_source=stored.pinned_fork or stored.fork_source_agent_id,
                     )
                     outcome = await self._drive_turns(
                         agent_id,
@@ -411,7 +412,7 @@ class AgentHost:
         checkpoints: TurnCheckpoints | None = None,
         harness: Harness = Harness.MEIVA,
         birth_config: Mapping[str, object] | None = None,
-        fork_source_agent_id: int | None = None,
+        fork_source: int | PinnedFork | None = None,
     ) -> AgentRuntime:
         """Build a cold/stale model from this turn's slices, or retain its cache."""
         checkpoints = checkpoints or TurnCheckpoints(self._checkpointer, self._graph)
@@ -427,7 +428,7 @@ class AgentHost:
                 checkpoints=checkpoints,
                 harness=harness,
                 birth_config=birth_config,
-                fork_source_agent_id=fork_source_agent_id,
+                fork_source=fork_source,
             ),
             self._evict,
             retire=self._sessions.retire,
@@ -451,7 +452,7 @@ class AgentHost:
         checkpoints: TurnCheckpoints | None = None,
         harness: Harness = Harness.MEIVA,
         birth_config: Mapping[str, object] | None = None,
-        fork_source_agent_id: int | None = None,
+        fork_source: int | PinnedFork | None = None,
     ) -> AgentRuntime:
         """Reconcile claimed inbounds, then prepare the model."""
         checkpoints = checkpoints or TurnCheckpoints(self._checkpointer, self._graph)
@@ -469,7 +470,7 @@ class AgentHost:
             home=self._home,
             harness=harness,
             birth_config=birth_config,
-            fork_source_agent_id=fork_source_agent_id,
+            fork_source=fork_source,
             registry=self._harness_registry,
             registrations=self._registrations,
             registration_ttl_seconds=self._policy.harness_registration_ttl_seconds,

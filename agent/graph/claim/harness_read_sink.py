@@ -628,18 +628,14 @@ class ReadTimelineSink:
     def _ensure_fork_floor(self, file: RecordFile) -> bool:
         if self._fork_floor_loaded:
             return True
-        parent_id = self._fork_source()
-        if parent_id is None:
-            self._fork_floor = None
-            self._fork_floor_loaded = True
-            return True
         sid = self._session_id()
         if sid is None:
             return False
         home = self._ctx.require_meiva_home()
         floor_path = fork_floor.fork_floor_path(home, self._agent_id, self._harness)
         stored = fork_floor.read_fork_floor(floor_path, session_id=sid)
-        if stored is not None:
+        parent_id = self._fork_source()
+        if stored is not None or parent_id is None:
             self._fork_floor = stored
             self._fork_floor_loaded = True
             return True

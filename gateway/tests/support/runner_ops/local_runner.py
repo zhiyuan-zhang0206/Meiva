@@ -23,6 +23,7 @@ import functools
 import json
 import os
 import threading
+from collections import ChainMap
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -157,7 +158,7 @@ async def _serve(
     # The daemon resolves provider keys from the process environment, which in a deployed runner is
     # the unit's own; the caller's `fake_host()` stands in for process and command effects, so give it
     # this process's environment rather than an empty one.
-    host = replace(host, environ=os.environ)
+    host = replace(host, environ=ChainMap(dict(host.environ), os.environ))
     sem = asyncio.Semaphore(authority.service_field_value("ops_concurrency"))
     receiver = _receiver_of(machine.name(), home, gateway_access)
     route = functools.partial(

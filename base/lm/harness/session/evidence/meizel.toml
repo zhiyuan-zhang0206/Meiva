@@ -1,4 +1,4 @@
-exports = ["entries.py", "model.py", "record.py"]
+exports = ["entries.py", "fork.py", "model.py", "record.py"]
 
 [uses]
 "continuation.py" = ["model.py"]
@@ -10,3 +10,4 @@ exports = ["entries.py", "model.py", "record.py"]
 [purity]
 "." = "strict"
 "record.py" = { mode = "off", why = "reads a bounded stable snapshot from an explicit local path" }
+"fork.py" = { mode = "off", why = "owns the durable first-start clone journal and reads its bounded physical evidence" }

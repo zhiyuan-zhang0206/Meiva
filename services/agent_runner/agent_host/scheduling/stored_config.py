@@ -3,6 +3,9 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
+from uuid import UUID
+
+from base.lm.harness.session.evidence.fork import PinnedFork
 
 __all__ = ["StoredConfig", "config_fingerprint"]
 
@@ -40,6 +43,27 @@ class StoredConfig:
     # harness has no session of the source's to clone, so the id reads None there.
     # meiva:link base/lm/harness/docs/fork.md
     fork_source_agent_id: int | None = None
+
+    fork_clone_op_id: UUID | None = None
+    fork_source_locator: str | None = None
+    fork_source_machine: str | None = None
+
+    @property
+    def pinned_fork(self) -> PinnedFork | None:
+        if self.fork_clone_op_id is None:
+            return None
+        if (
+            self.fork_source_agent_id is None
+            or not self.fork_source_locator
+            or not self.fork_source_machine
+        ):
+            raise ValueError("incomplete stored external fork source")
+        return PinnedFork(
+            self.fork_clone_op_id,
+            self.fork_source_agent_id,
+            self.fork_source_locator,
+            self.fork_source_machine,
+        )
 
     @property
     def fingerprint(self) -> str:

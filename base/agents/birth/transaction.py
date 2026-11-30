@@ -13,6 +13,11 @@ from psycopg.types.json import Jsonb
 
 from base import telemetry
 from base.agents.birth.creation_identity import record_creation_snapshot, recover_birth
+from base.agents.birth.fork_source import (
+    ExternalForkSource,
+    external_fork_birth_applied,
+    fork_placement,
+)
 from base.agents.birth.harness import resolve_birth_harness
 from base.agents.epochs.write import birth_epoch
 from base.agents.history.checkpoint_copy import copy_checkpoint_chain
@@ -24,6 +29,8 @@ from base.agents.model.birth_config import (
     resolve_birth_config,
 )
 from base.api_contracts.agent_contract import (
+    ForkHarnessMismatch,
+    ForkSourceEmpty,
     Harness,
     InvalidModelConfig,
     is_spawner_agent_id_malformed,
@@ -92,11 +99,12 @@ def validate_spawn_args(
     fork_checkpoint: str | None,
     prompt: str | None,
     prompt_source: str | None,
+    external_fork: ExternalForkSource | None = None,
 ) -> None:
-    if (fork_from is None) != (fork_checkpoint is None):
-        raise ValueError(
-            "fork_from and fork_checkpoint must be provided as a pair (both None or both given)"
-        )
+    if (fork_from is None) != (fork_checkpoint is None and external_fork is None):
+        raise ValueError("fork_from requires a checkpoint or an external session locator")
+    if fork_checkpoint is not None and external_fork is not None:
+        raise ValueError("fork checkpoint and external session locator are mutually exclusive")
     if (prompt is None) != (prompt_source is None):
         raise ValueError(
             "prompt and prompt_source must be provided as a pair (both None or both given)"
@@ -308,8 +316,8 @@ def _insert_fork_history(
     fork_tail_skills: list[str] | None,
     harness: Harness,
 ) -> None:
-    if fork_from is not None and fork_checkpoint is not None:
-        if harness is Harness.MEIVA:
+    if fork_from is not None:
+        if harness is Harness.MEIVA and fork_checkpoint is not None:
             # ForkCheckpointNotFound causes the whole transaction to roll back (the with block does not commit)
             copy_checkpoint_chain(cur, fork_from, fork_checkpoint, new_id)
         # meiva:note
@@ -351,6 +359,79 @@ def _birth_model(
     return model if isinstance(model, str) else None
 
 
+def _insert_meta(
+    conn: psycopg.Connection,
+    new_id: int,
+    spawner: str,
+    *,
+    fork_from: int | None,
+    fork_checkpoint: str | None,
+    machine: str,
+    harness: str,
+    config: Mapping[str, object] | None,
+    birth_config: Mapping[str, object],
+    expanded: bool,
+    external_fork: ExternalForkSource | None,
+) -> _LaunchAttemptRow | None:
+    common = (
+        new_id,
+        spawner,
+        spawner,
+        fork_from,
+        fork_checkpoint,
+        machine,
+        harness,
+        json.dumps(config) if config else None,
+        json.dumps(birth_config, sort_keys=True),
+    )
+    if external_fork is not None:
+        return query_one(
+            conn,
+            _LaunchAttemptRow,
+            "INSERT INTO agents_meta (id, spawner, born_spawner, fork_source_agent_id, "
+            "fork_source_checkpoint_id, status, machine, harness, config_overlay, birth_config, "
+            "last_launch_attempt_id, fork_source_kind, fork_source_harness, fork_source_machine, "
+            "fork_source_locator, fork_clone_op_id) "
+            "VALUES (%s,%s,%s,%s,%s,'idling',%s,%s,%s::jsonb,%s::jsonb,gen_random_uuid(), "
+            "'external',%s,%s,%s,gen_random_uuid()) RETURNING last_launch_attempt_id",
+            (
+                *common,
+                external_fork.placement.harness,
+                external_fork.placement.machine,
+                external_fork.locator,
+            ),
+        )
+    row = query_one(
+        conn,
+        _LaunchAttemptRow,
+        "INSERT INTO agents_meta (id, spawner, born_spawner, fork_source_agent_id, "
+        "fork_source_checkpoint_id, status, machine, harness, config_overlay, birth_config, "
+        "last_launch_attempt_id) "
+        "VALUES (%s, %s, %s, %s, %s, 'idling', %s, %s, %s::jsonb, %s::jsonb, gen_random_uuid()) "
+        "RETURNING last_launch_attempt_id",
+        common,
+    )
+    if expanded and harness == Harness.MEIVA:
+        conn.execute("UPDATE agents_meta SET fork_source_kind = 'native' WHERE id = %s", (new_id,))
+    return row
+
+
+def _validate_external_source(
+    conn: psycopg.Connection,
+    source_id: int | None,
+    harness: str,
+    source: ExternalForkSource,
+    *,
+    expanded: bool,
+) -> None:
+    if not expanded or source_id is None:
+        raise ForkSourceEmpty("external fork birth requires the applied forward migration")
+    if harness not in (Harness.CLAUDE_CODE, Harness.CODEX):
+        raise ForkHarnessMismatch("a provider session locator requires an external fork harness")
+    if source.placement != fork_placement(conn, source_id):
+        raise ForkHarnessMismatch(f"fork source agent {source_id} changed placement or harness")
+
+
 def insert_agent_birth(
     cur: psycopg.Cursor[tuple[object, ...]],
     *,
@@ -359,6 +440,7 @@ def insert_agent_birth(
     spawner: str = "user",
     fork_from: int | None = None,
     fork_checkpoint: str | None = None,
+    external_fork: ExternalForkSource | None = None,
     machine: str,
     config: dict[str, object] | None = None,
     label: str | None = None,
@@ -377,7 +459,7 @@ def insert_agent_birth(
     owns commit/rollback and post-commit announcements. Replay returns no new
     birth event, prompt event or prompt inbound id.
     """
-    validate_spawn_args(spawner, fork_from, fork_checkpoint, prompt, prompt_source)
+    validate_spawn_args(spawner, fork_from, fork_checkpoint, prompt, prompt_source, external_fork)
     # The gateway creates the row for ANY target (the runner's ops server runs
     # as meiva_runner and cannot INSERT agents); the launch op re-checks the
     # agent-runner capability on the target itself.
@@ -396,7 +478,12 @@ def insert_agent_birth(
     # source is refused here, so a caller that skipped request validation cannot
     # bypass the rule.
     # meiva:link base/agents/docs/harness/harness.md
+    if fork_from is not None:
+        cur.execute("SELECT id FROM agents_meta WHERE id = %s FOR NO KEY UPDATE", (fork_from,))
     born_harness = resolve_birth_harness(cur, harness, fork_from, spawner=spawner, machine=machine)
+    expanded = fork_from is not None and external_fork_birth_applied(conn)
+    if external_fork is not None:
+        _validate_external_source(conn, fork_from, born_harness, external_fork, expanded=expanded)
     new_id = _insert_agent_identity(conn, label)
     config, birth_config = _resolve_birth_overlay(
         cur,
@@ -413,25 +500,18 @@ def insert_agent_birth(
     # fork stays traceable via the fork event's `source` and the fork
     # prompt inbound's source; it is not what the spawner column means.
     lineage_spawner = f"agent:{fork_from}" if fork_from is not None else spawner
-    launch_row = query_one(
+    launch_row = _insert_meta(
         conn,
-        _LaunchAttemptRow,
-        "INSERT INTO agents_meta (id, spawner, born_spawner, fork_source_agent_id, "
-        "fork_source_checkpoint_id, status, machine, harness, config_overlay, birth_config, "
-        "last_launch_attempt_id) "
-        "VALUES (%s, %s, %s, %s, %s, 'idling', %s, %s, %s::jsonb, %s::jsonb, gen_random_uuid()) "
-        "RETURNING last_launch_attempt_id",
-        (
-            new_id,
-            lineage_spawner,
-            lineage_spawner,
-            fork_from,
-            fork_checkpoint,
-            target_machine,
-            born_harness,
-            json.dumps(config) if config else None,
-            json.dumps(birth_config, sort_keys=True),
-        ),
+        new_id,
+        lineage_spawner,
+        fork_from=fork_from,
+        fork_checkpoint=fork_checkpoint,
+        machine=target_machine,
+        harness=born_harness,
+        config=config,
+        birth_config=birth_config,
+        expanded=expanded,
+        external_fork=external_fork,
     )
     if launch_row is None:
         raise RuntimeError("expected exactly one row: spawn: insert agent meta")

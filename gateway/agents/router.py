@@ -16,7 +16,6 @@ from base.db.transaction import write_transaction
 from base.telemetry.audit_events import prepare_event_log, record_audit
 from gateway.agents.creation import (
     create_and_launch_agent,
-    default_spawn_target,
     scoped_creation_key,
 )
 from gateway.agents.schemas import AgentRow, LabelPatchRequest
@@ -170,7 +169,7 @@ def _patch_label_blocking(
     "/api/keyed/v1/agents",
     status_code=201,
     response_model_exclude_none=True,
-    description="Create or fork an agent through principal-bound keyed admission.\n\nSpawn is HTTP-uniform: every spawn funnels through\n`create_and_launch_agent`, which creates the agent row in the gateway\nprocess (the main data-plane identity — the target runner's ops server\nruns as the least-privilege `meiva_runner` role and cannot INSERT agents)\nand forwards a launch-only op to the target runner's ops server, whether\nthe runner is remote or co-located on this box (localhost) — one code\npath, uniform logs/traces, no in-process shortcut. Auto label generation\nis done asynchronously by the services/derived/labeler daemon — does not block\nthe spawn response.\n\nPlain and fork first prompts commit with the row. The fork marker precedes\nits chat in that transaction. InboundArrived is a best-effort live hint;\nthe pending scan recovers a missed wake.\n\nbody.machine = None targets the local machine (which must be a registered\nagent-runner).\n\nCallers must keep the key fixed for one intent: a retry replays the retained\nbirth instead of creating another agent.\n\n400: the target machine is registered but has no agent-runner capability\n(wire `reason='spawn_target_not_agent_runner'`). 404: the target is not in the\nregistry. 409: the fork_from agent has no checkpoint (no LLM/exec step yet),\nor the key already identifies a different request. 422: the scope header is\nnot principal-v1.",
+    description="Create or fork an agent through principal-bound keyed admission.\n\nSpawn is HTTP-uniform: every spawn funnels through\n`create_and_launch_agent`, which creates the agent row in the gateway\nprocess (the main data-plane identity — the target runner's ops server\nruns as the least-privilege `meiva_runner` role and cannot INSERT agents)\nand forwards a launch-only op to the target runner's ops server, whether\nthe runner is remote or co-located on this box (localhost) — one code\npath, uniform logs/traces, no in-process shortcut. Auto label generation\nis done asynchronously by the services/derived/labeler daemon — does not block\nthe spawn response.\n\nPlain and fork first prompts commit with the row. The fork marker precedes\nits chat in that transaction. InboundArrived is a best-effort live hint;\nthe pending scan recovers a missed wake.\n\nbody.machine = None targets the local machine (which must be a registered\nagent-runner).\n\nCallers must keep the key fixed for one intent: a retry replays the retained\nbirth instead of creating another agent.\n\n400: the target machine is registered but has no agent-runner capability\n(wire `reason='spawn_target_not_agent_runner'`). 404: the target is not in the\nregistry. 409: the fork source has no available checkpoint or provider session,\nor the key already identifies a different request. 422: the scope header is\nnot principal-v1.",
 )
 async def post_guarded_agents(
     body: SpawnAgentRequest,
@@ -182,22 +181,17 @@ async def post_guarded_agents(
     if idempotency_scope is not None and idempotency_scope != PRINCIPAL_SCOPE:
         raise HTTPException(status_code=422, detail="guarded creation requires principal-v1 scope")
     key = scoped_creation_key(request, idempotency_key, operation_path="/api/keyed/v1/agents")
-    target = await asyncio.to_thread(
-        default_spawn_target,
-        gateway_state(request).db_pool,
-        body,
-        gateway_state(request).machine.name(),
-    )
     try:
         return await create_and_launch_agent(
             body,
-            target,
+            None,
             gateway_state(request).db_pool,
             gateway_state(request).db,
             gateway_state(request).bus,
             catalog=require_model_catalog(request),
             authority=gateway_state(request).config_authority,
             creation_key=key,
+            gateway_machine=gateway_state(request).machine.name(),
             clock=gateway_clock(request),
             rpc=gateway_rpc(request),
             ensure_harnesses=gateway_ensure_harnesses(request),
