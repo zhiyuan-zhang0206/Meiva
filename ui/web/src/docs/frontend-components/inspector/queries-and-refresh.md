@@ -24,7 +24,7 @@ showing the old numbers, rendering empty metric skeleton cards, or remounting th
   invalidate-on-transition owns this).
 - Statistics refresh: the Cost + Activity section header's ⟳ re-fires the
   windowed statistics read alone.
-- Task output: opening a Background Tasks row starts its detail read. Its own
+- Task output: opening a shell or CLI sub-agent preview starts its detail read. Its own
   refresh and paging controls read only the selected task. Closing the row,
   closing the panel or switching agents aborts the read and discards its output.
 - Window picker: re-scopes the windowed statistics read; `All` is cumulative
