@@ -12,7 +12,6 @@ from base.cluster.machine.tests.identity import machine_identity as machine_iden
 from base.config.service_read import ConfigAuthority
 from base.db.code_version_gate import ProcessDbGate
 from base.lm.catalog import ModelCatalog
-from services.agent_runner.agent_host import settlement as settlement_mod
 from services.agent_runner.agent_host.recovery.tests.test_reconcile_after_abort import (
     claimed_row,
     row_statuses,
@@ -50,38 +49,8 @@ async def test_replaced_incarnation_writes_nothing(
     _replace_owner(db_conn, agent)
 
     with pytest.raises(RuntimeOwnershipLostError):
-        await consume_claimed_inbounds(aops_pool, agent, incarnation=incarnation)
+        await consume_claimed_inbounds(
+            aops_pool, agent, incarnation=incarnation, unknown_execution=True
+        )
 
     assert row_statuses(db_conn, [claimed]) == {claimed: "claimed"}
-
-
-async def test_settlement_pass_swallows_a_replaced_incarnation(
-    redis_url: str,
-    db_conn: psycopg.Connection[Any],
-    aops_pool: AsyncConnectionPool[Any],
-    loguru_records: list[dict[str, Any]],
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    *,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    incarnation = await admit(
-        aops_pool,
-        model_catalog=model_catalog,
-        config_authority=config_authority,
-        database_gate=database_gate,
-        local_machine=machine_identity,
-    )
-    agent = incarnation.agent_id
-    claimed = claimed_row(db_conn, agent, "claimed")
-    _replace_owner(db_conn, agent)
-
-    await settlement_mod.reconcile_inbounds_after_abort(
-        aops_pool,
-        incarnation,
-    )
-
-    assert row_statuses(db_conn, [claimed]) == {claimed: "claimed"}
-    skips = [r for r in loguru_records if r["extra"].get("event") == "host_abort_reconcile_skipped"]
-    assert [r["extra"]["reason"] for r in skips] == ["ownership_lost"]

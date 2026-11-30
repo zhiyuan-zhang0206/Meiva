@@ -132,10 +132,10 @@ async def _accept_new_writes(
     event_bus: EventBus,
 ) -> None:
     agent = b.agent_id
-    await consume_claimed_inbounds(aops_pool, agent, incarnation=b)
+    await consume_claimed_inbounds(aops_pool, agent, incarnation=b, unknown_execution=True)
     assert db_conn.execute(
         "SELECT status FROM inbound_messages WHERE agent_id=%s AND kind='chat'", (agent,)
-    ).fetchone() == ("done",)
+    ).fetchone() == ("claimed",)
     assert db_conn.execute(
         "SELECT last_message_text, harness_exit_code FROM agents_meta WHERE id=%s", (agent,)
     ).fetchone() == (None, None)
@@ -184,7 +184,7 @@ async def _reject_old_writes(
     with pytest.raises(StaleIncarnationError):
         await saver.aput_writes(a_saved, [("test", "late")], "late")
     with pytest.raises(RuntimeOwnershipLostError):
-        await consume_claimed_inbounds(aops_pool, agent, incarnation=a)
+        await consume_claimed_inbounds(aops_pool, agent, incarnation=a, unknown_execution=True)
     assert not await settle_hosted_runtime(aops_pool, a, bus=event_bus)
     assert not (await stamp_turn_fatal(aops_pool, a)).applied
     with pytest.raises(StaleIncarnationError):

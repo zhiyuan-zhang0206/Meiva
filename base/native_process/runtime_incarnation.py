@@ -7,7 +7,12 @@ from the DB on an exit path would defeat the fence.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+from typing import Literal
 from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
 
 HOSTED_WRITE_ACTIVATION_VERSION = 1
 
@@ -40,3 +45,63 @@ class RuntimeIncarnation:
         if self.agent_id != agent_id:
             raise RuntimeError("runtime incarnation belongs to a different agent")
         return self
+
+
+NATIVE_CHECKPOINT_CHANNEL = "native_checkpoint"
+NATIVE_CHECKPOINT_METADATA = "native_checkpoint"
+
+
+class InterruptReason(StrEnum):
+    USER = "user"
+    SYSTEM = "system"
+    RESTART = "restart"
+
+    @classmethod
+    def for_control(cls, kind: str, source: str) -> InterruptReason:
+        if kind == "restart":
+            return cls.RESTART
+        return cls.USER if source == "user" else cls.SYSTEM
+
+
+class RowDisposition(StrEnum):
+    CONSUME = "consume"
+    DEFER = "defer"
+    UNKNOWN = "unknown"
+
+
+class ClaimAttempt(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    row_id: int
+    claimed_at: datetime
+
+
+class RowVerdict(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    attempt: ClaimAttempt
+    disposition: RowDisposition
+
+
+type StopKind = Literal["interrupt", "restart", "terminate", "self_restart", "stall", "shutdown"]
+
+
+class StopRequest(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    command_id: int
+    kind: StopKind
+    reason: InterruptReason
+    source: str
+    lease_id: UUID
+    generation: UUID
+    turn: int
+    scope: Literal["foreground", "session"]
+    deadline: datetime
+
+
+class CheckpointSeal(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    agent_id: int
+    lease_id: UUID
+    turn: int
+    final: bool
+    verdicts: tuple[RowVerdict, ...]
+    first_stop: StopRequest | None = None

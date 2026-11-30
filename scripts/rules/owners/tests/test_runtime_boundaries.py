@@ -450,3 +450,18 @@ def test_external_preparation_cannot_reach_native_through_a_sibling() -> None:
         f"{shared}:1: External preparation reaches {native}.",
         f"{shared}:2: External preparation reaches langgraph.",
     ]
+
+
+@pytest.mark.parametrize(
+    "caller,allowed",
+    [
+        ("services/agent_runner/agent_host/invocation/native_checkpoint.py", True),
+        ("services/agent_runner/agent_host/settlement.py", False),
+        ("agent/graph/claim/node.py", False),
+    ],
+)
+def test_only_native_saver_may_apply_checkpoint_verdicts(caller: str, allowed: bool) -> None:
+    fact = Fact(
+        caller, "agent/db/native_settlement.py", 1, FactKind.IMPORT, ("apply_checkpoint_seal",)
+    )
+    assert (not runtime_boundaries.import_errors([fact])) is allowed

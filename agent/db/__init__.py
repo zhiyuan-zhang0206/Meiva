@@ -13,6 +13,7 @@ from psycopg import sql
 from psycopg.rows import class_row
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
+from agent.db.native_settlement import NATIVE_CLAIM_LEASE
 from agent.ownership.inbound import lock_inbound_owner
 from base.agents.inbox.wake import publish_inbound_wake
 from base.agents.messages.inbound import InterruptReason, InterruptScope, not_passive_inbound
@@ -362,6 +363,8 @@ async def claim_inbound_batch(
     deliverable_by_harness: bool = False,
     incarnation: RuntimeIncarnation | None,
 ) -> list[ClaimedInbound]:
+    lease = incarnation.write_lease if incarnation is not None else None
+    native_lease = str(lease.id) if lease is not None and lease.harness == "meiva" else None
     acquire_timeout_s = min(CLAIM_ACQUIRE_TIMEOUT_CAP_S, pool.timeout)
     async with (
         async_write_transaction(pool, timeout=acquire_timeout_s) as conn,
@@ -396,7 +399,10 @@ async def claim_inbound_batch(
             sql.SQL(
                 "UPDATE inbound_messages SET status = "
                 "CASE WHEN kind = 'chat' THEN 'claimed' ELSE 'done' END, "
-                "claimed_at = now() "
+                "claimed_at = clock_timestamp(), "
+                "payload = CASE WHEN kind='chat' AND %s::text IS NOT NULL THEN "
+                "COALESCE(payload, '{{}}'::jsonb) - 'native_execution_unknown' "
+                "|| jsonb_build_object(%s::text, %s::text) ELSE payload END "
                 "WHERE id IN ("
                 "  SELECT id FROM inbound_messages "
                 "  WHERE status = 'pending' AND agent_id = %s "
@@ -412,7 +418,15 @@ async def claim_inbound_batch(
                 "  FOR UPDATE SKIP LOCKED"
                 ") RETURNING id, agent_id, content, kind, source, payload, created_at, claimed_at, trace_context"
             ).format(not_passive=sql.SQL(not_passive_inbound("d"))),
-            (agent_id, runtime_owned, deliverable_by_harness, agent_id),
+            (
+                native_lease,
+                NATIVE_CLAIM_LEASE,
+                native_lease,
+                agent_id,
+                runtime_owned,
+                deliverable_by_harness,
+                agent_id,
+            ),
         )
         rows = await cur.fetchall()
         if rows:
@@ -474,6 +488,8 @@ async def finalize_claimed_inbounds(
     lifecycle_kind: str | None = None
     async with async_write_transaction(pool) as conn:
         await lock_inbound_owner(conn, agent_id, incarnation=incarnation)
+        if incarnation is not None and incarnation.write_lease is not None:
+            return 0
         if unknown_execution:
             lrow = await aquery_one(
                 conn,
@@ -610,9 +626,7 @@ class PendingInterrupt:
     # user's when it carries `source='user'` and the system's otherwise.
     @property
     def reason(self) -> InterruptReason:
-        if self.kind == "restart":
-            return InterruptReason.RESTART
-        return InterruptReason.USER if self.source == "user" else InterruptReason.SYSTEM
+        return InterruptReason.for_control(self.kind, self.source)
 
 
 async def pending_interrupt_reason(

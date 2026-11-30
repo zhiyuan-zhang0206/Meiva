@@ -23,15 +23,16 @@ or a blocked graph invocation.
   items and consumes the reservation together. A definite rejection clears the
   timestamps. Recovery retires unresolved reservations with timeline notes
   reporting uncertainty.
-- **Checkpoint reconciliation**: startup, compaction and co-batch deferral use
-  the same owner lock. Interrupted claimed chats are consumed, never requeued (a row claimed for an external harness is the exception: no pass here consumes it, an abort and a rebuilt runtime included; only the harness's own events settle it, or the next harness turn reconciles it against the harness's durable record: in the context settles it, not in the record returns it to `pending` in its original position, stored by the harness and not yet delivered leaves it claimed);
-  successful completion is distinguished from unknown execution. Reconciliation
-  never acknowledges a lifecycle command using missing checkpoint evidence.
-- **Interrupt peek**: `pending_interrupt_reason` reads pending external cancel,
-  terminate and (once past `RESTART_INTERRUPT_GRACE_S`, by its own `created_at`) restart
-  commands so an in-flight operation can abort. It retains user/system/restart attribution from the first matching inbound;
-  `has_pending_interrupt` projects presence for backoff/ownership consumers.
-  Claim remains the authority for dispatch and acknowledgement.
+- **Checkpoint reconciliation** uses exact row and attempt verdicts for
+  [Hosted Native](../../../services/docs/agent_runner_side/checkpoint-writes.md#hosted-native-invocation).
+  External harness delivery uses its own durable record. The standalone
+  graph keeps its existing settlement path under the owner lock.
+- **Interrupt attribution** uses a typed stop ticket on Hosted Native. The Host
+  reads eligible pending or already-claimed controls under the original writer
+  lock. Its invocation records the first accepted stop with the command ID,
+  trusted source, target generation and turn, scope, and deadline. Lifecycle
+  dispatch still acknowledges restart and terminate through their existing
+  path. `pending_interrupt_reason` serves the standalone and external watchers.
 - **Wake delivery**: queue writers publish a Redis wake after durable insertion.
   The host subscription handles delivery; its durable scan recovers missed
   publishes. Redis is a notification channel, not the queue authority.

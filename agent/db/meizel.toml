@@ -1,2 +1,5 @@
+exports = ["native_settlement.py", "native_stop.py"]
+
 [uses]
+"__init__.py" = ["native_settlement.py"]
 "tests" = ["__init__.py"]

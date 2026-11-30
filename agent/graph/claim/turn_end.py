@@ -21,12 +21,16 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from langgraph.types import Command
 
 from agent import state as _state
 from agent.nodes import END
+from base.agents.context import MeivaContext
 from base.agents.observation.ended_with import NO_INPUT
 from base.log import logger
+from base.native_process.runtime_incarnation import NATIVE_CHECKPOINT_CHANNEL
 
 
 # meiva:note
@@ -68,3 +72,22 @@ def settle_turn_end[G](state: _state.AgentState, command: Command[G], agent_id: 
     update["ended_with"] = None
     update["ended_with_reason"] = None
     return Command(goto=command.goto, update=update)
+
+
+def with_native_checkpoint[G](ctx: MeivaContext, command: Command[G]) -> Command[G]:
+    turn = ctx.native_turn
+    if turn is None:
+        return command
+    update = dict(command.update or {})
+    final = command.goto == END
+    if final:
+        # meiva:link services/docs/agent_runner_side/checkpoint-writes.md
+        update.setdefault("messages", [])
+    update[NATIVE_CHECKPOINT_CHANNEL] = turn.checkpoint(final=final)
+    return replace(command, update=update)
+
+
+def record_stop_evidence[G](ctx: MeivaContext, command: Command[G]) -> Command[G]:
+    if ctx.native_turn is not None and ctx.native_turn.first_stop is not None:
+        return with_native_checkpoint(ctx, command)
+    return command

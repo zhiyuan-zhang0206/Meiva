@@ -33,6 +33,7 @@ from agent.turn.runloop import emit_error_event, is_settled_invocation_abort
 from base.agents.context import MeivaContext
 from base.log import logger
 from base.native_process.turn_identity import HostedServiceResources, HostedTurnResources
+from services.agent_runner.agent_host.invocation import bind_native_turn
 from services.agent_runner.agent_host.runtime import StallTiming
 
 _Graph = CompiledStateGraph[BaseAgentState, MeivaContext, BaseAgentState, BaseAgentState]
@@ -108,6 +109,7 @@ async def run_invocation_with_stall_guard(
     if scope is None:
         raise RuntimeError("a hosted invocation requires its original resource scope")
     service = scope.require_service()
+    config, input_update = bind_native_turn(scope, ctx, agent_id, config, input_update)
     invoke_task = asyncio.create_task(
         graph.ainvoke(  # pyright: ignore[reportUnknownMemberType, reportAssignmentType]
             input_update,  # pyright: ignore[reportArgumentType, reportUnknownMemberType]

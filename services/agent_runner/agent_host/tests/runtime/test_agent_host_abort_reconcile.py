@@ -1,95 +1,85 @@
-from __future__ import annotations
-
-from typing import Any
 from uuid import uuid4
 
 import psycopg
-from psycopg_pool import AsyncConnectionPool, PoolClosed
+import pytest
+from langgraph.checkpoint.base import empty_checkpoint
+from psycopg_pool import AsyncConnectionPool
 
 from agent.db import claim_inbound_batch
 from agent.ownership.hosted import admit_hosted_runtime
-from agent.ownership.tests.ownership_support import admit_owner, agent_row
+from agent.ownership.tests.ownership_support import admit_owner, agent_row, insert
+from agent.startup import consume_claimed_inbounds
+from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
-from base.native_process.runtime_incarnation import RuntimeIncarnation
-from services.agent_runner.agent_host import settlement as settlement_mod
+from base.native_process.runtime_incarnation import (
+    NATIVE_CHECKPOINT_CHANNEL,
+    CheckpointSeal,
+    ClaimAttempt,
+    RowDisposition,
+    RowVerdict,
+)
+from services.agent_runner.agent_host.daemon import build_checkpointer
 
 
-async def _claimed_chat(
-    conn: psycopg.Connection, pool: AsyncConnectionPool, owner: RuntimeIncarnation
-) -> int:
-    row = conn.execute(
-        "INSERT INTO inbound_messages (agent_id, content, kind, source) "
-        "VALUES (%s, 'work the abort interrupted', 'chat', 'user') RETURNING id",
-        (owner.agent_id,),
-    ).fetchone()
-    conn.commit()
-    assert row is not None
-    assert [c.id for c in await claim_inbound_batch(pool, owner.agent_id, incarnation=owner)] == [
-        row[0]
-    ]
-    return row[0]
-
-
-def _inbound(conn: psycopg.Connection, inbound_id: int) -> tuple[str, dict[str, Any] | None]:
-    row = conn.execute(
-        "SELECT status, payload FROM inbound_messages WHERE id=%s", (inbound_id,)
-    ).fetchone()
-    assert row is not None
-    return row[0], row[1]
-
-
-def _skips(loguru_records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [r for r in loguru_records if r["extra"].get("event") == "host_abort_reconcile_skipped"]
-
-
-async def test_pass_consumes_the_aborts_claims_without_execution(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, *, database_gate: ProcessDbGate
-) -> None:
-    owner = await admit_owner(aops_pool, agent_row(db_conn), database_gate=database_gate)
-    claimed = await _claimed_chat(db_conn, aops_pool, owner)
-
-    await settlement_mod.reconcile_inbounds_after_abort(aops_pool, owner)
-
-    status, payload = _inbound(db_conn, claimed)
-    assert status == "done"
-    assert payload == {"consumed_without_execution": True}
-
-
-async def test_replaced_runtime_is_a_logged_noop(
+@pytest.mark.parametrize("has_proof", [False, True])
+async def test_cold_reconstruction_uses_retired_evidence_and_preserves_new_reservation(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
-    loguru_records: list[dict[str, Any]],
-    *,
     database_gate: ProcessDbGate,
+    has_proof: bool,
 ) -> None:
-    owner = await admit_owner(aops_pool, agent_row(db_conn), database_gate=database_gate)
-    claimed = await _claimed_chat(db_conn, aops_pool, owner)
-    replacement = await admit_hosted_runtime(
-        aops_pool, owner.agent_id, "claim-test", uuid4(), db=database
-    )
-    assert replacement is not None and replacement.generation != owner.generation
+    agent = agent_row(db_conn)
+    first = await admit_owner(aops_pool, agent, database_gate)
+    old = insert(db_conn, agent)
+    [row] = await claim_inbound_batch(aops_pool, agent, incarnation=first)
+    assert row.id == old and row.claimed_at is not None and first.write_lease is not None
+    if has_proof:
+        evidence = CheckpointSeal(
+            agent_id=agent,
+            lease_id=first.write_lease.id,
+            turn=1,
+            final=False,
+            verdicts=(
+                RowVerdict(
+                    attempt=ClaimAttempt(row_id=old, claimed_at=row.claimed_at),
+                    disposition=RowDisposition.CONSUME,
+                ),
+            ),
+        )
+        saver = await build_checkpointer(aops_pool, checkpoint_interval=1)
+        checkpoint = empty_checkpoint()
+        checkpoint["channel_versions"] = {NATIVE_CHECKPOINT_CHANNEL: "1"}
+        checkpoint["channel_values"] = {NATIVE_CHECKPOINT_CHANNEL: evidence.model_dump(mode="json")}
+        _ = await saver.aput(
+            bind_checkpoint_incarnation(
+                {"configurable": {"thread_id": str(agent), "checkpoint_ns": ""}}, first
+            ),
+            checkpoint,
+            {"source": "loop", "step": 1},
+            checkpoint["channel_versions"],
+        )
+    second = await admit_hosted_runtime(aops_pool, agent, "claim-test", uuid4(), db=database)
+    assert second is not None and second.generation != first.generation
+    fresh = insert(db_conn, agent)
+    assert [row.id for row in await claim_inbound_batch(aops_pool, agent, incarnation=second)] == [
+        fresh
+    ]
 
-    await settlement_mod.reconcile_inbounds_after_abort(aops_pool, owner)
-
-    assert [r["extra"]["reason"] for r in _skips(loguru_records)] == ["ownership_lost"]
-    assert _inbound(db_conn, claimed)[0] == "claimed", "the replacement disposes the claim"
-
-
-async def test_unexpected_failure_is_logged_not_raised(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    loguru_records: list[dict[str, Any]],
-    *,
-    database_gate: ProcessDbGate,
-) -> None:
-    owner = await admit_owner(aops_pool, agent_row(db_conn), database_gate=database_gate)
-    await aops_pool.close()
-
-    await settlement_mod.reconcile_inbounds_after_abort(aops_pool, owner)
-
-    failed = [r for r in loguru_records if r["extra"].get("event") == "host_abort_reconcile_failed"]
-    assert [r["extra"]["agent_id"] for r in failed] == [owner.agent_id]
-    assert failed[0]["exception"] is not None
-    assert failed[0]["exception"].type is PoolClosed
+    for _retry in range(2):
+        await consume_claimed_inbounds(aops_pool, agent, incarnation=second, unknown_execution=True)
+    assert db_conn.execute(
+        "SELECT id, status, payload->'native_execution_unknown' "
+        "FROM inbound_messages WHERE agent_id=%s ORDER BY id",
+        (agent,),
+    ).fetchall() == [
+        (old, "done", None) if has_proof else (old, "claimed", True),
+        (fresh, "claimed", None),
+    ]
+    if has_proof:
+        assert second.write_lease is not None
+        assert db_conn.execute(
+            "SELECT metadata->>'native_recovered_by' FROM checkpoints WHERE thread_id=%s",
+            (str(agent),),
+        ).fetchone() == (str(second.write_lease.id),)

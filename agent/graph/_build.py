@@ -38,10 +38,12 @@ from agent.graph.hooks.node import hook_node
 from agent.nodes import (
     BEFORE_TURN,
     CLAIM,
+    END,
     EXEC,
     HARNESS_TURN,
     INIT_CONTEXT,
     LLM,
+    NodeName,
 )
 from agent.state import BaseAgentState, build_agent_state
 from base.agents.context import MeivaContext
@@ -50,6 +52,7 @@ from base.packages.plugins.extensions import ExtensionRegistry
 from ._init_context import init_context_node
 from .claim.harness_turn import harness_turn_node
 from .claim.node import claim_node
+from .claim.turn_end import record_stop_evidence, with_native_checkpoint
 from .exec.node import ExecGoto, exec_node
 from .exec.process import ParentFacts, SubprocessExecProcess
 from .llm.goto import LlmGoto
@@ -108,16 +111,24 @@ def build_graph(
     async def execute(
         state: BaseAgentState, runtime: Runtime[MeivaContext], config: RunnableConfig
     ) -> Command[ExecGoto]:
-        return await exec_node(state, runtime, config, process=process)
+        command = await exec_node(state, runtime, config, process=process)
+        return record_stop_evidence(runtime.context, command)
 
     async def llm(
         state: BaseAgentState, runtime: Runtime[MeivaContext], config: RunnableConfig
     ) -> Command[LlmGoto]:
-        return await llm_node(state, runtime, config, rng=rng)
+        command = await llm_node(state, runtime, config, rng=rng)
+        return record_stop_evidence(runtime.context, command)
+
+    async def init_context(
+        state: BaseAgentState, runtime: Runtime[MeivaContext], config: RunnableConfig
+    ) -> Command[NodeName]:
+        command = await init_context_node(state, runtime, config)
+        return with_native_checkpoint(runtime.context, command) if command.goto == END else command
 
     g.add_node(  # type: ignore[arg-type]
         INIT_CONTEXT,
-        init_context_node,  # pyright: ignore[reportArgumentType]
+        init_context,  # pyright: ignore[reportArgumentType]
         input_schema=state_cls,
         destinations=(CLAIM, BEFORE_TURN, HARNESS_TURN),
     )

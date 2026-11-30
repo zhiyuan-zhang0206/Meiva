@@ -1,97 +1,122 @@
-from __future__ import annotations
-
-from typing import Any
-from uuid import uuid4
-
 import psycopg
-from psycopg_pool import AsyncConnectionPool, PoolClosed
+import pytest
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import empty_checkpoint
+from psycopg_pool import AsyncConnectionPool
 
 from agent.db import claim_inbound_batch
-from agent.ownership.hosted import admit_hosted_runtime
-from agent.ownership.tests.ownership_support import admit_owner, agent_row
-from base.db import Database
+from agent.ownership.tests.ownership_support import admit_owner, agent_row, insert
+from base.agents.birth.spawn import latest_checkpoint_id
+from base.agents.history.checkpoint import alatest_checkpoint_id
+from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
 from base.db.code_version_gate import ProcessDbGate
-from base.native_process.runtime_incarnation import RuntimeIncarnation
-from services.agent_runner.agent_host import settlement as settlement_mod
+from base.native_process.runtime_incarnation import (
+    NATIVE_CHECKPOINT_CHANNEL,
+    CheckpointSeal,
+    ClaimAttempt,
+    RowDisposition,
+    RowVerdict,
+)
+from services.agent_runner.agent_host.daemon import build_checkpointer
+from services.agent_runner.agent_host.invocation.native_checkpoint import (
+    with_final_checkpoint_writes,
+)
 
 
-async def _claimed_chat(
-    conn: psycopg.Connection, pool: AsyncConnectionPool, owner: RuntimeIncarnation
-) -> int:
-    row = conn.execute(
-        "INSERT INTO inbound_messages (agent_id, content, kind, source) "
-        "VALUES (%s, 'work the turn finished', 'chat', 'user') RETURNING id",
-        (owner.agent_id,),
-    ).fetchone()
-    conn.commit()
-    assert row is not None
-    assert [c.id for c in await claim_inbound_batch(pool, owner.agent_id, incarnation=owner)] == [
-        row[0]
-    ]
-    return row[0]
+def _status(conn: psycopg.Connection, row_id: int) -> object:
+    return conn.execute("SELECT status FROM inbound_messages WHERE id=%s", (row_id,)).fetchone()
 
 
-def _inbound(conn: psycopg.Connection, inbound_id: int) -> tuple[str, dict[str, Any] | None]:
-    row = conn.execute(
-        "SELECT status, payload FROM inbound_messages WHERE id=%s", (inbound_id,)
-    ).fetchone()
-    assert row is not None
-    return row[0], row[1]
-
-
-def _skips(loguru_records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [r for r in loguru_records if r["extra"].get("event") == "host_turn_reconcile_skipped"]
-
-
-async def test_pass_consumes_the_finished_turns_claims(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, *, database_gate: ProcessDbGate
-) -> None:
-    owner = await admit_owner(aops_pool, agent_row(db_conn), database_gate=database_gate)
-    claimed = await _claimed_chat(db_conn, aops_pool, owner)
-
-    await settlement_mod.reconcile_inbounds_after_turn(aops_pool, owner)
-
-    status, payload = _inbound(db_conn, claimed)
-    assert status == "done"
-    assert payload is None, "a finished turn's claims are consumed as ordinary work"
-
-
-async def test_replaced_runtime_is_a_logged_noop(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    loguru_records: list[dict[str, Any]],
-    *,
-    database_gate: ProcessDbGate,
-) -> None:
-    owner = await admit_owner(aops_pool, agent_row(db_conn), database_gate=database_gate)
-    claimed = await _claimed_chat(db_conn, aops_pool, owner)
-    replacement = await admit_hosted_runtime(
-        aops_pool, owner.agent_id, "claim-test", uuid4(), db=database
+def _reject_seal(conn: psycopg.Connection) -> None:
+    # meiva:link services/docs/agent_runner_side/checkpoint-writes.md
+    _ = conn.execute(
+        "CREATE FUNCTION reject_native_seal() RETURNS trigger LANGUAGE plpgsql AS $$ "
+        "BEGIN "
+        "IF NOT EXISTS (SELECT 1 FROM checkpoints WHERE checkpoint_id='zz-final' "
+        "AND metadata->'native_checkpoint'->>'final'='true') THEN "
+        "RAISE EXCEPTION 'candidate was not saved first'; END IF; "
+        "IF NOT EXISTS (SELECT 1 FROM checkpoint_writes WHERE checkpoint_id='aa-mid-tool' "
+        "AND task_id='final-task') THEN RAISE EXCEPTION 'final writes were omitted'; END IF; "
+        "PERFORM pg_terminate_backend(pg_backend_pid()); "
+        "PERFORM pg_sleep(1); "
+        "RAISE EXCEPTION 'backend survived termination'; END $$; "
+        "CREATE TRIGGER reject_native_seal BEFORE UPDATE OF status ON inbound_messages "
+        "FOR EACH ROW WHEN (OLD.status='claimed' AND NEW.status='done') "
+        "EXECUTE FUNCTION reject_native_seal()"
     )
-    assert replacement is not None and replacement.generation != owner.generation
-
-    await settlement_mod.reconcile_inbounds_after_turn(aops_pool, owner)
-
-    skips = _skips(loguru_records)
-    assert [r["extra"]["reason"] for r in skips] == ["ownership_lost"]
-    assert [r["level"].name for r in skips] == ["INFO"]
-    assert _inbound(db_conn, claimed)[0] == "claimed", "the replacement disposes the claim"
+    conn.commit()
 
 
-async def test_unexpected_failure_is_logged_not_raised(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    loguru_records: list[dict[str, Any]],
-    *,
-    database_gate: ProcessDbGate,
+async def test_save_to_seal_failure_keeps_both_latest_and_fork_at_the_committed_cut(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, database_gate: ProcessDbGate
 ) -> None:
-    owner = await admit_owner(aops_pool, agent_row(db_conn), database_gate=database_gate)
-    await aops_pool.close()
+    agent = agent_row(db_conn)
+    owner = await admit_owner(aops_pool, agent, database_gate)
+    assert owner.write_lease is not None
+    first = insert(db_conn, agent)
+    [claimed] = await claim_inbound_batch(aops_pool, agent, incarnation=owner)
+    assert claimed.id == first and claimed.claimed_at is not None
+    fresh = insert(db_conn, agent)
+    assert [row.id for row in await claim_inbound_batch(aops_pool, agent, incarnation=owner)] == [
+        fresh
+    ]
 
-    await settlement_mod.reconcile_inbounds_after_turn(aops_pool, owner)
+    saver = await build_checkpointer(aops_pool, checkpoint_interval=1)
+    config: RunnableConfig = bind_checkpoint_incarnation(
+        {"configurable": {"thread_id": str(agent), "checkpoint_ns": ""}}, owner
+    )
+    prefix = empty_checkpoint()
+    prefix["id"] = "aa-mid-tool"
+    previous = with_final_checkpoint_writes(
+        await saver.aput(config, prefix, {"source": "loop", "step": 1}, {})
+    )
+    final = empty_checkpoint()
+    final["id"] = "zz-final"
+    final["channel_versions"] = {NATIVE_CHECKPOINT_CHANNEL: "1"}
+    final["channel_values"] = {
+        NATIVE_CHECKPOINT_CHANNEL: CheckpointSeal(
+            agent_id=agent,
+            lease_id=owner.write_lease.id,
+            turn=1,
+            final=True,
+            verdicts=(
+                RowVerdict(
+                    attempt=ClaimAttempt(row_id=first, claimed_at=claimed.claimed_at),
+                    disposition=RowDisposition.CONSUME,
+                ),
+            ),
+        ).model_dump(mode="json"),
+    }
+    await saver.aput_writes(
+        previous, [*final["channel_values"].items(), ("messages", [])], "final-task"
+    )
+    try:
+        _reject_seal(db_conn)
+        with pytest.raises(psycopg.OperationalError):
+            await saver.aput(
+                previous, final, {"source": "loop", "step": 2}, final["channel_versions"]
+            )
 
-    failed = [r for r in loguru_records if r["extra"].get("event") == "host_turn_reconcile_failed"]
-    assert [r["extra"]["agent_id"] for r in failed] == [owner.agent_id]
-    assert failed[0]["exception"] is not None
-    assert failed[0]["exception"].type is PoolClosed
+        assert await alatest_checkpoint_id(aops_pool, str(agent)) == prefix["id"]
+        with db_conn.cursor() as cursor:
+            assert latest_checkpoint_id(cursor, agent) == prefix["id"]
+        assert db_conn.execute(
+            "SELECT count(*) FROM checkpoint_writes WHERE thread_id=%s AND task_id='final-task'",
+            (str(agent),),
+        ).fetchone() == (0,)
+        assert _status(db_conn, first) == ("claimed",)
+        assert _status(db_conn, fresh) == ("claimed",)
+    finally:
+        _ = db_conn.execute("DROP TRIGGER reject_native_seal ON inbound_messages")
+        _ = db_conn.execute("DROP FUNCTION reject_native_seal()")
+        db_conn.commit()
+
+    for _retry in range(2):
+        _ = await saver.aput(
+            previous, final, {"source": "loop", "step": 2}, final["channel_versions"]
+        )
+    assert await alatest_checkpoint_id(aops_pool, str(agent)) == final["id"]
+    with db_conn.cursor() as cursor:
+        assert latest_checkpoint_id(cursor, agent) == final["id"]
+    assert _status(db_conn, first) == ("done",)
+    assert _status(db_conn, fresh) == ("claimed",)

@@ -19,20 +19,14 @@ from collections.abc import Mapping
 from enum import StrEnum
 from typing import Literal, LiteralString
 
+from base.native_process.runtime_incarnation import InterruptReason as InterruptReason
+
 BROWSER_SEND_ID_KEY = "browser_send_id"
 
 
 def payload_browser_send_id(payload: Mapping[str, object] | None) -> str | None:
     value = payload.get(BROWSER_SEND_ID_KEY) if payload is not None else None
     return value if isinstance(value, str) else None
-
-
-class InterruptReason(StrEnum):
-    """Attribution of an observed interrupt; claim still owns its semantics."""
-
-    USER = "user"
-    SYSTEM = "system"
-    RESTART = "restart"
 
 
 # meiva:note
