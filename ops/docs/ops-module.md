@@ -67,13 +67,11 @@ for the next start.
 
 The import boundary is `base < ops < {gateway, cli}`. The supported RPC
 vocabulary lives in the `ops/rpc_schemas/` door; focused agent contracts live in
-its `terminate` and `content` submodules. Gateway-only
+its focused schema submodules. Gateway-only
 schemas stay in `gateway/schemas/`.
 The [content bound](../rpc_schemas/docs/content.md) is a shared character
 constraint for prompts and replies, separate from transport and model budgets.
 The client and daemon reject unknown kinds before machine lookup, dedupe, or dispatch.
-[Termination test evidence](../lifecycle/docs/termination-tests.md) describes
-the transaction, row-lock and native shell-session checks.
 Cluster identity remains the installed home path, resolved before runtime
 configuration construction.
 
@@ -175,9 +173,9 @@ retry loop's `Timers` and a credential read. A process builds its client once, a
 entry, from the booted configuration (`RpcClient.from_boot(config, timers=...)`) and hands
 it to what dispatches; nothing reads the process settings to make one, and there is no
 module-level shorthand. The gateway keeps its client as `app.state.rpc` and its handlers
-pass it on (`gateway_rpc(request)`). The services that dispatch (the heartbeat, the
-delivery watchdog and the TTL reaper) build theirs in `run()`. `ops.lifecycle.resurrect_if_terminated`
-and `deliver_chat_inbound` take it as a required `rpc` argument, as do their callers.
+pass it on (`gateway_rpc(request)`). The heartbeat and TTL reaper build their own
+clients in `run()`. Chat delivery commits the input and signals the home runner
+through the ordinary inbound wake channel.
 The credential read is a required lazy factory, called on every attempt including
 retries, so a credential refreshed between attempts is the one presented;
 authentication therefore retains its existing refresh lifetime. The HTTP client is

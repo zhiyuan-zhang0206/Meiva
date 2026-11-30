@@ -1,9 +1,7 @@
 # meiva:note
 # The liveness round probes machines through the cluster client it was built with: the credential of
 # the test client reaches a loopback ops server standing in for the machine's runner, which no
-# client built from the process's own configuration would present. (The completion digest round
-# hands its client on too, but a digest is a system notice and never wakes a terminated agent, so
-# no digest ever reaches the client and there is nothing to observe.)
+# client built from the process's own configuration would present.
 
 from __future__ import annotations
 

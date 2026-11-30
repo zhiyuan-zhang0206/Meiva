@@ -173,7 +173,7 @@ def test_switch_back_at_bottom_stays_there_after_unread_refresh(e2e_env: E2EEnv)
         expect(page.get_by_test_id("scroll-to-bottom")).to_have_count(0)
     finally:
         with contextlib.suppress(httpx.HTTPError):
-            _ = gateway_post(f"{gateway_url}/api/agents/{other}/terminate", timeout=5.0)
+            _ = gateway_post(f"{gateway_url}/api/agents/{other}/release", timeout=5.0)
 
 
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.parked_compact:build")
@@ -266,4 +266,4 @@ def test_switch_back_after_parked_compact_shows_post_compact_state(
         )
     finally:
         with contextlib.suppress(httpx.HTTPError):
-            gateway_post(f"{gateway_url}/api/agents/{agent_b}/terminate", timeout=5.0)
+            gateway_post(f"{gateway_url}/api/agents/{agent_b}/release", timeout=5.0)

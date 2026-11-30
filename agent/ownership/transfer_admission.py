@@ -36,16 +36,30 @@ def lock_local_placement(stack: ExitStack, home: Path | None, agent_id: int) -> 
 async def lock_launchable_placement(
     conn: AsyncConnectionLike, agent_id: int, machine: str, marker: Path | None
 ) -> str | None:
+    paused = await conn.execute(
+        "SELECT paused_at FROM machines WHERE name = %s FOR SHARE", (machine,)
+    )
+    machine_row = await paused.fetchone()
+    if machine_row is not None and machine_row[0] is not None:
+        return None
     async with conn.cursor(row_factory=class_row(_Placement)) as cur:
         _ = await cur.execute(
             "SELECT m.status, to_jsonb(m)->>'workspace_generation' AS workspace_generation "
             "FROM agents_meta m WHERE m.id = %s AND m.machine = %s "
-            "AND m.status IN ('running','idling') FOR UPDATE",
+            "FOR UPDATE",
             (agent_id, machine),
         )
         placement = await cur.fetchone()
     if placement is None:
         return None
+    relation = await conn.execute("SELECT to_regclass('public.runtime_transfer_results')")
+    if (await relation.fetchone()) != (None,):
+        reserved = await conn.execute(
+            "SELECT 1 FROM runtime_transfer_results WHERE agent_id = %s AND state = 'PREPARED'",
+            (agent_id,),
+        )
+        if await reserved.fetchone() is not None:
+            return None
     generation = placement.workspace_generation
     if generation is None:
         return placement.status

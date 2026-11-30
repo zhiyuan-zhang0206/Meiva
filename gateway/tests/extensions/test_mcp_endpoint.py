@@ -75,16 +75,12 @@ def test_initialize_negotiates_and_lists_the_tool_surface() -> None:
         "spawn_agent_guarded_v1",
         "send_message",
         "get_messages",
-        "terminate_agent",
         "cluster_status",
     }
     assert set(tools["spawn_agent_guarded_v1"]["inputSchema"]["required"]) == {
         "prompt",
         "idempotency_key",
     }
-    terminate_description = " ".join(tools["terminate_agent"]["description"].split())
-    assert "requests interruption" in terminate_description
-    assert "Use force only when a clean stop cannot progress" in terminate_description
 
 
 @pytest.mark.parametrize("authorization", [None, "Bearer not-the-cluster-secret"])
@@ -177,29 +173,21 @@ def test_cluster_status_reports_this_host() -> None:
 
 
 @pytest.mark.usefixtures("gateway_local_runner")
-def test_spawn_message_terminate_round_trip(db_conn: psycopg.Connection) -> None:
+def test_spawn_message_round_trip(db_conn: psycopg.Connection) -> None:
     with mcp_client() as client:
         agent_id = _spawn(client)
         sent = tool_result(
             tool_call(client, "send_message", {"agent_id": agent_id, "content": "hi"})
         )
         assert sent["status"] in {"queued", "claimed", "idling"}
-        stopped = tool_result(
-            tool_call(
-                client,
-                "terminate_agent",
-                {"agent_id": agent_id, "message": "retain this result"},
-            )
-        )
-        assert stopped["status"] == "enqueued"
+        detail = tool_result(tool_call(client, "get_agent", {"agent_id": agent_id}))
+        assert detail["agent_id"] == agent_id
     assert db_conn.execute(
         "SELECT content,kind,source FROM inbound_messages WHERE agent_id=%s ORDER BY id",
         (agent_id,),
     ).fetchall() == [
         ("goal", "chat", "user"),
         ("hi", "chat", "user"),
-        ("retain this result", "chat", "user"),
-        ("", "terminate", "user"),
     ]
 
 

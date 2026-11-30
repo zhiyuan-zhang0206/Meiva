@@ -20,7 +20,7 @@ A harness switch shares no conversation: the new harness cannot see anything sai
 Only a change of harness opens a stretch; a restart that keeps the harness writes nothing here.
 
 - Birth: `base/agents/birth/transaction.py` writes `seq` 0 in the birth transaction.
-- Switch: `base/agents/epochs/write.py:harness_switch` returns the statements that close the current stretch, open the next and store `agents_meta.harness`. Both paths run them inside the transaction that holds the agent row: the operator path (`ops/lifecycle/restart_row.py`) and the agent's own deferred restart (`agent/ownership/lifecycle_plan.py`, applied by `agent/ownership/hosted.py`).
+- Switch: `base/agents/epochs/write.py:harness_switch` returns the statements that close the current stretch, open the next and store `agents_meta.harness`. The host runs these statements under the agent row lock when applying a restart (`agent/ownership/lifecycle_plan.py`, applied by `agent/ownership/hosted.py`).
 - Offsets: `base/agents/epochs/extent.py:record_extent` reads the record file length on the machine that holds it. The leaving harness is read after its session has stopped; the arriving one is read when it resumes an existing session, so its stretch begins where the file ends now.
 - Backfill: migration `20261125T062100_agent-harness-epochs-backfill.sql` rebuilds the stretches of existing agents from the `[Harness switched from 'a' to 'b']` system notes in `inbound_messages`. An agent whose notes do not form one consistent chain ending at its current harness gets a single stretch on the current harness, `switched_by = 'backfill'`. Session records and `harness_configured_at` live outside the database or are overwritten, so the migration does not use them.
 

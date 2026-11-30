@@ -84,7 +84,7 @@ def attention_counts(pool: ConnectionPool) -> AttentionCounts:
     with pool.connection() as conn, conn.cursor(row_factory=class_row(AttentionCounts)) as cur:
         cur.execute(
             sql.SQL(
-                "SELECT (SELECT COUNT(*) FROM agents_meta a WHERE a.status <> 'terminated' AND EXISTS ("
+                "SELECT (SELECT COUNT(*) FROM agents_meta a WHERE EXISTS ("
                 "SELECT 1 FROM agent_publications m WHERE m.agent_id = a.id "
                 "AND {} AND m.id > COALESCE(("
                 "SELECT seen_id FROM agent_publication_seen WHERE agent_id = a.id), 0))) AS unread_agents, "

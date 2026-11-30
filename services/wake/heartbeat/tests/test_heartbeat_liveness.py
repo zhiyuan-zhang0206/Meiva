@@ -536,7 +536,7 @@ class TestLivenessPass:
         assert _state(db_conn, aid)[0] == "online"
 
     @pytest.mark.usefixtures(pool.__name__)
-    def test_terminated_rows_are_never_judged(
+    def test_legacy_rows_receive_liveness(
         self,
         redis_url: str,
         pool: ConnectionPool,
@@ -572,7 +572,7 @@ class TestLivenessPass:
                 config=LivenessConfig(8.0),
             )
         )
-        assert _state(db_conn, aid)[0] == "unknown"
+        assert _state(db_conn, aid)[0] == "online"
 
     @pytest.mark.usefixtures(pool.__name__)
     def test_unregistered_machine_stays_unknown(

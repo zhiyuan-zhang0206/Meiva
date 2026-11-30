@@ -20,7 +20,6 @@ from psycopg_pool import ConnectionPool
 from base.agents.inbox.insert import insert_inbound_message_in_transaction
 from base.agents.inbox.wake import publish_inbound_wake
 from base.agents.incarnation.visibility import promote_on_human_contact
-from base.agents.messages.inbound import InboundKind
 from base.agents.messages.inbound_provenance import InboundProvenance
 from base.api_contracts.ask import AnswerQuestions
 from base.db.transaction import write_transaction
@@ -31,8 +30,9 @@ from gateway.agents.keyed_operations import existing_receipt, keyed_request_key,
 from gateway.agents.questions.answers import reply_block, result_answer
 from gateway.agents.questions.feed import open_questions
 from gateway.agents.schemas import AgentMessageEnqueued
-from gateway.http.config import gateway_rpc, gateway_state
+from gateway.http.config import gateway_state
 from ops import lifecycle as _ops
+from ops.agents import get_agent_status
 
 
 class OpenQuestionsChangedError(Exception):
@@ -127,15 +127,7 @@ async def post_answers(
     await _ops.publish_inbound_arrived(
         state.bus, agent_id, inbound_id, "chat", deliver_source, content
     )
-    status = await _ops.resurrect_if_terminated(
-        state.db,
-        state.bus,
-        agent_id,
-        trigger_inbound_id=inbound_id,
-        trigger_inbound_kind=InboundKind.CHAT,
-        local_machine=state.machine.name(),
-        rpc=gateway_rpc(request),
-    )
+    status = await asyncio.to_thread(get_agent_status, state.db, agent_id)
     for result in body.results:
         await _ops.publish_question_resolved(state.bus, agent_id, result.id)
     return AgentMessageEnqueued(status=status, inbound_id=inbound_id)

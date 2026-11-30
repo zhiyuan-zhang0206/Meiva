@@ -14,7 +14,7 @@ from pathlib import Path
 from uuid import UUID
 
 import psycopg
-from psycopg_pool import AsyncConnectionPool, PoolTimeout
+from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
 
 from agent.db import claim_inbound_batch
@@ -61,7 +61,6 @@ from services.agent_runner.agent_host.lifecycle.personal_dream import (
     check_and_remind_personal_dream,
 )
 from services.agent_runner.agent_host.lifecycle.release import release_resources
-from services.agent_runner.agent_host.lifecycle.shells import reap_and_announce_corpses
 from services.agent_runner.agent_host.lifecycle.shutdown import close_host_resources
 from services.agent_runner.agent_host.lifecycle.workspace_hygiene import (
     check_and_remind_workspace_hygiene,
@@ -758,21 +757,7 @@ class AgentHost:
             resource_deadline=resource_deadline,
         )
 
-    # meiva:note
-    # Terminate this machine's crash corpses whose grace window has elapsed.
-    async def reap_corpses(self) -> None:
-        try:
-            reaped = await reap_and_announce_corpses(
-                self._control_pool, self._machine, bus=self._bus, home=self._home
-            )
-            for corpse in reaped:
-                self.drop_agent(corpse.agent_id)
-        except (psycopg.OperationalError, PoolTimeout):
-            # meiva:note
-            # The beat counts a database that stays unreachable and exits the host.
-            raise
-        except Exception:
-            logger.exception(
-                "corpse reap failed — retrying next beat",
-                event="corpse_reaper_failed",
-            )
+    async def probe_database(self) -> None:
+        """Check the hosted control connection used for durable admission."""
+        async with self._control_pool.connection() as conn:
+            _ = await conn.execute("SELECT 1")

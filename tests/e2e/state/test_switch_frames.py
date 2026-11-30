@@ -197,4 +197,4 @@ def test_switch_back_and_reload_paint_only_the_saved_place(e2e_env: E2EEnv) -> N
         )
     finally:
         with contextlib.suppress(httpx.HTTPError):
-            _ = gateway_post(f"{gateway_url}/api/agents/{other}/terminate", timeout=5.0)
+            _ = gateway_post(f"{gateway_url}/api/agents/{other}/release", timeout=5.0)

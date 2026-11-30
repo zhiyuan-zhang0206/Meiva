@@ -315,11 +315,11 @@ def test_background_ttl_expiry_notifies_owner(
 
 
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.shell_effects:build_watcher_termination")
-def test_owner_termination_cancels_at_schedule_before_it_can_fire(
+def test_owner_release_cancels_at_schedule_before_it_can_fire(
     spawned_agent: int, clean_shell_world: None, schedule_manager_proc: None
 ) -> None:
     agent = spawned_agent
-    chat_and_wait(agent, "arm a schedule before termination")
+    chat_and_wait(agent, "arm a schedule before release")
     sid_text, fire_at_text = (world.sandbox() / "termination-watcher").read_text().splitlines()
     schedule_id, fire_at = int(sid_text), float(fire_at_text)
     schedule = gateway_get(f"{GATEWAY_URL}/api/schedules/{schedule_id}", timeout=10.0)
@@ -329,8 +329,8 @@ def test_owner_termination_cancels_at_schedule_before_it_can_fire(
     assert before["trigger_kind"] == "at" and before["enabled"]
     assert before["on_owner_terminate"] == "cancel"
 
-    gateway_post(f"{GATEWAY_URL}/api/agents/{agent}/terminate", timeout=10.0).raise_for_status()
-    wait_for_status(agent, "terminated")
+    gateway_post(f"{GATEWAY_URL}/api/agents/{agent}/release", timeout=10.0).raise_for_status()
+    wait_for_status(agent, "idling")
 
     def schedule_cancelled() -> tuple[bool, object]:
         response = gateway_get(f"{GATEWAY_URL}/api/schedules/{schedule_id}", timeout=10.0)
@@ -345,7 +345,7 @@ def test_owner_termination_cancels_at_schedule_before_it_can_fire(
         schedule_cancelled,
         timeout=20.0,
         interval=0.3,
-        what="termination cancels the owner's schedule and clears its next launch",
+        what="release cancels the owner's schedule and clears its next launch",
     )
     poll_until(
         lambda: (
@@ -362,7 +362,7 @@ def test_owner_termination_cancels_at_schedule_before_it_can_fire(
     assert runs.json() == []
     with psycopg.connect(settings.data_plane.db_url) as conn:
         status = conn.execute("SELECT status FROM agents_meta WHERE id = %s", (agent,)).fetchone()
-    assert status == ("terminated",)
+    assert status == ("idling",)
 
 
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.shell_effects:build_watcher_orphan")

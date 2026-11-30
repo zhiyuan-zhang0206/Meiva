@@ -38,14 +38,13 @@ async def scan_rows(
             await conn.execute(
                 pgsql.SQL(
                     "SELECT agents_meta.id FROM agents_meta WHERE machine=%s "
-                    "AND agents_meta.status IN ('idling','running') "
                     "AND ({recovery}) IS NOT NULL "
                     "AND (EXISTS (SELECT 1 FROM inbound_messages pending "
                     "WHERE pending.agent_id=agents_meta.id AND pending.status='pending' AND {not_passive}) "
                     "OR EXISTS (SELECT 1 FROM inbound_messages claimed "
                     "WHERE claimed.agent_id=agents_meta.id AND claimed.kind IN ('restart','terminate') "
                     "AND claimed.status='claimed') "
-                    "OR (agents_meta.status='idling' AND agents_meta.harness <> 'meiva' AND EXISTS ("
+                    "OR (agents_meta.status IN ('idling','terminated') AND agents_meta.harness <> 'meiva' AND EXISTS ("
                     "SELECT 1 FROM inbound_messages handed "
                     "WHERE handed.agent_id=agents_meta.id AND handed.kind = ANY(%s) "
                     "AND ((handed.status='claimed' "

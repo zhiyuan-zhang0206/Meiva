@@ -44,7 +44,7 @@ class MachineFacts:
 class AgentTransferSnapshot:
     agent_id: int
     from_machine: str
-    status: Literal["idling", "terminated"]
+    status: Literal["idling"]
     harness: str = "meiva"
 
 
@@ -72,20 +72,18 @@ class TransferPrecheckFacts:
     target_machine: MachineFacts | None = None
 
 
-def _parse_settled_status(status: str) -> Literal["idling", "terminated"]:
-    if status == "idling":
+def _parse_settled_status(status: str) -> Literal["idling"]:
+    if status in {"idling", "terminated"}:
         return "idling"
-    if status == "terminated":
-        return "terminated"
     raise ValueError(f"unsupported status {status!r} for transfer")
 
 
-def check_agent_state(agent: AgentRowFacts) -> Literal["idling", "terminated"] | TransferRefusal:
+def check_agent_state(agent: AgentRowFacts) -> Literal["idling"] | TransferRefusal:
     if agent.status == "running":
         return TransferRefusal(
             409,
             f"agent {agent.agent_id} is currently running on {agent.machine!r}; "
-            "terminate it or wait for its turn to settle before transferring",
+            "wait for its turn to settle before transferring",
         )
     try:
         return _parse_settled_status(agent.status)
@@ -185,7 +183,7 @@ def evaluate_precheck(facts: TransferPrecheckFacts) -> TransferPlan | TransferRe
 
 # meiva:note
 # Verify under `SELECT ... FOR UPDATE` that the agent's placement and status remain valid on
-# from_machine and status is 'terminated'.
+# from_machine and status is idle.
 def verify_cutover_cas(
     snapshot: AgentTransferSnapshot,
     current: AgentRowFacts | None,
@@ -202,7 +200,7 @@ def verify_cutover_cas(
             f"agent {snapshot.agent_id} moved from {snapshot.from_machine!r} "
             f"to {current.machine!r} during transfer"
         )
-    if current.status != "terminated":
+    if current.status not in {"idling", "terminated"}:
         return (
             f"agent {snapshot.agent_id} status changed to {current.status!r} "
             "during transfer; expected 'terminated'"

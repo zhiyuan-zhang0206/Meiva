@@ -126,20 +126,17 @@ class MachinePauseRequest(BaseModel):
 class MachinePauseResponse(BaseModel):
     """POST /api/cluster/machines/{name}/pause response — what the pause did.
 
-    The pause sets the admission latch, then force-terminates the machine's agents
-    through its ops server. When the server cannot take the request, the gateway
-    force-marks the agent terminated in the shared DB.
-    `paused_at`/`pause_reason` are the row values after the latch write.
-    Idempotent: pausing an already-paused machine terminates nothing (its
-    agents are already terminated) and returns the existing latch values.
+    The pause closes the machine's admission latch and stops running turns.
+    The legacy counter field names are retained for older clients. An
+    unreachable runner's turn is fenced by clearing its stored owner.
     """
 
     model_config = ConfigDict(frozen=True)
 
     name: str
     paused: bool  # True = the machine now carries the pause latch
-    terminated_agents: int  # killed + marked terminated via the machine's ops server
-    force_marked_agents: int  # ops unreachable; row force-marked terminated in the DB
+    terminated_agents: int  # running turns interrupted through the ops server
+    force_marked_agents: int  # running turns fenced in the database
     paused_at: datetime | None = None
     pause_reason: str | None = None
 

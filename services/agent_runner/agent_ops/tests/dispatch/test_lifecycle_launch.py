@@ -95,26 +95,19 @@ async def test_launch_reconcile_without_a_receipt_fails(ops: Ops) -> None:
     assert "receipt is missing" in str(result["error"])
 
 
-async def test_lifecycle_enqueues_the_termination_of_a_real_agent(
+async def test_lifecycle_enqueues_restart_of_a_real_agent(
     ops: Ops, launch: LaunchAgentRequest
 ) -> None:
     status, result = await ops.dispatch(
-        "lifecycle", {"path": f"/api/agents/{launch.agent_id}/terminate", "body": {}}
+        "lifecycle",
+        {"path": f"/api/agents/{launch.agent_id}/restart", "body": {"message": "restart queued"}},
     )
-
-    assert (status, result) == (
-        "completed",
-        {
-            "status": "enqueued",
-            "shell_sessions": {"when": "at_exit", "killed": []},
-            "attached": None,
-        },
-    )
+    assert (status, result) == ("completed", {"status": "enqueued"})
 
 
 async def test_a_lifecycle_error_carries_its_wire_reason(ops: Ops) -> None:
     status, result = await ops.dispatch(
-        "lifecycle", {"path": "/api/agents/999999/terminate", "body": {}}
+        "lifecycle", {"path": "/api/agents/999999/restart", "body": {"message": "restart"}}
     )
 
     assert status == "failed"

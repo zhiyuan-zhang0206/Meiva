@@ -55,24 +55,6 @@ async def cancel_hosted_turn(agent_id: int, *, host: LocalAgentHost, rearm: bool
     return cancelled
 
 
-# meiva:note
-# Accelerate a force terminate by cancelling the agent's turn task.
-#
-#     The terminated row is already committed, so a transport or HTTP-status failure is logged
-#     at WARNING with the exception and swallowed: a turn that keeps running ends at its next
-#     ownership check.
-async def cancel_hosted_turn_best_effort(agent_id: int, *, host: LocalAgentHost) -> None:
-    try:
-        await cancel_hosted_turn(agent_id, host=host)
-    except httpx.HTTPError:
-        _log.warning(
-            "hosted turn-cancel call for agent %s failed (non-fatal; the agent is "
-            "terminated and its running turn ends at the next ownership check)",
-            agent_id,
-            exc_info=True,
-        )
-
-
 class TransferSourceDrainError(RuntimeError):
     pass
 
@@ -147,21 +129,3 @@ async def release_agent_on_host(
         )
         _ = response.raise_for_status()
     return ReleaseAgentResponse.model_validate_json(response.content)
-
-
-async def prepare_harness_switch(agent_id: int, *, host: LocalAgentHost) -> bool:
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0)) as client:
-            resp = await client.post(
-                f"http://127.0.0.1:{host.health_port}/prepare-harness-switch",
-                json={"agent_id": agent_id},
-            )
-            resp.raise_for_status()
-            return True
-    except httpx.HTTPError:
-        _log.warning(
-            "prepare_harness_switch call for agent %s failed (non-fatal)",
-            agent_id,
-            exc_info=True,
-        )
-        return False

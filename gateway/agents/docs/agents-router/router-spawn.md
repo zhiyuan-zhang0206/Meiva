@@ -9,7 +9,7 @@ reject unknown top-level fields with 422.
 `harness` names the runtime loop the agent is born on (`meiva` by default, or
 `claude_code` / `codex` / `antigravity`). It is written once in the birth
 transaction and a `BEFORE UPDATE OF harness` trigger rejects any later change, so
-restart, resurrect and repair cannot move an agent onto another runtime. An
+restart and repair cannot move an agent onto another runtime. An
 unknown value fails schema validation with 422; nothing falls back to the default.
 A fork inherits its source's harness, and naming a different one returns 400
 `fork_harness_mismatch` with the source's value in the detail — the rule is
@@ -62,7 +62,7 @@ existing ID, and recover a still-unadmitted launch using its committed attempt
 and config. Receipt lookup precedes mutable model and fork validation.
 Reusing the key with changed request data returns 409. Creation snapshots are
 never pruned. A replay never
-launches an agent that has since been admitted or terminated. The SDK supplies
+launches an agent that has since been admitted or released. The SDK supplies
 one key per creation call and reuses it for every retry, including an ambiguous
 outcome; the replay returns the original birth.
 A creation request must supply a nonblank `prompt` and its `prompt_source`
@@ -93,7 +93,7 @@ On a database awaiting the forward migration, births and reads use `true`.
 Applying the migration starts existing rows at `true`.
 
 An authenticated human chat or interrupt promotes the agent in the same
-transaction as the accepted input. Human question answers, upload messages and explicit resurrection prompts also
+transaction as the accepted input. Human question answers and upload messages also
 promote it. Agent messages and framework notes leave visibility as stored.
 The gateway publishes its usual agent update after a promotion commits.
 
@@ -116,5 +116,4 @@ inbound can wake it. `hide` applies the visibility change in the same transactio
 On a database awaiting the visibility migration, resource release still succeeds
 and the receipt reports `visibility_supported: false`. The CLI prints a warning
 and exits successfully.
-An optional message is passive and reaches the agent on a later wake. A
-terminated target returns 409.
+An optional message is passive and reaches the agent on a later wake. Historical idle rows are eligible.

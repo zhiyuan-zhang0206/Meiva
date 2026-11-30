@@ -10,11 +10,10 @@ import psycopg
 import pytest
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import empty_checkpoint
-from psycopg_pool import AsyncConnectionPool, PoolTimeout
+from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.tests.ownership_support import insert_lifecycle_command
 from base.api_contracts.agent_contract import Harness
-from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.sessions.tests.poll_until import poll_until_async
 from services.agent_runner.agent_host.daemon import build_checkpointer
@@ -198,91 +197,7 @@ class TestTurnLoop:
         assert stored.status(1) == "idling"
         assert not stored.corpse_marked(1)
 
-    # meiva:note
-    # The reap announces each corpse itself (services/agent_runner/agent_host/lifecycle/shells.py),
-    # without scheduling an execution replay.
-    async def test_reap_corpses_reaps_this_machines_corpses(
-        self, wired: Build, db_conn: psycopg.Connection
-    ) -> None:
-        host, _, stored = wired(
-            {7: Row(status="idling"), 9: Row(status="idling"), 8: Row(status="idling")}
-        )
-        db_conn.execute(
-            "UPDATE agents_meta SET last_turn_fatal_at = now() - interval '1 day' "
-            "WHERE id IN (7, 9)"
-        )
-        db_conn.commit()
-
-        await host.reap_corpses()
-
-        assert [stored.status(agent_id) for agent_id in (7, 8, 9)] == [
-            "terminated",
-            "idling",
-            "terminated",
-        ]
-
-    # meiva:note
-    # The beat keeps running when the reap explodes for a non-database reason: a missing table
-    # raises a programming error, which is neither an unreachable database nor a timeout.
-    async def test_reap_corpses_survives_an_unexpected_reap_failure(
-        self, wired: Build, db_conn: psycopg.Connection, loguru_records: LogRecords
-    ) -> None:
-        host, _, _ = wired({1: Row(status="idling")})
-        db_conn.execute("ALTER TABLE agents_meta RENAME TO agents_meta_gone")
-        db_conn.commit()
-        try:
-            await host.reap_corpses()
-        finally:
-            db_conn.execute("ALTER TABLE agents_meta_gone RENAME TO agents_meta")
-            db_conn.commit()
-
-        assert [r["extra"]["event"] for r in loguru_records if "event" in r["extra"]] == [
-            "corpse_reaper_failed"
-        ]
-
-    # meiva:note
-    # The beat counts an unreachable database; the host must not swallow it. A pool whose
-    # only connection is held times out; a pool whose connection the server closed raises
-    # the operational error.
-    async def test_reap_corpses_raises_a_pool_timeout_to_the_beat(
-        self, wired_with: BuildWith, db_url: str
-    ) -> None:
-        short = AsyncConnectionPool(
-            db_url, min_size=1, max_size=1, timeout=0.2, kwargs={"autocommit": True}, open=False
-        )
-        async with short:
-            host, _, _ = wired_with(
-                {1: Row(status="idling")}, ScriptedGraph({}), control_pool=short
-            )
-            async with short.connection():
-                with pytest.raises(PoolTimeout):
-                    await host.reap_corpses()
-
-    async def test_reap_corpses_raises_a_closed_connection_to_the_beat(
-        self, wired_with: BuildWith, db_url: str, db_conn: psycopg.Connection
-    ) -> None:
-        unchecked = AsyncConnectionPool(
-            db_url,
-            min_size=1,
-            max_size=1,
-            kwargs={"autocommit": True, "application_name": "beat-pool"},
-            open=False,
-        )
-        async with unchecked:
-            await unchecked.wait()
-            host, _, _ = wired_with(
-                {1: Row(status="idling")}, ScriptedGraph({}), control_pool=unchecked
-            )
-            db_conn.execute(
-                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                "WHERE application_name = 'beat-pool'"
-            )
-            db_conn.commit()
-            await asyncio.sleep(0.2)
-            with pytest.raises(psycopg.OperationalError):
-                await host.reap_corpses()
-
-    async def test_exit_requested_does_not_restore_idling(
+    async def test_legacy_exit_request_restores_idling(
         self, wired: Build, db_conn: psycopg.Connection
     ) -> None:
         host, _, stored = wired({1: Row(status="idling")}, {1: [dict(_EXIT)]})
@@ -290,26 +205,7 @@ class TestTurnLoop:
 
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
 
-        assert stored.status(1) == "terminated"
-
-    # meiva:note
-    # The agent is terminated between the host's read of its row and its admission.
-    async def test_a_losing_start_flip_skips_the_turn(
-        self, wired: Build, db_conn: psycopg.Connection
-    ) -> None:
-        host, graph, stored = wired({1: Row(status="idling")})
-        db_conn.execute("SELECT 1 FROM agents_meta WHERE id = 1 FOR UPDATE")
-
-        task = asyncio.create_task(host.run_turn(1))
-        await poll_until_async(lambda: stored.lock_waiters() > 0, timeout=TURN_TIMEOUT_S)
-        db_conn.execute("UPDATE agents_meta SET status = 'terminated' WHERE id = 1")
-        db_conn.commit()
-        await asyncio.wait_for(task, TURN_TIMEOUT_S)
-
-        assert stored.status(1) == "terminated"
-        assert graph.observations == []
-        assert host._runtimes == {}
-        assert host.stats.cache_misses == 0
+        assert stored.status(1) == "idling"
 
     async def test_restart_requested_restores_idling(
         self, wired: Build, db_conn: psycopg.Connection
@@ -358,7 +254,7 @@ class TestTurnLoop:
 
         assert len(graph.observations) == 1
         assert stored.inbound_status(terminate) == "done"
-        assert stored.status(1) == "terminated"
+        assert stored.status(1) == "idling"
 
     async def test_exit_drops_the_cached_runtime(
         self, wired: Build, db_conn: psycopg.Connection
@@ -587,13 +483,12 @@ class TestRunnability:
         assert host.stats.wakes_skipped == 1
         assert host.stats.turns_started == 0
 
-    async def test_a_terminated_agents_wake_is_skipped(self, wired: Build) -> None:
-        """A terminated agent's wake belongs to the delivery watchdog's resurrect
-        path, so someone else owns this row right now."""
-        host, graph, _ = wired({1: Row(status="terminated")})
+    async def test_a_legacy_terminated_agents_wake_is_admitted(self, wired: Build) -> None:
+        host, graph, stored = wired({1: Row(status="terminated")})
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
-        assert graph.observations == []
-        assert host.stats.wakes_skipped == 1
+        assert len(graph.observations) == 1
+        assert stored.status(1) == "idling"
+        assert host.stats.wakes_skipped == 0
 
     def test_a_harness_without_a_launcher_is_not_runnable(self) -> None:
         # meiva:note

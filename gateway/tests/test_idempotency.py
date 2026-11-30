@@ -11,7 +11,7 @@ Tests run against the real app + test DB (TestClient + lifespan).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import ExitStack
 
 import psycopg
@@ -22,13 +22,6 @@ from base.events.live.bus import EventBus
 from gateway.tests.auth.gateway_config import GatewayTestClient, gateway_test_client
 from gateway.tests.support.live_events.faults import unpublishable_bus
 from gateway.tests.support.live_events.recorder import recording_live_events
-from gateway.tests.support.runner_ops.ops_stub import (
-    OpsCall,
-    OpsReply,
-    completed,
-    failed,
-    runner_ops,
-)
 
 _HOME_RUNNER = "idem-runner"
 
@@ -125,58 +118,10 @@ def test_message_route_rejects_content_blocks_without_claiming_key(
     assert receipt.json()["inbound_id"] == sent.json()["inbound_id"]
 
 
-# meiva:note
-# The home runner's answer to a resurrection request: the effect the real op writes.
-def _resurrecting_runner(
-    db_conn: psycopg.Connection, agent_id: int
-) -> Callable[[OpsCall], OpsReply]:
-
-    def resurrect(call: OpsCall) -> OpsReply:
-        assert call.payload["path"] == f"/api/agents/{agent_id}/resurrect-if-pending-work"
-        assert call.payload["trigger_inbound_kind"] == "chat"
-        with db_conn.cursor() as cur:
-            cur.execute(
-                "UPDATE agents_meta SET status='idling' WHERE id=%s AND status='terminated'",
-                (agent_id,),
-            )
-            if cur.rowcount == 1:
-                cur.execute(
-                    "INSERT INTO inbound_messages (agent_id,content,kind,source) "
-                    "VALUES (%s,'','resurrect','system')",
-                    (agent_id,),
-                )
-        db_conn.commit()
-        return completed({"status": "spawned"})
-
-    return resurrect
-
-
-# meiva:note
-# Make one post-commit step of message delivery fail until `broken` closes.
-def _break_the_tail(
-    step: str, client: GatewayTestClient, db_conn: psycopg.Connection, broken: ExitStack
-) -> None:
-    if step == "live-bus":
-        working = client.app.state.bus
-        client.app.state.bus = unpublishable_bus()
-        broken.callback(setattr, client.app.state, "bus", working)
-        return
-    reply = (
-        failed({"error": "RuntimeError: the runner's resurrect op crashed"})
-        if step == "resurrection-fails"
-        else completed({"status": "not-a-resurrect-result"})
-    )
-    broken.enter_context(runner_ops(db_conn, _HOME_RUNNER, {"lifecycle": reply}))
-
-
-@pytest.mark.parametrize(
-    "step", ["live-bus", "resurrection-fails", "resurrection-answer-malformed"]
-)
 def test_postcommit_error_response_preserves_receipt_and_same_key_recovery(
     client: GatewayTestClient,
     db_conn: psycopg.Connection,
     agent_id: int,
-    step: str,
 ) -> None:
     """Unknown tail failures fail this request, preserve its row and permit keyed healing."""
     with db_conn.cursor() as cur:
@@ -184,14 +129,16 @@ def test_postcommit_error_response_preserves_receipt_and_same_key_recovery(
     db_conn.commit()
 
     path = f"/api/agents/{agent_id}/messages"
-    key = f"postcommit-{step}"
+    key = "postcommit-live-bus"
     body = {"content": "one logical message", "source": "user"}
     # The fixture already owns the real app lifespan. This client only
     # observes the HTTP error body instead of re-raising server exceptions.
     observer = GatewayTestClient(client.app, raise_server_exceptions=False)
     with ExitStack() as broken:
         broken.callback(observer.close)
-        _break_the_tail(step, client, db_conn, broken)
+        working = client.app.state.bus
+        client.app.state.bus = unpublishable_bus()
+        broken.callback(setattr, client.app.state, "bus", working)
         failed_response = observer.post(path, json=body, headers=keyed_headers(key))
         assert failed_response.status_code == 500, failed_response.text
         error = failed_response.json()
@@ -203,20 +150,19 @@ def test_postcommit_error_response_preserves_receipt_and_same_key_recovery(
         healthy = observer.get(f"/api/agents/{agent_id}")
         assert healthy.status_code == 200, healthy.text
 
-    with runner_ops(db_conn, _HOME_RUNNER, {"lifecycle": _resurrecting_runner(db_conn, agent_id)}):
-        healed = client.post(path + "/reconcile", json=body, headers=keyed_headers(key))
-        assert healed.status_code == 200, healed.text
-        assert healed.json()["inbound_id"] == error["inbound_id"]
-        assert healed.json()["status"] == "idling"
-        repeated = client.post(path, json=body, headers=keyed_headers(key))
-        assert repeated.status_code == 201, repeated.text
-        assert repeated.json()["inbound_id"] == error["inbound_id"]
+    healed = client.post(path + "/reconcile", json=body, headers=keyed_headers(key))
+    assert healed.status_code == 200, healed.text
+    assert healed.json()["inbound_id"] == error["inbound_id"]
+    assert healed.json()["status"] == "idling"
+    repeated = client.post(path, json=body, headers=keyed_headers(key))
+    assert repeated.status_code == 201, repeated.text
+    assert repeated.json()["inbound_id"] == error["inbound_id"]
     with db_conn.cursor() as cur:
         cur.execute(
             "SELECT kind,count(*) FROM inbound_messages WHERE agent_id=%s GROUP BY kind ORDER BY kind",
             (agent_id,),
         )
-        assert cur.fetchall() == [("chat", 1), ("resurrect", 1)]
+        assert cur.fetchall() == [("chat", 1)]
 
 
 # meiva:note

@@ -55,7 +55,7 @@ def budget_agent(ops_proc: None, agent_host_proc: None, truncated_db: None) -> I
         wait_for_status(owner, "idling")
         yield owner
     finally:
-        _terminate(owner)
+        _release(owner)
 
 
 @pytest.fixture
@@ -80,15 +80,13 @@ def _paused(root: Path, agent_id: int) -> tuple[bool, object]:
     return state.get("status") == "paused" and len(model_inputs(agent_id)) >= 4, state
 
 
-def _terminate(agent_id: int) -> None:
-    # Test-owned cleanup, after assertions that the reminder never terminated peers.
-    # Force also reaps a failed scripted model stuck in the kernel retry loop.
+def _release(agent_id: int) -> None:
+    # Release also drains a failed scripted model stuck in the kernel retry loop.
     gateway_post(
-        f"{GATEWAY_URL}/api/agents/{agent_id}/terminate",
-        json={"force": True},
+        f"{GATEWAY_URL}/api/agents/{agent_id}/release",
         timeout=10,
     ).raise_for_status()
-    wait_for_status(agent_id, "terminated")
+    wait_for_status(agent_id, "idling")
 
 
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.budget_handoff:build")
@@ -180,7 +178,7 @@ def test_usage_reminder_preserves_handoff_across_late_checkpoint_and_restart(
         if (root / f"{owner}.json").exists():
             cleanup_ids.update(_state(root, owner)["peers"])
         for peer in cleanup_ids:
-            _terminate(peer)
+            _release(peer)
 
 
 def _restart_applied(agent_id: int) -> tuple[bool, object]:

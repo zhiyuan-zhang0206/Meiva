@@ -7,7 +7,6 @@ from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
 
 from agent.ownership.lifecycle_plan import AppliedLifecycle, HarnessSwitch, lifecycle_kind
-from base.agents.messages.termination_notice import AncestorTerminationNotice
 from base.db.protocols import AsyncConnectionLike
 from base.native_process.runtime_incarnation import RuntimeIncarnation, RuntimeWriteLease
 
@@ -102,12 +101,6 @@ async def record_lifecycle_receipt(
         "shell_cutoff": applied.shell_cutoff,
         "previous_harness": applied.switch.old if applied.switch else None,
         "target_harness": applied.switch.new if applied.switch else None,
-        "ancestor_id": applied.ancestor_notification.ancestor_id
-        if applied.ancestor_notification
-        else None,
-        "ancestor_inbound_id": applied.ancestor_notification.inbound_id
-        if applied.ancestor_notification
-        else None,
     }
     _ = await conn.execute(
         "UPDATE inbound_messages SET payload=COALESCE(payload,'{}'::jsonb)||%s WHERE id=%s",
@@ -121,19 +114,12 @@ class _LifecycleReceipt:
     shell_cutoff: int | None
     previous_harness: str | None
     target_harness: str | None
-    ancestor_id: int | None
-    ancestor_inbound_id: int | None
 
     def applied(self, agent_id: int) -> AppliedLifecycle:
         switch = None
         if self.previous_harness is not None and self.target_harness is not None:
             switch = HarnessSwitch(self.previous_harness, self.target_harness)
-        notification = None
-        if self.ancestor_id is not None and self.ancestor_inbound_id is not None:
-            notification = AncestorTerminationNotice(self.ancestor_id, self.ancestor_inbound_id)
-        return AppliedLifecycle(
-            lifecycle_kind(self.kind), agent_id, self.shell_cutoff, switch, notification
-        )
+        return AppliedLifecycle(lifecycle_kind(self.kind), agent_id, self.shell_cutoff, switch)
 
 
 async def read_lifecycle_receipt(
@@ -145,9 +131,7 @@ async def read_lifecycle_receipt(
         _ = await cur.execute(
             "SELECT kind, (payload->'lifecycle_receipt'->>'shell_cutoff')::bigint AS shell_cutoff, "
             "payload->'lifecycle_receipt'->>'previous_harness' AS previous_harness, "
-            "payload->'lifecycle_receipt'->>'target_harness' AS target_harness, "
-            "(payload->'lifecycle_receipt'->>'ancestor_id')::bigint AS ancestor_id, "
-            "(payload->'lifecycle_receipt'->>'ancestor_inbound_id')::bigint AS ancestor_inbound_id "
+            "payload->'lifecycle_receipt'->>'target_harness' AS target_harness "
             "FROM inbound_messages WHERE id=%s AND agent_id=%s AND status='done' "
             "AND kind IN ('restart','terminate') "
             "AND payload ? 'lifecycle_receipt' AND payload @> %s",

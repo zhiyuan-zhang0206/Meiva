@@ -45,11 +45,10 @@ from base.native_process.runtime_incarnation import NATIVE_STOP_TARGET, NativeIn
 from base.telemetry.audit_events import prepare_event_log, record_audit
 from ops import lifecycle as ops
 from ops.agents import get_agent_status
-from ops.cluster.rpc import RpcClient
 
 
 class ChatDelivery(NamedTuple):
-    """Durable inbound receipt plus the status observed after auto-resurrect."""
+    """Durable inbound receipt plus the status observed after delivery."""
 
     status: AgentStatus
     inbound_id: int | None
@@ -62,8 +61,6 @@ async def deliver_chat_inbound(
     agent_id: int,
     *,
     prepare: Callable[[psycopg.Connection], str | None],
-    local_machine: str,
-    rpc: RpcClient,
     source: str = "user",
     refresh_badge: bool = False,
     payload: dict[str, object] | None = None,
@@ -118,8 +115,6 @@ async def deliver_chat_inbound(
         source,
         client_message_id,
         refresh_badge=refresh_badge,
-        local_machine=local_machine,
-        rpc=rpc,
     )
 
 
@@ -133,10 +128,8 @@ async def _finish_chat_delivery(
     client_message_id: str | None,
     *,
     refresh_badge: bool = False,
-    local_machine: str,
-    rpc: RpcClient,
 ) -> ChatDelivery:
-    """Await separate wake, UI and resurrection effects after durable commit."""
+    """Await wake and UI effects after durable commit."""
     try:
         if refresh_badge or receipt.visibility_promoted:
             await asyncio.to_thread(publish_agent_updated_sync, bus, agent_id)
@@ -149,18 +142,7 @@ async def _finish_chat_delivery(
             await ops.publish_inbound_arrived(
                 bus, agent_id, receipt.inbound_id, "chat", source, content
             )
-            status = await ops.resurrect_if_terminated(
-                db,
-                bus,
-                agent_id,
-                trigger_inbound_id=receipt.inbound_id,
-                trigger_inbound_kind=InboundKind.CHAT,
-                local_machine=local_machine,
-                rpc=rpc,
-            )
-        else:
-            # Claimed/done work is a receipt lookup, never a stale resurrection.
-            status = await asyncio.to_thread(get_agent_status, db, agent_id)
+        status = await asyncio.to_thread(get_agent_status, db, agent_id)
     except Exception as exc:
         raise ChatInboundCommittedError(receipt, client_message_id, exc) from exc
     return ChatDelivery(status, receipt.inbound_id)
@@ -176,14 +158,11 @@ async def reconcile_chat_delivery(
     content: str,
     source: str,
     payload: dict[str, object] | None,
-    local_machine: str,
-    rpc: RpcClient,
 ) -> ChatDelivery | None:
     """Resolve an uncertain send and heal any still-pending delivery tail.
 
     Receipt lookup is immutable and side-effect free. When the row is still
-    pending, repeating the best-effort wake, live announcement, and exact-row
-    resurrection closes the crash interval after COMMIT and before those
+    pending, repeating the best-effort wake and live announcement closes the crash interval after COMMIT and before those
     effects. A claimed/done row returns its receipt without reviving stale work.
     """
     receipt = await asyncio.to_thread(
@@ -205,8 +184,6 @@ async def reconcile_chat_delivery(
         content,
         source,
         client_message_id,
-        local_machine=local_machine,
-        rpc=rpc,
     )
 
 
@@ -313,8 +290,6 @@ async def deliver_interrupt(
     message: str | None,
     source: str,
     provenance: InboundProvenance | None,
-    local_machine: str,
-    rpc: RpcClient,
 ) -> InterruptDelivery:
     delivery = await asyncio.to_thread(
         _interrupt_blocking, pool, db, bus, agent_id, message, source, provenance
@@ -328,8 +303,6 @@ async def deliver_interrupt(
             message,
             source,
             None,
-            local_machine=local_machine,
-            rpc=rpc,
         )
     return delivery
 

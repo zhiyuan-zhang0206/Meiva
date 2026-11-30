@@ -64,7 +64,7 @@ class TransferAgentResponse(BaseModel):
     from_machine: str
     to_machine: str
     status: Literal["transferred"] = "transferred"
-    agent_status: Literal["idling", "terminated"]
+    agent_status: Literal["idling"]
     files_transferred: int
     bytes_transferred: int
     killed_shell_sessions: list[int] = Field(default_factory=list[int])

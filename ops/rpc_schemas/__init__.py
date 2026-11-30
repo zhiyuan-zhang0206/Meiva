@@ -19,14 +19,12 @@ from pydantic import (
 )
 
 from base.agents.messages.envelope import validate_source
-from base.agents.messages.inbound import WakeTriggerKind
 from base.agents.observation.evidence import AvailabilityReason
 from base.api_contracts.agent_contract import (
     Harness,
     HarnessStatus,
     InterruptResult,
     RestartResult,
-    ResurrectResult,
     ShellKillMode,
 )
 from base.api_contracts.caller_identity import CallerIdentity, is_caller_source
@@ -46,8 +44,6 @@ from ops.rpc_schemas.harness_timeline import RecordQuoteEvidence as RecordQuoteE
 from ops.rpc_schemas.harness_timeline import RecordUnreadable as RecordUnreadable
 from ops.rpc_schemas.messages import AgentMessageIn as AgentMessageIn
 from ops.rpc_schemas.op_envelope import OpEnvelope as OpEnvelope
-from ops.rpc_schemas.terminate import TerminateAgentRequest as TerminateAgentRequest
-from ops.rpc_schemas.terminate import TerminateAgentResponse as TerminateAgentResponse
 from ops.rpc_schemas.transfer import TransferAgentRequest as TransferAgentRequest
 from ops.rpc_schemas.transfer import TransferAgentResponse as TransferAgentResponse
 from ops.rpc_schemas.transfer import WorkspaceBundleManifest as WorkspaceBundleManifest
@@ -245,54 +241,6 @@ class SpawnedAgent(BaseModel):
     observed_at: datetime | None = None
 
 
-class ResurrectAgentRequest(BaseModel):
-    """Resurrect agent request body.
-
-    The public `POST /api/agents/{id}/resurrect` endpoint uses this for an
-    explicit lifecycle wake with no work guard. The internal
-    pending-work path also carries it alongside the exact chat or compact
-    request id and kind; controller recovery calls the lower lifecycle helper
-    with its own exact death claim.
-
-    `resurrected_by` default "user" — frontend resurrect button does not
-    need to pass it; SDK paths pass f"agent:{my_id}"; pending-work and
-    controller auto-resurrect pass "system". Written into the
-    lifecycle 'resurrect' inbound's source; the claim-side dispatch
-    composes it into the marker `[system ts] You have been resurrected
-    by {resurrected_by}` so the agent knows who resurrected it.
-
-    The value must pass `base.agents.messages.envelope.validate_source` (same check as
-    `AgentMessageIn.source`): the same value becomes the prompt chat
-    inbound's source, and the claim node's envelope wrap raises on
-    anything outside the whitelist — killing the freshly resurrected
-    process on its first claim. Validating here turns that process-fatal
-    value into a 422 at the HTTP boundary (the agent-240 incident).
-
-    `prompt` is **optional at this HTTP boundary**. The frontend resurrect
-    button is a pure lifecycle event — there is no message to deliver, so it
-    sends no prompt and the agent just gets the "you have been resurrected"
-    marker. Peer agents no longer have a dedicated resurrect API — they send
-    a chat message (`meiva.agents.send_message`) and auto-resurrect handles the
-    rest. When a prompt is given it is INSERTed as a chat inbound in **the same
-    transaction** as the lifecycle 'resurrect' inbound. The session may be
-    created before commit, but its child blocks on the agent row and cannot
-    claim or process either inbound until both are committed.
-    """
-
-    resurrected_by: str = Field(default="user", min_length=1, max_length=64)
-    prompt: UserContent | None = None
-
-    @field_validator("resurrected_by")
-    @classmethod
-    def _check_envelope_source(cls, v: str) -> str:
-        validate_source(v)
-        return v
-
-
-class ExplicitResurrectOpRequest(ResurrectAgentRequest):
-    human_prompt: StrictBool = False
-
-
 # meiva:note
 # POST /api/agents/{id}/restart request body — fully optional.
 #
@@ -333,8 +281,6 @@ class RestartAgentResponse(BaseModel):
 
     `enqueued`: native restart is durable; the host completes claim and
         checkpoint settlement before admitting the next incarnation.
-    `already_terminated`: agent is dead; restart does not apply — use
-        resurrect.
     """
 
     status: RestartResult
@@ -379,22 +325,6 @@ class InterruptAgentRequest(BaseModel):
 #     `not_running`: no turn was running, so the message was delivered like any other chat.
 class InterruptAgentResponse(BaseModel):
     status: InterruptResult
-
-
-class ResurrectAgentResponse(BaseModel):
-    """Resurrect agent response — returned by `POST /api/agents/{id}/resurrect`
-    (the frontend resurrect button) and the internal auto-resurrect op.
-
-    `spawned`: agent was dead; UPDATEd 'terminated' -> 'idling' +
-        started a fresh process attached to the same agent_id
-        (LangGraph state preserved; agent wakes up from where it left
-        off).
-    `already_alive`: agent is still alive
-        (running/idling); resurrect does
-        not apply.
-    """
-
-    status: ResurrectResult
 
 
 class ShellInfo(BaseModel):
@@ -509,14 +439,10 @@ class OpFailure(BaseModel):
 class LifecyclePayload(BaseModel):
     """`lifecycle` op payload: the agent lifecycle path plus the per-action
     request body, which the op validates per-action into a
-    Terminate/Resurrect/Restart request. The trigger id+kind pair is internal
-    to auto-resurrect: the home runner uses it as the final pending-work CAS;
-    manual lifecycle calls omit both."""
+    release, restart or interrupt request."""
 
     path: str
     body: dict[str, object] = Field(default_factory=dict)
-    trigger_inbound_id: int | None = Field(default=None, gt=0)
-    trigger_inbound_kind: WakeTriggerKind | None = None
 
 
 class ConfigWritePayload(BaseModel):
@@ -553,7 +479,7 @@ class ReleaseAgentRequest(BaseModel):
 
 
 class ReleaseAgentResponse(BaseModel):
-    status: Literal["idling", "terminated"]
+    status: Literal["idling"]
     killed_shell_ids: list[int] = Field(default_factory=list)
     cancelled_schedule_ids: list[int] = Field(default_factory=list)
     visibility_supported: bool | None = None

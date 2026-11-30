@@ -1,4 +1,4 @@
-"""The claim node after an ops resurrect: the settled prior terminate does not swallow the chat the successor must process. Integration: it drives ops.agents.wake.resurrect_agent and the agent's hosted claim, which are peers."""
+"""A settled legacy lifecycle command leaves the next ordinary wake able to claim chat."""
 
 from collections.abc import Callable
 from dataclasses import replace
@@ -59,7 +59,7 @@ async def running_agent(
     return lambda: (agent_id, incarnation)
 
 
-async def test_claim_auto_resurrect_chat_batch_wakes_and_keeps_chat(
+async def test_a_settled_legacy_terminate_does_not_swallow_new_chat(
     running_agent: Callable[[], tuple[int, RuntimeIncarnation]],
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
@@ -76,7 +76,6 @@ async def test_claim_auto_resurrect_chat_batch_wakes_and_keeps_chat(
     from uuid import uuid4
 
     from agent.ownership.hosted import admit_hosted_runtime, apply_hosted_lifecycle
-    from ops.agents.wake import resurrect_agent
 
     tid, old = running_agent()
     stop = insert_inbound_kind(db_conn, tid, "", "terminate", source="user")
@@ -104,19 +103,6 @@ async def test_claim_auto_resurrect_chat_batch_wakes_and_keeps_chat(
     insert_inbound_message(
         db_conn, tid, "are you there?", source="user", bus=event_bus, database=database
     )
-    resurrect_agent(
-        database,
-        event_bus,
-        tid,
-        resurrected_by="user",
-    )
-    launch = db_conn.execute(
-        "SELECT id FROM inbound_messages WHERE agent_id=%s AND kind='resurrect' "
-        "AND status='pending'",
-        (tid,),
-    ).fetchone()
-    assert launch is not None
-    db_conn.commit()
     successor = await admit_hosted_runtime(
         aops_pool,
         tid,
@@ -141,6 +127,5 @@ async def test_claim_auto_resurrect_chat_batch_wakes_and_keeps_chat(
     assert cmd.update is not None
     assert cmd.update["halted"] is False
     contents = [str(m.content) for m in cast("list[AnyMessage]", cmd.update["messages"])]
-    assert any("You were woken by user" in c for c in contents)
     assert any("are you there?" in c for c in contents)  # chat not swallowed
     assert not any("Termination was accepted" in c for c in contents)

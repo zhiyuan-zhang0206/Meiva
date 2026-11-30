@@ -28,6 +28,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import ValidationError
 from redis.exceptions import RedisError
 
+from base.agents.incarnation.visibility import agent_visibility_sql
 from base.api_contracts.agent_contract import AgentStatus, LivenessState
 from base.clock import Clock
 from base.events.live.bus import EventBus
@@ -58,7 +59,7 @@ def cache_key(
     *, include_terminated: bool, hours: StatsWindowHours | None, decay_lambda: float
 ) -> str:
     return (
-        f"fleet_graph:{int(include_terminated)}:"
+        f"fleet_graph_visibility:{int(include_terminated)}:"
         f"{int(hours) if hours is not None else 'all'}:{decay_lambda}"
     )
 
@@ -150,7 +151,6 @@ def _edges_from(
 def _fetch_pg_graph(
     pool: ConnectionPool,
     *,
-    not_terminated: LiteralString,
     include_terminated: bool,
     win_start: datetime | None,
     now: datetime,
@@ -161,6 +161,9 @@ def _fetch_pg_graph(
         # Bound the PG phase so a stalled read fails fast instead of holding a sync
         # route worker for the pool's normal 60-second limit.
         cur.execute("SET LOCAL statement_timeout = '8000'")
+        not_terminated: LiteralString = (
+            "" if include_terminated else "WHERE " + agent_visibility_sql(conn)
+        )
         cur.execute(
             # meiva:note
             # S608: the terminated filter is the only spliced fragment and it
@@ -211,13 +214,13 @@ def _build_nodes(node_rows: list[_NodeRow], tokens: dict[int, AgentTokens]) -> l
 
 @router.get(
     "/api/fleet/graph",
-    description="Fleet-wide weighted agent graph — nodes (agents) + edges (lineage + messages).\n\nNodes carry status, label, a windowed recent-work `node_score`, and\n`total_tokens` consumed in the retained window (7d). Edges\nsplit into two families: lineage\n(spawn/fork/resurrect) is structural and permanent; messages (send_message)\ndecay with recency. Terminated agents — and edges touching a terminated\nagent — are excluded by default (user ruling 2026-08-09 #1104: terminated\nagents never appear in the graph, mirroring the sidebar's agent tree). The\nfilter ORDER is liveness first: the node set is live-only (`status !=\n'terminated'`), and edges only ever\nconnect two live endpoints — a live node whose lineage partner has since\nterminated simply renders without that edge. Raw source rows are filtered\nduring the merge; pass `?include_terminated=true` for the full graph.\n\n`?hours=` (0 = last 5m; 1/6/24/72/168/720 = hours; omitted = all-time) windows\nboth the node score and the edge events. `?decay_lambda=` (range [0, 10];\nomitted = the configured default ``display.fleet_graph_decay_lambda`` -\n0.5 out of the box) is the per-day decay constant for the message edge weight,\nquantized to 2dp before both computation and cache-key construction. Its\n1001 values, two terminated states, and the bounded hour-window choices\ncap the cache-key space at approximately 16k entries. Per-caller rate\nlimiting was considered and deferred: this endpoint is auth-gated, and the\nbounded key space leaves no present threat that warrants that infrastructure.\n\nNode score (windowed, drives node size):\n    node_score = SUM(in_total) * 0.1 + SUM(out_total) * 1.0\nover the agent's usage ledger reports in the window. `total_tokens` is the sum\nof the same fields over the retained 7d window.\n\nEdge weight:\n    lineage (spawn/fork/resurrect): weight = event_count * 2.0 (no time decay,\n        always shown — the structural skeleton never fades)\n    message (send_message): weight = SUM(EXP(-decay_lambda * days_ago)) * 1.0\n        (recency-decayed; dropped below 0.01)",
+    description="Fleet-wide weighted agent graph — nodes (agents) + edges (lineage + messages).\n\nNodes carry status, label, a windowed recent-work `node_score`, and\n`total_tokens` consumed in the retained window (7d). Edges\nsplit into two families: lineage\n(spawn/fork/resurrect) is structural and permanent; messages (send_message)\ndecay with recency. Terminated agents — and edges touching a terminated\nagent — are excluded by default (user ruling 2026-08-09 #1104: terminated\nagents never appear in the graph, mirroring the sidebar's agent tree). The\nfilter ORDER is liveness first: the node set is live-only (`status !=\n'terminated'`), and edges only ever\nconnect two live endpoints — a live node whose lineage partner has since\nterminated simply renders without that edge. Raw source rows are filtered\nduring the merge; pass `?include_terminated=true` for the full graph.\n\n`?hours=` (0 = last 5m; 1/6/24/72/168/720 = hours; omitted = all-time) windows\nboth the node score and the edge events. `?decay_lambda=` (range [0, 10];\nomitted = the configured default ``display.fleet_graph_decay_lambda`` -\n0.5 out of the box) is the per-day decay constant for the message edge weight,\nquantized to 2dp before both computation and cache-key construction. Its\n1001 values, two visibility scopes, and the bounded hour-window choices\ncap the cache-key space at approximately 16k entries. Per-caller rate\nlimiting was considered and deferred: this endpoint is auth-gated, and the\nbounded key space leaves no present threat that warrants that infrastructure.\n\nNode score (windowed, drives node size):\n    node_score = SUM(in_total) * 0.1 + SUM(out_total) * 1.0\nover the agent's usage ledger reports in the window. `total_tokens` is the sum\nof the same fields over the retained 7d window.\n\nEdge weight:\n    lineage (spawn/fork/resurrect): weight = event_count * 2.0 (no time decay,\n        always shown — the structural skeleton never fades)\n    message (send_message): weight = SUM(EXP(-decay_lambda * days_ago)) * 1.0\n        (recency-decayed; dropped below 0.01)",
 )
 def get_fleet_graph(
     request: Request,
     include_terminated: Annotated[  # noqa: FBT002
         bool,
-        Query(description="Include terminated agents"),
+        Query(description="Include hidden agents"),
     ] = False,
     hours: Annotated[StatsWindowHours | None, Query()] = None,
     # meiva:note
@@ -232,7 +235,6 @@ def get_fleet_graph(
 
     clock = gateway_clock(request)
     now = clock.now()
-    not_terminated: LiteralString = "" if include_terminated else "WHERE a.status != 'terminated'"
     win_start = now - window_delta(hours) if hours is not None else None
 
     key = cache_key(include_terminated=include_terminated, hours=hours, decay_lambda=decay_lambda)
@@ -243,7 +245,6 @@ def get_fleet_graph(
 
     pg_data = _fetch_pg_graph(
         gateway_state(request).db_pool,
-        not_terminated=not_terminated,
         include_terminated=include_terminated,
         win_start=win_start,
         now=now,

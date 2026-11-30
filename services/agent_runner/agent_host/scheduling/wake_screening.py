@@ -44,13 +44,6 @@ def is_runnable(
             owner=stored.machine,
         )
         return False
-    if stored.status == "terminated":
-        logger.info(
-            "hosted wake for agent {agent_id} ignored — status {status} is not runnable",
-            agent_id=agent_id,
-            status=stored.status,
-        )
-        return False
     # meiva:note
     # Every hosted turn enters through here, and the launch op is only one way
     # into a turn: the delivery watchdog, the durable pending scan and pub/sub

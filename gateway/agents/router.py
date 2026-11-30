@@ -8,7 +8,11 @@ from psycopg_pool import ConnectionPool
 
 from base import telemetry
 from base.agents.birth.creation_identity import CreationConflictError
-from base.agents.incarnation.visibility import set_visibility
+from base.agents.incarnation.visibility import (
+    has_visibility_column,
+    normalize_legacy_status,
+    set_visibility,
+)
 from base.agents.labels import publish_label_updated
 from base.agents.observation import roster
 from base.agents.observation import snapshot as snapshot_module
@@ -69,7 +73,11 @@ def _patch_visibility_blocking(
         row = query_one(conn, IdRow, "SELECT id FROM agents_meta WHERE id = %s", (agent_id,))
         if row is None:
             raise AgentNotFound(f"agent {agent_id} does not exist")
-        return set_visibility(conn, agent_id, visible=visible)
+        if not has_visibility_column(conn):
+            return None
+        normalized = normalize_legacy_status(conn, agent_id)
+        changed = set_visibility(conn, agent_id, visible=visible)
+        return normalized or changed is True
 
 
 @router.patch(
@@ -143,7 +151,7 @@ def get_models(request: Request) -> ModelsResponse:
 
 @router.get(
     "/api/agents",
-    description="Read one directory page. History is explicit and never fetched implicitly.",
+    description="Read one directory page. Filter the directory by visibility, label or ID. The legacy terminated scope selects hidden agents.",
 )
 async def get_agents(
     request: Request,
@@ -311,9 +319,9 @@ def get_agent_born_chain(agent_id: int, request: Request) -> BornChainResponse:
         ancestors=[
             BornChainRow(
                 agent_id=agent,
-                label=detail.get(agent, (None, "terminated", None))[0],
-                status=detail.get(agent, (None, "terminated", None))[1],
-                machine=detail.get(agent, (None, "terminated", None))[2],
+                label=detail.get(agent, (None, "idling", None))[0],
+                status=detail.get(agent, (None, "idling", None))[1],
+                machine=detail.get(agent, (None, "idling", None))[2],
                 depth=depth_found,
             )
             for agent, depth_found, _score in chain

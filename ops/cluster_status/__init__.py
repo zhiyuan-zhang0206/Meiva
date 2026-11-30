@@ -120,7 +120,7 @@ def check_pidfile(pidfile_path: str) -> tuple[bool, int | None]:
 def count_local_agents(conn: psycopg.Connection, *, local_machine: str) -> int:
     return count_one(
         conn,
-        "SELECT count(*) AS n FROM agents_meta WHERE machine=%s AND status<>'terminated'",
+        "SELECT count(*) AS n FROM agents_meta WHERE machine=%s",
         (local_machine,),
     )
 

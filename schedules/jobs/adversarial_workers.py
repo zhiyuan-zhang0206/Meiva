@@ -44,8 +44,6 @@ BATCH_DEADLINE = timedelta(minutes=25)
 
 def _phase(status: AgentStatus) -> WorkerPhase:
     match status:
-        case AgentStatus.TERMINATED:
-            return WorkerPhase.TERMINATED
         case AgentStatus.IDLING:
             return WorkerPhase.IDLING
         case AgentStatus.RUNNING:

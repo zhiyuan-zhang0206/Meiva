@@ -45,7 +45,14 @@ def test_provider_failure_keeps_mcp_reads(
 ) -> None:
     client, agent_id = failed_provider_agent
     tools = post_message(client, {"jsonrpc": "2.0", "id": 0, "method": "tools/list"})
-    assert len(tools[0]["result"]["tools"]) == 7
+    assert {tool["name"] for tool in tools[0]["result"]["tools"]} == {
+        "list_agents",
+        "get_agent",
+        "cluster_status",
+        "spawn_agent_guarded_v1",
+        "send_message",
+        "get_messages",
+    }
     listed = tool_result(tool_call(client, "list_agents", {}))
     assert [card["agent_id"] for card in listed["agents"]] == [agent_id]
     assert listed["agents"][0]["supports_vision"] is None
@@ -85,8 +92,6 @@ def test_provider_failure_keeps_mcp_recovery_tools(
     assert sent["status"] in {"queued", "claimed", "idling"}
     messages = tool_result(tool_call(client, "get_messages", {"agent_id": agent_id}))
     assert isinstance(messages["messages"], list)
-    stopped = tool_result(tool_call(client, "terminate_agent", {"agent_id": agent_id}))
-    assert stopped["status"] == "enqueued"
     machine_identity.set(role="gateway")
     status = tool_result(tool_call(client, "cluster_status", {}))
     assert status["machine_name"]

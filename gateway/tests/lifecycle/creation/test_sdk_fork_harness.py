@@ -359,9 +359,11 @@ def test_external_gateway_lifecycle_runs_without_checkpoint_storage(
         assert restart.status_code == 200, restart.text
         assert restart.json()["status"] == "enqueued"
         _set_status(db_conn, agent_id, "terminated")
-        resurrect = gateway.post(f"{base}/resurrect", json={"prompt": "resume after termination"})
-        assert resurrect.status_code == 200, resurrect.text
-        assert resurrect.json()["status"] == "spawned"
+        resumed = gateway.post(
+            f"{base}/messages", json={"content": "continue with the same agent", "source": "user"}
+        )
+        assert resumed.status_code == 201, resumed.text
+        assert resumed.json()["status"] == "idling"
     assert _harness(db_conn, agent_id) == harness.value
     messages = db_conn.execute(
         "SELECT kind, content FROM inbound_messages WHERE agent_id=%s "
@@ -374,10 +376,10 @@ def test_external_gateway_lifecycle_runs_without_checkpoint_storage(
         ("chat", "interrupt and continue"),
         ("interrupt", ""),
         ("restart", "self restart"),
-        ("chat", "resume after termination"),
+        ("chat", "continue with the same agent"),
     ]
     assert len(gateway_local_runner.calls_of("spawn-launch")) == 1
-    assert len(gateway_local_runner.calls_of("lifecycle")) == 2
+    assert len(gateway_local_runner.calls_of("lifecycle")) == 1
 
 
 def _set_status(conn: psycopg.Connection, agent_id: int, status: str) -> None:

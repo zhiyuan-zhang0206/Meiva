@@ -65,7 +65,7 @@ async def test_pre_lease_native_claim_is_consumed_at_turn_end(
                 cluster.let_grace_pass(command)
         await asyncio.wait_for(turn, 30)
         assert script.calls == 1
-        assert cluster.row(agent_id)[0] == ("terminated" if end == "terminate" else "idling")
+        assert cluster.row(agent_id)[0] == "idling"
         assert cluster.fatal_marked(agent_id) is (end == "fatal")
         assert cluster.conn.execute(
             "SELECT status, payload->>'consumed_without_execution' "

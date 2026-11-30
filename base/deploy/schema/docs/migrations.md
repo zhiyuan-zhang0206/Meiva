@@ -121,6 +121,16 @@ shutdown wiring, not compatibility admission or successful schema validation.
 
 ## Forward migrations during a mixed-version rollout
 
+The agent-status normalization marker depends on the visibility expansion.
+Compatibility code reads historical `terminated` rows as idle and hidden
+before either expansion is applied. Apply the data normalization only after
+every writer is compatible and the old release has left the rollback window.
+Resolve any remaining transfer reservation or unlaunched transfer for a historical
+row first. The placement guard refuses a status update while either fence holds.
+The update preserves the existing status check and history and sets the
+historical rows to `idling` and `display_to_user = false`.
+
+
 A compatible release declares each additive migration in
 [the forward manifest](../forward_markers.py). The entry binds a migration name,
 its dependencies, the SHA-256 of its tracked SQL, and a SQL predicate that returns one Boolean to verify the shared schema

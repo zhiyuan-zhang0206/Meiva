@@ -71,8 +71,6 @@ export type InterruptAgentResponse = Schemas["InterruptAgentResponse"];
 export type CompactAgentResponse = Schemas["CompactAgentResponse"];
 export type RetryLaunchAccepted = Schemas["RetryLaunchAccepted"];
 
-/** The persisted lifecycle vocabulary carried on the gateway wire. These are
- *  control-plane states, not the status vocabulary the console presents. */
 export type AgentVisibilityResult = Schemas["AgentVisibilityResult"];
 export type WireAgentStatus = Schemas["AgentStatus"];
 export type WireAgentRow = Schemas["AgentRow"];
@@ -84,11 +82,10 @@ export type WireAgentRoster = Schemas["AgentRoster"];
 export type WireAgentDirectoryPage = Schemas["AgentDirectoryPage"];
 
 // meiva:note
-// The decoded agent status retains the legacy storage value. Liveness remains a
-// separate `AgentRow.liveness_state` axis, so an idling agent whose runner
-// is unreachable still renders as `idling` + `offline`, rather than hiding
-// the outage.
-export type PublicAgentStatus = Extract<WireAgentStatus, "running" | "idling" | "terminated">;
+// Older Gateways can return a historical `terminated` row. Keep that value
+// decodable during rollout. The display renders it as `idling` and renders
+// liveness from `AgentRow.liveness_state`.
+export type PublicAgentStatus = WireAgentStatus | "terminated";
 type AgentActivityCount = "active_schedules_count" | "active_shells_count" | "active_workers_count";
 export type AgentRow = Omit<
   WireAgentCard,
@@ -104,7 +101,7 @@ export type AgentRow = Omit<
 // The switch is deliberately exhaustive: adding a backend enum member fails
 // type-checking here, and an unknown runtime value throws instead of silently
 // inventing a display fallback.
-export function projectAgentStatusValue(status: WireAgentStatus): PublicAgentStatus {
+export function projectAgentStatusValue(status: PublicAgentStatus): PublicAgentStatus {
   switch (status) {
     case "running":
       return "running";
@@ -432,9 +429,13 @@ export type CommandItem = Schemas["CommandItem"];
 // (the graph's vocabulary), so the view keys on `message` here.
 export type GraphEventType = "spawn" | "fork" | "resurrect" | "message";
 
-export type WireFleetGraphNode = Schemas["FleetGraphNode"];
+export type WireFleetGraphNode = Omit<Schemas["FleetGraphNode"], "status"> & {
+  status: PublicAgentStatus;
+};
 export type WireFleetGraphEdge = Schemas["FleetGraphEdge"];
-export type WireFleetGraph = Schemas["FleetGraphResponse"];
+export type WireFleetGraph = Omit<Schemas["FleetGraphResponse"], "nodes"> & {
+  nodes: WireFleetGraphNode[];
+};
 
 export type FleetGraphNode = Omit<WireFleetGraphNode, "status"> & {
   readonly status: PublicAgentStatus;

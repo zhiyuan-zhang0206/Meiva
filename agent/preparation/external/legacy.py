@@ -102,10 +102,8 @@ async def import_legacy_preparation(
     conn: AsyncConnectionLike, seed: LegacyPreparationSeed, *, journal_root: Path
 ) -> bool:
     row = await lock_owner(conn, seed.agent_id)
-    if row is None or row.status != "terminated" or row.lease_id is not None:
-        raise ValueError(
-            "legacy preparation import requires a terminated agent with no active writer"
-        )
+    if row is None or row.status == "running" or row.lease_id is not None:
+        raise ValueError("legacy preparation import requires an idle agent with no active writer")
     if Harness(row.harness) is Harness.MEIVA:
         raise ValueError("legacy preparation import requires an External agent")
     epoch, expanded = await active_preparation_epoch(conn, seed.agent_id)

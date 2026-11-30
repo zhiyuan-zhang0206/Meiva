@@ -11,42 +11,32 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import sys
 from pathlib import Path
-from typing import cast
 
 import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 from pydantic import ValidationError
-from redis.client import PubSub
 
-from base.agents.messages.inbound import InboundKind
 from base.api_contracts.agent_contract import InvalidModelConfig
-from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.config import settings
 from base.config.service_read import ConfigAuthority
 from base.db import Database
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.host.proc import run_bounded
 from base.host.tests.short_tmp import short_tmp as short_tmp
 from base.lm.catalog import ModelCatalog
-from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.config_registration import validate_config_overlay_shape
 from base.packages.plugins.plugin_errors import InvalidConfigOverlay
 from base.packages.tests.model_catalog import inert_keys
-from base.paths import chrome_mcp_socket, meiva_home, resolve_meiva_home
+from base.paths import resolve_meiva_home
 from ops import lifecycle
 from ops.lifecycle import launch
 from ops.lifecycle.tests.loopback.agent_host import ServedAgentHost
 from ops.rpc_schemas import (
     RestartAgentRequest,
-    ResurrectAgentRequest,
     SpawnAgentRequest,
-    TerminateAgentRequest,
 )
 
 
@@ -156,7 +146,6 @@ async def test_restart_agent_op_persists_message_on_restart_inbound(
         catalog=model_catalog,
         agent_host_port=8114,
         home=resolve_meiva_home(),
-        environ={},
     )
     assert result.status == "enqueued"
     assert db_conn.execute(
@@ -225,54 +214,6 @@ class TestSpawnPrechecksBlocking:
         assert checkpoint is None
 
 
-async def test_restart_agent_op_terminated_short_circuits(
-    db_conn: psycopg.Connection,
-    database: Database,
-    event_bus: EventBus,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    from base.agents.tests.units import spawn_agent
-    from ops.tests.pool_support import make_test_pool
-
-    agent_id = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    db_conn.execute("UPDATE agents_meta SET status='terminated' WHERE id=%s", (agent_id,))
-    db_conn.commit()
-    with (
-        make_test_pool() as pool,
-        event_bus.sync_redis() as redis,
-        PubSub(redis.connection_pool) as received,
-    ):
-        received.subscribe(event_bus.channel)
-        subscribed = cast(dict[str, object] | None, received.get_message(timeout=2))
-        assert subscribed is not None and subscribed["type"] == "subscribe"
-        resp = await lifecycle.restart_agent_op(
-            database,
-            event_bus,
-            agent_id,
-            RestartAgentRequest(source="user", message="restart terminated"),
-            pool,
-            host=lifecycle.local_agent_host(meiva_home(), health_port=8114),
-            catalog=build_model_catalog(home=meiva_home()),
-            default_model=settings.lm.llm_model,
-            home=meiva_home(),
-            environ={},
-        )
-        assert received.get_message(timeout=0.1) is None
-    assert resp.status == "already_terminated"
-    assert db_conn.execute(
-        "SELECT count(*) FROM inbound_messages WHERE agent_id=%s AND kind='restart'", (agent_id,)
-    ).fetchone() == (0,)
-
-
 # meiva:note
 # The runner validates forwarded restart bodies before any DB write.
 @pytest.mark.asyncio
@@ -294,7 +235,6 @@ async def test_restart_lifecycle_op_validates_overlay_on_the_runner(
             catalog=model_catalog,
             agent_host_port=8114,
             home=resolve_meiva_home(),
-            environ={},
         )
     assert db_conn.execute(
         "SELECT count(*) FROM inbound_messages WHERE agent_id=%s", (lifecycle_agent_id,)
@@ -302,110 +242,18 @@ async def test_restart_lifecycle_op_validates_overlay_on_the_runner(
 
 
 @pytest.mark.asyncio
-async def test_resurrect_agent_op_alive_returns_already_alive(
-    lifecycle_agent_id: int,
-    database: Database,
-    event_bus: EventBus,
-    db_conn: psycopg.Connection,
-) -> None:
-    resp = await lifecycle.resurrect_agent_op(
-        database,
-        event_bus,
-        lifecycle_agent_id,
-        ResurrectAgentRequest(prompt="test"),
-    )
-    assert resp.status == "already_alive"
-    assert db_conn.execute(
-        "SELECT count(*) FROM inbound_messages WHERE agent_id=%s", (lifecycle_agent_id,)
-    ).fetchone() == (0,)
-
-
-@pytest.mark.asyncio
-async def test_resurrect_agent_op_stale_trigger_returns_idempotent_noop(
-    lifecycle_agent_id: int,
-    database: Database,
-    event_bus: EventBus,
-    db_conn: psycopg.Connection,
-) -> None:
-    db_conn.execute("UPDATE agents_meta SET status='terminated' WHERE id=%s", (lifecycle_agent_id,))
-    db_conn.commit()
-    resp = await lifecycle.resurrect_agent_op(
-        database,
-        event_bus,
-        lifecycle_agent_id,
-        ResurrectAgentRequest(resurrected_by="system"),
-        trigger_inbound_id=123,
-        trigger_inbound_kind=InboundKind.CHAT,
-    )
-    assert resp.status == "already_alive"
-    assert db_conn.execute(
-        "SELECT status FROM agents_meta WHERE id=%s", (lifecycle_agent_id,)
-    ).fetchone() == ("terminated",)
-
-
-@pytest.mark.asyncio
-async def test_terminate_agent_op_terminated_short_circuits(
-    lifecycle_agent_id: int,
-    database: Database,
-    event_bus: EventBus,
-    db_conn: psycopg.Connection,
-    db_pool: ConnectionPool,
-    agent_host: ServedAgentHost,
-) -> None:
-    db_conn.execute("UPDATE agents_meta SET status='terminated' WHERE id=%s", (lifecycle_agent_id,))
-    db_conn.commit()
-
-    resp = await lifecycle.terminate_agent_op(
-        database,
-        event_bus,
-        lifecycle_agent_id,
-        TerminateAgentRequest(),
-        db_pool,
-        host=agent_host.host,
-    )
-    assert resp.status == "already_terminated"
-    # meiva:note
-    # This test has no PTY service. The response keeps the close unconfirmed so a later reaper
-    # pass can settle it from the retained lifecycle evidence.
-    assert resp.shell_sessions is None
-    assert agent_host.cancel_requests == []
-    assert db_conn.execute(
-        "SELECT count(*) FROM inbound_messages WHERE agent_id=%s", (lifecycle_agent_id,)
-    ).fetchone() == (0,)
-
-
-@pytest.mark.asyncio
-async def test_lifecycle_op_parses_path_to_terminate(
-    lifecycle_agent_id: int,
-    database: Database,
-    event_bus: EventBus,
-    db_conn: psycopg.Connection,
-    db_pool: ConnectionPool,
-    model_catalog: ModelCatalog,
-) -> None:
-    result = await lifecycle.lifecycle_op(
-        database,
-        event_bus,
-        f"/api/agents/{lifecycle_agent_id}/terminate",
-        {"source": "user"},
-        db_pool,
-        catalog=model_catalog,
-        agent_host_port=8114,
-        home=resolve_meiva_home(),
-        environ={},
-    )
-    assert result.status == "enqueued"
-    assert db_conn.execute(
-        "SELECT kind, source, status FROM inbound_messages WHERE agent_id=%s",
-        (lifecycle_agent_id,),
-    ).fetchall() == [("terminate", "user", "pending")]
-    assert db_conn.execute(
-        "SELECT status FROM agents_meta WHERE id=%s", (lifecycle_agent_id,)
-    ).fetchone() == ("idling",)
-
-
-@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/agents/bogus",
+        "/api/agents/999/terminate",
+        "/api/agents/999/kill",
+        "/api/agents/999/resurrect-explicit",
+        "/api/agents/999/resurrect-if-pending-work",
+    ],
+)
 async def test_lifecycle_op_unparseable_path_raises(
+    path: str,
     database: Database,
     event_bus: EventBus,
     db_pool: ConnectionPool,
@@ -415,139 +263,13 @@ async def test_lifecycle_op_unparseable_path_raises(
         await lifecycle.lifecycle_op(
             database,
             event_bus,
-            "/api/agents/bogus",
+            path,
             {},
             db_pool,
             catalog=model_catalog,
             agent_host_port=8114,
             home=resolve_meiva_home(),
-            environ={},
         )
-
-
-# meiva:note
-# The internal path fails closed when its CAS evidence is missing. Agent 42 does not exist, so a
-# refusal that came after a database read would be an `AgentNotFound`, not this `ValueError`.
-@pytest.mark.asyncio
-async def test_guarded_resurrect_path_requires_trigger(
-    database: Database,
-    event_bus: EventBus,
-    db_pool: ConnectionPool,
-    model_catalog: ModelCatalog,
-) -> None:
-    with pytest.raises(ValueError, match="requires trigger inbound"):
-        await lifecycle.lifecycle_op(
-            database,
-            event_bus,
-            "/api/agents/42/resurrect-if-pending-work",
-            {"resurrected_by": "system"},
-            db_pool,
-            catalog=model_catalog,
-            agent_host_port=8114,
-            home=resolve_meiva_home(),
-            environ={},
-        )
-
-
-# meiva:note
-# A mismatched path/guard pair cannot silently fall back to an unconditional manual resurrect.
-@pytest.mark.asyncio
-async def test_manual_lifecycle_path_rejects_auto_resurrect_trigger(
-    database: Database,
-    event_bus: EventBus,
-    db_pool: ConnectionPool,
-    model_catalog: ModelCatalog,
-) -> None:
-    with pytest.raises(ValueError, match="only valid for resurrect-if-pending-work"):
-        await lifecycle.lifecycle_op(
-            database,
-            event_bus,
-            "/api/agents/42/resurrect-explicit",
-            {"resurrected_by": "system"},
-            db_pool,
-            trigger_inbound_id=99,
-            trigger_inbound_kind=InboundKind.CHAT,
-            catalog=model_catalog,
-            agent_host_port=8114,
-            home=resolve_meiva_home(),
-            environ={},
-        )
-
-
-@pytest.mark.asyncio
-async def test_explicit_resurrect_dispatches_manual_op(
-    lifecycle_agent_id: int,
-    database: Database,
-    event_bus: EventBus,
-    db_conn: psycopg.Connection,
-    db_pool: ConnectionPool,
-    model_catalog: ModelCatalog,
-) -> None:
-    db_conn.execute("UPDATE agents_meta SET status='terminated' WHERE id=%s", (lifecycle_agent_id,))
-    db_conn.commit()
-    result = await lifecycle.lifecycle_op(
-        database,
-        event_bus,
-        f"/api/agents/{lifecycle_agent_id}/resurrect-explicit",
-        {"resurrected_by": "user"},
-        db_pool,
-        catalog=model_catalog,
-        agent_host_port=8114,
-        home=resolve_meiva_home(),
-        environ={},
-    )
-    assert result.status == "spawned"
-    assert db_conn.execute(
-        "SELECT status FROM agents_meta WHERE id=%s", (lifecycle_agent_id,)
-    ).fetchone() == ("idling",)
-    assert db_conn.execute(
-        "SELECT source FROM audit_events WHERE agent_id=%s AND event_name='resurrect'",
-        (lifecycle_agent_id,),
-    ).fetchall() == [("user",)]
-
-
-# meiva:note
-# A force terminate releases the agent's browser pages through the home the op entry was given: a
-# listener on the browser-mcp socket of a home of the test's own (not the process's) receives the
-# release request.
-@pytest.mark.asyncio
-async def test_a_force_terminate_releases_the_pages_of_the_home_it_was_given(
-    lifecycle_agent_id: int,
-    database: Database,
-    event_bus: EventBus,
-    db_pool: ConnectionPool,
-    model_catalog: ModelCatalog,
-    short_tmp: Path,
-) -> None:
-    served_home = short_tmp
-    received: list[dict[str, object]] = []
-
-    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        received.append(json.loads(await reader.readline()))
-        writer.write(b'{"id": 1, "ok": true}\n')
-        await writer.drain()
-        writer.close()
-
-    sock = chrome_mcp_socket(served_home, settings.services.browser_cdp_port)
-    sock.parent.mkdir(parents=True)
-    server = await asyncio.start_unix_server(answer, path=str(sock))
-    try:
-        await lifecycle.lifecycle_op(
-            database,
-            event_bus,
-            f"/api/agents/{lifecycle_agent_id}/terminate",
-            {"source": "user", "force": True},
-            db_pool,
-            catalog=model_catalog,
-            agent_host_port=8114,
-            home=served_home,
-            environ={},
-        )
-    finally:
-        server.close()
-        await server.wait_closed()
-
-    assert received == [{"id": 1, "method": "release_agent_page", "agent_id": lifecycle_agent_id}]
 
 
 @pytest.mark.asyncio
@@ -574,11 +296,9 @@ async def test_scheduled_native_restart_losing_claim_race_preserves_running_turn
             lifecycle_agent_id,
             RestartAgentRequest(source="user", message="scheduled race"),
             db_pool,
-            host=agent_host.host,
             catalog=model_catalog,
             default_model="deepseek-flash",
             home=agent_host.host.home,
-            environ={},
             require_quiescent=True,
         )
     )
@@ -587,7 +307,7 @@ async def test_scheduled_native_restart_losing_claim_race_preserves_running_turn
         db_conn.execute("SELECT pg_stat_clear_snapshot()")
         row = db_conn.execute(
             "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() "
-            "AND wait_event_type='Lock' AND query LIKE 'SELECT status, session_index%FOR UPDATE%')"
+            "AND wait_event_type='Lock' AND query LIKE 'SELECT status, harness%FOR UPDATE%')"
         ).fetchone()
         assert row is not None
         return bool(row[0])
@@ -596,7 +316,7 @@ async def test_scheduled_native_restart_losing_claim_race_preserves_running_turn
         await poll_until_async(waiting_for_claim_lock, timeout=5, what="scheduled restart row lock")
     finally:
         db_conn.commit()
-    with pytest.raises(ValueError, match=r"Scheduled restart refused.*running"):
+    with pytest.raises(ValueError, match=r"must be idling"):
         await attempt
     assert agent_host.served.posted == []
     assert db_conn.execute(

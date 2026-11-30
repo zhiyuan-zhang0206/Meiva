@@ -71,5 +71,5 @@ def test_fork_delivers_identity_marker_and_prompt(e2e_env: E2EEnv) -> None:
         )
     finally:
         with contextlib.suppress(Exception):
-            gateway_post(f"{e2e_env.gateway_url}/api/agents/{forked_id}/terminate", timeout=5.0)
-            wait_for_status(forked_id, AgentStatus.TERMINATED.value, timeout=10.0)
+            gateway_post(f"{e2e_env.gateway_url}/api/agents/{forked_id}/release", timeout=5.0)
+            wait_for_status(forked_id, AgentStatus.IDLING.value, timeout=10.0)

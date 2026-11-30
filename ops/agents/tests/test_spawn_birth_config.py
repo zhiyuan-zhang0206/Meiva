@@ -184,20 +184,19 @@ class TestSpawnStamping:
 
 
 class TestReplayOnWake:
-    """Resurrection preserves the birth configuration for hosted successor admission."""
+    """Legacy normalization preserves the immutable birth configuration."""
 
-    def test_resurrect_replays_the_stamp(
+    def test_a_legacy_agent_replays_the_same_stamp(
         self,
+        redis_url: str,
         db_conn: psycopg.Connection,
-        database: Database,
-        event_bus: EventBus,
         *,
         config_authority: ConfigAuthority,
         model_catalog: ModelCatalog,
         database_gate: ProcessDbGate,
         machine_identity: MachineIdentityReader,
     ) -> None:
-        from ops.agents.wake import resurrect_agent
+        from base.agents.incarnation.visibility import normalize_legacy_status
 
         agent_id = _spawn_agent(
             spawner="test",
@@ -216,12 +215,10 @@ class TestReplayOnWake:
                 (agent_id,),
             )
         db_conn.commit()
-        resurrect_agent(
-            database,
-            event_bus,
-            agent_id,
-            resurrected_by="user",
-        )
+        normalize_legacy_status(db_conn, agent_id)
+        assert db_conn.execute(
+            "SELECT status FROM agents_meta WHERE id = %s", (agent_id,)
+        ).fetchone() == ("idling",)
         assert _birth_config(db_conn, agent_id) == stamp
 
 

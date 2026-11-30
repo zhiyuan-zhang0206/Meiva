@@ -18,7 +18,7 @@ from psycopg import sql
 from pydantic import BaseModel
 
 from base.agents.birth.fork_source import LEGACY_PROVIDER_FORK_PREFIX
-from base.agents.incarnation.visibility import has_visibility_column
+from base.agents.incarnation.visibility import agent_visibility_sql
 from base.agents.observation.evidence import (
     AgentAvailability,
     AgentObservation,
@@ -301,7 +301,7 @@ class _SnapshotRow:
     spawner: str
     fork_source_agent_id: int | None
     fork_source_checkpoint_id: str | None
-    status: str
+    status: AgentStatus
     spawned_at: datetime
     last_active_at: datetime
     last_inbound_at: datetime
@@ -375,7 +375,7 @@ def _row_to_snapshot(
             "last_permanent_reject_reason": row.last_permanent_reject_reason,
             "observation": observation(row.machine_probe_at),
             "availability": availability(
-                status=row.status,
+                status=AgentStatus(row.status),
                 host_online=row.agent_host_online,
                 probe_at=row.machine_probe_at,
                 admission_at=row.last_admission_at,
@@ -395,7 +395,7 @@ def select_one(
 ) -> AgentSnapshot | None:
     """Look up a single agent's snapshot; returns None when the row does not exist."""
     now = db_now(conn)
-    visibility = "a.display_to_user" if has_visibility_column(conn) else "TRUE"
+    visibility = agent_visibility_sql(conn)
     row = query_one(
         conn,
         _SnapshotRow,

@@ -40,7 +40,7 @@ async def test_generic_dead_letter_leaves_a_claimed_command_claimed(
     with ConnectionPool[psycopg.Connection](
         settings.data_plane.db_url, min_size=1, max_size=2
     ) as pool:
-        assert dead_letter_stale_claimed(pool, 60, 7200.0) == 1
+        assert dead_letter_stale_claimed(pool, 60) == 1
     assert db_conn.execute(
         "SELECT id,status FROM inbound_messages WHERE agent_id=%s ORDER BY id",
         (agent_id,),

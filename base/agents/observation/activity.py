@@ -22,7 +22,7 @@ _ACTIVITY = sql.SQL("""
                         THEN substring(a.spawner FROM 7)::bigint END END) AS parent_id
         FROM agents_meta a
         LEFT JOIN shell_counts shells ON shells.id = a.id
-        WHERE a.status <> 'terminated' AND NOT {visibility}
+        WHERE NOT {visibility}
     ), active_hidden AS (
         SELECT id, parent_id FROM hidden_workers
         WHERE status = 'running' OR active_shells_count > 0

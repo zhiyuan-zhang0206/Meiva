@@ -1,21 +1,4 @@
-"""Agent lifecycle entry surface: the cross-path invariants + the status lookups.
-
-Gateway-internal — agent processes no longer import this module. The agent SDK
-(`meiva.agents.*`) calls the gateway over HTTP. `resurrect` remains reachable here
-as an internal op used by `resurrect_if_terminated` (no dedicated endpoint).
-
-Agent birth (`create_agent_row`) lives in `base.agents.birth`; the row it creates is
-validated and woken by `ops.lifecycle`. This package door re-exports the entry points
-from their owning submodules:
-
-- `wake` resurrects a terminated hosted incarnation (`resurrect_agent`) after
-  its original lifecycle command settles; `resurrection_retry` holds the
-  placement and termination boundaries a queued resurrection crosses.
-
-One durable agent identity is served by its home agent-host. Spawn and
-resurrection commit native intent and messages before publishing a wake;
-admission binds the next turn to the host owner and a new generation.
-"""
+"""Agent status and placement lookups."""
 
 from __future__ import annotations
 
@@ -24,9 +7,6 @@ from dataclasses import dataclass
 from base.api_contracts.agent_contract import AgentNotFound, AgentStatus
 from base.db import Database
 from base.db.rows import query_one
-from ops.agents.wake import (
-    resurrect_agent as resurrect_agent,
-)
 
 
 # meiva:note

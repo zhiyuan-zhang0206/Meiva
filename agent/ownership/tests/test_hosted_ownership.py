@@ -5,7 +5,6 @@ import psycopg
 import pytest
 from psycopg_pool import AsyncConnectionPool
 
-from agent.ownership.corpse_reap import reap_crash_corpses
 from agent.ownership.hosted import (
     AdmissionRefusal,
     admit_hosted_runtime,
@@ -105,7 +104,7 @@ async def test_admission_and_settlement_record_the_status_they_moved_from_and_to
     ).fetchall() == [("idling", "running"), ("running", "running"), ("running", "idling")]
 
 
-async def test_admission_refuses_only_terminated_and_other_machine_rows(
+async def test_admission_accepts_legacy_terminated_and_refuses_other_machine_rows(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
@@ -114,11 +113,14 @@ async def test_admission_refuses_only_terminated_and_other_machine_rows(
     db_conn.execute("UPDATE agents_meta SET status='terminated' WHERE id=%s", (terminated,))
     db_conn.execute("UPDATE agents_meta SET machine='other-host' WHERE id=%s", (elsewhere,))
     db_conn.commit()
-    for agent_id in (terminated, elsewhere):
-        assert (
-            await admit_hosted_runtime(aops_pool, agent_id, "host-test", uuid4(), db=database)
-            is None
-        )
+    admitted = await admit_hosted_runtime(aops_pool, terminated, "host-test", uuid4(), db=database)
+    assert admitted is not None
+    assert db_conn.execute(
+        "SELECT status FROM agents_meta WHERE id=%s", (terminated,)
+    ).fetchone() == ("running",)
+    assert (
+        await admit_hosted_runtime(aops_pool, elsewhere, "host-test", uuid4(), db=database) is None
+    )
     assert db_conn.execute(
         "SELECT status, machine, runtime_owner FROM agents_meta WHERE id=%s", (elsewhere,)
     ).fetchone() == ("idling", "other-host", None)
@@ -240,106 +242,6 @@ async def test_settle_never_touches_the_corpse_marker(
     assert _marker(db_conn, agent_id) is None
 
 
-async def test_reap_crash_corpses_terminates_only_grace_elapsed_idling_corpses(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    event_bus: EventBus,
-) -> None:
-    owner = uuid4()
-
-    async def _row(
-        minutes_ago: int | None, *, status: str = "idling", row_owner: object = owner
-    ) -> int:
-        agent_id, _owner = _agent(db_conn), owner
-        incarnation = await admit_hosted_runtime(
-            aops_pool, agent_id, "host-test", _owner, db=database
-        )
-        assert incarnation is not None
-        await settle_hosted_runtime(
-            aops_pool,
-            incarnation,
-            bus=event_bus,
-        )
-        db_conn.execute(
-            "UPDATE agents_meta SET status=%s, runtime_owner=%s WHERE id=%s",
-            (status, row_owner, agent_id),
-        )
-        _set_marker(db_conn, agent_id, minutes_ago=minutes_ago)
-        return agent_id
-
-    past_grace = await _row(minutes_ago=16)
-    within_grace = await _row(minutes_ago=5)
-    healthy = await _row(minutes_ago=None)
-    running_corpse = await _row(minutes_ago=16, status="running")
-    other_owner_corpse = await _row(minutes_ago=16, row_owner=uuid4())
-    elsewhere = await _row(minutes_ago=16)
-    db_conn.execute("UPDATE agents_meta SET machine='other-host' WHERE id=%s", (elsewhere,))
-    db_conn.commit()
-
-    reaped = await reap_crash_corpses(aops_pool, "host-test")
-    assert sorted(corpse.agent_id for corpse in reaped) == sorted([past_grace, other_owner_corpse])
-
-    for corpse in reaped:
-        assert db_conn.execute(
-            "SELECT status, termination_source FROM agents_meta WHERE id = %s",
-            (corpse.agent_id,),
-        ).fetchone() == ("terminated", "reaper")
-
-    for survivor, expected in (
-        (within_grace, "idling"),
-        (healthy, "idling"),
-        (running_corpse, "running"),
-        (elsewhere, "idling"),
-    ):
-        assert db_conn.execute(
-            "SELECT status FROM agents_meta WHERE id = %s", (survivor,)
-        ).fetchone() == (expected,)
-
-    events = db_conn.execute(
-        "SELECT agent_id, event_name, attributes->>'reason' FROM audit_events "
-        "WHERE agent_id = ANY(%s) AND attributes->>'reason' = 'corpse_reaper'",
-        ([past_grace, within_grace, healthy, running_corpse, other_owner_corpse, elsewhere],),
-    ).fetchall()
-    assert sorted(events) == sorted(
-        [
-            (past_grace, "status_change", "corpse_reaper"),
-            (other_owner_corpse, "status_change", "corpse_reaper"),
-        ]
-    )
-    assert await reap_crash_corpses(aops_pool, "host-test") == []
-
-
-async def test_crash_pipeline_marker_survives_settle_and_reaper_terminates(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    event_bus: EventBus,
-) -> None:
-    agent_id, owner = _agent(db_conn), uuid4()
-    incarnation = await admit_hosted_runtime(aops_pool, agent_id, "host-test", owner, db=database)
-    assert incarnation is not None
-
-    assert await stamp_turn_fatal(aops_pool, incarnation)
-    assert await settle_hosted_runtime(
-        aops_pool,
-        incarnation,
-        bus=event_bus,
-    )
-    assert _marker(db_conn, agent_id) is not None
-
-    assert await reap_crash_corpses(aops_pool, "host-test") == []
-
-    _set_marker(db_conn, agent_id, minutes_ago=16)
-    reaped = await reap_crash_corpses(aops_pool, "host-test")
-    assert [corpse.agent_id for corpse in reaped] == [agent_id]
-    row = db_conn.execute(
-        "SELECT status, termination_source FROM agents_meta WHERE id = %s", (agent_id,)
-    ).fetchone()
-    assert row is not None
-    assert row[0] == "terminated" and row[1] == "reaper"
-
-
 async def test_settle_running_rows_at_start_idles_only_this_machines_running_rows(
     db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool
 ) -> None:
@@ -371,7 +273,7 @@ async def test_settle_running_rows_at_start_idles_only_this_machines_running_row
 
 
 # meiva:note
-# The four answers `explain_admission_refusal` can give, from four row shapes. Before
+# The refusal classifier distinguishes `explain_admission_refusal` can give, refusal facts. Before
 # #5666 one log line named two of them, and the day's real refusal — a tripped breaker —
 # read as "terminated or placed elsewhere".
 async def test_admission_refusal_classifies_the_row_it_reads(
@@ -394,7 +296,7 @@ async def test_admission_refusal_classifies_the_row_it_reads(
 
     assert (
         await explain_admission_refusal(aops_pool, terminated, "host-test")
-    ).reason is AdmissionRefusal.TERMINATED
+    ).reason is AdmissionRefusal.OTHER
     assert (
         await explain_admission_refusal(aops_pool, elsewhere, "host-test")
     ).reason is AdmissionRefusal.PLACED_ELSEWHERE
@@ -404,16 +306,12 @@ async def test_admission_refusal_classifies_the_row_it_reads(
     assert refused.suppress_reason == "permanent_provider_reject"
     assert refused.suppressed_until is not None
     # meiva:note
-    # The control: an idling row on this host with a clear breaker matches none of the three,
+    # The control: an idling row on this host with a clear breaker matches none of the specific causes,
     # so a race reads as a race instead of borrowing another reason's wording.
     assert (
         await explain_admission_refusal(aops_pool, healthy, "host-test")
     ).reason is AdmissionRefusal.OTHER
 
-    assert (
-        "terminated"
-        in (await explain_admission_refusal(aops_pool, terminated, "host-test")).describe()
-    )
     assert (
         "hosted elsewhere"
         in (await explain_admission_refusal(aops_pool, elsewhere, "host-test")).describe()
@@ -472,7 +370,7 @@ async def test_apply_hosted_lifecycle_threads_restart_message_into_resume_note(
     ).fetchone() == (True, "scheduled", schedule[1])
 
 
-async def test_stamp_turn_fatal_sanitizes_reason_and_survives_reap(
+async def test_stamp_turn_fatal_sanitizes_reason_and_survives_settlement(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
@@ -507,16 +405,13 @@ async def test_stamp_turn_fatal_sanitizes_reason_and_survives_reap(
     assert (await stamp_turn_fatal(aops_pool, incarnation, reason="later fatal summary")).applied
     assert _marker(db_conn, agent_id) == first_at
     assert await settle_hosted_runtime(aops_pool, incarnation, bus=event_bus)
-    _set_marker(db_conn, agent_id, minutes_ago=16)
-    reaped = await reap_crash_corpses(aops_pool, "host-test")
-    assert [c.agent_id for c in reaped] == [agent_id]
     assert db_conn.execute(
         "SELECT status, termination_source, last_turn_fatal_reason FROM agents_meta WHERE id = %s",
         (agent_id,),
-    ).fetchone() == ("terminated", "reaper", "later fatal summary")
+    ).fetchone() == ("idling", None, "later fatal summary")
 
 
-async def test_self_terminate_clears_fatal_reason_and_admit_clears_stale_exit(
+async def test_legacy_self_terminate_settles_idling_and_admit_clears_stale_exit(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
@@ -545,15 +440,10 @@ async def test_self_terminate_clears_fatal_reason_and_admit_clears_stale_exit(
     db_conn.commit()
     applied = await apply_hosted_lifecycle(aops_pool, incarnation, resume_turn=False)
     assert applied is not None and applied.kind == "terminate"
-    # meiva:note
-    # The write contract `TRIGGER_AFTER_KILL_COMMAND` (base/agents/incarnation/lifecycle_commands.py)
-    # leans on: a self-terminate is stamped 'user', never 'exit' (a historical value no code writes),
-    # because the wake fence exempts source='self' from its id half and admits pre-death work only
-    # for termination_source='user'.
     assert db_conn.execute(
         "SELECT status, termination_source, last_turn_fatal_reason FROM agents_meta WHERE id = %s",
         (agent_id,),
-    ).fetchone() == ("terminated", "user", None)
+    ).fetchone() == ("idling", None, "old transient error")
 
 
 async def test_external_terminate_preserves_fatal_reason(
@@ -578,7 +468,7 @@ async def test_external_terminate_preserves_fatal_reason(
     assert db_conn.execute(
         "SELECT status, termination_source, last_turn_fatal_reason FROM agents_meta WHERE id = %s",
         (agent_id,),
-    ).fetchone() == ("terminated", "user", "fatal before kill")
+    ).fetchone() == ("idling", None, "fatal before kill")
 
 
 @pytest.mark.parametrize(

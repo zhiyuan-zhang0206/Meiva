@@ -1,16 +1,14 @@
+import psycopg
 import pytest
-from psycopg import Connection
-from psycopg.rows import TupleRow
-from psycopg_pool import ConnectionPool
 
 from base.api_contracts.agent_contract import InvalidModelConfig
-from base.db import Database
+from base.db import Database, create_agent
 from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
 from base.lm.pricing import PriceBook
 from base.packages.plugins import config_registration, plugin_errors
 from base.paths import meiva_home
-from ops import lifecycle
+from ops.lifecycle import restart_agent_op
 from ops.rpc_schemas import RestartAgentRequest
 
 
@@ -36,24 +34,35 @@ def test_dto_shape_does_not_construct_a_catalog() -> None:
     )
 
 
-def test_runner_catalog_refusal_precedes_transaction(
-    database: Database, event_bus: EventBus
+async def test_runner_catalog_refusal_precedes_any_write(
+    database: Database, event_bus: EventBus, db_conn: psycopg.Connection
 ) -> None:
-    # meiva:note
-    # A pool that was never opened refuses every borrow: the refusal below can only come from
-    # the catalog check that runs before any transaction is acquired.
-    unopened = ConnectionPool[Connection[TupleRow]]("postgresql://127.0.0.1:1/none", open=False)
+    agent_id = create_agent(db_conn)
+    _ = db_conn.execute(
+        "INSERT INTO agents_meta(id, status, harness) VALUES(%s,'idling','meiva')",
+        (agent_id,),
+    )
+    db_conn.commit()
     request = RestartAgentRequest(
         message="restarting", config_overlay={"llm_model": "unknown-model"}
     )
-    with pytest.raises(InvalidModelConfig, match="not a registered model"):
-        lifecycle.restart_blocking(
+    with (
+        database.pool(max_size=1) as pool,
+        pytest.raises(InvalidModelConfig, match="not a registered model"),
+    ):
+        _ = await restart_agent_op(
             database,
             event_bus,
-            1,
+            agent_id,
             request,
-            unopened,
+            pool,
             catalog=_catalog(),
             default_model="test-provider-model",
             home=meiva_home(),
         )
+    assert db_conn.execute(
+        "SELECT status,config_overlay FROM agents_meta WHERE id=%s", (agent_id,)
+    ).fetchone() == ("idling", None)
+    assert db_conn.execute(
+        "SELECT count(*) FROM inbound_messages WHERE agent_id=%s", (agent_id,)
+    ).fetchone() == (0,)

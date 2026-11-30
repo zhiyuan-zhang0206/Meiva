@@ -438,8 +438,8 @@ def get_agent_neighbors(
     neighbors_rows = [
         NeighborRow(
             agent_id=agent,
-            label=label_status.get(agent, (None, "terminated"))[0],
-            status=label_status.get(agent, (None, "terminated"))[1],
+            label=label_status.get(agent, (None, "idling"))[0],
+            status=label_status.get(agent, (None, "idling"))[1],
             depth=depth_found,
             score=round(score, 4),
         )
@@ -448,8 +448,8 @@ def get_agent_neighbors(
     ancestors_rows = [
         NeighborRow(
             agent_id=agent,
-            label=label_status.get(agent, (None, "terminated"))[0],
-            status=label_status.get(agent, (None, "terminated"))[1],
+            label=label_status.get(agent, (None, "idling"))[0],
+            status=label_status.get(agent, (None, "idling"))[1],
             depth=depth_found,
             score=round(score, 4),
         )

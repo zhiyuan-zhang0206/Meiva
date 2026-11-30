@@ -506,9 +506,7 @@ def test_edge_between_two_terminated_agents_excluded_by_default(
     assert resp.json()["edges"] == []
 
 
-def test_include_terminated_returns_terminated_endpoint_edges(db_conn: psycopg.Connection) -> None:
-    """?include_terminated=true restores the full edge set (lineage archive
-    mode) — the filter is the same switch that governs the node set."""
+def test_full_graph_projects_legacy_rows_as_idling(db_conn: psycopg.Connection) -> None:
     live = _seed_agent(db_conn)
     dead = _seed_agent(db_conn, status="terminated")
     _event(db_conn, source_agent=live, target_agent=dead, event_type="spawn")
@@ -517,9 +515,37 @@ def test_include_terminated_returns_terminated_endpoint_edges(db_conn: psycopg.C
         resp = client.get("/api/fleet/graph?include_terminated=true")
     assert resp.status_code == 200
     body = resp.json()
-    assert {n["agent_id"] for n in body["nodes"]} == {live, dead}
+    assert {n["agent_id"]: n["status"] for n in body["nodes"]} == {
+        live: "running",
+        dead: "idling",
+    }
     assert len(body["edges"]) == 1
     assert body["edges"][0]["event_type"] == "spawn"
+
+
+def test_default_graph_applies_display_to_user_on_expanded_schema(
+    db_conn: psycopg.Connection,
+) -> None:
+    visible = _seed_agent(db_conn)
+    hidden = _seed_agent(db_conn, status="idling")
+    _event(db_conn, source_agent=visible, target_agent=hidden, event_type="spawn")
+    _ = db_conn.execute(
+        "ALTER TABLE agents_meta ADD COLUMN display_to_user BOOLEAN NOT NULL DEFAULT TRUE"
+    )
+    _ = db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = %s", (hidden,))
+    db_conn.commit()
+    try:
+        with gateway_test_client() as client:
+            default = client.get("/api/fleet/graph")
+            complete = client.get("/api/fleet/graph", params={"include_terminated": "true"})
+        assert default.status_code == complete.status_code == 200
+        assert [node["agent_id"] for node in default.json()["nodes"]] == [visible]
+        assert default.json()["edges"] == []
+        assert {node["agent_id"] for node in complete.json()["nodes"]} == {visible, hidden}
+        assert len(complete.json()["edges"]) == 1
+    finally:
+        _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN display_to_user")
+        db_conn.commit()
 
 
 def test_live_live_edge_still_returned_after_filter(db_conn: psycopg.Connection) -> None:

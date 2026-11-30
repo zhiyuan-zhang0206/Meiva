@@ -49,7 +49,7 @@ def test_unavailable_capabilities_preserve_ancestors_and_keyset_history(
     assert [card.agent_id for card in second.agents] == [1]
     assert second.next_cursor is None
     detail = select_one(existing_agents, 1, catalog=None, default_model=DEFAULT_MODEL)
-    assert detail is not None and detail.supports_vision is None and detail.status == "terminated"
+    assert detail is not None and detail.supports_vision is None and detail.status == "idling"
     assert detail.llm_model is None and detail.reasoning_effort is None
     assert detail.config_overlay is None
     assert select_one(existing_agents, 99, catalog=None, default_model=DEFAULT_MODEL) is None

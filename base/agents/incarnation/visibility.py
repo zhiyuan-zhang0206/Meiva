@@ -1,5 +1,7 @@
 # meiva:link gateway/agents/docs/agents-router/router-spawn.md
 
+from typing import LiteralString
+
 import psycopg
 
 from base.db.protocols import AsyncConnectionLike
@@ -40,3 +42,45 @@ def hide_at_birth(conn: psycopg.Connection, agent_id: int) -> None:
 
 def promote_on_human_contact(conn: psycopg.Connection, agent_id: int) -> bool:
     return set_visibility(conn, agent_id, visible=True) is True
+
+
+def normalize_legacy_status(conn: psycopg.Connection, agent_id: int) -> bool:
+    old = query_one(
+        conn,
+        IdRow,
+        "SELECT id FROM agents_meta WHERE id = %s AND status = 'terminated' FOR UPDATE",
+        (agent_id,),
+    )
+    if old is None or _transfer_holds_status(conn, agent_id):
+        return False
+    if has_visibility_column(conn):
+        _ = conn.execute(
+            "UPDATE agents_meta SET status = 'idling', display_to_user = FALSE WHERE id = %s",
+            (agent_id,),
+        )
+    else:
+        _ = conn.execute("UPDATE agents_meta SET status = 'idling' WHERE id = %s", (agent_id,))
+    return True
+
+
+def _transfer_holds_status(conn: psycopg.Connection, agent_id: int) -> bool:
+    relation = conn.execute("SELECT to_regclass('public.runtime_transfer_results')").fetchone()
+    if relation == (None,):
+        return False
+    return (
+        query_one(
+            conn,
+            IdRow,
+            "SELECT a.id FROM agents_meta a JOIN runtime_transfer_results r ON r.agent_id = a.id "
+            "WHERE a.id = %s AND ((r.state = 'PREPARED' AND r.source_revision = a.transfer_revision) "
+            "OR (r.transfer_id = a.workspace_generation AND NOT r.launched))",
+            (agent_id,),
+        )
+        is not None
+    )
+
+
+def agent_visibility_sql(conn: psycopg.Connection) -> LiteralString:
+    if has_visibility_column(conn):
+        return "(a.display_to_user AND a.status <> 'terminated')"
+    return "(a.status <> 'terminated')"

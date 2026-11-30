@@ -60,9 +60,9 @@ def _refused() -> psycopg.OperationalError:
 # case below went red on 2026-10-29 (shard 8/8) because the test cancelled the loop as soon as it
 # saw the second failure — before the beat that recovers — and then waited for a report no live
 # task could still write. `beat_forever` is a `while True`, so the run is stopped from inside the
-# reap it is awaiting: attempt N + 1 cannot begin before attempt N's reports are on the log
+# probe it is awaiting: attempt N + 1 cannot begin before attempt N's reports are on the log
 # stream, so every report a test asserts on has already happened when the run ends.
-class _Reaps:
+class _Probes:
     def __init__(self, *outcomes: psycopg.OperationalError | None) -> None:
         self._outcomes = outcomes
         self.attempts = 0
@@ -76,13 +76,13 @@ class _Reaps:
             raise outcome
 
 
-def _host(reaper: Callable[[], Awaitable[None]]) -> object:
+def _host(probeer: Callable[[], Awaitable[None]]) -> object:
     class FakeHost:
         admission = _FakeAdmission()
         turn_progress = TurnProgress()
 
-        async def reap_corpses(self) -> None:
-            await reaper()
+        async def probe_database(self) -> None:
+            await probeer()
 
     return FakeHost()
 
@@ -92,8 +92,8 @@ def _events(records: list[dict[str, object]], name: str) -> list[dict[str, objec
 
 
 # meiva:note
-# The run ends from inside the reap, not here; the bound is a stall guard, so a change that stops
-# the loop from reaching its reap fails instead of hanging the shard.
+# The run ends from inside the probe, not here; the bound is a stall guard, so a change that stops
+# the loop from reaching its probe fails instead of hanging the shard.
 async def _run_beat(host: object) -> list[dict[str, object]]:
     records: list[dict[str, object]] = []
     sink = logger.add(
@@ -131,8 +131,8 @@ async def _run_beat(host: object) -> list[dict[str, object]]:
 # The third failure raises out of the loop, so no fourth beat runs: `attempts` stays at three and
 # the `will_exit` flag is what ends the host rather than a cancel from the test.
 async def test_each_failed_beat_is_one_event_and_the_third_one_says_it_ends_the_host() -> None:
-    reaps = _Reaps(_refused(), _refused(), _refused())
-    records = await _run_beat(_host(reaps))
+    probes = _Probes(_refused(), _refused(), _refused())
+    records = await _run_beat(_host(probes))
 
     failures = _events(records, "host_database_beat_failed")
     assert [record["failures"] for record in failures] == [1, 2, 3]
@@ -142,15 +142,15 @@ async def test_each_failed_beat_is_one_event_and_the_third_one_says_it_ends_the_
     assert failures[0]["pool"] == "host-reaper"
     assert failures[0]["error"] == "OperationalError"
     assert failures[0]["limit"] == 3
-    assert reaps.attempts == 3
+    assert probes.attempts == 3
 
 
 # meiva:note
 # The fourth beat is clean too, so a recovery report that repeated after every later clean beat
 # would arrive as a second event instead of passing for one.
 async def test_a_beat_that_recovers_reports_what_it_cleared() -> None:
-    reaps = _Reaps(_refused(), _refused(), None, None)
-    records = await _run_beat(_host(reaps))
+    probes = _Probes(_refused(), _refused(), None, None)
+    records = await _run_beat(_host(probes))
 
     recovered = _events(records, "host_database_beat_recovered")
     assert [record["failures_cleared"] for record in recovered] == [2]
@@ -160,7 +160,7 @@ async def test_a_beat_that_recovers_reports_what_it_cleared() -> None:
         1,
         2,
     ]
-    assert reaps.attempts == 4
+    assert probes.attempts == 4
 
 
 def test_a_log_line_that_merely_says_the_words_is_not_the_event(

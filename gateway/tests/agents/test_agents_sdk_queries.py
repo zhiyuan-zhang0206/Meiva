@@ -69,7 +69,7 @@ class TestGetNeighbors:
 
         assert all(isinstance(r, meiva.agents.Neighbor) for r in rows)
         assert [r.agent_id for r in rows] == [fresh, stale]  # recent ranks above stale
-        assert rows[1].status is AgentStatus.TERMINATED  # terminated neighbor included
+        assert rows[1].status is AgentStatus.IDLING  # legacy neighbor projects as idling
         assert rows[0].depth == 1
         assert rows[0].score > rows[1].score
         assert f"#{fresh}" in str(rows[0]) and "depth=1" in str(rows[0])
@@ -165,7 +165,7 @@ class TestGetAncestors:
         assert all(isinstance(r, meiva.agents.Neighbor) for r in rows)
         assert [r.agent_id for r in rows] == [a]  # nearest ancestor first
         assert rows[0].depth == 1  # hops UP from the queried agent
-        assert rows[0].status is AgentStatus.TERMINATED  # terminated parent included
+        assert rows[0].status is AgentStatus.IDLING  # legacy parent projects as idling
         assert f"#{a}" in str(rows[0]) and "depth=1" in str(rows[0])
 
     def test_no_spawner_returns_empty(self, db_conn: psycopg.Connection) -> None:
@@ -206,7 +206,7 @@ class TestListAgents:
             "limit": "5",
         }
 
-    def test_default_scope_includes_all_nonterminated_states(
+    def test_default_scope_includes_legacy_rows_as_idling(
         self,
         db_conn: psycopg.Connection,
         *,
@@ -228,7 +228,12 @@ class TestListAgents:
 
         page = meiva.agents.list_agents()
         assert isinstance(page, meiva.agents.AgentDirectoryPage)
-        assert [row.agent_id for row in page.agents] == list(reversed(ids[:2]))
+        assert [row.agent_id for row in page.agents] == list(reversed(ids))
+        assert [row.status for row in page.agents] == [
+            AgentStatus.IDLING,
+            AgentStatus.IDLING,
+            AgentStatus.RUNNING,
+        ]
         assert page.next_cursor is None
 
     def test_terminated_pages_preserve_cursor_and_search(
@@ -300,7 +305,7 @@ class TestListAgents:
             httpx.Client(base_url="http://gateway", transport=httpx.MockTransport(answer)) as http,
             use_client(http),
         ):
-            assert meiva.agents.get_status(1) == AgentStatus.TERMINATED
+            assert meiva.agents.get_status(1) == AgentStatus.IDLING
         [request] = calls
         assert (request.method, request.url.path) == ("GET", "/api/agents/1")
 
@@ -394,34 +399,6 @@ class TestLifecycleResultEnums:
     """TerminateResult/RestartResult must stay in lockstep with the gateway's
     shared enum ownership and schema values — divergent wire values would make
     the SDK ValueError on a successful response."""
-
-    def test_terminate_result_matches_gateway_schema(self) -> None:
-        from typing import get_type_hints
-
-        from base.api_contracts.agent_contract import TerminateResult
-        from ops.rpc_schemas import TerminateAgentResponse
-
-        assert get_type_hints(TerminateAgentResponse)["status"] is TerminateResult
-        schema = TerminateAgentResponse.model_json_schema()
-        reference = schema["properties"]["status"]["$ref"]
-        assert reference.startswith("#/$defs/")
-        values = schema["$defs"][reference.removeprefix("#/$defs/")]["enum"]
-        assert values
-        assert {m.value for m in TerminateResult} == set(values)
-
-    def test_resurrect_result_matches_gateway_schema(self) -> None:
-        from typing import get_type_hints
-
-        from base.api_contracts.agent_contract import ResurrectResult
-        from ops.rpc_schemas import ResurrectAgentResponse
-
-        assert get_type_hints(ResurrectAgentResponse)["status"] is ResurrectResult
-        schema = ResurrectAgentResponse.model_json_schema()
-        reference = schema["properties"]["status"]["$ref"]
-        assert reference.startswith("#/$defs/")
-        values = schema["$defs"][reference.removeprefix("#/$defs/")]["enum"]
-        assert values
-        assert {m.value for m in ResurrectResult} == set(values)
 
     def test_restart_result_matches_gateway_schema(self) -> None:
         from typing import get_type_hints
