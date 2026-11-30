@@ -86,6 +86,11 @@ def _raise_retry_budget_exhausted(attempt: int, policy: RetryPolicy) -> NoReturn
     )
 
 
+def _native_usage_scope(ctx: MeivaContext) -> tuple[str, int] | None:
+    turn = ctx.native_turn
+    return (str(turn.lease_id), turn.turn) if ctx.seal_native_usage and turn is not None else None
+
+
 async def _finalize_turn_observability(
     publisher: AgentEventPublisher,
     agent_id: int,
@@ -95,6 +100,7 @@ async def _finalize_turn_observability(
     *,
     catalog: ModelCatalog,
     now: datetime,
+    usage_scope: tuple[str, int] | None,
 ) -> None:
     kw = read_meiva_kwargs(final_msg)
     kw["meiva_created_at"] = now.isoformat()
@@ -124,6 +130,7 @@ async def _finalize_turn_observability(
         now=now,
         latency_ms=handler.llm_latency_ms,
         decode_ms=handler.llm_decode_ms,
+        usage_scope=usage_scope,
     )
     usage = final_msg.usage_metadata or {}
     from base.lm.reasoning import extract_reasoning_tokens
@@ -424,6 +431,7 @@ async def _llm_node_impl(
         ctx.require_agent().brain.llm_model,
         catalog=ctx.require_catalog(),
         now=ctx.require_clock().now(),
+        usage_scope=_native_usage_scope(ctx),
     )
 
     await capture_reply(ctx, agent_id, final_msg)

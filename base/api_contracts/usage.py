@@ -1,5 +1,5 @@
 # meiva:link base/lm/usage/README.md
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -89,3 +89,57 @@ class ScheduledUsageReceipt:
 
 class ReceiptStagingUnavailableError(RuntimeError):
     pass
+
+
+class UsageEvidenceStatus(StrEnum):
+    COMPLETE = "complete"
+    PARTIAL = "partial"
+    FAULTED = "faulted"
+    INTERRUPTED = "interrupted"
+    PENDING = "pending"
+    MISSING = "missing"
+
+
+@dataclass(frozen=True, slots=True)
+class UsageEvidence:
+    business_key: str
+    model: str
+    status: UsageEvidenceStatus
+    entry: UsageLedgerEntry | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalUsageTurn:
+    session_id: str
+    generation: int
+    turn_id: str
+    evidence: tuple[UsageEvidence, ...]
+    record_key: str | None = None
+    pricing: str | None = None
+
+
+class ExternalUsageStage(StrEnum):
+    STAGED = "staged"
+    COMPATIBILITY = "compatibility"
+    REJECTED = "rejected"
+    DEFERRED = "deferred"
+
+
+@dataclass(frozen=True, slots=True)
+class CaptureUsageBooking:
+    capture: Callable[[UsageLedgerEntry], None]
+
+
+type UsageReceiptTarget = UsageReceiptSubmitter | ScheduledUsageReceipt | CaptureUsageBooking
+
+
+def provider_request_id(metadata: Mapping[str, object]) -> str | None:
+    for field in ("request_id", "id"):
+        receipt = metadata.get(field)
+        if isinstance(receipt, str) and receipt:
+            return receipt
+    return None
+
+
+def provider_call_id(provider: str, request_id: str) -> str:
+    return f"api:provider:{provider}:{request_id}"

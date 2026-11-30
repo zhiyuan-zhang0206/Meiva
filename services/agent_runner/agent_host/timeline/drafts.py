@@ -24,6 +24,7 @@ from services.agent_runner.agent_host.runtime_timeline import (
     TimelineScope,
     active_scope,
     append_batches,
+    external_input_turn_id,
     external_timeline_origin,
     timeline_id,
     turn_event,
@@ -123,9 +124,6 @@ class ExternalDrafts:
     async def _open(self, lease: RuntimeWriteLease, event: TurnStarted, session_id: str) -> None:
         if self._turn is not None and self._turn.bridge_id == event.turn_id:
             return
-        native_id = event.provider_turn_id if lease.harness == "codex" else event.turn_id
-        if not native_id:
-            return
         agent = self._incarnation.agent_id
         try:
             async with async_write_transaction(self._pool) as conn:
@@ -150,7 +148,10 @@ class ExternalDrafts:
                 if proved is None:
                     return
                 origin = external_timeline_origin(scope.epoch, lease.harness, session_id)
-                turn = _ExternalTurn(event.turn_id, scope, timeline_id(origin, native_id), origin)
+                turn_id = _proved_turn_id(lease.harness, event, origin)
+                if turn_id is None:
+                    return
+                turn = _ExternalTurn(event.turn_id, scope, turn_id, origin)
                 head = await self._stage(conn, turn, boundary="opened")
             self._turn = turn
             self._ended = False
@@ -215,3 +216,11 @@ class ExternalDrafts:
     async def _publish(self, head: int | None) -> None:
         if head is not None and self._hint is not None:
             await self._hint(self._incarnation.agent_id, head)
+
+
+def _proved_turn_id(harness: str, event: TurnStarted, origin: str) -> UUID | None:
+    if harness == "codex":
+        return timeline_id(origin, event.provider_turn_id) if event.provider_turn_id else None
+    if len(event.keys) != 1:
+        return None
+    return external_input_turn_id(origin, event.generation, event.keys[0])

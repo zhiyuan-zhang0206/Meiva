@@ -115,6 +115,8 @@ def _grant_gateway(conn: Conn, owner: str, gateway: str) -> None:
             "agent_runtime_effects",
         ):
             _grant(conn, "REVOKE ALL ON {} FROM {}", table, gateway)
+    if _usage_receipts_exist(conn):
+        _grant(conn, "REVOKE ALL ON {} FROM {}", "agent_runtime_usage_receipts", gateway)
     default = "ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA public GRANT "
     _grant(conn, default + "SELECT, INSERT, UPDATE, DELETE ON TABLES TO {}", owner, gateway)
     _grant(conn, default + "USAGE, SELECT, UPDATE ON SEQUENCES TO {}", owner, gateway)
@@ -154,6 +156,12 @@ def _timeline_exists(conn: Conn) -> bool:
     ).fetchone() == (True,)
 
 
+def _usage_receipts_exist(conn: Conn) -> bool:
+    return conn.execute(
+        "SELECT to_regclass('public.agent_runtime_usage_receipts') IS NOT NULL"
+    ).fetchone() == (True,)
+
+
 def _grant_timeline_runner(conn: Conn, runner: str) -> None:
     if not _timeline_exists(conn):
         return
@@ -174,6 +182,14 @@ def _grant_timeline_runner(conn: Conn, runner: str) -> None:
         runner,
     )
     _grant(conn, "GRANT UPDATE (state) ON {} TO {}", "agent_runtime_effects", runner)
+    if _usage_receipts_exist(conn):
+        _grant(conn, "GRANT INSERT ON {} TO {}", "agent_runtime_usage_receipts", runner)
+        _grant(
+            conn,
+            "GRANT UPDATE (binding_id, seal_id, status, payload) ON {} TO {}",
+            "agent_runtime_usage_receipts",
+            runner,
+        )
 
 
 def _grant_runner(conn: Conn, owner: str, runner: str) -> None:

@@ -12,6 +12,7 @@ from base.deploy.schema.forward_markers import (
     RUNTIME_PUBLICATION_FEED_INDEX,
     RUNTIME_PUBLICATION_REFERENCE,
     RUNTIME_TIMELINE_INDEX,
+    RUNTIME_USAGE_RECEIPTS,
     forward_by_name,
 )
 from base.deploy.schema.migration_errors import MigrationError, MigrationFailed
@@ -28,6 +29,7 @@ def test_e_recognizes_index_and_refuses_to_apply_unpinned_marker(
         RUNTIME_TIMELINE_INDEX,
         RUNTIME_PUBLICATION_REFERENCE,
         RUNTIME_PUBLICATION_FEED_INDEX,
+        RUNTIME_USAGE_RECEIPTS,
     ):
         marker = markers[name]
         assert marker.compatible_release is None
@@ -43,13 +45,20 @@ def test_ordinary_upgrade_skips_timeline_and_expand_preserves_old_publications(
 ) -> None:
     _ = db_url
     root = MIGRATIONS_DIR
-    names = (RUNTIME_TIMELINE_INDEX, RUNTIME_PUBLICATION_REFERENCE, RUNTIME_PUBLICATION_FEED_INDEX)
+    names = (
+        RUNTIME_TIMELINE_INDEX,
+        RUNTIME_PUBLICATION_REFERENCE,
+        RUNTIME_PUBLICATION_FEED_INDEX,
+        RUNTIME_USAGE_RECEIPTS,
+    )
     markers = forward_by_name(FORWARD_MIGRATIONS)
     with (
         throwaway_database("timeline_forward") as url,
         psycopg.connect(url, autocommit=True) as conn,
     ):
         _ = conn.execute(cast(LiteralString, SCHEMA_SQL.read_text()))
+        conn.execute("DROP TABLE agent_runtime_usage_receipts")
+        conn.execute("DROP FUNCTION guard_runtime_usage_receipt()")
         conn.execute("DROP INDEX IF EXISTS agent_publications_visible_by_agent")
         conn.execute("ALTER TABLE agent_publications DROP COLUMN runtime_source_key")
         conn.execute(
@@ -61,13 +70,21 @@ def test_ordinary_upgrade_skips_timeline_and_expand_preserves_old_publications(
             conn, machine_name=lambda: "test-runner", migrations_dir=root, home=root.parent
         )
         assert conn.execute("SELECT to_regclass('agent_runtime_streams')").fetchone() == (None,)
+        assert conn.execute("SELECT to_regclass('agent_runtime_usage_receipts')").fetchone() == (
+            None,
+        )
         check_schema_version(conn, migrations_dir=root)
         old_floor = read_minimum_code_version(conn)
         minimum = raise_minimum(conn, observed=old_floor, minimum=old_floor + 1)
-        with psycopg.connect(url, application_name=f"meiva:test:v{old_floor}") as stale:
+        with psycopg.connect(
+            url, autocommit=True, application_name=f"meiva:test:v{old_floor}"
+        ) as stale:
             assert stale.execute("SELECT 1").fetchone() == (1,)
             with pytest.raises(MigrationError, match="Drain stale"):
                 require_drained_writers(conn, minimum=minimum, pooler_clients=())
+            assert conn.execute(
+                "SELECT pg_terminate_backend(%s, 1000)", (stale.info.backend_pid,)
+            ).fetchone() == (True,)
         require_drained_writers(conn, minimum=minimum, pooler_clients=())
         ended: list[int] = []
         gate = ProcessDbGate(version=lambda: old_floor, process="test", end_process=ended.append)

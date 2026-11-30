@@ -73,7 +73,7 @@ from tests.e2e._ports import (
     wait_for_port,
 )
 from tests.e2e._truncate import truncate_with_deadlock_retry
-from tests.e2e.fixture_environment import E2EEnv
+from tests.e2e.fixture_environment import E2EEnv, isolate_provider_home
 from tests.e2e.frontend_build import build_frontend, pnpm_run
 from tests.e2e.process_support import (
     SERVING_OWNER,
@@ -641,18 +641,14 @@ def agent_host_proc(
 
 
 @pytest.fixture
-def ops_proc(gateway_proc: str, agent_host_health_reservation: PortReservation) -> Iterator[None]:
-    """services/agent_runner/agent_ops/daemon.py — the agent-runner ops server.
-
-    Spawn is HTTP-uniform: `POST /api/keyed/v1/agents` creates the row on the gateway and
-    forwards the launch to this host's ops server over localhost (no in-process
-    shortcut), which dispatches launch_agent_op. So the e2e single box must run
-    the ops daemon (like a real `meiva start`) AND have its machine registered
-    with the ops URL, or every spawn 502s. Function-scoped
-    + inherits os.environ so the spawned agent subprocess sees the per-test
-    scenario env (MEIVA_LLM_OVERRIDE), same reason gateway_proc is function-scoped.
-    """
+def ops_proc(
+    request: pytest.FixtureRequest,
+    gateway_proc: str,
+    agent_host_health_reservation: PortReservation,
+) -> Iterator[None]:
+    """Serve the gateway's real spawn RPC over the test runner's advertised Ops port."""
     env = os.environ.copy()
+    isolate_provider_home(env, _MEIVA_HOME, getattr(request, "param", None))
     env["MEIVA_PROCESS_PROFILE"] = "runner"
     env.update(current_credentials().service_env("runner"))
     reservation = reserve_health_port("ops")

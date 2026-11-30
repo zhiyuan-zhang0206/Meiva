@@ -1,7 +1,7 @@
 exports = ["daemon.py", "host.py", "host_beat.py", "invocation", "lifecycle", "runtime.py", "settlement.py", "tests"]
 
 [uses]
-"timeline" = ["runtime_timeline.py"]
+"timeline" = ["runtime_timeline.py", "scheduling"]
 "scheduling" = ["runtime_timeline.py"]
 "daemon.py" = ["dispatcher.py", "exec_memory_guard.py", "health_routes.py", "host.py", "host_beat.py", "lifecycle", "pools.py", "process_shutdown.py", "runtime_timeline.py", "timeline", "stdout_log.py"]
 "dispatcher.py" = ["scheduling"]

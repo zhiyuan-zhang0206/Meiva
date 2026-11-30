@@ -17,6 +17,7 @@ from base.agents.history.transcript_timeline.sent import load_sealed_sent_rows, 
 from base.agents.runtime_events.model import EffectIntent, IndexedEvent
 from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance
 from base.api_contracts.user_delivery import UserDeliveryMode
+from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.runtime_timeline import (
@@ -33,6 +34,10 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     PreparedSource,
     RecoveryBinding,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.timeline_turns import (
+    RecordTurnIds,
+    record_turn_ids,
 )
 
 
@@ -62,7 +67,8 @@ class RecordTimeline:
         context = (
             scope.context_id if scope.epoch == binding.epoch else timeline_id(origin, "context")
         )
-        events, effects = _index_rows(source, scope, context, origin, rows, projected)
+        turns = await record_turn_ids(conn, source, origin, projected)
+        events, effects = _index_rows(source, scope, context, turns, rows, projected)
         return await append_batches(conn, incarnation, binding.epoch, context, events, effects)
 
     async def _project(
@@ -77,15 +83,22 @@ class RecordTimeline:
             for item in source.batch.candidates
             if item.main_offset is not None and item.record_end is not None
         )
+        input_keys = dict(source.timeline_input_keys)
+        projection_rows = tuple(
+            FileRow(row.offset, row.end, {**row.row, ROW_KEY: key})
+            if (key := input_keys.get(row.offset)) is not None
+            else row
+            for row in rows
+        )
         sent = await load_sealed_sent_rows(
             conn,
             binding.agent_id,
-            wanted=input_wire_ids(binding.harness, rows),
+            wanted=input_wire_ids(binding.harness, projection_rows),
             wire_id=lambda key: wire_id(binding.harness, key),
         )
         inputs = sent_inputs(sent.rows)
         projected = project_confirmed_rows(
-            rows,
+            projection_rows,
             binding.harness,
             policy=ReplyPolicy(scope.mode == "prefix", scope.mode),
             render_tool=format_tool_use,
@@ -99,7 +112,7 @@ def _index_rows(
     source: PreparedSource,
     scope: TimelineScope,
     context: UUID,
-    origin: str,
+    turns: RecordTurnIds,
     rows: Sequence[FileRow],
     projected: Projected,
 ) -> tuple[list[IndexedEvent], list[EffectIntent]]:
@@ -113,14 +126,14 @@ def _index_rows(
         kind = item_kind(entry.item)
         if row is None or kind is None:
             continue
-        turn = timeline_id(origin, entry.turn) if entry.turn else None
+        turn = turns.id_for(entry.turn) if entry.turn else None
         if turn is not None and entry.turn not in known_turns:
             events.append(
                 turn_event(binding.agent_id, binding.epoch, context, turn, boundary="opened")
             )
             if entry.turn is not None:
                 known_turns[entry.turn] = None
-        event = _located_event(entry, binding, context, origin, row, turn, kind)
+        event = _located_event(entry, binding, context, turns.origin, row, turn, kind)
         events.append(event)
         if kind is RuntimeEventKind.REPLY and row.offset >= source.watermark.legacy_settled_cut:
             business_key = reply_key(binding.harness, entry.key, binding.session_id)
@@ -128,7 +141,7 @@ def _index_rows(
             if intent is not None:
                 effects.append(intent)
     for closed in projected.closed_turn_ids:
-        turn = timeline_id(origin, closed)
+        turn = turns.id_for(closed)
         events.append(turn_event(binding.agent_id, binding.epoch, context, turn, boundary="ended"))
     return events, effects
 

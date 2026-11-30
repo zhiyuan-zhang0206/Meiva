@@ -14,12 +14,15 @@ from loguru import logger
 
 from base.api_contracts.agent_contract import harness_billing_of_source
 from base.api_contracts.usage import (
+    CaptureUsageBooking,
     ScheduledUsageReceipt,
     UsageLedger,
     UsageLedgerConflictError,
     UsageLedgerEntry,
     UsageLedgerWriteError,
-    UsageReceiptSubmitter,
+    UsageReceiptTarget,
+    provider_call_id,
+    provider_request_id,
 )
 from base.host.boundary.json_values import is_object_dict
 from base.lm.catalog import ModelCatalog
@@ -74,6 +77,7 @@ class UsageOptions:
     attribution: str | None = None
     stamp_message: bool = False
     call_id: str | None = None
+    capture_booking: CaptureUsageBooking | None = None
 
     @classmethod
     def metered(cls, latency_ms: float | None, *, call_id: str | None = None) -> UsageOptions:
@@ -178,25 +182,17 @@ def log_usage_from_message(
             emit_billing=complete,
             requested_model=model,
             call_id=options.call_id,
-            provider_request_id=_provider_request_id(msg),
+            provider_request_id=provider_request_id(msg.response_metadata),
             complete=complete,
             catalog=catalog,
             now=now,
         ),
         record_out=record,
+        submit_receipt=options.capture_booking,
     )
     if options.stamp_message:
         message_addl_kwargs(msg)["meiva_usage"] = record
     return logged
-
-
-def _provider_request_id(msg: AIMessage) -> str | None:
-    # meiva:link base/lm/usage/README.md
-    for field in ("request_id", "id"):
-        receipt = msg.response_metadata.get(field)
-        if isinstance(receipt, str) and receipt:
-            return receipt
-    return None
 
 
 def log_usage_fields(
@@ -206,7 +202,7 @@ def log_usage_fields(
     usage_kind: str,
     catalog: ModelCatalog,
     now: datetime,
-    submit_receipt: UsageReceiptSubmitter | ScheduledUsageReceipt | None = None,
+    submit_receipt: UsageReceiptTarget | None = None,
 ) -> tuple[int, float]:
     # meiva:note
     # Log raw provider usage; absent cache metering stays absent, including on decisions.
@@ -316,7 +312,7 @@ def _log_usage(
     event: _UsageEvent,
     *,
     record_out: dict[str, object] | None = None,
-    submit_receipt: UsageReceiptSubmitter | ScheduledUsageReceipt | None = None,
+    submit_receipt: UsageReceiptTarget | None = None,
 ) -> tuple[int, float]:
     # meiva:note
     # Emit one priced or explicitly unpriced usage event and billing span.
@@ -418,7 +414,7 @@ def _freeze_booking(
         return None
     call_id = event.call_id
     if call_id is None and event.provider_request_id is not None:
-        call_id = f"api:provider:{vendor or event.model}:{event.provider_request_id}"
+        call_id = provider_call_id(vendor or event.model, event.provider_request_id)
     if call_id is None:
         call_id = ledger.new_call_id()
     record["call_id"] = call_id
@@ -433,10 +429,13 @@ def _freeze_booking(
 
 def _dispatch_booking(
     booking: tuple[UsageLedger, UsageLedgerEntry],
-    submit_receipt: UsageReceiptSubmitter | ScheduledUsageReceipt | None,
+    submit_receipt: UsageReceiptTarget | None,
     observe: Callable[[], None],
 ) -> bool:
     ledger, entry = booking
+    if isinstance(submit_receipt, CaptureUsageBooking):
+        submit_receipt.capture(entry)
+        return True
     if isinstance(submit_receipt, ScheduledUsageReceipt):
         _ = submit_receipt.schedule(entry, submit_receipt.write, observe)
         return False

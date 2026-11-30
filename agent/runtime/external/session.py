@@ -11,6 +11,7 @@ from agent.preparation.external import (
     activate_external_preparation,
 )
 from agent.runtime.control import ModelInterruptedError
+from agent.runtime.external import harness_activity
 from agent.runtime.external.auth_retirement import (
     auth_allows_foreground,
     begin_auth_retirement,
@@ -378,6 +379,7 @@ async def run_external_turn(
         sink = read_sink
         recorded_output = read_sink.keys_with_recorded_output
     projector = TimelineNotifications(agent_id, sink)
+
     run = ForegroundRun(
         ctx,
         agent_id,
@@ -385,6 +387,7 @@ async def run_external_turn(
         projector,
         state,
         event_publisher,
+        usage=harness_activity.TurnUsage(ctx, agent_id, lambda: bridge.model, session_id),
         check_completed_record=partial(_completed_record_error, ctx, agent_id, session_id),
         stall_seconds=ctx.require_agent().read("agent", "harness_turn_stall_seconds"),
         keys_with_recorded_output=recorded_output,

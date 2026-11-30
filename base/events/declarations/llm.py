@@ -130,6 +130,11 @@ class CompactionCompleted(TypedDict):
     summary_history_ratio: float | None
 
 
+class RuntimeUsageReceiptConflict(TypedDict):
+    agent_id: int
+    receipt_id: str
+
+
 EVENTS: dict[str, EventSpec] = {
     "llm_usage": telemetry_event("llm_usage", "LLM call metering", payload=LlmUsage),
     "turn_end": telemetry_event("turn_end", "one turn finished", payload=TurnEnd),
@@ -149,6 +154,12 @@ EVENTS: dict[str, EventSpec] = {
         "llm_usage_ledger_write_failed",
         "synchronous LLM usage commit failed",
         payload=LlmUsageLedgerWriteFailed,
+        tier="anomaly",
+    ),
+    "runtime_usage_receipt_conflict": telemetry_event(
+        "runtime_usage_receipt_conflict",
+        "two usage reports for the same runtime call disagree with its frozen evidence",
+        payload=RuntimeUsageReceiptConflict,
         tier="anomaly",
     ),
     "llm_usage_unpriced": telemetry_event(

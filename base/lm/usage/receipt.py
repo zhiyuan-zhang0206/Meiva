@@ -21,13 +21,13 @@ from base.api_contracts.usage import (
     ReceiptFallbackReporter,
     ReceiptStagingUnavailableError,
     ReceiptSubmission,
-    ScheduledUsageReceipt,
     ScheduleUsageReceipt,
     UsageLedger,
     UsageLedgerConflictError,
     UsageLedgerEntry,
     UsageLedgerRejectedError,
     UsageReceiptSubmitter,
+    UsageReceiptTarget,
 )
 from base.host.boundary.untyped import object_of
 from base.host.net.resilience import retry_sleep
@@ -326,7 +326,7 @@ def log_receipted_usage_fields(
     usage_kind: str,
     catalog: ModelCatalog,
     now: datetime,
-    submit_receipt: UsageReceiptSubmitter | ScheduledUsageReceipt | None,
+    submit_receipt: UsageReceiptTarget | None,
 ) -> tuple[int, float]:
     return log_usage_fields(
         model,
@@ -575,6 +575,12 @@ class UsageReceiptRuntime:
         self._owners = 0
         self._staging: UsageReceiptStaging | None = None
         self._delivery: UsageReceiptDelivery | None = None
+
+    # meiva:link base/lm/usage/README.md
+    def commit_usage(self, entry: UsageLedgerEntry) -> bool:
+        if entry.cluster != self._ledger.cluster:
+            raise ValueError("Usage receipt belongs to a different cluster")
+        return self._ledger.write_usage_row(entry)
 
     def start(self) -> None:
         with self._lock:

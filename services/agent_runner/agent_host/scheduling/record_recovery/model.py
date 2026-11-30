@@ -102,3 +102,4 @@ class PreparedSource:
     batch: FileBatch
     observation: str | None
     ledger_entries: tuple[SourceCandidate, ...] = ()
+    timeline_input_keys: tuple[tuple[int, str], ...] = ()

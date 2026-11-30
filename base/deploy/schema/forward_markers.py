@@ -163,7 +163,45 @@ SELECT EXISTS (
     )
 """
 
+RUNTIME_USAGE_RECEIPTS = "20261130T113100_runtime-usage-receipts"
+
 FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
+    ForwardMigration(
+        name="20261130T113100_runtime-usage-receipts",
+        dependencies=frozenset({RUNTIME_TIMELINE_INDEX}),
+        sql_sha256="f1596a95d07de15d72dc6d790331f95d8c54ac47de3f24f4b1a6405421966541",
+        compatible_release=None,
+        verify="""
+            SELECT
+                (SELECT array_agg(attname || ':' || format_type(atttypid, atttypmod)
+                                  ORDER BY attnum)
+                 FROM pg_attribute
+                 WHERE attrelid = to_regclass('public.agent_runtime_usage_receipts')
+                   AND attnum > 0 AND NOT attisdropped)
+                = ARRAY['receipt_id:uuid', 'agent_id:bigint', 'epoch:integer', 'harness:text',
+                        'session_id:text', 'generation:text', 'turn_id:text',
+                        'business_key:character varying(512)', 'model:text', 'status:text',
+                        'payload:bytea', 'native_checkpoint_id:character varying(128)',
+                        'record_key:text', 'pricing:text', 'record_start:bigint',
+                        'binding_id:uuid', 'seal_id:uuid']
+                AND EXISTS (
+                    SELECT FROM pg_constraint
+                    WHERE conrelid = to_regclass('public.agent_runtime_usage_receipts')
+                      AND contype = 'u'
+                      AND pg_get_constraintdef(oid) = 'UNIQUE (agent_id, business_key)'
+                )
+                AND EXISTS (
+                    SELECT FROM pg_index
+                    WHERE indexrelid = to_regclass('public.agent_runtime_usage_unsealed')
+                      AND indisvalid
+                )
+                AND EXISTS (
+                    SELECT FROM pg_trigger
+                    WHERE tgrelid = to_regclass('public.agent_runtime_usage_receipts')
+                      AND tgname = 'runtime_usage_receipt_guard' AND tgenabled = 'O'
+                )
+        """,
+    ),
     ForwardMigration(
         name="20261130T064808_runtime-timeline-index",
         dependencies=frozenset({"20261129T225515_runtime-record-bindings"}),
