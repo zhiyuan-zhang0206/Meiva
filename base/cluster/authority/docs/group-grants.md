@@ -17,6 +17,11 @@ Projection tables permit SELECT, INSERT and DELETE.
 Runner capture of visible assistant replies can append `agent_publications` and
 read retry receipts. Updating read state and deleting publications remain gateway operations.
 A harness switch applied on the runner closes and opens `agent_harness_epochs` rows next to its `agents_meta` update, so the runner may INSERT and UPDATE that table and never delete from it.
+After the record recovery expansion, the runner may insert and update bindings and watermarks.
+It may insert source facts and seal receipts and update the digest of a revised
+timing fact. It may also stage and acknowledge record refresh intents.
+Convergence grants these writes when the expanded tables exist.
+
 The runner owns the complete `agent_shell_ttls` row lifecycle: it inserts at
 persistent-shell creation, updates on renewal, and deletes after a definitive
 local close during terminal agent cleanup. That DELETE is table-scoped; the

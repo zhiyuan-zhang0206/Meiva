@@ -35,6 +35,20 @@ class SentInput:
 
 
 @dataclass(frozen=True, slots=True)
+class BoundInput:
+    key: str
+    offset: int
+
+
+@dataclass(frozen=True, slots=True)
+class DroppedInput:
+    key: str
+
+
+type InputLedgerEntry = SentInput | BoundInput | DroppedInput
+
+
+@dataclass(frozen=True, slots=True)
 class Ledger:
     sent: tuple[SentInput, ...] = ()
     bound: Mapping[int, str] = field(default_factory=dict[int, str])
@@ -113,28 +127,39 @@ def _read_line(
     bound: dict[int, str],
     dropped: list[str],
 ) -> None:
-    if is_object_dict(row):
-        kind, key = row.get("kind"), row.get("key")
-        digest = row.get("text_sha256")
-        floor, images, offset = (
-            _count(row.get(name)) for name in ("min_offset", "image_count", "offset")
-        )
-        if (
-            kind == "sent"
-            and isinstance(key, str)
-            and isinstance(digest, str)
-            and floor is not None
-            and images is not None
-        ):
-            sent.append(SentInput(key, floor, digest, images))
-            return
-        if kind == "bound" and isinstance(key, str) and offset is not None:
+    match decode_ledger_entry(row):
+        case SentInput() as item:
+            sent.append(item)
+        case BoundInput(key, offset):
             bound[offset] = key
-            return
-        if kind == "dropped" and isinstance(key, str):
+        case DroppedInput(key):
             dropped.append(key)
-            return
-    raise ValueError(f"{path}:{number}: an input ledger line of an unexpected shape")
+        case None:
+            raise ValueError(f"{path}:{number}: an input ledger line of an unexpected shape")
+
+
+def decode_ledger_entry(row: object) -> InputLedgerEntry | None:
+    if not is_object_dict(row):
+        return None
+    kind, key = row.get("kind"), row.get("key")
+    if not isinstance(key, str):
+        return None
+    match kind:
+        case "sent":
+            digest = row.get("text_sha256")
+            floor = _count(row.get("min_offset"))
+            images = _count(row.get("image_count"))
+            if isinstance(digest, str) and floor is not None and images is not None:
+                return SentInput(key, floor, digest, images)
+        case "bound":
+            offset = _count(row.get("offset"))
+            if offset is not None:
+                return BoundInput(key, offset)
+        case "dropped":
+            return DroppedInput(key)
+        case _:
+            return None
+    return None
 
 
 def _count(value: object) -> int | None:

@@ -1,0 +1,319 @@
+from collections.abc import Callable
+from pathlib import Path
+from typing import cast
+from uuid import uuid4
+
+import psycopg
+import pytest
+from psycopg_pool import AsyncConnectionPool
+
+from base.db import create_agent
+from base.lm.harness.antigravity.transcript.input_store import (
+    inputs_path,
+    record_bound_inputs,
+    record_sent_input,
+    text_sha256,
+)
+from base.native_process.runtime_incarnation import RuntimeIncarnation
+from services.agent_runner.agent_host.scheduling.record_recovery.files import (
+    ZERO_CUT,
+    ReadBudget,
+    SourceCandidate,
+    SourceCut,
+    pin_cut,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.model import (
+    LEDGER,
+    RECORD,
+    BindingSpec,
+    PreparedSource,
+    SourceRegistration,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
+from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
+
+_MACHINE = "ledger-recovery-test"
+_SESSION = "antigravity-session"
+_KEY = "input:stable"
+_BUDGET = ReadBudget(max_bytes=8192, max_rows=32, max_prefix_bytes=8192)
+
+
+class _BeforeCommitError(RuntimeError):
+    pass
+
+
+def _put_owner(conn: psycopg.Connection, agent: int) -> RuntimeIncarnation:
+    admission = RuntimeIncarnation(agent, uuid4(), uuid4())
+    _ = conn.execute(
+        "INSERT INTO agents_meta (id,status,machine,harness,runtime_generation,runtime_owner) "
+        "VALUES (%s,'running',%s,'antigravity',%s,%s) ON CONFLICT (id) DO UPDATE "
+        "SET runtime_generation=EXCLUDED.runtime_generation,runtime_owner=EXCLUDED.runtime_owner",
+        (agent, _MACHINE, admission.generation, admission.owner),
+    )
+    conn.commit()
+    return admission
+
+
+def _activate_epoch(
+    conn: psycopg.Connection, owner: RuntimeIncarnation, epoch: int, start: SourceCut
+) -> BindingSpec:
+    _ = conn.execute(
+        "INSERT INTO agent_harness_epochs "
+        "(agent_id,seq,harness,session_id,source_start,switched_by) "
+        "VALUES (%s,%s,'antigravity',%s,%s,'user')",
+        (owner.agent_id, epoch, _SESSION, start.position),
+    )
+    conn.commit()
+    return BindingSpec(uuid4(), owner.agent_id, epoch, _SESSION, "antigravity", _MACHINE, 0, 1)
+
+
+async def _register(
+    scanner: RecordRecovery,
+    owner: RuntimeIncarnation,
+    binding: BindingSpec,
+    main: Path,
+    start: SourceCut,
+    settled: SourceCut,
+) -> None:
+    assert await scanner.store.register(
+        owner,
+        binding,
+        sources=(
+            SourceRegistration(RECORD, "main", main, "1", start, settled, settled),
+            SourceRegistration(
+                LEDGER, "ledger", inputs_path(main), "1", ZERO_CUT, ZERO_CUT, ZERO_CUT
+            ),
+        ),
+        writer_closed=True,
+    )
+    for prepared in await scanner.prepare(owner, _MACHINE):
+        if prepared.watermark.source_kind == RECORD:
+            assert await scanner.store.seal(owner, prepared, uuid4(), reduce=_no_effect)
+
+
+async def _no_effect(
+    _conn: psycopg.AsyncConnection,
+    _prepared: PreparedSource,
+    _fresh: tuple[SourceCandidate, ...],
+) -> tuple[str, ...]:
+    return ()
+
+
+def _sent(path: Path) -> None:
+    record_sent_input(path, key=_KEY, min_offset=0, text_sha256=text_sha256("hello"), image_count=0)
+
+
+def _dropped(path: Path) -> None:
+    with path.open("ab") as file:
+        _ = file.write(b'{"kind":"dropped","key":"input:stable"}\n')
+
+
+def _scanner(pool: AsyncConnectionPool) -> RecordRecovery:
+    return RecordRecovery(RecordStore(pool), budget=_BUDGET, scan_limit=10, check_interval_s=0)
+
+
+def _pending(conn: psycopg.Connection, binding: BindingSpec) -> list[str]:
+    row = conn.execute(
+        "SELECT pending_refs FROM runtime_source_watermarks WHERE binding_id=%s AND source_kind=%s",
+        (binding.binding_id, LEDGER),
+    ).fetchone()
+    conn.commit()
+    assert row is not None
+    return cast(list[str], row[0])
+
+
+async def _read_ledger(scanner: RecordRecovery, owner: RuntimeIncarnation) -> list[PreparedSource]:
+    return [
+        prepared
+        for prepared in await scanner.prepare(owner, _MACHINE)
+        if prepared.watermark.source_kind == LEDGER
+    ]
+
+
+@pytest.mark.parametrize("terminal", ["bound", "dropped"])
+async def test_input_ledger_pending_reconciles_in_the_seal_transaction(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path, terminal: str
+) -> None:
+    assert db_conn.info.server_version // 10_000 == 17
+    parent = tmp_path / "transcript_full.jsonl"
+    _ = parent.write_bytes(b'{"type":"USER_INPUT","content":"hello"}\n')
+    end = pin_cut(parent, parent.stat().st_size, _BUDGET)
+    ledger = inputs_path(parent)
+    owner = _put_owner(db_conn, create_agent(db_conn))
+    binding = _activate_epoch(db_conn, owner, 0, ZERO_CUT)
+    scanner = _scanner(aops_pool)
+    await _register(scanner, owner, binding, parent, ZERO_CUT, end)
+    _sent(ledger)
+    _sent(ledger)
+    observed: list[str] = []
+    abort = False
+
+    async def reduce(
+        conn: psycopg.AsyncConnection,
+        _prepared: PreparedSource,
+        fresh: tuple[SourceCandidate, ...],
+    ) -> tuple[str, ...]:
+        if abort:
+            proof = await conn.execute(
+                "SELECT 1 FROM runtime_source_facts WHERE binding_id=%s AND fact_key=%s",
+                (binding.binding_id, f"ledger-terminal:{_KEY}"),
+            )
+            assert await proof.fetchone() == (1,)
+            raise _BeforeCommitError
+        observed.extend(candidate.key for candidate in fresh)
+        return ()
+
+    [sent] = await _read_ledger(scanner, owner)
+    assert await scanner.store.seal(owner, sent, uuid4(), reduce=reduce)
+    [pending] = _pending(db_conn, binding)
+    assert pending.startswith("ledger:0:")
+    assert pending.endswith(f":sent:{_KEY}")
+    transitions: dict[str, Callable[[Path], None]] = {
+        "bound": lambda path: record_bound_inputs(path, {0: _KEY}),
+        "dropped": _dropped,
+    }
+    transitions[terminal](ledger)
+
+    owner = _put_owner(db_conn, owner.agent_id)
+    scanner = _scanner(aops_pool)
+    [proof] = await _read_ledger(scanner, owner)
+    abort = True
+    with pytest.raises(_BeforeCommitError):
+        _ = await scanner.store.seal(owner, proof, uuid4(), reduce=reduce)
+    assert _pending(db_conn, binding) == [pending]
+    assert db_conn.execute(
+        "SELECT count(*) FROM runtime_source_facts WHERE binding_id=%s AND source_kind=%s",
+        (binding.binding_id, LEDGER),
+    ).fetchone() == (0,)
+    db_conn.commit()
+    abort = False
+    [proof] = await _read_ledger(scanner, owner)
+    assert await scanner.store.seal(owner, proof, uuid4(), reduce=reduce)
+    assert _pending(db_conn, binding) == []
+
+    _sent(ledger)
+    [duplicate] = await _read_ledger(scanner, owner)
+    assert await scanner.store.seal(owner, duplicate, uuid4(), reduce=reduce)
+    assert _pending(db_conn, binding) == []
+    assert observed == ([f"bound:{_KEY}"] if terminal == "bound" else [])
+
+
+async def test_input_ledger_bound_fact_belongs_to_its_original_record_interval(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path
+) -> None:
+    parent = tmp_path / "transcript_full.jsonl"
+    _ = parent.write_bytes(b'{"type":"USER_INPUT","content":"hello"}\n')
+    end = pin_cut(parent, parent.stat().st_size, _BUDGET)
+    ledger = inputs_path(parent)
+    owner = _put_owner(db_conn, create_agent(db_conn))
+    first = _activate_epoch(db_conn, owner, 0, ZERO_CUT)
+    scanner = _scanner(aops_pool)
+    await _register(scanner, owner, first, parent, ZERO_CUT, end)
+    await scanner.store.close(owner, first, {RECORD: end})
+    _ = db_conn.execute(
+        "UPDATE agent_harness_epochs SET ended_at=clock_timestamp(), source_end=%s "
+        "WHERE agent_id=%s AND seq=0",
+        (end.position, owner.agent_id),
+    )
+    db_conn.commit()
+    owner = _put_owner(db_conn, owner.agent_id)
+    again = _activate_epoch(db_conn, owner, 1, end)
+    await _register(scanner, owner, again, parent, end, end)
+    _sent(ledger)
+    record_bound_inputs(ledger, {0: _KEY})
+    observed: list[tuple[int, str]] = []
+
+    async def reduce(
+        _conn: psycopg.AsyncConnection, prepared: PreparedSource, fresh: tuple[SourceCandidate, ...]
+    ) -> tuple[str, ...]:
+        observed.extend((prepared.binding.epoch, candidate.key) for candidate in fresh)
+        return ()
+
+    batches = await _read_ledger(scanner, owner)
+    assert {batch.binding.epoch for batch in batches} == {0, 1}
+    for batch in batches:
+        assert await scanner.store.seal(owner, batch, uuid4(), reduce=reduce)
+    assert _pending(db_conn, first) == _pending(db_conn, again) == []
+    assert observed == [(0, f"bound:{_KEY}")]
+
+
+@pytest.mark.parametrize("interleave_appends", [False, True])
+async def test_large_record_prefix_resumes_across_bounded_seals_and_restarts(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    tmp_path: Path,
+    interleave_appends: bool,
+) -> None:
+    assert db_conn.info.server_version // 10_000 == 17
+    parent = tmp_path / "record.jsonl"
+    _ = parent.write_bytes(b'{"x":0}\n' * 6)
+    owner = _put_owner(db_conn, create_agent(db_conn))
+    binding = _activate_epoch(db_conn, owner, 0, ZERO_CUT)
+    store = RecordStore(aops_pool)
+    assert await store.register(
+        owner,
+        binding,
+        sources=(SourceRegistration(RECORD, "main", parent, "1", ZERO_CUT, ZERO_CUT, ZERO_CUT),),
+        writer_closed=True,
+    )
+    offsets: list[int | None] = []
+    budget = ReadBudget(max_bytes=100, max_rows=2, max_prefix_bytes=20)
+
+    async def reduce(
+        _conn: psycopg.AsyncConnection,
+        _prepared: PreparedSource,
+        fresh: tuple[SourceCandidate, ...],
+    ) -> tuple[str, ...]:
+        offsets.extend(item.main_offset for item in fresh)
+        return ()
+
+    async def replay_once(incarnation: RuntimeIncarnation) -> bool:
+        scanner = RecordRecovery(
+            RecordStore(aops_pool), budget=budget, scan_limit=10, check_interval_s=0
+        )
+        wakes = await scanner.wake_ids(_MACHINE)
+        if not wakes:
+            return False
+        assert wakes == [incarnation.agent_id]
+        [batch] = await scanner.prepare(incarnation, _MACHINE)
+        _ = await scanner.store.seal(incarnation, batch, uuid4(), reduce=reduce)
+        return True
+
+    initial_batches = 2 if interleave_appends else 3
+    for _ in range(initial_batches):
+        assert await replay_once(owner)
+    assert offsets == list(range(0, initial_batches * 16, 8))
+    owner = _put_owner(db_conn, owner.agent_id)
+
+    async def append_while_replaying() -> int:
+        for _ in range(8):
+            with parent.open("ab") as append:
+                _ = append.write(b'{"x":1}\n')
+            assert await replay_once(owner)
+        assert len(offsets) > initial_batches * 2
+        for _ in range(14):
+            if not await replay_once(owner):
+                break
+        return 14
+
+    async def append_after_idle() -> int:
+        assert not await replay_once(owner)
+        with parent.open("ab") as append:
+            _ = append.write(b'{"x":1}\n')
+        for _ in range(2):
+            assert await replay_once(owner)
+            assert offsets == [0, 8, 16, 24, 32, 40]
+        assert await replay_once(owner)
+        return 7
+
+    expected_rows = (
+        await append_while_replaying() if interleave_appends else await append_after_idle()
+    )
+    assert offsets == list(range(0, expected_rows * 8, 8))
+    assert not await replay_once(owner)
+    assert db_conn.execute(
+        "SELECT complete_position,ordinal FROM runtime_source_watermarks "
+        "WHERE binding_id=%s AND source_kind=%s",
+        (binding.binding_id, RECORD),
+    ).fetchone() == (expected_rows * 8, expected_rows)
+    db_conn.commit()

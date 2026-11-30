@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -8,11 +10,18 @@ import pytest
 import meiva
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
+from base.db import create_agent
+from base.lm.harness.codex.tests.fake_app_server import FakeAppServer
+from base.lm.harness.codex.tests.support import start as start_codex
+from base.lm.harness.registry import FileSessionRegistry, SessionRecord
+from base.paths import harness_sessions_dir, meiva_home
 from meiva.tests.fixtures.pin_agent import pin_agent, pin_no_identity
-from services.agent_runner.agent_host.tests.host_policy import assert_sdk_context
+from services.agent_runner.agent_host.host import AgentHost
+from services.agent_runner.agent_host.tests.host_policy import assert_sdk_context, configured_policy
 from services.agent_runner.agent_host.tests.runtime.host_support import (
     Build,
     BuildWith,
+    GatedGraph,
     HostPools,
     Row,
     ScriptedGraph,
@@ -178,3 +187,195 @@ class TestConcurrentAgentIsolation:
         child_context = getattr(meiva, "context", None)
         await asyncio.wait_for(host.run_turn(11), TURN_TIMEOUT_S)
         assert getattr(meiva, "context", None) is child_context
+
+
+async def test_host_recovers_an_opened_session_and_then_a_late_parent_return(
+    wired_with: BuildWith,
+    db_conn: psycopg.Connection,
+    tmp_path: Path,
+) -> None:
+    agent_id = create_agent(db_conn)
+    session = "01a1cefe-1b10-7702-84c6-59faba75cdf8"
+    policy = configured_policy(harness_environ={"HOME": str(tmp_path), "CODEX_HOME": str(tmp_path)})
+    graph = GatedGraph()
+    first, _, _ = wired_with(
+        {agent_id: Row(status="idling", harness="codex")}, graph, policy=policy
+    )
+    _ = db_conn.execute(
+        "INSERT INTO agent_harness_epochs (agent_id,seq,harness,switched_by) "
+        "VALUES (%s,0,'codex','birth') ON CONFLICT (agent_id,seq) DO UPDATE SET harness='codex'",
+        (agent_id,),
+    )
+    db_conn.commit()
+    provider, prefix, parent_reply = _recorded_open(tmp_path, session)
+    registry = FileSessionRegistry(harness_sessions_dir(home=meiva_home()))
+    turn = asyncio.create_task(first.run_turn(agent_id))
+    try:
+        await asyncio.wait_for(graph.entered.wait(), timeout=TURN_TIMEOUT_S)
+        binding_id = _launch_intent(db_conn, agent_id)
+        await _provider_generation(tmp_path, registry, agent_id, session, 1)
+    finally:
+        _ = turn.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await turn
+
+    idle = GatedGraph()
+    idle.release.set()
+    resumed, _, _ = wired_with({}, idle, policy=policy)
+    assert await resumed.pending_inbound_wakes() == [agent_id]
+    await resumed.run_turn(agent_id)
+    _assert_identified_launch(db_conn, binding_id, session)
+    await _prove_other_session_is_refused(resumed, db_conn, binding_id, registry, agent_id)
+    await _provider_generation(tmp_path, registry, agent_id, session, 2)
+    provider.parent.mkdir(parents=True)
+    _ = provider.write_bytes(prefix)
+    _scan_now(db_conn, binding_id)
+    assert await resumed.pending_inbound_wakes() == [agent_id]
+    await resumed.run_turn(agent_id)
+    offset = provider.stat().st_size
+    with provider.open("ab") as file:
+        _ = file.write(parent_reply)
+    _scan_now(db_conn, binding_id)
+
+    cold, _, _ = wired_with({}, idle, policy=policy)
+    assert await cold.pending_inbound_wakes() == [agent_id]
+    await cold.run_turn(agent_id)
+    _assert_recovered_return(db_conn, binding_id, agent_id, offset, provider.stat().st_size)
+
+
+def _recorded_open(tmp_path: Path, session: str) -> tuple[Path, bytes, bytes]:
+    fixture = (
+        Path(__file__).resolve().parents[4]
+        / "base/lm/harness/codex/transcript/tests/fixtures/subagent/rollout.jsonl"
+    )
+    *start, reply = fixture.read_bytes().splitlines(keepends=True)
+    rollout = tmp_path / "sessions/2026/11/30" / f"rollout-recorded-{session}.jsonl"
+    return rollout, b"".join(start), reply
+
+
+async def _prove_other_session_is_refused(
+    host: AgentHost,
+    conn: psycopg.Connection,
+    binding_id: object,
+    registry: FileSessionRegistry,
+    agent_id: int,
+) -> None:
+    record = registry.load(agent_id, harness="codex")
+    assert record is not None
+    try:
+        registry.save(replace(record, session_id="different-session", generation=2))
+        _scan_now(conn, binding_id)
+        assert await host.pending_inbound_wakes() == []
+    finally:
+        registry.save(record)
+
+
+async def _provider_generation(
+    tmp_path: Path,
+    registry: FileSessionRegistry,
+    agent_id: int,
+    session: str,
+    generation: int,
+) -> None:
+    provider = await start_codex(
+        tmp_path,
+        server=FakeAppServer(thread_id=session),
+        registry=registry,
+        agent_id=agent_id,
+    )
+    await provider.stop()
+    record = registry.load(agent_id, harness="codex")
+    assert record is not None and (record.session_id, record.generation) == (session, generation)
+
+
+def _assert_identified_launch(conn: psycopg.Connection, binding_id: object, session: str) -> None:
+    assert conn.execute(
+        "SELECT state, session_id, process_generation FROM runtime_record_bindings "
+        "WHERE binding_id=%s",
+        (binding_id,),
+    ).fetchone() == ("launch_pending", session, 1)
+    conn.commit()
+
+
+def _scan_now(conn: psycopg.Connection, binding_id: object) -> None:
+    _ = conn.execute(
+        "UPDATE runtime_record_bindings SET next_check_at='-infinity' WHERE binding_id=%s",
+        (binding_id,),
+    )
+    conn.commit()
+
+
+def _launch_intent(conn: psycopg.Connection, agent_id: int) -> object:
+    row = conn.execute(
+        "SELECT binding_id, state, session_id FROM runtime_record_bindings WHERE agent_id=%s",
+        (agent_id,),
+    ).fetchone()
+    assert row is not None and row[1:] == ("launch_pending", None)
+    conn.commit()
+    return row[0]
+
+
+def _assert_recovered_return(
+    conn: psycopg.Connection,
+    binding_id: object,
+    agent_id: int,
+    offset: int,
+    end: int,
+) -> None:
+    row = conn.execute(
+        "SELECT count(*) FROM inbound_messages WHERE agent_id=%s", (agent_id,)
+    ).fetchone()
+    assert row == (0,)
+    assert conn.execute(
+        "SELECT count(*) FROM runtime_source_facts WHERE binding_id=%s AND source_offset=%s",
+        (binding_id, offset),
+    ).fetchone() == (1,)
+    assert conn.execute(
+        "SELECT complete_position FROM runtime_source_watermarks WHERE binding_id=%s",
+        (binding_id,),
+    ).fetchone() == (end,)
+    assert conn.execute(
+        "SELECT count(*) FROM runtime_record_refresh_intents WHERE binding_id=%s",
+        (binding_id,),
+    ).fetchone() == (2,)
+    conn.commit()
+
+
+async def test_a_malformed_launch_registry_does_not_hide_other_wakes(
+    wired: Build,
+    db_conn: psycopg.Connection,
+    tmp_path: Path,
+) -> None:
+    damaged, valid, inbox = (create_agent(db_conn) for _ in range(3))
+    policy = configured_policy(harness_environ={"HOME": str(tmp_path), "CODEX_HOME": str(tmp_path)})
+    host, _, _ = wired(
+        {
+            damaged: Row(status="idling", harness="codex"),
+            valid: Row(status="idling", harness="codex"),
+            inbox: Row(status="idling"),
+        },
+        policy=policy,
+    )
+    for agent_id in (damaged, valid):
+        _ = db_conn.execute(
+            "INSERT INTO agent_harness_epochs (agent_id,seq,harness,switched_by) "
+            "VALUES (%s,0,'codex','birth')",
+            (agent_id,),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO runtime_record_bindings "
+            "(binding_id,agent_id,epoch,harness,machine,placement_revision,process_generation,state) "
+            "VALUES (gen_random_uuid(),%s,0,'codex','this-box',0,1,'launch_pending')",
+            (agent_id,),
+        )
+    _add_chat(db_conn, inbox)
+    registry = FileSessionRegistry(harness_sessions_dir(home=meiva_home()))
+    corrupt = registry.path(damaged, "codex")
+    corrupt.parent.mkdir(parents=True, exist_ok=True)
+    _ = corrupt.write_text("[]", encoding="utf-8")
+    try:
+        registry.save(SessionRecord(valid, "recorded", str(tmp_path), "codex", "", "", "codex", 1))
+        assert set(await host.pending_inbound_wakes()) == {valid, inbox}
+    finally:
+        corrupt.unlink(missing_ok=True)
+        registry.delete_harnesses(valid, ("codex",))
