@@ -67,8 +67,8 @@ describe("buildAgentTree", () => {
       ag(3, "agent:1"),
       ag(4, "agent:2"),
     ]);
-    // Top level has only non-sub-agents (1 user + 2 claude-code), sorted by id asc
-    expect(roots.map((r) => r.agent.agent_id)).toEqual([1, 2]);
+    // Top level has only non-sub-agents (1 user + 2 claude-code), sorted by id desc
+    expect(roots.map((r) => r.agent.agent_id)).toEqual([2, 1]);
     const root1 = roots.find((r) => r.agent.agent_id === 1)!;
     const root2 = roots.find((r) => r.agent.agent_id === 2)!;
     expect(root1.children[0].agent.agent_id).toBe(3);
@@ -84,13 +84,13 @@ describe("buildAgentTree", () => {
     expect(roots).toHaveLength(1);
     const root = roots[0];
     // Children ordered purely by id — status never reorders, so the
-    // terminated agent 2 keeps its lineage slot ahead of the alive 3.
-    expect(root.children.map((c) => c.agent.agent_id)).toEqual([2, 3]);
-    expect(root.children[0].agent.status).toBe("terminated");
+    // terminated agent 2 keeps its lineage slot after the alive 3.
+    expect(root.children.map((c) => c.agent.agent_id)).toEqual([3, 2]);
+    expect(root.children[1].agent.status).toBe("terminated");
   });
 
   it("siblings sort purely by id — status does not reorder", () => {
-    // 4 top-level roots with mixed statuses: id asc regardless of status,
+    // 4 top-level roots with mixed statuses: id desc regardless of status,
     // so a terminated row never sinks and a running row never floats.
     const roots = buildAgentTree([
       ag(1, "user"),
@@ -98,7 +98,7 @@ describe("buildAgentTree", () => {
       ag(3, "user"),
       ag(4, "user", "terminated"),
     ]);
-    expect(roots.map((r) => r.agent.agent_id)).toEqual([1, 2, 3, 4]);
+    expect(roots.map((r) => r.agent.agent_id)).toEqual([4, 3, 2, 1]);
   });
 
   it("sub-agent stays attached to parent after suicide (the user core case)", () => {
@@ -121,13 +121,13 @@ describe("buildAgentTree", () => {
     expect(roots[0].children).toEqual([]);
   });
 
-  it("top-level siblings sorted by id asc within same status", () => {
+  it("top-level siblings sorted by id desc within same status", () => {
     const roots = buildAgentTree([
       ag(1, "user"),
       ag(2, "user"),
       ag(3, "user"),
     ]);
-    expect(roots.map((r) => r.agent.agent_id)).toEqual([1, 2, 3]);
+    expect(roots.map((r) => r.agent.agent_id)).toEqual([3, 2, 1]);
   });
 
   it("last_active_at is ignored for sorting — order is stable by id", () => {
@@ -135,17 +135,17 @@ describe("buildAgentTree", () => {
     const b = ag(2, "user", "running");
     const aRecent = { ...a, last_active_at: "2026-05-05T00:00:00.000000Z" };
     const roots = buildAgentTree([aRecent, b]);
-    expect(roots.map((r) => r.agent.agent_id)).toEqual([1, 2]);
+    expect(roots.map((r) => r.agent.agent_id)).toEqual([2, 1]);
   });
 
-  it("when last_active_at ties, breaks by id asc (smaller id first)", () => {
+  it("when last_active_at ties, breaks by id desc (larger id first)", () => {
     const a = ag(10, "user", "running", "2026-05-05T00:00:00.000000Z");
     const b = ag(5, "user", "running", "2026-05-05T00:00:00.000000Z");
     const roots = buildAgentTree([a, b]);
-    expect(roots.map((r) => r.agent.agent_id)).toEqual([5, 10]);
+    expect(roots.map((r) => r.agent.agent_id)).toEqual([10, 5]);
   });
 
-  it("status is irrelevant to order — all three public statuses sort by id asc", () => {
+  it("status is irrelevant to order — all three public statuses sort by id desc", () => {
     // Order is fixed by id, not status: a row never jumps when its status
     // changes (idling -> running, terminate, resurrect, etc.). Mixed
     // statuses in scrambled id order still come out strictly by id.
@@ -157,7 +157,7 @@ describe("buildAgentTree", () => {
       ag(5, "user", "terminated"),
       ag(6, "user", "running"),
     ]);
-    expect(roots.map((r) => r.agent.agent_id)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(roots.map((r) => r.agent.agent_id)).toEqual([6, 5, 4, 3, 2, 1]);
   });
 });
 
@@ -235,7 +235,7 @@ describe("buildAgentTree isLast", () => {
 
   it("multiple roots: only the last after sort has isLast=true", () => {
     const roots = buildAgentTree([ag(1, "user"), ag(2, "user"), ag(3, "user")]);
-    expect(roots.map((r) => r.agent.agent_id)).toEqual([1, 2, 3]);
+    expect(roots.map((r) => r.agent.agent_id)).toEqual([3, 2, 1]);
     expect(roots.map((r) => r.isLast)).toEqual([false, false, true]);
   });
 
@@ -248,13 +248,13 @@ describe("buildAgentTree isLast", () => {
       ag(5, "agent:4"),
     ]);
     const rootIds = roots.map((r) => r.agent.agent_id);
-    expect(rootIds).toEqual([1, 4]);
+    expect(rootIds).toEqual([4, 1]);
     const root4 = roots.find((r) => r.agent.agent_id === 4)!;
     const root1 = roots.find((r) => r.agent.agent_id === 1)!;
-    expect(root4.isLast).toBe(true);
-    expect(root1.isLast).toBe(false);
+    expect(root4.isLast).toBe(false);
+    expect(root1.isLast).toBe(true);
 
-    expect(root1.children.map((c) => c.agent.agent_id)).toEqual([2, 3]);
+    expect(root1.children.map((c) => c.agent.agent_id)).toEqual([3, 2]);
     expect(root1.children.map((c) => c.isLast)).toEqual([false, true]);
 
     expect(root4.children.map((c) => c.agent.agent_id)).toEqual([5]);
@@ -275,14 +275,12 @@ describe("buildAgentTree isLast", () => {
 
 describe("buildAgentTree ID-sort stability (RCS: no resort on state change)", () => {
   it("sibling order under an id sort is unaffected by status / last_active_at changes", () => {
-    const sort = { key: "id" as const, dir: "desc" as const };
     const before = buildAgentTree(
       [
         ag(1, "user", "idling", "2026-05-05T00:00:03Z"),
         ag(2, "user", "idling", "2026-05-05T00:00:02Z"),
         ag(3, "user", "idling", "2026-05-05T00:00:01Z"),
       ],
-      sort,
     ).map((n) => n.agent.agent_id);
     expect(before).toEqual([3, 2, 1]);
 
@@ -293,7 +291,6 @@ describe("buildAgentTree ID-sort stability (RCS: no resort on state change)", ()
         ag(2, "user", "idling", "2026-05-05T00:00:02Z"),
         ag(3, "user", "idling", "2026-05-05T00:00:01Z"),
       ],
-      sort,
     ).map((n) => n.agent.agent_id);
     expect(after).toEqual(before);
   });
@@ -306,7 +303,6 @@ describe("buildAgentTree hideTerminated", () => {
     // When hideTerminated: expect 1 → 3
     const roots = buildAgentTree(
       [ag(1, "user"), ag(2, "agent:1", "terminated"), ag(3, "agent:2")],
-      undefined,
       { hideTerminated: true },
     );
     expect(roots).toHaveLength(1);
@@ -326,7 +322,6 @@ describe("buildAgentTree hideTerminated", () => {
         ag(3, "agent:2", "terminated"),
         ag(4, "agent:3"),
       ],
-      undefined,
       { hideTerminated: true },
     );
     expect(roots).toHaveLength(1);
@@ -339,7 +334,6 @@ describe("buildAgentTree hideTerminated", () => {
     // 1(alive) → 2(terminated, leaf)
     const roots = buildAgentTree(
       [ag(1, "user"), ag(2, "agent:1", "terminated")],
-      undefined,
       { hideTerminated: true },
     );
     expect(roots).toHaveLength(1);
@@ -349,7 +343,7 @@ describe("buildAgentTree hideTerminated", () => {
 
   it("re-parents multiple children of a terminated node", () => {
     // 1(alive) → 2(terminated) → 3(alive), 4(alive)
-    // When hideTerminated: expect 1 → 3, 4
+    // When hideTerminated: expect 1 → 4, 3
     const roots = buildAgentTree(
       [
         ag(1, "user"),
@@ -357,12 +351,11 @@ describe("buildAgentTree hideTerminated", () => {
         ag(3, "agent:2"),
         ag(4, "agent:2"),
       ],
-      undefined,
       { hideTerminated: true },
     );
     expect(roots).toHaveLength(1);
     expect(roots[0].agent.agent_id).toBe(1);
-    expect(roots[0].children.map((c) => c.agent.agent_id)).toEqual([3, 4]);
+    expect(roots[0].children.map((c) => c.agent.agent_id)).toEqual([4, 3]);
   });
 
   it("re-parents to root when top-level parent is terminated", () => {
@@ -370,7 +363,6 @@ describe("buildAgentTree hideTerminated", () => {
     // When hideTerminated: 2 becomes a root
     const roots = buildAgentTree(
       [ag(1, "user", "terminated"), ag(2, "agent:1")],
-      undefined,
       { hideTerminated: true },
     );
     expect(roots).toHaveLength(1);
@@ -380,7 +372,7 @@ describe("buildAgentTree hideTerminated", () => {
 
   it("keeps alive siblings alongside re-parented children (mixed status)", () => {
     // 1(alive) → 2(terminated) → 3(alive), AND 1 → 5(alive)
-    // When hideTerminated: expect 1 → 3, 5 (sorted by id)
+    // When hideTerminated: expect 1 → 5, 3 (sorted by id)
     const roots = buildAgentTree(
       [
         ag(1, "user"),
@@ -388,17 +380,16 @@ describe("buildAgentTree hideTerminated", () => {
         ag(3, "agent:2"),
         ag(5, "agent:1"),
       ],
-      undefined,
       { hideTerminated: true },
     );
     expect(roots).toHaveLength(1);
     expect(roots[0].agent.agent_id).toBe(1);
-    expect(roots[0].children.map((c) => c.agent.agent_id)).toEqual([3, 5]);
+    expect(roots[0].children.map((c) => c.agent.agent_id)).toEqual([5, 3]);
   });
 
   it("isLast recalculated correctly after re-parenting", () => {
     // 1(alive) → 2(terminated) → 3(alive), AND 1 → 4(alive)
-    // After re-parenting: 1 → 3, 4. 4 should be isLast=true.
+    // After re-parenting: 1 → 4, 3. 3 should be isLast=true.
     const roots = buildAgentTree(
       [
         ag(1, "user"),
@@ -406,10 +397,9 @@ describe("buildAgentTree hideTerminated", () => {
         ag(3, "agent:2"),
         ag(4, "agent:1"),
       ],
-      undefined,
       { hideTerminated: true },
     );
-    expect(roots[0].children.map((c) => c.agent.agent_id)).toEqual([3, 4]);
+    expect(roots[0].children.map((c) => c.agent.agent_id)).toEqual([4, 3]);
     expect(roots[0].children.map((c) => c.isLast)).toEqual([false, true]);
   });
 
@@ -417,12 +407,11 @@ describe("buildAgentTree hideTerminated", () => {
     // Same as the existing test: terminated agent stays in tree
     const roots = buildAgentTree(
       [ag(1, "user"), ag(2, "agent:1", "terminated"), ag(3, "agent:1")],
-      undefined,
       { hideTerminated: false },
     );
     expect(roots).toHaveLength(1);
-    expect(roots[0].children.map((c) => c.agent.agent_id)).toEqual([2, 3]);
-    expect(roots[0].children[0].agent.status).toBe("terminated");
+    expect(roots[0].children.map((c) => c.agent.agent_id)).toEqual([3, 2]);
+    expect(roots[0].children[1].agent.status).toBe("terminated");
   });
 
   it("default (no options) preserves original behavior", () => {
@@ -432,7 +421,7 @@ describe("buildAgentTree hideTerminated", () => {
       ag(3, "agent:1"),
     ]);
     expect(roots).toHaveLength(1);
-    expect(roots[0].children.map((c) => c.agent.agent_id)).toEqual([2, 3]);
+    expect(roots[0].children.map((c) => c.agent.agent_id)).toEqual([3, 2]);
   });
 
   it("re-parented fork child preserves isFork flag", () => {
@@ -442,7 +431,7 @@ describe("buildAgentTree hideTerminated", () => {
     const a1 = ag(1, "user");
     const a2: AgentRow = { ...ag(2, "agent:1", "terminated"), fork_source_agent_id: 1 };
     const a3 = ag(3, "agent:2");
-    const roots = buildAgentTree([a1, a2, a3], undefined, { hideTerminated: true });
+    const roots = buildAgentTree([a1, a2, a3], { hideTerminated: true });
     expect(roots).toHaveLength(1);
     // 3 is re-parented under 1 (since 2 is hidden)
     expect(roots[0].children).toHaveLength(1);
@@ -462,7 +451,7 @@ describe("buildAgentTree hideTerminated", () => {
     const a2 = ag(2, "agent:1");
     const a3: AgentRow = { ...ag(3, "agent:2", "terminated"), fork_source_agent_id: 1 };
     const a4 = ag(4, "agent:3");
-    const roots = buildAgentTree([a1, a2, a3, a4], undefined, { hideTerminated: true });
+    const roots = buildAgentTree([a1, a2, a3, a4], { hideTerminated: true });
     expect(roots).toHaveLength(1);
     expect(roots[0].agent.agent_id).toBe(1);
     // Children of 1: 2 (alive, direct) and 4 (re-parented from hidden 3)
@@ -485,7 +474,7 @@ describe("buildAgentTree nearest-visible-ancestor mounting (#312 regression)", (
   ];
 
   it("hidden terminated: 312 mounts under the nearest visible ancestor 228 (no orphan root)", () => {
-    const roots = buildAgentTree(roster(), undefined, { hideTerminated: true });
+    const roots = buildAgentTree(roster(), { hideTerminated: true });
     expect(roots).toHaveLength(1);
     expect(roots[0].agent.agent_id).toBe(228);
     expect(roots[0].children).toHaveLength(1);
@@ -496,7 +485,7 @@ describe("buildAgentTree nearest-visible-ancestor mounting (#312 regression)", (
   });
 
   it("shown terminated: 312 keeps its true lineage position under terminated 240", () => {
-    const roots = buildAgentTree(roster(), undefined, { hideTerminated: false });
+    const roots = buildAgentTree(roster(), { hideTerminated: false });
     expect(roots).toHaveLength(1);
     expect(roots[0].agent.agent_id).toBe(228);
     expect(roots[0].children).toHaveLength(1);

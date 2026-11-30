@@ -1,9 +1,4 @@
 {
-  "agentListDisplay": "Agent list display",
-  "showStatusDot": "Show agent status dot",
-  "showStatusDotDesc": "Show extra sidebar markers for spawn placeholders, taken-over agents, and terminated agents",
-  "showTerminated": "Show terminated agents",
-  "showTerminatedDesc": "Show terminated agents (red status dot) in the sidebar; off shows only live agents",
   "showWeekday": "Show weekday in timestamps",
   "showWeekdayDesc": "Show the weekday in timeline card timestamps (e.g. Mon 14:30)",
   "dateFormat": "Date format",
@@ -36,5 +31,6 @@
   "replySuggestionsSummary": "Suggest replies when an agent finishes a turn.",
   "features": "Features",
   "reloadReadingRestore": "Restore reading position on reload",
-  "reloadReadingRestoreDesc": "Remember each agent's visible message and scroll offset in this tab so reloading the page returns to where you left off. Turning this off only keeps positions while switching within the open page."
+  "reloadReadingRestoreDesc": "Remember each agent's visible message and scroll offset in this tab so reloading the page returns to where you left off. Turning this off only keeps positions while switching within the open page.",
+  "timestamps": "Timestamps"
 }

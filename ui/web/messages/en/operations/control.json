@@ -37,7 +37,7 @@
     "config-health": "Health probes",
     "display": "Display",
     "display-features": "Features",
-    "display-agent-list": "Agent list display",
+    "display-timestamps": "Timestamps",
     "display-timeline": "Timeline",
     "display-confirmations": "Confirmations",
     "display-model-picker": "Model picker",

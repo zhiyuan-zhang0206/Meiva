@@ -160,11 +160,13 @@ describe("MobileSidebar open/close", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(1);
   });
 
-  it("drawer header keeps create + display settings (the body is only a list)", async () => {
+  it("drawer header keeps create and the show-all toggle", async () => {
     state.mobileSidebarOpen = true;
     state.agents = [makeAgent({ agent_id: 1 })];
     wrap(<AgentSidebar {...handlers} />);
-    expect(screen.getByTestId("sidebar-settings")).toBeTruthy();
+    const toggle = screen.getByRole("button", { name: "Show all agents" });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-pressed")).toBe("true"));
     fireEvent.click(screen.getByTestId("sidebar-create"));
     const spawn = screen.getByRole<HTMLButtonElement>("button", { name: "Spawn" });
     await waitFor(() => expect(spawn.disabled).toBe(false));
@@ -181,7 +183,7 @@ describe("SidebarBody empty / tree / spawning placeholder", () => {
 
   it("empty roster → the body says so and offers a full-width create button", async () => {
     wrap(<AgentSidebar {...handlers} />);
-    expect(screen.getByText("No agents yet.")).toBeTruthy();
+    expect(screen.getByText("No agents to show.")).toBeTruthy();
     // meiva:note
     // The CTA opens the same form as the header's +.
     // meiva:link ui/web/src/docs/frontend-components/frontend-components.md
@@ -222,32 +224,12 @@ describe("SidebarBody empty / tree / spawning placeholder", () => {
     expect(screen.queryByText(/#2 · second/)).toBeNull();
   });
 
-  it("flat mode shares the same coherent initial roster boundary", () => {
-    state.isLoading = true;
-    state.sidebarViewMode = "flat";
-    state.agents = [
-      makeAgent({ agent_id: 1, label: "first" }),
-      makeAgent({ agent_id: 2, label: "second" }),
-    ];
-    wrap(<AgentSidebar {...handlers} />);
-    expect(screen.queryByText(/#1 · first/)).toBeNull();
-    expect(screen.queryByText(/#2 · second/)).toBeNull();
-  });
-
   it("pendingSpawnCount=2 → renders 2 SpawningRows, quiet by default (no motion)", () => {
     state.pendingSpawnCount = 2;
     const { container } = wrap(<AgentSidebar {...handlers} />);
     expect(screen.getAllByTestId("spawning-row").length).toBe(2);
     expect(container.querySelectorAll(".animate-spin").length).toBe(0);
     expect(container.querySelectorAll(".animate-pulse").length).toBe(0);
-  });
-
-  it("pendingSpawnCount + status colors enabled → SpawningRows animate", () => {
-    state.userSettings = { "display.show_agent_status": true };
-    state.pendingSpawnCount = 2;
-    const { container } = wrap(<AgentSidebar {...handlers} />);
-    expect(container.querySelectorAll(".animate-spin").length).toBeGreaterThanOrEqual(2);
-    expect(container.querySelectorAll(".animate-pulse").length).toBeGreaterThanOrEqual(2);
   });
 
   it("has pending → activeId masked to null, real rows lose active highlight", () => {
@@ -316,10 +298,7 @@ describe("handleSelect and lifecycle forwarding", () => {
   });
 
   it("row menu Resurrect on a terminated row → onResurrect with no prompt", async () => {
-    // meiva:note
-    // A terminated agent is the archive's row, not a tree node: the toggle opens the list
-    // that reads it, and its menu is the only place Resurrect lives.
-    state.showTerminated = true;
+    state.showAll = true;
     state.agents = [makeAgent({ agent_id: 4, status: "terminated" })];
     wrap(<AgentSidebar {...handlers} />);
     await screen.findByText("#4");
