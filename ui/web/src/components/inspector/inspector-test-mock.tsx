@@ -239,6 +239,7 @@ export function rosterFixture(overrides: Partial<WireAgentCard> = {}): AgentRost
   return {
     agents: [projectAgentStatus({
       agent_id: 1,
+      display_to_user: true,
       spawner: "user",
       harness: "meiva",
       fork_source_agent_id: null,

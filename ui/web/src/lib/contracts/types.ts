@@ -86,9 +86,10 @@ export type WireAgentDirectoryPage = Schemas["AgentDirectoryPage"];
 export type PublicAgentStatus = Extract<WireAgentStatus, "running" | "idling" | "terminated">;
 export type AgentRow = Omit<
   WireAgentCard,
-  "status" | "observation"
+  "status" | "observation" | "display_to_user"
 > & {
   readonly status: PublicAgentStatus;
+  readonly display_to_user?: boolean;
   readonly observation?: WireAgentCard["observation"] | null;
 };
 
@@ -180,8 +181,9 @@ export type FiringAlerts = Schemas["FiringAlerts"];
 // "must be present when prompt is given" on the server — so the
 // generated type is already nullable optional; inherit it directly with
 // no override.
-export type SpawnAgentRequest = Omit<Schemas["SpawnAgentRequest"], "spawner"> & {
+export type SpawnAgentRequest = Omit<Schemas["SpawnAgentRequest"], "spawner" | "display_to_user"> & {
   readonly spawner?: string;
+  readonly display_to_user?: boolean;
 };
 export type SpawnedAgent = Schemas["SpawnedAgent"];
 
