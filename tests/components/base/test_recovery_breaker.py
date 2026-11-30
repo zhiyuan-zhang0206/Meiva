@@ -185,7 +185,7 @@ async def test_clearing_the_halt_takes_the_breaker_window_and_leaves_the_cooldow
     ("source", "expected"),
     [
         ("user", True),
-        ("agent:42", True),
+        ("agent:<peer>", True),
         ("agent:<self>", False),
         ("agent:", False),
         ("agent:abc", False),
@@ -222,7 +222,9 @@ def test_operator_source_whitelist_matches_between_python_and_sql(
         database_gate=database_gate,
         machine=machine_identity,
     )
-    actual_source = f"agent:{aid}" if source == "agent:<self>" else source
+    actual_source = {"agent:<self>": f"agent:{aid}", "agent:<peer>": f"agent:{aid + 1}"}.get(
+        source, source
+    )
     assert is_operator_recovery_source(actual_source, aid) is expected
     row = db_conn.execute(
         sql.SQL(
