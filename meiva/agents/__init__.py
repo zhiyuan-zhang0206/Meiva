@@ -485,10 +485,12 @@ def hide(agent_id: int) -> bool:
     """Hide an agent (including yourself) from the user's sidebar.
 
     Returns True when visibility controls are available, including when already
-    hidden. Older installations return False. Human contact may make the agent
-    visible again. Raises AgentNotFound for an unknown agent.
+    hidden. Older databases return False. Human contact may make the agent
+    visible again. A schedule cannot hide the agent it speaks for.
+    Raises AgentNotFound for an unknown agent.
     """
     agent_id = coerce_typed(agent_id, "agent_id", int)
+    schedule_capability.assert_schedule_capability("agents.hide", target_agent_id=agent_id)
     return gateway_client.set_agent_visibility(agent_id, visible=False)
 
 
@@ -496,9 +498,11 @@ def unhide(agent_id: int) -> bool:
     """Show an agent (including yourself) in the user's sidebar.
 
     Returns True when visibility controls are available, including when already
-    visible. Older installations return False. Raises AgentNotFound for an unknown agent.
+    visible. Older databases return False. A schedule cannot unhide the agent
+    it speaks for. Raises AgentNotFound for an unknown agent.
     """
     agent_id = coerce_typed(agent_id, "agent_id", int)
+    schedule_capability.assert_schedule_capability("agents.unhide", target_agent_id=agent_id)
     return gateway_client.set_agent_visibility(agent_id, visible=True)
 
 

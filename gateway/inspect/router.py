@@ -15,7 +15,7 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import QueryCanceled
 from psycopg_pool import ConnectionPool, PoolTimeout
 
-from base.agents.observation.activity import MeivaWorker, read_meiva_workers
+from base.agents.observation.roster import MeivaWorker, read_meiva_workers
 from base.api_contracts.agent_contract import AgentNotFound
 from base.clock import Clock
 from base.db import Database

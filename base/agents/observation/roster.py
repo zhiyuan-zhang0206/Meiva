@@ -98,6 +98,20 @@ class AgentRoster(BaseModel):
     ancestors: list[AgentLineage]
 
 
+class MeivaWorker(BaseModel):
+    id: int
+    label: str | None
+    status: AgentStatus
+    harness: Harness
+    last_active_at: datetime
+    active: bool
+    active_shells_count: NonNegativeInt
+    active_workers_count: NonNegativeInt
+
+
+_RECENT_IDLE_WORKERS = 20
+
+
 _CARD_COLUMNS = """
     a.id AS agent_id, a.spawner, a.fork_source_agent_id, a.status, a.harness,
     a.harness_exit_code, a.harness_exit_at,
@@ -367,4 +381,33 @@ def list_directory(
     return AgentDirectoryPage(
         agents=agents,
         next_cursor=agents[-1].agent_id if len(rows) > limit else None,
+    )
+
+
+def read_meiva_workers(
+    conn: psycopg.Connection, agent_id: int, *, shell_counts: ShellCounts
+) -> list[MeivaWorker]:
+    if not has_visibility_column(conn):
+        return []
+    statement = sql.SQL("""
+        WITH RECURSIVE {activity}, children AS (
+            SELECT a.id, t.label, a.status, m.harness,
+                COALESCE(m.last_active_at, m.spawned_at) AS last_active_at,
+                a.active_shells_count, COALESCE(counts.count, 0) AS active_workers_count,
+                active.id IS NOT NULL AS active
+            FROM hidden_workers a
+            JOIN agents t ON t.id = a.id
+            JOIN agents_meta m ON m.id = a.id
+            LEFT JOIN active_hidden active ON active.id = a.id
+            LEFT JOIN worker_counts counts ON counts.parent_id = a.id
+            WHERE a.parent_id = %s
+        ), recent_idle AS (
+            SELECT * FROM children WHERE NOT active ORDER BY last_active_at DESC, id DESC LIMIT %s
+        )
+        SELECT * FROM children WHERE active
+        UNION ALL SELECT * FROM recent_idle
+        ORDER BY active DESC, last_active_at DESC, id DESC
+    """).format(activity=activity_ctes(sql.SQL("a.display_to_user")))
+    return query_all(
+        conn, MeivaWorker, statement, (Jsonb(shell_counts), agent_id, _RECENT_IDLE_WORKERS)
     )

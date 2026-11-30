@@ -10,8 +10,8 @@ from pydantic import (
     NonNegativeInt,
 )
 
-from base.agents.observation.activity import MeivaWorker
 from base.agents.observation.evidence import AgentObservation
+from base.agents.observation.roster import MeivaWorker
 from base.api_contracts.agent_contract import Harness, LivenessState
 from gateway.schemas.stats import StatsWindowHours
 from ops.rpc_schemas import ShellInfo

@@ -38,6 +38,7 @@ _SURFACE: dict[str, list[str]] = {
         "get_neighbors",
         "get_status",
         "harness_availability",
+        "hide",
         "interrupt",
         "list_agents",
         "list_machines",
@@ -46,6 +47,7 @@ _SURFACE: dict[str, list[str]] = {
         "send_message",
         "spawn",
         "terminate",
+        "unhide",
     ],
     "self": [
         "AGENT_ID",

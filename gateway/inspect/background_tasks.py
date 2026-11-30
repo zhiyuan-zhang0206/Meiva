@@ -1,7 +1,7 @@
 import asyncio
 from typing import Protocol
 
-from base.agents.observation.activity import MeivaWorker
+from base.agents.observation.roster import MeivaWorker
 from gateway.inspect.schemas import (
     BackgroundTask,
     BackgroundTaskUnavailable,
