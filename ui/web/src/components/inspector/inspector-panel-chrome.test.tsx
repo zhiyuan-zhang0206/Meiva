@@ -236,6 +236,14 @@ describe("InspectorPanel section layout", () => {
     getAgentRoster.mockResolvedValue(rosterFixture({ harness: "meiva" }));
     getAgentInspectLive.mockResolvedValue(
       liveFixture({
+        background_work: {
+          shells_available: true,
+          subagents_state: "available",
+          tasks: [
+            { task_id: "shell:7", kind: "shell", label: "Build", status: "running", inspectable: false },
+            { task_id: "subagent:docs", kind: "subagent", label: "Docs", status: "running", inspectable: false },
+          ],
+        },
         schedules: [
           {
             id: 21,
