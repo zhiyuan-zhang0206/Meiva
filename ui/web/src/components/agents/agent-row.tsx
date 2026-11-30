@@ -47,7 +47,6 @@ import {
   useAgentRowHover,
 } from "./agent-hover-card";
 import { RowActivity } from "./row-activity";
-import { RowVisibilityPopover } from "./row-visibility-popover";
 import { RowActions } from "./row-actions";
 
 export {
@@ -359,7 +358,7 @@ export function AgentRow({
             {!editing && (
               <>
                 <RowActions agent={agent} pending={pending} onResurrect={() => onResurrect()} />
-                <div className={cn(FLEX, "shrink-0 items-center gap-px")}>
+                <div className={cn(FLEX, "shrink-0 items-center")}>
                   {onInspect && <RowActivity agent={agent} onInspect={(section) => {
                     dismissHover();
                     onInspect(section);
@@ -379,15 +378,6 @@ export function AgentRow({
                       </span>
                     ) : null}
                 </div>
-                {onVisibility && (
-                  <RowVisibilityPopover
-                    title={t("moreActions", { id: agent.agent_id })}
-                    actionLabel={visibilityLabel}
-                    visible={visible}
-                    onVisibility={toggleVisibility}
-                    onOpen={dismissHover}
-                  />
-                )}
               </>
             )}
           </div>

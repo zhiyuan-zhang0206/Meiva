@@ -33,7 +33,7 @@ observations. Active Meiva workers lead the list, with recent idle workers in a
 closed disclosure. The links use the conversation's agent-ID URL and the normal
 selection path. They show the worker harness, lifecycle status, and recent activity
 without any separate detail fetch. CLI sub-agents retain their read-only output
-preview. Shells are grouped under their own heading. Shell rows show the session ID and elapsed runtime. Opening a row loads
+preview. Shells are grouped under their own heading. Shell rows use the SquareTerminal icon and show the session ID and elapsed runtime. Opening a row loads
 details and displays the shell output tail or one bounded page of child output.
 Refresh and pagination are explicit. Closing a row or panel, or switching
 agents, unmounts its queries and aborts in-flight fetches. Shell rows with a

@@ -14,6 +14,8 @@ from psycopg_pool import ConnectionPool
 
 from base.db.rows import query_all, query_one
 from base.db.transaction import write_transaction
+from base.events.live.announce import publish_agent_updated, publish_agent_updated_sync
+from base.events.live.bus import EventBus
 from gateway.http.config import (
     gateway_clock,
     gateway_config,
@@ -154,6 +156,8 @@ def update_blocking(
     fields: dict[str, object],
     key: str | None,
     now: datetime,
+    *,
+    bus: EventBus | None = None,
 ) -> tuple[ScheduleFullRow, bool]:
 
     if "script" in fields:
@@ -188,7 +192,6 @@ def update_blocking(
                 receipts.finish(conn, key, full_row)
                 return full_row, False
             _apply_schedule_update(cur, schedule_id, previous, changed, fields, now)
-            needs_sync = False
             row = query_one(conn, ScheduleFullRow, _FULL_QUERY, (schedule_id,))
             if row is None:
                 raise HTTPException(status_code=404, detail=f"schedule {schedule_id} not found")
@@ -199,7 +202,21 @@ def update_blocking(
         ) from exc
     except psycopg.errors.ForeignKeyViolation as exc:
         raise HTTPException(status_code=400, detail="owner_agent_id does not exist") from exc
-    return row, needs_sync
+    _publish_schedule_owner_updates(bus, previous, row, changed)
+    return row, False
+
+
+def _publish_schedule_owner_updates(
+    bus: EventBus | None,
+    previous: ScheduleStoreRow,
+    row: ScheduleFullRow,
+    changed: dict[str, object],
+) -> None:
+    if bus is None or not {"owner_agent_id", "enabled"}.intersection(changed):
+        return
+    for owner in {previous.owner_agent_id, row.owner_agent_id}:
+        if owner is not None:
+            publish_agent_updated_sync(bus, owner)
 
 
 # meiva:note
@@ -425,6 +442,8 @@ async def create_schedule(request: Request, body: ScheduleCreate) -> ScheduleVie
         gateway_clock(request).now(),
         creation_receipts.operation_key(request),
     )
+    if row.owner_agent_id is not None:
+        await publish_agent_updated(gateway_state(request).bus, row.owner_agent_id)
     return _view(row)
 
 
@@ -468,6 +487,7 @@ async def update_schedule(request: Request, schedule_id: int, body: ScheduleUpda
         fields,
         receipts.operation_key(request),
         gateway_clock(request).now(),
+        bus=gateway_state(request).bus,
     )
     return _view(row)
 
@@ -514,6 +534,8 @@ def _remove_schedule_dir(home: Path, owner_agent_id: int | None, schedule_id: in
 async def delete_schedule(request: Request, schedule_id: int) -> dict[str, str]:
     pool = gateway_state(request).db_pool
     deleted = await asyncio.to_thread(delete_blocking, pool, schedule_id)
+    if deleted.owner_agent_id is not None:
+        await publish_agent_updated(gateway_state(request).bus, deleted.owner_agent_id)
     if deleted.machine == gateway_state(request).machine.name():
         await asyncio.to_thread(
             _remove_schedule_dir,
@@ -739,7 +761,7 @@ async def _control_and_sync(
     request: Request, schedule_id: int, *, action: plans.ControlAction
 ) -> ScheduleView:
     pool = gateway_state(request).db_pool
-    row, _changed = await asyncio.to_thread(
+    row, changed = await asyncio.to_thread(
         control_blocking,
         pool,
         schedule_id,
@@ -747,4 +769,6 @@ async def _control_and_sync(
         receipts.operation_key(request),
         gateway_clock(request).now(),
     )
+    if changed and row.owner_agent_id is not None:
+        await publish_agent_updated(gateway_state(request).bus, row.owner_agent_id)
     return _view(row)

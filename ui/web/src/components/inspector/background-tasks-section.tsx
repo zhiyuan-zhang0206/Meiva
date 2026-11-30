@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, ChevronDown, ChevronRight, ExternalLink, ListTodo, Terminal } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, ExternalLink, ListTodo, SquareTerminal } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useId, useState } from "react";
@@ -119,7 +119,7 @@ function BackgroundTaskRow({
   const t = useTranslations("inspector");
   const panelId = useId();
   const now = useNow(1_000, useWallNow());
-  const Icon = task.kind === "shell" ? Terminal : Bot;
+  const Icon = task.kind === "shell" ? SquareTerminal : Bot;
   const openedAt = task.started_at ? Date.parse(task.started_at) : NaN;
   const duration = task.kind === "shell" && Number.isFinite(openedAt)
     ? Math.max(0, Math.floor((now.getTime() - openedAt) / 1000))

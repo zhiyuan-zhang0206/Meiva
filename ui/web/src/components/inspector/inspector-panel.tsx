@@ -107,14 +107,15 @@ export function InspectorPanel({ agentId, onWorkerNavigate }: {
   }, [agentId]);
 
   useEffect(() => {
-    if (!open || !focusSection || (!liveData && !liveQuery.isError)) return;
-    const section = scrollRef.current?.querySelector<HTMLElement>(
+    if (!open || !focusSection) return;
+    const section = liveData && scrollRef.current?.querySelector<HTMLElement>(
       `[data-inspector-section="${focusSection}"]`,
     );
+    if (!section && (liveQuery.isPending || liveQuery.fetchStatus !== "idle")) return;
     section?.focus({ preventScroll: true });
     section?.scrollIntoView({ block: "nearest" });
     useStore.getState().setInspectorFocus(null);
-  }, [focusSection, open, liveData, liveQuery.isError]);
+  }, [focusSection, open, liveData, liveQuery.isPending, liveQuery.fetchStatus]);
 
   const onConnectionEvent = useCallback(
     (event: { type: string }) => {

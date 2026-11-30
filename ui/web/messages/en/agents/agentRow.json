@@ -20,7 +20,6 @@
   "menuRename": "Rename",
   "hideFromSidebar": "Hide from sidebar",
   "showInSidebar": "Show in sidebar",
-  "moreActions": "More actions for agent #{id}",
   "visibilityUnsupported": "Agent visibility is unavailable on this server",
   "visibilityFailed": "Could not update sidebar visibility: {error}",
   "activeSchedules": "{count, plural, one {# active schedule} other {# active schedules}}",

@@ -1,4 +1,6 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { inspectLiveQueryKey } from "@/lib/inspector/inspector-queries";
+import { useStore } from "@/lib/state/store";
 import { renderWithBrowser } from "@/test-support/render";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -12,6 +14,7 @@ import {
   panelState,
   QueryClientProvider,
   render,
+  setInspectorOpen,
   setupInspectorTest,
 } from "./inspector-test-mock";
 import { InspectorPanel } from "./inspector-panel";
@@ -20,6 +23,64 @@ beforeEach(setupInspectorTest);
 afterEach(cleanupInspectorTest);
 
 describe("InspectorPanel", () => {
+  it.each(["shells", "schedules", "subagents"] as const)(
+    "waits for the refreshed %s section before consuming focus",
+    async (section) => {
+      const qc = createInspectorQueryClient();
+      const emptyWork = { shells_available: true, subagents_state: "available" } as const;
+      qc.setQueryData(inspectLiveQueryKey(1), liveFixture({
+        background_work: { ...emptyWork, tasks: [] },
+      }));
+      const fresh = liveFixture({
+        schedules: [{
+          id: 1, name: "Daily report", enabled: true, status: "scheduled", trigger_kind: "every",
+          cron_expr: null, interval_seconds: 3600, run_at: null, next_launch_at: null,
+          owner_agent_id: 1, created_by_agent_id: 1, machine: "test-host",
+        }],
+        background_work: {
+          ...emptyWork,
+          tasks: [
+            { task_id: "shell:7", kind: "shell", label: "Build", status: "running", inspectable: false },
+            { task_id: "subagent:docs", kind: "subagent", label: "Docs", status: "running", inspectable: false },
+          ],
+        },
+      });
+      const refresh = Promise.withResolvers<typeof fresh>();
+      getAgentInspectLive.mockReturnValue(refresh.promise);
+      setInspectorOpen(false, qc);
+      render(<InspectorPanel agentId={1} />, qc);
+      expect(getAgentInspectLive).not.toHaveBeenCalled();
+
+      act(() => {
+        useStore.getState().setInspectorFocus(section);
+        setInspectorOpen(true, qc);
+      });
+      expect(await screen.findByText("No background tasks")).toBeTruthy();
+      expect(useStore.getState().inspectorFocus).toBe(section);
+
+      await act(async () => {
+        refresh.resolve(fresh);
+        await refresh.promise;
+      });
+      const selector = `[data-inspector-section="${section}"]`;
+      await waitFor(() => expect(document.activeElement?.matches(selector)).toBe(true));
+      expect(useStore.getState().inspectorFocus).toBeNull();
+    },
+  );
+
+  it.each(["missing", "failed"])("clears focus once the live refresh settles with a %s section", async (result) => {
+    const empty = liveFixture({ shells: [] });
+    const qc = createInspectorQueryClient();
+    qc.setQueryData(inspectLiveQueryKey(1), empty);
+    useStore.getState().setInspectorFocus("shells");
+    if (result === "failed") getAgentInspectLive.mockRejectedValue(new Error("Refresh failed"));
+    else getAgentInspectLive.mockResolvedValue(empty);
+
+    render(<InspectorPanel agentId={1} />, qc);
+    await waitFor(() => expect(useStore.getState().inspectorFocus).toBeNull());
+    expect(document.querySelector('[data-inspector-section="shells"]')).toBeNull();
+  });
+
   it("shows the empty task state and hides an empty config overlay", async () => {
     getAgentInspectLive.mockResolvedValue(liveFixture({
       shells: [],

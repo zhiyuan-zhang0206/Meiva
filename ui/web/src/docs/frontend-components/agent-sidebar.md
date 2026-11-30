@@ -6,8 +6,8 @@ the body below it shows the live tree or flat list. A compact Hidden disclosure 
 the end appears when the live roster contains manually or initially hidden agents.
 Hidden ancestors remain available for lineage so their visible descendants still
 nest under the nearest visible ancestor. Search includes hidden live cards when a
-query is present. The row context menu and ellipsis change visibility through the
-gateway and refresh the roster. Opening a hidden conversation leaves its visibility
+query is present. The row context menu changes visibility through the
+gateway and refreshes the roster. Opening a hidden conversation leaves its visibility
 intact. Sending a message lets the gateway promote it and publish the roster update.
 
 ## Footer icon row
@@ -109,8 +109,8 @@ titles, in the sidebar and the timeline's Working header alike, start at their
 left edge and reach their right edge together, whatever their width or depth.
 Offline agents suppress the working title shimmer on the row and report their
 offline state in the hover peek card's status slot. Positive active schedule,
-shell and hidden worker counts render as corner badges on muted Clock, Terminal
-and Bot buttons beside the attention mark.
+shell and hidden worker counts render as lower-right corner badges on vertically centered Clock,
+SquareTerminal and Bot icons beside the attention mark.
 They select the agent, open the Inspector and focus the matching subsection
 after the live snapshot arrives. The attention mark itself is decided by `agentAttention`
 (`lib/agents/agent-attention.ts`) and shared by the hover card: an unresolved
