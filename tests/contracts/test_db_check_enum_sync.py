@@ -24,7 +24,7 @@ _SCHEMA = re.sub(
 )
 
 _CASES: dict[tuple[str, str], set[str]] = {
-    ("agents_meta", "status"): {s.value for s in AgentStatus},
+    ("agents_meta", "status"): {s.value for s in AgentStatus} | {"terminated"},
     ("agents_meta", "liveness_state"): {s.value for s in LivenessState},
     ("agents_meta", "harness"): {s.value for s in Harness},
     ("agent_harness_epochs", "harness"): {s.value for s in Harness},

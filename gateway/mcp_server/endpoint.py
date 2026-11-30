@@ -137,22 +137,6 @@ def _register_tools(server: MCPServer, app: FastAPI) -> None:
             app, ctx, "GET", f"/api/agents/{agent_id}/messages", params={"limit": limit}
         )
 
-    @server.tool(description=tool_description("terminate_agent"))
-    async def terminate_agent(
-        agent_id: int,
-        ctx: Context,
-        *,
-        message: str | None = None,
-        force: bool = False,
-    ) -> dict[str, object]:
-        return await _call_api(
-            app,
-            ctx,
-            "POST",
-            f"/api/agents/{agent_id}/terminate",
-            body={"message": message, "force": force},
-        )
-
 
 # meiva:link gateway/mcp_server/docs/mcp-endpoint/model-capability-failures.md
 def build_manager(app: FastAPI):  # noqa: ANN201

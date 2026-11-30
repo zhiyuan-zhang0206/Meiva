@@ -218,7 +218,7 @@ def _assert_inspector_workers(
     parent: int,
     *,
     active: set[int],
-    idle: int,
+    idle: list[int],
     shelled: int,
     relay: int,
 ) -> None:
@@ -229,7 +229,9 @@ def _assert_inspector_workers(
     assert live.background_work.subagents_state == "unsupported"
     workers = live.background_work.meiva_workers
     assert {worker.id for worker in workers[:3]} == active
-    assert [worker.id for worker in workers[3:]] == [idle]
+    assert [(worker.id, worker.status) for worker in workers[3:]] == [
+        (worker_id, "idling") for worker_id in idle
+    ]
     assert {worker.id: worker.active_workers_count for worker in workers}[relay] == 1
     assert {worker.id: worker.active_shells_count for worker in workers}[shelled] == 2
 
@@ -295,7 +297,7 @@ def test_directory_and_inspector_batch_hidden_worker_activity(db_conn: psycopg.C
                 client,
                 parent,
                 active={running, shelled, relay},
-                idle=idle,
+                idle=[ended, idle],
                 shelled=shelled,
                 relay=relay,
             )

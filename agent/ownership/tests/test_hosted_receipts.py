@@ -83,6 +83,9 @@ async def test_lifecycle_commit_receipt_restores_post_commit_facts(
         ).fetchone() == (1,)
     else:
         assert applied.shell_cutoff is not None
-        assert applied.ancestor_notification is not None
-        assert applied.ancestor_notification.ancestor_id == parent
+        assert db_conn.execute(
+            "SELECT count(*) FROM inbound_messages WHERE agent_id=%s "
+            "AND payload->>'note_tag'='agent_terminated'",
+            (parent,),
+        ).fetchone() == (0,)
     db_conn.commit()

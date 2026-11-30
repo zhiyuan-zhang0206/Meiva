@@ -161,12 +161,6 @@ EVENTS: dict[str, EventSpec] = {
         "agent process started",
         payload=AgentSpawned,
     ),
-    "agent_resurrected": telemetry_event("agent_resurrected", "agent resurrected"),
-    "auto_resurrect_failed": telemetry_event(
-        "auto_resurrect_failed",
-        "an automatic resurrect failed for a possibly transient reason; the "
-        "triggering inbound stays queued for a later or manual resurrect",
-    ),
     # agent lifecycle / state
     "wake_degraded": telemetry_event(
         "wake_degraded",

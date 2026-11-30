@@ -80,7 +80,6 @@ def _start_entry(
     runtime: Path,
     database: Callable[[], Database],
     image: LoadedCommit,
-    machine: MachineIdentityReader,
 ) -> Coroutine[object, object, None]:
     if service == "ttl_reaper":
         return ttl_reaper_daemon.run(
@@ -96,7 +95,6 @@ def _start_entry(
             runtime=runtime,
             database=database,
             image=image,
-            machine=machine,
         )
     return schedule_manager_daemon.run(
         process_config=config, runtime=runtime, database=database, image=image
@@ -132,7 +130,6 @@ async def test_entry_retains_one_gate_serves_health_and_cleans_up_when_stopped(
             runtime=runtime,
             database=database,
             image=image,
-            machine=machine_identity,
         )
     )
     deadline = time.monotonic() + 20.0

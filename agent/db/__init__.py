@@ -17,7 +17,10 @@ from agent.db.lifecycle_sql import LIFECYCLE_COMMAND_HEAD
 from agent.db.native_settlement import NATIVE_CLAIM_LEASE
 from agent.ownership.inbound import lock_inbound_owner
 from base.agents.inbox.wake import publish_inbound_wake
-from base.agents.incarnation.lifecycle_commands import CONSUME_LEGACY_NATIVE_CLAIMS
+from base.agents.incarnation.lifecycle_commands import (
+    CONSUME_LEGACY_NATIVE_CLAIMS,
+    after_external_terminate,
+)
 from base.agents.messages.inbound import ClaimedInbound as ClaimedInbound
 from base.agents.messages.inbound import (
     InterruptReason,
@@ -276,8 +279,10 @@ async def _refuse_unadmitted_lifecycle[RowT: tuple[object, ...]](
     cur: psycopg.AsyncCursor[RowT], agent_id: int
 ) -> None:
     await cur.execute(
-        "SELECT id FROM inbound_messages WHERE agent_id=%s AND status='pending' "
-        "AND kind IN ('restart','terminate') ORDER BY id LIMIT 1 FOR UPDATE",
+        sql.SQL(
+            "SELECT id FROM inbound_messages m WHERE agent_id=%s AND status='pending' "
+            "AND kind IN ('restart','terminate') AND {after_terminate} ORDER BY id LIMIT 1 FOR UPDATE"
+        ).format(after_terminate=sql.SQL(after_external_terminate("m"))),
         (agent_id,),
     )
     if await cur.fetchone() is not None:
@@ -356,16 +361,16 @@ async def claim_inbound_batch(
                 "THEN payload || jsonb_build_object('native_stop_result', 'target_gone') "
                 "ELSE payload END "
                 "WHERE id IN ("
-                "  SELECT id FROM inbound_messages "
+                "  SELECT id FROM inbound_messages m "
                 "  WHERE status = 'pending' AND agent_id = %s "
-                "  AND claimed_at IS NULL "
+                "  AND claimed_at IS NULL AND {after_terminate} "
                 "  AND (NOT %s OR kind NOT IN ('restart','terminate')) "
                 "  AND NOT (kind = ANY(%s)) "
                 "  AND (NOT %s OR (kind NOT IN ('chat','system_note','heartbeat') AND NOT EXISTS ("
                 "    SELECT 1 FROM inbound_messages d WHERE d.agent_id = %s AND d.status = 'pending' "
-                "    AND {not_passive} "
+                "    AND {not_passive} AND {earlier_after_terminate} "
                 "    AND (d.kind IN ('chat','system_note','heartbeat') OR d.kind = ANY(%s)) "
-                "    AND (d.created_at, d.id) < (inbound_messages.created_at, inbound_messages.id)"
+                "    AND (d.created_at, d.id) < (m.created_at, m.id)"
                 "  ))) "
                 "  ORDER BY created_at ASC, id ASC "
                 "  FOR UPDATE SKIP LOCKED"
@@ -373,6 +378,8 @@ async def claim_inbound_batch(
                 "{business_payload}, created_at, claimed_at, trace_context"
             ).format(
                 not_passive=sql.SQL(not_passive_inbound("d")),
+                after_terminate=sql.SQL(after_external_terminate("m")),
+                earlier_after_terminate=sql.SQL(after_external_terminate("d")),
                 business_payload=sql.SQL(business_inbound_payload()),
             ),
             (
@@ -518,8 +525,9 @@ async def has_pending_inbound_after(
     """
     async with pool.connection() as conn, conn.cursor() as cur:
         await cur.execute(
-            "SELECT 1 FROM inbound_messages "
-            "WHERE status = 'pending' AND agent_id = %s AND id > %s LIMIT 1",
+            "SELECT 1 FROM inbound_messages m "  # noqa: S608
+            "WHERE status = 'pending' AND agent_id = %s AND id > %s "
+            f"AND {after_external_terminate('m')} LIMIT 1",
             (agent_id, after_id),
         )
         return await cur.fetchone() is not None
@@ -594,7 +602,9 @@ async def pending_interrupt(
         conn.cursor(row_factory=class_row(PendingInterrupt)) as cur,
     ):
         await cur.execute(
-            "SELECT i.id AS command_id, i.kind, i.source FROM inbound_messages i WHERE i.agent_id=%s "
+            "SELECT i.id AS command_id, i.kind, i.source "  # noqa: S608
+            "FROM inbound_messages i WHERE i.agent_id=%s "
+            f"AND {after_external_terminate('i')} "
             "AND (i.source <> 'self' OR (%s AND i.kind='terminate' "
             "AND i.created_at <= clock_timestamp() - make_interval(secs => %s))) "
             "AND i.status='pending' AND (i.kind IN ('interrupt','terminate') "

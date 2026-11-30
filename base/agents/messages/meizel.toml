@@ -5,7 +5,7 @@ exports = ["delivery", "envelope.py", "external_caller.py", "guard.py", "harness
 "guard.py" = ["identity.py"]
 "identity.py" = ["kwargs.py"]
 "inbound_images.py" = ["image_dimensions.py"]
-"termination_notice.py" = ["kwargs.py", "lifecycle_text.py"]
+"termination_notice.py" = ["lifecycle_text.py"]
 "tests" = ["delivery", "envelope.py", "external_caller.py", "harness_input_key.py", "kwargs.py", "lifecycle_text.py", "quote.py", "reply_intent.py", "termination_notice.py", "timestamp_policy.py", "token_estimate.py"]
 
 [purity]

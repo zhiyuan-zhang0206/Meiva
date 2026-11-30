@@ -249,18 +249,6 @@ EVENTS: dict[str, EventSpec] = {
         "reaper cannot see this death",
         tier="anomaly",
     ),
-    "corpse_reaper_terminated": telemetry_event(
-        "corpse_reaper_terminated",
-        "the corpse reaper terminated crash-marked idling rows past the grace "
-        "window (termination_source='reaper')",
-        tier="anomaly",
-    ),
-    "corpse_reaper_failed": telemetry_event(
-        "corpse_reaper_failed",
-        "the beat's corpse reap pass failed — retried on the next beat; leases "
-        "of healthy rows are unaffected (renewal runs first)",
-        tier="anomaly",
-    ),
     "host_database_beat_failed": telemetry_event(
         "host_database_beat_failed",
         "the agent host's database beat failed — the reaper leg timed out or the pool "
@@ -279,24 +267,6 @@ EVENTS: dict[str, EventSpec] = {
         "belongs to the host process",
         payload=HostDatabaseBeatRecovered,
         tier="noise",
-    ),
-    "corpse_reaper_publish_failed": telemetry_event(
-        "corpse_reaper_publish_failed",
-        "a reaped corpse's frontend snapshot publish failed — best-effort; the "
-        "durable terminated flip already committed",
-        tier="noise",
-    ),
-    "corpse_reaper_browser_release_failed": telemetry_event(
-        "corpse_reaper_browser_release_failed",
-        "a reaped corpse's browser-page release failed after its durable terminal "
-        "transition; later lifecycle cleanup can retry it",
-        tier="anomaly",
-    ),
-    "corpse_reaper_shell_cleanup_failed": telemetry_event(
-        "corpse_reaper_shell_cleanup_failed",
-        "a reaped corpse's persistent-shell cleanup failed after its durable terminal "
-        "transition; the TTL reaper retains and retries its rows",
-        tier="anomaly",
     ),
     "host_turn_stall_aborted": telemetry_event(
         "host_turn_stall_aborted",

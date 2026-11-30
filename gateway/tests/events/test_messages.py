@@ -201,8 +201,7 @@ def test_post_message_terminated_agent_allows_insert(
     assert resp.status_code == 201
     assert "status" in resp.json()
     rows = _pending_rows(db_conn, tid)
-    assert rows[0] == ("chat", "pending", "x")
-    assert rows[1] == ("resurrect", "pending", "")
+    assert rows == [("chat", "pending", "x")]
 
 
 def test_post_message_command_chain_is_one_inbound(

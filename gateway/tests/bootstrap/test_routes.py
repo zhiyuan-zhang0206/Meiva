@@ -151,8 +151,8 @@ def test_dashboard_empty_db_returns_zeros(db_conn: psycopg.Connection) -> None:
     }
 
 
-def test_dashboard_live_count_excludes_terminated(db_conn: psycopg.Connection) -> None:
-    """live_count = all non-terminated agents, running and idling."""
+def test_dashboard_live_count_includes_legacy_rows(db_conn: psycopg.Connection) -> None:
+    """The live count includes historical rows that project as idling."""
     _insert_agent(db_conn, status="running")
     _insert_agent(db_conn, status="idling")
     _insert_agent(db_conn, status="terminated")
@@ -160,7 +160,7 @@ def test_dashboard_live_count_excludes_terminated(db_conn: psycopg.Connection) -
     db_conn.commit()
     with gateway_test_client() as client:
         resp = client.get("/api/stats/dashboard")
-    assert resp.json()["live_count"] == 3
+    assert resp.json()["live_count"] == 4
 
 
 def test_dashboard_aggregates_llm_usage_payload(

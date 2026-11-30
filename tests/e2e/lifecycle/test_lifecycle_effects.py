@@ -4,7 +4,7 @@ import contextlib
 import re
 import shutil
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +12,10 @@ import psycopg
 import pytest
 
 from base.config import settings
+from base.deploy.schema.forward_apply import apply_forward_sql
+from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS, forward_by_name
+from base.deploy.schema.migration_layout import MIGRATIONS_DIR
+from base.deploy.schema.migrations import applied_migration_names
 from base.sessions.tests.poll_until import poll_until
 from tests.e2e._credentials import gateway_get, gateway_post
 from tests.e2e._db import chat_and_wait, checkpoint_values, wait_for_status
@@ -50,10 +54,10 @@ def _inbound(agent_id: int) -> list[tuple[str, str, str]]:
         return [(r[0], r[1], r[2]) for r in cur.fetchall()]
 
 
-def _terminate(agent_id: int) -> None:
+def _release(agent_id: int) -> None:
     with contextlib.suppress(Exception):
-        gateway_post(f"{GATEWAY_URL}/api/agents/{agent_id}/terminate", timeout=5.0)
-        wait_for_status(agent_id, "terminated", timeout=15.0)
+        gateway_post(f"{GATEWAY_URL}/api/agents/{agent_id}/release", timeout=5.0)
+        wait_for_status(agent_id, "idling", timeout=15.0)
 
 
 def _spawn_idle_agent() -> int:
@@ -71,11 +75,101 @@ def _wait_for_model_calls(agent_id: int, n: int, what: str) -> None:
     )
 
 
+@pytest.fixture(params=[False, True], ids=["unexpanded", "normalized"])
+def apply_queue_normalization(
+    request: pytest.FixtureRequest,
+) -> Iterator[Callable[[psycopg.Connection], str]]:
+    markers = forward_by_name(FORWARD_MIGRATIONS)
+    marker = markers["20261201T000000_agent-status-normalization"]
+    (visibility,) = marker.dependencies
+    added: list[str] = []
+
+    def apply(conn: psycopg.Connection) -> str:
+        if not request.param:
+            return "terminated"
+        already_applied = applied_migration_names(conn)
+        for name in (visibility, marker.name):
+            if name not in already_applied:
+                apply_forward_sql(conn, markers[name], next(MIGRATIONS_DIR.rglob(f"{name}.sql")))
+                added.append(name)
+        return "idling"
+
+    yield apply
+
+    if added:
+        with psycopg.connect(settings.data_plane.db_url) as conn:
+            _ = conn.execute("DELETE FROM schema_migrations WHERE name = ANY(%s)", (added,))
+            if visibility in added:
+                _ = conn.execute("ALTER TABLE agents_meta DROP COLUMN display_to_user")
+
+
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.lifecycle_effects:build_relay")
-def test_sdk_message_reaches_the_other_agents_model(spawned_agent: int, clean_record: None) -> None:
+def test_runner_restart_preserves_the_external_terminate_queue_cutoff(
+    apply_queue_normalization: Callable[[psycopg.Connection], str],
+    spawned_agent: int,
+    clean_record: None,
+    agent_host_proc: Callable[[], None],
+) -> None:
+    agent = spawned_agent
+    sentinel = _spawn_idle_agent()
+    old_chat = "pre-kill backlog must stay parked"
+    new_chat = "new task after the completed kill"
+    with psycopg.connect(settings.data_plane.db_url) as conn:
+        _ = conn.execute(
+            "INSERT INTO inbound_messages (agent_id, content, kind, source, status) VALUES "
+            "(%s, %s, 'chat', 'user', 'pending'), (%s, '', 'interrupt', 'user', 'pending'), "
+            "(%s, '', 'terminate', 'user', 'done')",
+            (agent, old_chat, agent, agent),
+        )
+        _ = conn.execute(
+            "UPDATE agents_meta SET status='terminated', termination_source='user' WHERE id=%s",
+            (agent,),
+        )
+        prior_status = apply_queue_normalization(conn)
+        before_restart = conn.execute(
+            "SELECT status, last_admission_at FROM agents_meta WHERE id=%s", (agent,)
+        ).fetchone()
+        assert before_restart is not None and before_restart[0] == prior_status
+        _ = conn.execute(
+            "INSERT INTO inbound_messages (agent_id, content, kind, source) "
+            "VALUES (%s, 'prove the durable wake scan ran', 'chat', 'user')",
+            (sentinel,),
+        )
+    agent_host_proc()
+    _wait_for_model_calls(sentinel, 1, "the restarted runner drains the sentinel via the wake scan")
+    assert model_inputs(agent) == []
+    with psycopg.connect(settings.data_plane.db_url) as conn:
+        assert (
+            conn.execute(
+                "SELECT status, last_admission_at FROM agents_meta WHERE id=%s", (agent,)
+            ).fetchone()
+            == before_restart
+        )
+
+    chat_and_wait(agent, new_chat)
+    texts = [_human_text(call) for call in model_inputs(agent)]
+    assert any(new_chat in text for text in texts)
+    assert all(old_chat not in text for text in texts)
+    with psycopg.connect(settings.data_plane.db_url) as conn:
+        assert conn.execute(
+            "SELECT status, claimed_at, payload->>'consumed_without_execution' "
+            "FROM inbound_messages WHERE agent_id=%s AND content=%s",
+            (agent, old_chat),
+        ).fetchone() == (
+            ("done", None, "true") if prior_status == "idling" else ("pending", None, None)
+        )
+
+
+@pytest.mark.parametrize("prior_status", ["idling", "terminated"])
+@pytest.mark.scenario("tests.e2e.fakes.scenarios.lifecycle_effects:build_relay")
+def test_sdk_message_reaches_the_other_agents_model(
+    spawned_agent: int, clean_record: None, prior_status: str
+) -> None:
     sender = spawned_agent
     peer = _spawn_idle_agent()
     try:
+        with psycopg.connect(settings.data_plane.db_url) as conn:
+            _ = conn.execute("UPDATE agents_meta SET status=%s WHERE id=%s", (prior_status, peer))
         scratch_root("lifecycle").joinpath("peer_id").write_text(str(peer))
         chat_and_wait(sender, "relay a ping")
         _wait_for_model_calls(peer, 1, f"peer {peer} woken by the message")
@@ -90,7 +184,7 @@ def test_sdk_message_reaches_the_other_agents_model(spawned_agent: int, clean_re
         ) in _inbound(peer), _inbound(peer)
         assert f"sent-to {peer}" in _tool_text(model_inputs(sender)[1])
     finally:
-        _terminate(peer)
+        _release(peer)
 
 
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.lifecycle_effects:build_spawn")
@@ -113,42 +207,7 @@ def test_sdk_spawn_starts_a_child_that_runs_the_prompt(
         got.raise_for_status()
         assert got.json()["agent_id"] == child
     finally:
-        _terminate(child)
-
-
-@pytest.mark.scenario("tests.e2e.fakes.scenarios.lifecycle_effects:build_terminate")
-def test_external_terminate_stores_a_message_that_greets_the_revival(
-    spawned_agent: int, clean_record: None
-) -> None:
-    agent = spawned_agent
-    chat_and_wait(agent, "hello")
-    gateway_post(
-        f"{GATEWAY_URL}/api/agents/{agent}/terminate",
-        json={"message": world.TERMINATE_NOTE},
-        timeout=10.0,
-    ).raise_for_status()
-    wait_for_status(agent, "terminated")
-    assert any(k == "terminate" and s == "user" for k, s, _ in _inbound(agent)), _inbound(agent)
-    assert len(model_inputs(agent)) == 1
-
-    chat_and_wait(agent, "are you back")
-    revived = model_inputs(agent)[1]
-    assert world.TERMINATE_NOTE in _human_text(revived), (
-        f"terminate message not delivered to the revived agent: {_human_text(revived)[-600:]!r}"
-    )
-
-
-@pytest.mark.scenario("tests.e2e.fakes.scenarios.lifecycle_effects:build_cancel")
-def test_forced_terminate_kills_a_running_exec_and_its_process(
-    spawned_agent: int, clean_record: None
-) -> None:
-    agent = spawned_agent
-    _start_long_exec(agent)
-    gateway_post(
-        f"{GATEWAY_URL}/api/agents/{agent}/terminate", json={"force": True}, timeout=10.0
-    ).raise_for_status()
-    wait_for_status(agent, "terminated", timeout=30.0)
-    _assert_exec_never_finishes()
+        _release(child)
 
 
 def _assert_exec_never_finishes() -> None:

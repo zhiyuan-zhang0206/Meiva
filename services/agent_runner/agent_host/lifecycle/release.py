@@ -16,13 +16,15 @@ from base.db.rows import IdRow
 from base.db.transaction import async_write_transaction
 from base.events.live.announce import publish_agent_updated
 from base.events.live.bus import EventBus
+from base.telemetry import emit_prepared
+from base.telemetry.audit_events import prepare_event_log, record_audit_async
 from ops.cluster_status import kill_agent_shells
 from ops.rpc_schemas import ReleaseAgentRequest, ReleaseAgentResponse
 
 
 @dataclass(frozen=True)
 class ReleaseTarget:
-    status: AgentStatus
+    status: str
     session_index: int
 
 
@@ -45,9 +47,7 @@ async def release_resources(
             target = await cur.fetchone()
         if target is None:
             raise AgentNotFound(f"agent {agent_id} is no longer on {machine}")
-        if target.status == AgentStatus.TERMINATED:
-            return ReleaseAgentResponse(status="terminated")
-        if target.status != AgentStatus.IDLING:
+        if AgentStatus(target.status) != AgentStatus.IDLING:
             raise RuntimeError(f"agent {agent_id} did not settle to idling")
         shells = await asyncio.to_thread(
             kill_agent_shells, agent_id, before_session_index=target.session_index, home=home
@@ -67,6 +67,11 @@ async def release_resources(
             )
             cancelled = sorted(row.id for row in await cur.fetchall())
         visibility_supported = None
+        if target.status == "terminated":
+            _ = await conn.execute(
+                "UPDATE agents_meta SET status = 'idling' WHERE id = %s", (agent_id,)
+            )
+            _ = await set_visibility_async(conn, agent_id, visible=False)
         if body.hide:
             changed = await set_visibility_async(conn, agent_id, visible=False)
             visibility_supported = changed is not None
@@ -88,6 +93,11 @@ async def release_resources(
                     Jsonb({"note_tag": NoteTag.LIFECYCLE_RELEASE.value, PASSIVE_INBOUND_KEY: True}),
                 ),
             )
+        released = await record_audit_async(
+            conn,
+            prepare_event_log(event_type="agent_release", agent_id=agent_id, source=body.source),
+        )
+    emit_prepared(released)
     await publish_agent_updated(bus, agent_id)
     return ReleaseAgentResponse(
         status="idling",

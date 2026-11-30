@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,11 +8,11 @@ from pathlib import Path
 import psycopg
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from psycopg_pool import ConnectionPool, PoolTimeout
+from psycopg_pool import ConnectionPool
 
 from base.agents.birth.harness import coerce_harness
 from base.agents.inbox.compact import insert_compact_request_inbound
-from base.agents.messages.inbound_provenance import is_human_message
+from base.agents.incarnation.visibility import normalize_legacy_status
 from base.agents.model.overlay_columns import split_overlay_columns
 from base.api_contracts.agent_contract import (
     AgentNotFound,
@@ -47,42 +46,9 @@ from ops.rpc_schemas import (
     ReleaseAgentResponse,
     RestartAgentRequest,
     RestartAgentResponse,
-    ResurrectAgentRequest,
-    ResurrectAgentResponse,
-    TerminateAgentRequest,
-    TerminateAgentResponse,
 )
 
 router = APIRouter()
-
-_log = logging.getLogger(__name__)
-
-
-@router.post(
-    "/api/agents/{agent_id}/terminate",
-    description="Terminate through the home runner's durable native control path.\n\nClaim returns to END and the host flushes before applying normal termination.\nAn optional message is recorded on the agent (queued as pending chat for\nlater resurrection and carried on the termination marker/audit without\ncausing another model turn) and included in the `agent_terminated` system\nnote delivered to the agent's nearest living birth ancestor (skipped only\nwhen the caller itself is that nearest living ancestor). Force returns\nenqueued while the exact original host settles its task and execution\nresources; acceptance and metadata status are not proof of completed exit.\n\nBoth paths forward to the home runner. A missing agent returns 404. Every\ntermination closes the agent's shell sessions on its home machine, silently;\n`shell_sessions` says whether that already happened (`now`, with the killed\nids) or happens right before a graceful termination applies (`at_exit`).\n\n`attached` reports the harness registration the agent's home machine held when the request was handled: the row the harness attachment proves against, carrying the controller pid and that row's expiry, or null when there is none or it could not be read. Also advisory — a controller still driving the agent never blocks the terminate, and the caller decides what the fact means.",
-)
-async def post_agent_terminate(
-    agent_id: int,
-    request: Request,
-    body: TerminateAgentRequest = Body(default_factory=TerminateAgentRequest),  # noqa: B008
-) -> TerminateAgentResponse:
-
-    state = gateway_state(request)
-    pool = state.db_pool
-    forwarded = await forward_to_home_machine(
-        agent_id,
-        f"/api/agents/{agent_id}/terminate",
-        body.model_dump(),
-        db=state.db,
-        pool=pool,
-        config=state.gateway_config,
-        rpc=gateway_rpc(request),
-    )
-    response = TerminateAgentResponse.model_validate(forwarded)
-    if response.shell_sessions is not None and response.shell_sessions.killed:
-        await _drop_killed_shell_ttls(pool, agent_id, response.shell_sessions.killed)
-    return response
 
 
 @router.post(
@@ -95,6 +61,7 @@ async def post_agent_release(
     body: ReleaseAgentRequest = Body(default_factory=ReleaseAgentRequest),  # noqa: B008
 ) -> ReleaseAgentResponse:
     state = gateway_state(request)
+    await asyncio.to_thread(_normalize_lifecycle_target, state.db_pool, agent_id)
     forwarded = await forward_to_home_machine(
         agent_id,
         f"/api/agents/{agent_id}/release",
@@ -104,31 +71,12 @@ async def post_agent_release(
         config=state.gateway_config,
         rpc=gateway_rpc(request),
     )
-    response = ReleaseAgentResponse.model_validate(forwarded)
-    if response.status == "terminated":
-        raise HTTPException(status_code=409, detail=f"agent {agent_id} is terminated")
-    return response
+    return ReleaseAgentResponse.model_validate(forwarded)
 
 
-async def _drop_killed_shell_ttls(pool: ConnectionPool, agent_id: int, killed: list[int]) -> None:
-
-    def _delete() -> None:
-        with write_transaction(pool) as conn:
-            conn.execute(
-                "DELETE FROM agent_shell_ttls WHERE agent_id = %s AND session_id = ANY(%s)",
-                (agent_id, killed),
-            )
-
-    try:
-        await asyncio.to_thread(_delete)
-    except (psycopg.Error, PoolTimeout) as exc:
-        _log.error(
-            "[lifecycle] TTL rows of agent %s's killed shell sessions %s were not dropped "
-            "(the TTL reaper retires them): %r",
-            agent_id,
-            killed,
-            exc,
-        )
+def _normalize_lifecycle_target(pool: ConnectionPool, agent_id: int) -> None:
+    with write_transaction(pool) as conn:
+        normalize_legacy_status(conn, agent_id)
 
 
 # meiva:note
@@ -146,33 +94,6 @@ class _RestartMetaRow:
     status: str
     harness: object
     machine: str
-
-
-@router.post(
-    "/api/agents/{agent_id}/resurrect",
-    description="Resurrect a terminated agent — UPDATE 'terminated' -> 'idling' +\nlaunch a fresh detached process attached to the same agent_id\n(LangGraph state preserved; the agent wakes and continues from its last\nturn).\n\nAn explicit operator can also resume a recovery-halted idling agent.\n\nUsed by the frontend resurrect button. A bare resurrect is a pure\nlifecycle event with no message — the agent just gets the \"you have been\nresurrected\" marker; the \"resurrect with prompt\" path carries a `prompt`\nthat is INSERTed as a chat inbound in the **same transaction** as the\nlifecycle 'resurrect' inbound. The detached session may be created before\ncommit, but its child blocks on the agent row and cannot claim or process\neither inbound early. `resurrected_by` defaults to\n\"user\" and is validated against the envelope source whitelist.\n\nPeer agents have no dedicated resurrect API — they `send_message`, and\nauto-resurrect (`deliver_chat_inbound`) wakes a terminated target. This\nendpoint covers the case auto-resurrect cannot: a resurrect with no\nmessage to deliver.\n\nAlways runs on the agent's home machine via its ops server\n(`forward_to_home_machine`) — that host starts the new process; launching\nanywhere else would start it on the wrong host.\n\n404: agent_id does not exist (AgentNotFound -> handler returns 404 + reason).\n`already_alive`: agent is running or already idling without an eligible explicit recovery.",
-)
-async def post_agent_resurrect(
-    agent_id: int,
-    request: Request,
-    body: ResurrectAgentRequest = Body(default_factory=ResurrectAgentRequest),  # noqa: B008
-) -> ResurrectAgentResponse:
-
-    payload = body.model_dump()
-    if body.prompt is not None and is_human_message(
-        body.resurrected_by, request_inbound_provenance(request)
-    ):
-        payload["human_prompt"] = True
-    forwarded = await forward_to_home_machine(
-        agent_id,
-        f"/api/agents/{agent_id}/resurrect-explicit",
-        payload,
-        db=gateway_state(request).db,
-        pool=gateway_state(request).db_pool,
-        config=gateway_state(request).gateway_config,
-        rpc=gateway_rpc(request),
-    )
-    return ResurrectAgentResponse.model_validate(forwarded)
 
 
 def _resolve_restart_target_harness(
@@ -211,20 +132,14 @@ def _verify_restart_preconditions(
     at_turn_end: bool,
 ) -> None:
     _ = (conn, agent_id)
-    if at_turn_end:
-        if status not in ("running", "idling"):
-            raise HTTPException(
-                status_code=409,
-                detail=f"Cannot queue a restart for agent in status '{status}'; "
-                "it must be running or idling",
-            )
-        return
     if (
-        target_harness != current_harness or current_harness is not Harness.MEIVA
-    ) and status not in ("idling", "terminated"):
+        not at_turn_end
+        and (target_harness != current_harness or current_harness is not Harness.MEIVA)
+        and AgentStatus(status) == AgentStatus.RUNNING
+    ):
         raise HTTPException(
             status_code=409,
-            detail=f"Cannot restart agent in status '{status}'; must be idling or terminated",
+            detail=f"Cannot restart a running {current_harness.value} agent",
         )
 
 
@@ -354,7 +269,7 @@ def _validate_restart_model_blocking(
 @router.post(
     "/api/agents/{agent_id}/restart",
     response_model=RestartAgentResponse,
-    description="Enqueue restart or harness switch on the agent's home runner.\n\nRestart requires a non-empty message. For native meiva agents while alive,\nthe current turn reaches claim, returns normally and flushes its checkpoint.\nFor harness switching, external harnesses, or terminated agents, an exact\n4-step transition sequence settles, drops, updates harness, and resurrects.\n\nWith `at_turn_end` (the agent's own restart, `source` must be `agent:<id>`), the\nsame validation runs and the restart is recorded as a pending command that the\nhost applies when the running turn ends, on any harness, so a running agent is\naccepted.",
+    description="Enqueue restart or harness switch on the agent's home runner.\n\nRestart requires a non-empty message. The host applies the restart at the turn boundary. An idle agent wakes to\napply the command, including a requested harness switch.\n\nWith `at_turn_end` (the agent's own restart, `source` must be `agent:<id>`), the\nsame validation runs and the restart is recorded as a pending command that the\nhost applies when the running turn ends, on any harness, so a running agent is\naccepted.",
 )
 async def post_agent_restart(
     agent_id: int,
@@ -448,6 +363,7 @@ async def _restart_request(
         )
         return JSONResponse(receipt)
 
+    await asyncio.to_thread(_normalize_lifecycle_target, state.db_pool, agent_id)
     forwarded = await forward_to_home_machine(
         agent_id,
         f"/api/agents/{agent_id}/" + ("restart-scheduled" if scheduled else "restart"),
@@ -486,8 +402,6 @@ async def post_agent_interrupt(
         message=body.message,
         source=body.source,
         provenance=request_inbound_provenance(request),
-        local_machine=state.machine.name(),
-        rpc=gateway_rpc(request),
     )
     if not delivery.running:
         return InterruptAgentResponse(status=InterruptResult.NOT_RUNNING)
@@ -507,7 +421,7 @@ async def post_agent_interrupt(
 
 @router.post(
     "/api/agents/{agent_id}/compact",
-    description="Ask the agent to compact its history at its next turn.\n\nInserts a `compact_request` inbound and wakes the host; the agent summarizes and\nreplaces its history when it next claims input. The response says the request\nis durable, not that the summary was applied. A terminated agent returns 409.",
+    description="Ask the agent to compact its history at its next turn.\n\nInserts a `compact_request` inbound and wakes the host; the agent summarizes and\nreplaces its history when it next claims input. The response says the request\nis durable, not that the summary was applied.",
 )
 async def post_agent_compact(agent_id: int, request: Request) -> CompactAgentResponse:
 
@@ -541,8 +455,7 @@ def _request_compaction_blocking(
                     f"the external CLI owns its own context window."
                 ),
             )
-        if row.status == AgentStatus.TERMINATED:
-            raise HTTPException(status_code=409, detail=f"agent {agent_id} is terminated")
+        normalize_legacy_status(conn, agent_id)
         inbound_id = insert_compact_request_inbound(conn, agent_id, database=db, bus=bus)
     return CompactAgentResponse(inbound_id=inbound_id)
 

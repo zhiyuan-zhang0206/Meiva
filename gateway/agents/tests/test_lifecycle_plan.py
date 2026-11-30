@@ -21,15 +21,15 @@ from gateway.agents.launch.lifecycle_plan import (
 
 def test_a_lifecycle_request_becomes_one_lifecycle_op() -> None:
     op = lifecycle_op(
-        "/api/agents/7/terminate",
-        {"force": True},
+        "/api/agents/7/restart",
+        {"message": "restart"},
         timeout_s=5.0,
         retries=1,
         idempotency_key="intent",
     )
     assert (op.kind, op.payload, op.timeout_s, op.retries, op.idempotency_key) == (
         "lifecycle",
-        {"path": "/api/agents/7/terminate", "body": {"force": True}},
+        {"path": "/api/agents/7/restart", "body": {"message": "restart"}},
         5.0,
         1,
         "intent",
@@ -37,10 +37,10 @@ def test_a_lifecycle_request_becomes_one_lifecycle_op() -> None:
 
 
 def test_the_op_owns_a_copy_of_the_request_body() -> None:
-    body: dict[str, object] = {"force": True}
+    body: dict[str, object] = {"message": "restart"}
     op = lifecycle_op("/p", body, timeout_s=1.0, retries=0, idempotency_key=None)
     body["force"] = False
-    assert op.payload["body"] == {"force": True}
+    assert op.payload["body"] == {"message": "restart"}
     assert op.idempotency_key is None
 
 

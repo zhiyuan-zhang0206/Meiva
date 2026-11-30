@@ -90,6 +90,7 @@ from window_records import (
 )
 
 from base.agents.history.checkpoint import CheckpointReadError, load_checkpoint_messages_full
+from base.agents.incarnation.lifecycle_commands import COMPLETED_TERMINATE
 from base.cluster.machine import GatewayAccess, gateway_api_base, gateway_auth_headers
 from base.host.net.resilience import ExponentialBackoff, Policy, http_classifier, retry, retry_sleep
 from base.telemetry.audit_events import SkillInvokedPayload
@@ -279,6 +280,8 @@ class _AgentMetaRow:
     spawner: str
     status: str
     last_message_text: str | None
+    completed_terminate_in_window: bool
+    legacy_terminate_without_admission: bool
 
 
 # meiva:note
@@ -363,14 +366,41 @@ def _inbounds_by_agent(
     }
 
 
-def _meta_by_agent(conn: psycopg.Connection, ids: list[int]) -> dict[int, AgentMeta]:
+def _meta_by_agent(
+    conn: psycopg.Connection,
+    ids: list[int],
+    window: Window | None = None,
+) -> dict[int, AgentMeta]:
     with conn.cursor(row_factory=class_row(_AgentMetaRow)) as cur:
         cur.execute(
-            "SELECT id, spawner, status, last_message_text FROM agents_meta WHERE id = ANY(%s)",
-            [ids],
+            "SELECT m.id, m.spawner, m.status, m.last_message_text, "  # noqa: S608
+            "EXISTS (SELECT 1 FROM inbound_messages t WHERE t.agent_id = m.id "
+            f"AND {COMPLETED_TERMINATE} "
+            "AND COALESCE(t.claimed_at, t.created_at) >= "
+            "    GREATEST(m.last_admission_at, %(start)s::timestamptz) "
+            "AND COALESCE(t.claimed_at, t.created_at) <= %(end)s::timestamptz) "
+            "OR (m.termination_source IS NOT DISTINCT FROM 'user' AND EXISTS ("
+            "SELECT 1 FROM audit_events a WHERE a.agent_id = m.id AND a.event_name = 'terminate' "
+            "AND a.attributes->>'inbound_id' IS NULL "
+            "AND a.ts >= GREATEST(m.last_admission_at, %(start)s::timestamptz) "
+            "AND a.ts <= %(end)s::timestamptz)) AS completed_terminate_in_window, "
+            "(m.termination_source IS NOT DISTINCT FROM 'user' AND m.last_admission_at IS NULL) "
+            "AS legacy_terminate_without_admission "
+            "FROM agents_meta m WHERE m.id = ANY(%(ids)s)",
+            {
+                "ids": ids,
+                "start": window.start if window else None,
+                "end": window.end if window else None,
+            },
         )
         return {
-            row.id: AgentMeta(row.spawner, row.status, row.last_message_text)
+            row.id: AgentMeta(
+                row.spawner,
+                row.status,
+                row.last_message_text,
+                row.completed_terminate_in_window,
+                row.legacy_terminate_without_admission,
+            )
             for row in cur.fetchall()
         }
 
@@ -454,7 +484,7 @@ def collect_with_counts(
     ids = sorted(events)
     with database.connect() as conn:
         inbounds = _inbounds_by_agent(conn, ids, window.start, window.end)
-        meta = _meta_by_agent(conn, ids)
+        meta = _meta_by_agent(conn, ids, window)
         test_ids: set[int] = set() if include_test else _test_label_ids(conn, ids)
     selection = select_agents(ids, meta.keys(), test_ids)
     rows = WindowRows(
@@ -498,7 +528,7 @@ def collect_one(
     )
     with database.connect() as conn:
         inbounds = _inbounds_by_agent(conn, [agent_id], window.start, window.end).get(agent_id, [])
-        meta = _meta_by_agent(conn, [agent_id]).get(agent_id)
+        meta = _meta_by_agent(conn, [agent_id], window).get(agent_id)
     if meta is None:
         raise ValueError(f"no agents_meta row for agent {agent_id}")
     record = annotated_record(

@@ -48,8 +48,8 @@ def pause_lines(name: str, reply: PauseReply) -> tuple[str, ...]:
     reason = f" — {reply.pause_reason}" if reply.pause_reason else ""
     return (
         f"{name}: PAUSED (since {reply.paused_at[:19]}){reason}",
-        f"  agents terminated via the machine's ops server: {reply.terminated_agents}; "
-        f"force-marked in DB (machine unreachable): {reply.force_marked_agents}",
+        f"  turns interrupted on the paused runner: {reply.terminated_agents}; "
+        f"turns fenced in the database (runner unreachable): {reply.force_marked_agents}",
         "  hidden from roster/probe/fan-out/spawn until resumed: "
         f"`meiva cluster resume {name}` (run on the gateway host)",
     )
@@ -77,7 +77,7 @@ def resume_lines(name: str, *, resumed: bool) -> tuple[str, ...]:
         "--mode smooth --timeout 300 --start-timeout 600 --no-message` ON THE GATEWAY HOST "
         "(its own service selection in place of "
         "--all-services) — its start leg rewrites pg_hba.conf and reloads the retained Postgres.\n"
-        "    3. Respawn the agents that lived on it (pause terminated them); "
+        "    3. Send work to the agents on the resumed machine; "
         "`meiva cluster status` / `meiva.agents.list_machines()` shows it again.",
     )
 

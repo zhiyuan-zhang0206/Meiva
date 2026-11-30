@@ -367,22 +367,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/agents/{agent_id}/terminate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["post_agent_terminate_api_agents__agent_id__terminate_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/agents/{agent_id}/release": {
         parameters: {
             query?: never;
@@ -393,22 +377,6 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["post_agent_release_api_agents__agent_id__release_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/agents/{agent_id}/resurrect": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["post_agent_resurrect_api_agents__agent_id__resurrect_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2465,7 +2433,7 @@ export interface components {
             permanent_reject_streak: number;
             last_permanent_reject_reason?: string | null;
         };
-        AgentStatus: "running" | "idling" | "terminated";
+        AgentStatus: "running" | "idling";
         AgentVisibilityPatch: {
             display_to_user: boolean;
         };
@@ -2891,11 +2859,6 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         Harness: "meiva" | "claude_code" | "codex" | "antigravity";
-        HarnessAttachment: {
-            agent_id: number;
-            controller_pid: number;
-            expires_at?: string | null;
-        };
         HarnessAvailability: {
             harness: components["schemas"]["Harness"];
             status: "available" | "unavailable" | "unknown";
@@ -3348,7 +3311,7 @@ export interface components {
             source: string;
         };
         ReleaseAgentResponse: {
-            status: "idling" | "terminated";
+            status: "idling";
             killed_shell_ids?: number[];
             cancelled_schedule_ids?: number[];
             visibility_supported?: boolean | null;
@@ -3404,15 +3367,7 @@ export interface components {
         RestartAgentResponse: {
             status: components["schemas"]["RestartResult"];
         };
-        RestartResult: "enqueued" | "already_terminated";
-        ResurrectAgentRequest: {
-            resurrected_by: string;
-            prompt?: string | null;
-        };
-        ResurrectAgentResponse: {
-            status: components["schemas"]["ResurrectResult"];
-        };
-        ResurrectResult: "spawned" | "already_alive";
+        RestartResult: "enqueued";
         RetainedTimelineResponse: {
             boundary_checkpoint_id: string | null;
             items: components["schemas"]["TimelineItem"][];
@@ -3763,11 +3718,6 @@ export interface components {
             uptime_seconds: number;
             expires_at?: string | null;
         };
-        ShellSessionKillTiming: "now" | "at_exit";
-        ShellSessionsKill: {
-            when: components["schemas"]["ShellSessionKillTiming"];
-            killed?: number[];
-        };
         ShellTaskDetail: {
             kind: "shell";
             task: components["schemas"]["BackgroundTask"];
@@ -3863,18 +3813,6 @@ export interface components {
             services: components["schemas"]["ServicesStatus"];
             cluster: components["schemas"]["ClusterPanel"];
         };
-        TerminateAgentRequest: {
-            force: boolean;
-            kill_all_shell_sessions: boolean;
-            source: string;
-            message?: string | null;
-        };
-        TerminateAgentResponse: {
-            status: components["schemas"]["TerminateResult"];
-            shell_sessions?: components["schemas"]["ShellSessionsKill"] | null;
-            attached?: components["schemas"]["HarnessAttachment"] | null;
-        };
-        TerminateResult: "enqueued" | "already_terminated";
         TextQuestion: {
             note_suggestion?: string | null;
             type: "text";
@@ -3985,7 +3923,7 @@ export interface components {
             from_machine: string;
             to_machine: string;
             status: "transferred";
-            agent_status: "idling" | "terminated";
+            agent_status: "idling";
             files_transferred: number;
             bytes_transferred: number;
             killed_shell_sessions?: number[];
@@ -4784,39 +4722,6 @@ export interface operations {
             };
         };
     };
-    post_agent_terminate_api_agents__agent_id__terminate_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                agent_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["TerminateAgentRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TerminateAgentResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     post_agent_release_api_agents__agent_id__release_post: {
         parameters: {
             query?: never;
@@ -4838,39 +4743,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReleaseAgentResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_agent_resurrect_api_agents__agent_id__resurrect_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                agent_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["ResurrectAgentRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ResurrectAgentResponse"];
                 };
             };
             422: {

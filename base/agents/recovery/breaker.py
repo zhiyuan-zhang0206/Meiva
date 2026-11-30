@@ -16,6 +16,7 @@ from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
+from base.agents.incarnation.lifecycle_commands import after_external_terminate
 from base.agents.incarnation.write_lease import runtime_write_is_current
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.harness_input_key import HANDBACK_COUNT_FIELD
@@ -207,10 +208,12 @@ PENDING_WAKE_RETRIES_HALT: LiteralString = (
     f"CASE WHEN {RECOVERY_BREAKER_CLEAR} OR EXISTS ("  # noqa: S608
     "SELECT 1 FROM inbound_messages m WHERE m.agent_id=agents_meta.id "
     "AND m.kind IN ('restart','terminate') "
-    f"AND (m.status='claimed' OR (m.status='pending' AND {OPERATOR_RECOVERY_SOURCE}))) THEN FALSE "
+    "AND (m.status='claimed' OR (m.status='pending' "
+    f"AND {OPERATOR_RECOVERY_SOURCE} AND {after_external_terminate('m')}))) THEN FALSE "
     f"WHEN agents_meta.last_permanent_reject_reason = '{HALT_REASON_PREPARATION_IMPORT}' THEN NULL "
     "WHEN EXISTS (SELECT 1 FROM inbound_messages m WHERE m.agent_id=agents_meta.id "
-    f"AND m.status='pending' AND m.kind='chat' AND {FRESH_RECOVERY_CHAT}) THEN TRUE END"
+    f"AND m.status='pending' AND m.kind='chat' AND {FRESH_RECOVERY_CHAT} "
+    f"AND {after_external_terminate('m')}) THEN TRUE END"
 )
 
 

@@ -55,5 +55,5 @@ def test_transfer_refuses_an_unsealed_external_fork(
     assert "seal and bind its provider clone" in response.json()["detail"]
     assert db_conn.execute(
         "SELECT machine, status FROM agents_meta WHERE id=%s", (child,)
-    ).fetchone() == ("runner-a", "terminated")
+    ).fetchone() == ("runner-a", "idling")
     assert not paths.workspace_path(two_runners.home_b, child).exists()

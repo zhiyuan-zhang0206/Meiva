@@ -17,7 +17,11 @@ from base.deploy.schema.forward_markers import (
 )
 from base.deploy.schema.migration_errors import MigrationError, MigrationFailed
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR
-from base.deploy.schema.migrations import apply_pending_migrations, check_schema_version
+from base.deploy.schema.migrations import (
+    applied_migration_names,
+    apply_pending_migrations,
+    check_schema_version,
+)
 from base.deploy.schema.tests.migration_support import SCHEMA_SQL, throwaway_database
 
 
@@ -129,3 +133,37 @@ def test_publication_expand_times_out_and_can_be_retried(db_url: str) -> None:
         assert migration.execute(
             "SELECT 1 FROM schema_migrations WHERE name=%s", (name,)
         ).fetchone() == (1,)
+
+
+def test_agent_status_normalization_is_optional_and_preserves_visibility(
+    db_conn: psycopg.Connection,
+) -> None:
+    markers = forward_by_name(FORWARD_MIGRATIONS)
+    marker = markers["20261201T000000_agent-status-normalization"]
+    (visibility_name,) = marker.dependencies
+    assert marker.compatible_release is None
+    _ = db_conn.execute("INSERT INTO agents (id) VALUES (96101), (96102), (96103)")
+    _ = db_conn.execute(
+        "INSERT INTO agents_meta (id, status) "
+        "VALUES (96101, 'terminated'), (96102, 'idling'), (96103, 'running')"
+    )
+    applied_before = applied_migration_names(db_conn)
+    _ = apply_pending_migrations(
+        db_conn,
+        machine_name=lambda: "test-runner",
+        migrations_dir=MIGRATIONS_DIR,
+        home=MIGRATIONS_DIR.parent,
+    )
+    assert applied_migration_names(db_conn) == applied_before
+    assert db_conn.execute("SELECT status FROM agents_meta WHERE id=96101").fetchone() == (
+        "terminated",
+    )
+    apply_forward_sql(
+        db_conn, markers[visibility_name], next(MIGRATIONS_DIR.rglob(f"{visibility_name}.sql"))
+    )
+    _ = db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = 96103")
+    apply_forward_sql(db_conn, marker, next(MIGRATIONS_DIR.rglob(f"{marker.name}.sql")))
+    check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)
+    assert db_conn.execute(
+        "SELECT status, display_to_user FROM agents_meta WHERE id BETWEEN 96101 AND 96103 ORDER BY id"
+    ).fetchall() == [("idling", False), ("idling", True), ("running", False)]

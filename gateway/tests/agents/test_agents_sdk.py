@@ -653,7 +653,7 @@ def test_server_provenance_and_transaction_rollback(
     )
 
 
-def test_human_resurrection_prompt_promotes(
+def test_human_chat_promotes_a_legacy_agent(
     expanded_visibility: None,
     db_conn: psycopg.Connection,
     sdk_via_gateway: TestClient,
@@ -666,9 +666,9 @@ def test_human_resurrection_prompt_promotes(
     )
     db_conn.commit()
     response = sdk_via_gateway.post(
-        f"/api/agents/{child}/resurrect", json={"prompt": "Read after resuming"}
+        f"/api/agents/{child}/messages", json={"content": "Read after resuming", "source": "user"}
     )
-    assert response.status_code == 200, response.text
-    assert response.json()["status"] == "spawned"
+    assert response.status_code == 201, response.text
+    assert response.json()["status"] == "idling"
     assert _visible(sdk_via_gateway, child)
     assert ("Read after resuming", "chat", "user") in inbound_rows(db_conn, child)

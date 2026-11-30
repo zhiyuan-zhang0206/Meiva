@@ -22,14 +22,16 @@ from base.lm.catalog import ModelCatalog
 from base.lm.harness.registry import FileSessionRegistry
 from base.packages.composer_commands import CommandCatalog
 from base.paths import harness_sessions_dir
+from gateway.agents.transfer.authority import Operation, reserve_operation
 from gateway.tests.transfer.codex_peer import record_path
-from gateway.tests.transfer.test_agent_transfer import TwoRunnerCluster
+from gateway.tests.transfer.test_agent_transfer import TwoRunnerCluster, seed_transfer_agent
 from gateway.tests.transfer.test_agent_transfer import two_runners as two_runners
 from gateway.tests.transfer.test_transfer_fences import (
     generation_path,
     request_transfer,
     seed_codex_agent,
 )
+from ops.rpc_schemas.transfer import TransferAgentRequest
 from services.agent_runner.agent_host.host import AgentHost
 from services.agent_runner.agent_host.tests.host_policy import (
     configured_machine,
@@ -109,6 +111,60 @@ def _host(
         home=home,
         runtime_owner=uuid4(),
     )
+
+
+@pytest.mark.asyncio
+async def test_source_admission_refuses_pending_work_during_transfer_reservation(
+    two_runners: TwoRunnerCluster,
+    db_conn: psycopg.Connection,
+    host_pools: HostPools,
+    database: Database,
+    event_bus: EventBus,
+    model_catalog: ModelCatalog,
+    tmp_path: Path,
+) -> None:
+    cluster = two_runners
+    agent_id = seed_transfer_agent(db_conn, with_settled_incarnation=False)
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id, kind, content, source) "
+        "VALUES (%s, 'chat', 'work already waiting on the source', 'user')",
+        (agent_id,),
+    )
+    db_conn.commit()
+    body = TransferAgentRequest(to_machine="runner-b", operation_key="source-reserved")
+    ticket = await asyncio.to_thread(
+        reserve_operation,
+        cluster.client.app.state.db_pool,
+        Operation.of("cluster:administrator", agent_id, body),
+        agent_id=agent_id,
+        transfer_id=uuid4().hex,
+        from_machine="runner-a",
+        to_machine="runner-b",
+        source_harness="meiva",
+    )
+    assert ticket.state == "PREPARED"
+    host = _host(
+        cluster.home_a,
+        "runner-a",
+        pools=host_pools,
+        database=database,
+        event_bus=event_bus,
+        catalog=model_catalog,
+        bin_dir=tmp_path,
+    )
+    try:
+        await host.run_turn(agent_id)
+        assert host.stats.turns_started == 0
+        assert db_conn.execute(
+            "SELECT status, runtime_owner, last_admission_at FROM agents_meta WHERE id=%s",
+            (agent_id,),
+        ).fetchone() == ("idling", None, None)
+        assert db_conn.execute(
+            "SELECT status FROM inbound_messages WHERE agent_id=%s",
+            (agent_id,),
+        ).fetchall() == [("pending",)]
+    finally:
+        await host.aclose()
 
 
 @pytest.mark.parametrize("fault", ["missing", "T1", "pending", "lock_held", "db_not_ready"])
@@ -204,7 +260,7 @@ def _assert_consumed_wake(
     assert admitted is not None and admitted[:3] == (transfer_id, owner, "idling")
     assert isinstance(admitted[3], UUID)
     assert conn.execute(
-        "SELECT status FROM inbound_messages WHERE agent_id=%s AND kind='resurrect' "
+        "SELECT status FROM inbound_messages WHERE agent_id=%s AND kind='chat' "
         "ORDER BY id DESC LIMIT 1",
         (agent_id,),
     ).fetchone() == ("done",)

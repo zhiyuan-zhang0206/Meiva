@@ -7,16 +7,13 @@ from pathlib import Path
 
 from psycopg import OperationalError
 
-from agent.ownership.corpse_reap import ReapedCorpse, reap_crash_corpses
 from agent.ownership.hosted import (
     LifecycleApplyAttempt,
     LifecycleKind,
     apply_hosted_lifecycle,
 )
 from base.agents.epochs.model import RecordExtentReader
-from base.agents.inbox.wake import publish_inbound_wake_async
 from base.agents.lifecycle import release_browser_pages
-from base.agents.messages.termination_notice import AncestorTerminationNotice
 from base.db.protocols import AsyncPool
 from base.db.transaction import async_write_transaction
 from base.events.live.announce import publish_agent_updated
@@ -91,22 +88,12 @@ async def finish_termination(
     shell_cutoff: int | None,
     *,
     home: Path,
-    ancestor_notification: AncestorTerminationNotice | None = None,
 ) -> None:
     failures: list[CleanupFailure] = []
     try:
         await publish_agent_updated(bus, agent_id)
     except BaseException as error:
         failures.append(CleanupFailure("publication", error))
-    if ancestor_notification is not None:
-        try:
-            await publish_inbound_wake_async(
-                bus,
-                ancestor_notification.ancestor_id,
-                str(ancestor_notification.inbound_id),
-            )
-        except BaseException as error:
-            failures.append(CleanupFailure("ancestor_wake", error))
     try:
         await release_browser_pages(agent_id, home=home)
     except BaseException as error:
@@ -166,7 +153,6 @@ async def apply_lifecycle_command(
             applied.agent_id,
             applied.shell_cutoff,
             home=home,
-            ancestor_notification=applied.ancestor_notification,
         )
     elif applied.switch is not None:
         try:
@@ -178,55 +164,3 @@ async def apply_lifecycle_command(
                 agent_id=applied.agent_id,
             )
     return applied.kind
-
-
-# meiva:note
-# Terminate this machine's crash corpses whose grace has elapsed, then refresh mounted frontends,
-# release each one's browser pages and close its shells. The durable flip already committed, so a
-# failed cleanup is logged and the next corpse still gets its own cleanup attempts.
-async def reap_and_announce_corpses(
-    pool: AsyncPool, machine: str, *, bus: EventBus, home: Path
-) -> list[ReapedCorpse]:
-    reaped = await reap_crash_corpses(pool, machine)
-    for corpse in reaped:
-        try:
-            await publish_agent_updated(bus, corpse.agent_id)
-        except Exception:
-            logger.exception(
-                "corpse reap lifecycle hint publish failed",
-                event="corpse_reaper_publish_failed",
-                agent_id=corpse.agent_id,
-            )
-        if corpse.ancestor_notification is not None:
-            try:
-                await publish_inbound_wake_async(
-                    bus,
-                    corpse.ancestor_notification.ancestor_id,
-                    str(corpse.ancestor_notification.inbound_id),
-                )
-            except Exception:
-                logger.exception(
-                    "corpse reap ancestor wake publish failed",
-                    agent_id=corpse.agent_id,
-                    ancestor_id=corpse.ancestor_notification.ancestor_id,
-                )
-        try:
-            await release_browser_pages(corpse.agent_id, home=home)
-        except Exception:
-            logger.exception(
-                "corpse reap browser release failed",
-                event="corpse_reaper_browser_release_failed",
-                agent_id=corpse.agent_id,
-            )
-        try:
-            await close_terminated_agent_shells(
-                pool, corpse.agent_id, corpse.shell_cutoff, home=home
-            )
-        except Exception:
-            logger.exception(
-                "corpse reap shell cleanup failed",
-                event="corpse_reaper_shell_cleanup_failed",
-                agent_id=corpse.agent_id,
-                cutoff=corpse.shell_cutoff,
-            )
-    return reaped

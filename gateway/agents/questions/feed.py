@@ -12,6 +12,7 @@ from psycopg import sql
 from psycopg.rows import class_row
 from psycopg_pool import ConnectionPool
 
+from base.agents.incarnation.visibility import agent_visibility_sql
 from base.agents.to_user.delivery.visibility import present_sql, reference_schema
 from gateway.agents.schemas import AttentionCounts, QuestionItem, QuestionsFeed
 from gateway.http.config import gateway_config, gateway_state
@@ -79,18 +80,21 @@ async def get_questions_feed(
 
 
 # meiva:note
-# Match the live sidebar for unread agents; open questions survive owner termination.
+# Match the visible sidebar for unread agents and count all open questions.
 def attention_counts(pool: ConnectionPool) -> AttentionCounts:
     with pool.connection() as conn, conn.cursor(row_factory=class_row(AttentionCounts)) as cur:
         cur.execute(
             sql.SQL(
-                "SELECT (SELECT COUNT(*) FROM agents_meta a WHERE a.status <> 'terminated' AND EXISTS ("
+                "SELECT (SELECT COUNT(*) FROM agents_meta a WHERE {} AND EXISTS ("
                 "SELECT 1 FROM agent_publications m WHERE m.agent_id = a.id "
                 "AND {} AND m.id > COALESCE(("
                 "SELECT seen_id FROM agent_publication_seen WHERE agent_id = a.id), 0))) AS unread_agents, "
                 "(SELECT COUNT(*) FROM agent_questions "
                 "WHERE resolved_at IS NULL AND question IS NOT NULL) AS open_questions"
-            ).format(present_sql("m", expanded=reference_schema(conn)))
+            ).format(
+                sql.SQL(agent_visibility_sql(conn)),
+                present_sql("m", expanded=reference_schema(conn)),
+            )
         )
         row = cur.fetchone()
         if row is None:

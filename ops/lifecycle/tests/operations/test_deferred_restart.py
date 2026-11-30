@@ -45,7 +45,6 @@ async def _restart(
         catalog=model_catalog,
         agent_host_port=8114,
         home=resolve_meiva_home(),
-        environ={},
     )
     return str(result.status)
 
@@ -157,7 +156,7 @@ async def test_a_second_request_while_one_waits_is_refused_and_names_the_first(
     assert len(_commands(db_conn, lifecycle_agent_id)) == 1
 
 
-async def test_a_terminated_agent_cannot_queue_a_restart(
+async def test_a_legacy_terminated_agent_can_queue_a_restart(
     lifecycle_agent_id: int,
     db_conn: psycopg.Connection,
     db_pool: ConnectionPool,
@@ -167,14 +166,16 @@ async def test_a_terminated_agent_cannot_queue_a_restart(
 ) -> None:
     _set(db_conn, lifecycle_agent_id, status="terminated", harness="codex")
 
-    with pytest.raises(ValueError, match="status 'terminated'"):
-        _ = await _restart(
-            lifecycle_agent_id,
-            {"message": "too late"},
-            database=database,
-            event_bus=event_bus,
-            db_pool=db_pool,
-            model_catalog=model_catalog,
-        )
+    result = await _restart(
+        lifecycle_agent_id,
+        {"message": "resume"},
+        database=database,
+        event_bus=event_bus,
+        db_pool=db_pool,
+        model_catalog=model_catalog,
+    )
 
-    assert _commands(db_conn, lifecycle_agent_id) == []
+    assert result == "enqueued"
+    assert _meta(db_conn, lifecycle_agent_id)[:2] == ("idling", "codex")
+    [(kind, source, content, state, _payload)] = _commands(db_conn, lifecycle_agent_id)
+    assert (kind, source, content, state) == ("restart", "self", "resume", "pending")

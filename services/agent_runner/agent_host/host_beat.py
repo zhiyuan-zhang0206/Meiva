@@ -40,7 +40,7 @@ host_log = logging.getLogger("services.agent_runner.agent_host.daemon")
 
 
 # meiva:note
-# Idle hosts still publish liveness; the same beat reaps corpses, so its step is the lattice beat.
+# Idle hosts still publish liveness; the same beat checks the control database, so its step is the lattice beat.
 LIVENESS_BEAT_STEP_S = AGENT_HOST_BEAT_INTERVAL_S
 BEAT_DB_TIMEOUT_S = 10.0
 # meiva:note
@@ -105,8 +105,7 @@ def _report_database_beat_failure(
     machine: str, failures: int, error: str, *, will_exit: bool
 ) -> None:
     logger.warning(
-        "the agent host's database beat failed {failures}/3 ({error}) — the beat reaps crash "
-        "corpses and renews host ownership, so a failing beat is the first warning before the "
+        "the agent host's database beat failed {failures}/3 ({error}) — the beat checks the control database, so a failing beat is the first warning before the "
         "host exits",
         event="host_database_beat_failed",
         machine=machine,
@@ -151,7 +150,7 @@ def _report_long_admission_waits(
 
 
 # meiva:note
-# Liveness and the corpse reaper, independent of the idle dispatcher.
+# Liveness and database health, independent of the idle dispatcher.
 # beat() precedes DB work — process health must not depend on the DB.
 async def beat_forever(
     liveness: Liveness,
@@ -170,7 +169,7 @@ async def beat_forever(
     while True:
         liveness.beat()
         try:
-            await asyncio.wait_for(host.reap_corpses(), timeout=beat_db_timeout_s)
+            await asyncio.wait_for(host.probe_database(), timeout=beat_db_timeout_s)
         except (TimeoutError, psycopg.OperationalError, PoolTimeout) as error:
             beat_failures += 1
             host_log.exception("[agent-host] database beat failed (%s/3)", beat_failures)

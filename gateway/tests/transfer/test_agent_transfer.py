@@ -203,7 +203,7 @@ def _assert_transferred_db_records(
         (agent_id,),
     ).fetchall()
     kinds = [row[0] for row in inbounds]
-    assert "resurrect" in kinds and "chat" in kinds
+    assert kinds == ["chat"]
     chat_inbound = [row for row in inbounds if row[0] == "chat"][-1]
     assert chat_inbound[1] == "user"
     assert "Cross-machine transfer from 'runner-a' to 'runner-b'" in chat_inbound[2]
@@ -268,7 +268,7 @@ def _assert_source_did_not_cut_over(
     meta = conn.execute(
         "SELECT machine, status FROM agents_meta WHERE id = %s", (agent_id,)
     ).fetchone()
-    assert meta == ("runner-a", "terminated")
+    assert meta == ("runner-a", "idling")
     ttls = conn.execute(
         "SELECT session_id FROM agent_shell_ttls WHERE agent_id = %s ORDER BY session_id",
         (agent_id,),
@@ -278,7 +278,7 @@ def _assert_source_did_not_cut_over(
     assert not paths.workspace_path(cluster.home_b, agent_id).exists()
 
 
-def test_transfer_idling_agent_moves_workspace_and_resurrects_on_target(
+def test_transfer_idling_agent_moves_workspace_and_queues_chat_on_target(
     two_runners: TwoRunnerCluster,
     db_conn: psycopg.Connection,
 ) -> None:
@@ -329,7 +329,7 @@ def test_transfer_idling_agent_moves_workspace_and_resurrects_on_target(
     )
 
 
-def test_transfer_terminated_agent_without_workspace_resurrects_on_target(
+def test_transfer_legacy_agent_without_workspace_queues_chat_on_target(
     two_runners: TwoRunnerCluster,
     db_conn: psycopg.Connection,
 ) -> None:
@@ -358,8 +358,7 @@ def test_transfer_terminated_agent_without_workspace_resurrects_on_target(
         (agent_id,),
     ).fetchall()
     kinds = [row[0] for row in inbounds]
-    assert "resurrect" in kinds
-    assert "chat" in kinds
+    assert kinds == ["chat"]
     chat_inbound = [row for row in inbounds if row[0] == "chat"][-1]
     assert "Cross-machine transfer from 'runner-a' to 'runner-b'" in chat_inbound[2]
 
@@ -561,7 +560,7 @@ def test_transfer_refuses_an_over_budget_workspace_and_reports_both_axes(
     meta_row = db_conn.execute(
         "SELECT machine, status FROM agents_meta WHERE id = %s", (agent_id,)
     ).fetchone()
-    assert meta_row == ("runner-a", "terminated")
+    assert meta_row == ("runner-a", "idling")
 
 
 @pytest.mark.parametrize("status", ["running", "idling", "terminated"])
@@ -652,7 +651,7 @@ def test_transfer_requires_a_caller_operation_key(
 
 
 @pytest.mark.parametrize("status", ["idling", "terminated"])
-def test_scheduled_restart_fire_wakes_target_with_restart_note(
+def test_scheduled_restart_fire_queues_target_restart(
     two_runners: TwoRunnerCluster,
     db_conn: psycopg.Connection,
     status: str,
@@ -673,7 +672,7 @@ def test_scheduled_restart_fire_wakes_target_with_restart_note(
         "SELECT status FROM agents_meta WHERE id=%s", (agent_id,)
     ).fetchone() == ("idling",)
     assert db_conn.execute(
-        "SELECT content FROM inbound_messages WHERE agent_id=%s AND kind='system_note' AND payload->>'note_tag'='lifecycle_restart'",
+        "SELECT content FROM inbound_messages WHERE agent_id=%s AND kind='restart'",
         (agent_id,),
     ).fetchall() == [("scheduled restart wake",)]
 
@@ -711,7 +710,7 @@ def test_scheduled_native_restart_claim_during_validation_notifies_both_actors(
             db_conn.commit()
         answer = future.result(timeout=15)
     assert answer.status_code >= 400, answer.text
-    assert "running" in answer.text
+    assert "must be idling" in answer.text
     db_conn.commit()
     assert db_conn.execute("SELECT status FROM agents_meta WHERE id=%s", (target,)).fetchone() == (
         "running",

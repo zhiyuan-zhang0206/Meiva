@@ -145,9 +145,11 @@ async def _drive_wakes(
         assert audit.calls == [], audit.calls
     with db.connect() as conn:
         rows = conn.execute(
-            "SELECT status FROM agents_meta WHERE id = ANY(%s) ORDER BY id", (agent_ids,)
+            "SELECT status, runtime_owner, runtime_generation "
+            "FROM agents_meta WHERE id = ANY(%s) ORDER BY id",
+            (agent_ids,),
         ).fetchall()
-        assert rows == [("terminated",)] * len(agent_ids), rows
+        assert rows == [("idling", None, None)] * len(agent_ids), rows
         statuses = conn.execute(
             "SELECT status FROM inbound_messages WHERE agent_id = ANY(%s) ORDER BY agent_id",
             (agent_ids,),

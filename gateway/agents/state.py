@@ -48,7 +48,7 @@ from gateway.agents.schemas import (
     TraceCheckpointMessagesResponse,
 )
 from gateway.agents.system_note import system_note_blocking as system_note_blocking
-from gateway.http.config import gateway_config, gateway_rpc, gateway_state
+from gateway.http.config import gateway_config, gateway_state
 from gateway.http.model_catalog import request_default_model, require_model_catalog
 from gateway.message_admission.harness import agent_harness
 from gateway.message_admission.quote_source import resolve_runtime_quote, validate_quote_source
@@ -139,7 +139,7 @@ def _completion_delivery_required(
 @router.post(
     "/api/agents/{agent_id}/messages",
     status_code=201,
-    description="Deliver a plain-text chat inbound to the specified agent.\n\n`content` is a non-empty plain string. File and image attachments are sent via\n`POST /api/keyed/v1/agents/{agent_id}/uploads`.\n\nAuto-resurrect in `deliver_chat_inbound` ensures the message always reaches\na live agent — the caller does not branch on status. An optional\n`Idempotency-Key` (always sent with `Idempotency-Scope: principal-v1`) is\nstored transactionally with the inbound; same-key retries return the same\n`inbound_id` and mismatched key reuse fails 409.\n\n404: agent_id does not exist (AgentNotFound -> handler returns 404 + reason).\n409: the key already identifies a different agent/body/source.\n413: message content exceeds the 1 MiB transport limit.\n422: invalid content or a key without the principal-v1 scope header.",
+    description="Deliver a plain-text chat inbound to the specified agent.\n\n`content` is a non-empty plain string. File and image attachments are sent via\n`POST /api/keyed/v1/agents/{agent_id}/uploads`.\n\nThe committed inbound wakes the agent on its home runner. An optional\n`Idempotency-Key` (always sent with `Idempotency-Scope: principal-v1`) is\nstored transactionally with the inbound; same-key retries return the same\n`inbound_id` and mismatched key reuse fails 409.\n\n404: agent_id does not exist (AgentNotFound -> handler returns 404 + reason).\n409: the key already identifies a different agent/body/source.\n413: message content exceeds the 1 MiB transport limit.\n422: invalid content or a key without the principal-v1 scope header.",
 )
 async def post_agent_message(
     agent_id: int,
@@ -176,8 +176,6 @@ async def post_agent_message(
                 content=body.content,
                 source=body.source,
                 payload=payload,
-                local_machine=gateway_state(request).machine.name(),
-                rpc=gateway_rpc(request),
             )
         except ClientMessageConflictError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -215,8 +213,6 @@ async def post_agent_message(
             payload=payload,
             client_message_id=idempotency_key,
             provenance=provenance,
-            local_machine=gateway_state(request).machine.name(),
-            rpc=gateway_rpc(request),
         )
     except ClientMessageConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -226,7 +222,7 @@ async def post_agent_message(
 @router.post(
     "/api/agents/{agent_id}/system-note",
     status_code=201,
-    description="Deliver a framework system note to the specified agent.\n\nThe note is queued as a kind='system_note' inbound; the agent's claim\nrenders it as a system note (system_marker, NoteTag `body.note_tag`) in\nits timeline — no Agent prefix, no peer timestamp — instead of peer chat.\n\n`body.resurrect` controls whether the gateway wakes a terminated recipient.\n\nA required Idempotency-Key names one logical note, including its\nresurrection policy. Replays return the original inbound id and repair\nits wake tail; changed requests conflict (409). The inbound remains kind='system_note'.\n\n404: agent_id does not exist. 413: content exceeds the 1 MiB transport\nlimit. 422: note_tag is not a NoteTag value, or source is not a legal\nenvelope source.",
+    description="Deliver a framework system note to the specified agent.\n\nThe note is queued as a kind='system_note' inbound; the agent's claim\nrenders it as a system note (system_marker, NoteTag `body.note_tag`) in\nits timeline — no Agent prefix, no peer timestamp — instead of peer chat.\n\n`body.resurrect` controls whether the gateway wakes an idle recipient.\n\nA required Idempotency-Key names one logical note, including its\nwake policy. Replays return the original inbound id and repair\nits wake tail; changed requests conflict (409). The inbound remains kind='system_note'.\n\n404: agent_id does not exist. 413: content exceeds the 1 MiB transport\nlimit. 422: note_tag is not a NoteTag value, or source is not a legal\nenvelope source.",
 )
 async def post_agent_system_note(
     agent_id: int,
@@ -273,18 +269,7 @@ async def post_agent_system_note(
     await _ops.publish_inbound_arrived(
         gateway_state(request).bus, agent_id, inbound_id, note_kind, body.source, body.content
     )
-    if body.resurrect:
-        status = await _ops.resurrect_if_terminated(
-            gateway_state(request).db,
-            gateway_state(request).bus,
-            agent_id,
-            trigger_inbound_id=inbound_id,
-            trigger_inbound_kind=note_kind,
-            local_machine=gateway_state(request).machine.name(),
-            rpc=gateway_rpc(request),
-        )
-    else:
-        status = await asyncio.to_thread(get_agent_status, gateway_state(request).db, agent_id)
+    status = await asyncio.to_thread(get_agent_status, gateway_state(request).db, agent_id)
     return AgentMessageEnqueued(status=status, inbound_id=inbound_id)
 
 
@@ -321,8 +306,6 @@ async def reconcile_agent_message(
             content=body.content,
             source=body.source,
             payload=payload,
-            local_machine=gateway_state(request).machine.name(),
-            rpc=gateway_rpc(request),
         )
     except ClientMessageConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

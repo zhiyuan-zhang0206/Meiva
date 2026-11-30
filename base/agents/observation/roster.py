@@ -16,7 +16,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, NonNegativeInt, TypeAdapter
 
-from base.agents.incarnation.visibility import has_visibility_column
+from base.agents.incarnation.visibility import agent_visibility_sql, has_visibility_column
 from base.agents.observation.activity import ShellCounts, activity_ctes
 from base.agents.observation.evidence import (
     AgentAvailability,
@@ -165,7 +165,7 @@ _SCHEDULE_COUNTS = sql.SQL("""
 # an absent source falls back to the triggering agent, matching the tree model.
 _LIVE_SQL = sql.SQL("""
     WITH RECURSIVE {activity}, selected AS MATERIALIZED (
-        SELECT id FROM agents_meta WHERE status <> 'terminated'
+        SELECT a.id FROM agents_meta a WHERE {visibility}
     ), {schedules}, lineage AS (
         SELECT a.id, a.spawner, a.fork_source_agent_id
         FROM agents_meta a JOIN selected s ON s.id = a.id
@@ -191,7 +191,7 @@ _LIVE_SQL = sql.SQL("""
 
 
 def live_sql(conn: psycopg.Connection) -> sql.Composed:
-    visibility = "a.display_to_user" if has_visibility_column(conn) else "TRUE"
+    visibility = agent_visibility_sql(conn)
     return _LIVE_SQL.format(
         columns=sql.SQL(_CARD_COLUMNS),
         source=sql.SQL(_CARD_FROM).format(
@@ -208,7 +208,7 @@ def live_sql(conn: psycopg.Connection) -> sql.Composed:
 # observation, availability) and are not card fields themselves. The SQL emits them as JSON, so
 # the timestamps arrive as ISO strings and are parsed here.
 class _CardFacts(BaseModel):
-    status: str
+    status: AgentStatus
     config_overlay: object
     birth_config: object
     machine_probe_at: datetime | None
@@ -317,16 +317,16 @@ def list_directory(
     """Read one bounded page; search matches a label substring or exact numeric ID."""
     if not 1 <= limit <= 200:
         raise ValueError("limit must be between 1 and 200")
+    visibility = agent_visibility_sql(conn)
     predicates = {
-        "live": sql.SQL("a.status <> 'terminated'"),
-        "terminated": sql.SQL("a.status = 'terminated'"),
+        "live": sql.SQL("true"),
+        "terminated": sql.SQL("NOT ") + sql.SQL(visibility),
         "all": sql.SQL("true"),
     }
     conditions = [predicates[scope]]
-    visibility = "a.display_to_user" if has_visibility_column(conn) else "TRUE"
     params: list[int | str | bool | Jsonb | None] = [Jsonb(shell_counts or {})]
     if display_to_user is not None:
-        conditions.append(sql.SQL(f"{visibility} = %s"))
+        conditions.append(sql.SQL("{} = %s").format(sql.SQL(visibility)))
         params.append(display_to_user)
     if before_id is not None:
         conditions.append(sql.SQL("a.id < %s"))
@@ -403,7 +403,7 @@ def read_meiva_workers(
         SELECT * FROM children WHERE active
         UNION ALL SELECT * FROM recent_idle
         ORDER BY active DESC, last_active_at DESC, id DESC
-    """).format(activity=activity_ctes(sql.SQL("a.display_to_user")))
+    """).format(activity=activity_ctes(sql.SQL(agent_visibility_sql(conn))))
     return query_all(
         conn, MeivaWorker, statement, (Jsonb(shell_counts), agent_id, recent_idle_limit)
     )

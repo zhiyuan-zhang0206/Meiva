@@ -119,6 +119,10 @@ EVENTS: dict[str, EventSpec] = {
     "terminate": audit_event(
         "terminate", "agent terminated", site="base/agents/inbox/insert.py:46 same as above"
     ),
+    "agent_release": audit_event(
+        "agent_release",
+        "agent resources released by explicit operator action",
+    ),
     "restart": audit_event("restart", "agent restart initiated"),
     "interrupt": audit_event(
         "interrupt",

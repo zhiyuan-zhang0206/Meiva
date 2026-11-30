@@ -265,7 +265,7 @@ def test_a_request_that_fails_the_usual_validation_is_refused_at_once_and_record
     assert _harness(db_conn, agent_id) == "codex"
 
 
-def test_a_terminated_agent_cannot_queue_a_restart(
+def test_a_legacy_agent_can_queue_a_restart(
     _local_machine: MachineIdentityReader,
     gateway_local_runner: RunnerOps,
     db_conn: psycopg.Connection,
@@ -284,11 +284,15 @@ def test_a_terminated_agent_cannot_queue_a_restart(
         ).json()["id"]
         _set_status(db_conn, agent_id, "terminated")
 
-        refused = client.post(f"/api/agents/{agent_id}/restart", json=_own(agent_id))
+        accepted = client.post(f"/api/agents/{agent_id}/restart", json=_own(agent_id))
 
-    assert refused.status_code == 409
-    assert "running or idling" in refused.json()["detail"]
-    assert _commands(db_conn, agent_id) == []
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json() == {"status": "enqueued"}
+    assert len(_commands(db_conn, agent_id)) == 1
+    assert db_conn.execute(
+        "SELECT status FROM agents_meta WHERE id=%s",
+        (agent_id,),
+    ).fetchone() == ("idling",)
 
 
 @pytest.mark.parametrize("status", ["running", "idling", "terminated"])

@@ -1,4 +1,0 @@
-exports = ["resurrection_support.py"]
-
-[uses]
-"test_resurrection_admission.py" = ["resurrection_support.py"]

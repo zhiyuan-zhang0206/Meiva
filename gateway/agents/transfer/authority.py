@@ -6,6 +6,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 
+from base.agents.incarnation.visibility import normalize_legacy_status
 from base.db.transaction import ConnectionSource, write_transaction
 from ops.agent_transfer import WorkspaceTransferConflictError
 from ops.agent_transfer.results import (
@@ -66,6 +67,7 @@ def reserve_operation(
             current = read_result(conn, placement.workspace_generation)
             if current is None or not current.launched:
                 raise WorkspaceTransferConflictError("Agent's current transfer is still recovering")
+        _ = normalize_legacy_status(conn, agent_id)
         conn.execute(
             "INSERT INTO runtime_transfer_results (transfer_id, principal, operation_key, "
             "request_digest, agent_id, from_machine, to_machine, source_harness, source_revision, "
@@ -82,7 +84,7 @@ def reserve_operation(
                 source_harness,
                 placement.transfer_revision,
                 placement.workspace_generation,
-                placement.status == "idling",
+                True,
             ),
         )
         if result := find_operation(conn, operation.principal, operation.key, operation.digest):

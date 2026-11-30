@@ -87,7 +87,7 @@ class SystemNoteIn(BaseModel):
     as chat messages (system / agent:N / user / ...), defaulting to 'system';
     it is recorded for audit but the note itself renders without a sender
     prefix. `note_tag` identifies the timeline marker and must be a NoteTag
-    value. `resurrect` controls whether a terminated recipient wakes.
+    value. `resurrect` controls whether delivery wakes an idle recipient.
     """
 
     content: str = Field(min_length=1)

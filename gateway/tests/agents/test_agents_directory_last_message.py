@@ -73,7 +73,7 @@ class TestList:
         assert by_id[b_id]["label"] is None
 
     @pytest.mark.usefixtures("gateway_local_runner")
-    def test_get_agents_scopes_live_and_terminated_in_the_database_contract(
+    def test_directory_normalizes_legacy_rows_and_keeps_archive_filter(
         self,
         db_conn: psycopg.Connection,
     ) -> None:
@@ -97,8 +97,10 @@ class TestList:
         for row in default_rows + live_rows:
             row["availability"].pop("observed_at")
         assert default_rows == live_rows
-        assert [row["agent_id"] for row in live_rows] == [live_id]
+        assert {row["agent_id"] for row in live_rows} == {live_id, terminated_id}
+        assert {row["status"] for row in live_rows} == {"idling"}
         assert [row["agent_id"] for row in terminated_rows] == [terminated_id]
+        assert terminated_rows[0]["status"] == "idling"
 
     def test_get_agents_rejects_unknown_scope(self) -> None:
         with gateway_test_client() as client:

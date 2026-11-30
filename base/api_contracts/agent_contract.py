@@ -35,7 +35,13 @@ from typing import ClassVar, Literal, Protocol
 class AgentStatus(StrEnum):
     RUNNING = "running"
     IDLING = "idling"
-    TERMINATED = "terminated"
+
+    @classmethod
+    def _missing_(cls, value: object) -> AgentStatus | None:
+        # Existing databases and mixed-version runners can still report this value.
+        if value == "terminated":
+            return cls.IDLING
+        return None
 
 
 class DefaultModelSource(StrEnum):
@@ -252,11 +258,6 @@ class TerminationSource(StrEnum):
     INTEGRITY = "integrity"
 
 
-class TerminateResult(StrEnum):
-    ENQUEUED = "enqueued"
-    ALREADY_TERMINATED = "already_terminated"
-
-
 class ShellKillMode(StrEnum):
     """The home runner's verdict for killing one agent-owned shell session."""
 
@@ -264,26 +265,13 @@ class ShellKillMode(StrEnum):
     ABSENT = "absent"
 
 
-class ShellSessionKillTiming(StrEnum):
-    """When a terminate request applies its shell-session cleanup."""
-
-    NOW = "now"
-    AT_EXIT = "at_exit"
-
-
 class RestartResult(StrEnum):
     ENQUEUED = "enqueued"
-    ALREADY_TERMINATED = "already_terminated"
 
 
 class InterruptResult(StrEnum):
     INTERRUPTED = "interrupted"
     NOT_RUNNING = "not_running"
-
-
-class ResurrectResult(StrEnum):
-    SPAWNED = "spawned"
-    ALREADY_ALIVE = "already_alive"
 
 
 class ErrorReason(StrEnum):
@@ -294,12 +282,6 @@ class ErrorReason(StrEnum):
     raise to the caller. New wire errors must simultaneously add an
     enum value + an MeivaAgentError subclass.
 
-    **Not all ResurrectError / ForkError subclasses go on the wire** —
-    `ResurrectAlreadyAlive` is caught locally by the resurrect
-    endpoint and turned into an idempotent 200 + `status='already_alive'`;
-    the SDK returns `ResurrectResult.ALREADY_ALIVE` from that status string
-    (it never raises the exception) and does not take the reason channel.
-    So it is not an MeivaAgentError subclass and is not in this enum.
     """
 
     AGENT_NOT_FOUND = "agent_not_found"
@@ -325,10 +307,7 @@ class MeivaAgentError(Exception):
     reconstruct.
 
     Concrete subclasses must set `reason: ClassVar[ErrorReason]` +
-    `http_status: ClassVar[int]`. Marker parent classes like
-    `ResurrectError` / `ForkError` are not subclasses — they mark
-    catch groups and do not carry wire fields (concrete subclasses use
-    multiple inheritance to inherit marker + MeivaAgentError together).
+    `http_status: ClassVar[int]`. The `ForkError` marker supports catching fork failures as a group.
 
     `__init_subclass__` enforces ClassVars at class-declaration time; the
     literal `EXCEPTION_BY_REASON` table at the module end lists every
@@ -357,14 +336,6 @@ class MeivaAgentError(Exception):
             )
 
 
-# Wire note: AgentNotFound is wire-encoded and re-exported as `meiva.agents.AgentNotFound`.
-# ResurrectAlreadyAlive is NOT wire-encoded — the resurrect endpoint locally turns
-# it into an idempotent 200 status='already_alive'. The dedicated resurrect endpoint
-# (POST /api/agents/{id}/resurrect) is retained — the frontend button + SDK use it;
-# auto-resurrect in the chat-delivery path additionally covers the "no message" case.
-class ResurrectError(Exception): ...
-
-
 class ForkError(Exception):
     """Marker parent class for exceptions `spawn(fork_from=...)` may
     raise — for broad catch.
@@ -377,16 +348,9 @@ class ForkError(Exception):
     """
 
 
-class AgentNotFound(ResurrectError, MeivaAgentError):  # noqa: N818 — style consistent with FileNotFoundError
+class AgentNotFound(MeivaAgentError):  # noqa: N818 — style consistent with FileNotFoundError
     reason = ErrorReason.AGENT_NOT_FOUND
     http_status = 404
-
-
-# Not an MeivaAgentError subclass — the resurrect endpoint catches locally and
-# returns 200 {"status":"already_alive"} (idempotent UX); the SDK client maps
-# that string to ResurrectResult.ALREADY_ALIVE (it never raises this exception),
-# so the path never takes the wire reason / handler.
-class ResurrectAlreadyAlive(ResurrectError): ...  # noqa: N818
 
 
 class ForkSourceEmpty(ForkError, MeivaAgentError):  # noqa: N818 — style consistent with ENOENT

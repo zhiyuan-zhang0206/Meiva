@@ -35,8 +35,7 @@ _TOOL_DESCRIPTIONS: dict[str, str] = {
         The message is queued and picked up when the agent finishes its
         current step, so this returns before the agent has read it; it does
         not return the agent's reply. Read the reply with `get_messages`.
-        Messaging an agent that has already terminated brings it back with its
-        history intact.
+        Messaging an idle agent wakes it with its history intact.
 
         `source` declares who the message is from and is passed to the API
         unchanged, which validates it (see the legal sources in
@@ -55,22 +54,6 @@ _TOOL_DESCRIPTIONS: dict[str, str] = {
         omitted), oldest first, as the raw LangChain message dumps (`type`,
         `content`, `tool_calls`, ...). `msg_count` is the full history length
         and `has_more` says whether older messages exist.
-        """,
-    "terminate_agent": """DESTRUCTIVE. End an agent: it stops working and its process exits.
-
-        The agent finishes its current step first, so work in flight is not
-        cut off mid-way. `force=True` requests interruption instead; an
-        `enqueued` result means accepted, not that the agent or its owned work
-        has exited. Use force only when a clean stop cannot progress.
-
-        The agent's history survives either way, and `send_message` revives
-        it, so this is reversible; it is destructive in that it stops running
-        work. `message` is saved for that later revival
-        and appears in a system note to the nearest living birth ancestor unless
-        that ancestor is the caller. The result also reports `attached`, the harness registration its home machine held when the
-        call ran (the controller pid and that row's expiry; null when there is
-        none). `attached` is advisory: an agent somebody is still driving is
-        terminated all the same.
         """,
     "cluster_status": """Report the health of the Meiva cluster itself — which host answered,
         what it is capable of running, and whether it is paused.
@@ -91,7 +74,7 @@ _SERVER_INSTRUCTIONS = (
     "The normal loop: `spawn_agent_guarded_v1` with a goal and a caller key,\n"
     "then `get_agent` / `get_messages` to watch it work. Creation returns before\n"
     "the agent has done anything. Use\n"
-    "`send_message` to steer or answer it, `terminate_agent` when it is done. Because\n"
+    "`send_message` to steer or answer it. Because\n"
     "agents work asynchronously, a transcript read right after a spawn is usually\n"
     "still empty; poll rather than assume failure.\n"
     "\n"

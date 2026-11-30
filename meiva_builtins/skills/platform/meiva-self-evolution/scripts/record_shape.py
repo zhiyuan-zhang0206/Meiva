@@ -42,6 +42,7 @@ class Evidence(TypedDict):
     prompt_source: str
     final_output_chars: int
     terminal_status: str | None
+    episode_closed: NotRequired[bool]
     inbound_total: int
     inbound_claimed: int
     exec_ok: int

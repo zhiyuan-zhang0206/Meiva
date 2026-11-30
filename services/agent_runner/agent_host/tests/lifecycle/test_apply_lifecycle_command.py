@@ -34,7 +34,6 @@ from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.paths import chrome_mcp_socket, meiva_home
 from services.agent_runner.agent_host.lifecycle.shells import (
     apply_lifecycle_command,
-    reap_and_announce_corpses,
 )
 
 
@@ -200,7 +199,7 @@ async def test_a_publication_failure_still_releases_pages_and_attempts_shell_rec
     assert len(_unavailable_shell_cleanup_failures(loguru_records, owner.agent_id)) == 1
     assert db_conn.execute(
         "SELECT status FROM agents_meta WHERE id=%s", (owner.agent_id,)
-    ).fetchone() == ("terminated",)
+    ).fetchone() == ("idling",)
 
 
 # meiva:note
@@ -339,71 +338,6 @@ async def test_a_cancelled_browser_release_still_attempts_shell_recovery_and_rai
         assert caught.value is publication
         assert [note.split(":")[0] for note in notes] == ["Post-commit browser cleanup also failed"]
         assert [m for m in loguru_records.messages("ERROR") if "browser cleanup also failed" in m]
-
-
-async def test_a_reaped_corpse_is_announced_and_its_pages_released_with_shell_ttls_retained(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    event_bus: EventBus,
-    bus_tap: BusTap,
-    loguru_records: LogRecords,
-    *,
-    database_gate: ProcessDbGate,
-) -> None:
-    agent_id = agent_row(db_conn)
-    owner = await admit_owner(aops_pool, agent_id, database_gate=database_gate)
-    db_conn.execute(
-        "UPDATE agents_meta SET status='idling', runtime_generation=NULL, runtime_owner=NULL, "
-        "last_turn_fatal_at = now() - interval '1 hour', session_index=1 WHERE id=%s",
-        (owner.agent_id,),
-    )
-    db_conn.execute(
-        "INSERT INTO agent_shell_ttls (agent_id, session_id, expires_at) "
-        "VALUES (%s, 0, now() + interval '1 hour')",
-        (owner.agent_id,),
-    )
-    db_conn.commit()
-    await bus_tap.agent_updated_ids()
-
-    reaped = await reap_and_announce_corpses(
-        aops_pool, "claim-test", bus=event_bus, home=meiva_home()
-    )
-
-    assert [corpse.agent_id for corpse in reaped] == [agent_id]
-    assert await bus_tap.agent_updated_ids() == [agent_id]
-    assert len(_browser_release_attempts(loguru_records, agent_id)) == 1
-    assert len(_unavailable_shell_cleanup_failures(loguru_records, agent_id)) == 1
-    assert db_conn.execute(
-        "SELECT count(*) FROM agent_shell_ttls WHERE agent_id = %s", (agent_id,)
-    ).fetchone() == (1,)
-
-
-async def test_a_publication_defect_does_not_stop_the_next_corpse_from_being_released(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    loguru_records: LogRecords,
-) -> None:
-    corpses = [agent_row(db_conn), agent_row(db_conn)]
-    db_conn.execute(
-        "UPDATE agents_meta SET status='idling', last_turn_fatal_at = now() - interval '1 hour' "
-        "WHERE id = ANY(%s)",
-        (corpses,),
-    )
-    db_conn.commit()
-
-    reaped = await reap_and_announce_corpses(
-        aops_pool,
-        "claim-test",
-        bus=PublicationDefectBus(RuntimeError("unknown bus defect")),
-        home=meiva_home(),
-    )
-
-    assert sorted(corpse.agent_id for corpse in reaped) == sorted(corpses)
-    assert [
-        r["extra"]["agent_id"] for r in loguru_records.events("corpse_reaper_publish_failed")
-    ] == [corpse.agent_id for corpse in reaped]
-    for corpse in reaped:
-        assert len(_browser_release_attempts(loguru_records, corpse.agent_id)) == 1
 
 
 # meiva:note

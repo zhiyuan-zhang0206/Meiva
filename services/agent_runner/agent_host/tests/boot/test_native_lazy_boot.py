@@ -59,7 +59,7 @@ def test_host_boot_and_external_setup_leave_native_graph_alone(unit_home: Path, 
 
 
 @pytest.mark.parametrize("warm", [False, True], ids=["cold", "native-warm"])
-def test_host_settles_external_inbox_wakes_without_graph_access(
+def test_host_settles_legacy_external_commands_without_graph_access(
     unit_home: Path, warm: bool, db_conn: psycopg.Connection, db_url: str, redis_url: str
 ) -> None:
     machine = "graph-free-host"

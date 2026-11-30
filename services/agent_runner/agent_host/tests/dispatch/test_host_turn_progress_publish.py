@@ -123,7 +123,7 @@ async def test_agent_host_progress_publish_failure_is_warning_with_traceback(
     assert records[0].exc_info is not None
 
 
-async def test_hung_progress_set_does_not_stop_repeated_corpse_reap(
+async def test_hung_progress_set_does_not_stop_repeated_database_probe(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     calls: list[str] = []
@@ -143,8 +143,8 @@ async def test_hung_progress_set_does_not_stop_repeated_corpse_reap(
         admission = _FakeAdmission()
         turn_progress = TurnProgress()
 
-        async def reap_corpses(self) -> None:
-            calls.append("reap")
+        async def probe_database(self) -> None:
+            calls.append("probe")
 
     class FakeLiveness:
         def beat(self) -> None:
@@ -173,7 +173,7 @@ async def test_hung_progress_set_does_not_stop_repeated_corpse_reap(
             with pytest.raises(asyncio.CancelledError):
                 await task
 
-    assert calls == ["beat", "reap", "set", "set_cancelled"] * 3
+    assert calls == ["beat", "probe", "set", "set_cancelled"] * 3
     warnings = [record for record in caplog.records if record.name == host_beat.host_log.name]
     assert len(warnings) == 2
     assert all("turn-progress heartbeat publish exceeded" in record.message for record in warnings)
@@ -296,11 +296,11 @@ async def test_timed_out_redis_connection_is_released_before_next_heartbeat(
         await asyncio.gather(*handlers, return_exceptions=True)
 
 
-def test_corpse_reap_timeout_precedes_next_liveness_beat() -> None:
+def test_database_probe_timeout_precedes_next_liveness_beat() -> None:
     assert 0 < host_beat.BEAT_DB_TIMEOUT_S < host_beat.LIVENESS_BEAT_STEP_S
 
 
-async def test_corpse_reap_timeout_logs_failure_with_traceback(
+async def test_database_probe_timeout_logs_failure_with_traceback(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     class StopBeatError(BaseException):
@@ -310,7 +310,7 @@ async def test_corpse_reap_timeout_logs_failure_with_traceback(
         admission = _FakeAdmission()
         turn_progress = TurnProgress()
 
-        async def reap_corpses(self) -> None:
+        async def probe_database(self) -> None:
             await asyncio.Event().wait()
 
     class FakeScheduler:
@@ -345,7 +345,7 @@ async def test_corpse_reap_timeout_logs_failure_with_traceback(
     assert record.exc_info is not None
 
 
-async def test_agent_host_beats_liveness_before_reaping_corpses() -> None:
+async def test_agent_host_beats_liveness_before_probing_database() -> None:
     calls: list[object] = []
 
     class StopBeatError(BaseException):
@@ -355,8 +355,8 @@ async def test_agent_host_beats_liveness_before_reaping_corpses() -> None:
         admission = _FakeAdmission()
         turn_progress = TurnProgress()
 
-        async def reap_corpses(self) -> None:
-            calls.append("reap")
+        async def probe_database(self) -> None:
+            calls.append("probe")
 
     class FakeScheduler:
         active_agents = frozenset({41, 42})
@@ -389,27 +389,27 @@ async def test_agent_host_beats_liveness_before_reaping_corpses() -> None:
 
     assert calls == [
         "liveness",
-        "reap",
+        "probe",
         ("publish", "runner-a", frozenset({41, 42})),
     ]
 
 
-async def test_agent_host_liveness_continues_when_corpse_reap_hangs() -> None:
-    reap_calls = 0
+async def test_agent_host_liveness_continues_when_database_probe_hangs() -> None:
+    probe_calls = 0
     beat_counts: list[int] = []
-    release_reap = asyncio.Event()
-    second_reap_started = asyncio.Event()
+    release_probe = asyncio.Event()
+    second_probe_started = asyncio.Event()
 
     class FakeHost:
         admission = _FakeAdmission()
         turn_progress = TurnProgress()
 
-        async def reap_corpses(self) -> None:
-            nonlocal reap_calls
-            reap_calls += 1
-            if reap_calls == 2:
-                second_reap_started.set()
-            await release_reap.wait()
+        async def probe_database(self) -> None:
+            nonlocal probe_calls
+            probe_calls += 1
+            if probe_calls == 2:
+                second_probe_started.set()
+            await release_probe.wait()
 
     class FakeScheduler:
         active_agents = frozenset[int]()
@@ -430,23 +430,23 @@ async def test_agent_host_liveness_continues_when_corpse_reap_hangs() -> None:
             beat_step_s=0.0,
         )
     )
-    second_reap = asyncio.create_task(second_reap_started.wait())
+    second_probe = asyncio.create_task(second_probe_started.wait())
     try:
-        done, _ = await asyncio.wait([second_reap], timeout=1.0)
-        assert second_reap in done
+        done, _ = await asyncio.wait([second_probe], timeout=1.0)
+        assert second_probe in done
         assert len(beat_counts) >= 2
         assert beat_counts == list(range(1, len(beat_counts) + 1))
     finally:
-        release_reap.set()
-        second_reap.cancel()
-        await asyncio.gather(second_reap, return_exceptions=True)
+        release_probe.set()
+        second_probe.cancel()
+        await asyncio.gather(second_probe, return_exceptions=True)
         await host_beat.stop_ownership_beat(beat)
 
 
-async def test_agent_host_liveness_continues_when_corpse_reap_raises(
+async def test_agent_host_liveness_continues_when_database_probe_raises(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    reap_calls = 0
+    probe_calls = 0
     beat_counts: list[int] = []
     second_beat = asyncio.Event()
 
@@ -454,9 +454,9 @@ async def test_agent_host_liveness_continues_when_corpse_reap_raises(
         admission = _FakeAdmission()
         turn_progress = TurnProgress()
 
-        async def reap_corpses(self) -> None:
-            nonlocal reap_calls
-            reap_calls += 1
+        async def probe_database(self) -> None:
+            nonlocal probe_calls
+            probe_calls += 1
             raise psycopg.OperationalError("database unavailable")
 
     class FakeScheduler:
@@ -486,7 +486,7 @@ async def test_agent_host_liveness_continues_when_corpse_reap_raises(
         done, _ = await asyncio.wait([next_beat], timeout=1.0)
         assert next_beat in done
         assert beat_counts[:2] == [1, 2]
-        assert reap_calls >= 1
+        assert probe_calls >= 1
         failures = [
             record for record in caplog.records if "database beat failed" in record.getMessage()
         ]
@@ -500,13 +500,13 @@ async def test_agent_host_liveness_continues_when_corpse_reap_raises(
 
 
 @pytest.mark.parametrize("error_type", [RuntimeError, psycopg.ProgrammingError])
-async def test_unknown_reap_error_exits_its_task_group(
+async def test_unknown_probe_error_exits_its_task_group(
     monkeypatch: pytest.MonkeyPatch, error_type: type[Exception]
 ) -> None:
-    error = error_type("reap defect")
+    error = error_type("probe defect")
 
     class BrokenHost:
-        async def reap_corpses(self) -> None:
+        async def probe_database(self) -> None:
             raise error
 
     class FakeLiveness:
@@ -548,14 +548,14 @@ async def test_unknown_progress_error_is_not_a_recoverable_outage(
     assert caught.value is error
 
 
-async def test_three_database_reap_failures_exit_host_heartbeat() -> None:
+async def test_three_database_probe_failures_exit_host_heartbeat() -> None:
     calls: list[int] = []
 
     class BrokenHost:
         admission = _FakeAdmission()
         turn_progress = TurnProgress()
 
-        async def reap_corpses(self) -> None:
+        async def probe_database(self) -> None:
             calls.append(1)
             raise psycopg.OperationalError("offline")
 

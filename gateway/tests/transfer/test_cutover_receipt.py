@@ -114,9 +114,9 @@ async def test_real_commit_loses_its_ack_and_completes_forward_once(
     )
     assert replayed == receipt
     assert db_conn.execute(
-        "SELECT count(*) FROM inbound_messages WHERE agent_id = %s AND kind = 'resurrect'",
+        "SELECT kind FROM inbound_messages WHERE agent_id = %s",
         (agent_id,),
-    ).fetchone() == (1,)
+    ).fetchall() == [("chat",)]
 
 
 class DisconnectBeforeCommit:
@@ -156,7 +156,7 @@ async def test_real_disconnect_before_commit_cleans_only_its_staging(
     result = Operation.of("cluster:administrator", agent_id, body).lookup(deps.db_pool)
     assert result is not None and result.state == "ABORTED"
     assert result.staging_digest == result.bound_staging_digest()
-    assert _placement(db_conn, agent_id) == ("runner-a", "terminated", 0, None, True, True)
+    assert _placement(db_conn, agent_id) == ("runner-a", "idling", 0, None, True, True)
     with pytest.raises(CutoverConflictError, match="Original source placement"):
         _ = commit_cutover_blocking(deps.db_pool, ticket=result, body=body)
     assert (source / "proof.txt").read_text(encoding="utf-8") == "source"
@@ -214,7 +214,7 @@ def test_abort_checks_the_result_after_a_late_real_commit(
     assert observed == ["COMMITTED", "COMMITTED"]
     assert _placement(db_conn, ticket.agent_id) == (
         "runner-b",
-        "terminated",
+        "idling",
         1,
         ticket.transfer_id,
         False,

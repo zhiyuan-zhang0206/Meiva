@@ -6,6 +6,7 @@ import psycopg
 from psycopg import sql as pgsql
 from psycopg_pool import AsyncConnectionPool
 
+from base.agents.incarnation.lifecycle_commands import after_external_terminate
 from base.agents.messages.inbound import (
     EXTERNAL_DEFERRED,
     EXTERNAL_INBOUND_KINDS,
@@ -38,14 +39,14 @@ async def scan_rows(
             await conn.execute(
                 pgsql.SQL(
                     "SELECT agents_meta.id FROM agents_meta WHERE machine=%s "
-                    "AND agents_meta.status IN ('idling','running') "
                     "AND ({recovery}) IS NOT NULL "
                     "AND (EXISTS (SELECT 1 FROM inbound_messages pending "
-                    "WHERE pending.agent_id=agents_meta.id AND pending.status='pending' AND {not_passive}) "
+                    "WHERE pending.agent_id=agents_meta.id AND pending.status='pending' "
+                    "AND {not_passive} AND {after_terminate}) "
                     "OR EXISTS (SELECT 1 FROM inbound_messages claimed "
                     "WHERE claimed.agent_id=agents_meta.id AND claimed.kind IN ('restart','terminate') "
                     "AND claimed.status='claimed') "
-                    "OR (agents_meta.status='idling' AND agents_meta.harness <> 'meiva' AND EXISTS ("
+                    "OR (agents_meta.status IN ('idling','terminated') AND agents_meta.harness <> 'meiva' AND EXISTS ("
                     "SELECT 1 FROM inbound_messages handed "
                     "WHERE handed.agent_id=agents_meta.id AND handed.kind = ANY(%s) "
                     "AND ((handed.status='claimed' "
@@ -55,6 +56,7 @@ async def scan_rows(
                     "OR handed.payload ? %s)) OR ({continuation_ready})))))"
                 ).format(
                     not_passive=pgsql.SQL(not_passive_inbound("pending")),
+                    after_terminate=pgsql.SQL(after_external_terminate("pending")),
                     handed_not_passive=pgsql.SQL(not_passive_inbound("handed")),
                     recovery=pgsql.SQL(PENDING_WAKE_RETRIES_HALT),
                     continuation_ready=pgsql.SQL(external_continuation_ready("handed")),

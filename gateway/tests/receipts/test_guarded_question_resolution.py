@@ -132,7 +132,7 @@ def test_consumed_original_reply_does_not_resurrect(
     db_conn.commit()
     replay = client.post(path, json=body, headers=HEADERS)
     assert replay.status_code == 201 and replay.json()["inbound_id"] == inbound_id
-    assert replay.json()["status"] == "terminated"
+    assert replay.json()["status"] == "idling"
     assert db_conn.execute("SELECT status FROM agents_meta WHERE id=%s", (agent,)).fetchone() == (
         "terminated",
     )

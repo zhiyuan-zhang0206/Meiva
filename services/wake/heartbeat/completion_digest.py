@@ -79,6 +79,7 @@ async def flush_once(
     A crash after delivery but before the mark repeats the same idempotency key,
     obtaining the existing inbound receipt instead of a second digest.
     """
+    _ = (machine, rpc)
     moment = now
     digests = await asyncio.to_thread(_pending, pool, moment)
     delivered = 0
@@ -95,8 +96,6 @@ async def flush_once(
             ),
             source=_SOURCE,
             client_message_id=_digest_key(digest),
-            local_machine=machine.name(),
-            rpc=rpc,
         )
         if delivery.inbound_id is None:
             raise RuntimeError("completion-notice digest delivery returned no inbound receipt")

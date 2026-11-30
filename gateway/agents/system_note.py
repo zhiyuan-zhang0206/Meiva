@@ -12,7 +12,7 @@ from psycopg_pool import ConnectionPool
 from base import telemetry
 from base.agents.inbox.insert import insert_inbound_message_in_transaction
 from base.agents.inbox.wake import publish_inbound_wake
-from base.agents.messages.inbound import InboundKind
+from base.agents.messages.inbound import PASSIVE_INBOUND_KEY, InboundKind
 from base.agents.messages.inbound_provenance import InboundProvenance
 from base.api_contracts.caller_identity import caller_payload
 from base.db import Database
@@ -40,6 +40,8 @@ def system_note_blocking(
     }
     # Freeze the delivery policy with the inbound receipt.
     payload["delivery_resurrect"] = resurrect
+    if not resurrect:
+        payload[PASSIVE_INBOUND_KEY] = True
     prepared_event = None
     with write_transaction(pool) as conn:
         inbound_id = _existing_receipt(conn, client_message_id, agent_id, content, source, payload)
@@ -66,7 +68,8 @@ def system_note_blocking(
 
     if prepared_event is not None:
         telemetry.emit_prepared(prepared_event)
-    publish_inbound_wake(db, bus, agent_id, str(inbound_id))
+    if resurrect:
+        publish_inbound_wake(db, bus, agent_id, str(inbound_id))
     return inbound_id
 
 
@@ -101,19 +104,19 @@ def _existing_receipt(
     )
     if previous is None:
         return None
+    expected = caller_payload(source, payload)
+    legacy = {key: value for key, value in (expected or {}).items() if key != PASSIVE_INBOUND_KEY}
     if (
         previous.agent_id,
         previous.content,
         previous.kind,
         previous.source,
-        previous.payload,
     ) != (
         agent_id,
         content,
         InboundKind.SYSTEM_NOTE.value,
         source,
-        caller_payload(source, payload),
-    ):
+    ) or previous.payload not in (expected, legacy):
         raise HTTPException(
             status_code=409, detail="idempotency key identifies a different system note"
         )

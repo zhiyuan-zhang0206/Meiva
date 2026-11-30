@@ -213,10 +213,12 @@ async def _old_schema_turn(ctx: MeivaContext, agent_id: int) -> None:
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("idle_status", ["idling", "terminated"])
 async def test_import_frozen_preparation_before_external_activation(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     unit_home: Path,
+    idle_status: str,
 ) -> None:
     agent_id, ctx = _setup(db_conn, aops_pool, unit_home)
     seed = LegacyPreparationSeed.model_validate(
@@ -232,11 +234,11 @@ async def test_import_frozen_preparation_before_external_activation(
     )
     journal = harness_sessions_dir(home=unit_home) / "preparation-v1"
     async with async_write_transaction(aops_pool) as conn:
-        with pytest.raises(ValueError, match="terminated agent"):
+        with pytest.raises(ValueError, match="idle agent with no active writer"):
             _ = await import_legacy_preparation(conn, seed, journal_root=journal)
     _ = db_conn.execute(
-        "UPDATE agents_meta SET status = 'terminated' WHERE id = %s",
-        (agent_id,),
+        "UPDATE agents_meta SET status = %s WHERE id = %s",
+        (idle_status, agent_id),
     )
     db_conn.commit()
     async with async_write_transaction(aops_pool) as conn:

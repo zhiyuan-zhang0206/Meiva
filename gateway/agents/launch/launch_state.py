@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from base.agents.observation.evidence import AgentAvailability
-from base.api_contracts.agent_contract import AgentLaunchFailed
+from base.api_contracts.agent_contract import AgentLaunchFailed, AgentStatus
 from ops.rpc_schemas import ConfigNormalization, SpawnedAgent
 
 __all__ = [
@@ -55,10 +55,10 @@ def launch_state(
         )
     return LaunchState(
         view={
-            "status": status,
+            "status": AgentStatus(status),
             "availability": None if availability is None else availability.model_dump(mode="json"),
         },
-        admitted=admitted_at is not None and status != "terminated",
+        admitted=admitted_at is not None,
         retry_legal=status == "idling" and admitted_at is None and attempt_id is not None,
     )
 

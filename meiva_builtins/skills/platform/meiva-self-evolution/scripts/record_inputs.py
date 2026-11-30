@@ -43,6 +43,8 @@ class AgentMeta(NamedTuple):
     spawner: str
     status: str | None
     last_message_text: str | None
+    completed_terminate_in_window: bool = False
+    legacy_terminate_without_admission: bool = False
 
 
 # meiva:note

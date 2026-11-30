@@ -159,8 +159,8 @@ def halted_agents(window_hours: float, *, database_factory: DatabaseFactory) -> 
                 "   AND status_changed_at > now() - make_interval(secs => %s)) AS quota,"
                 " count(*) FILTER (WHERE last_permanent_reject_reason = %s"
                 "   AND status_changed_at > now() - make_interval(secs => %s)) AS stalled"
-                " FROM agents_meta WHERE status <> 'terminated'"
-                "   AND permanent_reject_streak >= %s",
+                " FROM agents_meta"
+                " WHERE permanent_reject_streak >= %s",
                 (
                     list(HARNESS_HALT_REASONS),
                     window_s,

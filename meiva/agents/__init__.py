@@ -144,9 +144,9 @@ def list_agents(
 ) -> AgentDirectoryPage:
     """Read one page of agents, newest IDs first.
 
-    `live` includes every agent that has not terminated. Search by label
-    substring or exact ID with `query` (at most 200 characters);
-    use `terminated` for history or `all` for both. The page holds at most
+    `live` and `all` include all agents. The legacy `terminated` scope
+    selects hidden agents. Search by label substring or exact ID with
+    `query` (at most 200 characters). The page holds at most
     `limit` agents (1 through 200). Continue explicitly with `next_cursor`
     as `before_id`, retaining the same scope and query.
     """
