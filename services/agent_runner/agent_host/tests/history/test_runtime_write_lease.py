@@ -29,10 +29,7 @@ from base.clock.tests.fakes import system_clock
 from base.cluster import inbound_channel
 from base.db import Database, create_agent
 from base.db.transaction import async_write_transaction
-from base.deploy.schema.forward_apply import apply_forward_sql
-from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS, RUNTIME_WRITE_LEASE_MARKER
-from base.deploy.schema.migration_layout import MIGRATIONS_DIR, list_migration_files
-from base.deploy.schema.migrations import check_schema_version
+from base.deploy.schema.tests.migration_support import without_write_lease
 from base.events.live.bus import EventBus
 from base.events.tests.async_pubsub_view import async_messages
 from base.lm.harness import RegistrationStore, UnsolicitedOutput
@@ -248,22 +245,9 @@ async def _attempt_checkpoint(saver: PooledPostgresSaver, config: RunnableConfig
 async def test_old_schema_admits_and_explicit_forward_apply_activates_lease(
     db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, database: Database
 ) -> None:
-    marker = next(entry for entry in FORWARD_MIGRATIONS if entry.name == RUNTIME_WRITE_LEASE_MARKER)
-    migration = dict(list_migration_files(migrations_dir=MIGRATIONS_DIR))[marker.name]
     agent = _agent(db_conn)
     owner = uuid4()
-    with db_conn.transaction():
-        _ = db_conn.execute("DELETE FROM schema_migrations WHERE name=%s", (marker.name,))
-        _ = db_conn.execute(
-            "DROP TRIGGER agents_meta_clear_invalid_runtime_write_lease ON agents_meta"
-        )
-        _ = db_conn.execute("DROP FUNCTION clear_invalid_runtime_write_lease()")
-        _ = db_conn.execute(
-            "ALTER TABLE agents_meta DROP COLUMN write_lease_id, DROP COLUMN runtime_activation_version"
-        )
-    try:
-        with db_conn.transaction():
-            check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)
+    with without_write_lease(db_conn):
         a = await admit_hosted_runtime(aops_pool, agent, _MACHINE, owner, db=database)
         assert a is not None and a.write_lease is None
         saver = PooledPostgresSaver.from_pool(aops_pool, expected_owner=owner, machine=_MACHINE)
@@ -271,10 +255,6 @@ async def test_old_schema_admits_and_explicit_forward_apply_activates_lease(
             {"configurable": {"thread_id": str(agent), "checkpoint_ns": ""}}, a
         )
         saved = await saver.aput(config, empty_checkpoint(), {"source": "input", "step": -1}, {})
-    finally:
-        with db_conn.transaction():
-            apply_forward_sql(db_conn, marker, migration)
-            check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)
     b = await admit_hosted_runtime(aops_pool, agent, _MACHINE, owner, db=database)
     assert b is not None and b.write_lease is not None and a.generation == b.generation
     with pytest.raises(StaleIncarnationError):

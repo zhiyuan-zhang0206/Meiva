@@ -24,6 +24,9 @@ async def close_hosted_turn(
     outcome: TurnOutcome,
 ) -> None:
     """Publish runtime settlement after the invocation has committed its checkpoint."""
+    legacy_claims = (
+        "aborted" if outcome.aborted else "completed" if outcome.completed_idle else None
+    )
     settlement = await settle_and_stamp_turn(
         control_pool,
         incarnation,
@@ -31,6 +34,7 @@ async def close_hosted_turn(
         exited=outcome.exited,
         crashed=outcome.crashed,
         fatal_reason=outcome.fatal_reason,
+        legacy_claims=legacy_claims,
     )
     if outcome.failure_report is not None:
         cut_off = (

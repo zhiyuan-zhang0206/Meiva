@@ -17,6 +17,7 @@ from agent.db.lifecycle_sql import LIFECYCLE_COMMAND_HEAD
 from agent.db.native_settlement import NATIVE_CLAIM_LEASE
 from agent.ownership.inbound import lock_inbound_owner
 from base.agents.inbox.wake import publish_inbound_wake
+from base.agents.incarnation.lifecycle_commands import CONSUME_LEGACY_NATIVE_CLAIMS
 from base.agents.messages.inbound import (
     InterruptReason,
     InterruptScope,
@@ -528,18 +529,8 @@ async def finalize_claimed_inbounds(
                     lifecycle_kind = f"meta_{am_row.termination_source or am_row.status}"
         async with conn.cursor(row_factory=class_row(_ConsumedRow)) as cur:
             await cur.execute(
-                "UPDATE inbound_messages SET status = 'done', "
-                "payload = CASE WHEN %s THEN COALESCE(payload, '{}'::jsonb) "
-                "|| jsonb_build_object('consumed_without_execution', true) ELSE payload END "
-                "WHERE status = 'claimed' AND agent_id = %s "
-                "AND ((kind = 'chat' AND NOT EXISTS (SELECT 1 FROM agents_meta am "
-                "      WHERE am.id = %s AND am.harness <> 'meiva')) "
-                "     OR (%s AND kind IN ('chat', 'system_note', 'heartbeat') "
-                "         AND NOT EXISTS (SELECT 1 FROM agents_meta am "
-                "         WHERE am.id = %s AND am.harness <> 'meiva'))) "
-                "RETURNING id, kind, content, "
-                "EXTRACT(EPOCH FROM (now() - created_at))::float8 AS age_s",
-                (unknown_execution, agent_id, agent_id, unknown_execution, agent_id),
+                CONSUME_LEGACY_NATIVE_CLAIMS,
+                (unknown_execution, agent_id, unknown_execution),
             )
             rows = await cur.fetchall()
     for consumed in rows if unknown_execution else ():

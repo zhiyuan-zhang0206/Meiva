@@ -24,7 +24,7 @@ from agent.ownership.hosted_receipts import (
     read_lifecycle_receipt,
     record_lifecycle_receipt,
 )
-from agent.ownership.inbound import close_admitted_native_stops
+from agent.ownership.inbound import LegacyClaims, close_admitted_native_inbounds
 from agent.ownership.lifecycle_plan import (
     AppliedLifecycle as AppliedLifecycle,
 )
@@ -306,8 +306,8 @@ async def _apply_lifecycle_locked(
         if sampled is None or sampled[:2] != (command, row.harness):
             return None
         extents = sampled[2]
-    await close_admitted_native_stops(
-        conn, incarnation, "fenced" if kind == "restart" else "target_gone"
+    await close_admitted_native_inbounds(
+        conn, incarnation, "fenced" if kind == "restart" else "target_gone", "aborted"
     )
     match kind:
         case "restart":
@@ -623,17 +623,14 @@ async def explain_admission_refusal(
 # meiva:note
 # Settle an ordinary turn; only durable lifecycle apply releases ownership.
 #
-# The corpse marker `last_turn_fatal_at` is deliberately untouched here:
-# a completed LLM turn already cleared it atomically (`_persist_last_active`
-# writes `last_active_at` and clears the marker in one UPDATE — the only
-# `last_active_at` writer), while a no-work park (crash-fresh halted claim
-# or an open circuit breaker) leaves it for the reaper. Writing it here would
-# only relabel a crash-dead row healthy.
+# Completed LLM turns clear the fatal marker with last_active_at.
+# Parking preserves the marker for the reaper when no LLM turn completed.
 async def settle_hosted_runtime(
     pool: AsyncPool,
     incarnation: RuntimeIncarnation,
     *,
     bus: EventBus,
+    legacy_claims: LegacyClaims | None = None,
 ) -> bool:
     async with async_write_transaction(pool) as conn:
         try:
@@ -652,7 +649,7 @@ async def settle_hosted_runtime(
         )
         changed = cur.rowcount == 1
         if changed:
-            await close_admitted_native_stops(conn, incarnation, "target_gone")
+            await close_admitted_native_inbounds(conn, incarnation, "target_gone", legacy_claims)
         settled_event = (
             await record_audit_async(
                 conn,
@@ -751,6 +748,7 @@ async def settle_and_stamp_turn(
     exited: bool,
     crashed: bool,
     fatal_reason: str | None = None,
+    legacy_claims: LegacyClaims | None = None,
 ) -> TurnSettlement:
     close = turn_close(exited=exited, crashed=crashed)
     stamp: TurnFatalStamp | None = None
@@ -770,6 +768,7 @@ async def settle_and_stamp_turn(
             pool,
             incarnation,
             bus=bus,
+            legacy_claims=legacy_claims,
         )
     return TurnSettlement(stamp=stamp, settled=settled)
 

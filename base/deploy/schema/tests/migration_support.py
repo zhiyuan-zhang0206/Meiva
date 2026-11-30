@@ -14,10 +14,14 @@ import pytest
 from psycopg import sql
 
 from base.config import settings
+from base.deploy.schema.forward_apply import apply_forward_sql
+from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS, RUNTIME_WRITE_LEASE_MARKER
+from base.deploy.schema.migration_layout import MIGRATIONS_DIR, list_migration_files
 from base.deploy.schema.migrations import (
     BASELINE_NAME,
     MIGRATION_LOCK_KEY,
     applied_migration_names,
+    check_schema_version,
 )
 
 SCHEMA_SQL = Path(__file__).resolve().parents[4] / "db" / "schema.sql"
@@ -219,3 +223,26 @@ ALTER TABLE notice_operation_receipts RENAME CONSTRAINT keyed_operation_receipts
 
 def restore_pre_split_names(conn: psycopg.Connection) -> None:
     conn.execute(cast(LiteralString, RESTORE_PRE_SPLIT_NAMES))
+
+
+@contextmanager
+def without_write_lease(conn: psycopg.Connection) -> Generator[None]:
+    marker = next(entry for entry in FORWARD_MIGRATIONS if entry.name == RUNTIME_WRITE_LEASE_MARKER)
+    migration = dict(list_migration_files(migrations_dir=MIGRATIONS_DIR))[marker.name]
+    with conn.transaction():
+        _ = conn.execute("DELETE FROM schema_migrations WHERE name=%s", (marker.name,))
+        _ = conn.execute(
+            "DROP TRIGGER agents_meta_clear_invalid_runtime_write_lease ON agents_meta"
+        )
+        _ = conn.execute("DROP FUNCTION clear_invalid_runtime_write_lease()")
+        _ = conn.execute(
+            "ALTER TABLE agents_meta DROP COLUMN write_lease_id, DROP COLUMN runtime_activation_version"
+        )
+        check_schema_version(conn, migrations_dir=MIGRATIONS_DIR)
+    try:
+        yield
+    finally:
+        conn.rollback()
+        with conn.transaction():
+            apply_forward_sql(conn, marker, migration)
+            check_schema_version(conn, migrations_dir=MIGRATIONS_DIR)

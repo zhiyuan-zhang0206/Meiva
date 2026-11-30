@@ -10,7 +10,10 @@ from agent.ownership.lifecycle_plan import (
 from agent.ownership.lifecycle_plan import (
     owns_inbound_row,
 )
-from base.agents.incarnation.lifecycle_commands import CLOSE_NATIVE_FOREGROUND_STOPS
+from base.agents.incarnation.lifecycle_commands import (
+    CLOSE_NATIVE_FOREGROUND_STOPS,
+    CONSUME_LEGACY_NATIVE_CLAIMS,
+)
 from base.agents.incarnation.write_lease import lock_owner, lock_runtime_writer
 from base.db.protocols import AsyncConnectionLike
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
@@ -37,11 +40,20 @@ async def lock_inbound_owner(
     raise RuntimeOwnershipLostError(f"agent {agent_id} no longer owns its runtime row")
 
 
-async def close_admitted_native_stops(
+type LegacyClaims = Literal["completed", "aborted"]
+
+
+async def close_admitted_native_inbounds(
     conn: AsyncConnectionLike,
     incarnation: RuntimeIncarnation,
     result: Literal["target_gone", "fenced"],
+    legacy_claims: LegacyClaims | None,
 ) -> None:
     lease = incarnation.write_lease
     if lease is not None and lease.harness == "meiva":
         _ = await conn.execute(CLOSE_NATIVE_FOREGROUND_STOPS, (result, incarnation.agent_id))
+    elif lease is None and legacy_claims is not None:
+        unknown = legacy_claims == "aborted"
+        _ = await conn.execute(
+            CONSUME_LEGACY_NATIVE_CLAIMS, (unknown, incarnation.agent_id, unknown)
+        )
