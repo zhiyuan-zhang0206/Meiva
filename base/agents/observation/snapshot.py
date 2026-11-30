@@ -14,6 +14,7 @@ from typing import TypeGuard
 from uuid import UUID
 
 import psycopg
+from psycopg import sql
 from pydantic import BaseModel
 
 from base.agents.birth.fork_source import LEGACY_PROVIDER_FORK_PREFIX
@@ -24,6 +25,7 @@ from base.agents.observation.evidence import (
     availability,
     observation,
 )
+from base.agents.to_user.delivery.visibility import present_sql, reference_schema
 from base.api_contracts.agent_contract import AgentStatus, Harness, LivenessState
 from base.api_contracts.question import QuestionSpec
 from base.db import Database
@@ -63,7 +65,7 @@ _FULL_COLS = (
     "FROM agent_questions n "
     "WHERE n.agent_id = a.id AND n.resolved_at IS NULL), "
     "'[]'::json) AS questions_awaiting_response, "
-    "EXISTS (SELECT 1 FROM agent_publications d WHERE d.agent_id=a.id AND d.content IS NOT NULL "
+    "EXISTS (SELECT 1 FROM agent_publications d WHERE d.agent_id=a.id AND {publication} "
     "AND d.id > COALESCE((SELECT seen_id FROM agent_publication_seen WHERE agent_id=a.id), 0)) AS has_unread_user_messages "
     ", a.config_overlay, mp.last_probe_at AS machine_probe_at, "
     "mp.agent_host_online, a.last_admission_at, "
@@ -401,7 +403,11 @@ def select_one(
     row = query_one(
         conn,
         _SnapshotRow,
-        f"SELECT {_FULL_COLS}, {visibility} AS display_to_user {_FROM} WHERE a.id = %s {_GROUP}",
+        sql.SQL(
+            f"SELECT {_FULL_COLS}, {visibility} AS display_to_user {_FROM} WHERE a.id = %s {_GROUP}"
+        ).format(
+            publication=present_sql("d", expanded=reference_schema(conn)),
+        ),
         (agent_id,),
     )
     return (

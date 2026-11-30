@@ -8,9 +8,11 @@ import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Request
+from psycopg import sql
 from psycopg.rows import class_row
 from psycopg_pool import ConnectionPool
 
+from base.agents.to_user.delivery.visibility import present_sql, reference_schema
 from gateway.agents.schemas import AttentionCounts, QuestionItem, QuestionsFeed
 from gateway.http.config import gateway_config, gateway_state
 
@@ -81,12 +83,14 @@ async def get_questions_feed(
 def attention_counts(pool: ConnectionPool) -> AttentionCounts:
     with pool.connection() as conn, conn.cursor(row_factory=class_row(AttentionCounts)) as cur:
         cur.execute(
-            "SELECT (SELECT COUNT(*) FROM agents_meta a WHERE a.status <> 'terminated' AND EXISTS ("
-            "SELECT 1 FROM agent_publications m WHERE m.agent_id = a.id "
-            "AND m.content IS NOT NULL AND m.id > COALESCE(("
-            "SELECT seen_id FROM agent_publication_seen WHERE agent_id = a.id), 0))) AS unread_agents, "
-            "(SELECT COUNT(*) FROM agent_questions "
-            "WHERE resolved_at IS NULL AND question IS NOT NULL) AS open_questions"
+            sql.SQL(
+                "SELECT (SELECT COUNT(*) FROM agents_meta a WHERE a.status <> 'terminated' AND EXISTS ("
+                "SELECT 1 FROM agent_publications m WHERE m.agent_id = a.id "
+                "AND {} AND m.id > COALESCE(("
+                "SELECT seen_id FROM agent_publication_seen WHERE agent_id = a.id), 0))) AS unread_agents, "
+                "(SELECT COUNT(*) FROM agent_questions "
+                "WHERE resolved_at IS NULL AND question IS NOT NULL) AS open_questions"
+            ).format(present_sql("m", expanded=reference_schema(conn)))
         )
         row = cur.fetchone()
         if row is None:

@@ -6,12 +6,12 @@ exports = ["creation.py", "eval_guard.py", "history", "inbound_provenance.py", "
 "history" = ["eval_guard.py", "schemas.py", "state.py"]
 "lifecycle.py" = ["inbound_provenance.py", "launch"]
 "questions" = ["inbound_provenance.py", "keyed_operations.py", "schemas.py"]
-"reply_suggestion" = ["eval_guard.py", "history", "keyed_operations.py"]
+"reply_suggestion" = ["eval_guard.py", "history", "keyed_operations.py", "to_user"]
 "router.py" = ["creation.py", "schemas.py"]
 "state.py" = ["eval_guard.py", "inbound_provenance.py", "schemas.py", "system_note.py"]
 "tests" = ["launch", "schemas.py", "state.py"]
 "transfer" = ["launch"]
-"to_user" = ["eval_guard.py", "keyed_operations.py"]
+"to_user" = ["eval_guard.py", "history", "keyed_operations.py"]
 
 [purity]
 "__init__.py" = "strict"

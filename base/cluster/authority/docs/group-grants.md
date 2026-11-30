@@ -22,7 +22,11 @@ It may insert source facts and seal receipts and update the digest of a revised
 timing fact. It may also stage and acknowledge record refresh intents.
 The preparation journal gives the runner SELECT, INSERT, and UPDATE for leased
 attempts and hook state. Convergence grants these writes when each expansion's
-tables exist.
+tables exist. The runtime timeline expansion restricts Gateway to reading the
+stream and event index. Import proof, alias and effect tables have separate
+owners. Runner may insert events and advance only the seal and acknowledgement
+columns on streams and effect state. The staging group can write unpublished
+streams and cannot obtain an activated stream's row lock.
 
 The runner owns the complete `agent_shell_ttls` row lifecycle: it inserts at
 persistent-shell creation, updates on renewal, and deletes after a definitive

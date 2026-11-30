@@ -105,6 +105,16 @@ def _grant_gateway(conn: Conn, owner: str, gateway: str) -> None:
         "llm_usage_ledger",
         gateway,
     )
+    if _timeline_exists(conn):
+        for table in ("agent_runtime_streams", "agent_runtime_events"):
+            _grant(conn, "REVOKE INSERT, UPDATE, DELETE ON {} FROM {}", table, gateway)
+        for table in (
+            "agent_runtime_legacy_aliases",
+            "agent_runtime_import_proofs",
+            "agent_runtime_effect_cursors",
+            "agent_runtime_effects",
+        ):
+            _grant(conn, "REVOKE ALL ON {} FROM {}", table, gateway)
     default = "ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA public GRANT "
     _grant(conn, default + "SELECT, INSERT, UPDATE, DELETE ON TABLES TO {}", owner, gateway)
     _grant(conn, default + "USAGE, SELECT, UPDATE ON SEQUENCES TO {}", owner, gateway)
@@ -138,6 +148,34 @@ def _grant_runtime_tables(conn: Conn, runner: str) -> None:
         )
 
 
+def _timeline_exists(conn: Conn) -> bool:
+    return conn.execute(
+        "SELECT to_regclass('public.agent_runtime_streams') IS NOT NULL"
+    ).fetchone() == (True,)
+
+
+def _grant_timeline_runner(conn: Conn, runner: str) -> None:
+    if not _timeline_exists(conn):
+        return
+    for table in ("agent_runtime_legacy_aliases", "agent_runtime_import_proofs"):
+        _grant(conn, "REVOKE ALL ON {} FROM {}", table, runner)
+    for table in ("agent_runtime_events", "agent_runtime_effect_cursors", "agent_runtime_effects"):
+        _grant(conn, "GRANT INSERT ON {} TO {}", table, runner)
+    _grant(
+        conn,
+        "GRANT UPDATE (last_seq, epoch, context_id) ON {} TO {}",
+        "agent_runtime_streams",
+        runner,
+    )
+    _grant(
+        conn,
+        "GRANT UPDATE (last_no, contiguous_acked) ON {} TO {}",
+        "agent_runtime_effect_cursors",
+        runner,
+    )
+    _grant(conn, "GRANT UPDATE (state) ON {} TO {}", "agent_runtime_effects", runner)
+
+
 def _grant_runner(conn: Conn, owner: str, runner: str) -> None:
     _grant(conn, "GRANT SELECT ON ALL TABLES IN SCHEMA public TO {}", runner)
 
@@ -149,6 +187,7 @@ def _grant_runner(conn: Conn, owner: str, runner: str) -> None:
         for table in tables:
             _grant(conn, f"GRANT {privileges} ON {{}} TO {{}}", table, runner)
     _grant_runtime_tables(conn, runner)
+    _grant_timeline_runner(conn, runner)
     # meiva:note
     # The runner writes one column of the delivery log — the mark that its live
     # event was published — so that write is granted by column. A table-wide

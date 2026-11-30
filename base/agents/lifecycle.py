@@ -15,16 +15,16 @@ import json
 from contextlib import suppress
 from pathlib import Path
 
-from base.agents.lifecycle_signals import (
+from base.agents.incarnation.lifecycle_signals import (
     AgentRestart as AgentRestart,
 )
-from base.agents.lifecycle_signals import (
+from base.agents.incarnation.lifecycle_signals import (
     AgentTermination as AgentTermination,
 )
-from base.agents.lifecycle_signals import (
+from base.agents.incarnation.lifecycle_signals import (
     LifecycleExit as LifecycleExit,
 )
-from base.agents.lifecycle_signals import (
+from base.agents.incarnation.lifecycle_signals import (
     SystemHalt as SystemHalt,
 )
 from base.host.boundary.json_values import is_object_dict

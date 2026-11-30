@@ -5,6 +5,7 @@ from psycopg.rows import dict_row, scalar_row
 from psycopg.types.json import Jsonb
 
 from base.agents.messages.reply_intent import normalize_last_message_text
+from base.agents.to_user.delivery.visibility import present_sql, reference_schema
 from base.api_contracts.user_delivery import (
     PublishMessage,
     UserDeliveryMode,
@@ -58,6 +59,7 @@ def record_publication(
     mode: UserDeliveryMode,
     created_at: datetime,
 ) -> tuple[UserMessage, bool]:
+    expanded = reference_schema(conn)
     had_unread = has_unseen(conn, agent_id)
     with conn.cursor(row_factory=dict_row) as cur:
         _ = cur.execute(
@@ -75,12 +77,18 @@ def record_publication(
         )
         inserted = cur.rowcount == 1
         _ = cur.execute(
-            sql.SQL("SELECT {} FROM agent_publications WHERE agent_id=%s AND source_key=%s").format(
-                sql.SQL(COLUMNS)
+            sql.SQL(
+                "SELECT {}{} FROM agent_publications WHERE agent_id=%s AND source_key=%s"
+            ).format(
+                sql.SQL(COLUMNS),
+                sql.SQL(", runtime_source_key" if expanded else ""),
             ),
             (agent_id, source_key),
         )
-        message = UserMessage.model_validate(cur.fetchone())
+        row = cur.fetchone()
+        if row is None or row.pop("runtime_source_key", None) is not None:
+            raise DeliveryConflictError("this publication key already identifies different content")
+        message = UserMessage.model_validate(row)
     if (message.content, message.suggestions, message.mode) != (
         body.content,
         body.suggestions,
@@ -138,9 +146,11 @@ def messages(
 
 def has_unseen(conn: Connection, agent_id: int) -> bool:
     return conn.execute(
-        "SELECT EXISTS (SELECT 1 FROM agent_publications WHERE agent_id = %s "
-        "AND content IS NOT NULL AND id > COALESCE("
-        "(SELECT seen_id FROM agent_publication_seen WHERE agent_id = %s), 0))",
+        sql.SQL(
+            "SELECT EXISTS (SELECT 1 FROM agent_publications WHERE agent_id = %s "
+            "AND {} AND id > COALESCE("
+            "(SELECT seen_id FROM agent_publication_seen WHERE agent_id = %s), 0))"
+        ).format(present_sql(expanded=reference_schema(conn))),
         (agent_id, agent_id),
     ).fetchone() == (True,)
 

@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC
 
 import psycopg
 import pytest
@@ -364,3 +365,61 @@ def test_sdk_publication_stages_one_unread_push_that_the_seen_cursor_retracts(
         replay = client.post(seen_path(aid), json={"up_to_id": newest.id}, headers=headers("s2"))
         assert replay.json()["advanced"] is False
     assert [action for action, *_ in unread_pushes(db_conn, aid)] == ["alert", "replace", "retract"]
+
+
+def test_reference_keeps_identity_unread_and_outbox_contains_no_reply(
+    db_conn: psycopg.Connection,
+) -> None:
+    from datetime import datetime
+    from uuid import uuid4
+
+    from base.agents.history.runtime_locators import source_key
+    from base.agents.runtime_events.model import key_bytes
+    from base.agents.to_user.delivery.reference import record_reference
+    from base.agents.to_user.delivery.store import has_unseen
+    from base.api_contracts.user_delivery import UserDeliveryMode
+
+    aid = seed_agent(db_conn)
+    context = uuid4()
+    key = key_bytes(source_key(aid, "source", "reply", "body"))
+    with db_conn.transaction():
+        db_conn.execute(
+            "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by) "
+            "VALUES (%s,0,'meiva','birth') ON CONFLICT DO NOTHING",
+            (aid,),
+        )
+        db_conn.execute(
+            "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active,last_seq) "
+            "VALUES (%s,0,%s,true,1)",
+            (aid, context),
+        )
+        db_conn.execute(
+            "INSERT INTO agent_runtime_events(agent_id,seq,epoch,context_id,kind,source_key,"
+            "semantic_digest,provenance,visible,quote_eligible,checkpoint_id,"
+            "start_pos,end_pos,block_pos,anchor_digest) "
+            "VALUES (%s,1,0,%s,'reply',%s,%s,'native',true,true,'receipt-key',0,1,0,%s)",
+            (aid, context, key, bytes(32), bytes(32)),
+        )
+        now = datetime.now(UTC)
+        original = record_reference(
+            db_conn, aid, "reply-key", key, mode=UserDeliveryMode.NAIVE, created_at=now
+        )
+        retry = record_reference(
+            db_conn, aid, "reply-key", key, mode=UserDeliveryMode.NAIVE, created_at=now
+        )
+        assert original == retry and has_unseen(db_conn, aid)
+        row = db_conn.execute(
+            "SELECT content,runtime_source_key FROM agent_publications WHERE id=%s", (original.id,)
+        ).fetchone()
+        assert row == (None, key)
+        notices = db_conn.execute(
+            "SELECT body FROM notification_events WHERE agent_id=%s", (aid,)
+        ).fetchall()
+        assert notices == [("A reply is ready to read.",)]
+    with gateway_test_client() as client:
+        assert client.get(f"/api/agents/{aid}/user-messages").status_code == 503
+        marked = client.post(
+            seen_path(aid), json={"up_to_id": original.id}, headers=headers("mark")
+        )
+        assert marked.status_code == 200 and marked.json()["seen_id"] == original.id
+        assert client.get(f"/api/agents/{aid}/user-messages?pending=true").json()["items"] == []

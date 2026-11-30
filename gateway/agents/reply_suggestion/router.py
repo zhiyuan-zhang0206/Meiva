@@ -19,6 +19,7 @@ from gateway.agents.reply_suggestion.service import (
     ReplySuggestionConfigurationError,
     ReplySuggestionService,
 )
+from gateway.agents.to_user.publication_body import latest_publications
 from gateway.http.config import (
     GatewayAppState,
     gateway_clock,
@@ -75,6 +76,7 @@ async def post_reply_suggestion(
                 keys=keys,
                 recall=partial(suggestion_state.reply_suggestion_recall, request),
                 record_items=partial(record_items_of, request, agent_id),
+                publications=partial(latest_publications, request, agent_id),
             ),
             request.is_disconnected,
         )

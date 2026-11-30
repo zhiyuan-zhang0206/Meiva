@@ -27,6 +27,7 @@ from base.agents.observation.snapshot import (
     agent_supports_vision,
     db_now,
 )
+from base.agents.to_user.delivery.visibility import present_sql, reference_schema
 from base.api_contracts.agent_contract import AgentStatus, Harness, LivenessState
 from base.db.rows import query_all, query_one
 from base.lm.catalog import ModelCatalog
@@ -124,7 +125,7 @@ _CARD_FROM = """
     LEFT JOIN LATERAL (
         SELECT EXISTS (
             SELECT 1 FROM agent_publications m
-            WHERE m.agent_id=a.id AND m.content IS NOT NULL
+            WHERE m.agent_id=a.id AND {publication}
               AND m.id > COALESCE((SELECT seen_id FROM agent_publication_seen WHERE agent_id=a.id), 0)
         ) AS has_unread_user_messages
     ) deliveries ON true
@@ -162,7 +163,11 @@ _LIVE_SQL = sql.SQL("""
 def live_sql(conn: psycopg.Connection) -> sql.Composed:
     visibility = "a.display_to_user" if has_visibility_column(conn) else "TRUE"
     return _LIVE_SQL.format(
-        columns=sql.SQL(_CARD_COLUMNS), source=sql.SQL(_CARD_FROM), visibility=sql.SQL(visibility)
+        columns=sql.SQL(_CARD_COLUMNS),
+        source=sql.SQL(_CARD_FROM).format(
+            publication=present_sql("m", expanded=reference_schema(conn))
+        ),
+        visibility=sql.SQL(visibility),
     )
 
 
@@ -316,7 +321,9 @@ def list_directory(
         columns=sql.SQL(
             _CARD_COLUMNS + ", a.permanent_reject_streak, a.last_permanent_reject_reason"
         ),
-        source=sql.SQL(_CARD_FROM),
+        source=sql.SQL(_CARD_FROM).format(
+            publication=present_sql("m", expanded=reference_schema(conn))
+        ),
         visibility=sql.SQL(visibility),
     )
     now = db_now(conn)

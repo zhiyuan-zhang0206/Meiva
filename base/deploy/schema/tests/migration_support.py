@@ -18,6 +18,8 @@ from base.deploy.schema.forward_apply import apply_forward_sql
 from base.deploy.schema.forward_markers import (
     EXTERNAL_PREPARATION_MARKER,
     FORWARD_MIGRATIONS,
+    RUNTIME_PUBLICATION_FEED_INDEX,
+    RUNTIME_PUBLICATION_REFERENCE,
     RUNTIME_WRITE_LEASE_MARKER,
 )
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR, list_migration_files
@@ -225,7 +227,16 @@ ALTER TABLE notice_operation_receipts RENAME CONSTRAINT keyed_operation_receipts
 """
 
 
+def remove_publication_references(conn: psycopg.Connection) -> None:
+    _ = conn.execute("ALTER TABLE agent_publications DROP COLUMN runtime_source_key")
+    _ = conn.execute(
+        "DELETE FROM schema_migrations WHERE name=ANY(%s)",
+        ([RUNTIME_PUBLICATION_REFERENCE, RUNTIME_PUBLICATION_FEED_INDEX],),
+    )
+
+
 def restore_pre_split_names(conn: psycopg.Connection) -> None:
+    remove_publication_references(conn)
     conn.execute(cast(LiteralString, RESTORE_PRE_SPLIT_NAMES))
 
 

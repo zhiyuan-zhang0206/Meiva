@@ -767,6 +767,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agents/{agent_id}/timeline/v2": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_runtime_timeline_api_agents__agent_id__timeline_v2_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agents/{agent_id}/timeline/window": {
         parameters: {
             query?: never;
@@ -2986,6 +3002,10 @@ export interface components {
         LastMessageResponse: {
             text: string | null;
         };
+        LegacyTimelineRoute: {
+            route: "legacy";
+            legacy_route: string;
+        };
         LivenessState: "online" | "offline" | "unknown";
         LoginRequest: {
             password: string;
@@ -3458,6 +3478,62 @@ export interface components {
             from: string;
             to: string;
         };
+        RuntimeAttachmentBody: {
+            type: "attachment";
+            url: string;
+            mime: string;
+            caption?: string | null;
+            width?: number | null;
+            height?: number | null;
+        };
+        RuntimeBodyState: "available" | "no_body" | "offline" | "timeout" | "budget_exhausted" | "revision_pending" | "withdrawn" | "expired";
+        RuntimeEventKind: "input" | "prompt" | "standing_note" | "system_return" | "reply" | "reasoning" | "tool_call" | "tool_result" | "attachment" | "timing_amendment" | "compact" | "harness_switch" | "input_ack" | "turn_opened" | "turn_ended" | "phase_changed" | "context_membership" | "fault" | "history_gap";
+        RuntimeEventV2: {
+            schema_version: 2;
+            agent_id: number;
+            seq: string;
+            epoch: number;
+            context_id: string;
+            kind: components["schemas"]["RuntimeEventKind"];
+            source_key: string;
+            turn_id: string | null;
+            block_id: string | null;
+            provenance: components["schemas"]["RuntimeProvenance"];
+            body_state: components["schemas"]["RuntimeBodyState"];
+            body?: (components["schemas"]["RuntimeTextBody"] | components["schemas"]["RuntimeAttachmentBody"] | components["schemas"]["RuntimeInputAckBody"] | components["schemas"]["RuntimePhaseBody"] | components["schemas"]["RuntimeMembershipBody"] | components["schemas"]["RuntimeTimingBody"] | components["schemas"]["RuntimeFaultBody"] | components["schemas"]["RuntimeGapBody"]) | null;
+        };
+        RuntimeFaultBody: {
+            type: "fault";
+            code: "auth" | "quota" | "transport" | "rejected" | "delivery_unknown" | "execution";
+        };
+        RuntimeGapBody: {
+            type: "history_gap";
+            reason: "withdrawn" | "expired" | "unrecoverable";
+        };
+        RuntimeInputAckBody: {
+            type: "input_ack";
+            inbound_id: number;
+        };
+        RuntimeMembershipBody: {
+            type: "context_membership";
+            first_seq: string;
+            last_seq: string;
+        };
+        RuntimePhaseBody: {
+            type: "phase_changed";
+            phase: "active_foreground" | "waiting_background" | "idle";
+        };
+        RuntimeProvenance: "native" | "provider" | "inbound" | "host" | "inherited" | "unattributed";
+        RuntimeTextBody: {
+            type: "text";
+            text: string;
+            created_at?: string | null;
+        };
+        RuntimeTimingBody: {
+            type: "timing_amendment";
+            related_source_key: string;
+            duration_ms: number;
+        };
         ScheduleCreate: {
             name: string;
             trigger_kind: components["schemas"]["DeclarativeTriggerKind"];
@@ -3772,6 +3848,14 @@ export interface components {
             image_captions?: string[] | null;
             sdk_calls?: components["schemas"]["SdkCall"][] | null;
             code_elapsed_ms?: number | null;
+        };
+        TimelinePage: {
+            route: "v2";
+            head_seq: string;
+            retention_floor: string;
+            scanned_through: string;
+            reset_window: boolean;
+            items: components["schemas"]["RuntimeEventV2"][];
         };
         TimelineResponse: {
             items: components["schemas"]["TimelineItem"][];
@@ -5436,6 +5520,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RetainedTimelineResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_runtime_timeline_api_agents__agent_id__timeline_v2_get: {
+        parameters: {
+            query?: {
+                after_seq?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                agent_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyTimelineRoute"] | components["schemas"]["TimelinePage"];
                 };
             };
             422: {
