@@ -33,7 +33,8 @@ status. Shells retain their elapsed runtime. Opening a row mounts one detail
 query and displays the shell output tail or one bounded page of child output.
 Refresh and pagination are explicit. Closing a row or the panel, or switching
 agents, unmounts its detail query and aborts any in-flight fetch. An expanded
-shell retains a link to its monitor at `/shell/{agentId}/{shellId}`. A partial
+shell uses the resolved locator for its monitor link at `/shell/{agentId}/{shellId}`
+and keeps the link if the output preview fails. A partial
 observation names the unavailable source and preserves the rows that are known.
 
 **Schedules.** Renders the agent's associated schedules from the live snapshot —

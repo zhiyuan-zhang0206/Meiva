@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useState } from "react";
@@ -18,6 +18,14 @@ const UNAVAILABLE_LABEL = {
   unsupported: "taskUnsupported",
 } as const;
 
+const ON_DEMAND_QUERY_OPTIONS = {
+  gcTime: 0,
+  retry: false,
+  refetchOnWindowFocus: false,
+  refetchOnReconnect: false,
+  refetchInterval: false,
+} as const;
+
 export function BackgroundTaskDetails({
   id, agentId, task, legacyShell,
 }: {
@@ -31,44 +39,44 @@ export function BackgroundTaskDetails({
   const [cursor, setCursor] = useState<string>();
   const result = useQuery({
     queryKey: ["inspector-background-task", agentId, task.task_id, cursor],
-    queryFn: async ({ signal }) => {
-      const detail = legacyShell
-        ? { kind: "shell" as const, shell_session_id: Number(task.task_id.slice("shell:".length)), task }
-        : await client.getBackgroundTask(agentId, task.task_id, cursor, signal);
-      if (detail.kind !== "shell") return detail;
-      signal.throwIfAborted();
-      const shell = await client.getAgentShell(agentId, detail.shell_session_id, undefined, signal);
-      return { ...detail, output: shell.lines.join("\n") };
-    },
-    gcTime: 0,
-    retry: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    refetchInterval: false,
+    queryFn: ({ signal }) => legacyShell
+      ? { kind: "shell" as const, shell_session_id: Number(task.task_id.slice("shell:".length)), task }
+      : client.getBackgroundTask(agentId, task.task_id, cursor, signal),
+    ...ON_DEMAND_QUERY_OPTIONS,
   });
   const detail = result.data;
-  const status = result.error instanceof ApiError ? result.error.status : undefined;
+  const shellSessionId = detail?.kind === "shell" ? detail.shell_session_id : undefined;
+  const capture = useQuery({
+    queryKey: ["inspector-shell-capture", agentId, shellSessionId],
+    queryFn: shellSessionId === undefined
+      ? skipToken
+      : ({ signal }) => client.getAgentShell(agentId, shellSessionId, undefined, signal),
+    ...ON_DEMAND_QUERY_OPTIONS,
+  });
+  const outputResult = shellSessionId === undefined ? result : capture;
+  const output = detail?.kind === "subagent" ? detail.output : capture.data?.lines.join("\n");
+  const status = outputResult.error instanceof ApiError ? outputResult.error.status : undefined;
   const errorText = status === 401 || status === 403 ? "taskForbidden"
     : status === 404 || status === 410 ? "taskExpired"
       : status === 503 ? "taskOffline" : "loadFailed";
   return (
-    <div id={id} className="space-y-2 border-t border-border px-2.5 py-2" aria-busy={result.isFetching}>
+    <div id={id} className="space-y-2 border-t border-border px-2.5 py-2" aria-busy={outputResult.isFetching}>
       {task.summary && <p className="break-words text-muted-foreground">{task.summary}</p>}
-      {result.isPending && <p role="status">{t("loadingTaskOutput")}</p>}
-      {result.isError && <p role="status">{t(errorText)}</p>}
+      {outputResult.isPending && <p role="status">{t("loadingTaskOutput")}</p>}
+      {outputResult.isError && <p role="status">{t(errorText)}</p>}
       {!result.isError && detail?.kind === "unavailable" && (
         <p role="status">{t(UNAVAILABLE_LABEL[detail.reason])}</p>
       )}
-      {!result.isError && detail && detail.kind !== "unavailable" && (
-        detail.output ? (
+      {outputResult.isSuccess && (detail?.kind === "shell" || detail?.kind === "subagent") && (
+        output ? (
           <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-background p-2 font-mono text-[11px] leading-relaxed">
-            {detail.output}
+            {output}
           </pre>
         ) : <p className="text-muted-foreground">{t("noTaskOutput")}</p>
       )}
       {!result.isPending && (
         <div className={cn(FLEX, "flex-wrap items-center gap-x-3 gap-y-1 text-xs")}>
-          <button type="button" className="underline underline-offset-2" disabled={result.isFetching} onClick={() => void result.refetch()}>
+          <button type="button" className="underline underline-offset-2" disabled={outputResult.isFetching} onClick={() => void outputResult.refetch()}>
             {t("refreshTask")}
           </button>
           {cursor !== undefined && (

@@ -58,6 +58,18 @@ it("opens only the requested shell and keeps its existing monitor link", async (
   expect(getAgentShell).toHaveBeenCalledTimes(1);
 });
 
+it("keeps the shell monitor link when output capture fails", async () => {
+  getBackgroundTask.mockResolvedValue({ kind: "shell", task: shell, shell_session_id: 5 });
+  getAgentShell.mockRejectedValue(new Error("capture failed"));
+  render(<InspectorPanel agentId={1} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: /Watch build/ }));
+
+  expect(await screen.findByText("Failed to load")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open shell monitor" }).getAttribute("href")).toBe("/shell/1/5");
+  expect(getAgentShell).toHaveBeenCalledTimes(1);
+});
+
 it("requests the next child page on click and cancels it on an agent switch", async () => {
   let nextSignal: AbortSignal | undefined;
   getBackgroundTask.mockResolvedValueOnce({
