@@ -65,6 +65,9 @@ never pruned. A replay never
 launches an agent that has since been admitted or terminated. The SDK supplies
 one key per creation call and reuses it for every retry, including an ambiguous
 outcome; the replay returns the original birth.
+A creation request must supply a nonblank `prompt` and its `prompt_source`
+together, or omit both. A mismatched pair returns 422 before committing a birth.
+
 The runner accepts only `spawn-launch`, with a required UUID
 `launch_attempt_id` matching the committed row and local placement. Runner
 launch payloads reject `prompt`, `prompt_source`, `label`, and unknown fields.
@@ -110,5 +113,8 @@ settles pending and claimed inbound rows as `done` with
 `consumed_without_execution: true` and `released: true` in their audit payloads.
 The agent stays idling with its checkpoint, workspace and inbox history. New
 inbound can wake it. `hide` applies the visibility change in the same transaction.
+On a database awaiting the visibility migration, resource release still succeeds
+and the receipt reports `visibility_supported: false`. The CLI prints a warning
+and exits successfully.
 An optional message is passive and reaches the agent on a later wake. A
 terminated target returns 409.

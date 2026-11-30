@@ -81,16 +81,34 @@ describe("InspectorPanel", () => {
     expect(document.querySelector('[data-inspector-section="shells"]')).toBeNull();
   });
 
-  it("shows the empty task state and hides an empty config overlay", async () => {
+  it.each(["available", "unsupported", undefined] as const)(
+    "shows the empty task state with CLI sub-agent support %s",
+    async (state) => {
+      getAgentInspectLive.mockResolvedValue(liveFixture({
+        shells: [],
+        shells_available: true,
+        background_work: state === undefined
+          ? undefined
+          : { tasks: [], shells_available: true, subagents_state: state },
+        config_overlay: {},
+      }));
+      render(<InspectorPanel agentId={1} />);
+
+      expect(await screen.findByText("No background tasks")).toBeTruthy();
+      expect(screen.queryByText("Sub-agent status is unavailable")).toBeNull();
+      expect(document.querySelector('[data-inspector-section="subagents"]')).toBeNull();
+      expect(screen.queryByText("Configuration")).toBeNull();
+    },
+  );
+
+  it("shows a CLI sub-agent observation failure without an empty-state claim", async () => {
     getAgentInspectLive.mockResolvedValue(liveFixture({
-      shells: [],
-      background_work: { tasks: [], shells_available: true, subagents_state: "available" },
-      config_overlay: {},
+      background_work: { tasks: [], shells_available: true, subagents_state: "offline" },
     }));
     render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    expect(screen.getByText("No background tasks")).toBeTruthy();
-    expect(screen.queryByText("Configuration")).toBeNull();
+
+    expect(await screen.findByText("Sub-agent status is unavailable")).toBeTruthy();
+    expect(screen.queryByText("No background tasks")).toBeNull();
   });
 
   it("does not render observation details", async () => {

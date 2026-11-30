@@ -160,24 +160,29 @@ it("cancels an in-flight child detail when the row is closed", async () => {
   expect(getBackgroundTask).toHaveBeenCalledTimes(1);
 });
 
-it("lists active worker links first and folds recent idle workers", async () => {
-  const worker = {
-    id: 12, label: "Draft review", status: "idling" as const, harness: "codex" as const,
-    last_active_at: "2026-11-30T08:58:00Z", active: false, active_shells_count: 0, active_workers_count: 0,
-  };
-  getAgentInspectLive.mockResolvedValue(liveFixture({
-    background_work: {
-      tasks: [child], shells_available: true, subagents_state: "available",
-      meiva_workers: [worker, { ...worker, id: 25, label: "Build checks", status: "running", active: true }],
-    },
-  }));
-  render(<InspectorPanel agentId={1} />);
+it.each(["available", "unsupported", "offline"] as const)(
+  "lists active worker links first and folds recent idle workers with CLI sub-agents %s",
+  async (state) => {
+    const worker = {
+      id: 12, label: "Draft review", status: "idling" as const, harness: "codex" as const,
+      last_active_at: "2026-11-30T08:58:00Z", active: false, active_shells_count: 0, active_workers_count: 0,
+    };
+    getAgentInspectLive.mockResolvedValue(liveFixture({
+      background_work: {
+        tasks: state === "available" ? [child] : [], shells_available: true, subagents_state: state,
+        meiva_workers: [worker, { ...worker, id: 25, label: "Build checks", status: "running", active: true }],
+      },
+    }));
+    render(<InspectorPanel agentId={1} />);
 
-  const active = await screen.findByRole("link", { name: /#25 · Build checks/ });
-  expect(active.getAttribute("href")).toBe("/?agent_id=25");
-  const disclosure = screen.getByText("Recently idle (1)").closest("details");
-  expect(disclosure?.open).toBe(false);
-  expect(disclosure?.querySelector("a")?.getAttribute("href")).toBe("/?agent_id=12");
-  expect(active.closest("ul")?.firstElementChild).toBe(active.closest("li"));
-  expect(getBackgroundTask).not.toHaveBeenCalled();
-});
+    const active = await screen.findByRole("link", { name: /#25 · Build checks/ });
+    expect(active.getAttribute("href")).toBe("/?agent_id=25");
+    const disclosure = screen.getByText("Recently idle (1)").closest("details");
+    expect(disclosure?.open).toBe(false);
+    expect(disclosure?.querySelector("a")?.getAttribute("href")).toBe("/?agent_id=12");
+    expect(active.closest("ul")?.firstElementChild).toBe(active.closest("li"));
+    expect(screen.queryByRole("button", { name: /Index docs/ }) !== null).toBe(state === "available");
+    expect(screen.queryByText("Sub-agent status is unavailable") !== null).toBe(state === "offline");
+    expect(getBackgroundTask).not.toHaveBeenCalled();
+  },
+);

@@ -51,7 +51,7 @@ export function BackgroundTasksSection({ inspect, onWorkerNavigate }: {
   if (selected !== undefined && !tasks.some((task) => task.task_id === selected)) {
     setSelected(undefined);
   }
-  const subagentsAvailable = work?.subagents_state === "available";
+  const subagentProbeFailed = work?.subagents_state === "offline";
   const workers = work?.meiva_workers ?? [];
   const activeWorkers = workers.filter((worker) => worker.active)
     .sort((a, b) => Number(b.status === "running") - Number(a.status === "running"));
@@ -71,10 +71,10 @@ export function BackgroundTasksSection({ inspect, onWorkerNavigate }: {
 
   return (
     <Section icon={<ListTodo className="size-3" aria-hidden />} title={t("sectionBackgroundTasks")}>
-      {tasks.length === 0 && workers.length === 0 && shellsAvailable && subagentsAvailable && (
+      {tasks.length === 0 && workers.length === 0 && shellsAvailable && !subagentProbeFailed && (
         <p className="text-muted-foreground">{t("noBackgroundTasks")}</p>
       )}
-      {(workers.length > 0 || cliSubagents.length > 0 || !subagentsAvailable) && (
+      {(workers.length > 0 || cliSubagents.length > 0 || subagentProbeFailed) && (
         <div data-inspector-section="subagents" role="group" aria-label={t("backgroundSubagents")} tabIndex={-1} className="space-y-1 rounded-sm">
           <h3 className="font-medium text-muted-foreground">{t("backgroundSubagents")}</h3>
           {(activeWorkers.length > 0 || cliSubagents.length > 0) && (
@@ -93,7 +93,7 @@ export function BackgroundTasksSection({ inspect, onWorkerNavigate }: {
               </ul>
             </details>
           )}
-          {!subagentsAvailable && <p className="text-muted-foreground">{t("subagentTasksUnavailable")}</p>}
+          {subagentProbeFailed && <p className="text-muted-foreground">{t("subagentTasksUnavailable")}</p>}
         </div>
       )}
       {(shells.length > 0 || !shellsAvailable) && (

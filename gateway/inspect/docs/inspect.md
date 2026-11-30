@@ -43,11 +43,14 @@ page, a continuation cursor, or a typed availability result. The owner
 resolves cursors and records within the selected parent's scope. The Gateway
 accepts opaque IDs and cursors and never uses them as filesystem paths.
 
-The production Gateway currently reports sub-agent observation as
-`unsupported`. The isolated fixture supplies four runtimes' owner responses
-through the same route contract. Production sub-agent reads depend on the
-runtime owners exposing stable public task identities and scoped detail
-readers.
+The production Gateway reports CLI sub-agent observation as `unsupported`.
+Native agents have no CLI sub-agents, and external harnesses currently have
+no Inspector inventory provider. Session-retention signals do not expose a
+public task inventory. The Inspector quietly omits an unsupported source and
+still shows Meiva workers. An installed provider that times out reports
+`offline`, which the Inspector displays alongside any other observed tasks.
+The isolated fixture supplies owner responses through the same route contract.
+Live metadata enumeration does not read child transcripts.
 
 The live Inspector's `background_work.meiva_workers` lists direct hidden Meiva
 children. It puts active workers first and then returns up to
