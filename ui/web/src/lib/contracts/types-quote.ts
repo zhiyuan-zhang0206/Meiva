@@ -2,7 +2,7 @@ import type { components } from "./types-generated";
 
 // meiva:note
 // A reader-selected snapshot with durable provenance and a display locator.
-export type Quote = components["schemas"]["Quote-Output"];
+export type Quote = components["schemas"]["Quote"];
 
 export function isQuote(value: unknown): value is Quote {
   if (typeof value !== "object" || value === null) return false;
