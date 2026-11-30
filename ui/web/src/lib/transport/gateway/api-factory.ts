@@ -4,6 +4,7 @@ import type {
   AttentionCounts,
   AgentInspectStatistics,
   AgentInspectLive,
+  BackgroundTaskDetail,
   AgentMessageEnqueued,
   AgentRow,
   WireAgentRow,
@@ -29,7 +30,7 @@ import type {
   ReplySuggestionResponse,
 } from "../../contracts/types";
 import { projectAgentStatus } from "../../contracts/types";
-import { agentShellPath, commandsPath, inspectStatisticsPath, listAgentsPath } from "./routes/agent-routes";
+import { agentShellPath, backgroundTaskPath, commandsPath, inspectStatisticsPath, listAgentsPath } from "./routes/agent-routes";
 import { createControlApi } from "./api-control";
 import { agentQuestionsPath } from "./routes/control-routes";
 import type { Http } from "./http";
@@ -161,8 +162,23 @@ export function createApi(http: Http) {
       );
     },
 
-    getAgentShell: (agentId: number, sessionId: number, lines?: number): Promise<ShellCapture> => {
-      return f(agentShellPath(agentId, sessionId, lines)).then(ok<ShellCapture>);
+    getBackgroundTask: (
+      agentId: number,
+      taskId: string,
+      cursor?: string,
+      signal?: AbortSignal,
+    ): Promise<BackgroundTaskDetail> => {
+      return jsonWithTimeout<BackgroundTaskDetail>(
+        backgroundTaskPath(agentId, taskId, cursor),
+        { cache: "no-store" },
+        INSPECT_REQUEST_TIMEOUT_MS,
+        signal,
+        "Background task request",
+      );
+    },
+
+    getAgentShell: (agentId: number, sessionId: number, lines?: number, signal?: AbortSignal): Promise<ShellCapture> => {
+      return f(agentShellPath(agentId, sessionId, lines), { signal }).then(ok<ShellCapture>);
     },
 
     getPendingMessages: (agentId: number, signal?: AbortSignal): Promise<PendingInbound[]> => {

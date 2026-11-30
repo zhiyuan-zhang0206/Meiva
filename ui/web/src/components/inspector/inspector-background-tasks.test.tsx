@@ -1,0 +1,104 @@
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it } from "vitest";
+
+import type { BackgroundTask } from "@/lib/contracts/types";
+
+import { renderWithBrowser } from "@/test-support/render";
+
+import { InspectorPanel } from "./inspector-panel";
+import {
+  cleanupInspectorTest,
+  createInspectorQueryClient,
+  getAgentInspectLive,
+  getAgentShell,
+  getBackgroundTask,
+  liveFixture,
+  QueryClientProvider,
+  render,
+  setupInspectorTest,
+} from "./inspector-test-mock";
+
+const shell: BackgroundTask = {
+  task_id: "shell:5", kind: "shell", label: "Watch build", status: "running", inspectable: true,
+};
+const child: BackgroundTask = {
+  task_id: "subagent:docs", kind: "subagent", label: "Index docs", harness: "codex",
+  status: "completed", inspectable: true,
+};
+
+beforeEach(async () => {
+  await setupInspectorTest();
+  getAgentInspectLive.mockImplementation((agentId) => Promise.resolve(liveFixture({
+    agent_id: agentId,
+    background_work: { tasks: [shell, child], shells_available: true, subagents_state: "available" },
+  })));
+});
+afterEach(cleanupInspectorTest);
+
+it("opens only the requested shell and keeps its existing monitor link", async () => {
+  getBackgroundTask.mockResolvedValue({ kind: "shell", task: shell, shell_session_id: 5 });
+  getAgentShell.mockResolvedValue({
+    agent_id: 1, session_id: 5, session_name: "Watch build", lines: ["Build ready"], uptime_seconds: 12, renewals: 0,
+  });
+  render(<InspectorPanel agentId={1} />);
+
+  const trigger = await screen.findByRole("button", { name: /Watch build/ });
+  const childTrigger = screen.getByRole("button", { name: /Index docs/ });
+  expect(trigger.closest("ul")).toBe(childTrigger.closest("ul"));
+  expect(getBackgroundTask).not.toHaveBeenCalled();
+  expect(getAgentShell).not.toHaveBeenCalled();
+
+  fireEvent.click(trigger);
+  expect(await screen.findByText("Build ready")).toBeTruthy();
+  expect(getBackgroundTask).toHaveBeenCalledWith(1, shell.task_id, undefined, expect.any(AbortSignal));
+  expect(screen.getByRole("link", { name: "Open shell monitor" }).getAttribute("href")).toBe("/shell/1/5");
+  fireEvent.click(trigger);
+  expect(screen.queryByText("Build ready")).toBeNull();
+  expect(getBackgroundTask).toHaveBeenCalledTimes(1);
+  expect(getAgentShell).toHaveBeenCalledTimes(1);
+});
+
+it("requests the next child page on click and cancels it on an agent switch", async () => {
+  let nextSignal: AbortSignal | undefined;
+  getBackgroundTask.mockResolvedValueOnce({
+    kind: "subagent", task: child, output: "First output page", next_cursor: "next",
+  }).mockImplementation((_agent, _task, _cursor, signal) => {
+    nextSignal = signal;
+    return new Promise(() => undefined);
+  });
+  const queryClient = createInspectorQueryClient();
+  const view = renderWithBrowser(
+    <QueryClientProvider client={queryClient}><InspectorPanel agentId={1} /></QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /Index docs/ }));
+  expect(await screen.findByText("First output page")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  await waitFor(() => expect(getBackgroundTask).toHaveBeenLastCalledWith(
+    1, child.task_id, "next", expect.any(AbortSignal),
+  ));
+
+  view.rerender(
+    <QueryClientProvider client={queryClient}><InspectorPanel agentId={2} /></QueryClientProvider>,
+  );
+  await waitFor(() => expect(nextSignal?.aborted).toBe(true));
+  expect((await screen.findByRole("button", { name: /Index docs/ })).getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("First output page")).toBeNull();
+  expect(getBackgroundTask).toHaveBeenCalledTimes(2);
+  expect(getAgentShell).not.toHaveBeenCalled();
+});
+
+it("cancels an in-flight child detail when the row is closed", async () => {
+  let detailSignal: AbortSignal | undefined;
+  getBackgroundTask.mockImplementation((_agent, _task, _cursor, signal) => {
+    detailSignal = signal;
+    return new Promise(() => undefined);
+  });
+  render(<InspectorPanel agentId={1} />);
+  const trigger = await screen.findByRole("button", { name: /Index docs/ });
+  fireEvent.click(trigger);
+  await waitFor(() => expect(detailSignal).toBeDefined());
+  fireEvent.click(trigger);
+  await waitFor(() => expect(detailSignal?.aborted).toBe(true));
+  expect(screen.queryByText("Loading output…")).toBeNull();
+  expect(getBackgroundTask).toHaveBeenCalledTimes(1);
+});

@@ -9,7 +9,7 @@ and each section's own rendering facts live in
 except the Activity section, which has its own node
 ([Activity section](activity.md)).
 
-**Section order.** Open run timeline, persistent shells, schedules, liveness,
+**Section order.** Open run timeline, Background Tasks, Schedules, Liveness,
 configuration, context, and activity appear in that order.
 
 The Context section is shown only for a Meiva harness, as reported by the shared
@@ -27,10 +27,9 @@ pending with no matching snapshot, `Section`
 and header controls) so titles do not appear before their data arrives, and
 renders a single centered `Spinner` (`hideSpinner` suppresses a duplicate second
 spinner in `Activity` while `Liveness` is also cold-loading; `Metric` only renders
-resolved string values, user rulings 2026-11-09). Conditional and sparse sections —
-`Persistent shells`, `Schedules`, `Configuration`, and `Context` — render nothing
-while pending or empty rather than reserving speculative placeholder rows that
-collapse after fetch.
+resolved string values, user rulings 2026-11-09). `Background Tasks` renders when
+the live snapshot arrives and shows an explicit empty or unavailable state. `Schedules`, `Configuration`, and `Context` render
+only when their data is present.
 
 **Single column chrome owner.** `SharedContextPanel` owns the right column's
 outer chrome at every breakpoint — the desktop `document-bar` with the

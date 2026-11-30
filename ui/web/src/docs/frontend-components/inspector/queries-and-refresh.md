@@ -1,6 +1,6 @@
 # Inspector reads and refresh
 
-Two reads with independent loading and error state
+Two snapshot reads with independent loading and error state
 (`lib/inspector/inspector-queries.ts`): current state (`inspectLiveQueryKey`),
 and statistics for the selected time range (`inspectWindowedQueryKey`). Both keys carry the agent id,
 run only while the panel is open and only for the selected agent, and abort their
@@ -22,8 +22,11 @@ showing the old numbers, rendering empty metric skeleton cards, or remounting th
   (`refetchOnMount: "always"`); a hot switch-back to a retained agent must and
   does refetch the two live reads (the panel is not remounted per switch, so an
   invalidate-on-transition owns this).
-- Manual refresh: only the Cost + Activity section header's ⟳ exists; it
-  re-fires the windowed statistics read alone.
+- Statistics refresh: the Cost + Activity section header's ⟳ re-fires the
+  windowed statistics read alone.
+- Task output: opening a Background Tasks row starts its detail read. Its own
+  refresh and paging controls read only the selected task. Closing the row,
+  closing the panel or switching agents aborts the read and discards its output.
 - Window picker: re-scopes the windowed statistics read; `All` is cumulative
   since spawn (`null`), `5m` is `0`, and `1h` / `24h` / `7d` are the backend's
   supported subset. When the backend clamps the request to its retention, the

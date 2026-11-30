@@ -53,7 +53,7 @@ describe("InspectorPanel", () => {
       expect(screen.getByText("HTTP 503: inspector history query timed out; retry")).toBeTruthy(),
     );
     fireEvent.click(screen.getByRole("button", { name: "Retry inspector" }));
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
     expect(getAgentInspectLive).toHaveBeenCalledTimes(2);
   });
 
@@ -110,7 +110,7 @@ describe("InspectorPanel", () => {
     resolveAgentB?.(liveFixture({ agent_id: 2, machine: "agent-b-host", shells: [], config_overlay: {} }));
     await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
     expect(screen.getByText("agent-b-host")).toBeTruthy();
-    expect(screen.queryByText("Persistent shells")).toBeNull();
+    expect(screen.getByText("Background Tasks")).toBeTruthy();
     expect(screen.queryByText("Configuration")).toBeNull();
   });
 
@@ -121,8 +121,7 @@ describe("InspectorPanel", () => {
     getAgentInspectLive.mockResolvedValue(liveFixture());
     render(<InspectorPanel agentId={1} />);
 
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
-    expect(screen.getByText("3")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
     expect(screen.getByText("dev-server")).toBeTruthy();
     expect(screen.getByText("(unnamed)")).toBeTruthy();
     expect(screen.getByText("watcher")).toBeTruthy();
@@ -130,8 +129,8 @@ describe("InspectorPanel", () => {
     expect(screen.getByText("45s")).toBeTruthy();
     expect(screen.getByText("11m")).toBeTruthy();
     expect(screen.queryByText(/^\[\d{4}-\d{2}-\d{2} /)).toBeNull();
-    expect(screen.getByText("dev-server").closest("a")?.getAttribute("href")).toBe("/shell/1/0");
-    expect(screen.getByText("watcher").closest("a")?.getAttribute("href")).toBe("/shell/1/2");
+    expect(screen.getByRole("button", { name: /dev-server/ }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByRole("button", { name: /watcher/ }).getAttribute("aria-expanded")).toBe("false");
 
     // meiva:note
     // The model is the agent's state, not an override: it reads in Liveness beside the
@@ -174,7 +173,7 @@ describe("InspectorPanel", () => {
     getAgentRoster.mockResolvedValue(rosterFixture({ harness: "meiva" }));
     render(<InspectorPanel agentId={1} />);
 
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
     const link = screen.getByRole("link", { name: "Open run timeline" });
     expect(link.getAttribute("href")).toBe("/insights/run/1");
     const classes = link.className.split(" ");
@@ -184,7 +183,7 @@ describe("InspectorPanel", () => {
 
   it("renders no Alerts section (user ruling 2026-08-29)", async () => {
     render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
     expect(screen.queryByText("Alerts")).toBeNull();
   });
 
@@ -217,7 +216,7 @@ describe("InspectorPanel", () => {
     expect(activity.querySelectorAll(".animate-pulse")).toHaveLength(0);
 
     expect(screen.queryByText("Page")).toBeNull();
-    expect(screen.queryByText("Persistent shells")).toBeNull();
+    expect(screen.queryByText("Background Tasks")).toBeNull();
     expect(screen.queryByText("Configuration")).toBeNull();
     expect(screen.queryByText("Context")).toBeNull();
     expect(screen.queryByText("Notice")).toBeNull();
@@ -363,7 +362,7 @@ describe("InspectorPanel", () => {
     );
     render(<InspectorPanel agentId={1} />);
 
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
     expect(screen.getByText("2.18B / 3.42M")).toBeTruthy();
   });
 
@@ -389,7 +388,7 @@ describe("InspectorPanel", () => {
     );
     render(<InspectorPanel agentId={1} />);
 
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
     expect(screen.getByText("1.50T / 999")).toBeTruthy();
   });
 
@@ -409,7 +408,7 @@ describe("InspectorPanel", () => {
     async (harness) => {
       getAgentRoster.mockResolvedValue(rosterFixture({ harness }));
       render(<InspectorPanel agentId={1} />);
-      await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+      await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
       expect(screen.queryByRole("link", { name: "Open run timeline" })).toBeNull();
     },
   );
@@ -417,14 +416,14 @@ describe("InspectorPanel", () => {
   it("hides Open run timeline while harness is unresolved", async () => {
     getAgentRoster.mockReturnValue(new Promise(() => undefined));
     render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
     expect(screen.queryByRole("link", { name: "Open run timeline" })).toBeNull();
   });
 
   it("hides Schedules section when the agent has no associated schedules", async () => {
     getAgentInspectLive.mockResolvedValue(liveFixture({ schedules: [] }));
     render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.getByText("Persistent shells")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Background Tasks")).toBeTruthy());
     expect(screen.queryByText("Schedules")).toBeNull();
   });
 

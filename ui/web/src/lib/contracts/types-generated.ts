@@ -655,6 +655,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agents/{agent_id}/inspect/background-tasks/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_background_task_api_agents__agent_id__inspect_background_tasks__task_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agents/{agent_id}/inspect/live": {
         parameters: {
             query?: never;
@@ -2299,6 +2315,7 @@ export interface components {
             shells_available?: boolean | null;
             spawned_at: string;
             shells: components["schemas"]["ShellInfo"][];
+            background_work?: components["schemas"]["InspectorBackgroundWork"] | null;
             schedules?: components["schemas"]["InspectorScheduleInfo"][];
             config_overlay: {
                 [key: string]: unknown;
@@ -2438,6 +2455,24 @@ export interface components {
             open_questions: number;
         };
         AvailabilityReason: "unknown" | "host_unavailable" | "awaiting_admission" | "admitted" | "launch_unreachable" | "launch_rejected" | "launch_unknown";
+        BackgroundTask: {
+            task_id: string;
+            kind: "shell" | "subagent";
+            status: "running" | "waiting" | "completed" | "failed" | "cancelled" | "unknown";
+            label: string | null;
+            summary?: string | null;
+            harness?: components["schemas"]["Harness"] | null;
+            started_at?: string | null;
+            updated_at?: string | null;
+            owner_turn_id?: string | null;
+            keeps_session_alive?: boolean | null;
+            inspectable: boolean;
+            uptime_seconds?: number | null;
+        };
+        BackgroundTaskUnavailable: {
+            kind: "unavailable";
+            reason: "expired" | "offline" | "forbidden" | "unsupported";
+        };
         Body_stage_upload_api_keyed_v1_agents__agent_id__uploads_staged_post: {
             file: string;
         };
@@ -2859,6 +2894,11 @@ export interface components {
             items: components["schemas"]["InboundHistoryItem"][];
         };
         InboundKind: "chat" | "system_note" | "compact_summary" | "compact_request" | "interrupt" | "terminate" | "restart" | "resurrect" | "fork" | "heartbeat";
+        InspectorBackgroundWork: {
+            tasks: components["schemas"]["BackgroundTask"][];
+            shells_available: boolean;
+            subagents_state: "available" | "offline" | "unsupported";
+        };
         InspectorScheduleInfo: {
             id: number;
             name: string;
@@ -3589,6 +3629,11 @@ export interface components {
             when: components["schemas"]["ShellSessionKillTiming"];
             killed?: number[];
         };
+        ShellTaskDetail: {
+            kind: "shell";
+            task: components["schemas"]["BackgroundTask"];
+            shell_session_id: number;
+        };
         SkillEnableUpdate: {
             name: string;
             enabled: boolean;
@@ -3656,6 +3701,12 @@ export interface components {
             cache_hit_pct: number | null;
         };
         StatsWindowHours: 0 | 1 | 6 | 24 | 72 | 168 | 720;
+        SubagentOutputPage: {
+            kind: "subagent";
+            task: components["schemas"]["BackgroundTask"];
+            output: string;
+            next_cursor?: string | null;
+        };
         SuggestionFeedback: {
             offer_id: number;
             candidate_index: number;
@@ -5158,6 +5209,38 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_background_task_api_agents__agent_id__inspect_background_tasks__task_id__get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                agent_id: number;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShellTaskDetail"] | components["schemas"]["SubagentOutputPage"] | components["schemas"]["BackgroundTaskUnavailable"];
                 };
             };
             422: {
