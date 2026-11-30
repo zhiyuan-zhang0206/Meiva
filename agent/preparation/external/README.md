@@ -65,9 +65,12 @@ runner's home and a seed exported while that agent is terminated:
 python -m scripts.host_ops.import_external_preparation --home /path/to/meiva seed.json
 ```
 
-The command reads `MEIVA_DB_URL` from the environment. It verifies the frozen
-checkpoint under the owner lock and rejects an empty seed when the provider
-registry still has a session. Import works on both layouts and records the
+The command reads `MEIVA_DB_URL` from the environment. It normalizes the
+supported channels from the exact frozen checkpoint under the owner lock and
+compares them with the seed. It rejects an empty seed when the provider
+epoch or registry still names a session. A checkpoint from another epoch or a
+checkpoint with unresolved synthetic prompts stays available for the compatible
+runtime to finish. Import works on both layouts and records the
 source, versioned state and original unresolved inbox attempt identities in the
 current epoch. After a verified import the next admitted wake can use the seed.
 Assistant replies observed by the foreground are persisted separately from

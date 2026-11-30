@@ -30,7 +30,6 @@ from base.config.tests.configuration import defaults
 from base.db import create_agent
 from base.db.transaction import async_write_transaction
 from base.deploy.schema.forward_markers import EXTERNAL_PREPARATION_MARKER
-from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import AgentSlices
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from base.packages.plugins.extensions import ExtensionRegistry
@@ -328,10 +327,13 @@ async def test_result_survives_failure_before_prepared_note_commits(
     assert len(calls) == 1
 
 
+class LayoutRequest(pytest.FixtureRequest):
+    param: bool
+
+
 @pytest.fixture(params=[True, False], ids=["postgres", "local-journal"])
-def expanded(request: pytest.FixtureRequest, db_conn: psycopg.Connection) -> Iterator[bool]:
-    postgres = object_of(lambda: request.param) is True
-    if postgres:
+def expanded(request: LayoutRequest, db_conn: psycopg.Connection) -> Iterator[bool]:
+    if request.param:
         yield True
         return
     with db_conn.transaction():

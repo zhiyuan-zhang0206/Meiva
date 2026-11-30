@@ -38,6 +38,7 @@ from base.agents.history.transcript_timeline.record.harness import (
 from base.agents.messages.inbound import InterruptReason
 from base.agents.recovery.breaker import (
     HALT_REASON_HARNESS_AUTH,
+    HALT_REASON_PREPARATION_IMPORT,
     HALT_REASON_QUOTA_EXHAUSTED,
     HALT_REASON_TURN_STALLED,
 )
@@ -335,7 +336,7 @@ async def run_external_turn(
         try:
             await activate_external_preparation(ctx, agent_id)
         except ExternalPreparationImportRequiredError as exc:
-            raise HarnessTurnHaltedError(str(exc), reason="preparation_import_required") from exc
+            raise HarnessTurnHaltedError(str(exc), reason=HALT_REASON_PREPARATION_IMPORT) from exc
     bridge = ctx.require_harness_bridge()
     ctx.turn_progress.mark(agent_id)
     session_id = _session_of(ctx, agent_id, ctx.harness.value)

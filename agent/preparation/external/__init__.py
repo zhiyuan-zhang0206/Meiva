@@ -10,6 +10,7 @@ from pydantic import TypeAdapter
 
 from agent.preparation.prepare import hook_state_after, plan_hook, prepare_hook
 from base.agents.context import MeivaContext
+from base.agents.recovery.breaker import HALT_REASON_PREPARATION_IMPORT, record_harness_halt
 from base.api_contracts.preparation import (
     HookAttempt,
     HookCallPlan,
@@ -272,8 +273,16 @@ async def _activate(store: Store) -> State:
 
 
 async def activate_external_preparation(ctx: MeivaContext, agent_id: int) -> None:
+    blocked: ExternalPreparationImportRequiredError | None = None
     async with preparation_transaction(ctx, agent_id) as store:
-        _ = await _activate(store)
+        try:
+            _ = await _activate(store)
+        except ExternalPreparationImportRequiredError as exc:
+            if store.conn is not None:
+                await record_harness_halt(store.conn, agent_id, HALT_REASON_PREPARATION_IMPORT)
+            blocked = exc
+    if blocked is not None:
+        raise blocked
 
 
 async def prepare_external(

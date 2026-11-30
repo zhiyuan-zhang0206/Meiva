@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
 from base.agents.incarnation.write_lease import lock_owner
+from base.agents.recovery.breaker import clear_preparation_import_halt
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.preparation import HookState
 from base.db.protocols import AsyncConnectionLike
@@ -122,6 +123,7 @@ async def import_legacy_preparation(
         if (state.activation.source_kind, state.activation.source_id) == (source_kind, source_id):
             if state.activation.source_digest != digest:
                 raise ValueError("legacy preparation contents disagree with its frozen receipt")
+            await clear_preparation_import_halt(conn, seed.agent_id)
             return False
         raise ValueError("legacy preparation already has an activation receipt")
     if state != State() and state != incoming:
@@ -134,4 +136,5 @@ async def import_legacy_preparation(
             ),
         )
     )
+    await clear_preparation_import_halt(conn, seed.agent_id)
     return True
