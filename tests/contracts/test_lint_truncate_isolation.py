@@ -14,19 +14,20 @@ _PROVISIONING = _REPO_ROOT / "tests" / "fixtures" / "provisioning.py"
 
 def _truncate_list_from_provisioning() -> set[str]:
     tree = ast.parse(_PROVISIONING.read_text(encoding="utf-8"))
+    lists = {"_PER_TEST_TRUNCATE_TABLES", "_PER_TEST_OPTIONAL_TRUNCATE_TABLES"}
+    values: set[str] = set()
     for node in tree.body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == "_PER_TEST_TRUNCATE_TABLES" for t in node.targets
-        ):
-            assert isinstance(node.value, ast.Tuple), (
-                "provisioning constant must be a tuple literal"
-            )
-            values: set[str] = set()
-            for elt in node.value.elts:
-                if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name) and target.id in lists:
+                assert isinstance(node.value, ast.Tuple), f"{target.id} must be a tuple literal"
+                for elt in node.value.elts:
+                    assert isinstance(elt, ast.Constant) and isinstance(elt.value, str)
                     values.add(elt.value)
-            return values
-    raise AssertionError("_PER_TEST_TRUNCATE_TABLES not found in tests/fixtures/provisioning.py")
+                lists.remove(target.id)
+    assert not lists, f"cleanup lists missing from provisioning.py: {sorted(lists)}"
+    return values
 
 
 _MIGRATIONS_DIR = _REPO_ROOT / "migrations"
@@ -121,7 +122,7 @@ def test_truncate_list_covers_every_public_table(db_url: str) -> None:
     assert not uncovered, (
         "per-test data tables not covered by the TRUNCATE list (or FK cascade "
         f"from it, or the exemption list): {uncovered} — add them to "
-        "tests/fixtures/provisioning.py _PER_TEST_TRUNCATE_TABLES or justify the exemption"
+        "a cleanup list in tests/fixtures/provisioning.py or justify the exemption"
     )
 
 

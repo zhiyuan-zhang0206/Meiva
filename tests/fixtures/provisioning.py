@@ -250,6 +250,9 @@ _PER_TEST_TRUNCATE_TABLES = (
 )
 
 
+_PER_TEST_OPTIONAL_TRUNCATE_TABLES = ("memory_embeddings",)
+
+
 @pytest.fixture
 def _db_stall_guard(provisioned_db: str, postgres_access: None) -> Iterator[None]:
     from psycopg.conninfo import conninfo_to_dict
@@ -314,6 +317,7 @@ def _clean_db(
     request: pytest.FixtureRequest,
 ) -> Iterator[None]:
     import psycopg
+    from psycopg import sql
 
     from base.config import settings
 
@@ -323,8 +327,19 @@ def _clean_db(
         for attempt in range(3):
             try:
                 with conn.cursor() as cur:
-                    cur.execute("SET LOCAL session_replication_role = replica")
-                    cur.execute("TRUNCATE " + ", ".join(_PER_TEST_TRUNCATE_TABLES) + " CASCADE")
+                    _ = cur.execute("SET LOCAL session_replication_role = replica")
+                    _ = cur.execute(
+                        "SELECT name FROM unnest(%s::text[]) AS optional(name) "
+                        "WHERE to_regclass('public.' || quote_ident(name)) IS NOT NULL",
+                        (list(_PER_TEST_OPTIONAL_TRUNCATE_TABLES),),
+                    )
+                    optional = cast("list[tuple[str]]", cur.fetchall())
+                    tables = (*_PER_TEST_TRUNCATE_TABLES, *(name for (name,) in optional))
+                    _ = cur.execute(
+                        sql.SQL("TRUNCATE {} CASCADE").format(
+                            sql.SQL(", ").join(sql.Identifier("public", name) for name in tables)
+                        )
+                    )
                 conn.commit()
                 break
             except psycopg.errors.DeadlockDetected:

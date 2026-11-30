@@ -23,7 +23,7 @@ from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
         ("chat", "user", "pending", "idling"),
         ("chat", "agent:{peer}", "pending", "idling"),
         ("chat", "external_agent:codex", "pending", "idling"),
-        ("restart", "agent:42", "pending", "idling"),
+        ("restart", "agent:{peer}", "pending", "idling"),
         ("terminate", "user", "pending", "idling"),
         ("restart", "self", "claimed", "running"),
         ("terminate", "system", "claimed", "running"),
@@ -70,8 +70,22 @@ async def test_pending_scan_and_admission_share_the_breaker(
         "(%s,'schedule','chat','schedule:1','pending',NULL), "
         "(%s,'self agent','chat',%s,'pending',NULL), "
         "(%s,'maintenance','restart','system:maintenance','pending',NULL), "
+        "(%s,'self restart','restart',%s,'pending',NULL), "
         "(%s,'reconcile later','chat','user','claimed',NULL)",
-        (aid, HANDBACK_COUNT_FIELD, aid, aid, aid, aid, aid, f"agent:{aid}", aid, aid),
+        (
+            aid,
+            HANDBACK_COUNT_FIELD,
+            aid,
+            aid,
+            aid,
+            aid,
+            aid,
+            f"agent:{aid}",
+            aid,
+            aid,
+            f"agent:{aid}",
+            aid,
+        ),
     )
     db_conn.commit()
 
