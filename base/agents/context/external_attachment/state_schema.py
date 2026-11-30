@@ -79,6 +79,7 @@ class BaseAgentState(BaseModel):
     exit_requested: bool = False
     restart_requested: bool = False
     turn_idle: bool = False
+    native_checkpoint: dict[str, object] | None = None
 
     cwd: str = Field(default="")
 

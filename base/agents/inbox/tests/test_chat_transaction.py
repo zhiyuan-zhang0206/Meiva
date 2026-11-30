@@ -100,6 +100,30 @@ def test_caller_commit_makes_chat_and_audit_visible_together(
     assert counts(db_conn, agent_id) == (1, 1)
 
 
+def test_insert_conflict_uses_original_payload_after_native_claim(
+    db_conn: psycopg.Connection, database: Database
+) -> None:
+    agent_id, sender = create_agent(db_conn), create_agent(db_conn)
+    with database.pool(min_size=1, max_size=1) as pool:
+        with write_transaction(pool) as conn:
+            first, event = write(conn, agent_id, sender)
+            assert first.inserted and event is not None
+        _ = db_conn.execute(
+            "UPDATE inbound_messages SET status='claimed', claimed_at=statement_timestamp(), "
+            "payload=jsonb_build_object('native_claim_lease', 'lease', "
+            "'harness_reconcile_deferred', 'native', 'native_execution_unknown', true) "
+            "WHERE id=%s",
+            (first.inbound_id,),
+        )
+        db_conn.commit()
+
+        with write_transaction(pool) as conn:
+            replay, repeated_event = write(conn, agent_id, sender)
+            assert replay == ChatInboundReceipt(first.inbound_id, inserted=False, pending=False)
+            assert repeated_event is None
+    assert counts(db_conn, agent_id) == (1, 1)
+
+
 def test_changed_identity_rolls_back_the_callers_other_write(
     db_conn: psycopg.Connection, database: Database
 ) -> None:

@@ -8,23 +8,35 @@
 
 import asyncio
 import pathlib
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from textwrap import indent
 from uuid import uuid4
 
 import psutil
 import pytest
-from langchain_core.messages import BaseMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from psycopg import OperationalError
+from psycopg.rows import tuple_row
 
 from agent.db import claim_inbound_batch
 from agent.ownership.hosted import admit_hosted_runtime
+from base.agents.birth.spawn import latest_checkpoint_id
 from base.agents.context import MeivaContext
 from base.agents.incarnation.restart_transition import RestartTransition
 from base.agents.incarnation.workspace_generation import lock_workspace_generation_marker
+from base.agents.messages.inbound import InterruptReason
+from base.agents.tests.units import spawn_agent
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.db.tests.lost_ack import AsyncLostAckPool
 from base.log.tests.log_records import LogRecords
+from base.native_process.runtime_incarnation import (
+    NATIVE_CHECKPOINT_METADATA,
+    CheckpointSeal,
+    RowDisposition,
+    StopRequest,
+)
 from base.native_process.stop_timing import INTERRUPT_POLL_S
 from services.agent_runner.agent_host.invocation import (
     InvocationHooks,
@@ -32,10 +44,12 @@ from services.agent_runner.agent_host.invocation import (
     TurnCheckpoints,
     finish_completed_invocation,
 )
+from services.agent_runner.agent_host.runtime import StallTiming
 from services.agent_runner.agent_host.scheduling.admission import AdmissionAttempts
-from services.agent_runner.agent_host.tests.lifecycle.restart_cluster import Cluster
+from services.agent_runner.agent_host.stall_guard import TurnStallTimeoutError
+from services.agent_runner.agent_host.tests.lifecycle.restart_cluster import Cluster, Host
 from services.agent_runner.agent_host.tests.lifecycle.restart_cluster import cluster as cluster
-from services.agent_runner.agent_host.tests.lifecycle.scripted_model import Script, Step
+from services.agent_runner.agent_host.tests.lifecycle.scripted_model import SCRIPTS, Script, Step
 
 _ACCEPTED = "Restart was accepted from"
 
@@ -73,6 +87,15 @@ def _tool_results(messages: list[BaseMessage]) -> list[str]:
 
 def _notes(cluster: Cluster, agent_id: int) -> list[str]:
     return [n.content for n in cluster.inbound(agent_id, "system_note") if n.status == "pending"]
+
+
+async def _seal(host: Host, agent_id: int) -> CheckpointSeal:
+    saved = await host.checkpointer.aget_tuple({"configurable": {"thread_id": str(agent_id)}})
+    assert saved is not None
+    evidence: object = dict(saved.metadata).get(NATIVE_CHECKPOINT_METADATA)
+    seal = CheckpointSeal.model_validate(evidence)
+    assert seal.final
+    return seal
 
 
 # meiva:note
@@ -152,6 +175,14 @@ async def test_code_past_the_grace_is_killed_and_its_result_says_the_restart_end
     assert cluster.row(agent_id) == ("idling", None)
     assert script.calls == 1
     assert len(_notes(cluster, agent_id)) == 1
+    stop = (await _seal(host, agent_id)).first_stop
+    assert stop is not None
+    assert (stop.command_id, stop.reason, stop.source, stop.scope) == (
+        restart,
+        InterruptReason.RESTART,
+        "user",
+        "session",
+    )
     await host.close()
 
     history = await _next_host_continues(cluster, agent_id, script)
@@ -169,6 +200,11 @@ async def test_a_model_call_past_the_grace_is_dropped_and_the_turn_resumes(
     await asyncio.wait_for(script.entered.wait(), 60)
 
     restart = cluster.send(agent_id, "", kind="restart")
+    # meiva:link agent/db/docs/db.md
+    _ = cluster.conn.execute(
+        "UPDATE inbound_messages SET status='claimed', claimed_at=now() WHERE id=%s", (restart,)
+    )
+    cluster.conn.commit()
     cluster.let_grace_pass(restart)
     await asyncio.wait_for(turn, 60)
 
@@ -178,6 +214,14 @@ async def test_a_model_call_past_the_grace_is_dropped_and_the_turn_resumes(
     assert cluster.row(agent_id) == ("idling", None)
     assert script.calls == 1
     assert len(_notes(cluster, agent_id)) == 1
+    stop = (await _seal(host, agent_id)).first_stop
+    assert stop is not None
+    assert (stop.command_id, stop.reason, stop.source, stop.scope) == (
+        restart,
+        InterruptReason.RESTART,
+        "user",
+        "session",
+    )
     await host.close()
 
     history = await _next_host_continues(cluster, agent_id, script)
@@ -381,6 +425,9 @@ async def test_a_restart_the_agent_asks_for_itself_resumes_the_turn_too(
     assert note.startswith(f"{_ACCEPTED} yourself while your turn was unfinished.")
     [queued] = cluster.inbound(agent_id, "system_note")
     assert queued.source == "self"
+    stop = (await _seal(host, agent_id)).first_stop
+    assert stop is not None
+    assert (stop.command_id, stop.kind, stop.source) == (own, "self_restart", "self")
     await host.close()
 
     await _next_host_continues(cluster, agent_id, script)
@@ -461,3 +508,255 @@ async def test_a_harness_switch_the_agent_asks_for_waits_for_its_turn_to_end(
     )
     assert note.source == "self"
     await _the_next_incarnation_claims_in_order(cluster, agent_id, behind)
+
+
+def _assert_interrupted_fork_call(history: list[BaseMessage]) -> None:
+    inherited = [m for m in history if isinstance(m, AIMessage) and m.tool_calls]
+    assert len(inherited) == 1
+    assert inherited[0].tool_calls[0]["id"] == "call_1"
+    results = [m for m in history if isinstance(m, ToolMessage)]
+    assert len(results) == 1 and results[0].tool_call_id == "call_1"
+    assert str(results[0].content).startswith("[interrupted:")
+
+
+async def test_fork_during_real_exec_inherits_call_without_its_effect(
+    cluster: Cluster, tmp_path: pathlib.Path
+) -> None:
+    runs = tmp_path / "runs"
+    started, go, code = _waiting_code(tmp_path)
+    code = f"with open({str(runs)!r}, 'a') as stream:\n    stream.write('parent\\n')\n" + code
+    parent, _ = cluster.spawn(chat="run once", steps=[Step(code=code), Step(text="parent resumed")])
+    host = await cluster.host()
+    turn = host.start_turn(parent)
+    try:
+        await _until(started.exists)
+        with cluster.conn.cursor() as cursor:
+            checkpoint = latest_checkpoint_id(cursor, parent)
+        assert checkpoint is not None
+        child = spawn_agent(
+            machine=cluster.machine,
+            catalog=cluster.catalog,
+            authority=cluster.authority,
+            database_gate=cluster.gate,
+            fork_from=parent,
+            fork_checkpoint=checkpoint,
+            prompt="continue from the fork",
+            prompt_source="user",
+        )
+        script = SCRIPTS[child] = Script(steps=[Step(text="child response")])
+        await asyncio.wait_for(host.host.run_turn(child), 20)
+        assert script.calls == 1
+        _assert_interrupted_fork_call(script.histories[0])
+        assert runs.read_text() == "parent\n"
+        assert [row.status for row in cluster.inbound(parent, "chat")] == ["claimed"]
+    finally:
+        go.write_text("go")
+        await asyncio.wait_for(turn, 20)
+        await host.close()
+    assert [row.status for row in cluster.inbound(parent, "chat")] == ["done"]
+
+
+_COMPACT_LOCK = 937503
+
+
+@contextmanager
+def _hold_compact_checkpoint(cluster: Cluster) -> Generator[None]:
+    _ = cluster.conn.execute(
+        """
+        CREATE FUNCTION hold_native_compact() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF jsonb_path_exists(NEW.metadata,
+               '$.native_checkpoint.verdicts[*] ? (@.disposition == "defer")') THEN
+                PERFORM pg_advisory_xact_lock(937503);
+            END IF;
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER hold_native_compact BEFORE INSERT ON checkpoints
+        FOR EACH ROW EXECUTE FUNCTION hold_native_compact()
+        """
+    )
+    _ = cluster.conn.execute("SELECT pg_advisory_lock(%s)", (_COMPACT_LOCK,))
+    cluster.conn.commit()
+    try:
+        yield
+    finally:
+        _ = cluster.conn.execute("SELECT pg_advisory_unlock(%s)", (_COMPACT_LOCK,))
+        cluster.conn.commit()
+
+
+def _compact_writer(cluster: Cluster) -> int | None:
+    with cluster.conn.cursor(row_factory=tuple_row) as cursor:
+        row = cursor.execute(
+            "SELECT pid FROM pg_locks "
+            "WHERE locktype='advisory' AND classid=0 AND objid=%s AND NOT granted",
+            (_COMPACT_LOCK,),
+        ).fetchone()
+    match row:
+        case None:
+            return None
+        case (int() as pid,):
+            return pid
+        case _:
+            raise ValueError("PostgreSQL returned an invalid compact writer identity")
+
+
+def _terminate_compact_writer(cluster: Cluster) -> None:
+    writer = _compact_writer(cluster)
+    assert writer is not None
+    assert cluster.conn.execute("SELECT pg_terminate_backend(%s, 5000)", (writer,)).fetchone() == (
+        True,
+    )
+
+
+def _chat_attempt(cluster: Cluster, row_id: int) -> tuple[object, object]:
+    row = cluster.conn.execute(
+        "SELECT status, claimed_at FROM inbound_messages WHERE id=%s", (row_id,)
+    ).fetchone()
+    assert row is not None
+    return row[0], row[1]
+
+
+async def _reserve_compact_contender(
+    cluster: Cluster, host: Host, agent: int
+) -> tuple[int, object]:
+    fresh = cluster.send(agent, "reserved while the summary was running")
+    owner = host.host._runtimes[agent].incarnation
+    assert owner is not None
+    [separate] = await claim_inbound_batch(cluster.pool, agent, incarnation=owner)
+    assert separate.id == fresh and separate.claimed_at is not None
+    return fresh, separate.claimed_at
+
+
+def _compact_verdict_ids(cluster: Cluster, agent: int) -> list[int]:
+    with cluster.conn.cursor(row_factory=tuple_row) as cursor:
+        records = cursor.execute(
+            "SELECT metadata->'native_checkpoint' FROM checkpoints WHERE thread_id=%s "
+            "AND metadata ? 'native_checkpoint' ORDER BY checkpoint_id",
+            (str(agent),),
+        ).fetchall()
+    return [
+        verdict.attempt.row_id
+        for row in records
+        for verdict in CheckpointSeal.model_validate(row[0]).verdicts
+        if verdict.disposition is RowDisposition.DEFER
+    ]
+
+
+async def _await_compact_save(host: Host, turn: asyncio.Task[None], *, killed: bool) -> None:
+    if killed:
+        with pytest.raises(OperationalError) as failure:
+            await asyncio.wait_for(turn, 20)
+        with pytest.raises(OperationalError) as retained:
+            await host.close()
+        assert retained.value is failure.value
+    else:
+        await asyncio.wait_for(turn, 20)
+        await host.close()
+
+
+@pytest.mark.parametrize("kill_writer", [False, True], ids=["commit", "rollback"])
+async def test_manual_compact_defers_only_its_attempt_in_the_checkpoint_transaction(
+    cluster: Cluster, tmp_path: pathlib.Path, kill_writer: bool
+) -> None:
+    started, go, code = _waiting_code(tmp_path)
+    parent, script = cluster.spawn(
+        chat="before compact",
+        steps=[Step(code=code), Step(text="compacted", holds=True), Step(text="finished")],
+    )
+    host = await cluster.host()
+    turn = host.start_turn(parent)
+    killed = False
+    try:
+        with _hold_compact_checkpoint(cluster):
+            await _until(started.exists)
+            _ = cluster.send(parent, "", kind="compact_request")
+            deferred = cluster.send(parent, "chat co-batched with compact")
+            _ = go.write_text("go")
+            await _until(lambda: script.calls == 2)
+            old_attempt = _chat_attempt(cluster, deferred)
+            assert old_attempt[0] == "claimed" and old_attempt[1] is not None
+            fresh, fresh_attempt = await _reserve_compact_contender(cluster, host, parent)
+            script.release.set()
+            await _until(lambda: _compact_writer(cluster) is not None)
+            assert _chat_attempt(cluster, deferred) == old_attempt
+            assert _chat_attempt(cluster, fresh) == ("claimed", fresh_attempt)
+            assert _compact_verdict_ids(cluster, parent) == []
+            assert script.calls == 2
+            if kill_writer:
+                _terminate_compact_writer(cluster)
+                killed = True
+    finally:
+        _ = go.write_text("go")
+        script.release.set()
+        try:
+            await _await_compact_save(host, turn, killed=killed)
+        finally:
+            _ = cluster.conn.execute(
+                "DROP TRIGGER hold_native_compact ON checkpoints; "
+                "DROP FUNCTION hold_native_compact()"
+            )
+            cluster.conn.commit()
+    assert _chat_attempt(cluster, fresh) == ("claimed", fresh_attempt)
+    if kill_writer:
+        assert _chat_attempt(cluster, deferred) == old_attempt
+        assert _compact_verdict_ids(cluster, parent) == []
+        assert script.calls == 2
+    else:
+        status, reclaimed_at = _chat_attempt(cluster, deferred)
+        assert status == "done" and reclaimed_at != old_attempt[1]
+        assert _compact_verdict_ids(cluster, parent) == [deferred]
+
+
+@pytest.mark.parametrize("first", ["self", "user"])
+async def test_interleaved_self_restart_and_user_stop_keep_first_attribution(
+    cluster: Cluster, tmp_path: pathlib.Path, first: str
+) -> None:
+    started, go, code = _waiting_code(tmp_path)
+    if first == "self":
+        code = (
+            "try:\n" + indent(code, "    ") + "except KeyboardInterrupt:\n"
+            "    from base.agents.lifecycle import AgentRestart\n"
+            "    raise AgentRestart()\n"
+        )
+    agent, _ = cluster.spawn(chat="go", steps=[Step(code=code)])
+    host = await cluster.host()
+    turn = host.start_turn(agent)
+    try:
+        await _until(started.exists)
+        own = cluster.send(agent, "", kind="restart", source="self")
+        user = cluster.send(agent, "", kind="interrupt", source="user")
+        await asyncio.wait_for(turn, 20)
+        stop = (await _seal(host, agent)).first_stop
+        assert stop is not None
+        assert stop.command_id == (own if first == "self" else user)
+        assert stop.source == first
+        assert stop.reason is (InterruptReason.RESTART if first == "self" else InterruptReason.USER)
+    finally:
+        go.write_text("go")
+        await asyncio.wait_for(turn, 20)
+        await host.close()
+
+
+async def test_native_stall_records_system_stop_after_real_graph_unwind(cluster: Cluster) -> None:
+    agent, script = cluster.spawn(chat="hold the model")
+    host = await cluster.host(
+        stall=StallTiming(scan_interval_s=0.05, no_progress_timeout_s=2, unwind_timeout_s=5)
+    )
+    try:
+        turn = host.start_turn(agent)
+        await asyncio.wait_for(script.entered.wait(), 10)
+        with pytest.raises(TurnStallTimeoutError):
+            await asyncio.wait_for(turn, 12)
+        row = cluster.conn.execute(
+            "SELECT payload->'native_stop_request', payload->>'native_stop_result', status "
+            "FROM inbound_messages WHERE agent_id=%s AND source='system:stall_guard'",
+            (agent,),
+        ).fetchone()
+        assert row is not None and row[1:] == ("stopped", "done")
+        receipt = StopRequest.model_validate(row[0])
+        assert receipt.kind == "stall" and receipt.reason is InterruptReason.SYSTEM
+        saved = await host.checkpointer.aget_tuple({"configurable": {"thread_id": str(agent)}})
+        assert saved is not None
+        assert StopRequest.model_validate(dict(saved.metadata)["native_terminal_stop"]) == receipt
+    finally:
+        await host.close()

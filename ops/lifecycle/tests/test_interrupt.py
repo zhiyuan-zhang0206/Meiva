@@ -18,6 +18,7 @@ from base.api_contracts.agent_contract import AgentNotFound, InterruptResult
 from base.cluster import inbound_channel
 from base.db import Database, create_agent
 from base.events.live.bus import EventBus
+from base.native_process.runtime_incarnation import NATIVE_STOP_TARGET, NativeInterruptTarget
 from ops.cluster.rpc import RpcClient
 from ops.lifecycle import interrupt_hosted_turn_op
 from ops.lifecycle.delivery import InterruptDelivery, deliver_interrupt
@@ -101,6 +102,40 @@ async def test_a_native_interrupt_writes_the_note_then_the_message_and_no_contro
         ("system_note", "agent:7", _NOTE, {"note_tag": "lifecycle_interrupt"}),
         ("chat", "agent:7", "stop, the plan changed", None),
     ]
+
+
+async def test_a_leased_native_interrupt_durably_targets_the_current_admission(
+    db_conn: psycopg.Connection,
+    interrupt_pool: ConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    rpc: RpcClient,
+) -> None:
+    agent_id = _agent(db_conn)
+    target = db_conn.execute(
+        "UPDATE agents_meta SET runtime_generation=gen_random_uuid(), "
+        "runtime_owner=gen_random_uuid(), write_lease_id=gen_random_uuid(), "
+        "last_admission_at=statement_timestamp() WHERE id=%s "
+        "RETURNING runtime_generation, write_lease_id, last_admission_at",
+        (agent_id,),
+    ).fetchone()
+    db_conn.commit()
+    assert target is not None
+    generation, lease_id, admission_at = target
+
+    delivery = await _interrupt(
+        interrupt_pool, database, event_bus, rpc, agent_id, message="change tack"
+    )
+
+    assert delivery.running and delivery.durable and not delivery.external
+    note, chat, control = _rows(db_conn, agent_id)
+    assert note == ("system_note", "agent:7", _NOTE, {"note_tag": "lifecycle_interrupt"})
+    assert chat == ("chat", "agent:7", "change tack", None)
+    assert control[:3] == ("interrupt", "agent:7", "")
+    assert control[3] is not None
+    assert NativeInterruptTarget.model_validate(control[3][NATIVE_STOP_TARGET]) == (
+        NativeInterruptTarget(generation=generation, lease_id=lease_id, admission_at=admission_at)
+    )
 
 
 async def test_an_external_interrupt_adds_the_control_row_last_with_the_real_source(

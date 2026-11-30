@@ -118,7 +118,13 @@ def exit_reactive_prompt(mode: str) -> None:
 def reactive_reply() -> None:
     message("Parked until the tool completes")
     if "--test-reactive-tool-boundary" in sys.argv:
-        update("tool_call", toolCallId="reactive-work", name="run_command", status="pending")
+        tool_started = partial(
+            update, "tool_call", toolCallId="reactive-work", name="run_command", status="pending"
+        )
+        if "--test-hold-reactive-tool" in sys.argv:
+            after_release(Path("release-reactive-tool"), tool_started)
+        else:
+            tool_started()
     else:
         update("usage_update", used=50, size=1000)
     _release_reactive_exit()

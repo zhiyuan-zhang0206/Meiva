@@ -57,7 +57,9 @@ from agent.nodes import BEFORE_TURN, CLAIM, END
 from agent.ownership.inbound import RuntimeOwnershipLostError
 from agent.preparation.prepare import synthetic_input
 from base.agents.context import MeivaContext, agent_id_from_config
+from base.agents.messages.inbound import InboundKind
 from base.api_contracts.agent_contract import Harness
+from base.native_process.runtime_incarnation import ClaimAttempt, RowDisposition
 from base.telemetry.tracing import link_inbox_input
 
 from ._decide import decide
@@ -82,7 +84,7 @@ from ._present import (
 from ._routing import ClaimGoto, resolve_routing, route_target
 from .harness_inbox import claimed_deliverable, peek_head_batch
 from .harness_render import render_messages
-from .turn_end import settle_turn_end
+from .turn_end import settle_turn_end, with_native_checkpoint
 
 
 def claim_will_idle(state: _state.AgentState, *, harness: Harness = Harness.MEIVA) -> bool:
@@ -225,6 +227,19 @@ def _settle_external_harness_batch(
         update["harness_view"] = pending
 
 
+def _record_native_reservations(ctx: MeivaContext, batch: list[ClaimedInbound]) -> None:
+    turn = ctx.native_turn
+    if turn is None:
+        return
+    for item in batch:
+        if item.kind == InboundKind.CHAT:
+            if item.claimed_at is None:
+                raise RuntimeError("Native chat reservation has no attempt timestamp")
+            turn.record(
+                ClaimAttempt(row_id=item.id, claimed_at=item.claimed_at), RowDisposition.UNKNOWN
+            )
+
+
 # meiva:note
 # Everything the claim does once it holds a batch: resolve the batch's winner, dispatch every
 # item through its handler, tell the frontend which chat inbounds were committed, decide the one
@@ -237,6 +252,7 @@ async def settle_claimed_batch(
     agent_id: int,
     batch: list[ClaimedInbound],
 ) -> Command[ClaimGoto]:
+    _record_native_reservations(ctx, batch)
     for item in batch:
         link_inbox_input(item.trace_context)
     routing = await resolve_routing(ctx, agent_id, batch)
@@ -246,6 +262,10 @@ async def settle_claimed_batch(
         publish_claimed_timeline_snapshot(ctx, state, agent_id, st.new_msgs)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
         await publish_inbound_committed(ctx, agent_id, st.committed_chat_ids)
     outcome = await decide(ctx, state, agent_id, st, routing)
+    turn = ctx.native_turn
+    if turn is not None:
+        for attempt in turn.unsettled_attempts(st.committed_chat_ids):
+            turn.record(attempt, RowDisposition.CONSUME)
     if outcome.publish_end_snapshot and ctx.harness is Harness.MEIVA:
         publish_end_timeline_snapshot(ctx, state, agent_id, st.new_msgs)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
     # meiva:note
@@ -324,4 +344,4 @@ async def claim_node(
     # meiva:note
     # The turn boundary emits the record a halting model call held, with the reason this
     # decision point resolved (`turn_end.py`).
-    return settle_turn_end(state, command, agent_id)
+    return with_native_checkpoint(runtime.context, settle_turn_end(state, command, agent_id))

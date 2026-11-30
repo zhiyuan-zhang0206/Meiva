@@ -53,6 +53,10 @@ def latest_checkpoint_id(cur: psycopg.Cursor[tuple[object, ...]], agent_id: int)
     stack and skip that many checkpoints so the fork starts from the last
     meaningful turn — the timeline's last message, not a heartbeat response.
 
+    A Hosted Native final checkpoint reaches this query in the same commit as
+    its seal and input verdicts. Earlier committed steps remain selectable
+    while the parent is running a tool.
+
     Used by the gateway keyed creation fork path — resolves "latest" and
     passes an explicit ckpt id into `create_agent_row(fork_checkpoint=...)` for the
     actual copy. The SDK no longer calls this function (SDK uses HTTP and lets

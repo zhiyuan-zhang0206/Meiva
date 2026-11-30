@@ -19,6 +19,8 @@ from collections.abc import Mapping
 from enum import StrEnum
 from typing import Literal, LiteralString
 
+from base.native_process.runtime_incarnation import InterruptReason as InterruptReason
+
 BROWSER_SEND_ID_KEY = "browser_send_id"
 
 
@@ -27,18 +29,9 @@ def payload_browser_send_id(payload: Mapping[str, object] | None) -> str | None:
     return value if isinstance(value, str) else None
 
 
-class InterruptReason(StrEnum):
-    """Attribution of an observed interrupt; claim still owns its semantics."""
-
-    USER = "user"
-    SYSTEM = "system"
-    RESTART = "restart"
-
-
 # meiva:note
 # Which pending rows a watcher reacts to. ALL is a native node's (a terminate at once, a restart after its
-# grace; an interrupt row is only ever written for an external harness, so a native watcher never meets
-# one); FOREGROUND is an external harness's interrupt; LIFECYCLE is its
+# grace); FOREGROUND is an external harness's interrupt; LIFECYCLE is its
 # terminate and restart, and the only scope that also reads the agent's own terminate, since no exec
 # node raises it there.
 # meiva:link agent/graph/docs/turn-interrupts.md
@@ -101,3 +94,12 @@ PASSIVE_INBOUND_KEY = "passive"
 def not_passive_inbound(table_alias: LiteralString = "") -> LiteralString:
     prefix = f"{table_alias}." if table_alias else ""
     return f"NOT COALESCE(({prefix}payload -> 'passive') = 'true'::jsonb, false)"
+
+
+def business_inbound_payload(column: LiteralString = "payload") -> LiteralString:
+    return (
+        f"CASE WHEN {column}->>'native_claim_lease' IS NOT NULL THEN NULLIF("
+        f"{column} - ARRAY['native_claim_lease', 'native_execution_unknown', "
+        "'harness_reconcile_deferred'], '{}'::jsonb) "
+        f"ELSE {column} END"
+    )

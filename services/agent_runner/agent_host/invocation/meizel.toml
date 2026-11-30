@@ -1,8 +1,9 @@
-exports = ["completion_decisions.py", "driver.py", "failure_shapes.py"]
+exports = ["completion_decisions.py", "driver.py", "failure_shapes.py", "native_checkpoint.py"]
 
 [uses]
-"__init__.py" = ["completion_decisions.py"]
+"__init__.py" = ["completion_decisions.py", "native_turn.py"]
 "driver.py" = ["failure_shapes.py"]
+"native_turn.py" = ["native_checkpoint.py"]
 
 [purity]
 "." = "strict"
@@ -10,3 +11,5 @@ exports = ["completion_decisions.py", "driver.py", "failure_shapes.py"]
 "completion_decisions.py" = "strict"
 "driver.py" = { mode = "off", why = "the shell that runs one hosted invocation under a task group around its event publisher; which failure leaves it is decided by failure_shapes.py, and what is left is the order of the awaits and the arm taken for the exception type the publisher close raised" }
 "failure_shapes.py" = "strict"
+"native_turn.py" = { mode = "off", why = "binds the per-invocation resources and durable stop reader at the hosted graph entry" }
+"native_checkpoint.py" = { mode = "off", why = "joins the checkpoint saver and exact Native verdict writes in the same Postgres transaction" }

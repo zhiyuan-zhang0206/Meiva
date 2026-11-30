@@ -204,7 +204,7 @@ async def test_error_visible_after_cutoff_allows_immediate_new_chat(
     assert pending.errors == [] and outcome.failure_report is None
     assert db_conn.execute(
         "SELECT status FROM inbound_messages WHERE id=%s", (old_claim,)
-    ).fetchone() == ("done",)
+    ).fetchone() == ("claimed",)
     row = db_conn.execute(
         "SELECT i.status,i.created_at>m.last_turn_fatal_at FROM inbound_messages i "
         "JOIN agents_meta m ON m.id=i.agent_id WHERE i.id=%s",

@@ -1,4 +1,4 @@
-exports = ["recovery_admission.py", "resurrection", "test_hosted_lifecycle.py"]
+exports = ["recovery_admission.py", "restart_cluster.py", "resurrection", "scripted_model.py", "test_hosted_lifecycle.py"]
 
 [uses]
 "restart_cluster.py" = ["scripted_model.py"]

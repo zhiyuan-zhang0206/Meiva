@@ -33,6 +33,18 @@ from services.agent_runner.agent_host.invocation.completion_decisions import (
     lifecycle_follow_up,
     plan_completion,
 )
+from services.agent_runner.agent_host.invocation.native_turn import (
+    bind_native_turn as bind_native_turn,
+)
+from services.agent_runner.agent_host.invocation.native_turn import (
+    finish_unwound_native_stop as finish_unwound_native_stop,
+)
+from services.agent_runner.agent_host.invocation.native_turn import (
+    native_checkpoint_config,
+)
+from services.agent_runner.agent_host.invocation.native_turn import (
+    request_stalled_native_stop as request_stalled_native_stop,
+)
 from services.agent_runner.agent_host.lifecycle.shells import apply_lifecycle_command
 
 
@@ -94,7 +106,13 @@ async def finish_pending_failure(
 ) -> TurnOutcome:
     async with database_phase():
         await settle_turn_failure(
-            graph, checkpointer, config, ctx, agent_id, pending, planned_stop=planned_stop
+            graph,
+            checkpointer,
+            native_checkpoint_config(config) if ctx.native_turn else config,
+            ctx,
+            agent_id,
+            pending,
+            planned_stop=planned_stop,
         )
         await attach_trace_checkpoint_ref(graph, ctx, agent_id)
     fatal_reason = format_fatal_reason(pending.error) if pending.marks_crash else None

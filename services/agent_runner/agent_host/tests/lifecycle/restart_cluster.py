@@ -45,6 +45,7 @@ from services.agent_runner.agent_host.lifecycle.graceful_exit import (
     write_exit_idle_notes,
     write_exit_restart,
 )
+from services.agent_runner.agent_host.runtime import StallTiming
 from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
 from services.agent_runner.agent_host.tests.host_policy import configured_policy, handoff_timestamps
 from services.agent_runner.agent_host.tests.lifecycle import scripted_model
@@ -197,7 +198,11 @@ class Cluster:
         wakes: bool = False,
         exit_message: str | None = None,
         planned: bool = False,
+        stall: StallTiming | None = None,
     ) -> Host:
+        policy = configured_policy(llm_override=scripted_model.OVERRIDE)
+        if stall is not None:
+            policy = dataclasses.replace(policy, stall=stall)
         checkpointer = await build_checkpointer(self.pool, checkpoint_interval=1)
         host = AgentHost(
             runtime_owner=uuid4(),
@@ -212,7 +217,7 @@ class Cluster:
             bus=self.bus,
             db=self.database,
             catalog=self.catalog,
-            policy=configured_policy(llm_override=scripted_model.OVERRIDE),
+            policy=policy,
             commands=CommandCatalog.system(skills=list, home=meiva_home()),
             # meiva:note
             # The exec child's request names a gateway; the tests' code never calls it.

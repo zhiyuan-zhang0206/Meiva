@@ -342,7 +342,7 @@ class TestSpawnFork:
 
         assert sorted(checkpoint_ids(db_conn, new_id)) == ["c", "d"]
 
-    def test_fork_copies_writes_only_for_copied_checkpoints(
+    def test_fork_copies_delta_writes_before_the_pinned_cut(
         self,
         redis_url: str,
         db_conn: psycopg.Connection,
@@ -352,8 +352,7 @@ class TestSpawnFork:
         database_gate: ProcessDbGate,
         machine_identity: MachineIdentityReader,
     ) -> None:
-        """Delta-written threads keep their message content in writes, so writes must follow the
-        copied checkpoints exactly — including the boundary cut."""
+        """Ancestor writes reconstruct the cut; writes on the cut are pending work."""
         source = spawn_agent(
             config_authority=config_authority,
             model_catalog=model_catalog,
@@ -387,7 +386,7 @@ class TestSpawnFork:
                 "SELECT checkpoint_id FROM checkpoint_writes WHERE thread_id = %s ORDER BY checkpoint_id",
                 (str(new_id),),
             )
-            assert [r[0] for r in cur.fetchall()] == ["b", "c"]
+            assert [r[0] for r in cur.fetchall()] == ["b"]
 
     def test_fork_unknown_checkpoint_raises_and_rolls_back(
         self,

@@ -1,5 +1,8 @@
 # meiva:note
 # Serialize queue mutation with the admitted consumer's runtime authority.
+# Foreground stop closure uses the runtime writer lock already held by the release transaction.
+
+from typing import Literal
 
 from agent.ownership.lifecycle_plan import (
     RuntimeOwnershipLostError as RuntimeOwnershipLostError,
@@ -7,6 +10,7 @@ from agent.ownership.lifecycle_plan import (
 from agent.ownership.lifecycle_plan import (
     owns_inbound_row,
 )
+from base.agents.incarnation.lifecycle_commands import CLOSE_NATIVE_FOREGROUND_STOPS
 from base.agents.incarnation.write_lease import lock_owner, lock_runtime_writer
 from base.db.protocols import AsyncConnectionLike
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
@@ -31,3 +35,13 @@ async def lock_inbound_owner(
     ):
         return
     raise RuntimeOwnershipLostError(f"agent {agent_id} no longer owns its runtime row")
+
+
+async def close_admitted_native_stops(
+    conn: AsyncConnectionLike,
+    incarnation: RuntimeIncarnation,
+    result: Literal["target_gone", "fenced"],
+) -> None:
+    lease = incarnation.write_lease
+    if lease is not None and lease.harness == "meiva":
+        _ = await conn.execute(CLOSE_NATIVE_FOREGROUND_STOPS, (result, incarnation.agent_id))

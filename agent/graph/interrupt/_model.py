@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Awaitable
 
 from base.agents.messages.inbound import InterruptReason
+from base.native_process.runtime_incarnation import StopRequest
 
 
 # meiva:note
@@ -12,6 +13,13 @@ class InterruptEvent(asyncio.Event):
     def __init__(self) -> None:
         super().__init__()
         self.reason = InterruptReason.USER
+        self.request: StopRequest | None = None
+        self.effect_confirmed = False
+
+    def set_request(self, request: StopRequest) -> None:
+        if not self.is_set():
+            self.request = request
+            self.set(request.reason)
 
     def set(self, reason: InterruptReason = InterruptReason.USER) -> None:
         if not self.is_set():
@@ -70,6 +78,8 @@ async def interruptible_model[T](
     ):
         raise outcome
     if cancelled:
+        if isinstance(event, InterruptEvent):
+            event.effect_confirmed = True
         raise ModelInterruptedError(
             event.reason if isinstance(event, InterruptEvent) else InterruptReason.USER
         )

@@ -34,9 +34,10 @@ from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
 from base.agents.incarnation.write_lease import runtime_write_is_current
 from base.events.live.bus import EventBus
 from base.events.live.projection import Error
+from base.host.boundary.untyped import object_mapping
 from base.lm.errors import is_retryable_provider_error
 from base.log import logger
-from base.native_process.runtime_incarnation import RuntimeIncarnation
+from base.native_process.runtime_incarnation import NATIVE_CHECKPOINT_CHANNEL, RuntimeIncarnation
 from base.telemetry.audit_events import prepare_event_log, record_audit_reported_async
 
 # LangGraph recursion_limit defaults to 25 — far too low for this graph even
@@ -509,7 +510,14 @@ async def settle_turn_failure(
     # The failed attempt already reported its own ok=False record, so an aborted turn writes
     # no turn_end value: a declaration it carried is dropped here instead of being inherited
     # by the next turn (`agent/graph/claim/turn_end.py`).
-    await graph.aupdate_state(config, {**pending.prepared_update, **_NO_TURN_END})
+    update = {**pending.prepared_update, **_NO_TURN_END}
+    if ctx.native_turn is not None:
+        seal = ctx.native_turn.checkpoint(final=True)
+        snapshot = await graph.aget_state(config)
+        if object_mapping(snapshot.values).get(NATIVE_CHECKPOINT_CHANNEL) == seal:
+            return
+        update[NATIVE_CHECKPOINT_CHANNEL] = seal
+    _ = await graph.aupdate_state(config, update)
     from agent.checkpoint import flush_checkpoint
 
     await flush_checkpoint(checkpointer, agent_id, incarnation=ctx.original_incarnation)

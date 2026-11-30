@@ -12,18 +12,23 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
+import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
+from agent.db import claim_inbound_batch
 from agent.graph import build_graph
 from agent.graph.exec.tests.process_inputs import live_parent_facts
+from agent.ownership.tests.ownership_support import admit_owner, agent_row
 from base.agents.inbox.insert import insert_inbound_message
 from base.agents.messages.envelope import validate_source
 from base.agents.messages.inbound import InboundKind
 from base.agents.messages.kwargs import NoteTag
 from base.db import Database
+from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.packages.plugins.extensions import ExtensionRegistry
 from base.paths import workspace_path
@@ -31,6 +36,7 @@ from services.agent_runner.agent_host.daemon import build_checkpointer
 from services.agent_runner.agent_host.lifecycle.workspace_hygiene import (
     check_and_remind_workspace_hygiene,
     hygiene_state_path,
+    is_hygiene_turn_or_pending,
     read_last_reminded_at,
     scan_workspace_overflows,
     write_last_reminded_at,
@@ -561,3 +567,29 @@ async def test_agent_host_does_not_check_workspace_hygiene_after_aborted_turn(
         assert not hygiene_state_path(ws).exists()
     finally:
         await host.aclose()
+
+
+@pytest.mark.parametrize("hosted", [False, True])
+async def test_hygiene_note_and_chat_share_one_claim_batch_timestamp(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+    hosted: bool,
+) -> None:
+    agent_id = agent_row(db_conn)
+    owner = await admit_owner(aops_pool, agent_id, database_gate) if hosted else None
+    if hosted:
+        assert owner is not None and owner.write_lease is not None
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id, kind, source, content, payload) VALUES "
+        "(%s, 'system_note', %s, 'hygiene', %s), "
+        "(%s, 'chat', 'user', 'latest', NULL)",
+        (agent_id, WORKSPACE_HYGIENE_SOURCE, Jsonb(build_hygiene_inbound_payload()), agent_id),
+    )
+    db_conn.commit()
+
+    note, chat = await claim_inbound_batch(aops_pool, agent_id, incarnation=owner)
+
+    assert (note.kind, chat.kind) == ("system_note", "chat")
+    assert note.claimed_at is not None and note.claimed_at == chat.claimed_at
+    assert await is_hygiene_turn_or_pending(aops_pool, agent_id)
