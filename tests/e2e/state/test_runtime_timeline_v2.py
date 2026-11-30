@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from uuid import uuid4
 
 import psycopg
@@ -12,7 +13,9 @@ from tests.e2e.fixture_environment import E2EEnv
 
 
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.message_flow:build")
-def test_native_timeline_catches_up_when_final_redis_hint_is_lost(e2e_env: E2EEnv) -> None:
+def test_native_timeline_catches_up_when_final_redis_hint_is_lost(
+    e2e_env: E2EEnv, agent_host_proc: Callable[[], None]
+) -> None:
     agent, page = e2e_env.agent_id, e2e_env.page
     context = uuid4()
     history = f"{e2e_env.gateway_url}/api/agents/{agent}/timeline/v2"
@@ -68,6 +71,9 @@ def test_native_timeline_catches_up_when_final_redis_hint_is_lost(e2e_env: E2EEn
     assert int(older["scanned_through"]) < int(reply["seq"])
     around = gateway_get(history + f"?around_seq={reply['seq']}&limit=1", timeout=5).json()
     assert around["items"][0]["source_key"] == reply["source_key"]
+    agent_host_proc()
+    legacy = history.removesuffix("/v2")
+    assert REPLY_TEXT in gateway_get(legacy, timeout=5).text
     message = f"{e2e_env.gateway_url}/api/agents/{agent}/messages"
     forged = gateway_post(
         message,
@@ -97,3 +103,17 @@ def test_native_timeline_catches_up_when_final_redis_hint_is_lost(e2e_env: E2EEn
         timeout=5,
     )
     assert accepted.status_code == 201, accepted.text
+    with page.expect_request(lambda request: "/timeline/v2?after_seq=" in request.url):
+        old_client_send = gateway_post(
+            message, json={"source": "user", "content": "Legacy writer input"}, timeout=5
+        )
+    assert old_client_send.status_code == 201, old_client_send.text
+    page.wait_for_selector("text=Legacy writer input", timeout=45_000)
+    agent_host_proc()
+    page.reload()
+    page.wait_for_selector("text=Legacy writer input", timeout=45_000)
+    preserved = gateway_get(history + f"?around_seq={reply['seq']}&limit=1", timeout=5).json()
+    assert preserved["items"][0]["source_key"] == reply["source_key"]
+    tail = gateway_get(history + f"?after_seq={reply['seq']}", timeout=5).json()
+    assert int(tail["head_seq"]) > int(reply["seq"])
+    assert any(item.get("body", {}).get("text") == "Legacy writer input" for item in tail["items"])

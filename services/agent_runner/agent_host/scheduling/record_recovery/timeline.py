@@ -126,8 +126,8 @@ def _index_rows(
             intent = publication_intent(entry.item, event.source_key, business_key, scope)
             if intent is not None:
                 effects.append(intent)
-    if projected.turns_closed and known_turns:
-        turn = timeline_id(origin, next(reversed(known_turns)))
+    for closed in projected.closed_turn_ids:
+        turn = timeline_id(origin, closed)
         events.append(turn_event(binding.agent_id, binding.epoch, context, turn, boundary="ended"))
     return events, effects
 
@@ -154,7 +154,7 @@ def _located_event(
         if kind is RuntimeEventKind.INPUT
         else RuntimeProvenance.PROVIDER,
         turn_id=turn,
-        block_id=timeline_id(origin, entry.call_id or f"{entry.key}/{block}"),
+        block_id=timeline_id(origin, entry.call_id or entry.block or f"{entry.key}/{block}"),
         visible=True,
         quote_eligible=not entry.item.activity_pending,
         binding_id=binding.binding_id,

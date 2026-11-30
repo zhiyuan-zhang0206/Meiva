@@ -166,7 +166,7 @@ export class RuntimeTimelineStore {
       if (!draft.text) continue;
       this.rendered.push({
         item_id: `live.runtime.${this.turn}.${id ?? "turn"}`,
-        kind: "agent_chat", payload: draft.text, created_at: null, source: null, inbound_id: null, partial: true, show_timestamp: false,
+        kind: "agent_chat", user_facing: false, payload: draft.text, created_at: null, source: null, inbound_id: null, partial: true, show_timestamp: false,
       });
     }
     for (const listener of this.listeners) listener();

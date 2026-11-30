@@ -237,9 +237,16 @@ def turn_state(conn: Connection, agent_id: int, stream: Stream) -> tuple[UUID | 
     with conn.cursor(row_factory=class_row(TurnState)) as cur:
         cur.execute(
             """
-            (SELECT turn_id, kind, fact_code FROM agent_runtime_events
-             WHERE agent_id=%s AND context_id=%s AND kind IN ('turn_opened','turn_ended')
-             ORDER BY seq DESC LIMIT 1)
+            (SELECT opened.turn_id, opened.kind, opened.fact_code
+             FROM (SELECT agent_id, context_id, turn_id, kind, fact_code, seq
+                   FROM agent_runtime_events
+                   WHERE agent_id=%s AND context_id=%s AND kind='turn_opened'
+                   ORDER BY seq DESC LIMIT 1) opened
+             WHERE NOT EXISTS (SELECT 1 FROM agent_runtime_events closed
+                               WHERE closed.agent_id=opened.agent_id
+                                 AND closed.context_id=opened.context_id
+                                 AND closed.turn_id=opened.turn_id AND closed.kind='turn_ended'
+                                 AND closed.seq>opened.seq))
             UNION ALL
             (SELECT turn_id, kind, fact_code FROM agent_runtime_events
              WHERE agent_id=%s AND context_id=%s AND kind='phase_changed'

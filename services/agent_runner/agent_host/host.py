@@ -98,7 +98,7 @@ from services.agent_runner.agent_host.settlement import (
     close_hosted_turn,
     wait_shielded_task,
 )
-from services.agent_runner.agent_host.timeline.drafts import NativeDrafts
+from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts, NativeDrafts
 
 
 class AgentHost:
@@ -135,6 +135,7 @@ class AgentHost:
         self._db = db
         self._catalog = catalog
         self._usage_receipts = usage_receipts
+        self._publish_timeline_head = publish_timeline_head
         self._policy = policy
         self._cache_monotonic = policy.clock_factory().timers.monotonic
         self._handoff_stamping = handoff_stamping
@@ -603,6 +604,17 @@ class AgentHost:
             auth_retry=self._bus.auth_retry,
             live_companion=await self._timeline_drafts(incarnation, resources),
         )
+        external_drafts = (
+            ExternalDrafts(
+                self._control_pool,
+                incarnation,
+                self._policy.user_delivery_mode,
+                event_publisher.emit,
+                self._publish_timeline_head,
+            )
+            if runtime.harness is not Harness.MEIVA
+            else None
+        )
         ctx = MeivaContext(
             machine=self._machine_identity,
             ops_pool=self._pool,
@@ -611,6 +623,7 @@ class AgentHost:
             usage_receipts=self._usage_receipts,
             provider_keys=self._policy.provider_keys,
             event_publisher=event_publisher,
+            observe_external_timeline=external_drafts.observe if external_drafts else None,
             db=self._db,
             clock_factory=self._policy.clock_factory,
             meiva_home=self._home,
@@ -662,6 +675,8 @@ class AgentHost:
                 ),
             )
         await self._record_recovery.after_turn(incarnation)
+        if external_drafts is not None:
+            await external_drafts.finish()
         return outcome
 
     async def _get_native_factory(self) -> NativeSessionFactory:
