@@ -512,19 +512,26 @@ def test_streaming_restore_fails_on_truncated_ciphertext(tmp_path: Path, db_url:
     tree = minted_tree(tmp_path / "home")
     scratch = tmp_path / "scratch"
     scratch.mkdir(mode=0o700)
-    full = _encrypt_bytes(b"PGDMP " + b"x" * 65536, tree=tree, out=tmp_path / "full.dump.enc")
-    truncated = tmp_path / "truncated.dump.enc"
-    truncated.write_bytes(full.read_bytes()[: len(full.read_bytes()) // 2])
-
-    with pytest.raises(RuntimeError, match=r"^backup decrypt exited [1-9]\d*"):
-        restore_drill.restore_artifact(
-            truncated,
-            db_url,
-            scratch=scratch,
+    with scratch_database(db_url) as source_url:
+        full = backup.run_backup(
+            datetime(2026, 8, 8, 10, tzinfo=UTC),
             tree=tree,
-            base=tmp_path,
+            db_url=source_url,
+            keep=7,
             env=dict(os.environ),
         )
+        truncated = tmp_path / "truncated.dump.enc"
+        truncated.write_bytes(full.read_bytes()[:-1])
+
+        with pytest.raises(RuntimeError, match=r"^backup decrypt exited [1-9]\d*"):
+            restore_drill.restore_artifact(
+                truncated,
+                source_url,
+                scratch=scratch,
+                tree=tree,
+                base=tmp_path,
+                env=dict(os.environ),
+            )
 
     assert not list(scratch.iterdir())
 
