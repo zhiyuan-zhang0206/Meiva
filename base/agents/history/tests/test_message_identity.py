@@ -10,10 +10,6 @@ from langgraph.types import Overwrite
 from psycopg import Connection
 from psycopg_pool import AsyncConnectionPool
 
-from base.agents.history.checkpoint_postgres_walks import (
-    HistoryAsyncPostgresSaver as AsyncPostgresSaver,
-)
-from base.agents.history.checkpoint_postgres_walks import HistoryPostgresSaver as PostgresSaver
 from base.agents.history.delta_read_compat import (
     ReadSpan,
     areconstruct_delta_messages,
@@ -23,6 +19,12 @@ from base.agents.history.delta_read_compat import (
     recovery_reconstruction_scope,
     wrap_history_identity_reads,
     wrap_saver_reads_with_delta_reconstruction,
+)
+from base.agents.history.postgres.checkpoint_postgres_walks import (
+    HistoryAsyncPostgresSaver as AsyncPostgresSaver,
+)
+from base.agents.history.postgres.checkpoint_postgres_walks import (
+    HistoryPostgresSaver as PostgresSaver,
 )
 from base.agents.history.timeline import TimelineItem, build_timeline_items
 from base.agents.messages.identity import normalize_stored_message_ids

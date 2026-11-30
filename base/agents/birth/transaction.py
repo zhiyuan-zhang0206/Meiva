@@ -20,7 +20,7 @@ from base.agents.birth.fork_source import (
 )
 from base.agents.birth.harness import resolve_birth_harness
 from base.agents.epochs.write import birth_epoch
-from base.agents.history.checkpoint_copy import copy_checkpoint_chain
+from base.agents.history.postgres.checkpoint_copy import copy_checkpoint_chain
 from base.agents.inbox.insert import insert_spawn_prompt_in_transaction
 from base.agents.incarnation.visibility import hide_at_birth
 from base.agents.labels import spawn_prompt_with_label

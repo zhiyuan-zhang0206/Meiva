@@ -9,12 +9,15 @@ import json
 import re
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
+from uuid import uuid4
 
 import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
+from base.agents.history.runtime_locators import anchor_digest, source_key
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.sent import (
     BATCH_ROWS,
@@ -22,6 +25,7 @@ from base.agents.history.transcript_timeline.sent import (
     load_sent_rows,
     sent_inputs,
 )
+from base.api_contracts.runtime_event import RuntimeBodyState
 from base.db import create_agent
 from base.lm.harness.antigravity.tests.support import request_content
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
@@ -35,11 +39,15 @@ from base.lm.harness.antigravity.transcript.window import wire_id as agy_wire_id
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.lm.harness.session.transcript.entries import InputRow
-from base.lm.harness.session.transcript.record_file import UnreadRows
+from base.lm.harness.session.transcript.record_file import (
+    RecordFile,
+    UnreadRows,
+    extend_jsonl_anchor,
+)
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.paths import harness_sessions_dir, workspace_dir
-from ops.harness_timeline import read_harness_timeline
+from ops.harness_timeline import read_harness_body_batch, read_harness_timeline
 from ops.rpc_schemas import HarnessTimelineReadRequest, HarnessTimelineWindow
 
 FIXTURE = (
@@ -604,3 +612,110 @@ def _paged_items(read: Callable[[int | None, int], HarnessTimelineWindow]) -> li
     else:
         pytest.fail("page cursor did not finish")
     return actual
+
+
+@pytest.mark.parametrize(
+    "mismatch",
+    [
+        None,
+        "agent_id",
+        "epoch",
+        "placement_revision",
+        "sealed_end",
+        "position",
+        "anchor",
+        "rewrite",
+        "missing",
+    ],
+)
+def test_record_body_batch_reads_the_same_anchor_or_keeps_its_identity(
+    tmp_path: Path, db_conn: psycopg.Connection, pool: ConnectionPool, mismatch: str | None
+) -> None:
+    agent = create_agent(db_conn)
+    home = _session(tmp_path, agent, write_file=True)
+    [path] = (tmp_path / ".claude/projects").glob("*/*.jsonl")
+    environ = {"HOME": str(tmp_path)}
+    unread = UnreadRows()
+    old = read_harness_timeline(
+        _request(agent), pool=pool, home=home, unread=unread, environ=environ
+    )
+    item = next(item for item in old.items if item.kind == "agent_chat")
+    offset, block = (int(part) for part in item.item_id[1:].split("."))
+    file = RecordFile(path)
+    end = file.complete_end()
+    row = file.row_at(offset)
+    assert row is not None
+    sealed = file.sealed_rows(0, end)
+    assert sealed is not None
+    start_anchor = sha256(b"").hexdigest()
+    seal_anchor = extend_jsonl_anchor(start_anchor, path.read_bytes()[:end])
+    binding = uuid4()
+    _ = db_conn.execute(
+        "INSERT INTO agent_harness_epochs (agent_id,seq,harness,session_id,switched_by) "
+        "VALUES (%s,0,'claude_code',%s,'birth')",
+        (agent, SESSION),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO runtime_record_bindings "
+        "(binding_id,agent_id,epoch,session_id,harness,machine,placement_revision,process_generation,state) "
+        "VALUES (%s,%s,0,%s,'claude_code','runner',1,1,'active')",
+        (binding, agent, SESSION),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO runtime_source_watermarks "
+        "(binding_id,source_kind,source_identity,locator,record_revision,epoch_start,legacy_settled_cut,"
+        "handoff_end,start_anchor_digest,handoff_anchor_digest,complete_position,ordinal,anchor_digest,seal_id) "
+        "VALUES (%s,'record',%s,%s,'r1',0,0,0,%s,%s,%s,1,%s,%s)",
+        (binding, SESSION, str(path), start_anchor, start_anchor, end, seal_anchor, uuid4()),
+    )
+    db_conn.commit()
+    seq = "9007199254740993"
+    key = source_key(agent, SESSION, item.item_id, "reply")
+    locator = {
+        "seq": seq,
+        "source_key": key,
+        "start": offset + int(mismatch == "position"),
+        "end": row.end,
+        "block": block,
+        "anchor": "0" * 64 if mismatch == "anchor" else anchor_digest(row.row),
+    }
+    batch = {
+        "wire_version": 1,
+        "agent_id": agent + int(mismatch == "agent_id"),
+        "epoch": int(mismatch == "epoch"),
+        "harness": "claude_code",
+        "session_id": SESSION,
+        "binding_id": binding,
+        "binding_revision": 0,
+        "placement_revision": 1 + int(mismatch == "placement_revision"),
+        "record_revision": "r1",
+        "floor": 0,
+        "sealed_end": end + int(mismatch == "sealed_end"),
+        "seal_anchor": seal_anchor,
+        "locators": [locator],
+    }
+    _change_bound_record(path, mismatch, offset=offset, row_end=row.end)
+    request = _request(agent + int(mismatch == "agent_id"), body_batch=batch)
+    result = read_harness_body_batch(
+        request, pool=pool, home=home, environ=environ, machine="runner", unread=unread
+    )
+    [hydrated] = result.bodies
+    assert (hydrated.seq, hydrated.source_key) == (seq, key)
+    if mismatch is None:
+        assert hydrated.body_state is RuntimeBodyState.AVAILABLE
+        assert hydrated.item is not None
+        assert (hydrated.item.item_id, hydrated.item.payload) == (item.item_id, item.payload)
+    else:
+        assert hydrated.body_state is RuntimeBodyState.REVISION_PENDING
+        assert hydrated.item is None
+
+
+def _change_bound_record(path: Path, mismatch: str | None, *, offset: int, row_end: int) -> None:
+    if mismatch == "rewrite":
+        data = path.read_bytes()
+        original = data[offset:row_end]
+        _ = path.write_bytes(
+            data[:offset] + original.replace(b'"assistant"', b'"user_____"', 1) + data[row_end:]
+        )
+    if mismatch == "missing":
+        path.unlink()

@@ -13,16 +13,21 @@ from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 
 from base.agents.history.checkpoint import CheckpointReadError, FullHistory, single_segment_history
-from base.agents.history.checkpoint_postgres_walks import (
-    CheckpointQuoteBudget,
-    CheckpointQuoteBudgetError,
-    HistoryPostgresSaver,
-)
 from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
 from base.agents.history.closing_request import METADATA_KEY, ClosingRequest
 from base.agents.history.delta_read_compat import as_messages, reconstruct_delta_messages
+from base.agents.history.postgres.checkpoint_postgres_walks import (
+    CheckpointQuoteBudget,
+    CheckpointQuoteBudgetError,
+    HistoryPostgresSaver,
+)
+from base.agents.history.runtime_locators import NativeBodyBatch, anchor_digest
+from base.agents.history.timeline import build_timeline_items
+from base.agents.history.timeline_item import ResolvedTimelineBody
 from base.agents.messages.kwargs import read_meiva_kwargs
+from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.api_contracts.runtime_event import RuntimeBodyState
 from base.db import Database
 from base.db.rows import query_all, query_one
 from base.host.boundary.untyped import object_mapping
@@ -326,6 +331,55 @@ def open_segment_reader(db: Database, agent_id: int) -> Generator[CheckpointSegm
             )
     finally:
         pool.close()
+
+
+def read_native_body_batch(
+    conn: psycopg.Connection[DictRow],
+    batch: NativeBodyBatch,
+    *,
+    verify_manifest: Callable[[psycopg.Connection[DictRow], NativeBodyBatch], bool],
+    inputs: TimestampPolicy,
+) -> tuple[ResolvedTimelineBody, ...]:
+    # meiva:link base/agents/history/docs/range-read-contracts.md
+    serde = CheckpointSerializer(allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES)
+    pending = RuntimeBodyState.REVISION_PENDING
+    with conn.transaction():
+        _ = conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        epoch = conn.execute(
+            "SELECT 1 FROM agent_harness_epochs WHERE agent_id = %s AND seq = %s "
+            "AND harness = 'meiva'",
+            (batch.agent_id, batch.epoch),
+        ).fetchone()
+        if epoch is None or not verify_manifest(conn, batch):
+            return ResolvedTimelineBody.for_locators(batch.locators, pending)
+        reader = CheckpointSegmentReader(
+            batch.agent_id, conn, HistoryPostgresSaver(conn=conn, serde=serde)
+        )
+        try:
+            segment = reader.read_segment(batch.checkpoint_id)
+        except CheckpointReadError:
+            return ResolvedTimelineBody.for_locators(batch.locators, pending)
+    messages = (*((segment.head,) if segment.head is not None else ()), *segment.body)
+    if batch.sealed_end != len(messages):
+        return ResolvedTimelineBody.for_locators(batch.locators, pending)
+    anchors = {
+        pos: anchor_digest(messages[pos].model_dump(mode="json"))
+        for pos in {loc.position for loc in batch.locators}
+    }
+    verified = [loc for loc in batch.locators if anchors[loc.position] == loc.anchor]
+    projected, _ = build_timeline_items(
+        messages,
+        inputs=inputs,
+        start=batch.floor,
+        sealed_positions={loc.position for loc in verified},
+    )
+    by_block = {item.item_id: item for item in projected}
+    items = {
+        loc.seq: item
+        for loc in verified
+        if (item := by_block.get(f"{loc.position}.{loc.block}")) is not None
+    }
+    return ResolvedTimelineBody.for_locators(batch.locators, pending, items)
 
 
 def read_checkpoint_segment(db: Database, agent_id: int, checkpoint_id: str) -> FullHistory:

@@ -14,6 +14,7 @@ from stat import S_ISREG
 from base.lm.harness.session.transcript.record_file import (
     Position,
     RecordReadBudgetError,
+    extend_jsonl_anchor,
     rows_after,
 )
 
@@ -152,11 +153,11 @@ def file_snapshot(path: Path) -> Generator[tuple[BufferedReader, SourceStamp]]:
 
 
 def _extend(cut: SourceCut, data: bytes) -> SourceCut:
-    digest = bytes.fromhex(cut.anchor_digest)
-    lines = data.split(b"\n")
-    for line in lines[:-1]:
-        digest = sha256(digest + sha256(line + b"\n").digest()).digest()
-    return SourceCut(cut.position + len(data), cut.ordinal + len(lines) - 1, digest.hex())
+    return SourceCut(
+        cut.position + len(data),
+        cut.ordinal + data.count(b"\n"),
+        extend_jsonl_anchor(cut.anchor_digest, data),
+    )
 
 
 def _verify_pass(

@@ -36,7 +36,7 @@ from base.config.service_read import ConfigAuthority
 from base.daemon.endpoints import ServiceEndpoint, ServiceEndpoints
 from base.db import Database
 from base.events.live.bus import EventBus, EventBusConfig
-from base.host.db_authority.admission import admission_inputs
+from base.host.db_authority.admission import admission_inputs, gateway_admission_digest
 from base.host.db_authority.unit import UnitIdentity
 from base.host.system.hostport import Host
 from base.lm.harness.session.transcript.record_file import UnreadRows
@@ -148,6 +148,13 @@ def ops_bind_host(*, machine: MachineIdentityReader) -> str:
 def ops_acceptance(*, home: Path, access: GatewayAccess) -> frozenset[str]:
     unit, generation = admission_inputs(home)
     return accepted_digests(access, home=home, unit=unit, generation=generation)
+
+
+def ops_gateway_admission(*, home: Path, access: GatewayAccess) -> frozenset[str]:
+    digest = gateway_admission_digest(home)
+    if digest is not None:
+        return frozenset({digest})
+    return ops_acceptance(home=home, access=access) if access.remote_plane else frozenset()
 
 
 def ops_handles(

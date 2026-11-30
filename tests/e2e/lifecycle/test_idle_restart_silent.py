@@ -7,8 +7,10 @@ import psycopg
 import pytest
 from langchain_core.messages import AIMessage
 
-from base.agents.history.checkpoint_postgres_walks import HistoryPostgresSaver as PostgresSaver
 from base.agents.history.delta_read_compat import reconstruct_delta_messages
+from base.agents.history.postgres.checkpoint_postgres_walks import (
+    HistoryPostgresSaver as PostgresSaver,
+)
 from base.api_contracts.agent_contract import AgentStatus
 from base.config import settings
 from tests.e2e._credentials import gateway_post

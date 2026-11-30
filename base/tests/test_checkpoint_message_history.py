@@ -13,14 +13,16 @@ from langgraph.checkpoint.serde.types import _DeltaSnapshot
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.types import Overwrite
 
-from base.agents.history import checkpoint_postgres_walks as history
-from base.agents.history.checkpoint_postgres_walks import (
-    HistoryAsyncPostgresSaver as AsyncPostgresSaver,
-)
-from base.agents.history.checkpoint_postgres_walks import HistoryPostgresSaver as PostgresSaver
 from base.agents.history.delta_read_compat import (
     fold_history,
     wrap_saver_reads_with_delta_reconstruction,
+)
+from base.agents.history.postgres import checkpoint_postgres_walks as history
+from base.agents.history.postgres.checkpoint_postgres_walks import (
+    HistoryAsyncPostgresSaver as AsyncPostgresSaver,
+)
+from base.agents.history.postgres.checkpoint_postgres_walks import (
+    HistoryPostgresSaver as PostgresSaver,
 )
 from base.config import settings
 from base.events.contract import EVENTS, payload_keys

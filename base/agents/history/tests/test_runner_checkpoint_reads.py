@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import cast
 
+import pytest
 from langgraph.checkpoint.postgres import PostgresSaver
 
 from base.agents.incarnation.tests.test_runner_role import grant_runner, runner_url
@@ -163,3 +164,85 @@ def test_runner_role_lazily_stamps_and_reuses_compact_segment_shape(
         assert reader.load_boundary_shapes(end_index=2) == shapes
         assert reader.load_boundary_shapes(end_index=3)[0].end_id_at_index is None
         assert reader.load_boundary_shapes(end_index=0)[0].end_id_at_index is None
+
+
+def test_native_batch_uses_read_only_checkpoint_snapshot(runner_db: str) -> None:
+    import psycopg
+    from langchain_core.messages import HumanMessage
+    from langgraph.checkpoint.base import CheckpointMetadata, empty_checkpoint
+    from psycopg.errors import ReadOnlySqlTransaction
+    from psycopg.rows import DictRow, dict_row
+
+    from base.agents.history.checkpoint_segment import read_native_body_batch
+    from base.agents.history.runtime_locators import (
+        NativeBodyBatch,
+        NativeBodyLocator,
+        anchor_digest,
+        source_key,
+    )
+    from base.agents.messages.timestamp_policy import TimestampPolicy
+    from base.api_contracts.runtime_event import RuntimeBodyState
+    from base.db import create_agent
+
+    grant_runner(runner_db)
+    with psycopg.connect(runner_db) as conn:
+        agent = create_agent(conn)
+        _ = conn.execute(
+            "INSERT INTO agent_harness_epochs (agent_id,seq,harness,switched_by) "
+            "VALUES (%s,0,'meiva','birth')",
+            (agent,),
+        )
+    message = HumanMessage(id="native-1", content="immutable source")
+    checkpoint = empty_checkpoint()
+    checkpoint["channel_values"] = {"messages": [message]}
+    checkpoint["channel_versions"] = {"messages": "1"}
+    with PostgresSaver.from_conn_string(runner_db) as saver:
+        _ = saver.put(
+            {"configurable": {"thread_id": str(agent), "checkpoint_ns": ""}},
+            checkpoint,
+            cast(CheckpointMetadata, {"source": "input", "step": 1, "parents": {}}),
+            {"messages": "1"},
+        )
+    batch = NativeBodyBatch(
+        agent_id=agent,
+        epoch=0,
+        checkpoint_id=checkpoint["id"],
+        floor=0,
+        sealed_end=1,
+        locators=(
+            NativeBodyLocator(
+                seq="1",
+                source_key=source_key(agent, checkpoint["id"], "native-1", "input"),
+                position=0,
+                block=0,
+                anchor=anchor_digest(message.model_dump(mode="json")),
+            ),
+        ),
+    )
+
+    def verify_manifest(conn: psycopg.Connection[DictRow], candidate: NativeBodyBatch) -> bool:
+        assert candidate == batch
+        settings = conn.execute("SHOW transaction_read_only").fetchone()
+        assert settings == {"transaction_read_only": "on"}
+        with pytest.raises(ReadOnlySqlTransaction), conn.transaction():
+            _ = conn.execute(
+                "UPDATE checkpoints SET metadata = metadata WHERE thread_id = %s",
+                (str(agent),),
+            )
+        return True
+
+    with psycopg.Connection[DictRow].connect(
+        runner_url(runner_db), autocommit=True, row_factory=dict_row
+    ) as conn:
+        [output] = read_native_body_batch(
+            conn, batch, verify_manifest=verify_manifest, inputs=TimestampPolicy.off()
+        )
+        assert output.item is not None
+        assert output.item.payload == "immutable source"
+        wrong_epoch = batch.model_copy(update={"epoch": 1})
+        [missing] = read_native_body_batch(
+            conn, wrong_epoch, verify_manifest=verify_manifest, inputs=TimestampPolicy.off()
+        )
+        assert missing.body_state is RuntimeBodyState.REVISION_PENDING
+        assert missing.item is None
+        assert (missing.seq, missing.source_key) == (output.seq, output.source_key)

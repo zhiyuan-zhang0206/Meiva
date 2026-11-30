@@ -26,3 +26,24 @@ Conversation history, retained boundary lists and trace lookups read the root
 checkpoint namespace (`checkpoint_ns = ''`), matching the graph state readers.
 Latest-checkpoint queries constrain both `thread_id` and `checkpoint_ns` so the
 composite checkpoint key can serve their ordering without a per-thread sort.
+
+## Confirmed body batches
+
+A batch reads already-authorized confirmed event locators. Gateway probes the
+target runner for its supported record-body wire versions before sending any
+locators. A peer without a compatible version uses the existing window reader.
+The runner accepts a batch through its Gateway-class credential and refuses
+idempotent result storage. Record and inbox reads do not settle activity.
+
+Record batches verify the binding revision, placement, epoch, fork floor and
+B4 start/end anchors using short read-only transactions. Between those checks
+they decode a single bounded row interval and project with the cold reader.
+Plain and compressed rolls use logical JSONL byte offsets. For compressed rolls,
+the read budget includes decoding to the sealed end. Missing or changed source
+proof preserves the sequence and source key with an unavailable body state.
+Oversized proof intervals report budget exhaustion. An archived binding requires
+its corresponding local session record to remain resolvable.
+
+Native batches read the named root checkpoint in a read-only snapshot after a
+caller-supplied manifest check proves epoch membership and the sealed extent.
+A compact boundary's legacy shape cache is independent of this read.

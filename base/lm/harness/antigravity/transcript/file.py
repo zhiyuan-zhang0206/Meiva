@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import override
 
 from base.lm.harness.antigravity.timing_store import (
     TimingRecord,
@@ -85,8 +86,7 @@ class AntigravityRecordFile(RecordFile):
             self._ledger_data, self._ledger_signature = load_ledger(self._inputs), signature
         return self._ledger_data
 
-    def _bindings(self, block: Block) -> Mapping[int, str]:
-        ledger = self._ledger()
+    def _bindings(self, block: Block, ledger: Ledger) -> Mapping[int, str]:
         unbound = unbound_inputs(ledger)
         takes = (
             file.offset not in ledger.bound
@@ -178,6 +178,10 @@ class AntigravityRecordFile(RecordFile):
             file.offset
         )
 
+    @override
+    def enrich_sealed_rows(self, block: Block) -> Block:
+        return self._enrich(block, ledger=load_ledger(self._inputs, max_bytes=MAX_SCAN_BYTES))
+
     def row_at(self, offset: int) -> FileRow | None:
         row = super().row_at(offset)
         return self._enrich(Block(row.offset, row.end, (row,))).rows[0] if row else None
@@ -191,9 +195,9 @@ class AntigravityRecordFile(RecordFile):
     def rows_forward(self, start: int, want: int = BLOCK_BYTES) -> Block:
         return self._enrich(super().rows_forward(start, want))
 
-    def _enrich(self, block: Block) -> Block:
+    def _enrich(self, block: Block, *, ledger: Ledger | None = None) -> Block:
         data = self._load()
-        bound = self._bindings(block)
+        bound = self._bindings(block, self._ledger() if ledger is None else ledger)
         rows: list[FileRow] = []
         for file in block.rows:
             row = file.row

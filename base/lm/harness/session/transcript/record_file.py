@@ -38,6 +38,14 @@ _CHUNK_BYTES = 64 * 1024
 _STREAM_CHUNK_BYTES = 1024 * 1024
 
 
+def extend_jsonl_anchor(anchor: str, data: bytes) -> str:
+    # meiva:link base/agents/history/docs/range-read-contracts.md
+    digest = bytes.fromhex(anchor)
+    for line in data.split(b"\n")[:-1]:
+        digest = sha256(digest + sha256(line + b"\n").digest()).digest()
+    return digest.hex()
+
+
 @dataclass(frozen=True, slots=True)
 class FileRow:
     offset: int
@@ -91,6 +99,29 @@ class RecordFile:
     def prepare_reading(self, offset: int) -> None:
         self._read_budget = self.bytes_read + MAX_BLOCK_BYTES
         self.prepare_anchor(offset)
+
+    def sealed_rows(
+        self, floor: int, end: int, *, anchors: tuple[str, str] | None = None
+    ) -> Block | None:
+        if end - floor > MAX_BLOCK_BYTES:
+            raise RecordReadBudgetError("The sealed record extent exceeds the read budget")
+        low = max(0, floor - 1)
+        data = self._sealed_bytes(low, end)
+        if floor:
+            if data[:1] != b"\n":
+                return None
+            data = data[1:]
+        if len(data) != end - floor or not data.endswith(b"\n"):
+            return None
+        if anchors is not None and extend_jsonl_anchor(anchors[0], data) != anchors[1]:
+            return None
+        return Block(floor, end, _file_rows(floor, data))
+
+    def _sealed_bytes(self, low: int, end: int) -> bytes:
+        return self._read(low, end)
+
+    def enrich_sealed_rows(self, block: Block) -> Block:
+        return block
 
     @contextmanager
     def quote_row(self, offset: int, *, inbound: bool) -> Generator[QuoteRow | None]:
@@ -347,6 +378,21 @@ class ZstdRecordFile(RecordFile):
         self._complete_record_end = 0
         self.compressed_bytes_read = 0
         self.stream_passes = 0
+
+    @override
+    def _sealed_bytes(self, low: int, end: int) -> bytes:
+        # meiva:link base/agents/history/docs/range-read-contracts.md
+        if end > MAX_BLOCK_BYTES:
+            raise RecordReadBudgetError("The archive prefix exceeds the decompression budget")
+        with (
+            self._path.open("rb") as handle,
+            zstandard.ZstdDecompressor().stream_reader(handle, read_across_frames=True) as reader,
+        ):
+            self.stream_passes += 1
+            data = reader.read(end)
+            self.bytes_read += len(data)
+            self.compressed_bytes_read += handle.tell()
+        return data[low:]
 
     def prepare(self, before: int | None) -> None:
         self._prepare(before, inclusive=False)

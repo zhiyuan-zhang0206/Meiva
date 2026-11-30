@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+from base.agents.history.runtime_locators import RecordBodyBatch, anchor_digest
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import ReplyPolicy
 from base.agents.history.transcript_timeline.project import (
@@ -232,6 +233,49 @@ def read_anchored_reply(
         load_sent=lambda _until, _wanted: {},
         unread=unread,
     )
+
+
+def read_sealed_record_bodies(
+    file: RecordFile,
+    batch: RecordBodyBatch,
+    *,
+    start_anchor: str,
+    policy: ReplyPolicy,
+    render_tool: Callable[[str, Mapping[str, object]], str],
+    load_sent: LoadSent,
+    unread: UnreadRows,
+) -> dict[str, TimelineItem]:
+    revision = file.watch_signature()
+    if revision is None:
+        return {}
+    block = file.sealed_rows(
+        batch.floor, batch.sealed_end, anchors=(start_anchor, batch.seal_anchor)
+    )
+    if block is None or not block.rows:
+        return {}
+    rows_by_start = {row.offset: row for row in block.rows}
+    projected = _items_of(
+        file.enrich_sealed_rows(block).rows,
+        harness=batch.harness,
+        tail=True,
+        complete_only=True,
+        policy=policy,
+        render_tool=render_tool,
+        load_sent=load_sent,
+        unread=unread,
+    )
+    if file.watch_signature() != revision:
+        return {}
+    items = {item.item.item_id: item.item for item in projected.items}
+    matched: dict[str, TimelineItem] = {}
+    for locator in batch.locators:
+        row = rows_by_start.get(locator.start)
+        if row is None or row.end != locator.end or anchor_digest(row.row) != locator.anchor:
+            continue
+        item = items.get(f"h{locator.start}.{locator.block}")
+        if item is not None:
+            matched[locator.seq] = item
+    return matched
 
 
 def _items_of(

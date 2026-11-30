@@ -24,14 +24,14 @@ from psycopg.rows import DictRow
 from psycopg_pool import AsyncConnectionPool
 
 from base.agents.history.checkpoint import is_delta_snapshot_blob
-from base.agents.history.checkpoint_postgres_walks import (
-    HistoryAsyncPostgresSaver as AsyncPostgresSaver,
-)
 from base.agents.history.delta_read_compat import (
     areconstruct_delta_messages,
     fold_messages,
     recovery_reconstruction_scope,
     wrap_saver_reads_with_delta_reconstruction,
+)
+from base.agents.history.postgres.checkpoint_postgres_walks import (
+    HistoryAsyncPostgresSaver as AsyncPostgresSaver,
 )
 
 
