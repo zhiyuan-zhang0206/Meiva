@@ -105,8 +105,8 @@ class _PassiveMemoryRecallHook(Hook):
     inject the notes that clear the score threshold as a note.
 
     No-op (returns None) when the feature is disabled, when the tail has no
-    recallable inbound (only a watcher or shell wake-up), when auto-compact
-    would replace messages this same turn
+    recallable inbound (only shell wake-ups or historical watcher messages),
+    when auto-compact would replace messages this same turn
     (deferring avoids two before_llm hooks writing `messages` in one pass), or
     when recall finds nothing new to add. After a compaction it also replaces the
     window's record of injected notes, with or without a note: the compaction

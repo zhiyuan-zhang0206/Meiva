@@ -1,4 +1,4 @@
-"""Shared fixtures for the meiva SDK tests (registered by `tests/fixtures/path_scopes.py`), PTY-backed ones among them (`meiva.shell`, `meiva.watcher`).
+"""Shared fixtures for the meiva SDK tests (registered by `tests/fixtures/path_scopes.py`), including PTY-backed `meiva.shell` tests.
 
 Sessions are pty sessions held by a real pty-sessions service under the tmp test
 home (the `pty_service` fixture, imported below), which closes whatever a test

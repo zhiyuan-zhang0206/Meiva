@@ -59,8 +59,8 @@ limits investigation to facts that change the next step; initial discussion does
 not require a machine, memory, network, or SDK inventory. Deeper principles live
 in `references/working-principles.md`, read for substantial implementation or
 recurring bottlenecks. Discussion-only scope excludes prototype implementation.
-Goal supervision, Dynamic Workflow, and watcher skills provide continuation,
-executable Python orchestration, and event-driven waiting when selected. Goal
+Goal supervision and Dynamic Workflow provide continuation through background
+scripts and executable Python orchestration. Goal
 definition does not activate supervision, and dynamic orchestration does not
 require goal mode or an alignment document.
 
