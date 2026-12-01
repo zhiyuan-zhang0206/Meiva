@@ -222,7 +222,7 @@ export function AgentRow({
               onMouseEnter={onMouseEnter}
               onMouseLeave={onMouseLeave}
               onContextMenu={dismissHover}
-              className={cn(FLEX, MIN_W_0, FLEX_1, "cursor-default select-none items-center gap-2 text-left pointer-coarse:min-h-6 [-webkit-touch-callout:none]",
+              className={cn(FLEX, MIN_W_0, FLEX_1, "cursor-default select-none items-center gap-2 text-left min-h-5 pointer-coarse:min-h-6 [-webkit-touch-callout:none]",
                 !editing && "relative before:absolute before:inset-x-0 before:-inset-y-1",
               )}
             >
