@@ -228,15 +228,17 @@ def _assert_inspector_workers(
     assert live.background_work is not None
     assert live.background_work.subagents_state == "unsupported"
     workers = live.background_work.meiva_workers
-    assert {worker.id for worker in workers[:3]} == active
-    assert [(worker.id, worker.status) for worker in workers[3:]] == [
+    assert {worker.id for worker in workers[: len(active)]} == active
+    assert [(worker.id, worker.status) for worker in workers[len(active) :]] == [
         (worker_id, "idling") for worker_id in idle
     ]
     assert {worker.id: worker.active_workers_count for worker in workers}[relay] == 1
     assert {worker.id: worker.active_shells_count for worker in workers}[shelled] == 2
 
 
-def test_directory_and_inspector_batch_hidden_worker_activity(db_conn: psycopg.Connection) -> None:
+def test_directory_and_inspector_batch_workers_across_visibility(
+    db_conn: psycopg.Connection,
+) -> None:
     parent, running, shelled, idle, relay, leaf, visible, ended = [
         _agent(db_conn, Harness.MEIVA) for _ in range(8)
     ]
@@ -287,16 +289,16 @@ def test_directory_and_inspector_batch_hidden_worker_activity(db_conn: psycopg.C
                 card["active_schedules_count"],
                 card["active_shells_count"],
                 card["active_workers_count"],
-            ) == (1, 1, 3)
+            ) == (1, 1, 4)
             roster = client.get("/api/agents/roster")
             assert roster.status_code == 200, roster.text
             assert {row["agent_id"]: row for row in roster.json()["agents"]}[parent][
                 "active_workers_count"
-            ] == 3
+            ] == 4
             _assert_inspector_workers(
                 client,
                 parent,
-                active={running, shelled, relay},
+                active={running, shelled, relay, visible},
                 idle=[ended, idle],
                 shelled=shelled,
                 relay=relay,
@@ -307,10 +309,16 @@ def test_directory_and_inspector_batch_hidden_worker_activity(db_conn: psycopg.C
             _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN display_to_user")
             db_conn.commit()
             old = client.get("/api/agents", params={"query": f"#{parent}"}).json()["agents"][0]
-            assert old["active_workers_count"] == 0
+            assert old["active_workers_count"] == 4
             assert old["active_schedules_count"] == old["active_shells_count"] == 1
-            response = client.get(f"/api/agents/{parent}/inspect/live")
-            assert response.json()["background_work"]["meiva_workers"] == []
+            _assert_inspector_workers(
+                client,
+                parent,
+                active={running, shelled, relay, visible},
+                idle=[ended, idle],
+                shelled=shelled,
+                relay=relay,
+            )
     finally:
         db_conn.rollback()
         _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN IF EXISTS display_to_user")

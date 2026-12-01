@@ -2,7 +2,7 @@
 
 These live in `base` (below both the agent kernel and the `meiva` SDK) so the
 kernel can import them without depending on the agent-facing `meiva.self` module.
-`meiva.self` re-exports them and its `restart()` / `terminate()` / `compact()` /
+`meiva.self` re-exports them and its `restart()` / `compact()` /
 `update()` functions raise them; the exec node catches them to end a turn. That
 separation lets a context like a benchmark runner disable `meiva.self` wholesale
 (via MEIVA_SDK_DISABLE) without breaking the kernel's import of these signals.
@@ -19,9 +19,6 @@ from base.agents.incarnation.lifecycle_signals import (
     AgentRestart as AgentRestart,
 )
 from base.agents.incarnation.lifecycle_signals import (
-    AgentTermination as AgentTermination,
-)
-from base.agents.incarnation.lifecycle_signals import (
     LifecycleExit as LifecycleExit,
 )
 from base.agents.incarnation.lifecycle_signals import (
@@ -33,7 +30,6 @@ from base.log import logger
 
 __all__ = [
     "AgentRestart",
-    "AgentTermination",
     "LifecycleExit",
     "SystemHalt",
     "release_agent_chrome_pages",

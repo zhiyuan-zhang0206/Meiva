@@ -167,10 +167,41 @@ HARNESS_AUTH_RETIREMENT = "20261130T042900_harness-auth-retirement"
 
 RUNTIME_USAGE_RECEIPTS = "20261130T113100_runtime-usage-receipts"
 
+RETIRE_LIFECYCLE_INTERVAL_TRIGGER = "20261201T000001_retire-lifecycle-interval-trigger"
+AGENT_STATUS_NORMALIZATION = "20261201T000000_agent-status-normalization"
+RETIRE_LEGACY_AGENT_SETTINGS = "20261201T010000_retire-legacy-agent-settings"
+
 FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
     ForwardMigration(
+        name="20261201T000001_retire-lifecycle-interval-trigger",
+        dependencies=frozenset(),
+        sql_sha256="6e1785179519e557ce26c671a90c9a932e3272c3fc3e9fb9f7bb8fbd8eeff7d2",
+        compatible_release=None,
+        verify="""
+            SELECT to_regprocedure('public.record_agent_lifecycle_interval()') IS NULL
+                AND NOT EXISTS (
+                    SELECT FROM pg_trigger
+                    WHERE tgrelid = 'public.agents_meta'::regclass
+                        AND tgname = 'agents_meta_lifecycle_interval'
+                )
+        """,
+    ),
+    ForwardMigration(
+        name="20261201T010000_retire-legacy-agent-settings",
+        dependencies=frozenset({AGENT_STATUS_NORMALIZATION}),
+        sql_sha256="0e5f156fc30523badb7722fd36998320593583f5e821b5ae8bfa0e0ae53c95b9",
+        compatible_release=None,
+        verify="""
+            SELECT NOT EXISTS (
+                SELECT FROM public.agents_meta WHERE termination_source IS NOT NULL
+            )
+        """,
+    ),
+    ForwardMigration(
         name="20261201T000000_agent-status-normalization",
-        dependencies=frozenset({"20261130T043400_agent-display-to-user"}),
+        dependencies=frozenset(
+            {"20261130T043400_agent-display-to-user", RETIRE_LIFECYCLE_INTERVAL_TRIGGER}
+        ),
         sql_sha256="e9d37c2be2e64081d222d543b5c1171bb0059ee78cc989d66198834e7c589dc1",
         compatible_release=None,
         verify="SELECT NOT EXISTS (SELECT FROM public.agents_meta WHERE status = 'terminated')",

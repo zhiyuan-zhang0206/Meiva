@@ -9,7 +9,7 @@ TURN_TIMEOUT_S = 10
 
 async def test_business_error_remains_primary_and_is_joined_at_stop(wired: Build) -> None:
     primary = ValueError("original hosted business failure")
-    host, _, _ = wired({7: Row()}, {7: [primary]})
+    host, _, _ = wired({7: Row(pending_chat="Start work")}, {7: [primary]})
 
     with pytest.raises(ValueError) as observed:
         await asyncio.wait_for(host.run_turn(7), TURN_TIMEOUT_S)
@@ -20,7 +20,7 @@ async def test_business_error_remains_primary_and_is_joined_at_stop(wired: Build
 
 
 async def test_root_cancellation_cancels_the_work_and_joins_it(wired: Build) -> None:
-    host, graph, _ = wired({7: Row()})
+    host, graph, _ = wired({7: Row(pending_chat="Start work")})
     graph.gate(7)
     root = asyncio.create_task(host.run_turn(7))
     try:

@@ -6,11 +6,13 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping, Sequence
 
+from psycopg import sql
 from psycopg_pool import ConnectionPool
 
 from base.agents.birth.harness import LAUNCHABLE_HARNESSES, resolve_birth_harness
 from base.agents.birth.spawn import latest_checkpoint_id
 from base.agents.inbox.wake import publish_inbound_wake
+from base.agents.incarnation.lifecycle_commands import pending_wake_inbound
 from base.agents.model.birth_config import uses_harness_model_selection
 from base.api_contracts.agent_contract import ForkSourceEmpty, Harness, ProbedHarnessModel
 from base.config.agent_pins import resolve_agent_config_pins
@@ -55,8 +57,19 @@ async def launch_agent_op(
             config=resolve_agent_config_pins(body.config, body.birth_config),
             harness=harness,
         )
-    publish_inbound_wake(db, bus, body.agent_id, "0")
+    if await asyncio.to_thread(_has_pending_launch_input, db_pool, body.agent_id):
+        publish_inbound_wake(db, bus, body.agent_id, "0")
     return SpawnedAgent(id=body.agent_id)
+
+
+def _has_pending_launch_input(db_pool: ConnectionPool, agent_id: int) -> bool:
+    with db_pool.connection() as conn:
+        return conn.execute(
+            sql.SQL(
+                "SELECT EXISTS (SELECT 1 FROM inbound_messages m WHERE m.agent_id = %s AND {})"
+            ).format(sql.SQL(pending_wake_inbound("m"))),
+            (agent_id,),
+        ).fetchone() == (True,)
 
 
 # meiva:note

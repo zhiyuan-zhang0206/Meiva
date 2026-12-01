@@ -8,7 +8,10 @@ from base.db.code_version_gate import ProcessDbGate, read_minimum_code_version
 from base.deploy.schema.forward_apply import apply_forward_sql, verify_forward_contract
 from base.deploy.schema.forward_fence import raise_minimum, require_drained_writers
 from base.deploy.schema.forward_markers import (
+    AGENT_STATUS_NORMALIZATION,
     FORWARD_MIGRATIONS,
+    RETIRE_LEGACY_AGENT_SETTINGS,
+    RETIRE_LIFECYCLE_INTERVAL_TRIGGER,
     RUNTIME_PUBLICATION_FEED_INDEX,
     RUNTIME_PUBLICATION_REFERENCE,
     RUNTIME_TIMELINE_INDEX,
@@ -139,13 +142,19 @@ def test_agent_status_normalization_is_optional_and_preserves_visibility(
     db_conn: psycopg.Connection,
 ) -> None:
     markers = forward_by_name(FORWARD_MIGRATIONS)
-    marker = markers["20261201T000000_agent-status-normalization"]
-    (visibility_name,) = marker.dependencies
+    marker = markers[AGENT_STATUS_NORMALIZATION]
+    visibility_name = "20261130T043400_agent-display-to-user"
+    assert marker.dependencies == {visibility_name, RETIRE_LIFECYCLE_INTERVAL_TRIGGER}
     assert marker.compatible_release is None
     _ = db_conn.execute("INSERT INTO agents (id) VALUES (96101), (96102), (96103)")
     _ = db_conn.execute(
         "INSERT INTO agents_meta (id, status) "
         "VALUES (96101, 'terminated'), (96102, 'idling'), (96103, 'running')"
+    )
+    _ = db_conn.execute("UPDATE agents_meta SET termination_source='user' WHERE id=96101")
+    _ = db_conn.execute(
+        "INSERT INTO user_settings(key) VALUES ('display.show_terminated'), ('display.show_agent_status'), "
+        "('display.sidebar_view_mode'), ('display.sidebar_sort'), ('display.show_hidden_agents')"
     )
     applied_before = applied_migration_names(db_conn)
     _ = apply_pending_migrations(
@@ -162,7 +171,21 @@ def test_agent_status_normalization_is_optional_and_preserves_visibility(
         db_conn, markers[visibility_name], next(MIGRATIONS_DIR.rglob(f"{visibility_name}.sql"))
     )
     _ = db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = 96103")
-    apply_forward_sql(db_conn, marker, next(MIGRATIONS_DIR.rglob(f"{marker.name}.sql")))
+    for name in (
+        RETIRE_LIFECYCLE_INTERVAL_TRIGGER,
+        AGENT_STATUS_NORMALIZATION,
+        RETIRE_LEGACY_AGENT_SETTINGS,
+    ):
+        apply_forward_sql(db_conn, markers[name], next(MIGRATIONS_DIR.rglob(f"{name}.sql")))
+    assert db_conn.execute(
+        "SELECT COUNT(*) FROM agent_lifecycle_intervals WHERE agent_id=96101"
+    ).fetchone() == (0,)
+    assert db_conn.execute(
+        "SELECT termination_source FROM agents_meta WHERE id=96101"
+    ).fetchone() == (None,)
+    assert db_conn.execute("SELECT key FROM user_settings").fetchall() == [
+        ("display.show_hidden_agents",)
+    ]
     check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)
     assert db_conn.execute(
         "SELECT status, display_to_user FROM agents_meta WHERE id BETWEEN 96101 AND 96103 ORDER BY id"

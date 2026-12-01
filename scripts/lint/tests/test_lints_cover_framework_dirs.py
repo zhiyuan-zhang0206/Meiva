@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from meizel.api import framework_dirs, lint_common, roles_at, source_tree
 
-from scripts.lint import async_no_sync_blocking, termination_source
+from scripts.lint import async_no_sync_blocking, no_terminated_writes
 from scripts.lint.diagnostics import (
     hermetic_transactions,
     logger_add_diagnose,
@@ -40,7 +40,7 @@ _FRAMEWORK_DIRS = framework_dirs(roles_at(_REPO_ROOT))
         clock_lattice_cli.scan_dirs_of(Path(__file__).resolve().parents[3]),
         no_meiva_in_hooks_cli.SCAN_DIRS,
         no_emoji.SCAN_DIRS,
-        termination_source.SCAN_DIRS,
+        no_terminated_writes.SCAN_DIRS,
         hermetic_transactions.SCAN_DIRS,
         logger_add_diagnose.SCAN_DIRS,
         loguru_format.SCAN_DIRS,

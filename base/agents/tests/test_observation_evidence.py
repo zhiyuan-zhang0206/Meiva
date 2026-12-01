@@ -84,7 +84,6 @@ def _reason(
     admission_age: timedelta | None = None,
 ) -> AvailabilityReason:
     observed = availability(
-        status="idling",
         host_online=host_online,
         probe_at=NOW - probe_age if probe_age is not None else None,
         admission_at=NOW - admission_age if admission_age is not None else None,
@@ -127,7 +126,6 @@ def test_stale_admission_is_unknown_even_with_live_host() -> None:
 def test_launch_failure_remains_visible_without_a_fresh_host_probe() -> None:
     failed_at = NOW - timedelta(hours=2)
     observed = availability(
-        status="idling",
         host_online=None,
         probe_at=None,
         admission_at=None,

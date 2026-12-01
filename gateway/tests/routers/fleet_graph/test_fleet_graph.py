@@ -719,3 +719,17 @@ def test_query_canceled_mid_read_is_a_500(
         resp = client.get("/api/fleet/graph", params={"decay_lambda": 0.77})
     assert resp.status_code == 500
     assert resp.json()["code"] == "internal_error"
+
+
+def test_legacy_node_without_birth_spawner_remains_visible(db_conn: psycopg.Connection) -> None:
+    agent_id = db_conn.execute("INSERT INTO agents DEFAULT VALUES RETURNING id").fetchone()
+    assert agent_id is not None
+    db_conn.execute(
+        "INSERT INTO agents_meta (id, status, spawner, born_spawner) VALUES (%s, 'idling', 'test', NULL)",
+        agent_id,
+    )
+    db_conn.commit()
+
+    with gateway_test_client() as client:
+        for query in ("", "?include_terminated=true"):
+            assert _nodes_by_id(client, query)[agent_id[0]]["spawner"] == "test"

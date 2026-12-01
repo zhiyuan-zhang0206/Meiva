@@ -375,7 +375,6 @@ def _row_to_snapshot(
             "last_permanent_reject_reason": row.last_permanent_reject_reason,
             "observation": observation(row.machine_probe_at),
             "availability": availability(
-                status=AgentStatus(row.status),
                 host_online=row.agent_host_online,
                 probe_at=row.machine_probe_at,
                 admission_at=row.last_admission_at,

@@ -411,12 +411,6 @@ class _LifecycleKindRow:
     kind: str
 
 
-@dataclass(frozen=True)
-class _AgentMetaLifecycleRow:
-    status: str
-    termination_source: str | None
-
-
 # meiva:note
 # One claimed chat the finalize pass consumed: its id, kind and content, and how many seconds it
 # waited since `created_at`. The column is aliased `AS age_s` so `class_row` binds it by name.
@@ -467,18 +461,6 @@ async def finalize_claimed_inbounds(
             )
             if lrow is not None:
                 lifecycle_kind = lrow.kind
-            else:
-                am_row = await aquery_one(
-                    conn,
-                    _AgentMetaLifecycleRow,
-                    "SELECT status, termination_source FROM agents_meta WHERE id = %s",
-                    (agent_id,),
-                )
-                if am_row is not None and (
-                    am_row.status == "terminated"
-                    or am_row.termination_source in ("user", "exit", "reaper")
-                ):
-                    lifecycle_kind = f"meta_{am_row.termination_source or am_row.status}"
         async with conn.cursor(row_factory=class_row(_ConsumedRow)) as cur:
             await cur.execute(
                 CONSUME_LEGACY_NATIVE_CLAIMS,

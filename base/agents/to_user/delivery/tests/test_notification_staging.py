@@ -5,6 +5,8 @@ from datetime import UTC, datetime
 import psycopg
 from psycopg.types.json import Jsonb
 
+from base.agents.incarnation.tests.test_runner_role import grant_runner, runner_url
+from base.agents.incarnation.tests.test_runner_role import runner_db as runner_db
 from base.agents.to_user.delivery.store import advance_seen, publish
 from base.api_contracts.user_delivery import PublishMessage, UserDeliveryMode
 from base.db import create_agent
@@ -40,6 +42,46 @@ def _pushes(conn: psycopg.Connection, agent_id: int) -> list[tuple[str, str, str
         (agent_id,),
     ).fetchall()
     return [(row[0], row[1], row[2], row[3]) for row in rows]
+
+
+def test_runner_promotes_hidden_agent_and_stages_notification_with_delivery(runner_db: str) -> None:
+    grant_runner(runner_db)
+    with psycopg.connect(runner_db, autocommit=True) as conn:
+        agent = conn.execute(
+            "INSERT INTO agents (label) VALUES ('Builder') RETURNING id"
+        ).fetchone()
+        assert agent is not None
+        agent_id = int(agent[0])
+        conn.execute(
+            "ALTER TABLE agents_meta ADD COLUMN display_to_user BOOLEAN NOT NULL DEFAULT TRUE"
+        )
+        conn.execute(
+            "INSERT INTO agents_meta (id,status,display_to_user) VALUES (%s,'idling',FALSE)",
+            (agent_id,),
+        )
+    with psycopg.connect(runner_url(runner_db)) as conn:
+        for key, content in (("a", "first"), ("b", "second")):
+            publish(
+                conn,
+                agent_id,
+                key,
+                PublishMessage(content=content, suggestions=[]),
+                mode=UserDeliveryMode.SDK,
+                created_at=datetime(2026, 11, 11, tzinfo=UTC),
+            )
+        assert conn.execute(
+            "SELECT display_to_user FROM agents_meta WHERE id=%s", (agent_id,)
+        ).fetchone() == (True,)
+        conn.commit()
+        rows = conn.execute(
+            "SELECT action, tag, subject, body FROM notification_events "
+            "WHERE agent_id = %s ORDER BY id",
+            (agent_id,),
+        ).fetchall()
+    assert rows == [
+        ("alert", f"unread:{agent_id}", "Builder", "first"),
+        ("replace", f"unread:{agent_id}", "Builder", "second"),
+    ]
 
 
 # meiva:note

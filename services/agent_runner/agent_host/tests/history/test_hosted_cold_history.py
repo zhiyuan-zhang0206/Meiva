@@ -64,6 +64,8 @@ async def test_cold_admission_reads_the_history_once_and_never_repairs_it(
         machine=machine_identity.name(),
         catalog=model_catalog,
         authority=config_authority,
+        prompt="Continue the task",
+        prompt_source="user",
     )
     saver = _CountingSaver(cast(Any, aops_pool))
     wrap_saver_reads_with_delta_reconstruction(saver)

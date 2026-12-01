@@ -316,7 +316,7 @@ async def test_hosted_turn_stall_timeout_propagates_without_polluting_service_fa
 ) -> None:
     stall = StallTiming(scan_interval_s=0.01, no_progress_timeout_s=0.02, unwind_timeout_s=1.0)
     host, graph, stored = wired_with(
-        {1: Row(status="idling")},
+        {1: Row(status="idling", pending_chat="Start work")},
         GatedGraph(),
         policy=configured_policy(stall=stall),
     )

@@ -312,7 +312,25 @@ DELETE FROM schema_migrations WHERE name = '20261129T221343_runtime-write-lease'
 SQL
 "${MEIVA_MIGRATION_SMOKE_PYTHON:-python}" scripts/ci/migration_smoke.py --compatible "$FULL_DB"
 echo "-> explicit forward apply on the compatible schema"
+psql -d "$FULL_DB" -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO agents (id) VALUES (993099);
+INSERT INTO agents_meta (id, status, termination_source) VALUES (993099, 'terminated', 'user');
+SQL
 "${MEIVA_MIGRATION_SMOKE_PYTHON:-python}" scripts/ci/migration_smoke.py --expanded "$FULL_DB"
+psql -d "$FULL_DB" -v ON_ERROR_STOP=1 <<'SQL'
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM agent_lifecycle_intervals WHERE agent_id = 993099)
+       OR NOT EXISTS (
+           SELECT FROM agents_meta WHERE id = 993099 AND status = 'idling'
+               AND display_to_user = FALSE AND termination_source IS NULL
+       ) THEN
+        RAISE EXCEPTION 'B6 normalization wrote a lifecycle interval or left stale status data';
+    END IF;
+END $$;
+DELETE FROM agents_meta WHERE id = 993099;
+DELETE FROM agents WHERE id = 993099;
+SQL
 
 echo "-> trigger smoke: a parked lease survives and a terminated lease is cleared"
 psql -d "$FULL_DB" -v ON_ERROR_STOP=1 -q <<'SQL'

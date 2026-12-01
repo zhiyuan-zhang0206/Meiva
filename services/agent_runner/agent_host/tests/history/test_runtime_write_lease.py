@@ -18,6 +18,7 @@ from agent.ownership.hosted import (
     stamp_turn_fatal,
 )
 from agent.ownership.inbound import RuntimeOwnershipLostError, lock_inbound_owner
+from agent.ownership.tests.ownership_support import insert
 from agent.runtime.native.checkpoint import PooledPostgresSaver
 from agent.runtime.turn_stamp import persist_last_active
 from agent.startup import consume_claimed_inbounds
@@ -55,6 +56,7 @@ def _agent(conn: psycopg.Connection) -> int:
             "VALUES (%s, 0, 'meiva', 'birth') ON CONFLICT DO NOTHING",
             (agent,),
         )
+    _ = insert(conn, agent)
     return agent
 
 
@@ -70,6 +72,11 @@ async def test_old_callback_keeps_its_lease_after_regrant(
     owner = uuid4()
     a = await admit_hosted_runtime(aops_pool, agent, _MACHINE, owner, db=database)
     assert a is not None and a.write_lease is not None and a.write_lease.epoch == 0
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "UPDATE inbound_messages SET status='done' WHERE agent_id=%s",
+            (agent,),
+        )
     saver = PooledPostgresSaver.from_pool(aops_pool, expected_owner=owner, machine=_MACHINE)
     a_config = bind_checkpoint_incarnation(
         {"configurable": {"thread_id": str(agent), "checkpoint_ns": ""}}, a
@@ -93,17 +100,12 @@ async def test_old_callback_keeps_its_lease_after_regrant(
         assert await settle_hosted_runtime(aops_pool, a, bus=event_bus)
 
     next_owner = uuid4() if handoff == "takeover" else owner
+    fresh = insert(db_conn, agent)
     b = await admit_hosted_runtime(aops_pool, agent, _MACHINE, next_owner, db=database)
     assert b is not None and b.write_lease is not None
     assert a.write_lease.id != b.write_lease.id
     assert (a.generation == b.generation) == (handoff == "park")
-    with db_conn.transaction():
-        _ = db_conn.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind, source) "
-            "VALUES (%s, 'fresh', 'chat', 'user')",
-            (agent,),
-        )
-    assert await claim_inbound_batch(aops_pool, agent, incarnation=b)
+    assert [row.id for row in await claim_inbound_batch(aops_pool, agent, incarnation=b)] == [fresh]
     await _reject_old_writes(a, saver, a_saved, aops_pool, event_bus)
     await _accept_new_writes(a, b, saver, a_saved, db_conn, aops_pool, event_bus)
 
@@ -131,7 +133,8 @@ async def _accept_new_writes(
     agent = b.agent_id
     await consume_claimed_inbounds(aops_pool, agent, incarnation=b, unknown_execution=True)
     assert db_conn.execute(
-        "SELECT status FROM inbound_messages WHERE agent_id=%s AND kind='chat'", (agent,)
+        "SELECT status FROM inbound_messages WHERE agent_id=%s AND kind='chat' AND status <> 'done'",
+        (agent,),
     ).fetchone() == ("claimed",)
     assert db_conn.execute(
         "SELECT last_message_text, harness_exit_code FROM agents_meta WHERE id=%s", (agent,)
@@ -338,6 +341,8 @@ async def test_revoked_bridge_callback_cannot_insert_or_wake(
     b = await admit_hosted_runtime(aops_pool, agent, _MACHINE, boot, db=database)
     assert b is not None and b.write_lease is not None
     assert a.generation == b.generation and a.write_lease.id != b.write_lease.id
+    with db_conn.transaction():
+        _ = db_conn.execute("DELETE FROM inbound_messages WHERE agent_id=%s", (agent,))
 
     async with event_bus.open_async_redis() as client, client.pubsub() as tap:  # pyright: ignore[reportUnknownMemberType]
         await tap.subscribe(inbound_channel(agent, event_bus.channel))

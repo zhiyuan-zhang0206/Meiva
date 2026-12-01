@@ -151,6 +151,8 @@ async def test_ancestor_report_failure_keeps_its_traceback(
 ) -> None:
     parent = spawn_agent(
         spawner="user",
+        prompt="Start the parent turn",
+        prompt_source="user",
         catalog=model_catalog,
         authority=config_authority,
         database_gate=database_gate,

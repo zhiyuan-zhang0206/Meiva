@@ -3,7 +3,7 @@ exports = ["async_no_sync_blocking.py", "meiva_root_scope.py", "diagnostics", "f
 [uses]
 "code_structure.py" = ["diagnostics"]
 "docstring_budget_report.py" = ["agent_docstrings.py"]
-"tests" = ["agent_docstrings.py", "agents_md_size.py", "async_no_sync_blocking.py", "meiva_root_scope.py", "code_structure.py", "diagnostics", "fixture_scope.py", "host_platform_marks.py", "no_os_environ.py", "plugins", "policy_removal.py", "pool_keepalives.py", "termination_source.py", "turn_scoped_config.py"]
+"tests" = ["agent_docstrings.py", "agents_md_size.py", "async_no_sync_blocking.py", "meiva_root_scope.py", "code_structure.py", "diagnostics", "fixture_scope.py", "host_platform_marks.py", "no_os_environ.py", "plugins", "policy_removal.py", "pool_keepalives.py", "no_terminated_writes.py", "turn_scoped_config.py"]
 
 [roots]
 "async_no_sync_blocking.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
@@ -14,5 +14,5 @@ exports = ["async_no_sync_blocking.py", "meiva_root_scope.py", "diagnostics", "f
 "no_os_environ.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
 "policy_removal.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
 "pool_keepalives.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
-"termination_source.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
+"no_terminated_writes.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
 "turn_scoped_config.py" = { kinds = ["argv"], why = "Lint script entry: its __main__ block exits with main(sys.argv[1:])" }

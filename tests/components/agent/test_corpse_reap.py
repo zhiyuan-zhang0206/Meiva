@@ -10,6 +10,7 @@ from agent.ownership.hosted import (
     admit_hosted_runtime,
     settle_and_stamp_turn,
 )
+from agent.ownership.tests.ownership_support import insert
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.seeded_rng import seeded_rng
 from base.db import Database, create_agent
@@ -36,6 +37,7 @@ async def test_corpse_stamp_failure_keeps_its_traceback(
     database_gate: ProcessDbGate,
 ) -> None:
     agent_id, owner = _agent(db_conn), uuid4()
+    _ = insert(db_conn, agent_id)
     incarnation = await admit_hosted_runtime(
         aops_pool,
         agent_id,

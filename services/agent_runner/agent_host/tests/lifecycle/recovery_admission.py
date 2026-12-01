@@ -1,5 +1,4 @@
 from typing import Any
-from uuid import uuid4
 
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
@@ -7,7 +6,7 @@ from langgraph.graph import START, StateGraph
 from psycopg_pool import AsyncConnectionPool
 
 from agent import state as states
-from agent.ownership.hosted import admit_hosted_runtime
+from agent.ownership.tests.ownership_support import admit_owner
 from base.agents.birth.spawn import create_agent_row
 from base.agents.context import MeivaContext
 from base.agents.history.delta_read_compat import wrap_saver_reads_with_delta_reconstruction
@@ -39,15 +38,7 @@ async def admit(
         catalog=model_catalog,
         authority=config_authority,
     )
-    incarnation = await admit_hosted_runtime(
-        pool,
-        agent,
-        local_machine.name(),
-        uuid4(),
-        db=Database.from_settings(gate=database_gate),
-    )
-    assert incarnation is not None
-    return incarnation
+    return await admit_owner(pool, agent, database_gate, machine=local_machine.name())
 
 
 async def checkpoint_graph(

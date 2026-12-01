@@ -15,14 +15,6 @@ class DeliveryStalled(TypedDict):
 
 
 # meiva:note
-# `delivery_stranded_wake` payload — emitted by
-# `services/wake/delivery_watchdog/stranded_wake.py`.
-class DeliveryStrandedWake(TypedDict):
-    inbound_id: int
-    kind: str
-
-
-# meiva:note
 # A turn that faulted before it produced any text: the inbounds that started it are consumed by the
 # queue's at-most-once rule and can never become a reply. `reason` is the harness's own sentence
 # (the registered `turn_fault_lost_inbound` event is what makes that loss countable).
@@ -57,15 +49,6 @@ EVENTS: dict[str, EventSpec] = {
         payload=InboundConsumedUnknown,
         tier="anomaly",
         site="agent/db/__init__.py:finalize_claimed_inbounds",
-    ),
-    "delivery_stranded_wake": telemetry_event(
-        "delivery_stranded_wake",
-        "a message reached a terminated owner with no live consumer and the "
-        "delivery fallback woke it: the delivery-time auto-resurrect did not run "
-        "because the message committed while the owner still read running",
-        payload=DeliveryStrandedWake,
-        tier="anomaly",
-        site="services/wake/delivery_watchdog/stranded_wake.py:_emit_stranded_wake",
     ),
     "delivery_stalled": telemetry_event(
         "delivery_stalled",

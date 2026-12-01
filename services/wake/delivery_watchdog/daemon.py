@@ -72,11 +72,6 @@ def _pidfile(config: ConfigBoot, *, runtime: Path) -> Path:
 # interval and `round_loop.sleep_with_progress` beats during that wait; the ceiling
 # only has to exceed one beat step, not the whole interval.
 _SCAN_LIVENESS_TIMEOUT_S = 60.0
-# meiva:note
-# Slack over one stranded-wake round: database work, the claim statement and the
-# loop's own bookkeeping around the launch RPCs.
-_STRANDED_WAKE_ROUND_MARGIN_S = 60.0
-
 _POOL_MAX_SIZE = 2
 
 

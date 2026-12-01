@@ -30,8 +30,8 @@ from scripts.lint import (
     code_structure,
     fixture_scope,
     host_platform_marks,
+    no_terminated_writes,
     pool_keepalives,
-    termination_source,
 )
 from scripts.lint.diagnostics import (
     hermetic_transactions,
@@ -151,10 +151,9 @@ CASES = [
         "from loguru import logger\nlogger.warning('x %s', 1)\n",
     ),
     Case(
-        termination_source,
+        no_terminated_writes,
         "base/x.py",
         "cur.execute(\"UPDATE agents_meta SET status = 'terminated' WHERE id = %s\", (a,))\n",
-        call=partial(termination_source.main, legal_sources=frozenset({"launch-confirm"})),
     ),
     Case(
         no_os_environ,

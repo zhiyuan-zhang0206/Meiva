@@ -5,6 +5,7 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.hosted import admit_hosted_runtime
+from agent.ownership.tests.ownership_support import insert
 from base.agents.history.runtime_locators import source_key
 from base.agents.runtime_events.model import (
     EffectIntent,
@@ -41,7 +42,7 @@ async def test_atomic_seal_retry_rejects_stale_lease_and_acks_stop_at_hole(
         "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active) VALUES (%s,0,%s,true)",
         (agent, context),
     )
-    db_conn.commit()
+    _ = insert(db_conn, agent)
     owner = await admit_hosted_runtime(aops_pool, agent, machine, uuid4(), db=database)
     assert owner is not None
     older = owner
@@ -122,7 +123,7 @@ async def test_native_saver_reopens_the_same_public_stream(
             "VALUES (%s,0,%s,true)",
             (agent, uuid4()),
         )
-    db_conn.commit()
+    _ = insert(db_conn, agent)
     host = uuid4()
     owner = await admit_hosted_runtime(aops_pool, agent, machine, host, db=database)
     assert owner is not None

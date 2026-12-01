@@ -643,6 +643,7 @@ async def run(
                         stdout_log=stdout_log_path(logs_dir=logs_dir(home=home)),
                         home=home,
                     ),
+                    "record_recovery": host.run_record_recovery(interval=wait_s),
                     "timeline_heads": timeline_heads.run(),
                     **(
                         {

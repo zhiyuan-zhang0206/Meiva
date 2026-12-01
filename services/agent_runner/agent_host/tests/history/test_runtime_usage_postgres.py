@@ -15,6 +15,7 @@ from psycopg.rows import class_row
 from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.hosted import admit_hosted_runtime
+from agent.ownership.tests.ownership_support import insert
 from agent.runtime.native.seal import NATIVE_TIMELINE_TURN
 from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
 from base.agents.history.transcript_timeline.record.harness import wire_id
@@ -134,7 +135,7 @@ async def create_usage_case(
         "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active) VALUES (%s,0,%s,true)",
         (agent, uuid4()),
     )
-    db_conn.commit()
+    _ = insert(db_conn, agent)
     incarnation = await admit_hosted_runtime(aops_pool, agent, USAGE_MACHINE, uuid4(), db=database)
     assert incarnation is not None and incarnation.write_lease is not None
     return UsageCase(incarnation, harness)

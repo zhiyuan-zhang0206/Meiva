@@ -260,11 +260,12 @@ async def test_exec_node_compaction_writes_nothing_back(
     assert "exec_output" not in roles
 
 
-@pytest.mark.parametrize("kind", [ExecLifecycleKind.TERMINATION, ExecLifecycleKind.RESTART])
 async def test_exec_node_terminate_and_restart_halt_without_a_marker(
-    kind: ExecLifecycleKind, database_gate: ProcessDbGate
+    database_gate: ProcessDbGate,
 ) -> None:
-    process = ScriptedExecProcess([(ExecLifecycle(output="", kind=kind), None)])
+    process = ScriptedExecProcess(
+        [(ExecLifecycle(output="", kind=ExecLifecycleKind.RESTART), None)]
+    )
     state = AgentState(messages=[ai_with_code("pass")], halted=False)
 
     result = await exec_node(

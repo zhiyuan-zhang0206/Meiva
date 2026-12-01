@@ -98,8 +98,11 @@ async def _admit(
     )
     machine = conn.execute("SELECT machine FROM agents_meta WHERE id=%s", (agent_id,)).fetchone()
     assert machine is not None
+    admission_input = _insert(conn, agent_id, "user", claimed=True)
     incarnation = await admit_hosted_runtime(pool, agent_id, machine[0], uuid4(), db=database)
     assert incarnation is not None
+    conn.execute("DELETE FROM inbound_messages WHERE id=%s", (admission_input,))
+    conn.commit()
     return incarnation
 
 

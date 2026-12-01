@@ -6,14 +6,19 @@ import shutil
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, LiteralString, cast
 
 import psycopg
 import pytest
 
 from base.config import settings
 from base.deploy.schema.forward_apply import apply_forward_sql
-from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS, forward_by_name
+from base.deploy.schema.forward_markers import (
+    AGENT_STATUS_NORMALIZATION,
+    FORWARD_MIGRATIONS,
+    RETIRE_LIFECYCLE_INTERVAL_TRIGGER,
+    forward_by_name,
+)
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR
 from base.deploy.schema.migrations import applied_migration_names
 from base.sessions.tests.poll_until import poll_until
@@ -80,15 +85,24 @@ def apply_queue_normalization(
     request: pytest.FixtureRequest,
 ) -> Iterator[Callable[[psycopg.Connection], str]]:
     markers = forward_by_name(FORWARD_MIGRATIONS)
-    marker = markers["20261201T000000_agent-status-normalization"]
-    (visibility,) = marker.dependencies
+    marker = markers[AGENT_STATUS_NORMALIZATION]
+    visibility = "20261130T043400_agent-display-to-user"
     added: list[str] = []
+    restore_interval_trigger: list[LiteralString] = []
 
     def apply(conn: psycopg.Connection) -> str:
         if not request.param:
             return "terminated"
         already_applied = applied_migration_names(conn)
-        for name in (visibility, marker.name):
+        if RETIRE_LIFECYCLE_INTERVAL_TRIGGER not in already_applied:
+            trigger = conn.execute(
+                "SELECT pg_get_functiondef(tgfoid), pg_get_triggerdef(oid) FROM pg_trigger "
+                "WHERE tgrelid='public.agents_meta'::regclass "
+                "AND tgname='agents_meta_lifecycle_interval'"
+            ).fetchone()
+            assert trigger is not None
+            restore_interval_trigger.extend(cast(tuple[LiteralString, LiteralString], trigger))
+        for name in (*sorted(marker.dependencies), marker.name):
             if name not in already_applied:
                 apply_forward_sql(conn, markers[name], next(MIGRATIONS_DIR.rglob(f"{name}.sql")))
                 added.append(name)
@@ -98,8 +112,14 @@ def apply_queue_normalization(
 
     if added:
         with psycopg.connect(settings.data_plane.db_url) as conn:
-            _ = conn.execute("DELETE FROM schema_migrations WHERE name = ANY(%s)", (added,))
-            if visibility in added:
+            applied_here = applied_migration_names(conn).intersection(added)
+            if RETIRE_LIFECYCLE_INTERVAL_TRIGGER in applied_here:
+                for statement in restore_interval_trigger:
+                    _ = conn.execute(statement)
+            _ = conn.execute(
+                "DELETE FROM schema_migrations WHERE name = ANY(%s)", (sorted(applied_here),)
+            )
+            if visibility in applied_here:
                 _ = conn.execute("ALTER TABLE agents_meta DROP COLUMN display_to_user")
 
 

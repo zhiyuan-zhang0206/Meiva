@@ -59,6 +59,8 @@ async def test_compaction_abort_leaves_no_corpse_marker_and_still_reports(
         authority=config_authority,
         database_gate=database_gate,
         machine=machine_identity,
+        prompt="Start the test turn",
+        prompt_source="user",
     )
     machine = db_conn.execute("SELECT machine FROM agents_meta WHERE id=%s", (agent_id,)).fetchone()
     assert machine is not None

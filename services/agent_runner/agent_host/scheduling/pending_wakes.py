@@ -6,7 +6,7 @@ import psycopg
 from psycopg import sql as pgsql
 from psycopg_pool import AsyncConnectionPool
 
-from base.agents.incarnation.lifecycle_commands import after_external_terminate
+from base.agents.incarnation.lifecycle_commands import pending_wake_inbound
 from base.agents.messages.inbound import (
     EXTERNAL_DEFERRED,
     EXTERNAL_INBOUND_KINDS,
@@ -15,10 +15,6 @@ from base.agents.messages.inbound import (
     not_passive_inbound,
 )
 from base.agents.recovery.breaker import PENDING_WAKE_RETRIES_HALT
-from services.agent_runner.agent_host.scheduling.record_recovery.owner import (
-    OwnerRecordRecovery,
-    merge_wakes,
-)
 
 
 # meiva:note
@@ -31,8 +27,6 @@ from services.agent_runner.agent_host.scheduling.record_recovery.owner import (
 async def scan_rows(
     pool: AsyncConnectionPool[psycopg.AsyncConnection],
     machine: str,
-    *,
-    recovery: OwnerRecordRecovery | None = None,
 ) -> list[int]:
     async with pool.connection() as conn:
         rows = await (
@@ -41,8 +35,7 @@ async def scan_rows(
                     "SELECT agents_meta.id FROM agents_meta WHERE machine=%s "
                     "AND ({recovery}) IS NOT NULL "
                     "AND (EXISTS (SELECT 1 FROM inbound_messages pending "
-                    "WHERE pending.agent_id=agents_meta.id AND pending.status='pending' "
-                    "AND {not_passive} AND {after_terminate}) "
+                    "WHERE pending.agent_id=agents_meta.id AND {pending_wake}) "
                     "OR EXISTS (SELECT 1 FROM inbound_messages claimed "
                     "WHERE claimed.agent_id=agents_meta.id AND claimed.kind IN ('restart','terminate') "
                     "AND claimed.status='claimed') "
@@ -55,8 +48,7 @@ async def scan_rows(
                     "AND (NOT COALESCE(handed.payload ? %s, false) "
                     "OR handed.payload ? %s)) OR ({continuation_ready})))))"
                 ).format(
-                    not_passive=pgsql.SQL(not_passive_inbound("pending")),
-                    after_terminate=pgsql.SQL(after_external_terminate("pending")),
+                    pending_wake=pgsql.SQL(pending_wake_inbound("pending")),
                     handed_not_passive=pgsql.SQL(not_passive_inbound("handed")),
                     recovery=pgsql.SQL(PENDING_WAKE_RETRIES_HALT),
                     continuation_ready=pgsql.SQL(external_continuation_ready("handed")),
@@ -69,4 +61,4 @@ async def scan_rows(
                 ),
             )
         ).fetchall()
-    return await merge_wakes([row[0] for row in rows], machine, recovery)
+    return [row[0] for row in rows]

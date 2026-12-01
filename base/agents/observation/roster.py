@@ -16,7 +16,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, NonNegativeInt, TypeAdapter
 
-from base.agents.incarnation.visibility import agent_visibility_sql, has_visibility_column
+from base.agents.incarnation.visibility import agent_visibility_sql
 from base.agents.observation.activity import ShellCounts, activity_ctes
 from base.agents.observation.evidence import (
     AgentAvailability,
@@ -198,7 +198,7 @@ def live_sql(conn: psycopg.Connection) -> sql.Composed:
             publication=present_sql("m", expanded=reference_schema(conn))
         ),
         visibility=sql.SQL(visibility),
-        activity=activity_ctes(sql.SQL(visibility)),
+        activity=activity_ctes(),
         schedules=_SCHEDULE_COUNTS,
     )
 
@@ -263,7 +263,6 @@ def _card[CardT: AgentCard](
     )
     card_data["observation"] = observation(facts.machine_probe_at)
     card_data["availability"] = availability(
-        status=facts.status,
         host_online=facts.agent_host_online,
         probe_at=facts.machine_probe_at,
         admission_at=facts.last_admission_at,
@@ -352,7 +351,7 @@ def list_directory(
         ) cards
     """).format(
         where=sql.SQL(" AND ").join(conditions),
-        activity=activity_ctes(sql.SQL(visibility)),
+        activity=activity_ctes(),
         schedules=_SCHEDULE_COUNTS,
         columns=sql.SQL(
             _CARD_COLUMNS + ", a.permanent_reject_streak, a.last_permanent_reject_reason"
@@ -383,18 +382,16 @@ def list_directory(
 def read_meiva_workers(
     conn: psycopg.Connection, agent_id: int, *, shell_counts: ShellCounts, recent_idle_limit: int
 ) -> list[MeivaWorker]:
-    if not has_visibility_column(conn):
-        return []
     statement = sql.SQL("""
         WITH RECURSIVE {activity}, children AS (
             SELECT a.id, t.label, a.status, m.harness,
                 COALESCE(m.last_active_at, m.spawned_at) AS last_active_at,
                 a.active_shells_count, COALESCE(counts.count, 0) AS active_workers_count,
                 active.id IS NOT NULL AS active
-            FROM hidden_workers a
+            FROM workers a
             JOIN agents t ON t.id = a.id
             JOIN agents_meta m ON m.id = a.id
-            LEFT JOIN active_hidden active ON active.id = a.id
+            LEFT JOIN active_workers active ON active.id = a.id
             LEFT JOIN worker_counts counts ON counts.parent_id = a.id
             WHERE a.parent_id = %s
         ), recent_idle AS (
@@ -403,7 +400,7 @@ def read_meiva_workers(
         SELECT * FROM children WHERE active
         UNION ALL SELECT * FROM recent_idle
         ORDER BY active DESC, last_active_at DESC, id DESC
-    """).format(activity=activity_ctes(sql.SQL(agent_visibility_sql(conn))))
+    """).format(activity=activity_ctes())
     return query_all(
         conn, MeivaWorker, statement, (Jsonb(shell_counts), agent_id, recent_idle_limit)
     )

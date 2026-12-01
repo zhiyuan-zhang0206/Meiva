@@ -60,9 +60,8 @@ def test_a_cancel_halts_and_names_what_ended_the_run(reason: InterruptReason) ->
     assert plan.cancel_reason is reason
 
 
-@pytest.mark.parametrize("kind", [ExecLifecycleKind.TERMINATION, ExecLifecycleKind.RESTART])
-def test_terminate_and_restart_halt_without_a_note(kind: ExecLifecycleKind) -> None:
-    plan = plan_dispatch(ExecLifecycle(output="before\n", kind=kind))
+def test_restart_halts_without_a_note() -> None:
+    plan = plan_dispatch(ExecLifecycle(output="before\n", kind=ExecLifecycleKind.RESTART))
 
     assert (plan.kind, plan.halted, plan.status) == (
         DispatchKind.LIFECYCLE,
@@ -70,7 +69,7 @@ def test_terminate_and_restart_halt_without_a_note(kind: ExecLifecycleKind) -> N
         ExecStatus.HALTED,
     )
     assert plan.body == "before\n"
-    assert plan.halt_log == f"lifecycle {kind.value}"
+    assert plan.halt_log == "lifecycle AgentRestart"
     assert plan.writes_back
 
 

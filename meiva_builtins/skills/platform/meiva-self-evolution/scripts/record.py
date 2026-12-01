@@ -356,14 +356,14 @@ def _prompt_fields(
     }
 
 
-def _grade(ev: Evidence) -> tuple[str, str | None]:
+def _grade(ev: Evidence, *, legacy_terminated: bool) -> tuple[str, str | None]:
     if ev["telemetry_events"] == 0:
         return "none", "no_telemetry"
     if ev["tokens_in"] + ev["tokens_out"] == 0:
         return "none", "no_telemetry"
     if ev["task_prompt_chars"] == 0:
         return "partial", "no_task"
-    if ev["terminal_status"] != "terminated" and not ev.get("episode_closed", False):
+    if not legacy_terminated and not ev.get("episode_closed", False):
         return "partial", "no_terminal"
     return "complete", None
 
@@ -371,28 +371,9 @@ def _grade(ev: Evidence) -> tuple[str, str | None]:
 def _evidence_block(
     run: RunInputs, stats: _EventStats, prompts: PromptFields, final_output: str
 ) -> Evidence:
-    last_boundary = next(
-        (
-            name
-            for name in reversed(run.log_events)
-            if name in {"agent_release", "status_change", "terminate"}
-        ),
-        None,
-    )
-    release_boundary = next(
-        (name for name in reversed(run.log_events) if name in {"agent_release", "status_change"}),
-        None,
-    )
     return {
         "episode_closed": (
-            run.meta.status == "idling"
-            and (
-                release_boundary == "agent_release"
-                or run.meta.completed_terminate_in_window
-                or (last_boundary == "terminate" and run.meta.legacy_terminate_without_admission)
-            )
-            and stats.turns > 0
-            and bool(final_output.strip())
+            run.meta.status == "idling" and stats.turns > 0 and bool(final_output.strip())
         ),
         "telemetry_events": len(run.events),
         "audit_events": len(run.log_events),
@@ -410,10 +391,23 @@ def _evidence_block(
     }
 
 
+def _historically_terminated(run: RunInputs) -> bool:
+    if run.meta.status == "terminated":
+        return True
+    if run.meta.status != "idling":
+        return False
+    if run.meta.completed_terminate_in_window:
+        return True
+    last_boundary = next(
+        (name for name in reversed(run.log_events) if name in {"status_change", "terminate"}),
+        None,
+    )
+    return last_boundary == "terminate" and run.meta.legacy_terminate_without_admission
+
+
 def build_record(run: RunInputs) -> Record:
     agent_id = run.agent_id
     spawner = run.meta.spawner
-    status = run.meta.status
     last_message_text = run.meta.last_message_text
     prompts = _prompt_fields(spawner, run.inbounds, run.transcript)
 
@@ -441,7 +435,7 @@ def build_record(run: RunInputs) -> Record:
         "exec_failed": stats.exec_failed,
         "last_exec_failed": stats.last_exec_failed,
         "compactions": compactions,
-        "terminated": status == "terminated",
+        "terminated": _historically_terminated(run),
         "duration_s": stats.duration_s,
     }
     if run.leak_paths is not None:
@@ -450,6 +444,8 @@ def build_record(run: RunInputs) -> Record:
         )
     evidence = _evidence_block(run, stats, prompts, record["final_output"])
     record["evidence"] = evidence
-    record["evidence_grade"], record["unknown_reason"] = _grade(evidence)
+    record["evidence_grade"], record["unknown_reason"] = _grade(
+        evidence, legacy_terminated=record["terminated"]
+    )
     record["schema_version"] = 3
     return Record(**record, label=label(record))

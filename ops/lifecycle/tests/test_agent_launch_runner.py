@@ -10,6 +10,7 @@ from psycopg_pool import ConnectionPool
 from redis.client import PubSub
 
 from base.agents.birth.spawn import create_agent_row
+from base.agents.inbox.insert import insert_inbound_message
 from base.cluster import inbound_channel
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
@@ -24,10 +25,12 @@ from ops.rpc_schemas import LaunchAgentRequest
 
 
 @pytest.mark.asyncio
-async def test_new_launch_attempt_is_repeatable_without_prompt_insertion(
+@pytest.mark.parametrize("prompt", ["one goal", None])
+async def test_launch_wakes_only_when_birth_has_pending_input(
     database: Database,
     event_bus: EventBus,
     db_conn: psycopg.Connection,
+    prompt: str | None,
     *,
     config_authority: ConfigAuthority,
     machine_identity: MachineIdentityReader,
@@ -36,8 +39,8 @@ async def test_new_launch_attempt_is_repeatable_without_prompt_insertion(
         database,
         event_bus,
         machine=machine_identity.name(),
-        prompt="one goal",
-        prompt_source="user",
+        prompt=prompt,
+        prompt_source="user" if prompt is not None else None,
         catalog=build_model_catalog(home=meiva_home()),
         authority=config_authority,
         config={"llm_model": "deepseek-flash", "reasoning_effort": "max"},
@@ -74,6 +77,12 @@ async def test_new_launch_attempt_is_repeatable_without_prompt_insertion(
             local_machine=machine_identity.name(),
             environ=os.environ,
         )
+        if prompt is None:
+            assert received.get_message(timeout=0.1) is None
+            inbound_id = insert_inbound_message(
+                db_conn, agent_id, "first message", "user", database=database, bus=event_bus
+            )
+        expected_wakes = ["0", "0"] if prompt is not None else [str(inbound_id)]
         stale = body.model_copy(update={"launch_attempt_id": uuid4()})
         with pytest.raises(ValueError, match="stale or misplaced"):
             await lifecycle.launch_agent_op(
@@ -99,13 +108,13 @@ async def test_new_launch_attempt_is_repeatable_without_prompt_insertion(
                 local_machine=machine_identity.name(),
                 environ=os.environ,
             )
-        for _ in range(2):
+        for expected in expected_wakes:
             wake = cast(dict[str, object] | None, received.get_message(timeout=2))
-            assert wake is not None and wake["data"] == "0"
+            assert wake is not None and wake["data"] == expected
         assert received.get_message(timeout=0.1) is None
     assert db_conn.execute(
         "SELECT id, content, status FROM inbound_messages WHERE agent_id=%s", (agent_id,)
-    ).fetchall() == [(inbound_id, "one goal", "pending")]
+    ).fetchall() == [(inbound_id, prompt or "first message", "pending")]
     assert db_conn.execute(
         "SELECT status FROM agents_meta WHERE id=%s", (agent_id,)
     ).fetchone() == ("idling",)

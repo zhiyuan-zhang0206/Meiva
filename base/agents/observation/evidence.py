@@ -102,7 +102,6 @@ def _latest_evidence_at(
 # both it and the host probe are fresh.
 def availability(
     *,
-    status: str,
     host_online: bool | None,
     probe_at: datetime | None,
     admission_at: datetime | None,
@@ -111,11 +110,11 @@ def availability(
 ) -> AgentAvailability:
     launch_failure_reason, launch_failure_at = launch_failure
     _validate_launch_failure_pair(launch_failure_reason, launch_failure_at)
-    if status != "terminated" and launch_failure_reason is not None:
+    if launch_failure_reason is not None:
         assert launch_failure_at is not None  # noqa: S101 — paired above
         return _launch_failure_availability(launch_failure_reason, now, launch_failure_at)
     latest_at = _latest_evidence_at(probe_at, admission_at)
-    if status == "terminated" or host_online is None or not _fresh(probe_at, now, PROBE_FRESH_FOR):
+    if host_online is None or not _fresh(probe_at, now, PROBE_FRESH_FOR):
         return AgentAvailability(
             reason=AvailabilityReason.UNKNOWN, observed_at=now, evidence_at=latest_at
         )

@@ -61,7 +61,7 @@ __all__ = [
 EVENT_NAME = "agent_watch_round"
 _FIRE_WINDOW = 20
 _SEAT_DIR = Path("state") / "seat-registry"
-_STATUSES = "SELECT id, status FROM agents_meta WHERE id = ANY(%s)"
+_SEAT_OWNERS = "SELECT id FROM agents_meta WHERE id = ANY(%s)"
 
 
 # meiva:note
@@ -310,19 +310,18 @@ def seat_round(
         notes.append(f"seats-blind=sessions:{type(exc).__name__}")
         return f"{line} seats_absent=0 seats_woke=0 (blind)", tuple(notes)
     states = read_seat_state(seat_state_path)
-    statuses: dict[int, str] = {}
     try:
         with inputs.database().connect(autocommit=True) as conn, conn.cursor() as cur:
-            cur.execute(_STATUSES, ([agent_id for agent_id, _payload in registries],))
-            statuses = {int(row[0]): str(row[1]) for row in cur.fetchall()}
+            cur.execute(_SEAT_OWNERS, ([agent_id for agent_id, _payload in registries],))
+            known_owners = frozenset(int(row[0]) for row in cur.fetchall())
     except Exception as exc:
-        notes.append(f"seats-blind=status:{type(exc).__name__}")
+        notes.append(f"seats-blind=owners:{type(exc).__name__}")
         return f"{line} seats_absent=0 seats_woke=0 (blind)", tuple(notes)
     wakes, next_states, plan_notes = plan_seats(
         registries,
         SeatReadings(
             sessions=names,
-            statuses=statuses,
+            known_owners=known_owners,
             states=states,
             now=now.timestamp(),
             cooldown_s=SEAT_COOLDOWN_SECONDS,

@@ -83,7 +83,7 @@ async def test_cancel_during_live_announce_settles_the_committed_admission(
 ) -> None:
     async with half_open_redis_bus() as probe:
         host, graph, stored = wired_with(
-            {1: Row(status="idling")}, ScriptedGraph({}), bus=probe.bus
+            {1: Row(status="idling", pending_chat="Start work")}, ScriptedGraph({}), bus=probe.bus
         )
 
         task = asyncio.create_task(host._run_turn(1, resources=HostedTurnResources()))
@@ -109,7 +109,7 @@ async def test_cancel_during_live_announce_settles_the_committed_admission(
 async def test_host_takes_over_a_row_last_owned_by_another_instance(
     wired: Build, host_pools: HostPools, database: Database, event_bus: EventBus, status: str
 ) -> None:
-    host, _, stored = wired({1: Row(status="idling")})
+    host, _, stored = wired({1: Row(status="idling", pending_chat="Start work")})
     original = await admit_hosted_runtime(host_pools.workload, 1, "this-box", uuid4(), db=database)
     assert original is not None
     if status == "idling":

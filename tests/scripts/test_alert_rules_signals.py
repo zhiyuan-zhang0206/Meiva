@@ -38,7 +38,6 @@ SIGNALS: dict[str, Signal] = {
     "meiva-ops-machine-stopped-too-long": Signal("machine_stopped_too_long", "0m", "error"),
     "meiva-ops-exec-child-boot-failed": Signal("exec_child_boot_failed", "0s", "warning"),
     "meiva-ops-delivery-stalled": Signal("delivery_stalled", "1m", "warning"),
-    "meiva-ops-delivery-stranded-wake": Signal("delivery_stranded_wake", "0m", "warning"),
     "meiva-ops-db-pool-acquire-slow": Signal("db_pool_acquire_slow", "2m", "warning"),
     "meiva-ops-root-unit-restart-failed": Signal("root_unit_failure_state", "0m", "error"),
     "meiva-ops-root-unit-absent": Signal("root_unit_failure_state", "0m", "error"),

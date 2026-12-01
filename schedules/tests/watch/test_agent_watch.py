@@ -359,13 +359,13 @@ _SEATS_PAYLOAD: dict[str, object] = {
 def _readings(
     *,
     sessions: list[str],
-    statuses: dict[int, str],
+    known_owners: set[int],
     states: dict[int, SeatState] | None = None,
     now: float = 1000.0,
 ) -> SeatReadings:
     return SeatReadings(
         sessions=sessions,
-        statuses=statuses,
+        known_owners=frozenset(known_owners),
         states={} if states is None else states,
         now=now,
         cooldown_s=1800.0,
@@ -392,7 +392,7 @@ def test_the_session_name_is_what_names_a_seat() -> None:
                 "meiva-agent-312",
                 *_sessions(405, "disk-monitor", "cm-watch"),
             ],
-            statuses={312: "idling"},
+            known_owners={312},
         ),
     )
     assert notes == ()
@@ -404,7 +404,7 @@ def test_one_missing_seat_among_live_ones_is_the_whole_point() -> None:
         ((312, _SEATS_PAYLOAD),),
         _readings(
             sessions=_sessions(312, "swap-guard", "cm-watch"),
-            statuses={312: "idling"},
+            known_owners={312},
         ),
     )
     assert [wake.absent for wake in wakes] == [("disk-monitor",)]
@@ -412,7 +412,7 @@ def test_one_missing_seat_among_live_ones_is_the_whole_point() -> None:
         ((312, _SEATS_PAYLOAD),),
         _readings(
             sessions=_sessions(312, "swap-guard", "disk-monitor", "cm-watch"),
-            statuses={312: "idling"},
+            known_owners={312},
         ),
     )
     assert quiet == ()
@@ -431,7 +431,7 @@ def test_a_registry_the_plan_cannot_read_is_a_blind_note_not_a_guess() -> None:
     for payload in refusals:
         wakes, states, notes = plan_seats(
             ((312, payload),),
-            _readings(sessions=[], statuses={312: "idling"}),
+            _readings(sessions=[], known_owners={312}),
         )
         assert wakes == ()
         assert states == {}
@@ -441,13 +441,13 @@ def test_a_registry_the_plan_cannot_read_is_a_blind_note_not_a_guess() -> None:
 def test_a_different_absent_set_wakes_at_once_and_the_same_one_holds_its_cool_down() -> None:
     live = _sessions(312, "swap-guard")
     first, states, _notes = plan_seats(
-        ((312, _SEATS_PAYLOAD),), _readings(sessions=live, statuses={312: "idling"})
+        ((312, _SEATS_PAYLOAD),), _readings(sessions=live, known_owners={312})
     )
     assert [wake.absent for wake in first] == [("disk-monitor", "cm-watch")]
 
     held, _states, _notes = plan_seats(
         ((312, _SEATS_PAYLOAD),),
-        _readings(sessions=live, statuses={312: "idling"}, states=states, now=1100.0),
+        _readings(sessions=live, known_owners={312}, states=states, now=1100.0),
     )
     assert held == ()
 
@@ -455,7 +455,7 @@ def test_a_different_absent_set_wakes_at_once_and_the_same_one_holds_its_cool_do
         ((312, _SEATS_PAYLOAD),),
         _readings(
             sessions=_sessions(312, "swap-guard", "cm-watch"),
-            statuses={312: "idling"},
+            known_owners={312},
             states=states,
             now=1200.0,
         ),
@@ -464,31 +464,33 @@ def test_a_different_absent_set_wakes_at_once_and_the_same_one_holds_its_cool_do
 
     later, _states, _notes = plan_seats(
         ((312, _SEATS_PAYLOAD),),
-        _readings(sessions=live, statuses={312: "idling"}, states=states, now=1000.0 + 1800.0),
+        _readings(sessions=live, known_owners={312}, states=states, now=1000.0 + 1800.0),
     )
     assert [wake.absent for wake in later] == [("disk-monitor", "cm-watch")]
 
 
-def test_the_seat_plan_skips_a_finished_owner_and_an_unreadable_status() -> None:
+def test_the_seat_plan_skips_a_retired_duty_and_an_unknown_owner() -> None:
     wakes, states, notes = plan_seats(
-        ((312, _SEATS_PAYLOAD),),
-        _readings(sessions=[], statuses={312: "terminated"}),
+        ((312, {"version": 1, "seats": []}),),
+        _readings(
+            sessions=[], known_owners={312}, states={312: SeatState(("swap-guard",), 1000.0)}
+        ),
     )
     assert wakes == ()
     assert states == {}
-    assert notes == ("312: seats=finished",)
+    assert notes == ()
 
     wakes, _states, notes = plan_seats(
-        ((312, _SEATS_PAYLOAD),), _readings(sessions=[], statuses={})
+        ((312, _SEATS_PAYLOAD),), _readings(sessions=[], known_owners=set())
     )
     assert wakes == ()
-    assert notes == ("312: seats=status-unknown",)
+    assert notes == ("312: seats=owner-unknown",)
 
 
 def test_the_wake_names_the_seats_and_the_registry_file() -> None:
     wakes, states, _notes = plan_seats(
         ((312, _SEATS_PAYLOAD),),
-        _readings(sessions=_sessions(312, "swap-guard"), statuses={312: "idling"}),
+        _readings(sessions=_sessions(312, "swap-guard"), known_owners={312}),
     )
     assert [wake.agent_id for wake in wakes] == [312]
     assert wakes[0].absent == ("disk-monitor", "cm-watch")
