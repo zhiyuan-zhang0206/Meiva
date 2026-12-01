@@ -85,16 +85,20 @@ that an agent turn started.
 ## Agent visibility
 
 Creation accepts an optional Boolean `display_to_user`. An omitted or null
-value defaults to visible for human credentials and hidden for machine
-credentials. The Python SDK omits its default `false` for both spawn and fork
+value defaults to visible for interactive user credentials (`cluster_bearer`,
+`user_session`, `trusted_network`, and managed browser sessions
+`machine_session:runner`) and hidden for machine API tokens and agent tokens.
+The Python SDK omits its default `false` for both spawn and fork
 and sends `true` as an explicit override. Using the caller's default preserves
 the legacy keyed request hash. An override participates in the hash.
 On a database awaiting the forward migration, births and reads use `true`.
 Applying the migration starts existing rows at `true`.
 
-An authenticated human chat or interrupt promotes the agent in the same
-transaction as the accepted input. Human question answers and upload messages also
-promote it. Agent messages and framework notes leave visibility as stored.
+An authenticated user chat or interrupt (including managed browser sessions
+authenticated with `machine_session:runner`) promotes the agent in the same
+transaction as the accepted input. User question answers and upload messages
+also promote it. Machine API tokens, agent messages, and framework notes leave
+visibility as stored.
 The gateway publishes its usual agent update after a promotion commits.
 
 Directory, live roster and detail reads return the flag. The directory applies

@@ -158,7 +158,7 @@ def resolve_once(
                 cur, agent_id, content, source, provenance=provenance
             )
         receipt: dict[str, object] = {"inbound_id": inbound_id, "content": content}
-        if source == "system:question-reply" and provenance.is_human:
+        if source == "system:question-reply" and provenance.is_interactive_user:
             receipt["visibility_promoted"] = promote_on_human_contact(conn, agent_id)
         save_receipt(conn, path, key, body, receipt)
     return receipt

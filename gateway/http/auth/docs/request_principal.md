@@ -24,7 +24,10 @@ middleware like any API route. The fact is never copied from request JSON, and i
 authority in two places only: the login-ticket route mints, and `PUT /api/auth/password`
 sets, a credential bound to no write generation, so `require_human_credential` admits only
 the human facts (`cluster_bearer`, `user_session`, `trusted_network`) on both and answers
-403 to a generation-bound one.
+403 to a generation-bound one (including `machine_session:runner`). Interactive user
+visibility defaults and auto-unhide promotion use `USER_INTERACTION_FACTS` (the human
+facts plus `machine_session:runner`), while excluding machine API tokens
+(`machine_token:*`) and agent tokens (`agent_token:*`).
 
 Supplied keys must contain 1 to 128 characters, and every key arrives with
 `Idempotency-Scope: principal-v1`: a key without the header, or with another
