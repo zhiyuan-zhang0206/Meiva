@@ -19,7 +19,21 @@ CARD_ID_RE = r"^[a-z0-9][a-z0-9_-]*$"
 _COMPILED_ENV_NAME_RE = re.compile(ENV_NAME_RE)
 _COMPILED_CARD_ID_RE = re.compile(CARD_ID_RE)
 
-ProviderKind = Literal["claude", "codex", "deepseek", "openai", "anthropic"]
+ProviderKind = Literal["claude", "codex", "antigravity", "deepseek", "openai", "anthropic"]
+
+CLI_USAGE_MIN_INTERVAL_MINUTES = 15
+_CLI_PROVIDERS = ("antigravity", "claude")
+
+ANTIGRAVITY_GEMINI_SUFFIX = "-gemini"
+ANTIGRAVITY_CLAUDE_GPT_SUFFIX = "-claude-gpt"
+
+
+def antigravity_card_ids(collector_id: str) -> tuple[str, str]:
+    return (
+        f"{collector_id}{ANTIGRAVITY_GEMINI_SUFFIX}",
+        f"{collector_id}{ANTIGRAVITY_CLAUDE_GPT_SUFFIX}",
+    )
+
 
 _COMPILED_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -55,7 +69,6 @@ def _selector_fields(collector: CollectorConfig) -> dict[str, object]:
     return {
         "key_env": collector.key_env,
         "credentials_path": collector.credentials_path,
-        "keychain_account": collector.keychain_account,
         "account_email": collector.account_email,
         "known_balance_usd": collector.known_balance_usd,
         "balance_as_of": collector.balance_as_of,
@@ -78,7 +91,6 @@ def _validate_deepseek_selectors(collector: CollectorConfig) -> None:
         collector,
         (
             "credentials_path",
-            "keychain_account",
             "account_email",
             "known_balance_usd",
             "balance_as_of",
@@ -87,17 +99,17 @@ def _validate_deepseek_selectors(collector: CollectorConfig) -> None:
     )
 
 
-def _validate_claude_selectors(collector: CollectorConfig) -> None:
+def _validate_cli_selectors(collector: CollectorConfig) -> None:
     _check_disallowed_fields(
         collector,
-        (
-            "key_env",
-            "account_email",
-            "known_balance_usd",
-            "balance_as_of",
-        ),
-        "Claude",
+        ("key_env", "credentials_path", "account_email", "known_balance_usd", "balance_as_of"),
+        collector.provider,
     )
+    if collector.interval_minutes < CLI_USAGE_MIN_INTERVAL_MINUTES:
+        raise ValueError(
+            f"{collector.provider} collector interval_minutes must be at least "
+            f"{CLI_USAGE_MIN_INTERVAL_MINUTES}"
+        )
 
 
 def _validate_codex_selectors(collector: CollectorConfig) -> None:
@@ -105,7 +117,6 @@ def _validate_codex_selectors(collector: CollectorConfig) -> None:
         collector,
         (
             "key_env",
-            "keychain_account",
             "known_balance_usd",
             "balance_as_of",
         ),
@@ -120,7 +131,6 @@ def _validate_openai_selectors(collector: CollectorConfig) -> None:
         collector,
         (
             "credentials_path",
-            "keychain_account",
             "account_email",
         ),
         "OpenAI",
@@ -135,7 +145,6 @@ def _validate_anthropic_selectors(collector: CollectorConfig) -> None:
         collector,
         (
             "credentials_path",
-            "keychain_account",
             "account_email",
         ),
         "Anthropic",
@@ -145,8 +154,9 @@ def _validate_anthropic_selectors(collector: CollectorConfig) -> None:
 
 _PROVIDER_VALIDATORS = {
     "deepseek": _validate_deepseek_selectors,
-    "claude": _validate_claude_selectors,
+    "claude": _validate_cli_selectors,
     "codex": _validate_codex_selectors,
+    "antigravity": _validate_cli_selectors,
     "openai": _validate_openai_selectors,
     "anthropic": _validate_anthropic_selectors,
 }
@@ -179,8 +189,13 @@ def _validate_no_outer_whitespace(val: str | None, name: str) -> None:
 
 def _validate_collector_optional_strings(collector: CollectorConfig) -> None:
     _validate_no_outer_whitespace(collector.credentials_path, "credentials_path")
-    _validate_no_whitespace(collector.keychain_account, "keychain_account")
     _validate_no_whitespace(collector.account_email, "account_email")
+
+
+def _default_interval_minutes(data: dict[str, object]) -> int:
+    if data.get("provider") in _CLI_PROVIDERS:
+        return CLI_USAGE_MIN_INTERVAL_MINUTES
+    return 10
 
 
 class CollectorConfig(BaseModel):
@@ -190,11 +205,10 @@ class CollectorConfig(BaseModel):
     label: str = Field(min_length=1, max_length=80)
     provider: ProviderKind
     machine: str = Field(min_length=1)
-    interval_minutes: int = Field(default=10, ge=1, le=1440)
+    interval_minutes: int = Field(default_factory=_default_interval_minutes, ge=1, le=1440)
     enabled: bool = True
     key_env: str | None = None
     credentials_path: str | None = None
-    keychain_account: str | None = None
     account_email: str | None = None
     known_balance_usd: float | None = Field(default=None, ge=0.0)
     balance_as_of: str | None = None
@@ -203,6 +217,12 @@ class CollectorConfig(BaseModel):
         return (self.key_env,) if self.key_env is not None else ()
 
     def stat_cards(self) -> tuple[StatCardSpec, ...]:
+        if self.provider == "antigravity":
+            gemini_id, claude_gpt_id = antigravity_card_ids(self.id)
+            return (
+                StatCardSpec(id=gemini_id, label=f"{self.label} · Gemini"),
+                StatCardSpec(id=claude_gpt_id, label=f"{self.label} · Claude & GPT"),
+            )
         return (StatCardSpec(id=self.id, label=self.label),)
 
     @model_validator(mode="after")
@@ -227,10 +247,15 @@ class UsageConfig(BaseModel):
     @model_validator(mode="after")
     def validate_collectors(self) -> Self:
         seen_collector_ids: set[str] = set()
+        seen_card_ids: set[str] = set()
         for collector in self.collectors:
             if collector.id in seen_collector_ids:
                 raise ValueError(f"Duplicate collector id: '{collector.id}'")
             seen_collector_ids.add(collector.id)
+            for card in collector.stat_cards():
+                if card.id in seen_card_ids:
+                    raise ValueError(f"Duplicate stat card id: '{card.id}'")
+                seen_card_ids.add(card.id)
         return self
 
 

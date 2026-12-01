@@ -67,14 +67,6 @@ class CostBucketsPage:
     next_page: str | None = None
 
 
-@dataclass(frozen=True)
-class ClaudeOAuthCredentials:
-    access_token: str
-    # meiva:note
-    # `None` when the blob carries no readable `expiresAt`: unknown is not "expired".
-    expires_at: datetime | None
-
-
 def should_write_failure(
     existing_status: str | None,
     existing_updated_at: datetime | None,

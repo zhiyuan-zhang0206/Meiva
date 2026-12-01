@@ -227,7 +227,6 @@ def refresh_collector_once(
     display_tz: tzinfo = UTC,
     machine_name: str = "local",
     http_fetch: HttpJsonFetcher | None = None,
-    keychain_reader: Callable[[str], str | None] | None = None,
     codex_rpc_runner: CodexRpcRunner | None = None,
 ) -> dict[str, CardReading]:
     readings: dict[str, CardReading]
@@ -240,7 +239,6 @@ def refresh_collector_once(
             platform=platform,
             display_tz=display_tz,
             http_fetch=http_fetch,
-            keychain_reader=keychain_reader,
             codex_rpc_runner=codex_rpc_runner,
         )
     except UsageRateLimitedError as exc:
@@ -411,7 +409,6 @@ def run_collector_cycles(
     platform: str | None = None,
     display_tz: tzinfo | None = None,
     http_fetch: HttpJsonFetcher | None = None,
-    keychain_reader: Callable[[str], str | None] | None = None,
     codex_rpc_runner: CodexRpcRunner | None = None,
 ) -> int | None:
     if borrowed is None:
@@ -455,7 +452,6 @@ def run_collector_cycles(
                 display_tz=effective_tz,
                 machine_name=machine_name,
                 http_fetch=http_fetch,
-                keychain_reader=keychain_reader,
                 codex_rpc_runner=codex_rpc_runner,
             )
         except Exception as exc:
@@ -507,7 +503,6 @@ def run_declarative_cycle(
     platform: str | None = None,
     display_tz: tzinfo | None = None,
     http_fetch: HttpJsonFetcher | None = None,
-    keychain_reader: Callable[[str], str | None] | None = None,
     codex_rpc_runner: CodexRpcRunner | None = None,
 ) -> None:
     if borrowed is None:
@@ -542,7 +537,6 @@ def run_declarative_cycle(
         platform=platform,
         display_tz=display_tz,
         http_fetch=http_fetch,
-        keychain_reader=keychain_reader,
         codex_rpc_runner=codex_rpc_runner,
     )
     if consecutive is None:

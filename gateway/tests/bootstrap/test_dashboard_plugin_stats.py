@@ -103,14 +103,23 @@ def test_dashboard_carries_plugin_stat_values_unwindowed(
     assert rows[1]["resets"] == [{"label": "7d", "resets_at": "2027-01-01T00:00:00Z"}]
 
 
-def test_dashboard_drops_undeclared_usage_card_rows(database: Database, unit_home: Path) -> None:
+# meiva:note
+# The 2026-11-02 split of an antigravity collector's one card into a Gemini and a Claude & GPT card
+# left the old `antigravity` row behind. The console joined it away; `meiva stats` has no join, so
+# the dashboard serves only what a declaration claims.
+def test_dashboard_drops_a_pre_split_card_row_no_declaration_claims(
+    database: Database, unit_home: Path
+) -> None:
     _enable_usage_collectors(
         unit_home,
-        CollectorConfig(id="codex", label="Codex", provider="codex", machine="gateway"),
+        CollectorConfig(
+            id="antigravity", label="Antigravity", provider="antigravity", machine="gateway"
+        ),
     )
     for plugin, card in (
-        ("meiva_usage", "codex"),
-        ("meiva_usage", "retired"),
+        ("meiva_usage", "antigravity-gemini"),
+        ("meiva_usage", "antigravity-claude-gpt"),
+        ("meiva_usage", "antigravity"),
         ("removed_usage", "gone"),
     ):
         stats.upsert(database, plugin=plugin, id=card, value="1% left", status="warn")
@@ -118,7 +127,10 @@ def test_dashboard_drops_undeclared_usage_card_rows(database: Database, unit_hom
     with gateway_test_client() as client:
         rows = client.get("/api/stats/dashboard").json()["plugin_stats"]
 
-    assert [(r["plugin"], r["id"]) for r in rows] == [("meiva_usage", "codex")]
+    assert [(r["plugin"], r["id"]) for r in rows] == [
+        ("meiva_usage", "antigravity-claude-gpt"),
+        ("meiva_usage", "antigravity-gemini"),
+    ]
 
 
 def test_dashboard_invalid_plugin_manifest_names_the_plugin(

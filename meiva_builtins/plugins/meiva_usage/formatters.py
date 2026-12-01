@@ -14,6 +14,7 @@ from meiva_builtins.plugins.meiva_usage.types import (
     CardReading,
     RateWindow,
     UsageProbeError,
+    WindowPair,
 )
 
 
@@ -69,6 +70,72 @@ def format_dual_window_card(
         status=status,
         resets=_resets([(label, window) for label, window, _ in windows], display_tz),
     )
+
+
+def _format_antigravity_dual_window(
+    session: RateWindow,
+    weekly: RateWindow,
+    *,
+    display_tz: tzinfo,
+) -> CardReading:
+    weekly_rem = max(0.0, min(100.0, 100.0 - weekly.used_percent))
+    session_rem = max(0.0, min(100.0, 100.0 - session.used_percent))
+    value = f"7d {weekly_rem:.0f}% · 5h {session_rem:.0f}% left"
+    detail = "7d & 5h windows"
+    status: Literal["ok", "warn"] = "warn" if min(weekly_rem, session_rem) <= 10.0 else "ok"
+    return CardReading(
+        value=value,
+        detail=detail,
+        status=status,
+        resets=_resets([("7d", weekly), ("5h", session)], display_tz),
+    )
+
+
+def _format_antigravity_single_window(
+    window: RateWindow,
+    *,
+    is_weekly: bool,
+    display_tz: tzinfo,
+) -> CardReading:
+    rem = max(0.0, min(100.0, 100.0 - window.used_percent))
+    value = f"{rem:.0f}% left"
+    parts = ["7d window" if is_weekly else "5h window"]
+    detail = " · ".join(parts)
+    status: Literal["ok", "warn"] = "warn" if rem <= 10.0 else "ok"
+    return CardReading(
+        value=value,
+        detail=detail,
+        status=status,
+        resets=_resets([("7d" if is_weekly else "5h", window)], display_tz),
+    )
+
+
+def format_antigravity_group_card(
+    windows: WindowPair,
+    *,
+    display_tz: tzinfo = UTC,
+) -> CardReading:
+    if windows.session is None and windows.weekly is None:
+        raise UsageProbeError("Antigravity quota group is missing rate-limit windows")
+    if windows.weekly is not None and windows.session is not None:
+        return _format_antigravity_dual_window(
+            windows.session,
+            windows.weekly,
+            display_tz=display_tz,
+        )
+    if windows.weekly is not None:
+        return _format_antigravity_single_window(
+            windows.weekly,
+            is_weekly=True,
+            display_tz=display_tz,
+        )
+    if windows.session is not None:
+        return _format_antigravity_single_window(
+            windows.session,
+            is_weekly=False,
+            display_tz=display_tz,
+        )
+    raise UsageProbeError("Antigravity quota group is missing rate-limit windows")
 
 
 def format_codex_window_card(

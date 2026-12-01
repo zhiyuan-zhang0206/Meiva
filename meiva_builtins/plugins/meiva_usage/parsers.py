@@ -20,7 +20,6 @@ from meiva_builtins.plugins.meiva_usage.types import (
 
 __all__ = (
     "parse_anthropic_cost_report_page",
-    "parse_claude_windows",
     "parse_codex_primary_window",
     "parse_openai_costs_page",
     "sanitize_codex_rpc_error",
@@ -33,64 +32,6 @@ def _is_mapping(val: object) -> TypeGuard[Mapping[str, object]]:
 
 def _is_list(val: object) -> TypeGuard[list[object]]:
     return isinstance(val, list)
-
-
-def _parse_claude_limit_item(
-    item: object,
-) -> tuple[str, float, datetime | None] | None:
-    if not _is_mapping(item):
-        return None
-    kind = str(item.get("kind", "")).lower()
-    raw_percent = (
-        item.get("percent") if item.get("percent") is not None else item.get("used_percent")
-    )
-    if raw_percent is None:
-        return None
-    try:
-        pct = float(str(raw_percent))
-    except (ValueError, TypeError):
-        return None
-    resets_at = parse_timestamp_opt(item.get("resets_at"))
-    return kind, pct, resets_at
-
-
-def _parse_legacy_claude_window(window_obj: object, minutes: int) -> RateWindow | None:
-    if not _is_mapping(window_obj):
-        return None
-    util = window_obj.get("utilization")
-    if util is None:
-        return None
-    return RateWindow(
-        used_percent=float(str(util)),
-        resets_at=parse_timestamp_opt(window_obj.get("resets_at")),
-        window_minutes=minutes,
-    )
-
-
-def parse_claude_windows(
-    payload: Mapping[str, object],
-) -> tuple[RateWindow | None, RateWindow | None]:
-    session_win: RateWindow | None = None
-    weekly_win: RateWindow | None = None
-
-    limits = payload.get("limits")
-    if _is_list(limits):
-        for item in limits:
-            parsed = _parse_claude_limit_item(item)
-            if parsed is None:
-                continue
-            kind, pct, resets_at = parsed
-            if kind == "session" and session_win is None:
-                session_win = RateWindow(used_percent=pct, resets_at=resets_at, window_minutes=300)
-            elif kind in ("weekly_all", "weekly") and weekly_win is None:
-                weekly_win = RateWindow(used_percent=pct, resets_at=resets_at, window_minutes=10080)
-
-    if session_win is None:
-        session_win = _parse_legacy_claude_window(payload.get("five_hour"), 300)
-    if weekly_win is None:
-        weekly_win = _parse_legacy_claude_window(payload.get("seven_day"), 10080)
-
-    return session_win, weekly_win
 
 
 def _find_codex_candidate(payload: Mapping[str, object]) -> Mapping[str, object] | None:

@@ -1,19 +1,14 @@
 from __future__ import annotations
 
 import base64
-import json
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import cast
 
 import pytest
 
-from meiva_builtins.plugins.meiva_usage.credentials import (
-    parse_claude_oauth_blob,
-)
 from meiva_builtins.plugins.meiva_usage.parsers import (
     parse_anthropic_cost_report_page,
-    parse_claude_windows,
     parse_codex_primary_window,
     parse_openai_costs_page,
     sanitize_codex_rpc_error,
@@ -22,81 +17,6 @@ from meiva_builtins.plugins.meiva_usage.types import (
     UsageProbeError,
     email_from_jwt,
 )
-
-
-def test_parse_claude_oauth_blob_valid() -> None:
-    expected = "test-access-token"
-    data = {
-        "claudeAiOauth": {
-            "accessToken": expected,
-            "expiresAt": 1790000000000,
-        }
-    }
-    creds = parse_claude_oauth_blob(data)
-    assert creds.access_token == expected
-    assert creds.expires_at is not None
-    assert creds.expires_at.year > 2025
-
-    raw_json = json.dumps(data)
-    creds_str = parse_claude_oauth_blob(raw_json)
-    assert creds_str.access_token == expected
-
-
-def test_parse_claude_oauth_blob_missing_token_raises() -> None:
-    with pytest.raises(UsageProbeError, match=r"missing claudeAiOauth\.accessToken"):
-        parse_claude_oauth_blob({"claudeAiOauth": {"expiresAt": 1790000000000}})
-
-
-def test_parse_claude_oauth_blob_missing_expires_at_is_unknown() -> None:
-    expected = "tok-without-expiry"
-    creds = parse_claude_oauth_blob({"claudeAiOauth": {"accessToken": expected}})
-    assert creds.access_token == expected
-    assert creds.expires_at is None
-
-
-def test_parse_claude_windows_modern() -> None:
-    payload = {
-        "limits": [
-            {
-                "kind": "session",
-                "percent": 25.0,
-                "resets_at": "2026-11-01T15:00:00Z",
-            },
-            {
-                "kind": "weekly_all",
-                "percent": 75.0,
-                "resets_at": "2026-11-07T00:00:00Z",
-            },
-        ]
-    }
-    session, weekly = parse_claude_windows(payload)
-    assert session is not None
-    assert session.used_percent == 25.0
-    assert session.window_minutes == 300
-    assert session.resets_at == datetime(2026, 11, 1, 15, 0, tzinfo=UTC)
-
-    assert weekly is not None
-    assert weekly.used_percent == 75.0
-    assert weekly.window_minutes == 10080
-    assert weekly.resets_at == datetime(2026, 11, 7, 0, 0, tzinfo=UTC)
-
-
-def test_parse_claude_windows_legacy() -> None:
-    payload = {
-        "five_hour": {
-            "utilization": 15.0,
-            "resets_at": "2026-11-01T12:00:00Z",
-        },
-        "seven_day": {
-            "utilization": 50.0,
-            "resets_at": "2026-11-05T00:00:00Z",
-        },
-    }
-    session, weekly = parse_claude_windows(payload)
-    assert session is not None
-    assert session.used_percent == 15.0
-    assert weekly is not None
-    assert weekly.used_percent == 50.0
 
 
 def test_email_from_jwt() -> None:

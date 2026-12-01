@@ -16,7 +16,6 @@ from meiva_builtins.plugins.meiva_usage.probes import (
     HttpStatusError,
     default_codex_rpc_runner,
     find_codex_binary,
-    probe_claude,
     probe_codex,
     probe_collector,
     probe_deepseek,
@@ -97,123 +96,6 @@ def test_probe_deepseek_401_raises() -> None:
             now=datetime.now(UTC),
             platform="darwin",
             http_fetch=fake_http_fetch,
-        )
-
-
-def test_probe_claude_explicit_path(tmp_path: Path) -> None:
-    creds_file = tmp_path / "custom_claude.json"
-    creds_file.write_text(
-        json.dumps(
-            {
-                "claudeAiOauth": {
-                    "accessToken": "custom-token",
-                    "expiresAt": 1790000000000,
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    collector = CollectorConfig(
-        id="claude-card",
-        label="Claude",
-        provider="claude",
-        machine="test-box",
-        credentials_path=str(creds_file),
-    )
-
-    def fake_http_fetch(req: HttpJsonRequest) -> dict[str, Any]:
-        assert req.headers.get("Authorization") == "Bearer custom-token"
-        return {
-            "limits": [
-                {"kind": "session", "percent": 30.0},
-                {"kind": "weekly_all", "percent": 50.0},
-            ]
-        }
-
-    reading = probe_claude(
-        collector,
-        user_home=tmp_path,
-        environ={},
-        now=_CLAUDE_NOW,
-        platform="darwin",
-        http_fetch=fake_http_fetch,
-    )
-    assert reading.value == "50% left"
-    assert reading.status == "ok"
-
-
-def test_probe_claude_freshest_expiry_selection(tmp_path: Path) -> None:
-    claude_dir = tmp_path / ".claude"
-    claude_dir.mkdir()
-    (claude_dir / ".credentials.json").write_text(
-        json.dumps(
-            {
-                "claudeAiOauth": {
-                    "accessToken": "file-stale-token",
-                    "expiresAt": 1700000000000,
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    keychain_store = {
-        "unknown": json.dumps(
-            {
-                "claudeAiOauth": {
-                    "accessToken": "keychain-fresh-token",
-                    "expiresAt": 1800000000000,
-                }
-            }
-        )
-    }
-
-    collector = CollectorConfig(
-        id="claude-auto",
-        label="Claude Auto",
-        provider="claude",
-        machine="test-box",
-    )
-
-    seen_tokens: list[str] = []
-
-    def fake_http_fetch(req: HttpJsonRequest) -> dict[str, Any]:
-        token = str(req.headers.get("Authorization", "")).removeprefix("Bearer ")
-        seen_tokens.append(token)
-        return {
-            "limits": [{"kind": "session", "percent": 10.0}],
-        }
-
-    reading = probe_claude(
-        collector,
-        user_home=tmp_path,
-        environ={},
-        now=_CLAUDE_NOW,
-        platform="darwin",
-        http_fetch=fake_http_fetch,
-        keychain_reader=keychain_store.get,
-    )
-    assert reading.value == "90% left"
-    assert seen_tokens == ["keychain-fresh-token"]
-
-
-def test_probe_claude_missing_credentials_raises(tmp_path: Path) -> None:
-    collector = CollectorConfig(
-        id="claude-none",
-        label="Claude None",
-        provider="claude",
-        machine="test-box",
-    )
-    with pytest.raises(UsageProbeError, match="No Claude Code credentials found"):
-        probe_claude(
-            collector,
-            user_home=tmp_path,
-            environ={},
-            now=_CLAUDE_NOW,
-            platform="darwin",
-            http_fetch=lambda _req: {},
-            keychain_reader=lambda _acct: None,
         )
 
 

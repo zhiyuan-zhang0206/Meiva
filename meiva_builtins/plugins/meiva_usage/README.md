@@ -3,7 +3,7 @@
 ## What is it
 
 `meiva_usage` is a built-in plugin that periodically queries account balances, credit limits,
-and usage metrics from LLM providers (`claude`, `codex`, `deepseek`, `openai`, `anthropic`) across
+and usage metrics from LLM providers (`claude`, `codex`, `antigravity`, `deepseek`, `openai`, `anthropic`) across
 multiple accounts and target machines, and publishes current readings into `plugin_stats`.
 
 Each collector is declared in the cluster-pinned configuration (`configs/meiva_usage/config.json`)
@@ -17,27 +17,24 @@ via `CollectorConfig`. Through declarative contribution faces, the plugin provis
 ### 1. Multi-account collector configuration (`default_config.py`)
 
 `UsageConfig` carries a tuple of `CollectorConfig` items scoped as `cluster-pinned`:
-- `provider`: One of `claude`, `codex`, `deepseek`, `openai`, `anthropic`.
+- `provider`: One of `claude`, `codex`, `antigravity`, `deepseek`, `openai`, `anthropic`.
 - `machine`: Target cluster machine where the probe runs (e.g. `gateway`, `company-air`).
-- `interval_minutes`: Polling cadence in minutes.
+- `interval_minutes`: Polling cadence in minutes. The default and minimum for `claude` and
+  `antigravity` are 15 minutes because each poll starts an interactive CLI and opens its quota panel.
 - `key_env`: Environment variable name supplying the provider API key (e.g. `DEEPSEEK_API_KEY`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY`).
-- `credentials_path`: Explicit credentials JSON path (for Claude session tokens or OAuth tokens).
-- `keychain_account`: macOS Keychain account identifier (for reading Claude CLI OAuth credentials).
+- `credentials_path`: Codex home directory override.
 - `account_email`: Account identifier (for Codex RPC multi-account selectors).
 - `known_balance_usd`: Optional prepaid dollar baseline for `openai` and `anthropic` cost collectors.
 - `balance_as_of`: Optional UTC ISO date (`YYYY-MM-DD`) anchoring the prepaid baseline; spend on or after this date is subtracted from `known_balance_usd`.
-
-Before upgrading a cluster that used the retired Antigravity quota collector,
-remove its entries from `configs/meiva_usage/config.json`. This lets the plugin
-load the remaining collectors. Schedule reconciliation removes the retired
-schedules, and the dashboard omits rows without a card declaration.
 
 ### 2. Declarative faces
 
 - **UI stats face (`ui_stats.py`)**:
   Contributes `tuple[StatCardSpec, ...]` for all collectors with `enabled=True`. Evaluated
   dynamically against the current `UsageConfig`, generating status cards rendered by the gateway
-  in `/api/ui/contributions`. Each enabled collector contributes one card with the collector's ID.
+  in `/api/ui/contributions`. Each enabled collector contributes one card with its own ID.
+  An Antigravity collector contributes two cards using the existing `<id>-gemini` and
+  `<id>-claude-gpt` IDs.
 
 - **Schedules face (`schedules.py`)**:
   Contributes `tuple[ScheduleSpec, ...]` for active collectors (`enabled=True`). Each schedule
@@ -62,8 +59,8 @@ The schedule script executes `run_from_schedule(MEIVA_SCHEDULE_INPUTS, collector
 - **Error hysteresis (`should_write_failure`)**: Transient network or probe errors within the
   freshness window do not flap cards to error immediately, preserving previous good readings.
 - **Rate limits (`UsageRateLimitedError`)**: A probe that sees HTTP 429 raises `UsageRateLimitedError` (a
-  `UsageProbeError` subclass chosen from the status code, never from message text); the claude,
-  deepseek, openai and anthropic probes do. `refresh_collector_once` turns it into
+  `UsageProbeError` subclass chosen from the status code); the DeepSeek, OpenAI and Anthropic
+  probes do. `refresh_collector_once` turns it into
   `rate_limited` readings instead of `error` ones, and the writer keeps the card's previous value:
   the card goes to `warn`, the detail says it is rate limited and names the as-of instant, and
   `updated_at` is left alone (`stats.upsert(refresh_stamp=False)`) so the panel's age is the age of
@@ -79,16 +76,6 @@ The schedule script executes `run_from_schedule(MEIVA_SCHEDULE_INPUTS, collector
   event reports such a cycle as `outcome="rate_limited"`, `reason="rate_limited"`. Other probe
   failures are still written as error cards and the cycle event stays `ok`. A cycle whose refresh
   raised was not rate limited either, so its next allowed probe also clears `not_before`.
-- **Claude token expiry**: `probe_claude` does not call the usage API with an access token whose
-  `expiresAt` has passed (an unknown expiry is still tried). It reports `Claude access token
-  expired; waiting for Claude Code to refresh it`: Claude Code refreshes its own token the next
-  time it runs. The `claude-auth-keepalive` schedule (see `schedules/README.md`) runs the CLI once
-  every six hours so the login does not lapse through disuse. There is no official figure for how
-  long an access token lives, so on an idle machine the card can still briefly show "waiting for
-  Claude Code to refresh it" between two keepalive runs. Manager recovery runs one overdue slot,
-  without replaying every missed six-hour window. This
-  plugin never refreshes the token itself, because the refresh token is single-use and a second
-  refresher would race the CLI for it. A real 401/403 keeps the `sign in again` message.
 - **Single writer (`stats.upsert`)**: Writes readings through `base.packages.plugins.surface.stats.upsert`,
   stamping `updated_by` with the machine name. Quota deadlines travel as labelled,
   timezone-aware instants alongside the reading. The sidebar counts down each window
@@ -109,7 +96,25 @@ single-round process:
 - The resolved secrets are merged directly into the child process environment (`env`),
   keeping process command-line arguments and database schedule rows clean of credentials.
 
-### 5. Organization admin cost probes (`openai`, `anthropic`)
+### 5. Interactive CLI quota probes (`claude`, `antigravity`)
+
+The collector starts the installed, unmodified `claude` or `agy` executable in a PTY
+with a private temporary working directory. The account is selected by the CLI's
+existing login. The collector passes only the terminal and basic process environment,
+and submits the built-in `/usage` command after the input shows that exact command.
+A per-user file lock keeps two collectors for the same CLI from overlapping on one
+machine. Startup, command entry and panel capture share a 35-second deadline, followed
+by bounded process-group cleanup.
+
+Claude's card shows the session and all-model weekly windows present in the panel.
+Antigravity uses the Gemini Models and Claude and GPT model groups. Each available
+reset is published as an instant. A disabled or absent window is omitted.
+
+Before re-enabling an older CLI collector, remove its old credential selector fields
+from `configs/meiva_usage/config.json` and set an interval of at least 15 minutes.
+The `credentials_path` and `account_email` selectors are for the Codex collector.
+
+### 6. Organization admin cost probes (`openai`, `anthropic`)
 
 For providers without a direct balance endpoint, `meiva_usage` polls their official Organization Admin Cost APIs:
 - **OpenAI**: `GET /v1/organization/costs` paginated with daily buckets in direct USD dollars.
