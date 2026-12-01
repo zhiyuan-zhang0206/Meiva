@@ -125,8 +125,8 @@ Antigravity operates two distinct rate-limit quota pools:
 2. **Claude and GPT models** (`3p-weekly`, `3p-5h` windows).
 
 The upstream `POST https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary`
-endpoint requires a modern client `User-Agent` (`antigravity/2.30.0 <os>/<arch>`) to include Gemini Models
-alongside 3P models in the response.
+endpoint requires a 3-segment subclient `User-Agent` (`antigravity/hub/2.36.0 <os>/<arch>`) to include
+Gemini Models alongside 3P models in the response.
 
 Each scheduled `antigravity` collector executes one poll per cycle and populates two declared status cards:
 - `<id>-gemini` (`<label> · Gemini`): displays remaining weekly and session percentages for Gemini models.

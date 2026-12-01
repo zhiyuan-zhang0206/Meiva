@@ -31,7 +31,8 @@ from meiva_builtins.plugins.meiva_usage.types import (
     resolve_user_path,
 )
 
-_ANTIGRAVITY_UA_VERSION = "2.30.0"
+_ANTIGRAVITY_UA_SUBCLIENT = "hub"
+_ANTIGRAVITY_UA_VERSION = "2.36.0"
 
 
 def _epoch_utc() -> datetime:
@@ -163,7 +164,7 @@ def _antigravity_user_agent(platform: str) -> str:
         os_arch = "windows/amd64"
     else:
         os_arch = "linux/amd64"
-    return f"antigravity/{_ANTIGRAVITY_UA_VERSION} {os_arch}"
+    return f"antigravity/{_ANTIGRAVITY_UA_SUBCLIENT}/{_ANTIGRAVITY_UA_VERSION} {os_arch}"
 
 
 def _fetch_quota_raw(

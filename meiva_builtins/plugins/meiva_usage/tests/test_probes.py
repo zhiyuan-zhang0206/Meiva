@@ -384,7 +384,7 @@ def test_probe_antigravity_dual_group_success_and_user_agent(tmp_path: Path) -> 
         platform="darwin",
         http_fetch=fake_http_fetch,
     )
-    assert captured_uas[-1] == "antigravity/2.30.0 darwin/arm64"
+    assert captured_uas[-1] == "antigravity/hub/2.36.0 darwin/arm64"
     assert not any("oauth2.googleapis.com" in r.url for r in requests_made)
     assert "ag-main-gemini" in readings
     assert "ag-main-claude-gpt" in readings
@@ -401,7 +401,7 @@ def test_probe_antigravity_dual_group_success_and_user_agent(tmp_path: Path) -> 
         platform="linux",
         http_fetch=fake_http_fetch,
     )
-    assert captured_uas[-1] == "antigravity/2.30.0 linux/amd64"
+    assert captured_uas[-1] == "antigravity/hub/2.36.0 linux/amd64"
 
 
 def test_probe_antigravity_partial_gemini_only(tmp_path: Path) -> None:
