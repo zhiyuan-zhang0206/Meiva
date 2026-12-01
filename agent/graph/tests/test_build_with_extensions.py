@@ -273,7 +273,7 @@ def _make_face(home: Path, name: str, body: str, *, sections: tuple[str, ...] = 
 
 
 _CONTRIBUTING_FACE = """
-from base.packages.plugins.extensions import ContextNote, PluginContributions
+from base.packages.plugins.extensions import ContextNote, PluginContributions, PromptSection
 
 
 def {name}_section(_slices, *, catalog):
@@ -286,7 +286,7 @@ def {name}_note(_ctx):
 
 def contribute():
     return PluginContributions(
-        system_prompt_sections=({name}_section,),
+        system_prompt_sections=(PromptSection({name}_section),),
         context_notes=(ContextNote({name}_note, on_fork=True, rank=5),),
     )
 """
@@ -309,7 +309,7 @@ def test_build_registry_holds_what_each_enabled_plugin_declares(unit_home: Path)
     _loader.load_extensions(sampling=fixed_sampling_owner(), home=unit_home)
     registry = build_registry(home=unit_home)
 
-    assert [(p, fn.__name__) for p, fn in registry.system_prompt_sections()] == [
+    assert [(p, s.build.__name__) for p, s in registry.system_prompt_sections()] == [
         ("alpha", "alpha_section"),
         ("beta", "beta_section"),
     ]

@@ -7,7 +7,6 @@ suppressed when it is off, and defaults on through the per-model floor.
 
 import os
 import re
-from collections.abc import Callable
 
 import pytest
 
@@ -17,7 +16,10 @@ from agent.preparation.prompt.system_prompt import (
     FRAMEWORK_SECTIONS,
     HARNESS_FRAMEWORK_SECTIONS,
     INVEST_IN_THE_FUTURE_SECTION,
+    RANK_MEMORY_DISCIPLINE,
+    FrameworkSection,
     agent_workspace_pointer,
+    build_harness_system_prompt,
     build_system_prompt,
     codeact_section,
     invest_in_the_future_section,
@@ -31,7 +33,12 @@ from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.log.tests.log_records import LogRecords
 from base.packages.plugin_providers import build_model_catalog
-from base.packages.plugins.extensions import EMPTY, ExtensionRegistry, PluginContributions
+from base.packages.plugins.extensions import (
+    EMPTY,
+    ExtensionRegistry,
+    PluginContributions,
+    PromptSection,
+)
 from base.paths import meiva_home
 
 ENVIRON = dict(os.environ)
@@ -52,11 +59,11 @@ def _inputs(**changes: object) -> SectionInputs:
     ids=["framework", "harness"],
 )
 def test_every_registered_section_renders_from_the_same_inputs(
-    sections: tuple[Callable[[SectionInputs], str], ...],
+    sections: tuple[FrameworkSection, ...],
 ) -> None:
     inputs = _inputs()
 
-    rendered = [section(inputs) for section in sections]
+    rendered = [section.build(inputs) for section in sections]
 
     assert all(isinstance(text, str) for text in rendered)
     assert len(rendered) == len(sections)
@@ -317,6 +324,14 @@ def test_ui_delivery_section_prefers_ui_over_file_paths():
 # --- User tone (MEIVA_SYSTEM_PROMPT_USER_TONE) ---
 
 
+def _first_spawnable_model(provider: str) -> str:
+    return next(
+        model
+        for model, spec in build_model_catalog(home=meiva_home()).models.items()
+        if spec.provider == provider and spec.spawnable
+    )
+
+
 @pytest.mark.parametrize(
     ("enabled", "expect_section"),
     [
@@ -325,9 +340,10 @@ def test_ui_delivery_section_prefers_ui_over_file_paths():
     ],
 )
 def test_user_tone_section_gating(enabled: bool, expect_section: bool) -> None:
+    gemini_id = _first_spawnable_model("gemini")
 
     rendered = user_tone_section(
-        _inputs(agent__prompt_user_tone_enabled=enabled, lm__llm_model="deepseek-v4-pro")
+        _inputs(agent__prompt_user_tone_enabled=enabled, lm__llm_model=gemini_id)
     )
 
     if expect_section:
@@ -336,25 +352,12 @@ def test_user_tone_section_gating(enabled: bool, expect_section: bool) -> None:
         assert rendered == ""
 
 
-def test_user_tone_defaults_on_for_non_claude() -> None:
-
-    assert user_tone_section(
-        _inputs(agent__prompt_user_tone_enabled=None, lm__llm_model="deepseek-v4-pro")
-    ).startswith("# Communicating with the user\n\n")
-
-
 def test_user_tone_uses_strong_gemini_variant() -> None:
     """A registered gemini model gets the strong variant. The id is picked from
     the registry rather than hardcoded: a model swap (gemini-3.7-flash ->
     gemini-3.8-flash, #1535) must not break this contract test by drifting the
     id out of the model catalog."""
-    from base.packages.plugin_providers import build_model_catalog
-
-    gemini_id = next(
-        model
-        for model, spec in build_model_catalog(home=meiva_home()).models.items()
-        if spec.provider == "gemini" and spec.spawnable
-    )
+    gemini_id = _first_spawnable_model("gemini")
 
     rendered = user_tone_section(
         _inputs(agent__prompt_user_tone_enabled=None, lm__llm_model=gemini_id)
@@ -365,25 +368,13 @@ def test_user_tone_uses_strong_gemini_variant() -> None:
     assert "not a cheerleader" in rendered
 
 
-def test_user_tone_defaults_off_for_claude() -> None:
-
+@pytest.mark.parametrize("enabled", [None, True, False])
+@pytest.mark.parametrize("model", ["claude-sonnet-5", "deepseek-v4-pro", "unknown-model-v1"])
+def test_user_tone_is_omitted_for_non_gemini_gpt_models(enabled: bool | None, model: str) -> None:
     assert (
-        user_tone_section(
-            _inputs(agent__prompt_user_tone_enabled=None, lm__llm_model="claude-sonnet-5")
-        )
+        user_tone_section(_inputs(agent__prompt_user_tone_enabled=enabled, lm__llm_model=model))
         == ""
     )
-
-
-def test_user_tone_claude_variant_requires_explicit_enablement() -> None:
-
-    rendered = user_tone_section(
-        _inputs(agent__prompt_user_tone_enabled=True, lm__llm_model="claude-sonnet-5")
-    )
-
-    assert "lecturing" in rendered
-    assert "trusted peer" not in rendered
-    assert "not a cheerleader" not in rendered
 
 
 @pytest.mark.parametrize("enabled", [None, True, False])
@@ -401,21 +392,19 @@ def test_gpt_affirmative_tone_is_family_scoped_and_gated(enabled: bool | None) -
             assert "concrete misunderstanding" in rendered
             assert "when it materially changes" in rendered
             assert "factual uncertainty" in rendered
+        if spec.provider not in ("gemini", "gpt"):
+            assert rendered == "", model
 
 
-def test_user_tone_unknown_model_uses_light_variant() -> None:
-
-    assert "State conclusions and judgments directly" in user_tone_section(
-        _inputs(agent__prompt_user_tone_enabled=True, lm__llm_model="unknown-model-v1")
-    )
-
-
-def test_user_tone_section_stays_semantic_not_api_specific() -> None:
-
+@pytest.mark.parametrize("provider", ["gemini", "gpt"])
+def test_user_tone_section_stays_semantic_not_api_specific(provider: str) -> None:
     rendered = user_tone_section(
-        _inputs(agent__prompt_user_tone_enabled=True, lm__llm_model="deepseek-v4-pro")
+        _inputs(
+            agent__prompt_user_tone_enabled=True, lm__llm_model=_first_spawnable_model(provider)
+        )
     )
 
+    assert rendered.startswith("# Communicating with the user\n\n")
     assert "meiva.ui." not in rendered
     assert "spawn(" not in rendered
 
@@ -430,10 +419,11 @@ def test_user_tone_section_stays_semantic_not_api_specific() -> None:
 def test_user_tone_section_is_present_in_the_full_prompt_when_enabled(
     enabled: bool, expect_section: bool
 ) -> None:
+    gemini_id = _first_spawnable_model("gemini")
 
     prompt = build_system_prompt(
         EMPTY,
-        _slices(agent__prompt_user_tone_enabled=enabled, lm__llm_model="deepseek-v4-pro"),
+        _slices(agent__prompt_user_tone_enabled=enabled, lm__llm_model=gemini_id),
         agent_id=1,
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
@@ -441,6 +431,20 @@ def test_user_tone_section_is_present_in_the_full_prompt_when_enabled(
     )
 
     assert ("# Communicating with the user" in prompt) is expect_section
+
+
+@pytest.mark.parametrize("model", ["claude-sonnet-5", "deepseek-v4-pro"])
+def test_user_tone_section_is_absent_in_full_prompt_for_other_families(model: str) -> None:
+    prompt = build_system_prompt(
+        EMPTY,
+        _slices(agent__prompt_user_tone_enabled=True, lm__llm_model=model),
+        agent_id=1,
+        catalog=build_model_catalog(home=meiva_home()),
+        home=meiva_home(),
+        environ=ENVIRON,
+    )
+
+    assert "# Communicating with the user" not in prompt
 
 
 # --- Knowledge cutoff ---
@@ -547,7 +551,17 @@ def test_plugin_prompt_section_records_an_activation(loguru_records: LogRecords)
         return ""
 
     registry = ExtensionRegistry(
-        (("myplugin", PluginContributions(system_prompt_sections=(loud_section, silent_section))),)
+        (
+            (
+                "myplugin",
+                PluginContributions(
+                    system_prompt_sections=(
+                        PromptSection(loud_section),
+                        PromptSection(silent_section),
+                    )
+                ),
+            ),
+        )
     )
     slices = _slices()
     prompt = build_system_prompt(
@@ -599,3 +613,57 @@ def test_harness_sdk_expand_section_exposes_identity() -> None:
     assert "def compact(summary: str)" not in rendered
     assert "def restart(" not in rendered
     assert "def attach(" not in rendered
+
+
+@pytest.mark.parametrize("builder", ["native", "harness"])
+def test_section_ordering_places_memory_after_keep_it_simple_and_capabilities_last(
+    builder: str,
+) -> None:
+    def custom_plugin_section(_slices: AgentSlices, *, catalog: ModelCatalog) -> str:
+        del catalog
+        return "# Custom plugin behavior\n\nAlways runs before capabilities."
+
+    def promoted_memory_section(_slices: AgentSlices, *, catalog: ModelCatalog) -> str:
+        del catalog
+        return "# Remembering across sessions\n\nPromoted via rank."
+
+    registry = ExtensionRegistry(
+        (
+            (
+                "custom",
+                PluginContributions(system_prompt_sections=(PromptSection(custom_plugin_section),)),
+            ),
+            (
+                "z_memory",
+                PluginContributions(
+                    system_prompt_sections=(
+                        PromptSection(promoted_memory_section, rank=RANK_MEMORY_DISCIPLINE),
+                    )
+                ),
+            ),
+        )
+    )
+    slices = _slices(lm__llm_model="claude-sonnet-5")
+    catalog = build_model_catalog(home=meiva_home())
+    if builder == "native":
+        prompt = build_system_prompt(
+            registry, slices, agent_id=1, catalog=catalog, home=meiva_home(), environ=ENVIRON
+        )
+    else:
+        prompt = build_harness_system_prompt(
+            registry, slices, agent_id=1, catalog=catalog, home=meiva_home(), environ=ENVIRON
+        )
+
+    headings = [line for line in prompt.splitlines() if line.startswith("# ")]
+    keep_idx = headings.index("# Keep It Simple")
+    memory_idx = headings.index("# Remembering across sessions")
+    reply_idx = headings.index("# Responding to the user")
+    workspace_idx = headings.index("# Workspace")
+    custom_idx = headings.index("# Custom plugin behavior")
+    capabilities_idx = headings.index("# Capabilities")
+
+    assert memory_idx == keep_idx + 1, headings
+    assert reply_idx > memory_idx, headings
+    assert workspace_idx < custom_idx < capabilities_idx, headings
+    assert capabilities_idx == len(headings) - 1, headings
+    assert prompt.index("# Capabilities") < prompt.index("Knowledge cutoff: 2026-01")

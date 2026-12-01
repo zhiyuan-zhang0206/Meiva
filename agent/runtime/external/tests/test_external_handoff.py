@@ -28,7 +28,12 @@ from base.lm.catalog import ModelCatalog
 from base.lm.harness.handoff import Handoff, HandoffSection, HarnessContribution, instructions_path
 from base.log import logger
 from base.packages.plugin_providers import build_model_catalog
-from base.packages.plugins.extensions import EMPTY, ExtensionRegistry, PluginContributions
+from base.packages.plugins.extensions import (
+    EMPTY,
+    ExtensionRegistry,
+    PluginContributions,
+    PromptSection,
+)
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.tests.fixtures.pin_agent import snapshot_clients
 
@@ -86,7 +91,7 @@ def test_external_harness_handoff_includes_plugin_sections_ongoing_and_updates_o
         (
             (
                 "demo",
-                PluginContributions(system_prompt_sections=(custom_section,)),
+                PluginContributions(system_prompt_sections=(PromptSection(custom_section),)),
             ),
         )
     )

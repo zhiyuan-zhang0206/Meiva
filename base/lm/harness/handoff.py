@@ -298,7 +298,7 @@ class Handoff:
             "```",
             "",
             "For background work that uses the SDK, call `meiva.shell.run_background` from "
-            "the live session with an explicit TTL. Meiva launches a managed shell with your "
+            "the live session with an explicit timeout. Meiva launches a managed shell with your "
             "agent identity. A process orphaned by your native command tool can keep the "
             "harness handle in its environment while losing the process ancestry required to "
             "use it. To switch your harness, save a handoff and run "

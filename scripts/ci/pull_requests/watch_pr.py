@@ -4,7 +4,7 @@
 # This Meiva lifecycle wrapper is optional; contributors can poll scripts/ci/cli.py directly.
 # One-shot — delivers exactly one wake message, then exits. Launch it from an
 # agent-profile process carrying the runner DB and Redis URLs with
-# `meiva.shell.run_background(command, ttl=10800, name="ci-watch-<pr>")` right after
+# `meiva.shell.run_background(command, timeout=10800, name="ci-watch-<pr>")` right after
 # pushing a PR; the wake message carries the verdict.
 #
 # The settled verdict is persisted first — `ci-verdict-<PR>.txt` in the
@@ -51,7 +51,7 @@
 #        script = Path("ci-watch.py").resolve()
 #        meiva.files.write(str(script), code)
 #        session_id, output_path = meiva.shell.run_background(
-#            shlex.join([sys.executable, str(script)]), ttl=10800, name="ci-watch-<pr>"
+#            shlex.join([sys.executable, str(script)]), timeout=10800, name="ci-watch-<pr>"
 #        )
 #
 #    Retain session_id and output_path for cancellation and recovery.

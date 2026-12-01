@@ -504,11 +504,10 @@ def test_model_ids_match_their_provider_prefix(*, model_catalog: ModelCatalog) -
         assert model.startswith(spec.provider), (model, spec.provider)
 
 
-def test_user_tone_defaults_are_per_family(*, model_catalog: ModelCatalog) -> None:
+def test_user_tone_defaults_have_no_per_model_overrides(*, model_catalog: ModelCatalog) -> None:
     assert DEFAULT_TUNING.prompt_user_tone_enabled is True
     for model, spec in model_catalog.models.items():
-        expected = False if spec.provider == "claude" else None
-        assert spec.tuning.prompt_user_tone_enabled is expected, model
+        assert spec.tuning.prompt_user_tone_enabled is None, model
 
 
 def test_sdk_hidden_members_must_be_dotted_paths_under_meiva() -> None:

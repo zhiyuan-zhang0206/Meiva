@@ -2,7 +2,7 @@
 # Reference watcher body for the meiva-goal skill.
 #
 # After substituting TARGET_AGENT_ID, write this code to a script file and launch
-# it with `meiva.shell.run_background(command, ttl=21600, name="goal-idle")`. It waits until the agent you are watching finishes
+# it with `meiva.shell.run_background(command, timeout=21600, name="goal-idle")`. It waits until the agent you are watching finishes
 # a turn and goes idle, then delivers one wake message (`meiva.agents.send_message`) so you wake
 # up and judge that agent's progress against the goal.
 #

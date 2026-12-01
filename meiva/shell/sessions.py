@@ -288,10 +288,10 @@ def new(name: str, *, ttl: float) -> int:
     every operation takes the id.
 
     Args:
-        ttl: same semantics as `run_background` — required hard lifetime in
-            seconds from creation; a deadline-bound task belongs in
-            `meiva.schedules` instead. Extend the deadline later, before it
-            passes, with `renew(id, ttl=)`."""
+        ttl: required hard lifetime in seconds from creation (max 86400, no
+            idle renewal); a deadline-bound task belongs in `meiva.schedules`
+            instead. Extend the deadline later, before it passes, with
+            `renew(id, ttl=)`."""
     name = coerce_str(name, "name")
     ttl = coerce_typed(ttl, "ttl", (int, float))
     shell = shell_sessions()

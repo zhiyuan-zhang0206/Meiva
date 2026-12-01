@@ -30,7 +30,7 @@
 # 2. Replace HANDOFF_DIR, EXPECTED_FILES (or MATCH_GLOB), REQUIRED_COUNT,
 #    ORCHESTRATOR_ID
 # 3. Write the substituted code to a script file and launch it with
-#    meiva.shell.run_background(command, ttl=600, name="gather-<checkpoint>")
+#    meiva.shell.run_background(command, timeout=600, name="gather-<checkpoint>")
 # 4. The watcher's message wakes you
 #
 # Use a distinct run or input-version directory and preserve valid results on

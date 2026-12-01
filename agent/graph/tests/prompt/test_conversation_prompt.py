@@ -33,37 +33,37 @@ def _inputs(slices: AgentSlices, *, harness: Harness | None = None) -> SectionIn
     )
 
 
-_HEADINGS = ("## Visibility syntax", "## When to surface to the user", "## Language")
+_HEADINGS = ("## Visibility syntax", "## When to surface to the user")
 
 
-def _blocks(prompt: str) -> tuple[str, str, str]:
-    visibility, attention, language = _HEADINGS
+def _blocks(prompt: str) -> tuple[str, str]:
+    visibility, attention = _HEADINGS
     assert tuple(line for line in prompt.splitlines() if line.startswith("## ")) == _HEADINGS
     title = f"# Responding to the user\n\n{visibility}"
     assert prompt.startswith(title)
     syntax, policy = prompt.removeprefix(title).split(attention)
-    policy, language_text = policy.split(language)
-    return syntax.strip(), policy.strip(), language_text.strip()
+    return syntax.strip(), policy.strip()
 
 
 @pytest.mark.parametrize("mode", ["prefix", "sdk", "naive"])
 @pytest.mark.parametrize("fast_ack", [False, True])
-def test_user_attention_and_language_are_shared_across_modes(mode: str, fast_ack: bool) -> None:
+def test_user_attention_is_shared_across_modes(mode: str, fast_ack: bool) -> None:
     inputs = _inputs(_slices(agent__user_delivery_mode=mode, agent__fast_acknowledgement=fast_ack))
     canonical = _inputs(_slices(agent__fast_acknowledgement=fast_ack))
-    _, attention, language = _blocks(user_reply_section(canonical))
+    _, attention = _blocks(user_reply_section(canonical))
 
     for render in (user_reply_section, harness_user_reply_section):
-        _, policy, language_text = _blocks(render(inputs))
+        rendered = render(inputs)
+        assert "## Language" not in rendered
+        _, policy = _blocks(rendered)
         assert policy == attention
-        assert language_text == language
 
     assert ("one brief visible confirmation" in attention) is fast_ack
     assert ("Skip low-information opening acknowledgements" in attention) is not fast_ack
 
 
 def test_attention_policy_handles_delegation_adverse_results_and_interruptions() -> None:
-    _, attention, _ = _blocks(user_reply_section(_inputs(_slices())))
+    _, attention = _blocks(user_reply_section(_inputs(_slices())))
     assert "briefs and relays that quote the human" in attention
     assert "are internal by default" in attention
     assert "to your delegator via `meiva.agents.send_message`" in attention
@@ -80,17 +80,8 @@ def test_attention_policy_handles_delegation_adverse_results_and_interruptions()
     assert "never escalate merely because they are unanswered" in attention
 
 
-def test_language_policy_preserves_precedence() -> None:
-    _, _, language = _blocks(user_reply_section(_inputs(_slices())))
-    assert (
-        "then preferences from memory or project instructions, then the latest human message"
-        in language
-    )
-    assert "and peer messages do not reset that choice" in language
-
-
 def test_prefix_syntax_explains_folding_and_correction() -> None:
-    syntax, attention, _ = _blocks(user_reply_section(_inputs(_slices())))
+    syntax, attention = _blocks(user_reply_section(_inputs(_slices())))
     assert REPLY_VISIBILITY_RULE in syntax
     assert "missing or invalid prefix is folded into Details" in syntax
     assert "resend it with a valid prefix" in syntax
@@ -100,7 +91,7 @@ def test_prefix_syntax_explains_folding_and_correction() -> None:
 
 @pytest.mark.parametrize("mode", ["sdk", "naive"])
 def test_nonprefix_modes_use_their_own_delivery_syntax(mode: str) -> None:
-    syntax, _, _ = _blocks(user_reply_section(_inputs(_slices(agent__user_delivery_mode=mode))))
+    syntax, _ = _blocks(user_reply_section(_inputs(_slices(agent__user_delivery_mode=mode))))
     assert DISPLAY_TO_USER not in syntax and HIDE_FROM_USER not in syntax
     if mode == "sdk":
         assert "meiva.ui.publish(None)" in syntax

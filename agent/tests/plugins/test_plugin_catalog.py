@@ -40,7 +40,7 @@ _DEMO_PLUGIN = '''
 
 __description__ = "declares one of nearly everything"
 
-from base.packages.plugins.extensions import PluginContributions, SdkWrap
+from base.packages.plugins.extensions import PluginContributions, PromptSection, SdkWrap
 
 
 def _passthrough(inner, *args, **kwargs):
@@ -56,7 +56,7 @@ from pydantic import BaseModel
 
 from agent.hooks import Hook
 from base.lm.catalog import ModelCatalog
-from base.packages.plugins.extensions import PluginContributions
+from base.packages.plugins.extensions import PluginContributions, PromptSection
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
 
 
@@ -75,7 +75,9 @@ def demo_section(_slices: object, *, catalog: ModelCatalog) -> str:
 
 def contribute() -> PluginContributions:
     return PluginContributions(
-        system_prompt_sections=(demo_section,), before_turn=(_DemoHook(),), state=(DemoState,)
+        system_prompt_sections=(PromptSection(demo_section),),
+        before_turn=(_DemoHook(),),
+        state=(DemoState,),
     )
 """
 
@@ -219,7 +221,7 @@ _MANIFEST = """{
 _DECLARED_PLUGIN = """
 __description__ = "declares more than it provides"
 
-from base.packages.plugins.extensions import PluginContributions, SdkWrap
+from base.packages.plugins.extensions import PluginContributions, PromptSection, SdkWrap
 
 
 def _passthrough(inner, *args, **kwargs):
@@ -233,7 +235,7 @@ def contribute() -> PluginContributions:
 _DECLARED_RUNTIME = """
 from agent.hooks import Hook
 from base.lm.catalog import ModelCatalog
-from base.packages.plugins.extensions import PluginContributions
+from base.packages.plugins.extensions import PluginContributions, PromptSection
 
 
 class _DeclaredHook(Hook):
@@ -247,7 +249,7 @@ def demo_section(_slices: object, *, catalog: ModelCatalog) -> str:
 
 def contribute() -> PluginContributions:
     return PluginContributions(
-        system_prompt_sections=(demo_section,), before_turn=(_DeclaredHook(),)
+        system_prompt_sections=(PromptSection(demo_section),), before_turn=(_DeclaredHook(),)
     )
 """
 
@@ -326,14 +328,14 @@ def _gate_runtime(
     )
     kwargs = [f"{point}=(_{point.title().replace('_', '')}Hook(),)" for point in hooks]
     if section:
-        kwargs.append("system_prompt_sections=(gate_section,)")
+        kwargs.append("system_prompt_sections=(PromptSection(gate_section),)")
     if state is not None:
         kwargs.append("state=(GateState,)")
     return (
         "from pydantic import BaseModel\n\n"
         "from agent.hooks import Hook\n"
         "from base.lm.catalog import ModelCatalog\n"
-        "from base.packages.plugins.extensions import PluginContributions\n\n\n"
+        "from base.packages.plugins.extensions import PluginContributions, PromptSection\n\n\n"
         f"{state or ''}\n\n"
         f"{classes}"
         "def gate_section(_slices: object, *, catalog: ModelCatalog) -> str:\n"

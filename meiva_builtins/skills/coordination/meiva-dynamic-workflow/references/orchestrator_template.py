@@ -91,7 +91,7 @@ checkpoint_script = Path("orchestrator-checkpoint.py").resolve()
 meiva.files.write(str(checkpoint_script), watcher_code)
 meiva.shell.run_background(
     '"$MEIVA_PYTHON" ' + shlex.quote(str(checkpoint_script)),
-    ttl=600,
+    timeout=600,
     name="orchestrator-checkpoint",
 )
 
