@@ -20,6 +20,8 @@
   "sectionBackgroundShells": "Background Shells",
   "shellTasksUnavailable": "Shell status is unavailable",
   "taskShell": "Shell",
+  "sourceHarness": "Harness",
+  "harnessSessionScope": "{harness} session",
   "taskRunning": "Running",
   "taskExpired": "This task’s output has expired",
   "taskOffline": "The task owner is offline",

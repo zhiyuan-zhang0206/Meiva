@@ -1,6 +1,7 @@
 # meiva:link gateway/agents/docs/agents-router/router-spawn.md
 
 import asyncio
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,6 +11,10 @@ from psycopg.types.json import Jsonb
 from base.agents.incarnation.visibility import set_visibility_async
 from base.agents.messages.inbound import PASSIVE_INBOUND_KEY
 from base.agents.messages.kwargs import NoteTag
+from base.agents.observation.harness_background import (
+    AgentHarnessBackground,
+    write_harness_background,
+)
 from base.agents.observation.shell_counts import write_shell_counts
 from base.api_contracts.agent_contract import AgentNotFound, AgentStatus
 from base.db.protocols import AsyncPool
@@ -17,10 +22,17 @@ from base.db.rows import IdRow
 from base.db.transaction import async_write_transaction
 from base.events.live.announce import publish_agent_updated
 from base.events.live.bus import EventBus
+from base.lm.harness import BackgroundWorkReporting
+from base.log import logger
 from base.telemetry import emit_prepared
 from base.telemetry.audit_events import prepare_event_log, record_audit_async
 from ops.cluster_status import agent_shell_counts, kill_agent_shells
 from ops.rpc_schemas import ReleaseAgentRequest, ReleaseAgentResponse
+from services.agent_runner.agent_host.runtime import (
+    AgentRuntime,
+    HarnessSessions,
+    holds_background_work,
+)
 
 
 @dataclass(frozen=True)
@@ -104,3 +116,92 @@ async def release_resources(
         cancelled_schedule_ids=cancelled,
         visibility_supported=visibility_supported,
     )
+
+
+def collect_harness_background(
+    runtimes: Mapping[int, AgentRuntime], *, now: float
+) -> dict[int, AgentHarnessBackground]:
+    return {
+        agent_id: AgentHarnessBackground(harness=runtime.harness.value, items=pending.items)
+        for agent_id, runtime in list(runtimes.items())
+        if isinstance(runtime.harness_bridge, BackgroundWorkReporting)
+        and (pending := runtime.harness_bridge.background_work().pending_at(now)).items
+    }
+
+
+async def sync_retired_background(
+    agent_id: int,
+    *,
+    had_background: bool,
+    sync_background: Callable[[], Awaitable[bool]] | None,
+    bus: EventBus,
+    machine: str,
+    runtimes: Mapping[int, AgentRuntime],
+    now: float,
+) -> None:
+    if sync_background is not None:
+        _ = await sync_background()
+    elif had_background:
+        _ = await write_harness_background(
+            bus, machine, collect_harness_background(runtimes, now=now)
+        )
+        await publish_agent_updated(bus, agent_id)
+
+
+type BackgroundSyncHooks = tuple[Callable[[], None], Callable[[], Awaitable[bool]]]
+
+
+async def retire_resident_runtime(
+    agent_id: int,
+    *,
+    runtimes: dict[int, AgentRuntime],
+    sessions: HarnessSessions,
+    bg_sync: BackgroundSyncHooks | None,
+    bus: EventBus,
+    machine: str,
+    now: float,
+) -> None:
+    on_background_change, sync_background = bg_sync if bg_sync is not None else (None, None)
+    runtime = runtimes.pop(agent_id, None)
+    had_bg = runtime is not None and holds_background_work(runtime)
+    if runtime is not None:
+        sessions.retire(agent_id, runtime)
+        if had_bg and on_background_change is not None:
+            on_background_change()
+    await sessions.join(agent_id)
+    await sync_retired_background(
+        agent_id,
+        had_background=had_bg,
+        sync_background=sync_background,
+        bus=bus,
+        machine=machine,
+        runtimes=runtimes,
+        now=now,
+    )
+
+
+async def clear_closed_background(
+    bus: EventBus, machine: str, closed: Sequence[tuple[int, AgentRuntime]]
+) -> None:
+    had_bg_ids = [agent_id for agent_id, runtime in closed if holds_background_work(runtime)]
+    _ = await write_harness_background(bus, machine, {})
+    for agent_id in had_bg_ids:
+        await publish_agent_updated(bus, agent_id)
+
+
+async def close_resident_runtimes(
+    sessions: HarnessSessions,
+    bus: EventBus,
+    machine: str,
+    runtimes: Sequence[tuple[int, AgentRuntime]],
+) -> None:
+    for agent_id, runtime in runtimes:
+        error = await sessions.close_resident(agent_id, runtime)
+        if error is not None:
+            logger.opt(exception=error).warning(
+                "closing an external harness session failed during shutdown",
+                event="harness_close_failed",
+                agent_id=agent_id,
+            )
+    await sessions.aclose()
+    await clear_closed_background(bus, machine, runtimes)

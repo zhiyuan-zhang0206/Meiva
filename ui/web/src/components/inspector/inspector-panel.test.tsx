@@ -458,6 +458,7 @@ describe("InspectorPanel", () => {
         schedules: [
           {
             id: 11,
+            source: "platform",
             name: "cluster-watchdog",
             enabled: true,
             status: "running",
@@ -472,6 +473,7 @@ describe("InspectorPanel", () => {
           },
           {
             id: 12,
+            source: "platform",
             name: "broken-sync",
             enabled: true,
             status: "error",
@@ -486,6 +488,7 @@ describe("InspectorPanel", () => {
           },
           {
             id: 10,
+            source: "platform",
             name: "daily-digest",
             enabled: true,
             status: "scheduled",
@@ -500,6 +503,7 @@ describe("InspectorPanel", () => {
           },
           {
             id: 13,
+            source: "platform",
             name: "paused-job",
             enabled: false,
             status: "stopped",

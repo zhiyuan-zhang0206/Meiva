@@ -52,10 +52,17 @@ for `active_schedules_count`, and declarative schedule settlement publishes
 `AgentUpdated` whenever an owned one-shot `at` schedule finishes.
 
 Roster, directory, and `/inspect/live` worker shell counts read per-machine Redis
-snapshots (`meiva:shell_counts:<machine>`, 60s TTL) with a single `MGET` instead
-of fanning out synchronous cross-machine `shell_counts` RPCs. Each runner keeps
-its snapshot current and emits `AgentUpdated` on shell creation, exit, kill,
-TTL reap, and release (via `ShellActivitySync` watching the PTY ledger on a 15s
-TTL refresh cadence, plus immediate writes on SDK shell mutations, `agent_ops`
-`shell_kill`, and `release_resources`). Missing or expired keys for unreachable
-or stopped runners contribute zero observed shells without blocking reads.
+snapshots (`meiva:shell_counts:<machine>` and `meiva:harness_background:<machine>`,
+60s TTL) with bounded local `MGET` calls instead of fanning out synchronous
+cross-machine `shell_counts` RPCs. Each runner keeps its PTY shell snapshot current
+(`ShellActivitySync`) and publishes pending external harness background work
+(`HarnessBackgroundSync` reading `bridge.background_work().pending_at(now)` on
+resident runtimes, with immediate cleanup on session retirement/eviction/shutdown)
+while emitting `AgentUpdated` on changes. Missing or expired keys for unreachable
+or stopped runners contribute zero observed items without blocking reads.
+
+External harness background items (`COMMAND`, `AGENT`, `SCHEDULE`/`CRON`/`WAKEUP`)
+are merged read-only (`source="harness"`) into the same three Inspector sections
+(`background_work.tasks`, `background_work.meiva_workers`, `schedules`) and the
+same three sidebar activity counts (`active_shells_count`, `active_workers_count`,
+`active_schedules_count`) without forging platform IDs or control routes.

@@ -1,10 +1,11 @@
-exports = ["activity.py", "ended_with.py", "evidence.py", "roster.py", "shell_counts.py", "snapshot.py", "turn_progress.py"]
+exports = ["activity.py", "ended_with.py", "evidence.py", "harness_background.py", "roster.py", "shell_counts.py", "snapshot.py", "turn_progress.py"]
 
 [uses]
+"harness_background.py" = ["activity.py"]
 "roster.py" = ["activity.py", "evidence.py", "snapshot.py"]
 "shell_counts.py" = ["activity.py"]
 "snapshot.py" = ["evidence.py"]
-"tests" = ["ended_with.py", "roster.py", "shell_counts.py", "snapshot.py"]
+"tests" = ["ended_with.py", "harness_background.py", "roster.py", "shell_counts.py", "snapshot.py"]
 
 [purity]
 "__init__.py" = "strict"

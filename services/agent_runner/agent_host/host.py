@@ -30,6 +30,7 @@ from base.agents.context.clients import ClientSet
 from base.agents.context.identity import AgentIdentity
 from base.agents.epochs.read import read_native_slice
 from base.agents.messages.timestamp_policy import TimestampSource
+from base.agents.observation.harness_background import AgentHarnessBackground
 from base.agents.observation.turn_progress import TurnProgress
 from base.agents.runtime_events.usage import usage_schema
 from base.api_contracts.agent_contract import Harness
@@ -60,7 +61,12 @@ from services.agent_runner.agent_host.lifecycle.context_driver import drive_cont
 from services.agent_runner.agent_host.lifecycle.personal_dream import (
     check_and_remind_personal_dream,
 )
-from services.agent_runner.agent_host.lifecycle.release import release_resources
+from services.agent_runner.agent_host.lifecycle.release import (
+    close_resident_runtimes,
+    collect_harness_background,
+    release_resources,
+    retire_resident_runtime,
+)
 from services.agent_runner.agent_host.lifecycle.shutdown import close_host_resources
 from services.agent_runner.agent_host.lifecycle.workspace_hygiene import (
     check_and_remind_workspace_hygiene,
@@ -156,6 +162,7 @@ class AgentHost:
         self._machine = machine.name()
         self._wake: Callable[[int], object] | None = None
         self._stop: TurnScheduler | None = None
+        self._bg_sync: tuple[Callable[[], None], Callable[[], Awaitable[bool]]] | None = None
         self._owner = runtime_owner
         self._runtimes: OrderedDict[int, AgentRuntime] = OrderedDict()
         self._harness_registry = FileSessionRegistry(harness_sessions_dir(home=home))
@@ -318,6 +325,8 @@ class AgentHost:
                     self._evict,
                     now=self._cache_monotonic(),
                 )
+                if self._bg_sync is not None:
+                    self._bg_sync[0]()
                 await close_hosted_turn(
                     self._pool,
                     self._control_pool,
@@ -421,7 +430,7 @@ class AgentHost:
                 oom_score_adj=oom_score_adj,
             ),
             self._evict,
-            retire=self._sessions.retire,
+            retire=self._retire_runtime,
             policy=self._policy.cache,
             monotonic=self._cache_monotonic,
             incarnation=incarnation,
@@ -490,6 +499,12 @@ class AgentHost:
         if incarnation is not None:
             self._sessions.notify(incarnation, event, db=self._db, bus=self._bus)
 
+    def _retire_runtime(self, agent_id: int, runtime: AgentRuntime) -> None:
+        had_bg = holds_background_work(runtime)
+        self._sessions.retire(agent_id, runtime)
+        if had_bg and self._bg_sync is not None:
+            self._bg_sync[0]()
+
     def _evict(self) -> None:
         """Evict settled runtimes by idle age and least-recent use."""
         for agent_id, runtime in evict_runtimes(
@@ -503,7 +518,7 @@ class AgentHost:
                     agent_id=agent_id,
                     size=self._policy.cache.size,
                 )
-            self._sessions.retire(agent_id, runtime)
+            self._retire_runtime(agent_id, runtime)
 
     # meiva:note
     # How many cached runtimes the host is keeping warm only because their external CLI holds
@@ -515,6 +530,14 @@ class AgentHost:
             for agent_id, runtime in self._runtimes.items()
             if agent_id not in self._in_flight and holds_background_work(runtime)
         )
+
+    def harness_background_snapshot(self, *, now: float) -> dict[int, AgentHarnessBackground]:
+        return collect_harness_background(self._runtimes, now=now)
+
+    def bind_background_sync(
+        self, notify: Callable[[], None], sync_now: Callable[[], Awaitable[bool]]
+    ) -> None:
+        self._bg_sync = (notify, sync_now)
 
     async def last_active_at(self, agent_id: int) -> datetime | None:
         """Read the scheduler's actual LLM activity clock."""
@@ -563,11 +586,18 @@ class AgentHost:
         """Retire the cached runtime while preserving the checkpoint."""
         runtime = self._runtimes.pop(agent_id, None)
         if runtime is not None:
-            self._sessions.retire(agent_id, runtime)
+            self._retire_runtime(agent_id, runtime)
 
     async def retire_agent_runtime(self, agent_id: int) -> None:
-        self.drop_agent(agent_id)
-        await self._sessions.join(agent_id)
+        await retire_resident_runtime(
+            agent_id,
+            runtimes=self._runtimes,
+            sessions=self._sessions,
+            bg_sync=self._bg_sync,
+            bus=self._bus,
+            machine=self._machine,
+            now=self._policy.clock_factory().now().timestamp(),
+        )
 
     async def release(self, agent_id: int, body: ReleaseAgentRequest) -> ReleaseAgentResponse:
         await self.retire_agent_runtime(agent_id)
@@ -583,15 +613,7 @@ class AgentHost:
     async def _close_runtimes(self) -> None:
         runtimes = list(self._runtimes.items())
         self._runtimes.clear()
-        for agent_id, runtime in runtimes:
-            error = await self._sessions.close_resident(agent_id, runtime)
-            if error is not None:
-                logger.opt(exception=error).warning(
-                    "closing an external harness session failed during shutdown",
-                    event="harness_close_failed",
-                    agent_id=agent_id,
-                )
-        await self._sessions.aclose()
+        await close_resident_runtimes(self._sessions, self._bus, self._machine, runtimes)
 
     async def _timeline_drafts(
         self, incarnation: RuntimeIncarnation, resources: HostedTurnResources | None

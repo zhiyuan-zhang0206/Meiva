@@ -16,7 +16,7 @@ import {
 } from "./inspector-test-mock";
 
 const shell: BackgroundTask = {
-  task_id: "shell:5", kind: "shell", shell_session_id: 5, label: "Watch build", status: "running", inspectable: true,
+  task_id: "shell:5", kind: "shell", source: "platform", shell_session_id: 5, label: "Watch build", status: "running", inspectable: true,
 };
 
 beforeEach(async () => {
@@ -126,12 +126,12 @@ it("cancels an in-flight shell detail when the row is closed", async () => {
 
 it("lists active sub-agents without status dots and summarizes why each is active", async () => {
   const worker = {
-    id: 12, label: "Watch logs", status: "idling" as const, harness: "codex" as const,
+    id: 12, source: "platform" as const, label: "Watch logs", status: "idling" as const, harness: "codex" as const,
     last_active_at: "2026-11-30T08:58:00Z", active_shells_count: 2, active_schedules_count: 0, active_workers_count: 0,
   };
   getAgentInspectLive.mockResolvedValue(liveFixture({
     schedules: [{
-      id: 1, name: "Daily report", enabled: true, status: "scheduled", trigger_kind: "every",
+      id: 1, source: "platform", name: "Daily report", enabled: true, status: "scheduled", trigger_kind: "every",
       interval_seconds: 3600, owner_agent_id: 1, machine: "test-host",
     }],
     background_work: {
@@ -177,4 +177,111 @@ it("lists active sub-agents without status dots and summarizes why each is activ
     el.getAttribute("data-inspector-section"),
   )).toEqual(["schedules", "shells", "subagents"]);
   expect(getBackgroundTask).not.toHaveBeenCalled();
+});
+
+it("renders read-only harness background work alongside platform items across all three sections", async () => {
+  getAgentInspectLive.mockResolvedValue(liveFixture({
+    schedules: [
+      {
+        id: 10,
+        source: "platform",
+        name: "Platform cron",
+        enabled: true,
+        status: "scheduled",
+        trigger_kind: "cron",
+        cron_expr: "0 * * * *",
+        owner_agent_id: 1,
+        machine: "test-host",
+        next_launch_at: new Date(Date.now() + 600_000).toISOString(),
+      },
+      {
+        id: null,
+        external_id: "sched-1",
+        source: "harness",
+        harness: "antigravity",
+        name: "Poll CI in 5m",
+        enabled: true,
+        status: "scheduled",
+        trigger_kind: "at",
+        owner_agent_id: 1,
+        machine: "test-host",
+        next_launch_at: new Date(Date.now() + 300_000).toISOString(),
+      },
+    ],
+    background_work: {
+      shells_available: true,
+      tasks: [
+        shell,
+        {
+          task_id: "harness:task-7128",
+          kind: "shell",
+          source: "harness",
+          harness: "antigravity",
+          status: "running",
+          label: "pnpm test --watch",
+          started_at: new Date(Date.now() - 125_000).toISOString(),
+          inspectable: false,
+          shell_session_id: null,
+        },
+      ],
+      meiva_workers: [
+        {
+          id: 25,
+          source: "platform",
+          label: "Platform worker",
+          status: "running",
+          harness: "codex",
+          last_active_at: new Date(Date.now() - 60_000).toISOString(),
+          active_shells_count: 0,
+          active_schedules_count: 0,
+          active_workers_count: 0,
+        },
+        {
+          id: null,
+          external_id: "conv-abc",
+          source: "harness",
+          label: "Codebase Researcher",
+          status: "running",
+          harness: "antigravity",
+          started_at: new Date(Date.now() - 30_000).toISOString(),
+          last_active_at: new Date(Date.now() - 30_000).toISOString(),
+          active_shells_count: 0,
+          active_schedules_count: 0,
+          active_workers_count: 0,
+        },
+      ],
+    },
+  }));
+  render(<InspectorPanel agentId={1} />);
+
+  const shellsRegion = await screen.findByRole("region", { name: "Background Shells" });
+  expect(within(shellsRegion).getByText("2")).toBeTruthy();
+  expect(within(shellsRegion).getAllByRole("listitem")).toHaveLength(2);
+  expect(within(shellsRegion).getAllByRole("button")).toHaveLength(1);
+  expect(within(shellsRegion).getAllByRole("link")).toHaveLength(1);
+  const harnessCmdTitle = within(shellsRegion).getByText("pnpm test --watch");
+  expect(harnessCmdTitle.className).toContain("agent-title-working");
+  expect(harnessCmdTitle.closest("a")).toBeNull();
+  expect(harnessCmdTitle.closest("button")).toBeNull();
+  expect(within(shellsRegion).getByText("Shell · Antigravity")).toBeTruthy();
+
+  const workersRegion = screen.getByRole("region", { name: "Sub-Agents" });
+  expect(within(workersRegion).getByText("2")).toBeTruthy();
+  expect(within(workersRegion).getAllByRole("listitem")).toHaveLength(2);
+  expect(within(workersRegion).getAllByRole("link").map((link) => link.getAttribute("href")))
+    .toEqual(["/?agent_id=25"]);
+  const harnessWorkerTitle = within(workersRegion).getByText("Codebase Researcher");
+  expect(harnessWorkerTitle.className).toContain("agent-title-working");
+  expect(harnessWorkerTitle.closest("a")).toBeNull();
+  expect(within(workersRegion).getByText("Antigravity session")).toBeTruthy();
+
+  const schedulesRegion = screen.getByRole("region", { name: "Schedules" });
+  expect(within(schedulesRegion).getByText("2")).toBeTruthy();
+  expect(within(schedulesRegion).getAllByRole("listitem")).toHaveLength(2);
+  expect(within(schedulesRegion).getAllByRole("link").map((link) => link.getAttribute("href")))
+    .toEqual(["/control/schedules?schedule=10"]);
+  const harnessSchedTitle = within(schedulesRegion).getByText("Poll CI in 5m");
+  expect(harnessSchedTitle.closest("a")).toBeNull();
+  expect(within(schedulesRegion).getByTestId("schedule-source-harness").textContent).toBe("Antigravity");
+  expect(within(schedulesRegion).queryByTestId("schedule-scope-cluster")).toBeNull();
 });

@@ -45,7 +45,7 @@ class OpenCommands:
         ):
             return OpenCommands(rest)
         command = describe(as_text(item.get("command")) or "", limit=_COMMAND_LIMIT)
-        label = BackgroundItem(BackgroundKind.COMMAND, command or "command")
+        label = BackgroundItem(BackgroundKind.COMMAND, command or "command", item_id=item_id)
         return OpenCommands((*rest, (item_id, turn_name, label)))
 
     def turn_ended(self, turn_name: str | None, *, survived: bool) -> OpenCommands:
