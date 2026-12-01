@@ -13,23 +13,20 @@ from pathlib import Path
 
 import psycopg
 import pytest
-from langgraph.runtime import Runtime
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.claim.harness_turn import harness_turn_node
-from agent.graph.claim.tests.harness_support import (
-    FakeEngine,
-    config,
-    in_a_turn,
-    insert_row,
-    runtime,
-)
-from agent.graph.claim.tests.harness_support import (
-    hosted_resources as hosted_resources,
-)
 from agent.llm.errors import FatalLLMStreamError
 from agent.ownership.tests.ownership_support import agent_row
-from agent.state import AgentState
+from agent.runtime.external.tests.harness_support import (
+    FakeEngine,
+    in_a_turn,
+    insert_row,
+    run_turn,
+    runtime,
+)
+from agent.runtime.external.tests.harness_support import (
+    hosted_resources as hosted_resources,
+)
 from agent.turn.runloop import handle_fatal_llm_error
 from base.agents.context import HostedTurnResources
 from base.api_contracts.agent_contract import Harness
@@ -65,23 +62,19 @@ async def test_a_turn_with_no_record_file_names_the_session_and_where_it_looked_
         hosted_resources=hosted_resources,
         publisher=live_events.publisher,
     )
-    rt = Runtime(
-        context=replace(
-            base.context,
-            harness=Harness.CLAUDE_CODE,
-            meiva_home=tmp_path / "home",
-            environ={"HOME": str(tmp_path)},
-            db=Database.from_settings(gate=database_gate),
-            bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
-            agent=AgentSlices.resolve({"user_delivery_mode": "naive"}, default_reader=defaults()),
-        )
+    ctx = replace(
+        base,
+        harness=Harness.CLAUDE_CODE,
+        meiva_home=tmp_path / "home",
+        environ={"HOME": str(tmp_path)},
+        db=Database.from_settings(gate=database_gate),
+        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
+        agent=AgentSlices.resolve({"user_delivery_mode": "naive"}, default_reader=defaults()),
     )
 
     with pytest.raises(FatalLLMStreamError) as failed:
-        _ = await harness_turn_node(AgentState(), rt, config(agent_id))
-    _ = await handle_fatal_llm_error(
-        failed.value, rt.context, agent_id, planned_stop=False, circuit=None
-    )
+        _ = await run_turn(ctx, agent_id)
+    _ = await handle_fatal_llm_error(failed.value, ctx, agent_id, planned_stop=False, circuit=None)
 
     errors = [e for e in map(json.loads, await live_events.payloads()) if e.get("role") == "error"]
     [content] = [e["content"] for e in errors]
@@ -124,9 +117,8 @@ async def test_auth_failure_turn_completed_retires_bridge_and_preserves_error_de
         ]
     )
     rt = runtime(engine, ops_pool=aops_pool, hosted_resources=hosted_resources, agent_id=agent_id)
-    state = AgentState(harness_inputs=[{"key": "inbound-7", "prompt": "do it"}])
     with pytest.raises(FatalLLMStreamError) as failed:
-        await harness_turn_node(state, rt, config(agent_id))
+        _ = await run_turn(rt, agent_id, harness_inputs=({"key": "inbound-7", "prompt": "do it"},))
 
     assert "authentication_failed" in str(failed.value)
     assert auth_text in str(failed.value)
@@ -162,8 +154,7 @@ async def test_non_auth_turn_completed_failure_does_not_retire_bridge(
         ]
     )
     rt = runtime(engine, ops_pool=aops_pool, hosted_resources=hosted_resources, agent_id=agent_id)
-    state = AgentState(harness_inputs=[{"key": "inbound-7", "prompt": "do it"}])
     with pytest.raises(FatalLLMStreamError, match="error_during_execution"):
-        await harness_turn_node(state, rt, config(agent_id))
+        _ = await run_turn(rt, agent_id, harness_inputs=({"key": "inbound-7", "prompt": "do it"},))
 
     assert engine.retired == []

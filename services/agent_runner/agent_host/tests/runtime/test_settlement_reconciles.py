@@ -9,7 +9,6 @@ import pytest
 from agent.graph.claim.node import claim_will_idle
 from agent.llm.errors import FatalLLMStreamError
 from agent.state import AgentState
-from base.api_contracts.agent_contract import Harness
 from services.agent_runner.agent_host.tests.runtime.host_support import (
     AgentRows,
     Build,
@@ -49,7 +48,7 @@ class TestSettlementReconciles:
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
         return inbound, graph, stored
 
-    async def test_fatal_llm_stream_error_settlement_clears_harness_inputs_and_claim_idles(
+    async def test_fatal_llm_stream_error_settlement_halts_and_claim_idles(
         self, wired: Build, db_conn: psycopg.Connection
     ) -> None:
         inbound, graph, stored = await self._run_claiming(
@@ -60,17 +59,11 @@ class TestSettlementReconciles:
         assert stored.corpse_marked(1)
         assert graph.updates, "the abort was written into the checkpoint first"
         settled_update = graph.updates[-1]
-        assert settled_update["harness_inputs"] == []
         assert settled_update["halted"] is True
 
-        initial_state = AgentState(
-            harness_inputs=[{"key": "inbound-1", "prompt": "work"}],
-            halted=False,
-        )
-        assert claim_will_idle(initial_state, harness=Harness.CLAUDE_CODE) is False
+        initial_state = AgentState(halted=False)
         settled_state = initial_state.model_copy(update=settled_update)
-        assert settled_state.harness_inputs == []
-        assert claim_will_idle(settled_state, harness=Harness.CLAUDE_CODE) is True
+        assert claim_will_idle(settled_state) is True
 
     async def test_unclassified_crash_leaves_the_reconcile_to_the_next_admission(
         self, wired: Build, db_conn: psycopg.Connection

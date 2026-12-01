@@ -15,7 +15,6 @@ from agent.graph.node_log._plan import (
         ("llm", StallConfig(0.0), None),
         ("llm", StallConfig(-1.0), None),
         ("claim", StallConfig(12.0), None),
-        ("harness_turn", StallConfig(12.0), None),
         ("llm", StallConfig(12.0), StallProbe(task_dump_after_s=12.0, thread_dump_after_s=14.0)),
         ("exec", StallConfig(5.0), StallProbe(task_dump_after_s=5.0, thread_dump_after_s=7.0)),
         ("exec", StallConfig(5.0, 0.5), StallProbe(task_dump_after_s=5.0, thread_dump_after_s=5.5)),

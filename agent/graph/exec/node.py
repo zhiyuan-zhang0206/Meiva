@@ -64,6 +64,7 @@ from agent.execution.agent_traceback import format_full_traceback
 from agent.execution.protocol import ResultPayload
 from agent.graph._attach_drain import build_attach_message
 from agent.graph._attach_merge import merge_attachments
+from agent.graph._shared import require_native_harness
 from agent.graph.exec._notes import merge_exec_notes
 from agent.graph.interrupt import interrupt_halt, subscribe_interrupt
 from agent.graph.node_log import StallConfig, node_lifecycle
@@ -127,6 +128,7 @@ async def exec_node(
     process: ExecProcess,
 ) -> Command[ExecGoto]:
     """Run agent-written code in one disposable child process. See module docstring."""
+    require_native_harness(runtime.context.harness)
     event_publisher = runtime.context.event_publisher
     assert event_publisher is not None, "exec_node requires ctx.event_publisher"  # noqa: S101
     async with node_lifecycle(

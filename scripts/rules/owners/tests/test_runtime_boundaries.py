@@ -35,6 +35,12 @@ _TABLE = decisions.decision_table(allowances.parse(_POLICY)[0])
     [
         (_EXTERNAL + "harness_run.py", _HISTORY + "timeline.py", (), "ReadTimelineSink"),
         (
+            "agent/graph/claim/node.py",
+            _EXTERNAL + "session.py",
+            ("run_external_turn",),
+            "independent of external harness execution",
+        ),
+        (
             _EXTERNAL + "session.py",
             "agent/graph/__init__.py",
             ("build_graph",),

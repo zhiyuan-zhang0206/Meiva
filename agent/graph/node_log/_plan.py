@@ -28,10 +28,9 @@ class StallProbe:
 
 
 # meiva:note
-# The claim node parks in the idle wait for hours and the harness turn waits on an external
-# session, so arming the probe there would dump on every idle period. Nodes run one at a time,
-# so the one process-global timer the probe uses never collides.
-_PARKING_NODES = ("claim", "harness_turn")
+# The claim node parks in the idle wait for hours, so arming the probe there would dump on every
+# idle period. Nodes run one at a time, so the one process-global timer the probe uses never collides.
+_PARKING_NODES = ("claim",)
 
 
 # meiva:note

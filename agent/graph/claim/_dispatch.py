@@ -61,13 +61,11 @@ from base.agents.messages.termination_notice import (
     terminate_accepted_text,
     termination_message_of,
 )
-from base.api_contracts.agent_contract import Harness
 from base.deploy.lifecycle.host_exit_message import HOST_RESTART_SOURCE
 from base.events.live.projection import CompactionMode, CompactionStatus
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
 from base.packages.plugins.extensions import ExtensionRegistry
-from base.paths import workspace_dir
 
 from ._routing import ROUTING_KINDS, ClaimGoto, Routing
 
@@ -150,13 +148,6 @@ async def _handle_compact_summary(
     st: BatchState,
 ) -> None:
     """COMPACT_SUMMARY: agent-authored summary — used directly, no LLM run."""
-    if ctx.harness is not Harness.MEIVA:
-        logger.bind(agent_id=agent_id, harness=ctx.harness.value).warning(
-            "dropping compact_summary for external harness {harness!r}: "
-            "compaction is only supported on the native meiva harness",
-            harness=ctx.harness.value,
-        )
-        return
     _close_superseded_compact(ctx, agent_id, st)
     st.compact_payload = (item.content, MeivaMsgType.COMPACT_SUMMARY.value, None)
 
@@ -170,13 +161,6 @@ async def _handle_compact_request(
     item: ClaimedInbound,
     st: BatchState,
 ) -> None:
-    if ctx.harness is not Harness.MEIVA:
-        logger.bind(agent_id=agent_id, harness=ctx.harness.value).warning(
-            "dropping compact_request for external harness {harness!r}: "
-            "compaction is only supported on the native meiva harness",
-            harness=ctx.harness.value,
-        )
-        return
     assert ctx.llm is not None, "_handle_compact_request requires ctx.llm"  # noqa: S101
     if not conversation_messages(state.messages):
         logger.info(
@@ -429,14 +413,9 @@ async def _handle_fork(
     ctx: MeivaContext,
 ) -> None:
     now = ctx.require_clock().now()
-    workspace = (
-        None
-        if ctx.harness is Harness.MEIVA
-        else workspace_dir(agent_id, home=ctx.require_meiva_home())
-    )
     st.new_msgs.append(
         system_note_message(
-            content=fork_marker_text("", item.source, agent_id, workspace),
+            content=fork_marker_text("", item.source, agent_id, None),
             tag=NoteTag.LIFECYCLE_FORK,
             picked_up_at=now,
             created_at=now,

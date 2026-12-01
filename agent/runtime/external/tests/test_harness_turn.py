@@ -6,41 +6,39 @@ from dataclasses import replace
 
 import psycopg
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from langgraph.runtime import Runtime
+from langchain_core.messages import HumanMessage
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.claim.harness_render import pending_messages, render_messages
-from agent.graph.claim.harness_turn import harness_turn_node
-from agent.graph.claim.tests.claim_support import scalar, scalar_int, timeline_items
-from agent.graph.claim.tests.harness_support import (
+from agent.llm.errors import FatalLLMStreamError
+from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.control import ModelInterruptedError
+from agent.runtime.external.harness_activity import log_turn_usage
+from agent.runtime.external.harness_interrupt import interrupt_engine
+from agent.runtime.external.harness_render import render_messages
+from agent.runtime.external.lost_turn import report_lost_turn
+from agent.runtime.external.tests.harness_support import (
     FakeEngine,
     ProbeTimers,
     RuntimeFixture,
-    config,
     insert_row,
     read_recorded_items,
     row_status,
+    run_turn,
     runtime,
+    scalar,
+    scalar_int,
+    timeline_items,
     turn_events,
     wait_until,
     with_virtual_clock,
 )
-from agent.graph.claim.tests.harness_support import (
-    harness_runtime as harness_runtime,
-)
-from agent.graph.claim.tests.harness_support import hosted_resources as hosted_resources
-from agent.llm.errors import FatalLLMStreamError
-from agent.ownership.tests.ownership_support import agent_row
-from agent.runtime.external.harness_activity import log_turn_usage
-from agent.runtime.external.harness_interrupt import interrupt_engine
-from agent.runtime.external.lost_turn import report_lost_turn
-from agent.state import AgentState
+from agent.runtime.external.tests.harness_support import harness_runtime as harness_runtime
+from agent.runtime.external.tests.harness_support import hosted_resources as hosted_resources
 from base.agents.context import MeivaContext
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import format_tool_use
-from base.agents.tests.langgraph_views import command_update
+from base.agents.messages.inbound import InterruptReason
 from base.agents.tests.units import spawn_agent
 from base.api_contracts.agent_contract import Harness
 from base.cluster.machine import MachineIdentityReader
@@ -80,22 +78,6 @@ def _last_message_text(db: psycopg.Connection, agent_id: int) -> str | None:
     return value
 
 
-def inbound(text: str, inbound_id: int) -> HumanMessage:
-    return HumanMessage(
-        content=text,
-        additional_kwargs={"meiva_msg_type": "inbound", "meiva_inbound_id": inbound_id},
-    )
-
-
-def test_own_replies_are_never_pending() -> None:
-    messages = [
-        inbound("hello", 11),
-        AIMessage(content="hi"),
-        ToolMessage(content="out", tool_call_id="call_1"),
-    ]
-    assert [message.content for message in pending_messages(messages)] == ["hello"]
-
-
 def test_multimodal_content_renders_its_text_and_marks_the_rest() -> None:
     message = HumanMessage(
         content=[
@@ -112,17 +94,15 @@ async def test_a_turn_submits_the_pending_messages_and_commits_the_reply(
 ) -> None:
     agent_id = agent_row(db_conn)
     engine = FakeEngine(reply="MEIVA_DISPLAY_TO_USER\ndone")
-    state = AgentState(harness_inputs=[{"key": "inbound-7", "prompt": "do it"}])
-    command = await harness_turn_node(
-        state, harness_runtime(engine, agent_id=agent_id), config(agent_id)
+    result = await run_turn(
+        harness_runtime(engine, agent_id=agent_id),
+        agent_id,
+        harness_inputs=({"key": "inbound-7", "prompt": "do it"},),
     )
-    assert command.goto == "claim"
-    update = command_update(command)
     [(prompt, key)] = engine.submitted
     assert prompt == "do it"
     assert key == "inbound-7"
-    assert update["harness_inputs"] == []
-    assert update["halted"] is True
+    assert result.pending_inputs == []
 
 
 async def test_a_turn_with_nothing_pending_ends_without_calling_the_engine(
@@ -130,13 +110,9 @@ async def test_a_turn_with_nothing_pending_ends_without_calling_the_engine(
 ) -> None:
     agent_id = agent_row(db_conn)
     engine = FakeEngine()
-    state = AgentState()
-    command = await harness_turn_node(
-        state, harness_runtime(engine, agent_id=agent_id), config(agent_id)
-    )
-    assert command.goto == "claim"
+    result = await run_turn(harness_runtime(engine, agent_id=agent_id), agent_id)
     assert engine.submitted == []
-    assert command.update == {"halted": True, "harness_inputs": [], "harness_view": []}
+    assert result.pending_inputs == []
 
 
 async def test_a_turn_logs_usage_under_the_harness(
@@ -144,8 +120,11 @@ async def test_a_turn_logs_usage_under_the_harness(
 ) -> None:
     agent_id = agent_row(db_conn)
     engine = FakeEngine(usage=Usage(input_tokens=1200, output_tokens=34))
-    state = AgentState(harness_inputs=[{"key": "inbound-7", "prompt": "do it"}])
-    await harness_turn_node(state, harness_runtime(engine, agent_id=agent_id), config(agent_id))
+    _ = await run_turn(
+        harness_runtime(engine, agent_id=agent_id),
+        agent_id,
+        harness_inputs=({"key": "inbound-7", "prompt": "do it"},),
+    )
     usage = loguru_records.extras(event="llm_usage")
     assert len(usage) == 1
     extras = usage[0]
@@ -155,11 +134,6 @@ async def test_a_turn_logs_usage_under_the_harness(
     assert extras["usage_kind"] == "agent"
 
 
-# meiva:note
-# Usage accounting is best effort: the turn has already finished when it is logged, so
-# an unpriced bill must leave a hole in a row, never take the reply with it. The usage
-# here carries more cache reads than prompt tokens, which is exactly what `quote`
-# rejects — the shape a provider produces when the adapter misreports its fields.
 # meiva:link agent/graph/docs/harness-turn.md
 async def test_an_unpriceable_usage_keeps_the_reply_and_reports_the_gap(
     loguru_records: LogRecords, db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
@@ -169,13 +143,12 @@ async def test_an_unpriceable_usage_keeps_the_reply_and_reports_the_gap(
         reply="MEIVA_DISPLAY_TO_USER\ndone",
         usage=Usage(input_tokens=8, output_tokens=3, cache_read_input_tokens=99),
     )
-    state = AgentState(harness_inputs=[{"key": "inbound-7", "prompt": "do it"}])
-    command = await harness_turn_node(
-        state, harness_runtime(engine, agent_id=agent_id), config(agent_id)
+    result = await run_turn(
+        harness_runtime(engine, agent_id=agent_id),
+        agent_id,
+        harness_inputs=({"key": "inbound-7", "prompt": "do it"},),
     )
-    update = command_update(command)
-    assert update["harness_inputs"] == []
-    assert update["halted"] is True
+    assert result.pending_inputs == []
     warned = loguru_records.events("harness_usage_log_failed")
     assert len(warned) == 1
     assert warned[0]["extra"]["agent_id"] == agent_id
@@ -193,19 +166,15 @@ async def test_a_faulted_session_settles_the_turn_as_a_fatal_stream_abort(
         ) -> None:
             self.emit(TurnFaulted("t1", "cli died"))
 
-    state = AgentState(harness_inputs=[{"key": "inbound-7", "prompt": "do it"}])
     with pytest.raises(FatalLLMStreamError, match="antigravity harness turn aborted: cli died"):
-        await harness_turn_node(
-            state, harness_runtime(FaultingEngine(), agent_id=agent_id), config(agent_id)
+        _ = await run_turn(
+            harness_runtime(FaultingEngine(), agent_id=agent_id),
+            agent_id,
+            harness_inputs=({"key": "inbound-7", "prompt": "do it"},),
         )
     assert loguru_records.events("llm_usage") == [], "an aborted turn logs no usage"
 
 
-# meiva:note
-# A session that never started is not a crash: an agent whose provider CLI is missing
-# or whose submission was refused settles the turn with a reported abort and idles for
-# the next inbound, the same way a dead model stream does. Before this, the exception
-# escaped the node and cost the host a crash per wake.
 # meiva:link agent/graph/docs/harness-turn.md
 async def test_a_session_that_cannot_start_settles_the_turn_as_a_fatal_stream_abort(
     db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
@@ -218,10 +187,11 @@ async def test_a_session_that_cannot_start_settles_the_turn_as_a_fatal_stream_ab
         ) -> None:
             raise HarnessSetupError("antigravity session could not start: no sdk")
 
-    state = AgentState(harness_inputs=[{"key": "inbound-7", "prompt": "do it"}])
     with pytest.raises(FatalLLMStreamError, match="harness turn aborted"):
-        await harness_turn_node(
-            state, harness_runtime(UnstartableEngine(), agent_id=agent_id), config(agent_id)
+        _ = await run_turn(
+            harness_runtime(UnstartableEngine(), agent_id=agent_id),
+            agent_id,
+            harness_inputs=({"key": "inbound-7", "prompt": "do it"},),
         )
 
 
@@ -263,12 +233,6 @@ async def test_an_interrupt_that_raises_is_reported_not_raised(
     assert len(loguru_records.events("harness_interrupt_failed")) == 1
 
 
-# meiva:note
-# `meiva.agents.get_last_message()` reads `agents_meta.last_message_text`, which only the
-# native LLM node used to write — every harness agent therefore answered `None` for its
-# whole life while its transcript held the text (#5511, measured on codex / claude /
-# antigravity agents on 2026-10-21). The harness node now stamps it where the native one
-# does, so the reader needs no branch of its own.
 # meiva:link agent/graph/docs/harness-turn.md
 async def test_a_completed_turn_stamps_the_reply_as_the_last_message(
     redis_url: str,
@@ -287,10 +251,10 @@ async def test_a_completed_turn_stamps_the_reply_as_the_last_message(
         machine=machine_identity,
     )
     engine = FakeEngine(reply="MEIVA_DISPLAY_TO_USER\nthe answer")
-    await harness_turn_node(
-        AgentState(harness_inputs=[{"key": "inbound-7", "prompt": "do it"}]),
+    _ = await run_turn(
         harness_runtime(engine, agent_id=agent_id),
-        config(agent_id),
+        agent_id,
+        harness_inputs=({"key": "inbound-7", "prompt": "do it"},),
     )
     assert _last_message_text(db_conn, agent_id) == "the answer"
 
@@ -328,10 +292,11 @@ async def test_tool_activity_is_visible_before_completion_and_survives_abort(
                 TurnFaulted("t1", "provider disconnected"),
             )
 
-    state = AgentState(harness_inputs=[{"key": "inbound-7", "prompt": "list files"}])
     with pytest.raises(FatalLLMStreamError, match="provider disconnected"):
-        await harness_turn_node(
-            state, harness_runtime(FaultingEngine(), agent_id=agent_id), config(agent_id)
+        _ = await run_turn(
+            harness_runtime(FaultingEngine(), agent_id=agent_id),
+            agent_id,
+            harness_inputs=({"key": "inbound-7", "prompt": "list files"},),
         )
     result = await load()
     assert [item.payload for item in result] == ["ls", "README"]
@@ -356,13 +321,12 @@ async def test_intra_turn_events_project_to_live_sse_and_committed_messages(
             TextDelta(turn_id="t1", text="MEIVA_DISPLAY_TO_USER\nall done"),
         ),
     )
-    state = AgentState(harness_inputs=[{"key": "inbound-7", "prompt": "list files"}])
-    command = await harness_turn_node(
-        state,
+    result = await run_turn(
         harness_runtime(engine, publisher=live_events.publisher, agent_id=agent_id),
-        config(agent_id),
+        agent_id,
+        harness_inputs=({"key": "inbound-7", "prompt": "list files"},),
     )
-    assert command.update == {"halted": True, "harness_inputs": [], "harness_view": []}
+    assert result.pending_inputs == []
     events = await live_events.object_events()
     assert events[-1]["role"] == "llm_done"
     latest = timeline_items(events)
@@ -393,13 +357,12 @@ async def test_consecutive_assistant_text_blocks_project_to_distinct_ai_messages
             AssistantText(turn_id="t1", text="MEIVA_DISPLAY_TO_USER\nSecond message"),
         ),
     )
-    state = AgentState(harness_inputs=[{"key": "inbound-7", "prompt": "two steps"}])
-    command = await harness_turn_node(
-        state,
+    result = await run_turn(
         harness_runtime(engine, publisher=live_events.publisher, agent_id=agent_id),
-        config(agent_id),
+        agent_id,
+        harness_inputs=({"key": "inbound-7", "prompt": "two steps"},),
     )
-    assert command.update == {"halted": True, "harness_inputs": [], "harness_view": []}
+    assert result.pending_inputs == []
     events = await live_events.object_events()
     latest = timeline_items(events)
     assert [(item["payload"], item["user_facing"]) for item in latest.values()] == [
@@ -431,7 +394,7 @@ async def test_multi_step_turn_logs_each_step_usage_and_calls(
     loguru_records: LogRecords,
 ) -> None:
     engine = FakeEngine()
-    ctx = runtime(engine).context
+    ctx = runtime(engine)
     turn = HarnessTurn(
         turn_id="t1",
         text="done",
@@ -473,7 +436,7 @@ async def test_multi_step_turn_logs_each_step_usage_and_calls(
 async def test_harness_turn_prices_gemini_4_and_fable_5_2_cli_selectors(
     raw_model: str, expected_model: str, loguru_records: LogRecords
 ) -> None:
-    ctx = runtime(FakeEngine()).context
+    ctx = runtime(FakeEngine())
     turn = HarnessTurn(
         turn_id="t1",
         text="done",
@@ -495,7 +458,7 @@ async def test_harness_turn_prices_gemini_4_and_fable_5_2_cli_selectors(
 async def test_unpriced_multi_step_turn_warns_once_while_recording_every_step(
     loguru_records: LogRecords,
 ) -> None:
-    ctx = runtime(FakeEngine()).context
+    ctx = runtime(FakeEngine())
     turn = HarnessTurn(
         turn_id="t1",
         text="done",
@@ -536,13 +499,12 @@ async def test_harness_turn_projects_recorded_reasoning_tools_and_reply(
             AssistantText(turn_id="t1", text="MEIVA_DISPLAY_TO_USER\nFinal answer"),
         )
     )
-    state = AgentState(harness_inputs=[{"key": "inbound-9", "prompt": "run it"}])
-    command = await harness_turn_node(
-        state,
+    result = await run_turn(
         harness_runtime(engine, publisher=live_events.publisher, agent_id=agent_id),
-        config(agent_id),
+        agent_id,
+        harness_inputs=({"key": "inbound-9", "prompt": "run it"},),
     )
-    assert command.update == {"halted": True, "harness_inputs": [], "harness_view": []}
+    assert result.pending_inputs == []
     events = await live_events.object_events()
     latest = timeline_items(events)
     assert [(item["kind"], item["payload"]) for item in latest.values()] == [
@@ -558,8 +520,6 @@ async def test_terminate_interrupt_preserves_projected_tool_call_messages(
     db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
 ) -> None:
     agent_id = agent_row(db_conn)
-    from agent.graph.interrupt import ModelInterruptedError
-    from base.agents.messages.inbound import InterruptReason
 
     class SelfTerminatingEngine(FakeEngine):
         async def deliver(
@@ -578,14 +538,16 @@ async def test_terminate_interrupt_preserves_projected_tool_call_messages(
             raise ModelInterruptedError(InterruptReason.SYSTEM)
 
     engine = SelfTerminatingEngine()
-    state = AgentState(harness_inputs=[{"key": "window-4", "prompt": "[Heartbeat]: check in"}])
-    command = await harness_turn_node(
-        state, harness_runtime(engine, agent_id=agent_id), config(agent_id)
+    result = await run_turn(
+        harness_runtime(engine, agent_id=agent_id),
+        agent_id,
+        harness_inputs=({"key": "window-4", "prompt": "[Heartbeat]: check in"},),
     )
     [(prompt, key)] = engine.submitted
     assert prompt == "[Heartbeat]: check in"
     assert key == "window-4"
-    assert command_update(command) == {"halted": True, "harness_inputs": [], "harness_view": []}
+    assert result.pending_inputs == []
+    assert result.interrupted is InterruptReason.SYSTEM
 
 
 def test_report_lost_turn_logs_turn_fault_lost_inbound(loguru_records: LogRecords) -> None:
@@ -600,16 +562,10 @@ def test_report_lost_turn_logs_turn_fault_lost_inbound(loguru_records: LogRecord
     assert extra["reason"] == "RuntimeError: boom"
 
 
-# meiva:note
-# The call that never ends: the agent asked to terminate, and the CLI's own model request cannot finish
-# (agent 7600, 2026-11-11, three hours of provider retries). Its own terminate is read by the foreground's
-# lifecycle watcher once the grace has passed, so the invocation returns to claim, which takes the terminate
-# (the host's exit then closes the session). The row is aged instead of waiting out the grace.
 # meiva:link agent/graph/docs/turn-interrupts.md
 async def test_an_own_terminate_ends_an_invocation_whose_turn_cannot_finish(
     db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
 ) -> None:
-
     def insert(kind: str, source: str) -> int:
         row = db_conn.execute(
             "INSERT INTO inbound_messages (agent_id, content, kind, source) VALUES (%s, '', %s, %s) RETURNING id",
@@ -621,9 +577,9 @@ async def test_an_own_terminate_ends_an_invocation_whose_turn_cannot_finish(
     agent_id = agent_row(db_conn)
     key = f"inbound-{insert('chat', 'user')}"
     engine = FakeEngine(script=lambda _inputs: [])
-    rt = harness_runtime(engine, agent_id=agent_id)
+    ctx = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+        node = tasks.create_task(run_turn(ctx, agent_id))
         while not engine.delivered:
             await asyncio.sleep(0.02)
         engine.emit(TurnStarted("t1", TurnOrigin.INPUT, (key,), 1), InputInContext(key, "t1", 1))
@@ -633,13 +589,12 @@ async def test_an_own_terminate_ends_an_invocation_whose_turn_cannot_finish(
             (terminate,),
         )
         db_conn.commit()
-        command = await node
-    assert command.goto == "claim"
-    assert command_update(command)["halted"] is True
+        result = await node
+    assert result.interrupted is InterruptReason.SYSTEM
     row = db_conn.execute(
         "SELECT status FROM inbound_messages WHERE id=%s", (terminate,)
     ).fetchone()
-    assert row == ("pending",), "claim dispatches the terminate next"
+    assert row == ("pending",), "driver dispatches the terminate next"
 
 
 async def test_after_the_cli_compacted_the_next_input_carries_the_open_questions(
@@ -663,19 +618,20 @@ async def test_after_the_cli_compacted_the_next_input_carries_the_open_questions
     ).fetchone()
     assert question is not None
     db_conn.commit()
-    state = AgentState(harness_inputs=[{"key": "inbound-7", "prompt": "do it"}])
 
     async def notes(compacted: bool) -> list[str]:
         engine = FakeEngine(reply="MEIVA_DISPLAY_TO_USER\ndone")
         engine.context_compacted = compacted
         base = harness_runtime(engine, agent_id=agent)
-        workspace = base.context.require_meiva_home() / "workspaces" / str(agent)
+        workspace = base.require_meiva_home() / "workspaces" / str(agent)
         workspace.mkdir(parents=True, exist_ok=True)
-        (workspace / "ongoing.md").write_text("## Waiting\n- The database choice")
-        context = replace(
-            base.context, db=Database.from_settings(gate=database_gate), bus=event_bus
+        _ = (workspace / "ongoing.md").write_text("## Waiting\n- The database choice")
+        context = replace(base, db=Database.from_settings(gate=database_gate), bus=event_bus)
+        _ = await run_turn(
+            context,
+            agent,
+            harness_inputs=({"key": "inbound-7", "prompt": "do it"},),
         )
-        await harness_turn_node(state, Runtime(context=context), config(agent))
         return engine.compaction_notes
 
     [note] = await notes(True)
@@ -685,9 +641,6 @@ async def test_after_the_cli_compacted_the_next_input_carries_the_open_questions
     assert await notes(False) == [""]
 
 
-# meiva:note
-# A wake's pre-turn hook note and the person's message reach the harness as one input, so its first
-# model request already holds the message; the compaction question list stays a prefix apart.
 # meiva:link agent/graph/docs/harness-turn.md
 _HOOK_NOTE = "Skill recommendation: read the `inspect-a-trace` skill."
 
@@ -726,10 +679,8 @@ async def test_a_wake_after_a_compaction_carries_the_questions_and_the_hook_note
         "prompt": _HOOK_NOTE,
     }
     base = harness_runtime(engine, agent_id=agent)
-    context = replace(base.context, db=Database.from_settings(gate=database_gate), bus=event_bus)
-    _ = await harness_turn_node(
-        AgentState(harness_inputs=[note]), Runtime(context=context), config(agent)
-    )
+    context = replace(base, db=Database.from_settings(gate=database_gate), bus=event_bus)
+    _ = await run_turn(context, agent, harness_inputs=(note,))
     [batch] = engine.delivered
     assert [item.key for item in batch] == [f"inbound-{row}"], "one input for the wake"
     assert batch[0].text.endswith(f"\n\n{_HOOK_NOTE}")
@@ -762,8 +713,8 @@ async def test_multi_step_turn_eof_after_intermediate_text_raises_fatal_abort(
     engine = FakeEngine(script=lambda inputs: turn_events(inputs, *tail))
     engine.parent_idle = mode in {"idle_without_work", "confirmed_work_crash"}
     engine.background_waiting = mode == "confirmed_work_crash"
-    rt = with_virtual_clock(harness_runtime(engine, agent_id=agent_id), timers)
-    task = asyncio.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+    ctx = with_virtual_clock(harness_runtime(engine, agent_id=agent_id), timers)
+    task = asyncio.create_task(run_turn(ctx, agent_id))
     async with asyncio.timeout(10):
         await engine.wait_deliveries(1)
         await wait_until(lambda: row_status(db_conn, chat_id) == "done", "input in context")
@@ -778,4 +729,4 @@ async def test_multi_step_turn_eof_after_intermediate_text_raises_fatal_abort(
             engine.emit(SessionFailed("cli process OOM killed"))
             expected = "cli process OOM killed"
         with pytest.raises(FatalLLMStreamError, match=expected):
-            await task
+            _ = await task

@@ -7,9 +7,9 @@ pump, including events that start a Host wake with an empty inbox. Native graph 
 construction happens at the first Native turn.
 
 The shared foreground loop and read notifications live under `agent/runtime/external/`.
-The historical graph entry wraps that loop for standalone graph callers during the
-compatibility window. The hosted external path uses the durable inbox and provider
-records for recovery. Existing graph checkpoints remain available through historical readers.
+External harnesses never enter the native LangGraph graph (`agent/graph/`). The hosted
+external path uses the durable inbox and provider records for recovery. Existing historical
+graph checkpoints remain readable through historical readers.
 
 ## Turn boundaries
 
@@ -100,9 +100,7 @@ in `FileSessionRegistry`.
   abort; the next inbound opens a fresh resumed session from the registry. Only a
   failure that names this turn ends it, and a session failure ends it as a closed
   session rather than as this turn's verdict
-  ([attribution](../../../base/lm/harness/docs/attribution.md)). Settled turn aborts
-  clear `harness_inputs` alongside setting `halted=True`, so an aborted harness
-  turn leaves no stale synthetic input in the checkpoint.
+  ([attribution](../../../base/lm/harness/docs/attribution.md)).
 - A non-empty notice a harness reports after its turn becomes a
   `system:harness` inbound (`base/agents/inbox/harness_notice.py`), so
   the agent wakes on it through this same path.

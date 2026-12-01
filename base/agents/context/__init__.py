@@ -366,8 +366,9 @@ class MeivaContext:
     # meiva:note
     # Which turn engine this run executes on. A context that names none runs the built-in
     # loop: the eval driver, the exec child and every test build one without saying so, and
-    # the built-in loop is what they run. `harness_turn` and claim route on this value, and
-    # a harness switch drops the old runtime before the new one starts, so one row never runs two engines.
+    # the built-in loop is what they run. `AgentHost` routes on this value (`drive_external` vs
+    # the native LangGraph graph), and a harness switch drops the old runtime before the new
+    # one starts, so one row never runs two engines.
     # meiva:link base/agents/docs/harness/harness.md
     harness: Harness = Harness.MEIVA
 

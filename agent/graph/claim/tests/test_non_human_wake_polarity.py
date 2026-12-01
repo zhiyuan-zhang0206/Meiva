@@ -266,65 +266,6 @@ async def test_settle_claimed_batch_appends_recency_reminder_only_on_fresh_non_h
     assert read_meiva_kwargs(human_msgs[0]).get("meiva_note_tag") is None
 
 
-async def test_external_harness_non_human_wake_names_its_synthetic_input_after_the_newest_row(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    from dataclasses import replace
-
-    from base.api_contracts.agent_contract import Harness
-
-    del redis_url, db_conn
-    tid = spawn_agent(
-        harness="claude_code",
-        config={"llm_model": "claude-sonnet-5-5", "reasoning_effort": "high"},
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    runtime = make_runtime(ops_pool=aops_pool, database_gate=database_gate)
-    ext_ctx = replace(runtime.context, harness=Harness.CLAUDE_CODE)
-    cmd = await settle_claimed_batch(
-        ext_ctx,
-        AgentState(messages=[SystemMessage(content="handoff")], halted=True),
-        tid,
-        [ClaimedInbound(id=601, agent_id=tid, content="done", kind="chat", source="watcher:4")],
-    )
-    update = cast(dict[str, object], cmd.update)
-    assert update.get("non_human_wake") is True
-    [pending] = cast(list[dict[str, str]], update["harness_inputs"])
-    assert pending["key"] == "control-601"
-    assert "Non-human wake." not in pending["prompt"]
-    assert "MEIVA_DISPLAY_TO_USER" not in pending["prompt"]
-
-    restart = await settle_claimed_batch(
-        ext_ctx,
-        AgentState(halted=True),
-        tid,
-        [
-            ClaimedInbound(
-                id=602,
-                agent_id=tid,
-                content="Continue after restart.",
-                kind="system_note",
-                source="user",
-                payload={"note_tag": "lifecycle_restart"},
-            )
-        ],
-    )
-    restart_update = cast(dict[str, object], restart.update)
-    [restart_pending] = cast(list[dict[str, str]], restart_update["harness_inputs"])
-    assert restart_pending["prompt"].startswith("<system_note>\n")
-    assert restart_pending["prompt"].endswith("Continue after restart.\n</system_note>")
-
-
 def test_record_projector_propagates_non_human_wake() -> None:
     projector = RecordProjector(
         policy=ReplyPolicy(explicit_visibility=False, delivery_mode=None),

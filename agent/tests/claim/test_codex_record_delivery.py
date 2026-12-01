@@ -1,5 +1,5 @@
 # meiva:note
-# A Codex turn through `harness_turn_node` with the rollout as the one source of its timeline: the fake CLI writes the
+# A Codex turn through `run_external_turn` with the rollout as the one source of its timeline: the fake CLI writes the
 # rows Codex writes for a turn (its own `clientUserMessageId` on the input, one `AgentMessage` per reply), and what the
 # page, the user and the inbox get comes from reading them. Nothing is written to the stored timeline; a reply is
 # delivered once under the CLI's own message id however often it is read; the first sink after the switch from the
@@ -16,22 +16,19 @@ from pathlib import Path
 
 import psycopg
 import pytest
-from langgraph.runtime import Runtime
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.claim.harness_turn import harness_turn_node
-from agent.graph.claim.tests.harness_support import (
+from agent.llm.errors import FatalLLMStreamError
+from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.tests.harness_support import (
     FakeEngine,
     Script,
-    config,
     in_a_turn,
     insert_row,
     row_status,
+    run_turn,
     runtime,
 )
-from agent.llm.errors import FatalLLMStreamError
-from agent.ownership.tests.ownership_support import agent_row
-from agent.state import AgentState
 from base.agents.context import HostedTurnResources, MeivaContext
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS
@@ -130,18 +127,16 @@ def _wired(
     resources: HostedTurnResources,
     gate: ProcessDbGate,
     live: LiveEvents,
-) -> Runtime[MeivaContext]:
+) -> MeivaContext:
     base = runtime(engine, ops_pool=pool, hosted_resources=resources, publisher=live.publisher)
-    return Runtime(
-        context=replace(
-            base.context,
-            harness=Harness.CODEX,
-            meiva_home=tmp_path / "home",
-            environ={"HOME": str(tmp_path), "CODEX_HOME": str(tmp_path / "codex")},
-            db=Database.from_settings(gate=gate),
-            bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
-            agent=AgentSlices.resolve({"user_delivery_mode": "naive"}, default_reader=defaults()),
-        )
+    return replace(
+        base,
+        harness=Harness.CODEX,
+        meiva_home=tmp_path / "home",
+        environ={"HOME": str(tmp_path), "CODEX_HOME": str(tmp_path / "codex")},
+        db=Database.from_settings(gate=gate),
+        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
+        agent=AgentSlices.resolve({"user_delivery_mode": "naive"}, default_reader=defaults()),
     )
 
 
@@ -183,9 +178,8 @@ async def test_a_codex_turn_reaches_the_page_the_user_and_the_inbox_through_the_
     cli = RecordingCodex(tmp_path / "codex" / DAY / ROLLOUT)
     rt = _wired(tmp_path, _engine(cli), aops_pool, hosted_resources, database_gate, live_events)
 
-    command = await harness_turn_node(AgentState(), rt, config(agent_id))
+    _ = await run_turn(rt, agent_id)
 
-    assert command.goto == "claim"
     assert row_status(db_conn, row) == "done", "the input is settled without a timeline write"
     _assert_page_saw_the_message(
         [json.loads(payload) for payload in await live_events.payloads()], row
@@ -194,7 +188,7 @@ async def test_a_codex_turn_reaches_the_page_the_user_and_the_inbox_through_the_
     assert len(published) == 1 and published[0][1] == REPLY
     assert published[0][0] == "harness:codex:msg_1"
     again = _wired(tmp_path, _engine(), aops_pool, hosted_resources, database_gate, live_events)
-    _ = await harness_turn_node(AgentState(), again, config(agent_id))
+    _ = await run_turn(again, agent_id)
     assert _publications(db_conn, agent_id) == published, "a restart delivers nothing twice"
 
 
@@ -219,7 +213,7 @@ async def test_the_switch_from_the_old_keys_does_not_resend_and_what_follows_is_
 
     def run(engine: FakeEngine):
         rt = _wired(tmp_path, engine, aops_pool, hosted_resources, database_gate, live_events)
-        return harness_turn_node(AgentState(), rt, config(agent_id))
+        return run_turn(rt, agent_id)
 
     _ = await run(_engine())
     assert _publications(db_conn, agent_id) == old, "the reply the old keys delivered is not resent"
@@ -253,7 +247,7 @@ async def test_a_turn_with_no_rollout_to_show_for_it_fails_and_names_where_it_lo
     rt = _wired(tmp_path, _engine(unseen), aops_pool, hosted_resources, database_gate, live_events)
 
     with pytest.raises(FatalLLMStreamError) as failed:
-        _ = await harness_turn_node(AgentState(), rt, config(agent_id))
+        _ = await run_turn(rt, agent_id)
 
     assert SESSION in str(failed.value) and str(tmp_path / "codex" / "sessions") in str(
         failed.value
@@ -281,7 +275,7 @@ async def test_a_rollout_in_a_form_the_reader_does_not_read_fails_the_turn_and_i
     rt = _wired(tmp_path, _engine(unseen), aops_pool, hosted_resources, database_gate, live_events)
 
     with pytest.raises(FatalLLMStreamError):
-        _ = await harness_turn_node(AgentState(), rt, config(agent_id))
+        _ = await run_turn(rt, agent_id)
 
     (event,) = loguru_records.events("harness_record_unreadable")
     assert event["extra"]["name"] == packed.name and event["extra"]["session_id"] == SESSION
@@ -330,16 +324,16 @@ async def test_antigravity_input_matching_and_conversation_publications_are_idem
         cli.write(inputs[0].key)
         return in_a_turn([item.key for item in inputs], REPLY)
 
-    def rt(engine: FakeEngine) -> Runtime[MeivaContext]:
+    def rt(engine: FakeEngine) -> MeivaContext:
         wired = _wired(tmp_path, engine, aops_pool, hosted_resources, database_gate, live_events)
-        return Runtime(context=replace(wired.context, harness=Harness.ANTIGRAVITY))
+        return replace(wired, harness=Harness.ANTIGRAVITY)
 
-    await harness_turn_node(AgentState(), rt(_engine(record)), config(agent_id))
+    _ = await run_turn(rt(_engine(record)), agent_id)
     assert row_status(db_conn, row_id) == "done"
     first = _publications(db_conn, agent_id)
     assert len(first) == 1 and first[0][0].startswith(f"harness:antigravity:{SESSION}:")
     _assert_page_saw_the_message([json.loads(p) for p in await live_events.payloads()], row_id)
-    await harness_turn_node(AgentState(), rt(_engine()), config(agent_id))
+    _ = await run_turn(rt(_engine()), agent_id)
     assert _publications(db_conn, agent_id) == first
 
 
@@ -375,8 +369,8 @@ async def test_finish_waits_for_a_record_written_after_the_cli_completed_signal(
         return in_a_turn([item.key for item in inputs], REPLY)
 
     rt = _wired(tmp_path, _engine(delayed), aops_pool, hosted_resources, database_gate, live_events)
-    rt = Runtime(context=replace(rt.context, harness=harness))
-    await harness_turn_node(AgentState(), rt, config(agent_id))
+    rt = replace(rt, harness=harness)
+    _ = await run_turn(rt, agent_id)
     rows = _publications(db_conn, agent_id)
     assert len(rows) == 1 and rows[0][1] == REPLY
     if harness is Harness.CODEX:
@@ -405,8 +399,7 @@ async def test_codex_fork_publishes_child_first_turn_reply(
     cli = RecordingCodex(tmp_path / "codex" / DAY / ROLLOUT)
     rt = _wired(tmp_path, _engine(cli), aops_pool, hosted_resources, database_gate, live_events)
 
-    command = await harness_turn_node(AgentState(), rt, config(child_id))
+    _ = await run_turn(rt, child_id)
 
-    assert command.goto == "claim"
     assert row_status(db_conn, row) == "done"
     assert _publications(db_conn, child_id) == [("harness:codex:msg_1", REPLY)]

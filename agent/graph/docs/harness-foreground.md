@@ -14,7 +14,7 @@ are returned to the queue to wait.
 One wake's batch is one input, one harness turn, made of blocks: a text block for each synthetic input first (a
 restart or resume note, a context reset, a continuation), then a text block for each row in queue order with the row's
 images right behind it, then a text block for each pre-turn hook note, under the key of the first row that is not passive; the other rows are `Handed.carried` and settle, are returned or are lost together with the one acknowledgement; the synthetic inputs ride in it, and a refused or lost input is handed over again with them (a delivery the session could not
-take leaves them in the checkpoint's `harness_inputs`, so the next invocation carries them too). Handing them over
+take returns them in `ExternalTurnResult.pending_inputs`, so the next external turn carries them too). Handing them over
 one by one made the first input open the turn alone (a passive note, a hook note) and the person's message run as
 a turn of its own about a second later. A wake with no row text (a restart note and a hook note, say) is one
 input the same way: its synthetic inputs are merged in the same order under the first one's key, and a refused or lost one
@@ -33,8 +33,8 @@ changes nothing visible. A turn ending settles nothing: only ACK 2, a refusal (`
 (`InputLost`) does. A refused or lost row returns to `pending` with no claim time, so it keeps its original
 position and is handed over again before anything newer, with the same key and in the same order. That
 requeue is also a run boundary: the current invocation waits for its foreground turn to end and for a short
-backoff, then exits without reserving the row again. Its checkpoint retains synthetic inputs that rode with
-the row. The next `harness_turn` invocation makes the next delivery attempt, so a harness that refuses input
+backoff, then exits without reserving the row again. `ExternalTurnResult.pending_inputs` retains synthetic inputs that rode with
+the row. The next `run_external_turn` invocation makes the next delivery attempt, so a harness that refuses input
 at a turn boundary is asked once per run rather than in an in-process loop. Settlement is per input (a wake's rows are one input): a delivery of several
 inputs may be partly in context and partly returned.
 
@@ -56,7 +56,7 @@ Images of a message go to the harness as images (`HarnessInput.images`, built fr
 per-CLI delivery are in [harness delivery](../../../base/lm/harness/docs/delivery.md).
 
 Inputs without an inbox row (a restart or resurrect note, a fork marker, a continuation after a context
-reset, pre-turn hook notes, a visibility or delivery correction) are synthetic inputs in `harness_inputs`.
+reset, pre-turn hook notes, a visibility or delivery correction) are synthetic inputs in `ForegroundInput.harness_inputs`.
 Each has a stable key and goes through the same `deliver()`. A fork's
 first input is appended to the inherited conversation and never repeats the handoff.
 
@@ -161,8 +161,7 @@ is not detected; the facts above are the whole protection, and no process regist
 A harness turn that runs out of quota or stalls halts the agent. The foreground
 watchdog measures `harness_turn_stall_seconds` (default 900 seconds) from the last
 harness event or input handover. Events being written or waiting to be read count
-as progress. The external foreground driver owns this deadline because the host's progress
-tick measures host custody and `harness_turn` is exempt from the node stall probe.
+as progress. The external foreground driver owns this deadline independently of the native graph's node stall probe.
 
 The live adapter can suspend the stall clock when every open turn has delivered
 an `AssistantText` reply and the foreground planner is idle

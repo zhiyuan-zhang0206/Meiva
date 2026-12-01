@@ -1,0 +1,388 @@
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Mapping, Sequence
+from dataclasses import replace
+from pathlib import Path
+
+import psycopg
+import pytest
+from psycopg_pool import AsyncConnectionPool
+
+from agent.ownership.tests.ownership_support import admit_owner, agent_row
+from agent.runtime.external.tests.harness_support import (
+    FakeEngine,
+    RuntimeFixture,
+    completed,
+    in_a_turn,
+    insert_row,
+    read_recorded_items,
+    rejecting,
+    row_status,
+    silent_engine,
+    wait_until,
+)
+from agent.runtime.external.tests.harness_support import (
+    harness_runtime as harness_runtime,
+)
+from agent.runtime.external.tests.harness_support import (
+    hosted_resources as hosted_resources,
+)
+from base import paths
+from base.agents.context import MeivaContext
+from base.agents.model.birth_config import (
+    EXTERNAL_PREPARATION_BIRTH_VERSION,
+    EXTERNAL_PREPARATION_BIRTH_VERSION_KEY,
+)
+from base.api_contracts.agent_contract import Harness
+from base.clock import Clock
+from base.cluster.machine import MachineIdentityReader
+from base.cluster.machine.tests.identity import machine_identity as machine_identity
+from base.config.tests.configuration import defaults
+from base.db.code_version_gate import ProcessDbGate
+from base.host.env.agent_slices import AgentSlices
+from base.lm.harness import (
+    AssistantText,
+    BridgeEvent,
+    HarnessBridge,
+    HarnessCause,
+    HarnessInput,
+    InputInContext,
+    Reconciliation,
+    SessionStarted,
+    TurnOrigin,
+    TurnStarted,
+)
+from base.lm.harness.handoff import instructions_path
+from base.lm.harness.tests.roots import bridge_root_values
+from base.packages.plugins.extensions import ExtensionRegistry, PluginContributions
+from services.agent_runner.agent_host import TurnOutcome
+from services.agent_runner.agent_host.lifecycle.external_driver import drive_external
+
+_REPLY = "MEIVA_DISPLAY_TO_USER\nthe timer fired"
+
+
+def _own_turn(turn_id: str, cause: HarnessCause, reply: str = _REPLY) -> list[BridgeEvent]:
+    return [
+        TurnStarted(turn_id, TurnOrigin.HARNESS, (), 1, cause=cause),
+        AssistantText(turn_id, reply),
+        completed(turn_id, reply),
+    ]
+
+
+async def _timeline(pool: AsyncConnectionPool, agent_id: int) -> list[tuple[str, str]]:
+    async with pool.connection() as conn:
+        items = await read_recorded_items(conn, agent_id)
+    return [(item.kind, str(item.payload)) for item in items]
+
+
+def _external_agent(conn: psycopg.Connection, harness: str = "antigravity") -> int:
+    agent_id = agent_row(conn)
+    _ = conn.execute(
+        "UPDATE agents_meta "
+        "SET harness=%s, birth_config=jsonb_build_object(%s::text, %s::integer) "
+        "WHERE id=%s",
+        (
+            harness,
+            EXTERNAL_PREPARATION_BIRTH_VERSION_KEY,
+            EXTERNAL_PREPARATION_BIRTH_VERSION,
+            agent_id,
+        ),
+    )
+    _ = conn.execute(
+        "INSERT INTO agent_harness_epochs (agent_id, seq, harness, switched_by) "
+        "VALUES (%s, 0, %s, 'birth') "
+        "ON CONFLICT (agent_id, seq) DO UPDATE SET harness=EXCLUDED.harness",
+        (agent_id, harness),
+    )
+    conn.commit()
+    return agent_id
+
+
+async def _drive(
+    ctx: MeivaContext,
+    agent_id: int,
+    pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+) -> TurnOutcome:
+    owner = ctx.original_incarnation or await admit_owner(pool, agent_id, database_gate)
+
+    async def join_session(_aid: int) -> None:
+        return None
+
+    return await drive_external(
+        agent_id,
+        replace(ctx, original_incarnation=owner),
+        control_pool=pool,
+        drop_agent=lambda _aid: None,
+        wake_resumed=lambda _aid: None,
+        join_session=join_session,
+    )
+
+
+@pytest.mark.parametrize("refused_first", [False, True])
+async def test_a_message_followed_by_a_stop_is_delivered_and_then_the_stop_is_taken(
+    refused_first: bool,
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+    harness_runtime: RuntimeFixture,
+    machine_identity: MachineIdentityReader,
+) -> None:
+    agent_id = _external_agent(db_conn)
+    message = insert_row(db_conn, agent_id, "chat", "user", "work")
+    attempts = 0
+    stops: list[int] = []
+
+    def script(inputs: Sequence[HarnessInput]) -> Sequence[BridgeEvent]:
+        nonlocal attempts
+        attempts += 1
+        if refused_first and attempts == 1:
+            stops.append(insert_row(db_conn, agent_id, "interrupt", "user", ""))
+            return rejecting()(inputs)
+        return in_a_turn([i.key for i in inputs], "MEIVA_DISPLAY_TO_USER\nok")
+
+    engine = FakeEngine(script=script)
+    if not refused_first:
+        stops.append(insert_row(db_conn, agent_id, "interrupt", "user", ""))
+    ctx = replace(harness_runtime(engine, agent_id=agent_id), machine=machine_identity)
+
+    async with asyncio.timeout(30):
+        outcome = await _drive(ctx, agent_id, aops_pool, database_gate)
+
+    if refused_first:
+        assert not outcome.completed_idle
+        assert row_status(db_conn, message) == "pending"
+        assert row_status(db_conn, stops[0]) == "claimed"
+    else:
+        assert outcome.completed_idle
+        assert row_status(db_conn, message) == "done"
+        assert row_status(db_conn, stops[0]) == "done"
+
+
+async def test_a_timer_turn_while_the_agent_is_idle_is_entered_and_shown(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+    harness_runtime: RuntimeFixture,
+) -> None:
+    agent_id = _external_agent(db_conn)
+    engine = FakeEngine()
+    engine.own_turn_events = _own_turn("w1", HarnessCause.SCHEDULED_WAKE)
+    ctx = harness_runtime(engine, agent_id=agent_id)
+
+    async with asyncio.timeout(30):
+        outcome = await _drive(ctx, agent_id, aops_pool, database_gate)
+
+    timeline = await _timeline(aops_pool, agent_id)
+    chats = [payload for kind, payload in timeline if kind == "agent_chat"]
+    markers = [payload for kind, payload in timeline if kind == "system_marker"]
+    assert outcome.completed_idle
+    assert engine.delivered == []
+    assert markers == ["status:Synthetic background wake"]
+    assert [text for text in chats if "the timer fired" in text] != []
+    assert len(chats) == 1
+    second = await _drive(ctx, agent_id, aops_pool, database_gate)
+    assert not second.completed_idle
+
+
+@pytest.mark.parametrize("with_chat", [False, True])
+async def test_resurrect_behind_passive_note_enters_and_settles_the_harness(
+    with_chat: bool,
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+    harness_runtime: RuntimeFixture,
+) -> None:
+    agent_id = _external_agent(db_conn)
+    note = insert_row(
+        db_conn,
+        agent_id,
+        "system_note",
+        "system",
+        "passive recovery note",
+        payload='{"passive": true, "note_tag": "lifecycle_restart"}',
+    )
+    control = insert_row(db_conn, agent_id, "resurrect", "system", "")
+    chat = insert_row(db_conn, agent_id, "chat", "user", "continue work") if with_chat else None
+    engine = silent_engine()
+    ctx = harness_runtime(engine, agent_id=agent_id)
+
+    async with asyncio.timeout(30), asyncio.TaskGroup() as tasks:
+        driver = tasks.create_task(_drive(ctx, agent_id, aops_pool, database_gate))
+        await wait_until(lambda: bool(engine.delivered), "resurrect delivery")
+        [[sent]] = engine.delivered
+        assert "passive recovery note" in sent.text
+        if chat is not None:
+            assert sent.text.index("passive recovery note") < sent.text.index("continue work")
+        engine.emit(*in_a_turn([sent.key], "MEIVA_DISPLAY_TO_USER\ncontinued"))
+        outcome = await driver
+
+    assert outcome.completed_idle
+    assert len(engine.delivered) == 1
+    assert row_status(db_conn, control) == "done"
+    assert row_status(db_conn, note) == "done"
+    if chat is not None:
+        assert row_status(db_conn, chat) == "done"
+
+
+@pytest.mark.parametrize("orphaned", [True, False])
+async def test_drive_external_enters_for_an_orphaned_claim_even_with_nothing_queued(
+    orphaned: bool,
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+    harness_runtime: RuntimeFixture,
+) -> None:
+    agent_id = _external_agent(db_conn)
+    engine = FakeEngine()
+    row: int | None = None
+    if orphaned:
+        row = insert_row(db_conn, agent_id, "chat", "user", "handed over before the restart")
+        key = f"inbound-{row}"
+        _ = db_conn.execute(
+            "UPDATE inbound_messages "
+            "SET status='claimed', claimed_at=now(), "
+            "payload=jsonb_build_object('harness_input_key', %s::text) "
+            "WHERE id=%s",
+            (key, row),
+        )
+        db_conn.commit()
+        engine.records = {key: Reconciliation.IN_CONTEXT}
+    ctx = harness_runtime(engine, agent_id=agent_id)
+
+    async with asyncio.timeout(30):
+        outcome = await _drive(ctx, agent_id, aops_pool, database_gate)
+
+    assert outcome.completed_idle is orphaned
+    assert bool(engine.reconciled) is orphaned
+    if row is not None:
+        assert row_status(db_conn, row) == "done"
+
+
+class _StubSession:
+    def __init__(self, session_id: str) -> None:
+        self._session_id: str | None = None
+        self._target_session_id = session_id
+        self._generation = 1
+        self._queue: asyncio.Queue[BridgeEvent | None] = asyncio.Queue()
+        self.delivered: list[list[HarnessInput]] = []
+        self._turn = 0
+
+    @property
+    def session_id(self) -> str | None:
+        return self._session_id
+
+    @property
+    def generation(self) -> int:
+        return self._generation
+
+    @property
+    def exit_code(self) -> int | None:
+        return None
+
+    async def start(self, *, resume: str | None = None) -> None:
+        del resume
+        self._session_id = self._target_session_id
+        self._queue.put_nowait(SessionStarted(self._target_session_id, "test-model", None))
+
+    async def deliver(self, inputs: Sequence[HarnessInput]) -> None:
+        self.delivered.append(list(inputs))
+        self._turn += 1
+        turn_id = f"t{self._turn}"
+        keys = tuple(item.key for item in inputs)
+        self._queue.put_nowait(TurnStarted(turn_id, TurnOrigin.INPUT, keys, self._generation))
+        for key in keys:
+            self._queue.put_nowait(InputInContext(key, turn_id, self._generation))
+        self._queue.put_nowait(completed(turn_id, ""))
+
+    async def reconcile(self, keys: Sequence[str]) -> Mapping[str, Reconciliation]:
+        return dict.fromkeys(keys, Reconciliation.NOT_FOUND)
+
+    def adopt(self, keys: Sequence[str]) -> None:
+        del keys
+
+    async def events(self) -> AsyncIterator[BridgeEvent]:
+        while (event := await self._queue.get()) is not None:
+            yield event
+
+    async def interrupt(self, *, turn_id: str | None = None) -> object:
+        del turn_id
+        return object()
+
+    async def close(self, *, reason: str = "closed") -> None:
+        del reason
+        self._queue.put_nowait(None)
+
+
+@pytest.mark.parametrize("harness", [Harness.ANTIGRAVITY, Harness.CODEX, Harness.CLAUDE_CODE])
+async def test_drive_external_sets_handoff_on_cold_session_and_refreshes_disk_when_warm(
+    harness: Harness,
+    unit_home: Path,
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+    harness_runtime: RuntimeFixture,
+) -> None:
+    agent_id = _external_agent(db_conn, harness=harness.value)
+    session = _StubSession("warm-session-1")
+    roots = bridge_root_values()
+    bridge = HarnessBridge(
+        harness,
+        agent_id,
+        lambda _resume: session,
+        timestamp_prefix=roots.timestamp_prefix,
+        registration_ttl_seconds=30,
+        clock=Clock.from_settings(),
+        handle_rng=roots.handle_rng,
+        controller_pid=roots.controller_pid,
+    )
+    workspace = paths.workspace_dir(agent_id, home=unit_home)
+    ongoing = "Check the persisted cold-start work."
+    _ = (workspace / "ongoing.md").write_text(f"## Doing\n- {ongoing}", encoding="utf-8")
+
+    def custom_section(_slices: AgentSlices, *, catalog: object) -> str:
+        del catalog
+        return "# Custom Plugin Section\n\nFollow the cluster workflow."
+
+    registry = ExtensionRegistry(
+        (("demo", PluginContributions(system_prompt_sections=(custom_section,))),)
+    )
+    base = harness_runtime(None, agent_id=agent_id)
+    ctx = replace(
+        base,
+        meiva_home=unit_home,
+        harness=harness,
+        harness_bridge=bridge,
+        extensions=registry,
+    )
+
+    try:
+        _ = insert_row(db_conn, agent_id, "chat", "user", "first cold message")
+        async with asyncio.timeout(30):
+            first = await _drive(ctx, agent_id, aops_pool, database_gate)
+        assert first.completed_idle
+        assert bridge.session_id == "warm-session-1"
+        first_sent = session.delivered[0][0].text
+        assert f"# Role & Operating Context — Agent #{agent_id}" in first_sent
+        assert "meiva.self" in first_sent
+        assert "# Custom Plugin Section" in first_sent
+        assert ongoing in first_sent
+
+        updated_ctx = replace(
+            ctx,
+            agent=AgentSlices.resolve({"fast_acknowledgement": True}, default_reader=defaults()),
+        )
+        _ = insert_row(db_conn, agent_id, "chat", "user", "second warm message")
+        async with asyncio.timeout(30):
+            second = await _drive(updated_ctx, agent_id, aops_pool, database_gate)
+        assert second.completed_idle
+        second_sent = session.delivered[1][0].text
+        assert ongoing not in second_sent
+        assert "# Role & Operating Context" not in second_sent
+        on_disk = instructions_path(workspace).read_text(encoding="utf-8")
+        assert ongoing not in on_disk
+        assert "one brief visible confirmation" in on_disk
+        assert "Skip low-information opening acknowledgements" not in on_disk
+    finally:
+        await bridge.close()

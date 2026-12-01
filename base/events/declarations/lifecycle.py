@@ -99,7 +99,7 @@ class HarnessCloseResidue(TypedDict):
 
 
 # meiva:note
-# Telemetry payload emitted by agent/graph/claim/harness_turn.py on quota abort.
+# Telemetry payload emitted by agent/runtime/external/session.py on quota abort.
 class HarnessQuotaExhausted(TypedDict):
     harness: str
     model: str | None
@@ -109,7 +109,7 @@ class HarnessQuotaExhausted(TypedDict):
 
 
 # meiva:note
-# Telemetry payload emitted by agent/graph/claim/harness_turn.py when a harness turn stalled: no event
+# Telemetry payload emitted by agent/runtime/external/session.py when a harness turn stalled: no event
 # for `silent_seconds`, past the agent's `harness_turn_stall_seconds` (`stall_seconds`).
 class HarnessTurnStalled(TypedDict):
     harness: str

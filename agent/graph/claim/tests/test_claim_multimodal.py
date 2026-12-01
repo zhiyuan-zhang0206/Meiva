@@ -328,7 +328,7 @@ def test_upload_note_inbound_carries_meiva_upload_files() -> None:
 def test_user_image_uploads_inbound_renders_multimodal_message_and_harness_prompt(
     tmp_path: Path,
 ) -> None:
-    from agent.graph.claim.harness_render import render_message
+    from agent.runtime.external.harness_render import render_message
     from base.agents.history.timeline import build_timeline_items
 
     batch_id = "b" * 32
@@ -399,7 +399,7 @@ def _image_message(*sizes: int) -> HumanMessage:
 
 
 def test_native_images_reads_the_inlined_blocks_in_order() -> None:
-    from agent.graph.claim.harness_render import native_images
+    from agent.runtime.external.harness_render import native_images
 
     images, skipped = native_images([_image_message(10, 20)])
 
@@ -408,7 +408,11 @@ def test_native_images_reads_the_inlined_blocks_in_order() -> None:
 
 
 def test_native_images_leaves_out_an_image_over_the_per_image_bound_and_counts_it() -> None:
-    from agent.graph.claim.harness_render import MAX_IMAGE_BYTES, native_images, skipped_images_note
+    from agent.runtime.external.harness_render import (
+        MAX_IMAGE_BYTES,
+        native_images,
+        skipped_images_note,
+    )
 
     images, skipped = native_images([_image_message(5, MAX_IMAGE_BYTES + 1, 6)])
 
@@ -417,7 +421,7 @@ def test_native_images_leaves_out_an_image_over_the_per_image_bound_and_counts_i
 
 
 def test_fit_input_images_bounds_the_total_of_one_input_and_a_smaller_later_one_may_fit() -> None:
-    from agent.graph.claim.harness_render import (
+    from agent.runtime.external.harness_render import (
         MAX_IMAGE_BYTES,
         MAX_INPUT_IMAGE_BYTES,
         fit_input_images,
@@ -435,7 +439,7 @@ def test_fit_input_images_bounds_the_total_of_one_input_and_a_smaller_later_one_
 
 
 def test_native_images_refuses_a_block_that_is_not_a_base64_data_url() -> None:
-    from agent.graph.claim.harness_render import native_images
+    from agent.runtime.external.harness_render import native_images
 
     message = HumanMessage(
         content=[{"type": "image_url", "image_url": {"url": "https://example.test/a.png"}}]
@@ -445,7 +449,7 @@ def test_native_images_refuses_a_block_that_is_not_a_base64_data_url() -> None:
 
 
 def test_quote_context_reaches_harness_without_expanding_quoted_commands() -> None:
-    from agent.graph.claim.harness_render import render_messages
+    from agent.runtime.external.harness_render import render_messages
     from base.agents.history.timeline import build_timeline_items
     from base.agents.messages.quote import Quote
 

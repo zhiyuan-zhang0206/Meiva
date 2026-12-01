@@ -1,7 +1,3 @@
-# meiva:note
-# Passive inbox rows must not prevent control claims or bypass non-passive FIFO input. A harness turn
-# that stops without a reply (an exhausted quota, a stalled turn) hands its rows back and halts the
-# agent, and a handed-back row is handed over again under a key the harness has not recorded.
 # meiva:link agent/graph/docs/harness-foreground.md
 
 import asyncio
@@ -11,12 +7,12 @@ from dataclasses import replace
 
 import psycopg
 import pytest
-from langgraph.runtime import Runtime
 from psycopg_pool import AsyncConnectionPool
 
 from agent.db import claim_inbound_batch
-from agent.graph.claim.harness_turn import harness_turn_node
-from agent.graph.claim.tests.harness_support import (
+from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
+from agent.ownership.tests.ownership_support import admit_owner, agent_row
+from agent.runtime.external.tests.harness_support import (
     FakeEngine,
     ProbeTimers,
     RuntimeFixture,
@@ -25,16 +21,13 @@ from agent.graph.claim.tests.harness_support import (
     input_key,
     insert_row,
     row_status,
+    run_turn,
     turn_events,
     wait_until,
     with_virtual_clock,
 )
-from agent.graph.claim.tests.harness_support import harness_runtime as harness_runtime
-from agent.graph.claim.tests.harness_support import hosted_resources as hosted_resources
-from agent.graph.claim.tests.test_harness_turn import config
-from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
-from agent.ownership.tests.ownership_support import admit_owner, agent_row
-from agent.state import AgentState
+from agent.runtime.external.tests.harness_support import harness_runtime as harness_runtime
+from agent.runtime.external.tests.harness_support import hosted_resources as hosted_resources
 from base.agents.context import MeivaContext
 from base.agents.messages.harness_input_key import (
     HANDBACK_COUNT_FIELD,
@@ -134,7 +127,7 @@ async def test_harness_delivers_only_post_terminate_input(
     new = insert_row(db_conn, agent, "chat", "user", "new task")
     engine = FakeEngine()
     rt = harness_runtime(engine, agent_id=agent)
-    _ = await harness_turn_node(AgentState(), rt, config(agent))
+    _ = await run_turn(rt, agent)
     [[delivered]] = engine.delivered
     assert delivered.key == input_key(new) and "blocked backlog" not in delivered.text
     assert [row_status(db_conn, i) for i in (old, control, new)] == ["pending", "pending", "done"]
@@ -190,8 +183,8 @@ async def test_non_passive_input_still_blocks_control_behind_a_passive_note(
     )
     engine = FakeEngine()
     base = harness_runtime(engine, agent_id=agent_id)
-    rt = Runtime(context=replace(base.context, original_incarnation=owner))
-    await harness_turn_node(AgentState(), rt, config(agent_id))
+    rt = replace(base, original_incarnation=owner)
+    _ = await run_turn(rt, agent_id)
     [[sent]] = engine.delivered
     assert sent.key == input_key(chat)
     assert "earlier message" in sent.text and "passive recovery note" in sent.text
@@ -200,7 +193,7 @@ async def test_non_passive_input_still_blocks_control_behind_a_passive_note(
         aops_pool,
         agent_id,
         deliverable_by_harness=True,
-        incarnation=rt.context.original_incarnation,
+        incarnation=rt.original_incarnation,
     )
     assert [item.id for item in batch] == [control]
 
@@ -215,8 +208,6 @@ def _row_meta(db: psycopg.Connection, inbound_id: int) -> tuple[dict[str, object
     return row[0], row[1]
 
 
-# meiva:note
-# The recovery breaker's halt and the wake window: a quota abort halts the agent and writes no window.
 def _halt(db: psycopg.Connection, agent_id: int) -> tuple[object, object, object]:
     db.commit()
     row = db.execute(
@@ -299,7 +290,7 @@ async def test_quota_abort_after_input_in_context_requeues_rows_and_halts_the_ag
 
     rt = harness_runtime(FakeEngine(script=script), agent_id=agent_id)
     with pytest.raises(HarnessTurnHaltedError) as failed:
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
 
     exc = failed.value
     assert set(exc.requeued_inbound_ids) == {chat_id, note_id}
@@ -336,10 +327,10 @@ async def test_repeated_quota_abort_before_input_in_context_counts_each_attempt(
         engine = FakeEngine(script=script)
         engine.records = {keys[attempt]: Reconciliation.UNKNOWN}
         base_rt = harness_runtime(engine, agent_id=agent_id)
-        rt = replace(base_rt, context=replace(base_rt.context, harness=Harness.CLAUDE_CODE))
+        rt = replace(base_rt, harness=Harness.CLAUDE_CODE)
 
         with pytest.raises(HarnessTurnHaltedError) as failed:
-            await harness_turn_node(AgentState(), rt, config(agent_id))
+            await run_turn(rt, agent_id)
 
         assert [key for _text, key in engine.submitted] == [keys[attempt]]
         assert failed.value.reason == HALT_REASON_QUOTA_EXHAUSTED
@@ -365,10 +356,10 @@ async def test_quota_abort_on_setup_error_preserves_unclaimed_deliverables(
     engine = QuotaSetupEngine(script=lambda _inputs: [])
     engine.records = {input_key(chat_id): Reconciliation.NOT_FOUND}
     base_rt = harness_runtime(engine, agent_id=agent_id)
-    rt = replace(base_rt, context=replace(base_rt.context, harness=Harness.CODEX))
+    rt = replace(base_rt, harness=Harness.CODEX)
 
     with pytest.raises(HarnessTurnHaltedError) as failed:
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
 
     assert failed.value.requeued_inbound_ids == (chat_id,)
     assert row_status(db_conn, chat_id) == "pending"
@@ -410,7 +401,7 @@ async def test_quota_abort_only_requeues_failed_turn_after_earlier_turn_succeede
     engine = TwoTurnEngine()
     rt = harness_runtime(engine, agent_id=agent_id)
     with pytest.raises(HarnessTurnHaltedError) as failed:
-        await asyncio.wait_for(harness_turn_node(AgentState(), rt, config(agent_id)), 20)
+        await asyncio.wait_for(run_turn(rt, agent_id), 20)
 
     assert failed.value.requeued_inbound_ids == (row2_holder[0],)
     assert row_status(db_conn, row1) == "done"
@@ -434,7 +425,7 @@ async def test_non_quota_error_after_input_in_context_stays_done_and_raises_fata
 
     rt = harness_runtime(FakeEngine(script=script), agent_id=agent_id)
     with pytest.raises(FatalLLMStreamError) as failed:
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
 
     assert not isinstance(failed.value, HarnessTurnHaltedError)
     assert row_status(db_conn, chat_id) == "done"
@@ -448,10 +439,6 @@ async def test_quota_abort_adds_to_an_active_permanent_reject_halt_and_keeps_its
     agent_id = agent_row(db_conn)
     chat_id = insert_row(db_conn, agent_id, "chat", "user", "billed account quota fallback")
 
-    # meiva:note
-    # reserve_head_batch clears wake_suppressed_until if allowed at admission, so simulate a
-    # permanent provider rejection stamped mid-turn before the quota abort settles: the quota abort
-    # extends the same halt and leaves the breaker's own window alone.
     class ConcurrentRejectEngine(FakeEngine):
         async def deliver(
             self, inputs: Sequence[HarnessInput], *, compaction_note: str = ""
@@ -475,7 +462,7 @@ async def test_quota_abort_adds_to_an_active_permanent_reject_halt_and_keeps_its
 
     rt = harness_runtime(ConcurrentRejectEngine(script=script), agent_id=agent_id)
     with pytest.raises(HarnessTurnHaltedError):
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
 
     assert row_status(db_conn, chat_id) == "pending"
     assert _halt(db_conn, agent_id) == (
@@ -485,13 +472,6 @@ async def test_quota_abort_adds_to_an_active_permanent_reject_halt_and_keeps_its
     )
 
 
-# meiva:note
-# Task #7423, 2026-11-19: rows a quota abort returned to the queue were handed to the resumed Claude
-# Code CLI under the key they first had, so under a uuid the CLI already held. The CLI echoes such a
-# message and then drops it: no turn, no result. The foreground waited for the turn forever, the
-# agent showed as running, and everything queued behind it was stuck. `DedupingEngine` answers the
-# way that CLI does: an input under a key it has not recorded starts a turn (the first one runs out
-# of quota when `quota_first`); an input under a key it recorded is echoed and nothing follows.
 class DedupingEngine(FakeEngine):
     def __init__(self, *, quota_first: bool = False) -> None:
         super().__init__(script=self._answer)
@@ -519,16 +499,11 @@ class DedupingEngine(FakeEngine):
         return in_a_turn(keys, "MEIVA_HIDE_FROM_USER\ndone", turn_id=turn_id)
 
 
-def _with_stall_seconds(rt: Runtime[MeivaContext], seconds: float) -> Runtime[MeivaContext]:
+def _with_stall_seconds(rt: MeivaContext, seconds: float) -> MeivaContext:
     agent = AgentSlices.resolve({"harness_turn_stall_seconds": seconds}, default_reader=defaults())
-    return replace(rt, context=replace(rt.context, agent=agent))
+    return replace(rt, agent=agent)
 
 
-# meiva:note
-# The incident at the foreground: the input enters the context, the quota runs out, the row goes back
-# to the queue; the next run (a resurrect, a new message, or the ordinary delivery loop taking the row
-# again) hands it over under a key the CLI has not recorded, so the CLI runs a turn. Under the old key
-# the second run stalls instead.
 async def test_a_handed_back_row_is_handed_over_under_a_new_key_and_starts_a_turn(
     db_conn: psycopg.Connection,
     harness_runtime: RuntimeFixture,
@@ -539,14 +514,14 @@ async def test_a_handed_back_row_is_handed_over_under_a_new_key_and_starts_a_tur
     rt = _with_stall_seconds(harness_runtime(engine, agent_id=agent_id), 5.0)
 
     with pytest.raises(HarnessTurnHaltedError) as halted:
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
     assert halted.value.reason == HALT_REASON_QUOTA_EXHAUSTED
     _assert_requeued_pending(db_conn, (chat_id,), expected_retries=1)
     payload, _claimed_at = _row_meta(db_conn, chat_id)
     assert payload is not None and payload[HANDED_KEYS_FIELD] == [input_key(chat_id)]
 
     later = insert_row(db_conn, agent_id, "chat", "user", "the quota is reset, go on")
-    _ = await harness_turn_node(AgentState(), rt, config(agent_id))
+    _ = await run_turn(rt, agent_id)
 
     first, second = engine.delivered
     assert [item.key for item in first] == [input_key(chat_id)]
@@ -554,10 +529,6 @@ async def test_a_handed_back_row_is_handed_over_under_a_new_key_and_starts_a_tur
     assert [row_status(db_conn, i) for i in (chat_id, later)] == ["done", "done"]
 
 
-# meiva:note
-# Whatever leaves a turn with nothing more to say (here the same dropped input), no event within
-# `harness_turn_stall_seconds` ends it: the session is retired, the inputs go back to the queue
-# counted, the agent halts with `turn_stalled`, and the warning names it.
 async def test_a_turn_with_no_event_past_the_threshold_halts_and_hands_its_inputs_back(
     db_conn: psycopg.Connection,
     harness_runtime: RuntimeFixture,
@@ -571,7 +542,7 @@ async def test_a_turn_with_no_event_past_the_threshold_halts_and_hands_its_input
 
     async with asyncio.timeout(10):
         with pytest.raises(HarnessTurnHaltedError) as halted:
-            await harness_turn_node(AgentState(), rt, config(agent_id))
+            await run_turn(rt, agent_id)
 
     assert halted.value.reason == HALT_REASON_TURN_STALLED
     assert halted.value.requeued_inbound_ids == (chat_id,)
@@ -583,8 +554,6 @@ async def test_a_turn_with_no_event_past_the_threshold_halts_and_hands_its_input
     assert warning["stall_seconds"] == 0.5
 
 
-# meiva:note
-# The threshold bounds silence, not the turn: a turn that keeps streaming runs past it and completes.
 async def test_a_turn_that_keeps_sending_events_outlives_the_threshold(
     db_conn: psycopg.Connection,
     harness_runtime: RuntimeFixture,
@@ -617,7 +586,7 @@ async def test_a_turn_that_keeps_sending_events_outlives_the_threshold(
     rt = _with_stall_seconds(harness_runtime(engine, agent_id=agent_id), 0.5)
 
     async with asyncio.timeout(10):
-        _ = await harness_turn_node(AgentState(), rt, config(agent_id))
+        _ = await run_turn(rt, agent_id)
 
     assert row_status(db_conn, chat_id) == "done"
     assert engine.retired == []
@@ -636,16 +605,13 @@ async def _start_virtual_turn(
     chat_id = insert_row(db, aid, "chat", "user", prompt)
     timers = ProbeTimers(start=100.0)
     rt = with_virtual_clock(harness_runtime(engine, agent_id=aid), timers)
-    task: asyncio.Task[object] = asyncio.create_task(
-        harness_turn_node(AgentState(), rt, config(aid))
-    )
+    task: asyncio.Task[object] = asyncio.create_task(run_turn(rt, aid))
     await engine.wait_deliveries(1)
     if wait_done:
         await wait_until(lambda: row_status(db, chat_id) == "done", "initial input committed")
     return aid, chat_id, timers, task
 
 
-# meiva:note
 async def test_answered_background_turn_outlives_stall_threshold_without_recognized_work(
     db_conn: psycopg.Connection, harness_runtime: RuntimeFixture, loguru_records: LogRecords
 ) -> None:
@@ -767,8 +733,6 @@ async def test_post_tool_quota_or_stall_without_reply_trips_breaker_without_requ
     assert warning["requeued_count"] == 0
 
 
-# meiva:note
-# Harness-agnostic silence floor protects pre-reply schedule timers; unreported schedules still stall.
 async def test_engine_silence_floor_outlives_stall_threshold_while_unreported_schedule_stalls(
     db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
 ) -> None:
