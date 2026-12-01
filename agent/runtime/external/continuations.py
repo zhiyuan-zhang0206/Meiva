@@ -17,6 +17,7 @@ from base.agents.messages.inbound import (
     EXTERNAL_LATE_RECORD_CHECK,
     EXTERNAL_STDIN_CONTINUATION,
 )
+from base.db.rows import aquery_all
 from base.db.transaction import async_write_transaction
 from base.lm.harness.session.evidence import (
     ContinuationState,
@@ -24,7 +25,13 @@ from base.lm.harness.session.evidence import (
 )
 
 from .harness_foreground import Handed
-from .harness_inbox import CommitNotification, commit_reconciled, due_continuation_row
+from .harness_inbox import (
+    CommitNotification,
+    DeferredRow,
+    commit_reconciled,
+    due_continuation_row,
+    newly_deferred_chat_ids,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +68,7 @@ async def reserve_continuation(
     cohort: Sequence[Handed],
     *,
     timeout_seconds: float,
+    on_commit: CommitNotification | None = None,
 ) -> ContinuationWork:
     pool = ctx.ops_pool
     if pool is None or not cohort:
@@ -82,13 +90,28 @@ async def reserve_continuation(
         work = ContinuationWork(
             key, f"stdin:{key}", ids[0], tuple(cohort), epoch[0], session, epoch[2], "planned"
         )
-        updated = await conn.execute(
-            "UPDATE inbound_messages SET payload = payload - %s || "
+        rows = await aquery_all(
+            conn,
+            DeferredRow,
+            "WITH prior AS ("
+            "  SELECT id, kind, COALESCE(payload ? %s, false) AS was_deferred "
+            "  FROM inbound_messages "
+            "  WHERE agent_id=%s AND id=ANY(%s) AND status='claimed' "
+            "  AND NOT COALESCE(payload ? %s, false) "
+            "  FOR UPDATE"
+            ") "
+            "UPDATE inbound_messages m "
+            "SET payload = COALESCE(m.payload, '{}'::jsonb) - %s || "
             "jsonb_build_object(%s::text, %s::text, %s::text, true) || "
-            "CASE WHEN id=%s THEN jsonb_build_object(%s::text, %s::jsonb) ELSE '{}'::jsonb END "
-            "WHERE agent_id=%s AND id=ANY(%s) AND status='claimed' "
-            "AND NOT COALESCE(payload ? %s, false)",
+            "CASE WHEN m.id=%s THEN jsonb_build_object(%s::text, %s::jsonb) ELSE '{}'::jsonb END "
+            "FROM prior "
+            "WHERE m.id = prior.id "
+            "RETURNING m.id, prior.kind, prior.was_deferred",
             (
+                EXTERNAL_DEFERRED,
+                agent_id,
+                ids,
+                EXTERNAL_STDIN_CONTINUATION,
                 EXTERNAL_LATE_RECORD_CHECK,
                 EXTERNAL_STDIN_CONTINUATION,
                 key,
@@ -96,13 +119,13 @@ async def reserve_continuation(
                 work.leader,
                 EXTERNAL_CONTINUATION_WORK,
                 Jsonb(_CODEC.dump_python(work, mode="json")),
-                agent_id,
-                ids,
-                EXTERNAL_STDIN_CONTINUATION,
             ),
         )
-        if updated.rowcount != len(ids):
+        if len(rows) != len(ids):
             raise RuntimeError(f"continuation custody changed for agent {agent_id}")
+    cleared = newly_deferred_chat_ids(rows)
+    if cleared and on_commit is not None:
+        on_commit(cleared=cleared)
     return work
 
 
@@ -212,21 +235,39 @@ async def seal_continuation(
         if updated.rowcount != 1:
             return
         await commit_reconciled(ctx, agent_id, confirmed, direct=True, connection=conn)
+        deferred_rows: list[DeferredRow] = []
         for item in work.cohort:
-            _ = await conn.execute(
-                "UPDATE inbound_messages SET payload=payload-%s||jsonb_build_object(%s::text,true) "
-                "WHERE agent_id=%s AND id=ANY(%s) AND status='claimed' "
-                "AND payload->>%s=%s AND payload->>%s=%s",
-                (
-                    EXTERNAL_LATE_RECORD_CHECK,
-                    EXTERNAL_DEFERRED,
-                    agent_id,
-                    list(item.row_ids),
-                    INPUT_KEY_FIELD,
-                    item.key,
-                    EXTERNAL_STDIN_CONTINUATION,
-                    work.key,
-                ),
+            deferred_rows.extend(
+                await aquery_all(
+                    conn,
+                    DeferredRow,
+                    "WITH prior AS ("
+                    "  SELECT id, kind, COALESCE(payload ? %s, false) AS was_deferred "
+                    "  FROM inbound_messages "
+                    "  WHERE agent_id=%s AND id=ANY(%s) AND status='claimed' "
+                    "  AND payload->>%s=%s AND payload->>%s=%s "
+                    "  FOR UPDATE"
+                    ") "
+                    "UPDATE inbound_messages m "
+                    "SET payload = COALESCE(m.payload, '{}'::jsonb) "
+                    "- %s || jsonb_build_object(%s::text, true) "
+                    "FROM prior "
+                    "WHERE m.id = prior.id "
+                    "RETURNING m.id, prior.kind, prior.was_deferred",
+                    (
+                        EXTERNAL_DEFERRED,
+                        agent_id,
+                        list(item.row_ids),
+                        INPUT_KEY_FIELD,
+                        item.key,
+                        EXTERNAL_STDIN_CONTINUATION,
+                        work.key,
+                        EXTERNAL_LATE_RECORD_CHECK,
+                        EXTERNAL_DEFERRED,
+                    ),
+                )
             )
     for entry in confirmed:
         on_commit(human_input=entry.human)
+    if cleared := newly_deferred_chat_ids(deferred_rows):
+        on_commit(cleared=cleared)
