@@ -10,7 +10,6 @@ import { ContextButton } from "@/components/inspector/context-breakdown";
 import { Metric, Section } from "@/components/inspector/inspector-section";
 import type { AgentInspectStatistics } from "@/lib/contracts/types";
 import { formatTokens } from "@/lib/format/format-number";
-import type { Harness } from "@/lib/harness/harness";
 import { cn } from "@/lib/format/utils";
 import { FLEX } from "@/lib/layout/layout";
 import { useTimelineStore } from "@/lib/timeline/timeline-store";
@@ -46,14 +45,14 @@ export function InspectReadError({ message, retryLabel, pending, onRetry }: {
   );
 }
 
-export function ContextSection({ agentId, harness }: { agentId: number; harness?: Harness }) {
+export function ContextSection({ agentId, hasContextMeter }: { agentId: number; hasContextMeter?: boolean }) {
   const t = useTranslations("inspector");
   const [breakdownOpen, setBreakdownOpen] = useState(false);
   const contextTokens = useTimelineStore((s) => s.tokenUsage);
   const maxContextTokens = useTimelineStore((s) => s.maxContextTokens);
   const softCompactTokens = useTimelineStore((s) => s.softCompactTokens);
   const hardCompactTokens = useTimelineStore((s) => s.hardCompactTokens);
-  if (harness !== "meiva" || contextTokens <= 0) return null;
+  if (!hasContextMeter || contextTokens <= 0) return null;
   const hasWindow = maxContextTokens > 0;
   const percent = hasWindow
     ? `${((contextTokens / maxContextTokens) * 100).toFixed(1)}%`

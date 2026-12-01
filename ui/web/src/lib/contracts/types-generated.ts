@@ -2250,6 +2250,7 @@ export interface components {
             active_workers_count: number;
             status: components["schemas"]["AgentStatus"];
             harness: components["schemas"]["Harness"];
+            capabilities: components["schemas"]["HarnessCapabilities"];
             spawned_at: string;
             last_active_at: string;
             last_inbound_at: string;
@@ -2291,6 +2292,7 @@ export interface components {
             active_workers_count: number;
             status: components["schemas"]["AgentStatus"];
             harness: components["schemas"]["Harness"];
+            capabilities: components["schemas"]["HarnessCapabilities"];
             spawned_at: string;
             last_active_at: string;
             last_inbound_at: string;
@@ -2406,6 +2408,7 @@ export interface components {
             fork_source_checkpoint_id: string | null;
             status: components["schemas"]["AgentStatus"];
             harness: components["schemas"]["Harness"];
+            capabilities: components["schemas"]["HarnessCapabilities"];
             spawned_at: string;
             last_active_at: string;
             last_inbound_at: string;
@@ -2862,6 +2865,14 @@ export interface components {
             models?: components["schemas"]["HarnessModelOption"][];
         };
         HarnessBilling: "api" | "subscription";
+        HarnessCapabilities: {
+            can_fork: boolean;
+            can_compact: boolean;
+            can_attach: boolean;
+            can_restart_while_running: boolean;
+            has_context_meter: boolean;
+            has_run_timeline: boolean;
+        };
         HarnessModelOption: {
             id: string;
             reasoning_effort_options?: string[];

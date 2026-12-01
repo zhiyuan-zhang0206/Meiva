@@ -11,8 +11,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from base.agents.context.identity import AgentIdentity
+from base.api_contracts.agent_contract import (
+    HARNESS_CAPABILITIES,
+    Harness,
+    HarnessCapabilities,
+    harness_capabilities,
+)
 
-HARNESS_FORBIDDEN_SELF_ACTIONS: frozenset[str] = frozenset({"attach", "compact"})
+_UNKNOWN_EXTERNAL_CAPABILITIES = HarnessCapabilities(
+    can_fork=False,
+    can_compact=False,
+    can_attach=False,
+    can_restart_while_running=False,
+    has_context_meter=False,
+    has_run_timeline=False,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,14 +91,24 @@ def actor_after_external(facts: ActorFacts, external_source: str | None) -> Acto
     return ActorDecision(f"agent:{identity.agent_id}")
 
 
+def _caller_capabilities(harness: str) -> HarnessCapabilities:
+    if not harness:
+        return HARNESS_CAPABILITIES[Harness.MEIVA]
+    try:
+        return harness_capabilities(harness)
+    except ValueError:
+        return _UNKNOWN_EXTERNAL_CAPABILITIES
+
+
 def native_harness_refusal(harness: str, action: str) -> str | None:
-    if action == "attach" and harness and harness != "meiva":
+    capabilities = _caller_capabilities(harness)
+    if action == "attach" and not capabilities.can_attach:
         return (
             f"meiva.self.attach() is only supported on the native 'meiva' harness "
             f"(current harness: {harness!r}); read an image or file with the harness CLI's own "
             f"read tools instead"
         )
-    if action in HARNESS_FORBIDDEN_SELF_ACTIONS and harness and harness != "meiva":
+    if action == "compact" and not capabilities.can_compact:
         return (
             f"meiva.self.{action}() is only supported on the native 'meiva' harness "
             f"(current harness: {harness!r}); the external harness CLI owns its own "

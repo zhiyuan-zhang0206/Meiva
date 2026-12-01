@@ -27,6 +27,7 @@ from base.agents.messages.inbound_images import inbound_image_urls, inbound_uplo
 from base.agents.messages.quote import QuoteV2, payload_quote
 from base.agents.model.harness_models import resolve_harness_catalog_model
 from base.agents.model.model_overrides import agent_overrides
+from base.api_contracts.agent_contract import harness_capabilities
 from base.config.service_read import ConfigAuthority
 from base.daemon.schedules.completion_notices import (
     CompletionNotice,
@@ -438,7 +439,7 @@ def get_pending_messages(agent_id: int, request: Request) -> list[PendingInbound
 def get_token_usage(agent_id: int, request: Request) -> TokenUsageResponse:
     with gateway_state(request).db_pool.connection() as conn:
         harness = agent_harness(conn, agent_id)
-    if harness != "meiva":
+    if not harness_capabilities(harness).has_context_meter:
         messages: list[BaseMessage] = []
     else:
         try:
@@ -533,7 +534,7 @@ def token_usage_response(
 def get_context_breakdown(agent_id: int, request: Request) -> ContextBreakdownResponse:
     with gateway_state(request).db_pool.connection() as conn:
         harness = agent_harness(conn, agent_id)
-    if harness != "meiva":
+    if not harness_capabilities(harness).has_context_meter:
         messages: list[BaseMessage] = []
     else:
         try:

@@ -21,6 +21,7 @@ from base.api_contracts.agent_contract import (
     HarnessNotLaunchable,
     InterruptResult,
     ProbedHarnessModel,
+    harness_capabilities,
 )
 from base.db import Database
 from base.db.rows import query_one
@@ -134,7 +135,10 @@ def _verify_restart_preconditions(
     _ = (conn, agent_id)
     if (
         not at_turn_end
-        and (target_harness != current_harness or current_harness is not Harness.MEIVA)
+        and (
+            target_harness != current_harness
+            or not harness_capabilities(current_harness).can_restart_while_running
+        )
         and AgentStatus(status) == AgentStatus.RUNNING
     ):
         raise HTTPException(
@@ -447,7 +451,7 @@ def _request_compaction_blocking(
         if row is None:
             raise AgentNotFound(f"agent {agent_id} does not exist")
         harness = coerce_harness(row.harness)
-        if harness is not Harness.MEIVA:
+        if not harness_capabilities(harness).can_compact:
             raise HTTPException(
                 status_code=400,
                 detail=(

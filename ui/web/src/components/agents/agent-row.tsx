@@ -180,8 +180,8 @@ export function AgentRow({
   const visible = agent.display_to_user !== false;
   const visibilityLabel = t(visible ? "hide" : "unhide");
   const toggleVisibility = () => onVisibility?.(!visible);
-  const isNative = agent.harness === "meiva";
-  const canRestart = isNative || agent.status !== "running";
+  const { can_compact, can_fork, can_restart_while_running } = agent.capabilities;
+  const canRestart = can_restart_while_running || agent.status !== "running";
   const Selection = editing ? "div" : "button";
 
   return (
@@ -348,17 +348,19 @@ export function AgentRow({
             {visible ? <EyeOff /> : <Eye />} {visibilityLabel}
           </ContextMenuItem>
         )}
-        {canRestart && <ContextMenuSeparator />}
+        {(canRestart || can_compact || can_fork) && <ContextMenuSeparator />}
         {canRestart && (
           <ContextMenuItem onSelect={restart} disabled={pending !== undefined}>
             <RotateCw /> {t("restart")}
           </ContextMenuItem>
         )}
-        {isNative && (
+        {can_compact && (
+          <ContextMenuItem onSelect={onCompact} disabled={pending !== undefined}>
+            <Shrink /> {t("compact")}
+          </ContextMenuItem>
+        )}
+        {can_fork && (
           <>
-            <ContextMenuItem onSelect={onCompact} disabled={pending !== undefined}>
-              <Shrink /> {t("compact")}
-            </ContextMenuItem>
             <ContextMenuItem onSelect={() => onFork()}>
               <GitFork /> {t("fork")}
             </ContextMenuItem>
@@ -368,7 +370,7 @@ export function AgentRow({
           </>
         )}
       </ContextMenuContent>
-      {forkOpen && isNative ? (
+      {forkOpen && can_fork ? (
         <LazyPromptDialog
           open
           onOpenChange={setForkOpen}

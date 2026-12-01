@@ -7,6 +7,8 @@ import type {
   AgentInspectStatistics,
 } from "@/lib/contracts/types";
 import { AGENTS_QUERY_KEY } from "@/lib/fold/agents";
+import { useTimelineStore } from "@/lib/timeline/timeline-store";
+import { capabilitiesForHarness } from "@/test-support/harness-capabilities";
 import {
   cleanupInspectorTest,
   createInspectorQueryClient,
@@ -418,6 +420,27 @@ describe("InspectorPanel", () => {
     render(<InspectorPanel agentId={1} />);
     await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
     expect(screen.queryByRole("link", { name: "Open run timeline" })).toBeNull();
+  });
+
+  it("gates Open run timeline and Context section on agent.capabilities rather than harness name", async () => {
+    useTimelineStore.setState({ tokenUsage: 1200, maxContextTokens: 8000 });
+    getAgentRoster.mockResolvedValue(rosterFixture({
+      harness: "codex",
+      capabilities: { ...capabilitiesForHarness("codex"), has_run_timeline: true, has_context_meter: true },
+    }));
+    const first = render(<InspectorPanel agentId={1} />);
+    await waitFor(() => expect(screen.getByRole("link", { name: "Open run timeline" })).toBeTruthy());
+    expect(screen.getByTestId("inspector-context-used")).toBeTruthy();
+    first.unmount();
+
+    getAgentRoster.mockResolvedValue(rosterFixture({
+      harness: "meiva",
+      capabilities: { ...capabilitiesForHarness("meiva"), has_run_timeline: false, has_context_meter: false },
+    }));
+    render(<InspectorPanel agentId={1} />);
+    await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
+    expect(screen.queryByRole("link", { name: "Open run timeline" })).toBeNull();
+    expect(screen.queryByTestId("inspector-context-used")).toBeNull();
   });
 
   it("hides Schedules section when the agent has no associated schedules", async () => {

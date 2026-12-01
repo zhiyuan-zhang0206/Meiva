@@ -18,7 +18,12 @@ def _wire(model: BaseModel) -> dict[str, object]:
 
 
 def test_agent_row_wire_shape() -> None:
-    from base.api_contracts.agent_contract import AgentStatus, Harness, LivenessState
+    from base.api_contracts.agent_contract import (
+        AgentStatus,
+        Harness,
+        LivenessState,
+        harness_capabilities,
+    )
 
     t = datetime(2025, 1, 1, 0, 0, 0, tzinfo=UTC)
     m = AgentRow(
@@ -28,6 +33,7 @@ def test_agent_row_wire_shape() -> None:
         fork_source_checkpoint_id=None,
         status=AgentStatus.IDLING,
         harness=Harness.MEIVA,
+        capabilities=harness_capabilities(Harness.MEIVA),
         spawned_at=t,
         last_active_at=t,
         last_inbound_at=t,
@@ -44,6 +50,14 @@ def test_agent_row_wire_shape() -> None:
     assert d["label"] == "agent-1"
     assert d["spawner"] == "user"
     assert d["harness"] == "meiva"
+    assert d["capabilities"] == {
+        "can_fork": True,
+        "can_compact": True,
+        "can_attach": True,
+        "can_restart_while_running": True,
+        "has_context_meter": True,
+        "has_run_timeline": True,
+    }
     assert d["supports_vision"] is True
     assert d["questions_awaiting_response"] == []
 

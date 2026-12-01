@@ -8,6 +8,7 @@
 // viewport on the fake browser. A write (`setSetting`) therefore lands on
 // `transport.putSetting`, which is where a user's click is asserted.
 import { QueryClient } from "@tanstack/react-query";
+import { capabilitiesForHarness } from "@/test-support/harness-capabilities";
 import type { ReactElement } from "react";
 import { vi } from "vitest";
 
@@ -177,10 +178,12 @@ export function wrap(ui: ReactElement, settingOverrides: Record<string, unknown>
 }
 
 export function makeAgent(overrides: Partial<AgentRow>): AgentRow {
+  const harness = overrides.harness ?? "meiva";
   return {
     agent_id: 1,
     spawner: "user",
-    harness: "meiva",
+    harness,
+    capabilities: capabilitiesForHarness(harness),
     fork_source_agent_id: null,
     status: "idling",
     spawned_at: "2026-05-15T00:00:00Z",

@@ -185,6 +185,61 @@ def coerce_harness(value: object) -> Harness:
     raise ValueError(f"unknown harness {value!r}; legal values: {legal}")
 
 
+@dataclass(frozen=True, slots=True)
+class HarnessCapabilities:
+    can_fork: bool
+    can_compact: bool
+    can_attach: bool
+    can_restart_while_running: bool
+    has_context_meter: bool
+    has_run_timeline: bool
+
+
+HARNESS_CAPABILITIES: dict[Harness, HarnessCapabilities] = {
+    Harness.MEIVA: HarnessCapabilities(
+        can_fork=True,
+        can_compact=True,
+        can_attach=True,
+        can_restart_while_running=True,
+        has_context_meter=True,
+        has_run_timeline=True,
+    ),
+    Harness.CLAUDE_CODE: HarnessCapabilities(
+        can_fork=True,
+        can_compact=False,
+        can_attach=False,
+        can_restart_while_running=False,
+        has_context_meter=False,
+        has_run_timeline=False,
+    ),
+    Harness.CODEX: HarnessCapabilities(
+        can_fork=True,
+        can_compact=False,
+        can_attach=False,
+        can_restart_while_running=False,
+        has_context_meter=False,
+        has_run_timeline=False,
+    ),
+    Harness.ANTIGRAVITY: HarnessCapabilities(
+        can_fork=False,
+        can_compact=False,
+        can_attach=False,
+        can_restart_while_running=False,
+        has_context_meter=False,
+        has_run_timeline=False,
+    ),
+}
+if set(HARNESS_CAPABILITIES) != set(Harness):
+    raise RuntimeError(
+        "harnesses without a capabilities entry: "
+        f"{sorted(item.value for item in set(Harness) - set(HARNESS_CAPABILITIES))}"
+    )
+
+
+def harness_capabilities(harness: Harness | str | None) -> HarnessCapabilities:
+    return HARNESS_CAPABILITIES[coerce_harness(harness)]
+
+
 # meiva:note
 # What a local probe can prove about one harness on one machine: `available` is
 # installed and signed in, `unavailable` is missing or not signed in, and

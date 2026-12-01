@@ -1,5 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { cleanup, screen } from "@testing-library/react";
+import { capabilitiesForHarness } from "@/test-support/harness-capabilities";
 import { renderWithProviders } from "@/test-support/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -37,9 +38,11 @@ function wrap(ui: ReactElement, { agents = [] }: { agents?: AgentRow[] } = {}) {
 }
 
 function makeAgent(over: Partial<AgentRow> & { agent_id: number }): AgentRow {
+  const harness = over.harness ?? "meiva";
   return {
     spawner: "user",
-    harness: "meiva",
+    harness,
+    capabilities: capabilitiesForHarness(harness),
     fork_source_agent_id: null,
     status: "running",
     spawned_at: "2026-06-06T00:00:00Z",

@@ -12,6 +12,7 @@ import type {
 } from "@/lib/contracts/types";
 
 import { GraphView } from "../graph-view";
+import { capabilitiesForHarness } from "@/test-support/harness-capabilities";
 import { resetTransport, transport } from "@/test-support/fake-api";
 import { renderWithProviders } from "@/test-support/render";
 
@@ -50,9 +51,11 @@ function edge(
 }
 
 function rosterRow(agent_id: number, over: Partial<AgentRow> = {}): AgentRow {
+  const harness = over.harness ?? "meiva";
   return {
     agent_id,
-    harness: "meiva",
+    harness,
+    capabilities: capabilitiesForHarness(harness),
     spawner: "user",
     fork_source_agent_id: null,
     status: "idling",
