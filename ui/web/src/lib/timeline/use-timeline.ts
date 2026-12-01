@@ -31,6 +31,7 @@ import {
 } from "../contracts/types";
 import { noteTurnStart } from "../format/interaction-timing";
 import type { CompactTransitionBuffer } from "../layout/compact-transition";
+import type { LiveCompact } from "./timeline-store";
 import { CONVERSATION_RETENTION_MS } from "../layout/switch-budget";
 import { useAgentEventStream } from "../transport/useEventStream";
 import {
@@ -71,6 +72,7 @@ export function setTimelineTransitionForTest(runner?: (cb: () => void) => void):
 export interface UseTimelineResult {
   items: BackendTimelineItem[];
   compactBuffer: CompactTransitionBuffer | null;
+  liveCompact?: LiveCompact | null;
   /** Whether the last agent_code is streaming — drives the code row live reveal and PythonCode data-streaming */
   streamingCode: boolean;
   /** SSE connection state — when agentId=null, keeps the initial value (no subscription, no banner). */

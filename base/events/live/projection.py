@@ -414,6 +414,9 @@ class TimelineHead(_Base):
     freshness: Literal["fresh", "stale"]
 
 
+TimelineDraftKind = Literal["reply", "reasoning", "tool_call", "tool_result"]
+
+
 class TimelineDraft(_Base):
     role: Literal["timeline_draft"] = "timeline_draft"
     agent_id: AgentId
@@ -421,6 +424,7 @@ class TimelineDraft(_Base):
     context_id: OpaqueId
     turn_id: OpaqueId
     block_id: OpaqueId | None
+    kind: TimelineDraftKind = "reply"
     delta_seq: ConfirmedSeq
     op: Literal["append", "clear"]
     text: Annotated[str, Field(max_length=16384)]

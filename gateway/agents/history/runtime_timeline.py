@@ -19,6 +19,7 @@ from base.agents.to_user.delivery.store import delivery_mode
 from base.api_contracts.runtime_event import (
     OpaqueId,
     RuntimeBodyState,
+    RuntimeEventKind,
     RuntimeEventV2,
     RuntimeTextBody,
     Seq,
@@ -266,6 +267,47 @@ def _window(
     )
 
 
+_V2_TEXT_ITEM_KINDS: dict[RuntimeEventKind, str] = {
+    RuntimeEventKind.PROMPT: "system_prompt",
+    RuntimeEventKind.REPLY: "agent_chat",
+    RuntimeEventKind.REASONING: "agent_reasoning",
+    RuntimeEventKind.TOOL_CALL: "agent_code",
+    RuntimeEventKind.TOOL_RESULT: "code_output",
+    RuntimeEventKind.COMPACT: "inbound_compact_summary",
+}
+
+
+def needs_rendered_overlay(event: RuntimeEventV2, item: TimelineItem) -> bool:
+    if not isinstance(event.body, RuntimeTextBody):
+        return True
+    if _V2_TEXT_ITEM_KINDS.get(event.kind) != item.kind:
+        return True
+    extra_fields = (
+        item.source,
+        item.inbound_id,
+        item.browser_send_id,
+        item.publication_key,
+        item.quote,
+        item.activity_pending,
+        item.compact_id,
+        item.reasoning_ms,
+        item.reasoning_tokens,
+        item.exec_ms,
+        item.code_elapsed_ms,
+        item.model_call_ms,
+        item.images,
+        item.image_dimensions,
+        item.files,
+        item.image_captions,
+        item.sdk_calls,
+    )
+    if any(value is not None for value in extra_fields):
+        return True
+    if item.kind == "agent_chat" and not item.user_facing:
+        return True
+    return event.kind is not RuntimeEventKind.PROMPT and not item.show_timestamp
+
+
 @router.get("/api/agents/{agent_id}/timeline/v2", dependencies=[Depends(deny_isolated_result_read)])
 async def get_runtime_timeline(
     agent_id: int,
@@ -301,15 +343,16 @@ async def get_runtime_timeline(
             if item is not None and item.item is not None
             else None
         )
-        if item is not None and item.item is not None:
+        event = row.event(body, state=item.body_state if item is not None else None)
+        if item is not None and item.item is not None and needs_rendered_overlay(event, item.item):
             window.rendered[str(row.seq)] = item.item.model_copy(
                 update={
-                    "item_id": row.event().source_key,
+                    "item_id": event.source_key,
                     "reading_locator": None,
                     "source_message_id": None,
                     "source_inbound_id": None,
                     "source_block_idx": None,
                 }
             )
-        window.items.append(row.event(body, state=item.body_state if item is not None else None))
+        window.items.append(event)
     return window

@@ -1,4 +1,42 @@
-import type { BackendTimelineItem, RuntimeTimelinePage, TimelineDraftEvent } from "../contracts/types";
+import type {
+  BackendTimelineItem,
+  CompactFinishedEvent,
+  CompactStartedEvent,
+  RuntimeTimelinePage,
+  TimelineDraftEvent,
+  TimelineDraftKind,
+} from "../contracts/types";
+import { standingHeadNoteIds } from "../fold";
+import type { BufferedTimelineRow, CompactTransitionBuffer } from "../layout/compact-transition";
+import { applyLiveCompactEvent, retireLiveCompact, type LiveCompact } from "./timeline-store-events";
+
+function captureRuntimeCompactTransition(
+  items: readonly BackendTimelineItem[],
+  retainedIds: ReadonlySet<string>,
+  previous: CompactTransitionBuffer | null,
+  threadId: number,
+  epoch: number,
+): CompactTransitionBuffer | null {
+  const headNoteIds = standingHeadNoteIds(items);
+  const rows: BufferedTimelineRow[] = previous
+    ? previous.rows
+        .filter((row) => !retainedIds.has(row.item.item_id))
+        .map((row) => ({ ...row, rank: row.rank + 1 }))
+    : [];
+  for (const item of items) {
+    if (
+      item.partial ||
+      retainedIds.has(item.item_id) ||
+      item.kind === "system_prompt" ||
+      headNoteIds.has(item.item_id)
+    ) {
+      continue;
+    }
+    rows.push({ item, rank: 1, needsCanonicalRow: false });
+  }
+  if (rows.length === 0) return null;
+  return { threadId, epoch, rows, oldestRealByRank: new Map(), tailReady: true };
+}
 
 type Event = RuntimeTimelinePage["items"][number];
 type ItemKind = BackendTimelineItem["kind"];
@@ -22,19 +60,100 @@ function unavailableText(state: Event["body_state"]): string {
   return "status:Content is temporarily unavailable.";
 }
 
+function gapText(reason: "withdrawn" | "expired" | "unrecoverable"): string {
+  if (reason === "expired" || reason === "withdrawn") return "status:Content is no longer available.";
+  return "status:Content is temporarily unavailable.";
+}
+
 export function compareSeq(a: string, b: string): number {
   if (a === b) return 0;
   return BigInt(a) < BigInt(b) ? -1 : 1;
 }
 
 interface DraftBlock {
-  seq: string;
-  text: string | null;
+  readonly blockId: string | null;
+  readonly kind: TimelineDraftKind;
+  readonly seq: string;
+  readonly text: string | null;
+  readonly startedAt: number;
+}
+
+export interface RuntimeTimelineSnapshot {
+  readonly items: BackendTimelineItem[];
+  readonly compactBuffer: CompactTransitionBuffer | null;
+  readonly streamingCode: boolean;
+  readonly liveCompact: LiveCompact | null;
+  readonly working: boolean;
+  readonly ready: boolean;
+  readonly hasMoreOlder: boolean;
+}
+
+function draftKey(blockId: string | null, kind: TimelineDraftKind): string {
+  return `${blockId ?? "turn"}:${kind}`;
+}
+
+function draftItem(turn: string | null, draft: DraftBlock): BackendTimelineItem | null {
+  if (draft.text === null) return null;
+  const baseId = `live.runtime.${turn}.${draft.blockId ?? "turn"}`;
+  switch (draft.kind) {
+    case "reply":
+      if (!draft.text) return null;
+      return {
+        item_id: baseId,
+        kind: "agent_chat",
+        user_facing: false,
+        payload: draft.text,
+        created_at: null,
+        source: null,
+        inbound_id: null,
+        partial: true,
+        show_timestamp: false,
+      };
+    case "reasoning":
+      if (!draft.text) return null;
+      return {
+        item_id: `${baseId}.reasoning`,
+        kind: "agent_reasoning",
+        payload: draft.text,
+        created_at: null,
+        source: null,
+        inbound_id: null,
+        partial: true,
+        show_timestamp: false,
+        reasoningStartedAt: draft.startedAt,
+      };
+    case "tool_call":
+      if (!draft.text) return null;
+      return {
+        item_id: `${baseId}.tool_call`,
+        kind: "agent_code",
+        payload: draft.text,
+        created_at: null,
+        source: null,
+        inbound_id: null,
+        partial: true,
+        show_timestamp: false,
+        codeStartedAt: draft.startedAt,
+      };
+    case "tool_result":
+      return {
+        item_id: `${baseId}.tool_result`,
+        kind: "code_output",
+        payload: draft.text,
+        created_at: null,
+        source: null,
+        inbound_id: null,
+        partial: true,
+        show_timestamp: false,
+        execPending: true,
+        execStartedAt: draft.startedAt,
+      };
+  }
 }
 
 export class RuntimeTimelineStore {
   private readonly confirmed = new Map<string, { event: Event; item: BackendTimelineItem }>();
-  private readonly drafts = new Map<string | null, DraftBlock>();
+  private readonly drafts = new Map<string, DraftBlock>();
   private readonly fence = new Set<string | null>();
   private fenceComplete = false;
   private fenceCursor: string | null = null;
@@ -42,6 +161,20 @@ export class RuntimeTimelineStore {
   private epoch = 0;
   private turn: string | null = null;
   private rendered: BackendTimelineItem[] = [];
+  private buffer: CompactTransitionBuffer | null = null;
+  private compactEpoch = 0;
+  private compactPending = false;
+  private activeCompact: LiveCompact | null = null;
+  private streamingCodeActive = false;
+  private currentSnapshot: RuntimeTimelineSnapshot = {
+    items: [],
+    compactBuffer: null,
+    streamingCode: false,
+    liveCompact: null,
+    working: false,
+    ready: false,
+    hasMoreOlder: false,
+  };
   private sequence = "0";
   private context: string | null = null;
   private older: string | null = null;
@@ -55,8 +188,12 @@ export class RuntimeTimelineStore {
   olderBefore() { return this.older; }
   get nextFence() { return this.fenceCursor; }
   get working() { return this.turn !== null; }
+  get streamingCode() { return this.streamingCodeActive; }
+  get compactBuffer() { return this.buffer; }
+  get liveCompact() { return this.activeCompact; }
 
   readonly items = (): BackendTimelineItem[] => this.rendered;
+  readonly snapshot = (): RuntimeTimelineSnapshot => this.currentSnapshot;
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -67,13 +204,28 @@ export class RuntimeTimelineStore {
     if (compareSeq(head, this.head) > 0) this.head = head;
   }
 
+  noteCompactDone(): void {
+    this.compactPending = true;
+  }
+
+  applyCompactEvent(event: CompactStartedEvent | CompactFinishedEvent): void {
+    if (event.agent_id !== this.agentId) return;
+    const next = applyLiveCompactEvent(this.activeCompact, event);
+    if (next === this.activeCompact) return;
+    this.activeCompact = next;
+    this.publish();
+  }
+
   acceptPage(page: RuntimeTimelinePage, kind: "tail" | "after" | "older" | "around" | "hydrate"): boolean {
     if (page.reset_window) return false;
     const newWindow = kind === "tail";
     if (!newWindow && this.context !== page.active_context_id) return false;
     if (newWindow) {
+      this.captureCompactedWindow(page);
       this.confirmed.clear();
-      this.clearDrafts();
+      this.drafts.clear();
+      this.fenceComplete = false;
+      this.fenceCursor = null;
     }
     if (newWindow || kind === "after") this.applyHead(page);
     if (newWindow || kind === "older") this.older = page.older_before_seq;
@@ -86,6 +238,10 @@ export class RuntimeTimelineStore {
       if (kind !== "after" && prior?.event.body_state === "available" && event.body_state !== "available") continue;
       this.confirmed.set(event.source_key, { event, item });
     }
+    this.activeCompact = retireLiveCompact(
+      this.activeCompact,
+      Array.from(this.confirmed.values(), ({ item }) => item),
+    );
     this.publish();
     return true;
   }
@@ -95,8 +251,11 @@ export class RuntimeTimelineStore {
     for (const block of page.fence) {
       this.fence.add(null);
       this.fence.add(block);
-      this.drafts.delete(null);
-      this.drafts.delete(block);
+      for (const [key, entry] of this.drafts) {
+        if (entry.blockId === null || entry.blockId === block) {
+          this.drafts.delete(key);
+        }
+      }
     }
     this.fenceComplete = page.fence_after_seq === null;
     this.fenceCursor = page.fence_after_seq;
@@ -111,10 +270,11 @@ export class RuntimeTimelineStore {
     this.publish();
   }
 
-  draft(event: TimelineDraftEvent): void {
+  draft(event: TimelineDraftEvent, nowMs = 1): void {
     if (!this.fenceComplete || compareSeq(this.sequence, this.head) < 0 || event.agent_id !== this.agentId || event.context_id !== this.context
         || event.epoch !== this.epoch || event.turn_id !== this.turn || this.fence.has(event.block_id)) return;
-    const previous = this.drafts.get(event.block_id);
+    const key = draftKey(event.block_id, event.kind);
+    const previous = this.drafts.get(key);
     if (!previous && this.drafts.size >= 128) return;
     if (previous && compareSeq(event.delta_seq, previous.seq) <= 0) return;
     const contiguous = BigInt(event.delta_seq) === BigInt(previous?.seq ?? "0") + BigInt(1);
@@ -123,7 +283,13 @@ export class RuntimeTimelineStore {
       const next = (previous?.text ?? "") + event.text;
       if (next.length <= 256 * 1024) text = next;
     }
-    this.drafts.set(event.block_id, { seq: event.delta_seq, text });
+    this.drafts.set(key, {
+      blockId: event.block_id,
+      kind: event.kind,
+      seq: event.delta_seq,
+      text,
+      startedAt: previous?.startedAt ?? nowMs,
+    });
     this.publish();
   }
 
@@ -131,6 +297,30 @@ export class RuntimeTimelineStore {
     return Array.from(this.confirmed.values())
       .filter(({ event }) => ["offline", "timeout", "budget_exhausted", "revision_pending"].includes(event.body_state))
       .map(({ event }) => event.seq).sort(compareSeq);
+  }
+
+  private captureCompactedWindow(page: RuntimeTimelinePage): void {
+    const contextChanged = this.context !== null && this.context !== page.active_context_id;
+    const sameEpoch = this.epoch === page.active_epoch;
+    const isCompaction = contextChanged && sameEpoch
+      && (this.compactPending || page.items.some((event) => event.kind === "compact"));
+    this.compactPending = false;
+    if (!isCompaction) {
+      if (contextChanged) this.buffer = null;
+      return;
+    }
+    const previousItems = Array.from(this.confirmed.values())
+      .sort((a, b) => compareSeq(a.event.seq, b.event.seq))
+      .map(({ item }) => item);
+    const retainedIds = new Set(page.items.map((event) => event.source_key));
+    this.compactEpoch += 1;
+    this.buffer = captureRuntimeCompactTransition(
+      previousItems,
+      retainedIds,
+      this.buffer,
+      this.agentId,
+      this.compactEpoch,
+    );
   }
 
   private applyHead(page: RuntimeTimelinePage): void {
@@ -147,28 +337,99 @@ export class RuntimeTimelineStore {
   }
 
   private itemFor(event: Event, rendered: RuntimeTimelinePage["rendered"][string] | undefined, quoteEligible: boolean): BackendTimelineItem | null {
-    if (rendered) return {
-      ...rendered, item_id: event.source_key, source: rendered.source ?? null,
-      inbound_id: rendered.inbound_id ?? null, created_at: rendered.created_at ?? null,
-      runtimeSeq: event.seq, runtimeQuoteEligible: quoteEligible, reading_locator: `runtime:v2:${event.seq}`,
-    };
-    if (itemKind[event.kind] === undefined) return null;
+    const mappedKind = itemKind[event.kind];
+    if (mappedKind === undefined) return null;
+    const locator = `runtime:v2:${event.seq}`;
+    if (rendered) {
+      const bodyText = event.body?.type === "text" ? event.body.text : rendered.payload;
+      const bodyCreatedAt = event.body?.type === "text" && event.body.created_at !== undefined
+        ? event.body.created_at
+        : (rendered.created_at ?? null);
+      return {
+        ...rendered,
+        item_id: event.source_key,
+        payload: bodyText,
+        source: rendered.source ?? null,
+        inbound_id: rendered.inbound_id ?? null,
+        created_at: bodyCreatedAt,
+        runtimeSeq: event.seq,
+        runtimeQuoteEligible: quoteEligible,
+        reading_locator: locator,
+      };
+    }
+    if (event.body_state === "available" && event.body) {
+      if (event.body.type === "text") {
+        return {
+          item_id: event.source_key,
+          kind: mappedKind,
+          payload: event.body.text,
+          source: null,
+          inbound_id: null,
+          created_at: event.body.created_at ?? null,
+          show_timestamp: event.kind !== "prompt" && event.kind !== "standing_note",
+          user_facing: mappedKind === "agent_chat",
+          runtimeSeq: event.seq,
+          runtimeQuoteEligible: quoteEligible,
+          reading_locator: locator,
+        };
+      }
+      if (event.body.type === "attachment") {
+        return {
+          item_id: event.source_key,
+          kind: "attach",
+          payload: event.body.caption ?? "",
+          source: null,
+          inbound_id: null,
+          created_at: null,
+          show_timestamp: true,
+          images: [event.body.url],
+          image_dimensions: event.body.width != null && event.body.height != null
+            ? [{ width: event.body.width, height: event.body.height }]
+            : null,
+          image_captions: event.body.caption ? [event.body.caption] : null,
+          runtimeSeq: event.seq,
+          runtimeQuoteEligible: quoteEligible,
+          reading_locator: locator,
+        };
+      }
+      if (event.body.type === "history_gap") {
+        return {
+          item_id: event.source_key,
+          kind: "system_marker",
+          source: null,
+          inbound_id: null,
+          created_at: null,
+          show_timestamp: false,
+          payload: gapText(event.body.reason),
+          runtimeSeq: event.seq,
+          reading_locator: locator,
+        };
+      }
+    }
     return {
       item_id: event.source_key, source: null, inbound_id: null, created_at: null,
-      kind: "system_marker", show_timestamp: false, payload: unavailableText(event.body_state), runtimeSeq: event.seq, reading_locator: `runtime:v2:${event.seq}`,
+      kind: "system_marker", show_timestamp: false, payload: unavailableText(event.body_state), runtimeSeq: event.seq, reading_locator: locator,
     };
   }
 
   private publish(): void {
     this.rendered = Array.from(this.confirmed.values()).sort((a, b) => compareSeq(a.event.seq, b.event.seq))
       .map(({ item }) => item);
-    for (const [id, draft] of this.drafts) {
-      if (!draft.text) continue;
-      this.rendered.push({
-        item_id: `live.runtime.${this.turn}.${id ?? "turn"}`,
-        kind: "agent_chat", user_facing: false, payload: draft.text, created_at: null, source: null, inbound_id: null, partial: true, show_timestamp: false,
-      });
+    for (const draft of this.drafts.values()) {
+      const item = draftItem(this.turn, draft);
+      if (item !== null) this.rendered.push(item);
     }
+    const last = this.rendered.at(-1);
+    this.streamingCodeActive = last?.kind === "agent_code" && last.partial === true;
+    this.currentSnapshot = {
+      items: this.rendered,
+      compactBuffer: this.buffer,
+      streamingCode: this.streamingCodeActive,
+      liveCompact: this.activeCompact,
+      working: this.turn !== null,
+      ready: this.context !== null,
+      hasMoreOlder: this.older !== null,
+    };
     for (const listener of this.listeners) listener();
   }
 }

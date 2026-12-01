@@ -135,6 +135,7 @@ def _assert_source_rehydrates(
         ) as pending:
             _ = page.reload()
         assert pending.value.ok
+        expect(page.locator("html")).to_have_attribute("data-matrix-head-agent", str(source.agent))
         locator.get_by_test_id("card-toggle").click(timeout=10_000)
         expect(locator).to_contain_text("Content is temporarily unavailable.", timeout=10_000)
         (placeholder,) = _read_page(f"{history}?around_seq={reply.seq}&limit=1").items

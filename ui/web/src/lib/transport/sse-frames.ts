@@ -1,5 +1,4 @@
-import type { TimelineSignal } from "../contracts/types";
-import type { SystemEvent } from "../contracts/types";
+import type { SystemEvent, TimelineDraftKind, TimelineSignal } from "../contracts/types";
 
 const MAX_PARSE_FAILURES = 3;
 
@@ -59,6 +58,10 @@ function isSequence(value: unknown): value is string {
     && BigInt(value) <= BigInt("9223372036854775807");
 }
 
+function isDraftKind(value: unknown): value is TimelineDraftKind {
+  return value === "reply" || value === "reasoning" || value === "tool_call" || value === "tool_result";
+}
+
 export function readTimelineSignal(value: unknown): TimelineSignal | null {
   if (typeof value !== "object" || value === null || !("role" in value) || !("agent_id" in value)) return null;
   const { agent_id } = value;
@@ -71,12 +74,14 @@ export function readTimelineSignal(value: unknown): TimelineSignal | null {
       && "context_id" in value && typeof value.context_id === "string"
       && "turn_id" in value && typeof value.turn_id === "string"
       && "block_id" in value && (value.block_id === null || typeof value.block_id === "string")
+      && (!("kind" in value) || isDraftKind(value.kind))
       && "delta_seq" in value && isSequence(value.delta_seq) && value.delta_seq !== "0"
       && "op" in value && (value.op === "append" || value.op === "clear")
       && "text" in value && typeof value.text === "string") {
+    const kind: TimelineDraftKind = "kind" in value && isDraftKind(value.kind) ? value.kind : "reply";
     return {
       role: value.role, agent_id, epoch: value.epoch, context_id: value.context_id,
-      turn_id: value.turn_id, block_id: value.block_id, delta_seq: value.delta_seq,
+      turn_id: value.turn_id, block_id: value.block_id, kind, delta_seq: value.delta_seq,
       op: value.op, text: value.text,
     };
   }

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ConnectionEvent, RuntimeTimelineResponse, SystemEvent, TimelineSignal } from "../contracts/types";
 import { ApiError } from "../transport/api";
-import { useApi } from "../transport/transport-context";
+import { useApi, useWallNow } from "../transport/transport-context";
 import { useAgentEventStream, useTimelineSignals } from "../transport/useEventStream";
 import { compareSeq, RuntimeTimelineStore } from "./runtime-timeline-store";
 import type { UseTimelineResult } from "./use-timeline";
@@ -40,8 +40,9 @@ interface Reader {
 
 export function useRuntimeTimeline(agentId: number | null): UseTimelineResult {
   const api = useApi();
+  const wallNow = useWallNow();
   const store = useMemo(() => new RuntimeTimelineStore(agentId ?? 0), [agentId]);
-  const items = useSyncExternalStore(store.subscribe, store.items, store.items);
+  const view = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
   const reader = useRef<Reader | null>(null);
   const [connectionState, setConnection] = useState<UseTimelineResult["connectionState"]>("reconnecting");
   const [failure, setFailure] = useState<{ owner: RuntimeTimelineStore; error: Error } | null>(null);
@@ -208,9 +209,9 @@ export function useRuntimeTimeline(agentId: number | null): UseTimelineResult {
       store.observeHead(event.head_seq);
       if (event.freshness === "fresh") reader.current?.kick();
     } else {
-      store.draft(event);
+      store.draft(event, wallNow());
     }
-  }, [agentId, store]);
+  }, [agentId, store, wallNow]);
 
   const onConnection = useCallback((event: ConnectionEvent) => {
     if (event.type === "parse-failed") return;
@@ -220,7 +221,13 @@ export function useRuntimeTimeline(agentId: number | null): UseTimelineResult {
   }, [store]);
 
   const onActivity = useCallback((event: SystemEvent) => {
-    if (event.role === "agent_updated" && event.agent_id === agentId && store.pending().length) {
+    if (event.agent_id !== agentId) return;
+    if (event.role === "agent_updated" && store.pending().length) {
+      reader.current?.open();
+    } else if (event.role === "compact_started" || event.role === "compact_finished") {
+      store.applyCompactEvent(event);
+    } else if (event.role === "compact_done") {
+      store.noteCompactDone();
       reader.current?.open();
     }
   }, [agentId, store]);
@@ -231,16 +238,17 @@ export function useRuntimeTimeline(agentId: number | null): UseTimelineResult {
   const loadOlder = useCallback(() => reader.current?.older(), []);
   const cancelBackgroundOlderLoad = useCallback(() => reader.current?.cancelOlder() ?? false, []);
   const loadAround = useCallback((seq: string) => reader.current?.around(seq), []);
-  const ready = store.contextId !== null;
+  const ready = view.ready;
   const error = failure?.owner === store ? failure.error : null;
   const loadingOlder = olderOwner === store;
   return {
-    items, compactBuffer: null, streamingCode: false, connectionState,
-    turnActive: store.working, awaitingPickup: false, settlingIdle: false, runtimeCoordinates: true,
+    items: view.items, compactBuffer: view.compactBuffer, liveCompact: view.liveCompact,
+    streamingCode: view.streamingCode, connectionState,
+    turnActive: view.working, awaitingPickup: false, settlingIdle: false, runtimeCoordinates: true,
     snapshotRevision: 0, readSnapshotRevision: () => 0,
     sourceReady: ready, isLoading: !ready && error === null, isRefetching: false,
     error, isFetching: !ready && error === null, loadingNewer: false, retryTimeline,
-    hasMoreOlder: store.olderBefore() !== null, loadingOlder, readerLoadingOlder: loadingOlder,
+    hasMoreOlder: view.hasMoreOlder, loadingOlder, readerLoadingOlder: loadingOlder,
     loadOlder, loadAround, cancelBackgroundOlderLoad, retainedItemsMax: 250,
   };
 }
