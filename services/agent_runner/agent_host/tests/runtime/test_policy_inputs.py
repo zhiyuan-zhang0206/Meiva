@@ -1,7 +1,29 @@
 import asyncio
+import inspect
+import secrets
 from dataclasses import replace
+from pathlib import Path
 
-from services.agent_runner.agent_host.runtime import HostCachePolicy
+import psycopg
+from psycopg_pool import AsyncConnectionPool
+
+from base.api_contracts.agent_contract import Harness
+from base.cluster.machine import MachineIdentityReader
+from base.cluster.machine.tests.identity import machine_identity as machine_identity
+from base.config import ConfigBoot
+from base.config.service_read import ConfigAuthority
+from base.config.tests.config_authority import config_authority as config_authority
+from base.db.code_version_gate import ProcessDbGate
+from base.lm.catalog import ModelCatalog
+from base.lm.catalog.provider_keys import ProviderKeys
+from base.lm.harness import HarnessBridge
+from base.lm.harness.codex.session import CodexSession
+from base.lm.harness.registration import SecureRandom
+from base.packages.tests.model_catalog import model_catalog as model_catalog
+from ops.agents.tests.test_agents_internals import spawn_agent
+from services.agent_runner.agent_host.lifecycle.configuration import host_policy
+from services.agent_runner.agent_host.runtime import HarnessOomPolicy, HostCachePolicy
+from services.agent_runner.agent_host.scheduling.wake_screening import read_stored_config
 from services.agent_runner.agent_host.tests.host_policy import configured_policy
 from services.agent_runner.agent_host.tests.runtime.host_support import Build, Row
 
@@ -84,3 +106,129 @@ async def test_each_host_keeps_runtimes_by_its_own_cache_bounds(wired: Build) ->
     assert list(first._runtimes) == [1, 2, 3]
     assert list(second._runtimes) == [6], "the least recently used are evicted down to the bound"
     await asyncio.gather(first.aclose(), second.aclose())
+
+
+def test_harness_oom_policy_tiers_visible_and_hidden_agents() -> None:
+    policy = HarnessOomPolicy(visible_score_adj=500, hidden_score_adj=800)
+    assert policy.score_for(display_to_user=True) == 500
+    assert policy.score_for(display_to_user=False) == 800
+
+
+def test_host_policy_reads_harness_oom_scores_from_config(tmp_path: Path) -> None:
+    config = ConfigBoot(
+        environment={
+            "MEIVA_HOME": str(tmp_path),
+            "MEIVA_GATEWAY_ENABLED": "true",
+            "MEIVA_HARNESS_OOM_SCORE_ADJ": "450",
+            "MEIVA_HARNESS_HIDDEN_OOM_SCORE_ADJ": "850",
+        }
+    )
+    config.boot()
+    _ = config.ensure_eager()
+
+    policy = host_policy(
+        config,
+        keys=ProviderKeys({}),
+        rng=SecureRandom(secrets.SystemRandom()),
+        pid=12345,
+        user_home=tmp_path,
+        python=tmp_path / "python",
+    )
+
+    assert policy.harness_oom == HarnessOomPolicy(visible_score_adj=450, hidden_score_adj=850)
+
+
+async def test_read_stored_config_reads_display_to_user(
+    redis_url: str,
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    *,
+    config_authority: ConfigAuthority,
+    model_catalog: ModelCatalog,
+    database_gate: ProcessDbGate,
+    machine_identity: MachineIdentityReader,
+) -> None:
+    del redis_url
+    visible_id = spawn_agent(
+        harness="codex",
+        config={"llm_model": "gpt-6.1-sol", "reasoning_effort": "high"},
+        config_authority=config_authority,
+        model_catalog=model_catalog,
+        database_gate=database_gate,
+        local_machine=machine_identity,
+    )
+    hidden_id = spawn_agent(
+        harness="codex",
+        config={"llm_model": "gpt-6.1-sol", "reasoning_effort": "high"},
+        config_authority=config_authority,
+        model_catalog=model_catalog,
+        database_gate=database_gate,
+        local_machine=machine_identity,
+    )
+    visible_before = await read_stored_config(aops_pool, visible_id)
+    assert visible_before is not None and visible_before.display_to_user is True
+
+    _ = db_conn.execute(
+        "ALTER TABLE agents_meta ADD COLUMN IF NOT EXISTS display_to_user BOOLEAN NOT NULL DEFAULT TRUE"
+    )
+    _ = db_conn.execute(
+        "UPDATE agents_meta SET display_to_user = FALSE WHERE id = %s", (hidden_id,)
+    )
+    db_conn.commit()
+
+    visible = await read_stored_config(aops_pool, visible_id)
+    hidden = await read_stored_config(aops_pool, hidden_id)
+    assert visible is not None and visible.display_to_user is True
+    assert hidden is not None and hidden.display_to_user is False
+
+
+async def test_agent_host_passes_tiered_oom_score_adj_for_visible_and_hidden_agents(
+    wired: Build,
+    db_conn: psycopg.Connection,
+    tmp_path: Path,
+) -> None:
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_codex = fake_bin / "codex"
+    _ = fake_codex.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_codex.chmod(0o755)
+    policy = configured_policy(
+        harness_oom=HarnessOomPolicy(visible_score_adj=500, hidden_score_adj=800),
+        harness_environ={"PATH": str(fake_bin), "HOME": str(tmp_path)},
+    )
+    host, _, _ = wired(
+        {
+            101: Row(harness="codex"),
+            102: Row(harness="codex"),
+        },
+        policy=policy,
+    )
+    _ = db_conn.execute(
+        "ALTER TABLE agents_meta ADD COLUMN IF NOT EXISTS display_to_user BOOLEAN NOT NULL DEFAULT TRUE"
+    )
+    _ = db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = 102")
+    db_conn.commit()
+
+    observed: dict[int, int | None] = {}
+    try:
+        for agent_id in (101, 102):
+            stored = await read_stored_config(host._control_pool, agent_id)
+            assert stored is not None
+            slices = policy.resolve_slices({}, {}, {})
+            runtime = await host._build_runtime(
+                agent_id,
+                stored.fingerprint,
+                slices,
+                incarnation=None,
+                harness=Harness.CODEX,
+                birth_config=stored.birth_config,
+                oom_score_adj=policy.harness_oom.score_for(display_to_user=stored.display_to_user),
+            )
+            assert isinstance(runtime.harness_bridge, HarnessBridge)
+            created = runtime.harness_bridge._factory("test-handle")
+            session = await created if inspect.isawaitable(created) else created
+            assert isinstance(session, CodexSession)
+            observed[agent_id] = session.config.oom_score_adj
+        assert observed == {101: 500, 102: 800}
+    finally:
+        await host.aclose()

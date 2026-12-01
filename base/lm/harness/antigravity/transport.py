@@ -109,6 +109,7 @@ class AgyTransport:
             harness="antigravity",
             executable_label="agy",
             max_frame_bytes=max_frame_bytes,
+            oom_score_adj=config.oom_score_adj,
         )
         self._close_lock = asyncio.Lock()
         self._closing = False

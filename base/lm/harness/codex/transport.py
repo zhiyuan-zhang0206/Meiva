@@ -27,7 +27,7 @@ from base.lm.harness.codex.frames import (
     request_frame,
 )
 from base.lm.harness.events import StreamEndReason, eof_reason
-from base.lm.harness.process import stderr_lines
+from base.lm.harness.process import PsutilChildProbe, apply_process_oom_score_adj, stderr_lines
 from base.log import logger
 
 READ_CHUNK_BYTES = 65536
@@ -135,6 +135,7 @@ class StdioAppServer:
         agent_id: int | None = None,
         max_frame_bytes: int = MAX_FRAME_BYTES,
         trace_requests: bool = False,
+        oom_score_adj: int | None = None,
     ) -> None:
         self._command = tuple(command)
         self._cwd = str(cwd)
@@ -143,6 +144,7 @@ class StdioAppServer:
         self._agent_id = agent_id
         self._stderr = asyncio.subprocess.PIPE if agent_id is not None else stderr
         self._max_frame_bytes = max_frame_bytes
+        self._oom_score_adj = oom_score_adj
         self._trace_propagator = TraceContextTextMapPropagator() if trace_requests else None
         self._process: asyncio.subprocess.Process | None = None
         self._io: asyncio.SubprocessTransport | None = None
@@ -206,6 +208,9 @@ class StdioAppServer:
         self._io = io
         self._exited = protocol.exited
         self._process = asyncio.subprocess.Process(io, protocol, loop)
+        _ = apply_process_oom_score_adj(
+            self._process.pid, self._oom_score_adj, probe=PsutilChildProbe()
+        )
         await self._tasks.__aenter__()
         self._tasks_entered = True
         self._spawn(self._read_loop())

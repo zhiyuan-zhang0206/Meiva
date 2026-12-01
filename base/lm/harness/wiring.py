@@ -142,6 +142,7 @@ def open_session(
     machine: str | None = None,
     otlp_endpoint: str | None = None,
     trace_enabled: bool = False,
+    oom_score_adj: int | None = None,
 ) -> HarnessSession:
     if harness is Harness.CLAUDE_CODE:
         environ = {**dict.fromkeys(process_environment(), ""), **session_environ(environ)}
@@ -165,6 +166,7 @@ def open_session(
             otlp_endpoint=otlp_endpoint,
             trace_enabled=trace_enabled,
             cli_path=resolve_harness_binary("claude", path_env=environ.get("PATH")),
+            oom_score_adj=oom_score_adj,
         )
         if model is not None:
             claude_config = replace(claude_config, model=model)
@@ -182,13 +184,16 @@ def open_session(
                 reasoning_effort=reasoning_effort,
                 otlp_endpoint=otlp_endpoint,
                 trace_enabled=trace_enabled,
+                oom_score_adj=oom_score_adj,
             ),
             environ=environ,
             binding=binding,
             clock=clock,
         )
     if harness is Harness.ANTIGRAVITY:
-        antigravity_config = AntigravityConfig(cwd=cwd, skip_permissions=skip_permissions)
+        antigravity_config = AntigravityConfig(
+            cwd=cwd, skip_permissions=skip_permissions, oom_score_adj=oom_score_adj
+        )
         if model is not None:
             antigravity_config = replace(
                 antigravity_config,
@@ -339,6 +344,7 @@ def bridge_for(
     unsolicited: UnsolicitedSink | None = None,
     fork_source_agent_id: int | None = None,
     pinned_fork: PinnedFork | None = None,
+    oom_score_adj: int | None = None,
 ) -> HarnessBridge | None:
     if harness is Harness.MEIVA:
         return None
@@ -378,6 +384,7 @@ def bridge_for(
             machine=machine,
             otlp_endpoint=telemetry.endpoint if telemetry is not None else None,
             trace_enabled=telemetry is not None and telemetry.traces,
+            oom_score_adj=oom_score_adj,
         )
 
     return HarnessBridge(
@@ -417,6 +424,7 @@ def harness_bridge_for(
     unsolicited: UnsolicitedSink | None = None,
     home: Path,
     fork_source: int | PinnedFork | None = None,
+    oom_score_adj: int | None = None,
 ) -> HarnessBridge | None:
     if harness is Harness.MEIVA:
         return None
@@ -449,4 +457,5 @@ def harness_bridge_for(
         unsolicited=unsolicited,
         fork_source_agent_id=fork_source if isinstance(fork_source, int) else None,
         pinned_fork=pinned_fork,
+        oom_score_adj=oom_score_adj,
     )

@@ -80,7 +80,7 @@ and open questions are recorded in
 | `handoff.py` | the sectioned handoff document, `HANDOFF_VERSION`, its rendered byte size, and the workspace file it is saved to for after a compaction |
 | `registry.py` | `SessionRecord` and `FileSessionRegistry`: one JSON document per (agent id, harness), atomic replace; `migrate_single_slot_records` converts the older one-document-per-agent layout; the source of a fork's session to clone ([fork](fork.md)) |
 | `registration.py` | `HarnessRegistration` and `RegistrationStore`: the attachment row the bridge writes, always with an expiry, plus the crash sweep |
-| `process.py` | `ChildProbe`, the psutil implementation, tree snapshots and the bounded wait for a pid to disappear |
+| `process.py` | `ChildProbe`, the psutil implementation, tree snapshots, Linux `oom_score_adj` isolation (`apply_process_oom_score_adj`) and the bounded wait for a pid to disappear |
 
 `process.py` stays provider-neutral on purpose: "is anything still running under
 this pid?" is the same question for every adapter; only how an adapter learns its
@@ -167,3 +167,17 @@ job) is not idle: the host's idle TTL skips it and the LRU bound takes it last, 
 process that is closed anyway leaves a note for the agent about what was lost. The
 adapters answer `background_work()`; the bridge prepends the lost-work note in
 `_opening_input`. See [background work](background-work.md).
+
+## Linux OOM isolation
+
+Under `meiva-root`, `agent_host.daemon` runs inside one memory-capped systemd user scope
+(`MEIVA_AGENT_HOST_MEMORY_MAX_MB`, `Delegate=no`, `OOMPolicy=continue`). Spawning a nested
+`systemd-run --user --scope` from inside that scope would place the child in a sibling scope under
+`app.slice`, escaping the aggregate host memory cap. Instead, each external harness adapter
+(`AcpTransport`, `StdioAppServer`, `ClaudeSession`) raises its spawned process tree's
+`/proc/<pid>/oom_score_adj` right after launch via `apply_process_oom_score_adj` (avoiding
+`preexec_fn` in the multithreaded daemon): `agent_host.daemon` stays at `0`, user-visible harness
+sessions default to `MEIVA_HARNESS_OOM_SCORE_ADJ` (`500`), and hidden background workers default
+to `MEIVA_HARNESS_HIDDEN_OOM_SCORE_ADJ` (`800`, matching native `MEIVA_EXEC_OOM_SCORE_ADJ`). All
+descendants forked by the CLI inherit the score atomically on Linux; hosts without procfs (macOS)
+skip the adjustment without error.
