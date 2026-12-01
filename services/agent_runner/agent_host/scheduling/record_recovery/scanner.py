@@ -134,26 +134,47 @@ class RecordRecovery:
             main = sources.get(RECORD)
             if main is None:
                 continue
-            for source in sources.values():
-                try:
-                    result = self._prepare_one(
-                        binding,
-                        main,
-                        source,
-                        usage=source.source_kind == RECORD and binding.binding_id in usage,
-                    )
-                except (OSError, SourceUnprovenError, RecordReadBudgetError) as exc:
-                    logger.warning(
-                        "record recovery deferred for agent {agent}, binding {binding}, source {kind}: {why}",
-                        agent=binding.agent_id,
-                        binding=binding.binding_id,
-                        kind=source.source_kind,
-                        why=str(exc),
-                    )
+            main_failed, main_prepared = self._prepare_binding_source(
+                binding, main, main, usage=binding.binding_id in usage
+            )
+            if main_prepared is not None:
+                prepared.append(main_prepared)
+            if main_failed or (
+                main_prepared is not None
+                and (
+                    main_prepared.batch.cut != main.cut
+                    or main_prepared.observation != main.observation
+                )
+            ):
+                continue
+            for kind, source in sources.items():
+                if kind == RECORD:
                     continue
-                if result is not None:
-                    prepared.append(result)
+                _, sidecar = self._prepare_binding_source(binding, main, source, usage=False)
+                if sidecar is not None:
+                    prepared.append(sidecar)
         return prepared
+
+    def _prepare_binding_source(
+        self,
+        binding: RecoveryBinding,
+        main: SourceWatermark,
+        source: SourceWatermark,
+        *,
+        usage: bool,
+    ) -> tuple[bool, PreparedSource | None]:
+        try:
+            result = self._prepare_one(binding, main, source, usage=usage)
+        except (OSError, SourceUnprovenError, RecordReadBudgetError) as exc:
+            logger.warning(
+                "record recovery deferred for agent {agent}, binding {binding}, source {kind}: {why}",
+                agent=binding.agent_id,
+                binding=binding.binding_id,
+                kind=source.source_kind,
+                why=str(exc),
+            )
+            return True, None
+        return False, result
 
     def _prepare_one(
         self,
@@ -169,7 +190,10 @@ class RecordRecovery:
         batch, continuation = self._read_source(main, source)
         ledger_entries = batch.candidates if source.source_kind == LEDGER else ()
         if source.source_kind != RECORD:
-            batch = self._route_sidecar(main, batch)
+            routed = route_sidecar(main, batch, self._budget)
+            if routed is None:
+                return None
+            batch = routed
         timeline_input_keys = (
             _agy_timeline_inputs(source, batch)
             if source.source_kind == RECORD
@@ -209,21 +233,26 @@ class RecordRecovery:
         )
         return batch, end != source.range_end
 
-    def _route_sidecar(self, main: SourceWatermark, batch: FileBatch) -> FileBatch:
-        attributed: list[SourceCandidate] = []
-        for item in batch.candidates:
-            offset = item.main_offset
-            if (
-                offset is not None
-                and main.epoch_start <= offset
-                and (main.range_end is None or offset < main.range_end)
-            ):
-                if offset >= main.complete_position:
-                    raise SourceUnprovenError("sidecar arrived ahead of its parent source cut")
-                attributed.append(item)
-        if attributed and not _parent_prefix_is_current(main, self._budget):
-            raise SourceUnprovenError("the sidecar's parent prefix awaits verification")
-        return replace(batch, candidates=tuple(attributed))
+
+def route_sidecar(main: SourceWatermark, batch: FileBatch, budget: ReadBudget) -> FileBatch | None:
+    attributed: list[SourceCandidate] = []
+    for item in batch.candidates:
+        offset = item.main_offset
+        if (
+            offset is not None
+            and main.epoch_start <= offset
+            and (main.range_end is None or offset < main.range_end)
+        ):
+            if offset >= main.complete_position:
+                if _has_change(main, _signature(main, main)):
+                    return None
+                raise SourceUnprovenError("sidecar arrived ahead of its parent source cut")
+            attributed.append(item)
+    if attributed and not _parent_prefix_is_current(main, budget):
+        if _has_change(main, _signature(main, main)):
+            return None
+        raise SourceUnprovenError("the sidecar's parent prefix awaits verification")
+    return replace(batch, candidates=tuple(attributed))
 
 
 def _agy_timeline_inputs(source: SourceWatermark, batch: FileBatch) -> tuple[tuple[int, str], ...]:

@@ -11,6 +11,7 @@ from agent.ownership.inbound import RuntimeOwnershipLostError
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import StaleSourceError
+from services.agent_runner.agent_host.scheduling.record_recovery.model import PreparedSource
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.store import Reducer
 
@@ -22,21 +23,45 @@ class OwnerRecordRecovery:
     new_seal_id: Callable[[], UUID]
 
     async def recover(self, incarnation: RuntimeIncarnation, machine: str) -> None:
-        try:
-            prepared = await self.scanner.prepare(incarnation, machine)
-        except (DatabaseError, PoolTimeout) as exc:
-            logger.warning(
-                "record recovery could not load the source cursor: {}", type(exc).__name__
-            )
-            return
-        for source in prepared:
+        while True:
             try:
-                _ = await self.scanner.store.seal(
-                    incarnation, source, self.new_seal_id(), reduce=self.reduce
-                )
-            except (RuntimeOwnershipLostError, StaleIncarnationError):
-                return
-            except StaleSourceError as exc:
-                logger.debug("record recovery will retry with a fresh source: {}", str(exc))
+                prepared = await self.scanner.prepare(incarnation, machine)
             except (DatabaseError, PoolTimeout) as exc:
-                logger.warning("record recovery will retry its seal: {}", type(exc).__name__)
+                logger.warning(
+                    "record recovery could not load the source cursor: {}", type(exc).__name__
+                )
+                return
+            if not prepared:
+                return
+            progressed = False
+            for source in prepared:
+                try:
+                    sealed = await self.scanner.store.seal(
+                        incarnation, source, self.new_seal_id(), reduce=self.reduce
+                    )
+                except (RuntimeOwnershipLostError, StaleIncarnationError):
+                    return
+                except StaleSourceError as exc:
+                    logger.debug("record recovery will retry with a fresh source: {}", str(exc))
+                    continue
+                except (DatabaseError, PoolTimeout) as exc:
+                    logger.warning("record recovery will retry its seal: {}", type(exc).__name__)
+                    continue
+                if _made_progress(source, sealed=sealed):
+                    progressed = True
+            if not progressed:
+                return
+
+
+def _made_progress(source: PreparedSource, *, sealed: bool) -> bool:
+    if not sealed:
+        check = source.batch.checkpoint
+        return (
+            check is not None
+            and not check.complete
+            and source.observation != source.watermark.observation
+        )
+    return (
+        source.batch.cut != source.watermark.cut
+        or source.observation != source.watermark.observation
+    )
