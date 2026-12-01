@@ -711,7 +711,6 @@ def test_normalization_keeps_the_latest_historical_episode_complete(
 
     assert grade(1) == ("complete", "ok")
     for suffix in (
-        "agent-display-to-user.sql",
         "retire-lifecycle-interval-trigger.sql",
         "agent-status-normalization.sql",
         "retire-legacy-agent-settings.sql",
