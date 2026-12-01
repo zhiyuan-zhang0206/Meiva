@@ -596,31 +596,67 @@ def test_delivery_stall_legacy_halt_without_stamp_keeps_timestamp_cutoff(
     assert [stall[0] for stall in select_stale_pending(pool, _THRESHOLD_S)] == [fresh[0]]
 
 
-def test_recovery_halt_sample_includes_legacy_rows_and_stops_after_recovery(
+def test_recovery_halt_sample_excludes_legacy_and_terminated_rows_across_phase1_and_phase2(
     db_conn: psycopg.Connection,
     pool: ConnectionPool,
     emitted_events: EmittedEvents,
 ) -> None:
-    _ = db_conn.execute("INSERT INTO agents(id) VALUES(1),(2),(3),(4),(5),(6),(7),(8)")
     _ = db_conn.execute(
-        "INSERT INTO agents_meta(id,status,termination_source,permanent_reject_streak) VALUES "
-        "(1,'idling',NULL,1),"
-        "(2,'running',NULL,1),"
-        "(3,'terminated','user',1),"
-        "(4,'terminated','reaper',1),"
-        "(5,'terminated','exit',1),"
-        "(6,'terminated','launch-confirm',1),"
-        "(7,'terminated','integrity',1),"
-        "(8,'terminated',NULL,1)"
+        "ALTER TABLE agents_meta ADD COLUMN IF NOT EXISTS display_to_user BOOLEAN NOT NULL DEFAULT TRUE"
+    )
+    _ = db_conn.execute(
+        "INSERT INTO agents(id) VALUES(1),(2),(3),(4),(5),(6),(7),(8),(9),(10),(11),(12)"
+    )
+    _ = db_conn.execute(
+        "INSERT INTO agents_meta("
+        "id,status,display_to_user,termination_source,permanent_reject_streak,recovery_halted_at"
+        ") VALUES "
+        "(1,'idling',TRUE,NULL,1,now() - interval '5 minutes'),"
+        "(2,'running',TRUE,NULL,1,now() - interval '5 minutes'),"
+        "(3,'idling',FALSE,NULL,1,now() - interval '5 minutes'),"
+        "(4,'terminated',FALSE,'user',1,NULL),"
+        "(5,'terminated',FALSE,'reaper',1,NULL),"
+        "(6,'terminated',FALSE,'exit',1,NULL),"
+        "(7,'terminated',FALSE,'launch-confirm',1,NULL),"
+        "(8,'terminated',FALSE,'integrity',1,now() - interval '10 minutes'),"
+        "(9,'terminated',FALSE,NULL,1,NULL),"
+        "(10,'idling',FALSE,'user',1,NULL),"
+        "(11,'idling',FALSE,'user',1,now() - interval '20 minutes'),"
+        "(12,'idling',FALSE,NULL,1,now() - interval '2 minutes')"
+    )
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages(agent_id,content,kind,source,status,created_at,claimed_at) "
+        "VALUES "
+        "(11,'bye','terminate','user','done',now() - interval '15 minutes',now() - interval '15 minutes'),"
+        "(12,'old bye','terminate','user','done',now() - interval '30 minutes',now() - interval '30 minutes')"
     )
     db_conn.commit()
     observe_recovery_halts(pool)
     observe_recovery_halts(pool)
     events = emitted_events.named("recovery_breaker_active")
-    assert [event.attributes for event in events] == [{"count": 8}, {"count": 8}]
+    assert [event.attributes for event in events] == [{"count": 4}, {"count": 4}]
     assert all(event.agent_id is None for event in events)
 
-    _ = db_conn.execute("UPDATE agents_meta SET permanent_reject_streak=0 WHERE id BETWEEN 1 AND 8")
+    _ = db_conn.execute(
+        "UPDATE agents_meta SET status='idling', display_to_user=FALSE WHERE status='terminated'"
+    )
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages(agent_id,content,kind,source,status,created_at,claimed_at) "
+        "VALUES (8,'reaped','terminate','system','done',now() - interval '5 minutes',now() - interval '5 minutes')"
+    )
     db_conn.commit()
     observe_recovery_halts(pool)
-    assert emitted_events.named("recovery_breaker_active") == events
+    assert [event.attributes for event in emitted_events.named("recovery_breaker_active")] == [
+        {"count": 4},
+        {"count": 4},
+        {"count": 4},
+    ]
+
+    _ = db_conn.execute(
+        "UPDATE agents_meta SET permanent_reject_streak=0, recovery_halted_at=NULL "
+        "WHERE id IN (1, 2, 3, 12)"
+    )
+    db_conn.commit()
+    before = len(emitted_events.named("recovery_breaker_active"))
+    observe_recovery_halts(pool)
+    assert len(emitted_events.named("recovery_breaker_active")) == before

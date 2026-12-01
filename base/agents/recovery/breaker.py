@@ -36,6 +36,7 @@ HALT_SUPPRESSION_WINDOW_S = 3650 * 24 * 3600.0
 
 # Stored reason for an HTTP 402 billing rejection, shared with the classifier.
 PERMANENT_REJECT_REASON_BILLING: Final = "billing"
+HALT_REASON_TURN_CRASHED: Final = "turn_crashed"
 
 # meiva:note
 # Stored halt reasons for an external harness turn that stopped before it delivered anything, its

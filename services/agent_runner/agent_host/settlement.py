@@ -4,16 +4,81 @@ from __future__ import annotations
 
 import asyncio
 
-from psycopg_pool import AsyncConnectionPool
+import psycopg
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
+from redis.exceptions import RedisError
 
 from agent.ownership.hosted import settle_and_stamp_turn
-from agent.runtime.native_faults import HostRestartRequiredError
+from agent.ownership.inbound import RuntimeOwnershipLostError
+from agent.runtime.native_faults import HostRestartRequiredError, TurnStallTimeoutError
+from base.agents.recovery.breaker import (
+    HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS,
+    HALT_REASON_TURN_CRASHED,
+    record_permanent_reject_turn,
+)
 from base.events.live.bus import EventBus
 from base.log import logger
-from base.native_process.runtime_incarnation import RuntimeIncarnation
-from services.agent_runner.agent_host.runtime import TurnOutcome
+from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
+from services.agent_runner.agent_host.runtime import HarnessCloseFenceError, TurnOutcome
 
-__all__ = ["close_hosted_turn"]
+__all__ = ["close_hosted_turn", "crash_halt_reason"]
+
+_NON_HALTING_CRASH_ERRORS = (
+    HostRestartRequiredError,
+    TurnStallTimeoutError,
+    StaleIncarnationError,
+    RuntimeOwnershipLostError,
+    HarnessCloseFenceError,
+    psycopg.OperationalError,
+    psycopg.InterfaceError,
+    psycopg.errors.TransactionRollback,
+    psycopg.errors.LockNotAvailable,
+    psycopg.errors.QueryCanceled,
+    PoolTimeout,
+    RedisError,
+)
+
+
+def crash_halt_reason(exc: Exception) -> str | None:
+    return None if isinstance(exc, _NON_HALTING_CRASH_ERRORS) else HALT_REASON_TURN_CRASHED
+
+
+async def _record_crash_halt(
+    control_pool: AsyncConnectionPool,
+    incarnation: RuntimeIncarnation,
+    reason: str,
+) -> None:
+    try:
+        streak = await record_permanent_reject_turn(
+            control_pool,
+            incarnation.agent_id,
+            reason,
+            incarnation=incarnation,
+        )
+    except StaleIncarnationError:
+        logger.debug(
+            "skipping crash recovery halt for agent {agent_id} — incarnation is stale",
+            agent_id=incarnation.agent_id,
+            reason=reason,
+        )
+        return
+    except Exception:
+        logger.opt(exception=True).warning(
+            "failed to record a turn-crash recovery halt for agent {agent_id}; "
+            "the recovery circuit breaker is not updated",
+            agent_id=incarnation.agent_id,
+            reason=reason,
+        )
+        return
+    if streak == HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS:
+        logger.warning(
+            "recovery circuit breaker tripped for agent {agent_id} — automatic "
+            "recovery halted after {streak} unhandled turn crash (reason={reason})",
+            event="recovery_breaker_halt",
+            agent_id=incarnation.agent_id,
+            streak=streak,
+            reason=reason,
+        )
 
 
 async def close_hosted_turn(
@@ -22,8 +87,12 @@ async def close_hosted_turn(
     bus: EventBus,
     incarnation: RuntimeIncarnation,
     outcome: TurnOutcome,
+    *,
+    halt_reason: str | None = None,
 ) -> None:
     """Publish runtime settlement after the invocation has committed its checkpoint."""
+    if halt_reason is not None:
+        await _record_crash_halt(control_pool, incarnation, halt_reason)
     legacy_claims = (
         "aborted" if outcome.aborted else "completed" if outcome.completed_idle else None
     )

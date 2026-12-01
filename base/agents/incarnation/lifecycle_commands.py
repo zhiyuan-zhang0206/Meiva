@@ -23,6 +23,7 @@ def after_external_terminate(alias: LiteralString) -> LiteralString:
 def pending_wake_inbound(alias: LiteralString) -> LiteralString:
     return (
         f"{alias}.status = 'pending' AND {alias}.claimed_at IS NULL "
+        f"AND {alias}.kind <> 'heartbeat' "
         f"AND {not_passive_inbound(alias)} AND {after_external_terminate(alias)}"
     )
 
