@@ -184,14 +184,18 @@ def test_indexer_is_declared_by_the_plugin_not_the_core_roster() -> None:
 
 
 def test_per_agent_framing_names_its_index_and_inheritance_file(tmp_path: Path) -> None:
+    from meiva_builtins.plugins.meiva_memory import sdk as memory_sdk
     from meiva_builtins.plugins.meiva_memory.notes import personal_index_framing
 
     personal = tmp_path / "workspaces" / "17" / "memory"
     assert personal_index_framing(personal) == (
         f"Personal memory index (MEMORY.md) in {personal} (meiva.memory.PERSONAL_PATH). "
-        "Maintain the index with one line per note: `- [Title](<slug>.md) - description`. "
         f"Inheritance file: `{personal}/INHERIT.md`."
     )
+    pin_agent(17)
+    personal_doc = memory_sdk.PERSONAL_PATH.__doc__ or ""
+    assert "one line per note" not in personal_doc
+    assert "INHERIT.md" in personal_doc
 
 
 def test_shared_framing_names_its_index_and_search(tmp_path: Path) -> None:

@@ -667,3 +667,19 @@ def test_section_ordering_places_memory_after_keep_it_simple_and_capabilities_la
     assert workspace_idx < custom_idx < capabilities_idx, headings
     assert capabilities_idx == len(headings) - 1, headings
     assert prompt.index("# Capabilities") < prompt.index("Knowledge cutoff: 2026-01")
+
+
+@pytest.mark.parametrize(("mode", "visible"), [("prefix", False), ("naive", False), ("sdk", True)])
+def test_sdk_expand_section_hides_ui_publish_outside_sdk_delivery_mode(
+    mode: str, visible: bool
+) -> None:
+    from agent.preparation.prompt.system_prompt import (
+        harness_sdk_expand_section,
+        sdk_expand_section,
+    )
+
+    inputs = _inputs(agent__sdk_expand_in_system_prompt=["ui"], agent__user_delivery_mode=mode)
+    for rendered in (sdk_expand_section(inputs), harness_sdk_expand_section(inputs)):
+        assert "## meiva.ui" in rendered
+        assert "def ask(" in rendered
+        assert ("def publish(" in rendered) is visible

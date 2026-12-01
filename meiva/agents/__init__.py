@@ -143,8 +143,6 @@ def spawn(
     conversation as it stands when the child first starts, not at the instant of the call: turns the
     source finishes in between are included. The fork's first message tells it the new agent id
     and workspace, and that the identity and memory notes in the history belong to the source.
-    `{"eval_isolation": True, "eval_network_allowlist": ["web"]}` isolates the agent, allowing
-    only the listed `web` / `understand`; `mcps` and `ui` are off.
     """
     return spawn_impl(
         prompt=prompt,
@@ -246,16 +244,16 @@ def spawn_impl(
     )
 
 
-def interrupt(agent_id: int, message: str) -> Literal["interrupted", "not_running"]:
+def interrupt(agent_id: int, message: str) -> bool:
     """Interrupt the agent's running turn and tell it why; the agent stays alive.
 
     `message` is mandatory and non-blank. The agent is first told its turn was
     interrupted by you, then receives `message` as a chat from you, so the first
     thing it reads afterwards is your reason. The message is queued before the
-    interruption and is delivered even if no turn was running.
-    `interrupted` means a turn was running and its interruption was requested;
-    `not_running` means there was none. Background work and shell sessions
-    continue independently."""
+    interruption and is delivered either way, whether a turn was running or not.
+    Returns True if a running turn was interrupted, or False if the agent was
+    already idling and did not need interruption. Background work and shell
+    sessions continue independently."""
     agent_id = coerce_typed(agent_id, "agent_id", int)
     schedule_capability.assert_schedule_capability("agents.interrupt", target_agent_id=agent_id)
     message = coerce_str(message, "message")
@@ -263,8 +261,10 @@ def interrupt(agent_id: int, message: str) -> Literal["interrupted", "not_runnin
         raise ValueError("message must not be blank")
     status = gateway_client.interrupt(agent_id, message=message)
     match status:
-        case "interrupted" | "not_running":
-            return status
+        case "interrupted":
+            return True
+        case "not_running":
+            return False
         case _:
             raise ValueError(f"Invalid interrupt status: {status!r}")
 

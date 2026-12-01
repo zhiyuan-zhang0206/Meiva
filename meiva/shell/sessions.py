@@ -4,6 +4,7 @@ __all_for_meiva__ = ["capture", "kill", "list", "new", "renew", "send", "send_ke
 
 import builtins
 import contextlib
+import os
 import sys
 from collections.abc import Callable, Mapping
 from datetime import datetime
@@ -261,18 +262,28 @@ def shell_sessions() -> ShellSessions:
     return open_sessions(agent_id)
 
 
+def default_cwd(agent_id: int) -> Path:
+    from meiva.sdk_surface import process_context
+
+    if process_context.in_exec_turn():
+        from meiva.files import cwd as _cwd
+
+        return _cwd.get()
+    return agent_workspace(agent_id)
+
+
 # meiva:note
-# Allocate the next session id and create the shell session. Internal: `new()` and the background runs use it. `cwd` defaults to the agent's workspace, the same base `meiva.shell.run` uses.
+# Allocate the next session id and create the shell session. Internal: `new()` and the background runs use it. `cwd` defaults to the agent's tracked working directory or workspace, the same base `meiva.shell.run` uses.
 def create_session(
     name: str | None = None,
     *,
-    cwd: str | None = None,
+    cwd: str | Path | None = None,
     ttl: float,
     system: bool = False,
     env_overrides: dict[str, str] | None = None,
 ) -> tuple[int, str]:
     shell = shell_sessions()
-    start = Path(cwd) if cwd is not None else agent_workspace(shell.agent_id)
+    start = Path(cwd) if cwd is not None else default_cwd(shell.agent_id)
     return shell.create(
         name,
         cwd=start,
@@ -283,21 +294,25 @@ def create_session(
     )
 
 
-def new(name: str, *, ttl: float) -> int:
+def new(name: str, *, cwd: str | Path | None = None, ttl: float) -> int:
     """`name` is only a display label — a lowercase slug like `"dev-server"`;
     every operation takes the id.
 
     Args:
+        cwd: starting directory; defaults to your tracked working directory
+            (`meiva.cwd`).
         ttl: required hard lifetime in seconds from creation (max 86400, no
             idle renewal); a deadline-bound task belongs in `meiva.schedules`
             instead. Extend the deadline later, before it passes, with
             `renew(id, ttl=)`."""
     name = coerce_str(name, "name")
+    resolved_cwd = coerce_str(cwd, "cwd", allow_none=True, allow_types=(os.PathLike,))
     ttl = coerce_typed(ttl, "ttl", (int, float))
     shell = shell_sessions()
+    start = default_cwd(shell.agent_id) if resolved_cwd is None else Path(resolved_cwd)
     session_id, _ = shell.create(
         name,
-        cwd=agent_workspace(shell.agent_id),
+        cwd=start,
         ttl=ttl,
         host=session_host(process_environ()),
     )

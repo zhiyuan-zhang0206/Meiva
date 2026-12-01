@@ -19,7 +19,7 @@ from .session_plan import MAX_SYSTEM_TTL_SECONDS as MAX_SYSTEM_TTL_SECONDS
 def run(
     cmd: str,
     *,
-    cwd: str | None = None,
+    cwd: str | Path | None = None,
     timeout: float = 30.0,
 ) -> tuple[str, str, int]:
     """Run a shell command and return `(stdout, stderr, returncode)`. Non-zero exit does not raise.
@@ -63,20 +63,20 @@ def run_background(
     cmd: str,
     *,
     name: str,
-    cwd: str | None = None,
+    cwd: str | Path | None = None,
     timeout: float,
     notify: str | None = None,
 ) -> tuple[int, str]:
     """Start a command and return `(session_id, output_path)` immediately.
 
     `cmd` is a single line (join steps with `;` / `&&`, or run a script file); `name` is a
-    lowercase slug like `"build"`; `cwd` defaults to your workspace. It runs in a fresh
-    persistent session; output streams to `output_path` (`.shell_logs/<session_id>_<name>.log`
-    in your workspace) and the capture. On exit, the completion message carries the log path
-    and the last 3 output lines, then the session closes automatically. `timeout` is a required
-    hard limit in seconds (max 86400 per call, no idle renewal) after which the session is
-    force-killed; extend it with `sessions.renew()`. `notify="always"` overrides your
-    completion-notice policy. Interactive programs: `sessions.new`.
+    lowercase slug like `"build"`; `cwd` defaults to your tracked working directory (`meiva.cwd`).
+    It runs in a fresh persistent session; output streams to `output_path`
+    (`.shell_logs/<session_id>_<name>.log` in your workspace) and the capture. On exit, the
+    completion message carries the log path and the last 3 output lines, then the session closes
+    automatically. `timeout` is a required hard limit in seconds (max 86400 per call, no idle
+    renewal) after which the session is force-killed; extend it with `sessions.renew()`.
+    `notify="always"` overrides your completion-notice policy. Interactive programs: `sessions.new`.
     """
     cmd = coerce_str(cmd, "cmd")
     name = coerce_str(name, "name")
@@ -87,12 +87,13 @@ def run_background(
         raise ValueError("cmd cannot be empty")
     aid = agent_identity.require_agent_id()
     workspace = agent_workspace(aid)
+    start_cwd = sessions.default_cwd(aid) if cwd is None else Path(cwd)
     return background.start(
         sessions.open_sessions(aid),
         background.BackgroundRun(
             cmd=cmd,
             name=name,
-            cwd=workspace if cwd is None else Path(cwd),
+            cwd=start_cwd,
             timeout=timeout,
             notify=policy,
         ),

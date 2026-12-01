@@ -22,7 +22,6 @@ from base.clock import SYSTEM_TIMERS, Timers
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.service_read import ConfigAuthority
 from base.lm.catalog import ModelCatalog
-from base.lm.effort import ReasoningEffort
 from base.packages.tests.model_catalog import inert_keys
 from meiva.sdk_surface.pure.plans.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
 from meiva.tests.fixtures.scripted_chat_model import OVERRIDE, ScriptedModels
@@ -205,7 +204,7 @@ class WebHarness:
         self,
         targets: list[tuple[str, str]],
         max_chars: int = 50_000,
-        effort: str | ReasoningEffort | None = None,
+        effort: str = "none",
         max_concurrent: int | None = DEFAULT_BATCH_MAX_CONCURRENT,
     ) -> list[str]:
         return runner.run_fetch(

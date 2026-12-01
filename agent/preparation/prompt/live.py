@@ -268,11 +268,14 @@ def render_expanded_reference(
     catalog: ModelCatalog,
     report: bool,
     extra_hidden_members: frozenset[str] = frozenset(),
+    user_delivery_mode: str | None = None,
 ) -> str:
     from meiva.sdk_surface.help import ModelHelpProfile
     from meiva.sdk_surface.help import render as render_help
 
-    base_profile = ModelHelpProfile.for_model(model, catalog=catalog)
+    base_profile = ModelHelpProfile.for_model(
+        model, catalog=catalog, user_delivery_mode=user_delivery_mode
+    )
     profile = (
         ModelHelpProfile(
             hidden_members=base_profile.hidden_members | extra_hidden_members,

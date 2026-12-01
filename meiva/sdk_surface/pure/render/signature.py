@@ -18,6 +18,12 @@ def format_signature(target: object) -> str:
         sig = str(inspect.signature(target))
     except (ValueError, TypeError):
         return "(...)"
-    sig = re.sub(r"(: |-> )'([^']*)'(?=[,)= ]|$)", r"\1\2", sig)
+    sig = re.sub(
+        r"""(: |-> )(?:'([^']*)'|"([^"]*)")(?=[,)= ]|$)""",
+        lambda m: m.group(1) + (m.group(2) if m.group(2) is not None else m.group(3)),
+        sig,
+    )
     sig = re.sub(r"<(\w+(?:\.\w+)+): [^<>]*>", r"\1", sig)
-    return re.sub(r"(?<![\w.])pathlib\.Path\b", "Path", sig.replace("typing.", ""))
+    sig = sig.replace("typing.", "")
+    sig = re.sub(r"(?<![\w.])builtins\.", "", sig)
+    return re.sub(r"(?<![\w.])pathlib\.Path\b", "Path", sig)

@@ -50,7 +50,6 @@ def memory_index_note(ctx: MeivaContext) -> HumanMessage | None:
 def personal_index_framing(personal: Path) -> str:
     return (
         f"Personal memory index (MEMORY.md) in {personal} (meiva.memory.PERSONAL_PATH). "
-        "Maintain the index with one line per note: `- [Title](<slug>.md) - description`. "
         f"Inheritance file: `{personal}/INHERIT.md`."
     )
 

@@ -53,7 +53,7 @@ class MachineSpec(NamedTuple):
 
 
 MACHINE_SPEC: MachineSpec
-"""The machine from the bound context; no context is an error."""
+"""Name and description of the machine you are running on."""
 
 
 def __getattr__(name: str) -> object:

@@ -56,6 +56,8 @@ def test_fetch_effort_invalid_raises_before_any_request(web_harness: WebHarness)
         web_harness.fetch([("https://example.com", "summarize")], effort="ultra")
     with pytest.raises(TypeError, match="effort"):
         web_harness.fetch([("https://example.com", "summarize")], effort=cast(Any, 3))
+    with pytest.raises(TypeError, match="effort"):
+        web_harness.fetch([("https://example.com", "summarize")], effort=cast(Any, None))
     assert web_harness.loopback.received == []
 
 
@@ -236,7 +238,7 @@ def test_fetch_signature_includes_effort_and_max_concurrent() -> None:
 
     sig = inspect.signature(meiva.web.fetch)
     assert list(sig.parameters) == ["targets", "max_chars", "effort", "max_concurrent"]
-    assert sig.parameters["effort"].default is None
+    assert sig.parameters["effort"].default == "none"
     assert sig.parameters["max_concurrent"].default == DEFAULT_BATCH_MAX_CONCURRENT
 
 

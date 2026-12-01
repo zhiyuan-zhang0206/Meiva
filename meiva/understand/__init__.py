@@ -9,33 +9,16 @@ __all_for_meiva__ = [
     "understand",
 ]
 
-from typing import overload
+from typing import Literal
 
-from base.lm.effort import ReasoningEffort
 from meiva.sdk_surface.pure.plans.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
 from meiva.understand import plans
 from meiva.understand.errors import UnderstandError
 
 
-@overload
-def understand(
-    targets: list[dict[str, str]],
-    effort: str | ReasoningEffort = ReasoningEffort.MAX,
-    max_concurrent: int | None = DEFAULT_BATCH_MAX_CONCURRENT,
-) -> list[str]: ...
-
-
-@overload
 def understand(
     targets: list[dict[str, str | list[str]]],
-    effort: str | ReasoningEffort = ReasoningEffort.MAX,
-    max_concurrent: int | None = DEFAULT_BATCH_MAX_CONCURRENT,
-) -> list[str]: ...
-
-
-def understand[TargetValue: str | list[str]](
-    targets: list[dict[str, TargetValue]],
-    effort: str | ReasoningEffort = ReasoningEffort.MAX,
+    effort: Literal["none", "low", "medium", "high", "xhigh", "max"] = "max",
     max_concurrent: int | None = DEFAULT_BATCH_MAX_CONCURRENT,
 ) -> list[str]:
     """Answer a prompt about each target in parallel.
@@ -66,8 +49,5 @@ def understand[TargetValue: str | list[str]](
 
 # Hang the exception class off the function so agents can catch it as
 # `meiva.understand.UnderstandError` — `meiva.understand` is the top-level function,
-# there is no `meiva.understand` submodule to host the class. Same for the effort
-# enum, so agents can pass `meiva.understand.ReasoningEffort.LOW` without knowing
-# the shared module path.
+# there is no `meiva.understand` submodule to host the class.
 understand.UnderstandError = UnderstandError  # type: ignore[attr-defined]
-understand.ReasoningEffort = ReasoningEffort  # type: ignore[attr-defined]

@@ -94,7 +94,13 @@ def test_path_docs_explain_file_access_without_a_note_template(name: str) -> Non
     ].__doc__
     assert f"meiva.files.write(meiva.memory.{name}" in doc
     assert "MEMORY.md" in doc
-    for template_detail in ("# <Title>", "How to apply", "frontmatter", "8000"):
+    for template_detail in (
+        "# <Title>",
+        "How to apply",
+        "frontmatter",
+        "8000",
+        "one line per note",
+    ):
         assert template_detail not in doc
 
 
