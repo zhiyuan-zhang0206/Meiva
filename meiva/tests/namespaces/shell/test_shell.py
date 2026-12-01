@@ -42,109 +42,29 @@ pytestmark = [
 # them.
 
 
-# ─── meiva.shell.run (one-shot subprocess; returns stdout, non-zero exit **does not raise**) ───
-#
-# Contract: shell=True / text=True / check=False / capture_output=True. Uses stdlib
-# `subprocess.run` directly, no extra thread or custom polling. Non-zero exit
-# (grep no match / pytest fail etc.) is a valid result, agent checks stdout itself, no
-# exception raised.
+# ─── meiva.shell.run (one-shot subprocess) ───
 
 
-def test_run_returns_stdout_string() -> None:
-    out = meiva.shell.run("echo hi")
-    assert out.strip() == "hi"
-    assert isinstance(out, str)
+def test_run_returns_stdout_stderr_and_status_on_success() -> None:
+    stdout, stderr, rc = meiva.shell.run("echo hi")
+    assert (stdout, stderr, rc) == ("hi\n", "", 0)
 
 
-def test_run_result_carries_returncode_and_stderr() -> None:
-    """The returned value is a str with the command's exit status attached —
-    `.returncode` (0 = success, non-zero = failure) and `.stderr`."""
-    res = meiva.shell.run("echo hi; echo err >&2; exit 3")
-    assert res.returncode == 3
-    assert res.stderr.strip() == "err"
-    assert res.strip() == "hi"
-
-
-def test_run_returncode_zero_on_success() -> None:
-    assert meiva.shell.run("echo ok").returncode == 0
-
-
-def test_run_result_fields_are_read_only() -> None:
-    """returncode/stderr are read-only — the hash/equality invariant (which
-    follows the string content only) cannot be broken by later mutation."""
-    res = meiva.shell.run("echo hi; exit 3")
-    with pytest.raises(AttributeError, match="has no setter"):
-        res.returncode = 0  # type: ignore[misc]
-    with pytest.raises(AttributeError, match="has no setter"):
-        res.stderr = ""  # type: ignore[misc]
-
-
-def test_run_result_repr_contains_fields() -> None:
-    res = meiva.shell.run("echo hi; echo err >&2; exit 3")
-    r = repr(res)
-    assert r.startswith("ShellResult(")
-    assert "'hi\\n'" in r and "returncode=3" in r and "'err\\n'" in r
-
-
-def test_run_result_equality_and_hash_follow_content_only() -> None:
-    """Two results with the same text are equal and hash equal regardless of
-    their fields, so content-keyed dicts keep working."""
-    from meiva.shell import ShellResult
-
-    a = ShellResult("x", returncode=0, stderr="")
-    b = ShellResult("x", returncode=3, stderr="boom")
-    assert a == b
-    assert hash(a) == hash(b)
-    d = {a: "v"}
-    assert d[b] == "v"
-
-
-def test_run_result_pickle_roundtrip_preserves_fields() -> None:
-    """pickle/copy reconstruct the result with its fields — a str subclass
-    whose constructor takes the fields must declare __getnewargs_ex__."""
-    import copy
-    import pickle
-
-    from meiva.shell import ShellResult
-
-    res = ShellResult("hi", returncode=3, stderr="err")
-    for clone in (pickle.loads(pickle.dumps(res)), copy.copy(res)):  # noqa: S301 — own object roundtrip
-        assert type(clone) is ShellResult
-        assert clone == "hi"
-        assert clone.returncode == 3
-        assert clone.stderr == "err"
-
-
-def test_run_result_preserves_str_behavior() -> None:
-    """The result stays a plain string for every existing usage — str
-    methods, equality, membership, formatting."""
-    from meiva.shell import ShellResult
-
-    out = meiva.shell.run("printf 'a\\nb\\n'")
-    assert isinstance(out, ShellResult)
-    assert isinstance(out, str)
-    assert out.splitlines() == ["a", "b"]  # str methods still work
-    assert "b" in out  # membership still works
-    assert f"{out}" == "a\nb\n"  # formatting still works
-    assert out == "a\nb\n"  # equality against a plain str still works
-
-
-def test_run_non_zero_exit_returns_stdout_without_raising() -> None:
-    """check=False: non-zero exit does not raise, stdout still returned (valid use case: grep no-match)."""
-    out = meiva.shell.run("echo before-exit && exit 3")
-    assert "before-exit" in out
+def test_run_returns_plain_tuple_on_nonzero_exit() -> None:
+    result = meiva.shell.run("echo hi; echo err >&2; exit 3")
+    assert type(result) is tuple
+    assert result == ("hi\n", "err\n", 3)
 
 
 def test_run_stderr_only_path_returns_empty_stdout() -> None:
-    """Command succeeds but only writes to stderr → stdout empty string (stderr is not returned)."""
-    out = meiva.shell.run("echo err >&2")
-    assert out == ""
+    stdout, stderr, rc = meiva.shell.run("echo err >&2")
+    assert (stdout, stderr, rc) == ("", "err\n", 0)
 
 
 def test_run_shell_features_work() -> None:
     """Pipes + redirection = shell=True's main selling point."""
-    out = meiva.shell.run("echo abc | wc -c")
-    assert out.strip() == "4"  # "abc\n" = 4 characters
+    stdout, _, _ = meiva.shell.run("echo abc | wc -c")
+    assert stdout.strip() == "4"  # "abc\n" = 4 characters
 
 
 def test_run_timeout_raises() -> None:
@@ -155,9 +75,9 @@ def test_run_timeout_raises() -> None:
 
 def test_run_explicit_cwd_overrides_default(tmp_path: Path) -> None:
     """When cwd= is passed, command runs in the specified directory."""
-    out = meiva.shell.run("pwd", cwd=str(tmp_path))
+    stdout, _, _ = meiva.shell.run("pwd", cwd=str(tmp_path))
     # macOS tmp goes through /private/var/... symlink, use resolve to normalize
-    assert Path(out.strip()).resolve() == tmp_path.resolve()
+    assert Path(stdout.strip()).resolve() == tmp_path.resolve()
 
 
 # meiva:note
@@ -168,9 +88,9 @@ def test_run_default_cwd_is_workspace(unit_home: Path, tmp_path: Path) -> None:
     carried = tmp_path / "carried-home"
     pin_agent(5, meiva_home=carried)
     assert unit_home != carried
-    out = meiva.shell.run("pwd")
+    stdout, _, _ = meiva.shell.run("pwd")
     expected = carried / "workspaces" / "5"
-    assert Path(out.strip()).resolve() == expected.resolve()
+    assert Path(stdout.strip()).resolve() == expected.resolve()
     assert expected.is_dir()  # workspace_dir mkdir on demand
 
 
@@ -184,14 +104,14 @@ def test_run_default_cwd_is_home_before_identity() -> None:
     try:
         original_context = process_context.unbind_context()
         try:
-            out = meiva.shell.run("pwd")
+            stdout, _, _ = meiva.shell.run("pwd")
         finally:
             if original_context is not None:
                 process_context.bind_context(original_context)
     finally:
         if original_env is not None:
             os.environ["MEIVA_AGENT_ID"] = original_env
-    assert Path(out.strip()).resolve() == Path.home().resolve()
+    assert Path(stdout.strip()).resolve() == Path.home().resolve()
 
 
 # ─── meiva.shell.{new, send, capture, kill, list} (persistent PTY session) ───

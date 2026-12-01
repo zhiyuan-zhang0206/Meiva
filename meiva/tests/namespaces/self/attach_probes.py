@@ -36,8 +36,12 @@ def main() -> None:
         print("REPORT " + json.dumps(report))
         return
 
+    def shell_stdout() -> str:
+        stdout, _, _ = meiva.shell.run("echo hi")
+        return stdout.strip()
+
     attempt("files_read", lambda: meiva.files.read(marker_path).strip())
-    attempt("shell_run", lambda: meiva.shell.run("echo hi").strip())
+    attempt("shell_run", shell_stdout)
     attempt("agent_id", lambda: meiva.self.AGENT_ID)
     attempt("agent_id_again", lambda: meiva.self.AGENT_ID)
     attempt("context", lambda: meiva.context)

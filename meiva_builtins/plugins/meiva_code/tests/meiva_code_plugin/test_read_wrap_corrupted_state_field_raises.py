@@ -193,14 +193,12 @@ def test_shell_run_runs_in_the_logical_cwd(tmp_path: Path):
     process_context.set_state(make_state_with_cwd(str(logical_cwd)))
     process_context.set_state_update({})
     try:
-        assert Path(str(meiva.shell.run("pwd", timeout=30.0)).strip()).resolve() == (
-            logical_cwd.resolve()
-        )
+        stdout, _, _ = meiva.shell.run("pwd", timeout=30.0)
+        assert Path(stdout.strip()).resolve() == logical_cwd.resolve()
         other = tmp_path / "explicit"
         other.mkdir()
-        assert Path(
-            str(meiva.shell.run("pwd", cwd=str(other), timeout=30.0)).strip()
-        ).resolve() == (other.resolve())
+        stdout, _, _ = meiva.shell.run("pwd", cwd=str(other), timeout=30.0)
+        assert Path(stdout.strip()).resolve() == other.resolve()
     finally:
         process_context.unbind_exec_turn()
 

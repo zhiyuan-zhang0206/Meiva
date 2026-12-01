@@ -16,66 +16,16 @@ from . import sessions as sessions
 from .session_plan import MAX_SYSTEM_TTL_SECONDS as MAX_SYSTEM_TTL_SECONDS
 
 
-class ShellResult(str):
-    """Stdout of a finished shell command with its exit status attached.
-
-    The value is a plain string and behaves exactly like the old return
-    value; the extra fields tell you how the command ended: `.returncode`
-    is 0 on success and non-zero on failure, `.stderr` holds the standard
-    error output. Both fields are read-only.
-
-    Equality and hashing follow the string content only, so two results
-    with the same text compare equal regardless of their fields. String
-    operations (`+`, `.strip()`, slicing, ...) return a plain `str`
-    without the fields — keep the result around while you still need the
-    exit status.
-    """
-
-    _returncode: int
-    _stderr: str
-
-    def __new__(cls, stdout: str, *, returncode: int, stderr: str) -> "ShellResult":
-        obj = str.__new__(cls, stdout)
-        obj._returncode = returncode
-        obj._stderr = stderr
-        return obj
-
-    def __getnewargs_ex__(self) -> tuple[tuple[str, ...], dict[str, int | str]]:
-        """Pickle/copy reconstruction: rebuild with the same fields."""
-        return ((str(self),), {"returncode": self._returncode, "stderr": self._stderr})
-
-    @property
-    def returncode(self) -> int:
-        """Exit status of the command: 0 = success, non-zero = failure."""
-        return self._returncode
-
-    @property
-    def stderr(self) -> str:
-        """Standard error output of the command."""
-        return self._stderr
-
-    def __repr__(self) -> str:
-        return (
-            f"ShellResult({str.__repr__(self)}, "
-            f"returncode={self._returncode!r}, stderr={self._stderr!r})"
-        )
-
-
 def run(
     cmd: str,
     *,
     cwd: str | None = None,
     timeout: float = 30.0,
-) -> ShellResult:
-    """Non-zero exit does not raise; exceeding `timeout` seconds kills the
-    command and raises `subprocess.TimeoutExpired`. `cwd` defaults to your
-    tracked working directory (`meiva.cwd`).
+) -> tuple[str, str, int]:
+    """Run a shell command and return `(stdout, stderr, returncode)`. Non-zero exit does not raise.
 
-    Returns the output as a `str` carrying read-only `.returncode` (0 = success)
-    and `.stderr` — check `.returncode`, not stdout, to tell success from
-    failure; string operations return a plain `str` without them. For commands
-    that may outlive the timeout use `run_background`, which reports back when
-    the command finishes."""
+    `cwd` defaults to your tracked working directory (`meiva.cwd`). Exceeding `timeout` seconds kills the command and raises `subprocess.TimeoutExpired`. Use `run_background` to let a command finish asynchronously.
+    """
     cmd = coerce_str(cmd, "cmd")
     cwd = coerce_str(cwd, "cwd", allow_none=True, allow_types=(os.PathLike,))
     timeout = coerce_typed(timeout, "timeout", (int, float))
@@ -106,7 +56,7 @@ def run(
         timeout=timeout,
         check=False,
     )
-    return ShellResult(completed.stdout, returncode=completed.returncode, stderr=completed.stderr)
+    return (completed.stdout, completed.stderr, completed.returncode)
 
 
 def run_background(

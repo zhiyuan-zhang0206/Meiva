@@ -410,12 +410,13 @@ keep the workflow entry in the skill and the helper internal; placement under
 
 ## SDK return shapes
 
-A public SDK function or constant that returns a record (a fixed set of
-meaningful fields) returns a `NamedTuple`, never a bare `tuple[A, B]` whose
-meaning depends on position. The type must be listed in `__all_for_meiva__` of the
-namespace that returns it, so `help()` renders its fields; document each field in
-the class docstring. Use `tuple[T, ...]` or a list for a variable-length
-sequence of one type, and a frozen dataclass when the record has many fields,
+`meiva.shell.run` and `meiva.shell.run_background` return plain tuples in the order
+documented in their docstrings. Other public SDK functions and
+constants that return a record (a fixed set of meaningful fields) use a `NamedTuple`.
+List the type in `__all_for_meiva__` of the namespace that returns it so `help()`
+renders its fields, and document each field in the class docstring. Use
+`tuple[T, ...]` or a list for a variable-length sequence of one type, and a
+frozen dataclass when the record has many fields,
 optional fields or is expected to change. A constant of a `NamedTuple` type
 cannot be wrapped with `meiva.const()`; document it with a PEP 224 docstring.
 
