@@ -46,8 +46,8 @@ block with its own `MEIVA_SYSTEM_PROMPT_*` toggle.
    here would render a full second index of exactly what Capabilities lists —
    which is what shipped by accident until the surfaces were excluded from `*`.
 3. **Conversation** — how you talk to the user: progress narration, output shape.
-4. **Conduct** — how you behave / what judgment to apply: reporting honestly,
-   action caution, align-before-action.
+4. **Conduct** — how you behave and what judgment to apply, including
+   Keep It Simple and action caution.
 5. **Capabilities** — resources you can reach: memory behavior, skills index,
    and (appended by plugins) tool-usage guidance.
 
@@ -157,22 +157,11 @@ Capabilities rather than standing as its own section.
   `MEIVA_SYSTEM_PROMPT_INVEST_FUTURE`): the framework's one cross-domain
   future-signal rule. It requires the smallest closing action for a signal that
   could improve later work and preserves worthwhile follow-ups at task close.
-- **Core reporting honesty** — `agent/preparation/prompt/system_prompt.py:_outcome_reporting_section`,
-  on by default via `settings.prompt_outcome_reporting_enabled` (env
-  `MEIVA_SYSTEM_PROMPT_REPORTING`): state outcomes as they are, don't round a partial
-  result up to success.
 - **Core action caution** — `agent/preparation/prompt/system_prompt.py:_action_caution_section`,
   on by default via `settings.prompt_action_caution_enabled` (env
   `MEIVA_SYSTEM_PROMPT_CAUTION`): confirm before hard-to-reverse / outward-facing actions
   (one approval ≠ standing license), and treat sending to an external service as
   publishing. Combines the irreversible-action and external-send-privacy gaps.
-- **Core align-before-action** — `agent/preparation/prompt/system_prompt.py:align_before_action_section`,
-  on by default via `settings.prompt_align_before_action_enabled` (env
-  `MEIVA_SYSTEM_PROMPT_ALIGN`): resolve unsettled material outcome, cost, autonomy,
-  and authority choices; recommend concrete trade-offs and respect existing
-  consent rather than reapprove settled work after exploration or planning. A
-  general-agent behavior, distinct from action-caution (which gates individual
-  irreversible ops, not the direction of substantial work).
 - **`meiva_code` plugin sections** — both in `meiva_builtins/plugins/meiva_code/plugin.py`:
   - `_coding_tools_section`: "prefer `meiva.cwd`/`files`/`shell`", set cwd first,
     read `AGENTS.md` before reading code, then the promoted module stubs. Its
@@ -389,9 +378,7 @@ Dimensions the upstream prompts cover that Meiva's is silent on, classified.
 | Output conciseness + final-answer shape (don't dump files, reference paths) | Meiva core | ✅ `_output_conciseness_section` |
 | Verify-before-claiming-done (run the narrow test, then widen) | `meiva_code` | ✅ `_coding_tools_section` preamble |
 | Editing discipline (minimal focused diffs, comment-only-when-why, don't revert working-tree changes) | — | ❌ dropped — the model already self-applies these, and Meiva rarely edits a human-authored working tree; not worth prompt weight |
-| Faithful outcome reporting (say so if tests failed / a step was skipped) | Meiva core | ✅ `_outcome_reporting_section` |
 | Caution before irreversible / outward-facing actions; external-send = publishing | Meiva core | ✅ `_action_caution_section` (the two combined) |
-| Resolve material direction and authority choices; respect settled instructions and user working preferences | Meiva core | ✅ `_align_before_action_section` |
 | Malicious-code refusal / security gating | Meiva core | ⬜ open — Meiva is the user's private agent, not a public product; a refusal stance could get in the way. Deferred pending a threat-model call |
 
 ### Deliberately stripped / covered elsewhere (not real gaps)
@@ -432,15 +419,8 @@ Landed so far:
 - A verify-before-done convention in the `meiva_code` `_coding_tools_section`
   preamble. (Editing-discipline guidance was considered and dropped — the model
   self-applies it and Meiva rarely edits a human working tree.)
-- Core reporting-honesty (`MEIVA_SYSTEM_PROMPT_REPORTING`) and action-caution
-  (`MEIVA_SYSTEM_PROMPT_CAUTION`, the irreversible-action + external-send-privacy gaps
-  combined), both default on. Kept deliberately short — this guidance is likely
-  already baked into the model, so the sections are a light nudge, not a spec.
-- Core align-before-action (`MEIVA_SYSTEM_PROMPT_ALIGN`, default on) — confirm scope +
-  approach before large / ambiguous / hard-to-redo work, especially right after
-  exploring or planning; the user pins or defers the working rhythm. Distinct
-  from action-caution: the direction of substantial work, not individual
-  irreversible ops.
+- Core action caution (`MEIVA_SYSTEM_PROMPT_CAUTION`, default on) covers
+  irreversible actions and sending content to external services.
 - Expanded SDK reference (`MEIVA_SDK_EXPAND`, default `shell,files,agents`) —
   full contracts after the overview.
 - One skill index and a mandatory step that reads it: `# Capabilities` lists

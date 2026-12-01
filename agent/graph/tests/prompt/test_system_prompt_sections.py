@@ -18,7 +18,6 @@ from agent.preparation.prompt.system_prompt import (
     HARNESS_FRAMEWORK_SECTIONS,
     INVEST_IN_THE_FUTURE_SECTION,
     agent_workspace_pointer,
-    align_before_action_section,
     build_system_prompt,
     codeact_section,
     invest_in_the_future_section,
@@ -62,16 +61,6 @@ def test_every_registered_section_renders_from_the_same_inputs(
     assert all(isinstance(text, str) for text in rendered)
     assert len(rendered) == len(sections)
     assert any(text for text in rendered)
-
-
-def test_alignment_preserves_authorized_work_and_optional_methods() -> None:
-
-    rendered = align_before_action_section(_inputs(agent__prompt_align_before_action_enabled=True))
-
-    assert "outcome, cost, autonomy, or authority" in rendered
-    assert "choose routine methods within the authorized scope yourself" in rendered
-    assert "does not require another approval of settled instructions" in rendered
-    assert "stop and confirm" not in rendered
 
 
 @pytest.mark.parametrize(

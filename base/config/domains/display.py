@@ -320,8 +320,8 @@ class DisplaySettings(EnvSettings):
         default=1,
         alias="MEIVA_NEIGHBORS_DEFAULT_DEPTH",
         description=(
-            "Default tie-walk depth of GET /api/agents/{id}/neighbors and the SDK's "
-            "meiva.agents.get_neighbors when the caller passes none. 1 returns direct "
+            "Default tie-walk depth of GET /api/agents/{id}/neighbors when the caller "
+            "omits it. 1 returns direct "
             "ties only - the inspector's default view; each extra hop discounts tie "
             "strength, and the 5-hop ceiling stays a protective constant."
         ),

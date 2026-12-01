@@ -1,9 +1,7 @@
-"""`meiva.agents` SDK query/config surface: get_neighbors, get_ancestors, list_agents, spawn config, resurrect, lifecycle enums; split from gateway/tests/agents/test_agents_sdk.py (task #4922)."""
+"""Gateway integration for SDK directory queries and spawn configuration."""
 
 from __future__ import annotations
 
-import uuid
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -16,7 +14,6 @@ from base.cluster.machine.tests.identity import machine_identity as machine_iden
 from base.config.service_read import ConfigAuthority
 from base.db.code_version_gate import ProcessDbGate
 from gateway.tests.agents.sdk_support import (
-    authority_with,
     gateway_wire,
     spawn_agent,
 )
@@ -25,157 +22,6 @@ from gateway.tests.agents.sdk_support import self_agent as self_agent
 from meiva import gateway_client
 from meiva.agents import AgentNotFound, AgentStatus
 from meiva.gateway_client import use_client
-
-
-class TestGetNeighbors:
-    """SDK get_neighbors maps the gateway rows to Neighbor dataclasses (status to
-    the AgentStatus enum). The graph behaviors are covered in
-    gateway/tests/agents/test_agent_neighbors.py; here we verify the wrapper + wire path
-    only, seeding ties as `audit_events` rows."""
-
-    @staticmethod
-    def _seed(db: psycopg.Connection, *, status: str = "running") -> int:
-        with db.cursor() as cur:
-            cur.execute("INSERT INTO agents DEFAULT VALUES RETURNING id")
-            row = cur.fetchone()
-            assert row is not None
-            aid = row[0]
-            cur.execute(
-                "INSERT INTO agents_meta (id, spawner, status) VALUES (%s, 'test', %s)",
-                (aid, status),
-            )
-        db.commit()
-        return aid
-
-    @staticmethod
-    def _tie(db: psycopg.Connection, agent_id: int, target: int, *, days_ago: float) -> None:
-        db.execute(
-            "INSERT INTO audit_events (event_uid, ts, machine, process, event_name, level, "
-            "source, agent_id, target_agent_id) "
-            "VALUES (%s, now() - (%s * interval '1 day'), 'test', 'test', 'send_message', "
-            "'info', 'test', %s, %s)",
-            (uuid.uuid4().int % (1 << 62), days_ago, agent_id, target),
-        )
-        db.commit()
-
-    def test_returns_ranked_neighbor_dataclasses(self, db_conn: psycopg.Connection) -> None:
-        a = self._seed(db_conn)
-        fresh = self._seed(db_conn)
-        stale = self._seed(db_conn, status="terminated")
-        self._tie(db_conn, fresh, a, days_ago=0.0)
-        self._tie(db_conn, stale, a, days_ago=60.0)
-
-        rows = meiva.agents.get_neighbors(a)
-
-        assert all(isinstance(r, meiva.agents.Neighbor) for r in rows)
-        assert [r.agent_id for r in rows] == [fresh, stale]  # recent ranks above stale
-        assert rows[1].status is AgentStatus.IDLING  # legacy neighbor projects as idling
-        assert rows[0].depth == 1
-        assert rows[0].score > rows[1].score
-        assert f"#{fresh}" in str(rows[0]) and "depth=1" in str(rows[0])
-
-    def test_nonexistent_raises(self, db_conn: psycopg.Connection) -> None:
-        with pytest.raises(AgentNotFound):
-            meiva.agents.get_neighbors(9999)
-
-
-# meiva:note
-# Omitted depth/limit resolve from the SDK's configuration authority
-# (``display.neighbors_default_depth`` / ``display.neighbors_default_limit``, set by
-# ``MEIVA_NEIGHBORS_DEFAULT_DEPTH`` / ``MEIVA_NEIGHBORS_DEFAULT_LIMIT``); the literals 1/20 are
-# only the fields' defaults, not hard-coded call parameters.
-class TestNeighborDefaultsFollowDisplayConfig:
-    @pytest.fixture
-    def config_authority(self, unit_home: Path, request: pytest.FixtureRequest) -> ConfigAuthority:
-        return authority_with(unit_home, **request.param)
-
-    # meiva:note
-    # a - near (today) and near - far (today): `far` is two hops from `a`.
-    @staticmethod
-    def _chain(db: psycopg.Connection) -> tuple[int, int, int]:
-        seed = TestGetNeighbors._seed
-        tie = TestGetNeighbors._tie
-        a, near, far = seed(db), seed(db), seed(db)
-        tie(db, near, a, days_ago=0.0)
-        tie(db, far, near, days_ago=0.0)
-        return a, near, far
-
-    @pytest.mark.parametrize("config_authority", [{"neighbors_default_depth": 2}], indirect=True)
-    def test_depth_default_reaches_two_hops(self, db_conn: psycopg.Connection) -> None:
-        a, near, far = self._chain(db_conn)
-
-        rows = meiva.agents.get_neighbors(a)
-
-        assert {(r.agent_id, r.depth) for r in rows} == {(near, 1), (far, 2)}
-
-    @pytest.mark.parametrize("config_authority", [{"neighbors_default_limit": 1}], indirect=True)
-    def test_limit_default_caps_the_rows(self, db_conn: psycopg.Connection) -> None:
-        a, near, _far = self._chain(db_conn)
-        extra = TestGetNeighbors._seed(db_conn)
-        TestGetNeighbors._tie(db_conn, extra, a, days_ago=30.0)
-
-        rows = meiva.agents.get_neighbors(a)
-
-        assert [r.agent_id for r in rows] == [near]
-
-
-class TestGetAncestors:
-    """SDK get_ancestors maps the gateway `ancestors` rows to Neighbor
-    dataclasses. The chain walk itself is covered in
-    gateway/tests/agents/test_agent_neighbors.py; here we verify the wrapper + wire
-    path only. Ancestry is the immutable `agents_meta.born_spawner` chain, so
-    it is seeded on the row; the recorded spawn event only feeds the tie
-    graph."""
-
-    @staticmethod
-    def _seed(
-        db: psycopg.Connection, *, status: str = "running", born_spawner: str | None = None
-    ) -> int:
-        with db.cursor() as cur:
-            cur.execute("INSERT INTO agents DEFAULT VALUES RETURNING id")
-            row = cur.fetchone()
-            assert row is not None
-            aid = row[0]
-            cur.execute(
-                "INSERT INTO agents_meta (id, spawner, born_spawner, status) "
-                "VALUES (%s, 'test', %s, %s)",
-                (aid, born_spawner, status),
-            )
-        db.commit()
-        return aid
-
-    @staticmethod
-    def _spawn(db: psycopg.Connection, child: int, parent: int) -> None:
-        # Event direction: agent_id = the new agent, target_agent_id = spawner.
-        db.execute(
-            "INSERT INTO audit_events (event_uid, ts, machine, process, event_name, level, "
-            "source, agent_id, target_agent_id) "
-            "VALUES (%s, now(), 'test', 'test', 'spawn', 'info', 'test', %s, %s)",
-            (uuid.uuid4().int % (1 << 62), child, parent),
-        )
-        db.commit()
-
-    def test_returns_spawn_chain_as_neighbor_dataclasses(self, db_conn: psycopg.Connection) -> None:
-        a = self._seed(db_conn, status="terminated")
-        b = self._seed(db_conn, born_spawner=f"agent:{a}")
-        self._spawn(db_conn, b, a)
-
-        rows = meiva.agents.get_ancestors(b)
-
-        assert all(isinstance(r, meiva.agents.Neighbor) for r in rows)
-        assert [r.agent_id for r in rows] == [a]  # nearest ancestor first
-        assert rows[0].depth == 1  # hops UP from the queried agent
-        assert rows[0].status is AgentStatus.IDLING  # legacy parent projects as idling
-        assert f"#{a}" in str(rows[0]) and "depth=1" in str(rows[0])
-
-    def test_no_spawner_returns_empty(self, db_conn: psycopg.Connection) -> None:
-        a = self._seed(db_conn)
-
-        assert meiva.agents.get_ancestors(a) == []
-
-    def test_nonexistent_raises(self, db_conn: psycopg.Connection) -> None:
-        with pytest.raises(AgentNotFound):
-            meiva.agents.get_ancestors(9999)
 
 
 class TestListAgents:
@@ -276,14 +122,13 @@ class TestListAgents:
 
     @pytest.mark.parametrize("forked", [False, True])
     def test_directory_row_preserves_fork_source(
-        self, db_conn: psycopg.Connection, forked: bool
+        self, db_conn: psycopg.Connection, self_agent: int, forked: bool
     ) -> None:
-        source = TestGetNeighbors._seed(db_conn)
-        agent_id = TestGetNeighbors._seed(db_conn)
+        agent_id = meiva.agents.spawn()
         db_conn.execute(
-            "UPDATE agents_meta SET spawner = 'agent:8', fork_source_agent_id = %s, "
+            "UPDATE agents_meta SET fork_source_agent_id = %s, "
             "fork_source_checkpoint_id = %s WHERE id = %s",
-            (source if forked else None, "ck" if forked else None, agent_id),
+            (self_agent if forked else None, "ck" if forked else None, agent_id),
         )
         db_conn.commit()
 
@@ -291,8 +136,8 @@ class TestListAgents:
 
         [row] = page.agents
         assert row.agent_id == agent_id
-        assert row.fork_source_agent_id == (source if forked else None)
-        assert row.spawner == "agent:8"
+        assert row.fork_source_agent_id == (self_agent if forked else None)
+        assert row.spawner == f"agent:{self_agent}"
 
     def test_agent_row_keeps_domain_fields(
         self, db_conn: psycopg.Connection, self_agent: int

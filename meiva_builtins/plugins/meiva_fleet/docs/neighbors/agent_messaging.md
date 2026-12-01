@@ -55,6 +55,6 @@ else:
 
 ## Relationship to Other Subsystems
 
-- [Agent Graph](agent_graph.md) — send_message establishes ties
+- [Agent Directory](agent_directory.md) — find peers by label or exact ID
 - [Spawn](../spawn.md) — agent work status and visibility
 - [Neighbors](neighbors.md) — overview index

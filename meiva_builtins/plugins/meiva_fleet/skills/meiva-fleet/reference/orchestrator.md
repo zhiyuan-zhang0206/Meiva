@@ -107,11 +107,15 @@ mechanics below when needed.
 When you need to coordinate with a peer — the agent that owns a branch you depend on, the reviewer of your artifact, whoever last touched the area you are about to change — find that one agent and message it alone:
 
 ```python
-for n in meiva.agents.get_neighbors(meiva.self.AGENT_ID, depth=1):
-    print(n)  # #id  <label>  <status>  depth=1  score=...
+page = meiva.agents.list_agents(query="reviewer")
+for peer in page.agents:
+    print(peer.agent_id, peer.label, peer.status, peer.spawner)
 ```
 
-`get_neighbors` ranks the agents most strongly tied to you — whoever spawned, forked, or messaged you — by how recent and frequent the contact is, each carrying its `label`. The chain above you is a different question: `meiva.agents.get_ancestors(agent_id)` returns who spawned whom (spawn/fork only, nearest first, walked to the top) — read it when responsibility attribution matters, e.g. before re-delegating an agent whose label looks wrong for the work. Read the labels, pick the one whose role matches what you need, and `send_message` that single agent. Raise `depth` to follow ties outward (a tie of a tie) when the agent you want sits one hop past your direct neighbors. One targeted message to the right label is signal; the same question sprayed at everyone costs each recipient a turn. This is why labels must name roles: discovery is only as good as the labels it reads.
+Search by label substring or exact ID. Pass `page.next_cursor` as `before_id`
+with the same query if you need more results. The row's `spawner` identifies
+the recorded spawner, with `agent:<id>` for agent spawns. Pick the peer whose
+role matches the work and use `send_message` to contact that agent directly.
 
 An agent can be replaced. To hand off a task, fork the replacement from the current agent (it inherits context); ask the original to hand off and end its turn. The fork edge records the handoff; the task continues under the new agent.
 

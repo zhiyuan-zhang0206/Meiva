@@ -41,7 +41,7 @@ The decisions of the surface are strict modules under `meiva/sdk_surface/pure/`:
 
 ### Agent Interop
 - [Harness attach](../../self/harness/docs/harness-attach.md) — external process attachment to an agent identity, bound on the first read that needs one
-- [meiva.agents — Agent Interop](../../agents/docs/agents.md) — spawn / fork / send_message / hide / unhide / restart / interrupt / get_neighbors / get_ancestors / get_status
+- [meiva.agents — Agent Interop](../../agents/docs/agents.md) — spawn / send_message / interrupt / get_status / get_last_message / list_agents
 
 ### Tools & External
 - [MCP Server System](../../mcps/docs/mcps.md) — MCP tool servers (determined by config; built-in chrome + servers installed via `meiva mcp install` beyond core)

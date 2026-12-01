@@ -78,11 +78,10 @@ orchestrator was woken only six times.
 
 Multi-agent is native: any agent can `spawn` a peer, `fork` another agent's
 explored context, and `send_message` it directly — all peers, no central
-scheduler. Ties form on spawn/fork/message and fade with time;
-`get_neighbors` ranks who to talk to by tie strength, and `get_ancestors`
-walks the spawn chain above an agent for responsibility attribution. Recovery
-is decentralized too: a watcher wakes a supervisor the moment a worker stalls,
-and an idle agent wakes to handle an incoming message.
+scheduler. Search the directory by label or exact ID with `list_agents`.
+Each row includes the recorded `spawner`. The Fleet Graph shows spawn and
+fork relationships. Recovery is decentralized too: a watcher wakes a supervisor
+when a worker stalls, and an idle agent wakes on an incoming message.
 
 ```python
 worker = meiva.agents.spawn(

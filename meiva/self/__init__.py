@@ -135,7 +135,7 @@ def attach(path: str | Path, *, label: str | None = None) -> None:
 def set_label(text: str) -> None:
     """Set your role label: a stable name for what you own, not a task summary.
 
-    Peers find you by this label through `meiva.agents.get_neighbors`, and the
+    Peers find you by this label with `meiva.agents.list_agents(query=...)`. The
     label is stated in your own agent-ID context note whenever a context window
     is established. Keep it stable (a role such as "health steward"; a task name
     is a fair label for an ephemeral worker) and put current status in your

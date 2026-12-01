@@ -8,9 +8,7 @@
 - `user_tone_section` — `MEIVA_SYSTEM_PROMPT_USER_TONE` gates family-specific tone. GPT models lead with affirmative conclusions, reserve corrective framing for concrete misunderstandings, and state material limitations once beside the claim. The section applies across languages and to progress updates and reports.
 - `_output_conciseness_section` — Output conciseness; `MEIVA_SYSTEM_PROMPT_CONCISENESS` (shared floor off)
 - `ui_delivery_section` — Deliver through the UI; `MEIVA_SYSTEM_PROMPT_UI_DELIVERY` (shared floor off)
-- `_outcome_reporting_section` — Honest reporting
 - `_action_caution_section` — Confirm before irreversible actions
-- `_align_before_action_section` — Resolve material outcome, cost, autonomy, and authority choices; respect existing consent rather than reapprove settled work after planning
 - `delegation_check_section` — Consult capabilities and existing ownership, spawn on the target machine when needed, and proactively parallelize: fork when the child needs this conversation, else a fresh agent from a written brief; a fork does not shrink the parent's window. Omit the index step and renumber when the index is empty.
 - `_long_running_operation_section` — Event-driven continuation, scheduled scripts, background commands and durable progress.
 - `_temporal_awareness_section` — Time awareness, including the `meiva-workflow.capability-timescale` skill invoke at scheduling, estimation, and feasibility-judgment moments

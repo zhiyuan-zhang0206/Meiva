@@ -13,9 +13,7 @@ from base.clock import SYSTEM_TIMERS
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.config import Settings
 from base.config.service_read import ConfigAuthority
-from base.config.tests.configuration import snapshot_process_config
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
@@ -135,23 +133,6 @@ def gateway_wire(answer: httpx.Response | None = None) -> Generator[list[httpx.R
         use_client(http),
     ):
         yield requests
-
-
-# meiva:note
-# The SDK's configuration authority over a boot whose `fields` are set to the given values.
-#
-# A test overrides the `config_authority` fixture with this when the SDK resolves a default
-# from configuration (`neighbors_default_depth`), instead of rewriting the process settings.
-def authority_with(unit_home: Path, **fields: object) -> ConfigAuthority:
-    boot = snapshot_process_config()
-    for name, value in fields.items():
-        boot.set_field(name, value)
-    view = boot.view
-    return ConfigAuthority(
-        runtime=view,
-        all_domains=view if view.profile is None else Settings(profile=None),
-        env_path=unit_home / ".env",
-    )
 
 
 def agent_machine(db: psycopg.Connection, agent_id: int) -> str:

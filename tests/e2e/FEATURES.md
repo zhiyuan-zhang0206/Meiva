@@ -51,7 +51,7 @@ peripheral or needs external credentials or hardware.
 | L14 | Auto-compact when the token threshold is crossed, with emergency fallback summary and halt-on-failure | `agent/graph/hooks/compact.py`, `agent/graph/hooks/framework.py` | none | P1 | Unit: `tests/components/agent/test_compact_contract.py` |
 | L15 | Fatal LLM error: turn aborts with SSE `error`, nothing half-committed, next message recovers without restart | `agent/graph/llm/_retry.py`, `agent/graph/llm/node.py` | `tests/e2e/flow/test_error_recovery.py` | P1 | Transient-error retry policy not covered. Unit: `agent/graph/llm/tests/` |
 | L17 | Crash recovery: a dead agent host or killed agent is reaped and the agent is resurrected, stalled deliveries re-driven | `services/wake/delivery_watchdog/daemon.py`, `services/agent_runner/agent_host/recovery/crash.py`, `agent/runtime/native/execution.py`, `agent/ownership/corpse_reap.py` | none | P0 | Killing the host mid-turn is never done in e2e. Unit: `services/wake/delivery_watchdog/tests/`, `tests/components/agent/test_corpse_reap.py`, `services/agent_runner/agent_host/recovery/tests/test_crash_recovery.py` |
-| L18 | Agent directory SDK: `meiva.agents.list_agents/get_status/get_last_message/get_neighbors/get_ancestors` | `meiva/agents/__init__.py`, `gateway/inspect/neighbors.py` | none | P1 | Unit: `meiva/tests/namespaces/agents/test_agents_scan.py`, `gateway/tests/agents/test_agents_sdk_queries.py`, `gateway/tests/agents/test_agent_neighbors.py` |
+| L18 | Agent directory SDK: `meiva.agents.list_agents/get_status/get_last_message` | `meiva/agents/__init__.py` | none | P1 | Unit: `meiva/tests/namespaces/agents/test_agents_scan.py`, `gateway/tests/agents/test_agents_sdk_queries.py` |
 
 ## 2. execute_code and the SDK
 

@@ -36,7 +36,10 @@ conditions hold:
 - `last_active` is more than 30 days ago.
 - All tasks owned by the agent are `closed`.
 
-The executor handles cleanup. First call `meiva.agents.get_ancestors(agent_id)`.
+The executor handles cleanup. Look up the agent with
+`meiva.agents.list_agents(query=str(agent_id))` and read its row's `spawner`.
+If the spawner is `agent:<id>`, look up that agent by ID to check responsibility.
+Follow the recorded agent spawners by ID to find the responsible ancestor.
 If an ancestor is responsible for the work, hand over the
 workspace with a **7-day deadline**. If no action occurs within that deadline,
 the executor disposes of the workspace as usual, writes the tombstone, and

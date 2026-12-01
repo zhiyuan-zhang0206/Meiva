@@ -1146,7 +1146,7 @@ CREATE TABLE user_settings (
 );
 
 -- ─────────────── neighbor traversal (derived from the events stream) ───────
--- Recency-weighted "who is this agent connected to" used by meiva.agents.get_neighbors.
+-- Recency-weighted "who is this agent connected to" used by the agent inspector relationship graph.
 -- Agent tie weights (spawn/fork/resurrect + send_message) and the neighbor walk moved to
 -- the event stream in Python (gateway/neighbors.py) when the unified `events` table froze
 -- at the LGTM cutover (task #180).

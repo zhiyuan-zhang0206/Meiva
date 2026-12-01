@@ -43,10 +43,6 @@ class _TextAnswer(_Answer):
     text: str | None
 
 
-class _NeighborsAnswer(_Answer):
-    neighbors: list[dict[str, object]]
-
-
 class _AncestorsAnswer(_Answer):
     ancestors: list[dict[str, object]]
 
@@ -256,27 +252,6 @@ def get_last_message(agent_id: int, caller: str) -> str | None:
     return _TextAnswer.model_validate(_transport.json_object(_run(plan, _ctx(None)))).text
 
 
-def get_neighbors(agent_id: int, *, depth: int, limit: int) -> list[dict[str, object]]:
-    """GET /api/agents/{id}/neighbors → list of neighbor dicts.
-
-    Each dict has id / label / status / depth / score, strongest first
-    (order preserved from the gateway).
-    """
-    plan = Request(
-        "GET", f"/api/agents/{agent_id}/neighbors", params={"depth": depth, "limit": limit}
-    )
-    return _NeighborsAnswer.model_validate(_transport.json_object(_run(plan, _ctx(None)))).neighbors
-
-
-def get_ancestors(agent_id: int) -> list[dict[str, object]]:
-    """GET /api/agents/{id}/neighbors → the `ancestors` rows: the spawn/fork
-    chain above `agent_id`, nearest ancestor first (the gateway walks to the
-    top, so the neighbors `depth`/`limit` params do not apply). Same dict
-    shape as get_neighbors."""
-    plan = Request("GET", f"/api/agents/{agent_id}/neighbors", params={"depth": 1, "limit": 20})
-    return _AncestorsAnswer.model_validate(_transport.json_object(_run(plan, _ctx(None)))).ancestors
-
-
 # The born-chain read runs at every context establishment, on the agent
 # host's event loop. One attempt with a tight bound is deliberate: a gateway
 # hiccup skips the inherited note for this window (the next establishment
@@ -292,7 +267,7 @@ def get_born_chain(
     birth chain above `agent_id`, nearest ancestor first (1 = direct birth
     parent). Each dict carries agent_id / label / status / machine / depth.
 
-    Unlike `get_ancestors`, this route reads no tie graph — no neighbor
+    This route reads no tie graph — no neighbor
     ranking, no Loki live tail — so turn-path callers (the inherited-memory
     context note at window establishment) can resolve the chain cheaply.
     The call itself is one-shot with a tight timeout (see
