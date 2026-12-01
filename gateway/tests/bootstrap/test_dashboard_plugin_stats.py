@@ -146,7 +146,7 @@ def test_dashboard_invalid_plugin_manifest_names_the_plugin(
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["plugin_stats"] == []
-    assert "live_count" in body and "tokens" in body
+    assert "working_count" in body and "tokens" in body
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "broken" in r.message]
     assert len(warnings) == 1
 

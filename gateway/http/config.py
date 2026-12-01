@@ -195,7 +195,6 @@ class GatewayConfig:
     loki_url: str
     memory_pool: MemoryPoolPolicy
     memory_search: MemorySearchSettings
-    inspector_recent_idle_workers_limit: int
     status_probe_timeout_seconds: float
     timeline_read_timeout_seconds: float
     timeline_compact_history: int
@@ -375,7 +374,6 @@ def gateway_config_from_boot(
                 self_host=machine.host(),
             ),
         ),
-        inspector_recent_idle_workers_limit=gateway.inspector_recent_idle_workers_limit,
         status_probe_timeout_seconds=gateway.status_probe_timeout_seconds,
         timeline_read_timeout_seconds=gateway.timeline_read_timeout_seconds,
         timeline_compact_history=gateway.timeline_compact_history,
@@ -441,7 +439,6 @@ def placeholder_config() -> GatewayConfig:
         loki_url="",
         memory_pool=_placeholders(MemoryPoolPolicy),
         memory_search=_placeholders(MemorySearchSettings),
-        inspector_recent_idle_workers_limit=0,
         status_probe_timeout_seconds=0.0,
         timeline_read_timeout_seconds=0.0,
         timeline_compact_history=0,

@@ -205,6 +205,11 @@ export function fixture(overrides: Partial<AgentInspectStatistics> = {}): AgentI
 }
 
 
+type LiveFixtureOverrides = Partial<AgentInspectLive> & {
+  shells?: { id: number; name: string | null; created_at: string | null; uptime_seconds: number }[];
+  shells_available?: boolean;
+};
+
 export function liveFixture({
   shells = [
     { id: 0, name: "dev-server", created_at: new Date(Date.now() - 8040_000).toISOString(), uptime_seconds: 8040 },
@@ -213,18 +218,15 @@ export function liveFixture({
   ],
   shells_available = true,
   ...overrides
-}: Partial<AgentInspectLive> = {}): AgentInspectLive {
+}: LiveFixtureOverrides = {}): AgentInspectLive {
   return {
     agent_id: 1,
     machine: "test-host",
     status: "running",
     liveness_state: "online",
     last_probe_at: null,
-    shells_available,
-    shells: [],
     background_work: {
-      shells_available: shells_available === true,
-      subagents_state: "unsupported",
+      shells_available,
       tasks: shells.map((shell) => {
         const inspectable = Number.isSafeInteger(shell.id) && shell.id >= 0;
         return {

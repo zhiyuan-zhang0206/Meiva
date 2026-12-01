@@ -157,11 +157,19 @@ def test_tool_results_equal_the_direct_api_responses() -> None:
 @pytest.mark.usefixtures("gateway_local_runner")
 def test_list_agents_passes_its_arguments_as_query_parameters() -> None:
     with mcp_client() as client:
-        _spawn(client)
-        args = {"scope": "terminated", "query": "x", "before_id": 5, "limit": 3}
+        agent_id = _spawn(client)
+        args = {
+            "display_to_user": False,
+            "query": str(agent_id),
+            "before_id": agent_id + 1,
+            "limit": 3,
+        }
         result = tool_result(tool_call(client, "list_agents", args))
         assert _stable(result) == _stable(client.get("/api/agents", params=args).json())
         assert result["agents"] == []
+        args["display_to_user"] = True
+        visible = tool_result(tool_call(client, "list_agents", args))
+        assert [card["agent_id"] for card in visible["agents"]] == [agent_id]
 
 
 def test_cluster_status_reports_this_host() -> None:

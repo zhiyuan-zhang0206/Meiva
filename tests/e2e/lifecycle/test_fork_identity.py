@@ -24,6 +24,7 @@ def test_fork_delivers_identity_marker_and_prompt(e2e_env: E2EEnv) -> None:
 
     page.fill('[data-testid="composer-input"]', "\u6e90 agent \u8dd1\u4e00\u8f6e")
     page.click('[data-testid="composer-send"]')
+    page.get_by_text("source agent first turn", exact=True).wait_for(timeout=30_000)
     wait_for_status(source_id, AgentStatus.IDLING.value)
 
     resp = post_spawn(

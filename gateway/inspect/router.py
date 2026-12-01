@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from opentelemetry import metrics
 from psycopg import Error as DatabaseError
 from psycopg.errors import QueryCanceled
@@ -32,12 +32,7 @@ from gateway.http.config import (
 from gateway.inspect import _metrics, neighbors
 from gateway.inspect._cache import InspectCacheFullError, InspectQueryCache
 from gateway.inspect._live import db_rows_blocking
-from gateway.inspect.background_tasks import (
-    SubagentInspection,
-    list_subagents,
-    project_background_work,
-    shell_task,
-)
+from gateway.inspect.background_tasks import project_background_work, shell_task
 from gateway.inspect.schemas import (
     AgentCost,
     AgentInspectLive,
@@ -46,7 +41,6 @@ from gateway.inspect.schemas import (
     NeighborRow,
     NeighborsResponse,
     ShellTaskDetail,
-    SubagentOutputPage,
 )
 from gateway.inspect.shell_activity import read_shell_activity
 from gateway.schemas.stats import StatsWindowHours
@@ -177,13 +171,6 @@ async def _inspect_rows_cached_async(
         raise HTTPException(status_code=503, detail="inspect query queue is full") from exc
 
 
-def subagent_inspection() -> SubagentInspection | None:
-    return None
-
-
-_SubagentOwner = Annotated[SubagentInspection | None, Depends(subagent_inspection)]
-
-
 @dataclass(frozen=True)
 class _TaskPlacement:
     machine: str
@@ -219,37 +206,14 @@ async def _shell_task_detail(
 @router.get("/api/agents/{agent_id}/inspect/background-tasks/{task_id}")
 async def get_background_task(
     agent_id: int,
-    task_id: Annotated[str, Path(pattern=r"^(shell:[0-9]{1,19}|subagent:[A-Za-z0-9_-]{1,128})$")],
+    task_id: Annotated[str, Path(pattern=r"^shell:[0-9]{1,19}$")],
     request: Request,
     response: Response,
-    owner: _SubagentOwner,
-    cursor: Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_-]{1,128}$")] = None,
-) -> ShellTaskDetail | SubagentOutputPage | BackgroundTaskUnavailable:
+) -> ShellTaskDetail | BackgroundTaskUnavailable:
     response.headers["Cache-Control"] = "no-store"
     state = gateway_state(request)
     placement = await asyncio.to_thread(_task_placement, state.db_pool, agent_id)
-    if task_id.startswith("shell:"):
-        if cursor is not None:
-            raise HTTPException(status_code=422, detail="shell details do not use a cursor")
-        return await _shell_task_detail(request, agent_id, placement.machine, task_id)
-
-    snapshot = await list_subagents(
-        owner, agent_id, placement.machine, timeout_s=_SHELL_PROBE_TIMEOUT_S
-    )
-    if snapshot.state != "available":
-        return BackgroundTaskUnavailable(reason=snapshot.state)
-    task = next((task for task in snapshot.tasks if task.task_id == task_id), None)
-    if task is None:
-        raise HTTPException(status_code=404, detail="background task not found")
-    if not task.inspectable or owner is None:
-        return BackgroundTaskUnavailable(reason="unsupported")
-    try:
-        return await asyncio.wait_for(
-            owner.read_task(agent_id, placement.machine, task_id, cursor),
-            timeout=_INSPECT_RESPONSE_TIMEOUT_S,
-        )
-    except TimeoutError:
-        return BackgroundTaskUnavailable(reason="offline")
+    return await _shell_task_detail(request, agent_id, placement.machine, task_id)
 
 
 # meiva:note
@@ -268,27 +232,19 @@ async def _meiva_workers(request: Request, agent_id: int) -> list[MeivaWorker]:
 
     def read() -> list[MeivaWorker]:
         with state.db_pool.connection() as conn:
-            return read_meiva_workers(
-                conn,
-                agent_id,
-                shell_counts=shells,
-                recent_idle_limit=state.gateway_config.inspector_recent_idle_workers_limit,
-            )
+            return read_meiva_workers(conn, agent_id, shell_counts=shells)
 
     return await asyncio.to_thread(read)
 
 
 @router.get("/api/agents/{agent_id}/inspect/live", response_model=AgentInspectLive)
-async def get_agent_inspect_live(
-    agent_id: int, request: Request, owner: _SubagentOwner
-) -> AgentInspectLive:
+async def get_agent_inspect_live(agent_id: int, request: Request) -> AgentInspectLive:
     pool = gateway_state(request).db_pool
     db = await asyncio.to_thread(db_rows_blocking, pool, agent_id)
-    shells, subagents, workers = await asyncio.gather(
+    shells, workers = await asyncio.gather(
         _probe_agent_shells(
             gateway_state(request).db, agent_id, db.machine, pool, rpc=gateway_rpc(request)
         ),
-        list_subagents(owner, agent_id, db.machine, timeout_s=_SHELL_PROBE_TIMEOUT_S),
         _meiva_workers(request, agent_id),
     )
     return AgentInspectLive(
@@ -298,9 +254,7 @@ async def get_agent_inspect_live(
         liveness_state=db.liveness_state,
         last_probe_at=db.last_probe_at,
         spawned_at=db.spawned_at,
-        shells=shells[0],
-        shells_available=shells[1],
-        background_work=project_background_work(shells, subagents, workers),
+        background_work=project_background_work(shells, workers),
         schedules=db.schedules,
         observation=db.observation,
         config_overlay=db.config_overlay,

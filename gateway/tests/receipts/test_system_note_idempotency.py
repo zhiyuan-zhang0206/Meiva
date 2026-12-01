@@ -18,10 +18,12 @@ def test_system_note_replay_and_immutable_policy(db_conn: psycopg.Connection) ->
         agent = spawn_via_http(client, {}).json()["id"]
         path = f"/api/agents/{agent}/system-note"
         headers = keyed_headers("note-receipt")
-        body = {"content": "Context refreshed", "note_tag": "context", "resurrect": False}
+        body = {"content": "Context refreshed", "note_tag": "context", "wake": False}
+        legacy_body = {"content": "Context refreshed", "note_tag": "context", "resurrect": False}
+        assert client.post(path, json=legacy_body, headers=headers).status_code == 422
         first = client.post(path, json=body, headers=headers)
         second = client.post(path, json=body, headers=headers)
-        policy_conflict = client.post(path, json={**body, "resurrect": True}, headers=headers)
+        policy_conflict = client.post(path, json={**body, "wake": True}, headers=headers)
         content_conflict = client.post(path, json={**body, "content": "Changed"}, headers=headers)
     assert first.status_code == second.status_code == 201
     assert first.json()["inbound_id"] == second.json()["inbound_id"]
@@ -36,7 +38,7 @@ def test_system_note_key_requires_the_principal_scope(db_conn: psycopg.Connectio
         agent = spawn_via_http(client, {}).json()["id"]
         response = client.post(
             f"/api/agents/{agent}/system-note",
-            json={"content": "Context refreshed", "note_tag": "context", "resurrect": False},
+            json={"content": "Context refreshed", "note_tag": "context", "wake": False},
             headers={"Idempotency-Key": "unscoped-note"},
         )
     assert response.status_code == 422
@@ -72,7 +74,7 @@ def test_concurrent_retries_return_one_inbound(
                 "system",
                 "context",
                 client_message_id="concurrent-note",
-                resurrect=False,
+                wake=False,
             )
 
         receipts = [future.result() for future in [executor.submit(send) for _ in range(4)]]

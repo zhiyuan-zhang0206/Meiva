@@ -6,7 +6,7 @@
 #
 # Runs on meiva_test DB (real SQL): the window's usage rows are INSERTed into
 # `llm_usage_ledger` (audit rows into `audit_events`), and the `agents` table's
-# live_count is populated via INSERT of real rows.
+# working_count is populated via INSERT of real rows.
 # meiva:link gateway/cluster/docs/ops-surfaces.md
 
 from __future__ import annotations
@@ -123,7 +123,7 @@ def test_dashboard_empty_db_returns_zeros(db_conn: psycopg.Connection) -> None:
     body = resp.json()
     assert "avg_turn_seconds" not in body
     assert {
-        "live_count": body["live_count"],
+        "working_count": body["working_count"],
         "window_hours": body["window_hours"],
         "tokens": body["tokens"],
         "cost_usd": body["cost_usd"],
@@ -133,7 +133,7 @@ def test_dashboard_empty_db_returns_zeros(db_conn: psycopg.Connection) -> None:
         "google_cost_usd": body["google_cost_usd"],
         "alerts": body["alerts"],
     } == {
-        "live_count": 0,
+        "working_count": 0,
         "window_hours": 24,
         "tokens": {"input": 0, "output": 0, "cache_read": 0, "cache_hit_pct": 0},
         "cost_usd": 0,
@@ -151,8 +151,7 @@ def test_dashboard_empty_db_returns_zeros(db_conn: psycopg.Connection) -> None:
     }
 
 
-def test_dashboard_live_count_includes_legacy_rows(db_conn: psycopg.Connection) -> None:
-    """The live count includes historical rows that project as idling."""
+def test_dashboard_working_count_counts_only_running_rows(db_conn: psycopg.Connection) -> None:
     _insert_agent(db_conn, status="running")
     _insert_agent(db_conn, status="idling")
     _insert_agent(db_conn, status="terminated")
@@ -160,7 +159,7 @@ def test_dashboard_live_count_includes_legacy_rows(db_conn: psycopg.Connection) 
     db_conn.commit()
     with gateway_test_client() as client:
         resp = client.get("/api/stats/dashboard")
-    assert resp.json()["live_count"] == 4
+    assert resp.json()["working_count"] == 1
 
 
 def test_dashboard_aggregates_llm_usage_payload(

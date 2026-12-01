@@ -11,7 +11,6 @@ import type { AgentInspectLive, BackgroundTask } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
 import { formatUptime } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
-import { harnessLabel } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
 import { useWallNow } from "@/lib/transport/transport-context";
 
@@ -24,9 +23,8 @@ export function SubagentsSection({ inspect, onWorkerNavigate }: {
 }) {
   const t = useTranslations("inspector");
   const now = useNow(1_000, useWallNow());
-  const workers = (inspect.background_work?.meiva_workers ?? [])
-    .filter((worker) => worker.active)
-    .sort((a, b) => Number(b.status === "running") - Number(a.status === "running"));
+  const workers = (inspect.background_work.meiva_workers ?? [])
+    .toSorted((a, b) => Number(b.status === "running") - Number(a.status === "running"));
   if (workers.length === 0) return null;
   const { Icon, section, title } = AGENT_ACTIVITIES.subagents;
   return (
@@ -41,9 +39,8 @@ export function SubagentsSection({ inspect, onWorkerNavigate }: {
 export function ShellsSection({ inspect }: { inspect: AgentInspectLive }) {
   const t = useTranslations("inspector");
   const [selected, setSelected] = useState<string>();
-  const work = inspect.background_work;
-  const shells = (work?.tasks ?? []).filter((task) => task.kind === "shell" && task.status === "running");
-  const unavailable = work?.shells_available === false;
+  const { tasks: shells, shells_available } = inspect.background_work;
+  const unavailable = !shells_available;
   if (selected !== undefined && !shells.some((task) => task.task_id === selected)) setSelected(undefined);
   if (shells.length === 0 && !unavailable) return null;
   const { Icon, section, title } = AGENT_ACTIVITIES.shells;
@@ -93,7 +90,6 @@ function BackgroundTaskRow({
         <span className="block text-[10.5px] text-muted-foreground">
           {kind}
           {shellSessionId != null && ` · #${shellSessionId}`}
-          {task.harness && ` · ${harnessLabel(task.harness)}`}
         </span>
       </span>
       <span className="shrink-0 text-right text-[10.5px] text-muted-foreground">

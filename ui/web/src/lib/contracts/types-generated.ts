@@ -2334,10 +2334,8 @@ export interface components {
             liveness_state: components["schemas"]["LivenessState"];
             last_probe_at?: string | null;
             observation?: components["schemas"]["AgentObservation"] | null;
-            shells_available?: boolean | null;
             spawned_at: string;
-            shells: components["schemas"]["ShellInfo"][];
-            background_work?: components["schemas"]["InspectorBackgroundWork"] | null;
+            background_work: components["schemas"]["InspectorBackgroundWork"];
             schedules?: components["schemas"]["InspectorScheduleInfo"][];
             config_overlay: {
                 [key: string]: unknown;
@@ -2479,22 +2477,18 @@ export interface components {
         AvailabilityReason: "unknown" | "host_unavailable" | "awaiting_admission" | "admitted" | "launch_unreachable" | "launch_rejected" | "launch_unknown";
         BackgroundTask: {
             task_id: string;
-            kind: "shell" | "subagent";
-            status: "running" | "waiting" | "completed" | "failed" | "cancelled" | "unknown";
+            kind: "shell";
+            status: "running";
             label: string | null;
-            summary?: string | null;
-            harness?: components["schemas"]["Harness"] | null;
             started_at?: string | null;
-            updated_at?: string | null;
-            owner_turn_id?: string | null;
-            keeps_session_alive?: boolean | null;
             inspectable: boolean;
             uptime_seconds?: number | null;
             shell_session_id?: number | null;
+            expires_at?: string | null;
         };
         BackgroundTaskUnavailable: {
             kind: "unavailable";
-            reason: "expired" | "offline" | "forbidden" | "unsupported";
+            reason: "expired" | "offline";
         };
         Body_stage_upload_api_keyed_v1_agents__agent_id__uploads_staged_post: {
             file: string;
@@ -2912,7 +2906,6 @@ export interface components {
             tasks: components["schemas"]["BackgroundTask"][];
             meiva_workers?: components["schemas"]["MeivaWorker"][];
             shells_available: boolean;
-            subagents_state: "available" | "offline" | "unsupported";
         };
         InspectorScheduleInfo: {
             id: number;
@@ -3067,7 +3060,6 @@ export interface components {
             status: components["schemas"]["AgentStatus"];
             harness: components["schemas"]["Harness"];
             last_active_at: string;
-            active: boolean;
             active_shells_count: number;
             active_workers_count: number;
         };
@@ -3711,13 +3703,6 @@ export interface components {
             renewals: number;
             last_renewed_at?: string | null;
         };
-        ShellInfo: {
-            id: number;
-            name?: string | null;
-            created_at?: string | null;
-            uptime_seconds: number;
-            expires_at?: string | null;
-        };
         ShellTaskDetail: {
             kind: "shell";
             task: components["schemas"]["BackgroundTask"];
@@ -3769,7 +3754,7 @@ export interface components {
             resets_at: string;
         };
         StatsDashboard: {
-            live_count: number;
+            working_count: number;
             window_hours: components["schemas"]["StatsWindowHours"];
             applied_window_hours?: number | null;
             tokens: components["schemas"]["StatsTokens"];
@@ -3791,12 +3776,6 @@ export interface components {
             cache_hit_pct: number | null;
         };
         StatsWindowHours: 0 | 1 | 6 | 24 | 72 | 168 | 720;
-        SubagentOutputPage: {
-            kind: "subagent";
-            task: components["schemas"]["BackgroundTask"];
-            output: string;
-            next_cursor?: string | null;
-        };
         SuggestionFeedback: {
             offer_id: number;
             candidate_index: number;
@@ -3807,7 +3786,7 @@ export interface components {
             content: string;
             source: string;
             note_tag: string;
-            resurrect: boolean;
+            wake: boolean;
         };
         SystemStatus: {
             services: components["schemas"]["ServicesStatus"];
@@ -4393,7 +4372,6 @@ export interface operations {
     get_agents_api_agents_get: {
         parameters: {
             query?: {
-                scope?: "live" | "terminated" | "all";
                 query?: string;
                 before_id?: number | null;
                 limit?: number;
@@ -5322,9 +5300,7 @@ export interface operations {
     };
     get_background_task_api_agents__agent_id__inspect_background_tasks__task_id__get: {
         parameters: {
-            query?: {
-                cursor?: string | null;
-            };
+            query?: never;
             header?: never;
             path: {
                 agent_id: number;
@@ -5339,7 +5315,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ShellTaskDetail"] | components["schemas"]["SubagentOutputPage"] | components["schemas"]["BackgroundTaskUnavailable"];
+                    "application/json": components["schemas"]["ShellTaskDetail"] | components["schemas"]["BackgroundTaskUnavailable"];
                 };
             };
             422: {

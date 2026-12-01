@@ -27,7 +27,7 @@ describe("InspectorPanel", () => {
     "waits for the refreshed %s section before consuming focus",
     async (section) => {
       const qc = createInspectorQueryClient();
-      const emptyWork = { shells_available: true, subagents_state: "available" } as const;
+      const emptyWork = { shells_available: true } as const;
       qc.setQueryData(inspectLiveQueryKey(1), liveFixture({
         background_work: { ...emptyWork, tasks: [] },
       }));
@@ -40,7 +40,7 @@ describe("InspectorPanel", () => {
         background_work: {
           ...emptyWork,
           meiva_workers: [{
-            id: 2, label: "Docs", harness: "meiva", status: "running", active: true,
+            id: 2, label: "Docs", harness: "meiva", status: "running",
             last_active_at: "2026-11-30T08:58:00Z", active_workers_count: 0, active_shells_count: 0,
           }],
           tasks: [

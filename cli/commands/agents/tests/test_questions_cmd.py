@@ -35,10 +35,6 @@ def _question(nid: int, agent: int, *, title: str = "T") -> dict[str, JsonValue]
     }
 
 
-def _agent_route(agent: int) -> tuple[str, str]:
-    return ("GET", f"/api/agents/{agent}")
-
-
 def test_list_passes_include_awaiting() -> None:
     with serving({OPEN: Reply(body=[])}) as gateway:
         assert cmd_questions_list(access_to(gateway.url), agent_id=None) == 0
@@ -55,13 +51,10 @@ def test_list_prints_no_open_questions_for_an_empty_queue(
 
 
 def test_list_filters_by_agent(capsys: pytest.CaptureFixture[str]) -> None:
-    questions = [
-        _question(1, 7, title="mine"),
-        _question(3, 9, title="other agent"),
-    ]
-    with serving({OPEN: Reply(body=questions)}) as gateway:
+    with serving({OPEN: Reply(body=[_question(1, 7, title="mine")])}) as gateway:
         code = cmd_questions_list(access_to(gateway.url), agent_id=7)
     assert code == 0
+    assert [r.target for r in gateway.requests] == [f"{OPEN_TARGET}?agent_id=7"]
     assert capsys.readouterr().out == "[1/1] #1 QUESTION agent#7 test: mine\n"
 
 
@@ -158,8 +151,8 @@ def test_answer_does_not_swallow_a_gateway_failure() -> None:
         )
 
 
-def test_skip_submits_each_agents_whole_open_set() -> None:
-    questions = [_question(1, 7, title="dec"), _question(2, 7), _question(3, 9)]
+def test_skip_submits_the_agents_whole_open_set() -> None:
+    questions = [_question(1, 7, title="dec"), _question(2, 7)]
     routes: dict[tuple[str, str], Reply] = {
         OPEN: Reply(body=questions),
         _answers_route(7): Reply(201),
@@ -240,112 +233,12 @@ def test_skip_aborts_unless_the_operator_says_yes(
 
 
 def test_skip_with_nothing_open_for_the_agent_says_so(capsys: pytest.CaptureFixture[str]) -> None:
-    with serving({OPEN: Reply(body=[_question(1, 9)])}) as gateway:
+    with serving({OPEN: Reply(body=[])}) as gateway:
         code = cmd_questions_skip(
             access_to(gateway.url), agent_id=7, force=False, stdin=NO_STDIN, rng=seeded_rng()
         )
     assert code == 0
     assert capsys.readouterr().out == "agent #7: no open questions.\n"
-
-
-def test_list_stale_filters_terminated(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    routes: dict[tuple[str, str], Reply] = {
-        OPEN: Reply(
-            body=[_question(1, 7, title="dead agent"), _question(2, 9, title="live agent")]
-        ),
-        _agent_route(7): Reply(body={"agent_id": 7, "status": "terminated"}),
-        _agent_route(9): Reply(body={"agent_id": 9, "status": "running"}),
-    }
-    with serving(routes) as gateway:
-        code = cmd_questions_list(access_to(gateway.url), agent_id=None, stale=True)
-    assert code == 0
-    assert [r.target for r in gateway.requests] == [OPEN_TARGET, "/api/agents/7", "/api/agents/9"]
-    assert capsys.readouterr().out == "[1/1] #1 QUESTION agent#7 test [terminated]: dead agent\n"
-
-
-def test_stale_lookup_deduplicates_only_agents_in_filtered_questions() -> None:
-    routes: dict[tuple[str, str], Reply] = {
-        OPEN: Reply(body=[_question(1, 7), _question(2, 7), _question(3, 9)]),
-        _agent_route(7): Reply(body={"agent_id": 7, "status": "terminated"}),
-    }
-    with serving(routes) as gateway:
-        code = cmd_questions_list(access_to(gateway.url), agent_id=7, stale=True)
-    assert code == 0
-    assert [r.target for r in gateway.requests] == [OPEN_TARGET, "/api/agents/7"]
-
-
-def test_skip_stale_skips_only_terminated_agents() -> None:
-    routes: dict[tuple[str, str], Reply] = {
-        OPEN: Reply(body=[_question(1, 7, title="dead agent"), _question(2, 9)]),
-        _agent_route(7): Reply(body={"agent_id": 7, "status": "terminated"}),
-        _agent_route(9): Reply(body={"agent_id": 9, "status": "idling"}),
-        _answers_route(7): Reply(201),
-    }
-    with serving(routes) as gateway:
-        code = cmd_questions_skip(
-            access_to(gateway.url),
-            agent_id=None,
-            force=True,
-            stale=True,
-            stdin=NO_STDIN,
-            rng=seeded_rng(),
-        )
-    assert code == 0
-    posts = [(r.target, r.body) for r in gateway.requests if r.method == "POST"]
-    assert posts == [
-        (
-            "/api/keyed/v1/agents/7/questions/answers",
-            {"expected_ids": [1], "results": [{"id": 1, "skip": True}]},
-        )
-    ]
-
-
-def test_skip_stale_rejects_agent(capsys: pytest.CaptureFixture[str]) -> None:
-    with serving({}) as gateway:
-        code = cmd_questions_skip(
-            access_to(gateway.url),
-            agent_id=7,
-            force=True,
-            stale=True,
-            stdin=NO_STDIN,
-            rng=seeded_rng(),
-        )
-    assert code == 2
-    assert capsys.readouterr().out == "--stale and --agent are mutually exclusive\n"
-    assert gateway.requests == []
-
-
-def test_stale_empty_question_queue_never_reads_directory() -> None:
-    with serving({OPEN: Reply(body=[])}) as gateway:
-        access = access_to(gateway.url)
-        assert cmd_questions_list(access, agent_id=None, stale=True) == 0
-        assert (
-            cmd_questions_skip(
-                access, agent_id=None, force=True, stale=True, stdin=NO_STDIN, rng=seeded_rng()
-            )
-            == 0
-        )
-    assert [r.target for r in gateway.requests] == [OPEN_TARGET] * 2
-
-
-def test_stale_skip_keeps_questions_of_missing_agents() -> None:
-    routes: dict[tuple[str, str], Reply] = {
-        OPEN: Reply(body=[_question(1, 7)]),
-        _agent_route(7): Reply(404, {"detail": "no such agent"}),
-    }
-    with serving(routes) as gateway:
-        code = cmd_questions_skip(
-            access_to(gateway.url),
-            agent_id=None,
-            force=True,
-            stale=True,
-            stdin=NO_STDIN,
-            rng=seeded_rng(),
-        )
-    assert code == 0
-    assert [r.method for r in gateway.requests] == ["GET", "GET"]
 
 
 def test_a_gateway_failure_reading_the_queue_is_not_swallowed() -> None:

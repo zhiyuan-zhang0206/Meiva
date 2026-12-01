@@ -197,7 +197,7 @@ class PluginStat(BaseModel):
 
 # meiva:note
 # GET /api/stats/dashboard response — the sidebar Status popover's data pulled in one shot.
-# All windowed fields aggregate over the applied_window_hours horizon; `live_count`, `alerts`
+# All windowed fields aggregate over the applied_window_hours horizon; `working_count`, `alerts`
 # and `plugin_stats` are point-in-time live state.
 # meiva:link gateway/cluster/docs/ops-surfaces.md
 class StatsDashboard(BaseModel):
@@ -206,7 +206,7 @@ class StatsDashboard(BaseModel):
         json_schema_extra={
             "description": (
                 "GET /api/stats/dashboard response — the sidebar Status popover's data pulled in one shot.\n\n"
-                "Point-in-time fields (`live_count`, `alerts`, `plugin_stats`) report live cluster state.\n"
+                "Point-in-time fields (`working_count`, `alerts`, `plugin_stats`) report live cluster state.\n"
                 "Windowed fields (`tokens`, cost slices) aggregate over `applied_window_hours`.\n\n"
                 "- `alerts`: alerts Grafana reports firing now (excluding the synthetic watchdog heartbeat "
                 "and silenced or inhibited instances), the same answer as `/api/alerts/firing`; "
@@ -215,7 +215,7 @@ class StatsDashboard(BaseModel):
         },
     )
 
-    live_count: NonNegativeInt
+    working_count: NonNegativeInt
     window_hours: StatsWindowHours
     applied_window_hours: int | None = None
     tokens: StatsTokens

@@ -25,8 +25,7 @@ beforeEach(async () => {
     agent_id: agentId,
     background_work: { tasks: [
       shell,
-      { ...shell, task_id: "shell:6", shell_session_id: 6, label: "Closed shell", status: "completed" },
-    ], shells_available: true, subagents_state: "available" },
+    ], shells_available: true },
   })));
 });
 afterEach(cleanupInspectorTest);
@@ -43,7 +42,6 @@ it("exposes the shell monitor before opening the requested output preview", asyn
   const shells = within(screen.getByRole("region", { name: "Background Shells" }));
   expect(shells.getByText("1")).toBeTruthy();
   expect(shells.getAllByRole("listitem")).toHaveLength(1);
-  expect(screen.queryByText("Closed shell")).toBeNull();
   const monitor = screen.getByRole("link", { name: "Open shell monitor #5" });
   expect(monitor.getAttribute("href")).toBe("/shell/1/5");
   expect(monitor.closest("li")).toBe(trigger.closest("li"));
@@ -53,7 +51,7 @@ it("exposes the shell monitor before opening the requested output preview", asyn
 
   fireEvent.click(trigger);
   expect(await screen.findByText("Build ready")).toBeTruthy();
-  expect(getBackgroundTask).toHaveBeenCalledWith(1, shell.task_id, undefined, expect.any(AbortSignal));
+  expect(getBackgroundTask).toHaveBeenCalledWith(1, shell.task_id, expect.any(AbortSignal));
   expect(screen.getByRole("link", { name: "Open shell monitor #5" }).getAttribute("href")).toBe("/shell/1/5");
   fireEvent.click(trigger);
   expect(screen.queryByText("Build ready")).toBeNull();
@@ -66,7 +64,6 @@ it("distinguishes shells with the same label by session ID before opening either
     background_work: {
       tasks: [shell, { ...shell, task_id: "shell:9", shell_session_id: 9 }],
       shells_available: true,
-      subagents_state: "available",
     },
   }));
   render(<InspectorPanel agentId={1} />);
@@ -113,7 +110,7 @@ it("keeps the shell monitor link when output capture fails", async () => {
 
 it("cancels an in-flight shell detail when the row is closed", async () => {
   let detailSignal: AbortSignal | undefined;
-  getBackgroundTask.mockImplementation((_agent, _task, _cursor, signal) => {
+  getBackgroundTask.mockImplementation((_agent, _task, signal) => {
     detailSignal = signal;
     return new Promise(() => undefined);
   });
@@ -129,8 +126,8 @@ it("cancels an in-flight shell detail when the row is closed", async () => {
 
 it("lists active sub-agents and uses the sidebar activity order", async () => {
   const worker = {
-    id: 12, label: "Draft review", status: "idling" as const, harness: "codex" as const,
-    last_active_at: "2026-11-30T08:58:00Z", active: false, active_shells_count: 0, active_workers_count: 0,
+    id: 12, label: "Watch logs", status: "idling" as const, harness: "codex" as const,
+    last_active_at: "2026-11-30T08:58:00Z", active_shells_count: 1, active_workers_count: 0,
   };
   getAgentInspectLive.mockResolvedValue(liveFixture({
     schedules: [{
@@ -138,8 +135,8 @@ it("lists active sub-agents and uses the sidebar activity order", async () => {
       interval_seconds: 3600, owner_agent_id: 1, machine: "test-host",
     }],
     background_work: {
-      tasks: [shell], shells_available: true, subagents_state: "unsupported",
-      meiva_workers: [worker, { ...worker, id: 25, label: "Build checks", status: "running", active: true }],
+      tasks: [shell], shells_available: true,
+      meiva_workers: [worker, { ...worker, id: 25, label: "Build checks", status: "running", active_shells_count: 0 }],
     },
   }));
   render(<InspectorPanel agentId={1} />);
@@ -147,9 +144,9 @@ it("lists active sub-agents and uses the sidebar activity order", async () => {
   const active = await screen.findByRole("link", { name: /#25 · Build checks/ });
   expect(active.getAttribute("href")).toBe("/?agent_id=25");
   const section = within(screen.getByRole("region", { name: "Sub-Agents" }));
-  expect(section.getByText("1")).toBeTruthy();
-  expect(section.getAllByRole("listitem")).toHaveLength(1);
-  expect(screen.queryByText(/Draft review/)).toBeNull();
+  expect(section.getByText("2")).toBeTruthy();
+  expect(section.getAllByRole("link").map((link) => link.getAttribute("href")))
+    .toEqual(["/?agent_id=25", "/?agent_id=12"]);
   expect(Array.from(document.querySelectorAll("[data-inspector-section]"), (el) =>
     el.getAttribute("data-inspector-section"),
   )).toEqual(["schedules", "shells", "subagents"]);

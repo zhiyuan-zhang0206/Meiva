@@ -38,7 +38,7 @@ def test_agents_ls_renders_rows(wire: PublicGateway, capsys: pytest.CaptureFixtu
     assert wire.run("agents", "ls") == 0
     assert seen == {
         "url": f"{wire.url}/api/agents",
-        "params": {"scope": "live", "query": "", "limit": "100"},
+        "params": {"query": "", "limit": "100"},
         "headers": {"Authorization": f"Bearer {WIRE_CREDENTIAL}"},
         "json": None,
     }
@@ -67,8 +67,7 @@ def test_agents_ls_passes_page_arguments_and_prints_cursor(
         wire.run(
             "agents",
             "ls",
-            "--scope",
-            "terminated",
+            "--hidden",
             "--query",
             "research",
             "--before-id",
@@ -80,7 +79,7 @@ def test_agents_ls_passes_page_arguments_and_prints_cursor(
     )
     assert len(wire.requests) == 1
     assert wire.requests[0]["params"] == {
-        "scope": "terminated",
+        "display_to_user": "false",
         "query": "research",
         "before_id": "99",
         "limit": "1",
@@ -96,8 +95,7 @@ def test_agents_ls_parser_passes_page_arguments(wire: PublicGateway) -> None:
     argv = [
         "agents",
         "ls",
-        "--scope",
-        "terminated",
+        "--visible",
         "--query",
         "research",
         "--before-id",
@@ -109,15 +107,15 @@ def test_agents_ls_parser_passes_page_arguments(wire: PublicGateway) -> None:
     add_agents_parser(parser.add_subparsers())
     args = parser.parse_args(argv)
     assert {
-        "scope": args.scope,
+        "display_to_user": args.display_to_user,
         "query": args.query,
         "before_id": args.before_id,
         "limit": args.limit,
-    } == {"scope": "terminated", "query": "research", "before_id": 42, "limit": 5}
+    } == {"display_to_user": True, "query": "research", "before_id": 42, "limit": 5}
     wire.respond("get", {"agents": [], "next_cursor": None})
     assert wire.run(*argv) == 0
     assert wire.requests[0]["params"] == {
-        "scope": "terminated",
+        "display_to_user": "true",
         "query": "research",
         "before_id": "42",
         "limit": "5",

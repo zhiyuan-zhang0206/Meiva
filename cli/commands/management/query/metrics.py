@@ -114,7 +114,7 @@ class _StatsAlerts(BaseModel):
 
 
 class _StatsDashboard(BaseModel):
-    live_count: int
+    working_count: int
     window_hours: int
     tokens: _Tokens
     cost_usd: float
@@ -162,7 +162,7 @@ def cmd_stats(access: GatewayAccess, *, hours: int | None, as_json: bool) -> int
         else f", cache hit {stats.tokens.cache_hit_pct:.1f}%"
     )
     print(f"window:        {window}")
-    print(f"live agents:   {stats.live_count}")
+    print(f"working agents: {stats.working_count}")
     print(
         f"tokens:        in {stats.tokens.input}, out {stats.tokens.output}, "
         f"cache read {stats.tokens.cache_read}{hit}"

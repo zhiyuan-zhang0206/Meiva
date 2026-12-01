@@ -134,7 +134,7 @@ def test_existing_agent_projection_survives_provider_failure(
     assert detail.json()["status"] == "idling"
     dashboard = client.get("/api/stats/dashboard")
     assert dashboard.status_code == 200, dashboard.text
-    assert dashboard.json()["live_count"] == 1
+    assert dashboard.json()["working_count"] == 0
     assert dashboard.json()["openai_cost_usd"] is None
     assert dashboard.json()["anthropic_cost_usd"] is None
     assert dashboard.json()["google_cost_usd"] is None

@@ -269,24 +269,6 @@ class GatewaySettings(EnvSettings):
         },
     )
 
-    inspector_recent_idle_workers_limit: int = Field(
-        title="Recent idle workers in the Inspector",
-        default=20,
-        ge=1,
-        le=100,
-        alias="MEIVA_INSPECTOR_RECENT_IDLE_WORKERS_LIMIT",
-        description=(
-            "Bound the Inspector's idle-worker history so frequent polls cannot return an "
-            "agent's entire worker archive. Active workers are always included."
-        ),
-        json_schema_extra={
-            "restart_required": "gateway",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
     status_probe_timeout_seconds: float = Field(
         title="Machine status probe timeout (seconds)",
         default=8.0,
