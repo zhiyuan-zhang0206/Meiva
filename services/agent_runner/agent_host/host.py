@@ -166,6 +166,7 @@ class AgentHost:
             environ=policy.harness_environ,
             machine=self._machine,
             rng=policy.rng,
+            runtime_owner=runtime_owner,
             delivery_mode=policy.user_delivery_mode,
             publish_head=publish_timeline_head,
         )
@@ -287,8 +288,7 @@ class AgentHost:
             except Exception as exc:
                 # The scheduler logs and drops the task; dropping the runtime
                 # ensures the next admission re-runs startup reconciliation.
-                # An unclassified crash is a corpse too: settle it idling but
-                # mark it so the reaper terminates it once grace elapses.
+                # Record the first unresolved failure and settle the turn to idling.
                 self.drop_agent(agent_id)
                 outcome = TurnOutcome(
                     exited=False,
@@ -511,9 +511,12 @@ class AgentHost:
 
     async def pending_inbound_wakes(self) -> list[int]:
         self._evict()
-        recovery = self._record_recovery
-        inbound = await scan_rows(self._control_pool, self._machine, recovery=recovery.owner)
-        return await recovery.supplement_wakes(inbound)
+        return await scan_rows(self._control_pool, self._machine)
+
+    async def run_record_recovery(self, *, interval: float) -> None:
+        await self._record_recovery.run(
+            interval=interval, timers=self._policy.clock_factory().timers
+        )
 
     # meiva:note
     # The scheduler that runs this host's turns takes `run_turn`, so the host cannot take the
@@ -685,7 +688,7 @@ class AgentHost:
                     join_session=self._sessions.join,
                 ),
             )
-        await self._record_recovery.after_turn(incarnation)
+        await self._record_recovery.recover(incarnation)
         if external_drafts is not None:
             await external_drafts.finish()
         return outcome

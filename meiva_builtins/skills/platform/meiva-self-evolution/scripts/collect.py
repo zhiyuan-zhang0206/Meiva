@@ -379,12 +379,12 @@ def _meta_by_agent(
             "AND COALESCE(t.claimed_at, t.created_at) >= "
             "    GREATEST(m.last_admission_at, %(start)s::timestamptz) "
             "AND COALESCE(t.claimed_at, t.created_at) <= %(end)s::timestamptz) "
-            "OR (m.termination_source IS NOT DISTINCT FROM 'user' AND EXISTS ("
+            "OR (EXISTS ("
             "SELECT 1 FROM audit_events a WHERE a.agent_id = m.id AND a.event_name = 'terminate' "
             "AND a.attributes->>'inbound_id' IS NULL "
             "AND a.ts >= GREATEST(m.last_admission_at, %(start)s::timestamptz) "
             "AND a.ts <= %(end)s::timestamptz)) AS completed_terminate_in_window, "
-            "(m.termination_source IS NOT DISTINCT FROM 'user' AND m.last_admission_at IS NULL) "
+            "(m.last_admission_at IS NULL) "
             "AS legacy_terminate_without_admission "
             "FROM agents_meta m WHERE m.id = ANY(%(ids)s)",
             {

@@ -194,7 +194,7 @@ Rules for a variant:
 6. **Error types specific and layered — but rare errors never render** —
    - Don't use generic `ValueError` / `RuntimeError`
    - Parent + subclass design (like ENOENT vs EBUSY): coarse catch uses the parent
-     (`except ResurrectError`), fine catch uses the subclass (`except AgentNotFound`)
+     (`except MeivaAgentError`), fine catch uses the subclass (`except AgentNotFound`)
    - Subclasses correspond to distinguishable "why fail"
    - Re-exported via the SDK namespace (`meiva.agents.AgentNotFound`), and kept
      importable via redundant-alias imports — but **out of `__all_for_meiva__`**

@@ -98,11 +98,13 @@ class Row:
         harness: str = "meiva",
         overlay: dict[str, Any] | None = None,
         birth: dict[str, Any] | None = None,
+        pending_chat: str | None = None,
     ) -> None:
         self.machine = machine
         self.status = status
         self.harness = harness
         self.overlay = overlay
+        self.pending_chat = pending_chat
         self.birth = (
             birth
             if harness == "meiva"
@@ -137,6 +139,12 @@ class AgentRows:
                 Jsonb(row.birth) if row.birth is not None else None,
             ),
         )
+        if row.pending_chat is not None:
+            _ = self._conn.execute(
+                "INSERT INTO inbound_messages (agent_id, content, kind, source) "
+                "VALUES (%s, %s, 'chat', 'user')",
+                (agent_id, row.pending_chat),
+            )
         self._conn.commit()
 
     def set_overlay(self, agent_id: int, overlay: dict[str, Any] | None) -> None:
@@ -549,3 +557,22 @@ async def event_tap(event_bus: EventBus) -> AsyncGenerator[EventTap]:
 
 
 __all__ = ["GatedGraph"]
+
+
+async def assert_empty_wake(
+    host: AgentHost,
+    conn: psycopg.Connection,
+    agent_id: int,
+    event_tap: EventTap,
+) -> None:
+    await asyncio.wait_for(host.run_turn(agent_id), 15)
+    assert host.stats.turns_started == 0
+    assert await event_tap.events("agent_updated") == []
+    assert conn.execute(
+        "SELECT status, last_admission_at FROM agents_meta WHERE id=%s", (agent_id,)
+    ).fetchone() == ("idling", None)
+    assert conn.execute(
+        "SELECT (SELECT count(*) FROM checkpoints WHERE thread_id=%s), "
+        "(SELECT count(*) FROM agent_runtime_events WHERE agent_id=%s)",
+        (str(agent_id), agent_id),
+    ).fetchone() == (0, 0)

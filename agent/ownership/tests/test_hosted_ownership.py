@@ -13,13 +13,13 @@ from agent.ownership.hosted import (
     settle_running_rows_at_start,
     stamp_turn_fatal,
 )
-from agent.ownership.tests.ownership_support import BusTap
+from agent.ownership.tests.ownership_support import BusTap, insert
 from base.db import Database, create_agent
 from base.events.live.bus import EventBus
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 
 
-def _agent(conn: psycopg.Connection) -> int:
+def _agent(conn: psycopg.Connection, *, pending: bool = True) -> int:
     agent_id = create_agent(conn)
     conn.execute(
         "INSERT INTO agents_meta (id, status, machine) VALUES (%s, 'idling', 'host-test') "
@@ -27,6 +27,8 @@ def _agent(conn: psycopg.Connection) -> int:
         (agent_id,),
     )
     conn.commit()
+    if pending:
+        insert(conn, agent_id)
     return agent_id
 
 
@@ -134,7 +136,7 @@ async def test_stale_wake_respects_completed_external_terminate(
     source: str,
     can_admit: bool,
 ) -> None:
-    agent = _agent(db_conn)
+    agent = _agent(db_conn, pending=False)
     _ = db_conn.execute("UPDATE agents_meta SET status='terminated' WHERE id=%s", (agent,))
     _ = db_conn.execute(
         "INSERT INTO inbound_messages (agent_id, content, kind, source, status) VALUES "
@@ -542,3 +544,37 @@ async def test_claimed_restart_clears_the_breaker_only_for_operator_intent(
     )
     successor = await admit_hosted_runtime(aops_pool, aid, "host-test", uuid4(), db=database)
     assert (successor is not None) is operator
+
+
+@pytest.mark.parametrize("harness", ["meiva", "codex", "antigravity", "claude_code"])
+async def test_empty_agent_refuses_stray_wake_until_first_message(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    harness: str,
+) -> None:
+    agent_id = _agent(db_conn, pending=False)
+    db_conn.execute("UPDATE agents_meta SET harness=%s WHERE id=%s", (harness, agent_id))
+    db_conn.commit()
+    owner = uuid4()
+    assert await admit_hosted_runtime(aops_pool, agent_id, "host-test", owner, db=database) is None
+    assert db_conn.execute(
+        "SELECT status, runtime_owner, last_admission_at FROM agents_meta WHERE id=%s",
+        (agent_id,),
+    ).fetchone() == ("idling", None, None)
+    assert db_conn.execute(
+        "SELECT COUNT(*) FROM audit_events WHERE agent_id=%s AND event_name='status_change'",
+        (agent_id,),
+    ).fetchone() == (0,)
+    assert db_conn.execute(
+        "SELECT (SELECT count(*) FROM checkpoints WHERE thread_id=%s), "
+        "(SELECT count(*) FROM inbound_messages WHERE agent_id=%s), "
+        "(SELECT count(*) FROM agent_runtime_events WHERE agent_id=%s)",
+        (str(agent_id), agent_id, agent_id),
+    ).fetchone() == (0, 0, 0)
+
+    _ = insert(db_conn, agent_id)
+    assert await admit_hosted_runtime(aops_pool, agent_id, "host-test", owner, db=database)
+    assert db_conn.execute(
+        "SELECT status FROM agents_meta WHERE id=%s", (agent_id,)
+    ).fetchone() == ("running",)

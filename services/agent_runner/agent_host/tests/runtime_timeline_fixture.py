@@ -15,6 +15,7 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.hosted import admit_hosted_runtime
+from agent.ownership.tests.ownership_support import insert
 from agent.runtime.native.seal import NATIVE_TIMELINE_TURN
 from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
 from base.agents.history.transcript_timeline.record.harness import wire_id
@@ -116,6 +117,7 @@ class MatrixTurn:
                 "VALUES (%s,0,%s,true)",
                 (agent, context),
             )
+            _ = insert(conn, agent)
         return cls(database, dsn, agent, harness, home, machine, context, session)
 
     async def start(self) -> "StartedTurn":

@@ -405,12 +405,12 @@ class SeatWake:
 
 # meiva:note
 # One round's readings about the seats, grouped so the decision takes one value: the host's session
-# names as the backend listed them, what the database says each owner is doing, what the last round
+# names as the backend listed them, which registered owners exist, what the last round
 # remembered, and the two policy numbers the decision is made against.
 @dataclass(frozen=True, slots=True)
 class SeatReadings:
     sessions: Iterable[str]
-    statuses: Mapping[int, str]
+    known_owners: frozenset[int]
     states: Mapping[int, SeatState]
     now: float
     cooldown_s: float
@@ -514,12 +514,8 @@ def _seat_wake_text(agent_id: int, absent: Iterable[str], *, registry_path: str)
 
 
 # meiva:note
-# The round's decision, as values: who to wake, what to remember, and what could not be read. A
-# terminated agent is finished rather than absent -- its registry stops owing anything the moment
-# the user ended it, and a wake would resurrect a duty that was deliberately closed. An agent whose
-# row this round could not read is left alone for the same reason a blind session listing wakes
-# nobody. `registries` carries each owner's raw file payload: validation happens here, at the one
-# boundary, so a registry written by a newer owner becomes a note instead of a guess.
+# Seat registries declare which duties exist. Removing a registry or its seats retires the
+# duty. A registry whose owner could not be found is reported without sending a wake.
 def plan_seats(
     registries: Iterable[tuple[int, object]], readings: SeatReadings
 ) -> tuple[tuple[SeatWake, ...], dict[int, SeatState], tuple[str, ...]]:
@@ -537,12 +533,8 @@ def plan_seats(
         if not missing:
             continue
         previous = readings.states.get(agent_id)
-        status = readings.statuses.get(agent_id)
-        if status == "terminated":
-            notes.append(f"{agent_id}: seats=finished")
-            continue
-        if status is None:
-            notes.append(f"{agent_id}: seats=status-unknown")
+        if agent_id not in readings.known_owners:
+            notes.append(f"{agent_id}: seats=owner-unknown")
             continue
         wanted = _seat_wake_wanted(
             missing,

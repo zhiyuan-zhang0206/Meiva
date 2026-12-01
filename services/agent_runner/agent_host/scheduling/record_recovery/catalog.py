@@ -58,8 +58,8 @@ async def require_writer(
             "SELECT machine, status FROM agents_meta WHERE id=%s", (incarnation.agent_id,)
         )
     ).fetchone()
-    if owner is None or owner[0] != machine or owner[1] != "running":
-        raise StaleIncarnationError("the record writer is not admitted on this machine")
+    if owner is None or owner[0] != machine or owner[1] not in ("running", "idling"):
+        raise StaleIncarnationError("the record writer is no longer current on this machine")
 
 
 async def available(conn: AsyncConnection) -> bool:

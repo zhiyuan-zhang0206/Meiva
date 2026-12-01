@@ -19,7 +19,7 @@
 #     state-update delta (plugin fields) rides the result
 #     envelope back and is validated here.
 #   - Halt signal uses exception type rather than exit code: agent code raising
-#     `LifecycleExit` (AgentTermination / AgentRestart / SystemHalt) → captured
+#     `LifecycleExit` (AgentRestart / SystemHalt) → captured
 #     in result_holder["lifecycle"] → exec_node decides halted + writes marker
 #     based on isinstance.
 #   - The child writes stdout/stderr line-buffered onto the pipe (both

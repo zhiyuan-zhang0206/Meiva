@@ -5,6 +5,7 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.hosted import admit_hosted_runtime, apply_hosted_lifecycle
+from agent.ownership.tests.ownership_support import insert
 from base.db import Database, create_agent
 from base.db.tests.lost_ack import AsyncLostAckPool
 
@@ -16,6 +17,7 @@ def _agent(conn: psycopg.Connection) -> int:
             "INSERT INTO agents_meta(id,status,machine) VALUES(%s,'idling','receipt-test')",
             (agent_id,),
         )
+    insert(conn, agent_id)
     return agent_id
 
 

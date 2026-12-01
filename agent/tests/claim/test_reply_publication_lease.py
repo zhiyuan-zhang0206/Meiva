@@ -6,7 +6,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.llm.user_delivery import capture_keyed_items
 from agent.ownership.hosted import admit_hosted_runtime, settle_hosted_runtime
-from agent.ownership.tests.ownership_support import agent_row
+from agent.ownership.tests.ownership_support import agent_row, insert
 from base.agents.context import MeivaContext
 from base.agents.history.timeline_item import TimelineItem
 from base.clock.tests.fakes import system_clock
@@ -23,6 +23,7 @@ async def test_only_current_owner_publishes_each_reply_once(
     event_bus: EventBus,
 ) -> None:
     agent = agent_row(db_conn)
+    _ = insert(db_conn, agent)
     boot = uuid4()
     first = await admit_hosted_runtime(aops_pool, agent, "claim-test", boot, db=database)
     assert first is not None and first.write_lease is not None

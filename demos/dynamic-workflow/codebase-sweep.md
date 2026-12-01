@@ -1,14 +1,14 @@
 # Codebase Sweep with Adversarial Review
 
 **What this shows**: 7-wave orchestrator-workers scanning real code.
-28 agents total. Silent workers, checkpoints on agent lifecycle instead of files.
+28 agents total. Silent workers, with each wave gated by its expected result files.
 
 ## Prompt
 
 ```
 Load dynamic workflow skill: meiva.help(meiva.skills.meiva_dynamic_workflow)
 
-Use references/codebase_sweep_orchestrator.py to scan Meiva repo's legacy code.
+Scan the repository for obsolete code and verify each proposed cleanup against its callers.
 
 Directly execute with script:
 - Wave 1: 4 scout agents scan agent/ meiva/ base/ plugins/
@@ -19,9 +19,9 @@ Directly execute with script:
 - Wave 6: Final report
 - Wave 7: 2 review + 1 publish by writing a Markdown (.md) report in the workspace and sharing a normal Markdown link
 
-A worker writes its JSON file and ends its turn —
-it never messages the orchestrator. Each wave's checkpoint watches the workers' agent
-statuses instead of their files; all terminated = wave complete.
+Each worker writes its result to a temporary JSON file, then atomically renames it
+to the expected result path and ends its turn. The orchestrator advances when
+all expected result files for the wave exist and parse.
 ```
 
 ## Expected flow
@@ -35,20 +35,11 @@ W4 Adversarial (3) ──→ W5 Feedback (8) ──→ W6 Reduce (1)
 W7 Publish (3) ──→ write workspace report.md → normal Markdown link
 ```
 
-## Checkpoint signal: agent lifecycle
+## Checkpoint signal
 
-Worker completion protocol (identical to every other dynamic workflow):
-write JSON file → end the turn. Silent — no `send_message`.
-
-Orchestrator: one checkpoint per wave. The checkpoint is the same `gather_files`
-file-polling watcher as every other dynamic workflow (see
-`meiva_builtins/skills/coordination/meiva-dynamic-workflow/references/`) — here it watches the
-wave's status file: all agents reported terminated = wave complete → read the
-result files for the data.
-
-Difference from the gather_files checkpoint: what the watcher looks at (agent
-lifecycle vs. the file system). Both carry data in files, and in both the
-orchestrator wakes once per wave, never once per worker.
+Use a `gather_files` checkpoint with one expected JSON result path per worker.
+The watcher wakes the orchestrator once per wave when all expected results are
+ready. Worker output files also provide the data for the next wave.
 
 ## Scale
 

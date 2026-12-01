@@ -8,9 +8,11 @@ from psycopg import AsyncConnection
 from psycopg import Error as DatabaseError
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
+from agent.ownership.hosted import admit_record_writer
 from agent.ownership.inbound import RuntimeOwnershipLostError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
+from base.clock import Timers
 from base.events.live.bus import EventBus
 from base.lm.harness.registration import SecureRandom
 from base.lm.harness.registry import FileSessionRegistry
@@ -49,12 +51,15 @@ class HostRecordRecovery:
         environ: Mapping[str, str],
         machine: str,
         rng: SecureRandom,
+        runtime_owner: UUID,
         delivery_mode: UserDeliveryMode = UserDeliveryMode.SDK,
         publish_head: PublishHead | None = None,
     ) -> None:
         self._pool = pool
         self._bus = bus
         self._machine = machine
+        self._home = home
+        self._runtime_owner = runtime_owner
         store = RecordStore(
             pool,
             timeline=seal_record_timeline,
@@ -68,7 +73,7 @@ class HostRecordRecovery:
         self._launches = Launches(
             store, registry, home=home, environ=environ, budget=_SOURCE_READ, new_id=new_id
         )
-        self.owner = OwnerRecordRecovery(
+        self._recovery = OwnerRecordRecovery(
             RecordRecovery(
                 store, budget=_SOURCE_READ, scan_limit=_SCAN_PAGE, check_interval_s=_RESCAN_SECONDS
             ),
@@ -76,26 +81,48 @@ class HostRecordRecovery:
             new_id,
         )
 
-    async def supplement_wakes(self, wakes: list[int]) -> list[int]:
+    async def run(self, *, interval: float, timers: Timers) -> None:
+        while True:
+            await self.recover_once()
+            await timers.asleep(interval)
+
+    async def recover_once(self) -> None:
+        try:
+            changed = await self._recovery.scanner.wake_ids(self._machine)
+        except (DatabaseError, PoolTimeout) as exc:
+            logger.warning("record recovery scan deferred: {}", type(exc).__name__)
+            changed = []
         try:
             opened = await self._launches.wake_ids(
                 self._machine, limit=_SCAN_PAGE, interval_s=_RESCAN_SECONDS
             )
         except (DatabaseError, PoolTimeout) as exc:
             logger.warning("record launch scan deferred: {}", type(exc).__name__)
-            return wakes
+            opened = []
+        for agent_id in dict.fromkeys((*changed, *opened)):
+            await self._recover_idle(agent_id)
         try:
             await announce_refreshes(self._pool, self._bus, self._machine, _SCAN_PAGE)
         except (DatabaseError, PoolTimeout) as exc:
             logger.warning("record recovery refresh deferred: {}", type(exc).__name__)
-        return list(dict.fromkeys((*wakes, *opened)))
+
+    async def _recover_idle(self, agent_id: int) -> None:
+        try:
+            incarnation = await admit_record_writer(
+                self._pool, agent_id, self._machine, self._runtime_owner, home=self._home
+            )
+        except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
+            logger.warning("idle record writer deferred: {}", type(exc).__name__)
+            return
+        if incarnation is not None:
+            await self.recover(incarnation)
 
     async def before_turn(
         self,
         incarnation: RuntimeIncarnation,
         harness: Harness,
     ) -> bool:
-        await self.after_turn(incarnation)
+        await self.recover(incarnation)
         try:
             await self._launches.reserve(incarnation, self._machine, harness)
         except (
@@ -109,10 +136,10 @@ class HostRecordRecovery:
             return False
         return True
 
-    async def after_turn(self, incarnation: RuntimeIncarnation) -> None:
+    async def recover(self, incarnation: RuntimeIncarnation) -> None:
         try:
             await self._launches.attach(incarnation, self._machine)
-            await self.owner.recover(incarnation, self._machine)
+            await self._recovery.recover(incarnation, self._machine)
         except (
             DatabaseError,
             PoolTimeout,

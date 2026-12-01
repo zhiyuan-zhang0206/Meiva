@@ -1,5 +1,5 @@
 # meiva:note
-# `label.label` returns `unknown` when the record carries an `evidence_grade` other than `complete`, and otherwise defers to `_rule_label`, whose tiers are unchanged: `failed` when the run terminated with no output and no side-channel delivery, or ended on a failed exec; `fumbled` when it crossed a re-prompt, correction, peer-feedback, scaled exec-failure or compaction threshold; `ok` when no negative signal fired. A record without an `evidence_grade` key takes `_rule_label` directly, so older datasets keep their labels, and `LABELS` lists all four tiers.
+# `label.label` returns `unknown` when the record carries an `evidence_grade` other than `complete`, and otherwise defers to `_rule_label`, whose tiers are unchanged: `failed` when a historical termination left no output and no side-channel delivery, or ended on a failed exec; `fumbled` when it crossed a re-prompt, correction, peer-feedback, scaled exec-failure or compaction threshold; `ok` when no negative signal fired. A record without an `evidence_grade` key takes `_rule_label` directly, so older datasets keep their labels, and `LABELS` lists all four tiers.
 # meiva:link meiva_builtins/skills/platform/meiva-self-evolution/docs/evidence-block-and-grading.md
 from __future__ import annotations
 
@@ -51,7 +51,13 @@ def _is_failed(rec: RecordBody) -> bool:
     # failure of the agent itself.  Also exempt agents that delivered via
     # side channels or a result file (they completed their task, just
     # terminated without a report string).
-    if rec["terminated"] and not rec["final_output"].strip() and rec["turns"] > 0 and not delivered:
+    historical_termination = rec["terminated"]
+    if (
+        historical_termination
+        and not rec["final_output"].strip()
+        and rec["turns"] > 0
+        and not delivered
+    ):
         return True
     return bool(rec["last_exec_failed"])
 

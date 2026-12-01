@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import psycopg
 import pytest
 
+from agent.ownership.tests.ownership_support import insert
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS
 from base.lm.catalog import ModelCatalog
@@ -43,7 +45,7 @@ class TestRejectedModelConfig:
         self, wired: Build, loguru_records: LogRecords
     ) -> None:
         """The real registry rejects an unknown model without a provider key."""
-        host, graph, _ = wired({1: Row(overlay={"llm_model": "fable"})})
+        host, graph, _ = wired({1: Row(pending_chat="Start work", overlay={"llm_model": "fable"})})
 
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
 
@@ -57,7 +59,9 @@ class TestRejectedModelConfig:
 
     async def test_a_fixed_model_config_builds_on_the_next_wake(self, wired: Build) -> None:
         """A valid replacement clears the rejection note and resumes the turn."""
-        host, graph, stored = wired({1: Row(overlay={"llm_model": "fable"})})
+        host, graph, stored = wired(
+            {1: Row(pending_chat="Start work", overlay={"llm_model": "fable"})}
+        )
 
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
         assert host.stats.cache_misses == 0
@@ -76,7 +80,7 @@ class TestRejectedModelConfig:
         self, wired: Build, loguru_records: LogRecords
     ) -> None:
         """Repeated pending wakes stay quiet until the stored config changes."""
-        host, _, stored = wired({1: Row(overlay={"llm_model": "fable"})})
+        host, _, stored = wired({1: Row(pending_chat="Start work", overlay={"llm_model": "fable"})})
 
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
@@ -123,7 +127,9 @@ class TestNormalizedModelConfig:
         at the final build."""
         model, catalog = withdrawn_model
 
-        host, graph, _ = wired({1: Row(birth={"llm_model": model})}, catalog=catalog)
+        host, graph, _ = wired(
+            {1: Row(pending_chat="Start work", birth={"llm_model": model})}, catalog=catalog
+        )
 
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
 
@@ -147,8 +153,8 @@ class TestNormalizedModelConfig:
         model, catalog = withdrawn_model
 
         rows = {
-            1: Row(overlay={"llm_model": model}),
-            2: Row(overlay={"llm_model": "gemini-3.7-flash"}),
+            1: Row(pending_chat="Start work", overlay={"llm_model": model}),
+            2: Row(pending_chat="Start work", overlay={"llm_model": "gemini-3.7-flash"}),
         }
         host, graph, _ = wired(rows, catalog=catalog)
 
@@ -171,7 +177,9 @@ class TestNormalizedModelConfig:
         config changes; the counter still sees every normalized wake."""
         model, catalog = withdrawn_model
 
-        host, graph, stored = wired({1: Row(overlay={"llm_model": model})}, catalog=catalog)
+        host, graph, stored = wired(
+            {1: Row(pending_chat="Start work", overlay={"llm_model": model})}, catalog=catalog
+        )
 
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
@@ -187,7 +195,9 @@ class TestNormalizedModelConfig:
     async def test_an_unregistered_pin_is_rejected_not_normalized(self, wired: Build) -> None:
         """No silent rescue for an id the registry does not know: the wake keeps
         taking the reject path (the real validator), and no turn starts."""
-        host, graph, _ = wired({1: Row(overlay={"llm_model": "no-such-model-xyz"})})
+        host, graph, _ = wired(
+            {1: Row(pending_chat="Start work", overlay={"llm_model": "no-such-model-xyz"})}
+        )
 
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
 
@@ -201,7 +211,7 @@ class TestBounds:
         """Waiting on another agent's model must not consume a global turn slot."""
         agents = range(1, 65)
         host, graph, _ = wired(
-            {agent_id: Row() for agent_id in agents},
+            {agent_id: Row(pending_chat="Start work") for agent_id in agents},
             policy=configured_policy(max_concurrent_turns=0),
         )
         for agent_id in agents:
@@ -235,7 +245,7 @@ class TestBounds:
         """Active runtimes survive a burst; completion releases excess warm entries."""
         agents = range(1, 65)
         host, graph, _ = wired(
-            {agent_id: Row() for agent_id in agents},
+            {agent_id: Row(pending_chat="Start work") for agent_id in agents},
             policy=configured_policy(
                 max_concurrent_turns=64,
                 cache=HostCachePolicy(
@@ -268,7 +278,9 @@ class TestBounds:
                 idle_ttl_seconds=3600.0, external_harness_idle_ttl_seconds=3600.0, size=2
             )
         )
-        host, graph, _ = wired({agent_id: Row() for agent_id in (1, 2, 3)}, policy=policy)
+        host, graph, _ = wired(
+            {agent_id: Row(pending_chat="Start work") for agent_id in (1, 2, 3)}, policy=policy
+        )
         graph.gate(1)
         task = asyncio.create_task(host.run_turn(1))
         try:
@@ -286,7 +298,7 @@ class TestBounds:
 
     async def test_concurrent_turns_are_capped(self, wired: Build) -> None:
         """An explicitly configured admission bound still queues excess agents."""
-        rows = {i: Row() for i in (1, 2, 3)}
+        rows = {i: Row(pending_chat="Start work") for i in (1, 2, 3)}
         host, graph, _ = wired(rows, policy=configured_policy(max_concurrent_turns=2))
         for i in (1, 2, 3):
             graph.gate(i)
@@ -312,7 +324,10 @@ class TestBounds:
         touched no row, runtime or checkpoint — and the queue is visible while
         it waits (task #3584 review: lock the pre-claim property in)."""
         host, graph, stored = wired(
-            {1: Row(status="idling"), 2: Row(status="idling")},
+            {
+                1: Row(status="idling", pending_chat="Start work"),
+                2: Row(status="idling", pending_chat="Start work"),
+            },
             policy=configured_policy(max_concurrent_turns=1),
         )
         graph.gate(1)
@@ -341,7 +356,7 @@ class TestBounds:
 
     async def test_the_lru_cap_evicts_the_least_recently_used(self, wired: Build) -> None:
         host, _, _ = wired(
-            {i: Row() for i in (1, 2, 3)},
+            {i: Row(pending_chat="Start work") for i in (1, 2, 3)},
             policy=configured_policy(
                 cache=HostCachePolicy(
                     idle_ttl_seconds=3600.0, external_harness_idle_ttl_seconds=3600.0, size=2
@@ -358,7 +373,7 @@ class TestBounds:
         """The size cap alone keeps a long-silent agent warm forever on a
         lightly loaded runner; the TTL is the other half."""
         policy = configured_policy()
-        host, _, _ = wired({i: Row() for i in (1, 2)}, policy=policy)
+        host, _, _ = wired({i: Row(pending_chat="Start work") for i in (1, 2)}, policy=policy)
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
         host._runtimes[1].last_used -= policy.cache.idle_ttl_seconds + 1
         await asyncio.wait_for(host.run_turn(2), TURN_TIMEOUT_S)
@@ -370,7 +385,9 @@ class TestSchedulerIntegration:
         self, wired: Build, loguru_records: LogRecords
     ) -> None:
         overlay: dict[str, object] = {"llm_model": "claude-haiku-5-5"}
-        host, _, _ = wired({1: Row(overlay=overlay)}, {1: [ValueError("turn failed")]})
+        host, _, _ = wired(
+            {1: Row(pending_chat="Start work", overlay=overlay)}, {1: [ValueError("turn failed")]}
+        )
         sched = TurnScheduler(
             host.run_turn, config_fingerprint=host.turn_fingerprints.get, timers=SYSTEM_TIMERS
         )
@@ -390,21 +407,23 @@ class TestSchedulerIntegration:
             await sched.aclose()
 
     async def test_a_wake_race_during_a_hosted_turn_still_runs_the_agent(
-        self, wired: Build
+        self, wired: Build, db_conn: psycopg.Connection
     ) -> None:
         """The dispatcher's wake-pending flag and the host's turn loop have to
         compose: a wake landing while a turn is in flight must produce another
         turn, not a lost one. `test_turn_dispatcher.py` proves the flag against a
         stub `run_turn`; this proves it against the real one.
         """
-        host, graph, _ = wired({1: Row()})
+        host, graph, _ = wired({1: Row(pending_chat="Start work")})
         graph.gate(1)
+        graph.claiming_chat.add(1)
         sched = TurnScheduler(host.run_turn, timers=SYSTEM_TIMERS)
 
         sched.wake(1)
         await asyncio.wait_for(graph.arrival(1).wait(), TURN_TIMEOUT_S)
         graph.arrived[1].clear()
-        # The wake lands while the turn is parked inside the graph.
+        # The next chat arrives while the first turn is inside the graph.
+        _ = insert(db_conn, 1)
         sched.wake(1)
         graph.gates[1].set()
         await asyncio.wait_for(graph.arrival(1).wait(), TURN_TIMEOUT_S)

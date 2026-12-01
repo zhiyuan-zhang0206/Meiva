@@ -10,11 +10,13 @@ from typing import Any
 
 import psycopg
 import pytest
+from langchain_core.messages import SystemMessage
 from psycopg_pool import AsyncConnectionPool
 
 from agent.graph import build_graph
 from agent.graph.exec.tests.process_inputs import live_parent_facts
 from agent.ownership.hosted import admit_hosted_runtime, settle_hosted_runtime
+from agent.ownership.tests.ownership_support import insert_lifecycle_command
 from base.agents.inbox.insert import insert_inbound_message
 from base.agents.observation.snapshot import select_one
 from base.agents.recovery.breaker import HALT_REASON_QUOTA_EXHAUSTED
@@ -60,6 +62,7 @@ from services.agent_runner.agent_host.tests.runtime.host_support import (
     GatedGraph,
     Rig,
     Row,
+    assert_empty_wake,
 )
 
 
@@ -200,6 +203,9 @@ async def test_startup_failure_persists_sanitized_reason_and_clears_stale_exit(
         ),
         exit_code=None,
     )
+    insert_inbound_message(
+        db_conn, agent_id, "start worker", "agent:1", bus=event_bus, database=database
+    )
     await _pin_cached_bridge(host, aops_pool, agent_id, _bridge_for(session, agent_id))
     # meiva:note
     # Seed a stale exit_code=0 from an earlier session to verify startup crash does not leave it.
@@ -208,9 +214,6 @@ async def test_startup_failure_persists_sanitized_reason_and_clears_stale_exit(
         (agent_id,),
     )
     db_conn.commit()
-    insert_inbound_message(
-        db_conn, agent_id, "start worker", "agent:1", bus=event_bus, database=database
-    )
 
     try:
         await asyncio.wait_for(host.run_turn(agent_id), 15)
@@ -332,10 +335,10 @@ async def test_stream_fault_closes_child_keeps_exit_and_clears_on_recovery(
         bus=event_bus,
     )
     failing_session = _ScriptedHarnessSession(exit_code=1, on_deliver=_server_error_deliver)
-    await _pin_cached_bridge(host, aops_pool, agent_id, _bridge_for(failing_session, agent_id))
     insert_inbound_message(
         db_conn, agent_id, "first task", "agent:1", bus=event_bus, database=database
     )
+    await _pin_cached_bridge(host, aops_pool, agent_id, _bridge_for(failing_session, agent_id))
 
     try:
         await asyncio.wait_for(host.run_turn(agent_id), 15)
@@ -356,10 +359,10 @@ async def test_stream_fault_closes_child_keeps_exit_and_clears_on_recovery(
         healthy_session = _ScriptedHarnessSession(
             exit_code=0, on_deliver=_succeed_deliver(tmp_path, host._home, agent_id)
         )
-        await _pin_cached_bridge(host, aops_pool, agent_id, _bridge_for(healthy_session, agent_id))
         insert_inbound_message(
             db_conn, agent_id, "retry after fix", "user", bus=event_bus, database=database
         )
+        await _pin_cached_bridge(host, aops_pool, agent_id, _bridge_for(healthy_session, agent_id))
         await asyncio.wait_for(host.run_turn(agent_id), 15)
         after_ok = select_one(db_conn, agent_id, catalog=None, default_model="deepseek-v4-flash")
         assert after_ok is not None
@@ -398,10 +401,10 @@ async def test_stream_crash_records_exit_code_immediately(
         queue.put_nowait(SessionFailed(error="session stream failed: EOF from proxy"))
 
     session = _ScriptedHarnessSession(exit_code=7, on_deliver=_stream_drop)
-    await _pin_cached_bridge(host, aops_pool, agent_id, _bridge_for(session, agent_id))
     insert_inbound_message(
         db_conn, agent_id, "first task", "agent:1", bus=event_bus, database=database
     )
+    await _pin_cached_bridge(host, aops_pool, agent_id, _bridge_for(session, agent_id))
 
     try:
         await asyncio.wait_for(host.run_turn(agent_id), 15)
@@ -418,7 +421,11 @@ async def test_stream_crash_records_exit_code_immediately(
 
 @pytest.mark.parametrize("trigger", ["maintenance", "wake"])
 async def test_host_retires_a_single_expired_bridge(
-    wired_with: BuildWith, event_bus: EventBus, aops_pool: AsyncConnectionPool[Any], trigger: str
+    wired_with: BuildWith,
+    event_bus: EventBus,
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool[Any],
+    trigger: str,
 ) -> None:
     agent_id = 1
     timers = ManualTimers()
@@ -432,6 +439,7 @@ async def test_host_retires_a_single_expired_bridge(
     bridge = _bridge_for(session, agent_id)
     session.background = BackgroundWork((BackgroundItem(BackgroundKind.CRON, "fixture job"),))
     _ = await bridge.ensure()
+    _ = insert_lifecycle_command(db_conn, agent_id, "interrupt")
     await _pin_cached_bridge(host, aops_pool, agent_id, bridge)
     scheduler = TurnScheduler(host.run_turn, timers=timers)
     expire = policy.cache.external_harness_idle_ttl_seconds + 1
@@ -463,14 +471,7 @@ async def test_host_retires_a_single_expired_bridge(
                 finally:
                     _ = listener.cancel()
         else:
-            await host.run_turn(agent_id)
-            assert host._runtimes[agent_id] is original
-            session.background = BackgroundWork()
-            timers.advance(expire)
-            await host.run_turn(agent_id)
-            assert host._runtimes[agent_id] is not original
-            assert session.closed
-            assert (host.stats.cache_hits, host.stats.cache_misses) == (2, 1)
+            await _retire_bridge_on_wake(host, session, db_conn, agent_id, timers, expire)
     finally:
         await scheduler.aclose()
         await host.aclose()
@@ -513,10 +514,10 @@ async def test_authentication_fault_blocks_admission_and_retires_original_sessio
         )
 
     session = _ScriptedHarnessSession(on_deliver=fail)
-    await _pin_cached_bridge(host, aops_pool, agent_id, _bridge_for(session, agent_id, harness))
     insert_inbound_message(
         db_conn, agent_id, "original input", "user", bus=event_bus, database=database
     )
+    await _pin_cached_bridge(host, aops_pool, agent_id, _bridge_for(session, agent_id, harness))
 
     try:
         await asyncio.wait_for(host.run_turn(agent_id), 10)
@@ -579,8 +580,8 @@ async def test_host_steers_and_presents_provider_wake_without_a_graph(
 
     session = _ScriptedHarnessSession(on_deliver=submit)
     bridge = _bridge_for(session, agent_id, harness)
-    await _pin_cached_bridge(host, aops_pool, agent_id, bridge)
     insert_inbound_message(db_conn, agent_id, "initial", "user", bus=event_bus, database=database)
+    await _pin_cached_bridge(host, aops_pool, agent_id, bridge)
     run = asyncio.create_task(host.run_turn(agent_id))
     try:
         first = await asyncio.wait_for(submissions.get(), 5)
@@ -619,6 +620,27 @@ async def test_host_steers_and_presents_provider_wake_without_a_graph(
         await host.aclose()
 
 
+async def _retire_bridge_on_wake(
+    host: AgentHost,
+    session: _ScriptedHarnessSession,
+    db_conn: psycopg.Connection,
+    agent_id: int,
+    timers: ManualTimers,
+    expiry: float,
+) -> None:
+    original = host._runtimes[agent_id]
+    _ = insert_lifecycle_command(db_conn, agent_id, "interrupt")
+    await host.run_turn(agent_id)
+    assert host._runtimes[agent_id] is original
+    session.background = BackgroundWork()
+    timers.advance(expiry)
+    _ = insert_lifecycle_command(db_conn, agent_id, "interrupt")
+    await host.run_turn(agent_id)
+    assert host._runtimes[agent_id] is not original
+    assert session.closed
+    assert (host.stats.cache_hits, host.stats.cache_misses) == (2, 1)
+
+
 async def test_quota_abort_stops_and_alerts_then_a_new_message_resumes_the_agent(
     tmp_path: Path,
     wired_with: BuildWith,
@@ -654,10 +676,10 @@ async def test_quota_abort_stops_and_alerts_then_a_new_message_resumes_the_agent
         handle_rng=SecureRandom(seeded_rng(1)),
         controller_pid=100,
     )
-    await _pin_cached_bridge(host, aops_pool, agent_id, bridge)
     input_id = insert_inbound_message(
         db_conn, agent_id, "do the work", "user", bus=event_bus, database=database
     )
+    await _pin_cached_bridge(host, aops_pool, agent_id, bridge)
     try:
         await asyncio.wait_for(host.run_turn(agent_id), 10)
         assert first.closed and not graph.entered.is_set()
@@ -697,6 +719,7 @@ async def test_host_settles_input_once_across_runtimes(
     aops_pool: AsyncConnectionPool[Any],
     database: Database,
     event_bus: EventBus,
+    event_tap: EventTap,
     rig: Rig,
 ) -> None:
     agent_id = 705
@@ -744,14 +767,15 @@ async def test_host_settles_input_once_across_runtimes(
 
     scripted_model.SCRIPTS[agent_id] = script
     try:
+        await assert_empty_wake(host, db_conn, agent_id, event_tap)
+        row = insert_inbound_message(
+            db_conn, agent_id, "original input", "user", bus=event_bus, database=database
+        )
         if not native:
             peer = _ScriptedHarnessSession(on_deliver=deliver)
             await _pin_cached_bridge(
                 host, aops_pool, agent_id, _bridge_for(peer, agent_id, harness)
             )
-        row = insert_inbound_message(
-            db_conn, agent_id, "original input", "user", bus=event_bus, database=database
-        )
         await asyncio.wait_for(host.run_turn(agent_id), 15)
         await asyncio.wait_for(host.run_turn(agent_id), 15)
 
@@ -766,6 +790,8 @@ async def test_host_settles_input_once_across_runtimes(
         ).fetchone()
         assert checkpoint == (native,)
         assert (script.calls, len(submissions)) == ((1, 0) if native else (0, 1))
+        if native:
+            assert isinstance(script.histories[0][0], SystemMessage)
     finally:
         scripted_model.SCRIPTS.pop(agent_id, None)
         await host.aclose()

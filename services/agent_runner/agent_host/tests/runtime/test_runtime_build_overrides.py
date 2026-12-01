@@ -111,7 +111,7 @@ async def admitted(
     """A host over the given graph and the incarnation it holds for agent 1."""
 
     async def admit(graph: Graph) -> tuple[AgentHost, RuntimeIncarnation]:
-        host, _, _ = wired_with({1: Row(status="idling")}, graph)
+        host, _, _ = wired_with({1: Row(status="idling", pending_chat="Start work")}, graph)
         owner = await admit_hosted_runtime(
             host_pools.workload, 1, "this-box", host.runtime_owner, db=database
         )

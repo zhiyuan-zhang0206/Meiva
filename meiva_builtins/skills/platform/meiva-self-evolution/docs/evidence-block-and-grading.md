@@ -13,7 +13,7 @@ A reader takes a missing grade in pre-evidence records as `None`.
 | `tokens_in`, `tokens_out`, `turns` | `llm_usage` totals, `turn_end` count |
 | `task_prompt_chars`, `prompt_source` | stripped prompt length and its `_task_prompt` branch |
 | `final_output_chars`, `terminal_status` | stripped last-message length; `agents_meta.status` |
-| `episode_closed` | explicit resource release after the last status transition, with a finished turn and final output |
+| `episode_closed` | idle agent with a completed turn and final output |
 | `inbound_total`, `inbound_claimed` | chat inbounds; how many carry `claimed_at` |
 | `exec_ok`, `exec_failed` | exec event outcomes |
 
@@ -32,10 +32,9 @@ dead end; a real count needs a new table.
 4. Neither an observed episode boundary nor a historical `terminated` status → `partial` / `no_terminal`
 5. Otherwise → `complete`, no reason
 
-A release can close a scored episode when the agent is idle and has a completed
-turn and a final response. A later status transition supersedes that observation
-on the same agent. Ordinary idle snapshots remain partial. The grade measures
-coverage, and the rubric judges the resulting episode.
+An idle agent with a completed turn and final output qualifies for scoring. Historical
+termination can also close an episode, using legacy metadata or durable termination evidence
+from the sampled window.
 
 
 ## unknown label

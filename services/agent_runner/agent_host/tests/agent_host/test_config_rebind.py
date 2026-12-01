@@ -64,7 +64,9 @@ class TestConfigRebind:
         old config, so reusing it would keep the agent on its old model while
         `agents_meta` says otherwise.
         """
-        host, graph, stored = wired({1: Row(overlay={"llm_model": FIRST_MODEL})})
+        host, graph, stored = wired(
+            {1: Row(pending_chat="Start work", overlay={"llm_model": FIRST_MODEL})}
+        )
 
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
         assert graph.observations[-1].model == FIRST_MODEL
@@ -84,7 +86,7 @@ class TestConfigRebind:
     async def test_an_unchanged_overlay_hits_the_cache(self, wired: Build) -> None:
         """The other half: re-reading the same row must not look like a change,
         or every turn would pay a cold build."""
-        host, _, _ = wired({1: Row(overlay={"llm_model": FIRST_MODEL})})
+        host, _, _ = wired({1: Row(pending_chat="Start work", overlay={"llm_model": FIRST_MODEL})})
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
         assert (host.stats.cache_misses, host.stats.cache_hits) == (1, 1)
@@ -94,7 +96,7 @@ class TestConfigRebind:
     # the runtime would make a change land only after an eviction. A row handed
     # to another machine between two turns must stop the second one.
     async def test_the_row_is_re_read_every_turn(self, wired: Build) -> None:
-        host, graph, stored = wired({1: Row()})
+        host, graph, stored = wired({1: Row(pending_chat="Start work")})
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
         assert len(graph.observations) == 1
 
@@ -148,14 +150,14 @@ class TestTurnLoop:
         """Hosted turns must persist a skipped tail before the task returns."""
         saver = await build_checkpointer(host_pools.workload, checkpoint_interval=100)
         graph = _CheckpointWritingGraph(saver)
-        host, _, _ = wired_with({1: Row()}, graph, checkpointer=saver)
+        host, _, _ = wired_with({1: Row(pending_chat="Start work")}, graph, checkpointer=saver)
 
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
 
         assert _stored_checkpoints(db_conn, "1") == 2
 
     async def test_a_turn_flips_status_running_then_idling(self, wired: Build) -> None:
-        host, graph, stored = wired({1: Row(status="idling")})
+        host, graph, stored = wired({1: Row(status="idling", pending_chat="Start work")})
         graph.gate(1)
 
         task = asyncio.create_task(host.run_turn(1))
@@ -167,7 +169,10 @@ class TestTurnLoop:
         assert stored.status(1) == "idling"
 
     async def test_a_crashing_turn_restores_idling(self, wired: Build) -> None:
-        host, _, stored = wired({1: Row(status="idling")}, {1: [RuntimeError("turn exploded")]})
+        host, _, stored = wired(
+            {1: Row(status="idling", pending_chat="Start work")},
+            {1: [RuntimeError("turn exploded")]},
+        )
 
         with pytest.raises(RuntimeError, match="turn exploded"):
             await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
@@ -179,7 +184,7 @@ class TestTurnLoop:
 
     async def test_a_normal_idle_turn_is_not_stamped_as_a_corpse(self, wired: Build) -> None:
         host, _, stored = wired(
-            {1: Row(status="idling")},
+            {1: Row(status="idling", pending_chat="Start work")},
             {1: [{"exit_requested": False, "turn_idle": True, "restart_requested": False}]},
         )
 
@@ -189,7 +194,9 @@ class TestTurnLoop:
         assert not stored.corpse_marked(1)
 
     async def test_a_cancelled_turn_is_not_stamped_as_a_corpse(self, wired: Build) -> None:
-        host, _, stored = wired({1: Row(status="idling")}, {1: [asyncio.CancelledError()]})
+        host, _, stored = wired(
+            {1: Row(status="idling", pending_chat="Start work")}, {1: [asyncio.CancelledError()]}
+        )
 
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
@@ -220,7 +227,7 @@ class TestTurnLoop:
 
     async def test_turn_idle_ends_the_task(self, wired: Build) -> None:
         host, graph, _ = wired(
-            {1: Row()},
+            {1: Row(pending_chat="Start work")},
             {1: [{"exit_requested": False, "turn_idle": True, "restart_requested": False}]},
         )
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
@@ -231,7 +238,7 @@ class TestTurnLoop:
         goes round again rather than ending the task, so a burst drains in one
         task instead of needing a wake per turn."""
         host, graph, _ = wired(
-            {1: Row()},
+            {1: Row(pending_chat="Start work")},
             {
                 1: [
                     {"exit_requested": False, "turn_idle": False, "restart_requested": False},
@@ -294,7 +301,9 @@ class TestTurnLoop:
         claimed inbounds behind, and the next wake's runtime build re-runs the
         startup reconcile — the hosted equivalent of a fresh process's boot.
         The dispatcher's stale-turn scan depends on exactly this drop."""
-        host, graph, _ = wired({11: Row(overlay={"llm_model": FIRST_MODEL})})
+        host, graph, _ = wired(
+            {11: Row(pending_chat="Start work", overlay={"llm_model": FIRST_MODEL})}
+        )
         graph.gate(11)
         task = asyncio.create_task(host.run_turn(11))
         await asyncio.wait_for(graph.arrival(11).wait(), TURN_TIMEOUT_S)
@@ -316,7 +325,7 @@ class TestTurnLoop:
         otherwise a long-idle agent's stale entry reads as "stalled" during the
         next turn's cold build and the dispatcher's turn-level scan cancels the
         recovery turn it just scheduled."""
-        host, _, _ = wired({11: Row(overlay={"llm_model": FIRST_MODEL})})
+        host, _, _ = wired({11: Row(pending_chat="Start work", overlay={"llm_model": FIRST_MODEL})})
         # A stale entry as a long-ago turn would leave behind...
         host.turn_progress._marks[11] = [time.monotonic() - 99999.0]
         await asyncio.wait_for(host.run_turn(11), TURN_TIMEOUT_S)
@@ -327,7 +336,9 @@ class TestTurnLoop:
         """The graph's writers and the host's readers must hold the same objects: a context
         built with private ones would leave the stall guard reading an empty clock."""
         graph = GatedGraph()
-        host, _, _ = wired_with({11: Row(overlay={"llm_model": FIRST_MODEL})}, graph)
+        host, _, _ = wired_with(
+            {11: Row(pending_chat="Start work", overlay={"llm_model": FIRST_MODEL})}, graph
+        )
         task = asyncio.create_task(host.run_turn(11))
         await poll_until_async(graph.entered.is_set)
         graph.release.set()
@@ -355,7 +366,10 @@ class TestTurnLoop:
         """A crash is the hosted equivalent of a process dying mid-turn, and a
         respawn re-runs the startup reconcile. Keeping the cached runtime would
         skip it on the retry and leave `claimed` rows unresolved."""
-        host, _, _ = wired({1: Row()}, {1: [dict(_IDLE_TURN), RuntimeError("turn exploded")]})
+        host, _, _ = wired(
+            {1: Row(pending_chat="Start work")},
+            {1: [dict(_IDLE_TURN), RuntimeError("turn exploded")]},
+        )
 
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
         assert 1 in host._runtimes
@@ -386,7 +400,9 @@ class TestTurnStallGuard:
     ) -> None:
         graph = GatedGraph()
         host, _, _ = wired_with(
-            {11: Row(overlay={"llm_model": FIRST_MODEL})}, graph, policy=self._quick_policy()
+            {11: Row(pending_chat="Start work", overlay={"llm_model": FIRST_MODEL})},
+            graph,
+            policy=self._quick_policy(),
         )
 
         with pytest.raises(TurnStallTimeoutError):
@@ -406,7 +422,9 @@ class TestTurnStallGuard:
     ) -> None:
         graph = GatedGraph()
         host, _, _ = wired_with(
-            {11: Row(overlay={"llm_model": FIRST_MODEL})}, graph, policy=self._quick_policy()
+            {11: Row(pending_chat="Start work", overlay={"llm_model": FIRST_MODEL})},
+            graph,
+            policy=self._quick_policy(),
         )
 
         async def _keep_stepping() -> None:
@@ -443,7 +461,9 @@ class TestTurnStallGuard:
         """
         graph = GatedGraph()
         host, _, _ = wired_with(
-            {11: Row(overlay={"llm_model": FIRST_MODEL})}, graph, policy=self._quick_policy()
+            {11: Row(pending_chat="Start work", overlay={"llm_model": FIRST_MODEL})},
+            graph,
+            policy=self._quick_policy(),
         )
 
         task = asyncio.create_task(host.run_turn(11))
@@ -461,7 +481,11 @@ class TestTurnStallGuard:
     ) -> None:
         graph = GatedGraph(refuse_cancel=True)
         policy = self._quick_policy(unwind_timeout_s=0.05)
-        host, _, _ = wired_with({11: Row(overlay={"llm_model": FIRST_MODEL})}, graph, policy=policy)
+        host, _, _ = wired_with(
+            {11: Row(pending_chat="Start work", overlay={"llm_model": FIRST_MODEL})},
+            graph,
+            policy=policy,
+        )
 
         with pytest.raises(HostRestartRequiredError, match="did not unwind"):
             await asyncio.wait_for(host.run_turn(11), timeout=30.0)
@@ -484,7 +508,7 @@ class TestRunnability:
         assert host.stats.turns_started == 0
 
     async def test_a_legacy_terminated_agents_wake_is_admitted(self, wired: Build) -> None:
-        host, graph, stored = wired({1: Row(status="terminated")})
+        host, graph, stored = wired({1: Row(status="terminated", pending_chat="Start work")})
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
         assert len(graph.observations) == 1
         assert stored.status(1) == "idling"

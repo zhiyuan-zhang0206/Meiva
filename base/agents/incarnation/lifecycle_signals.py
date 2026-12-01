@@ -7,7 +7,6 @@ from base.host.exit_codes import IDLE_EXIT_CODE, SYSTEM_HALT_EXIT_CODE
 
 __all__ = [
     "AgentRestart",
-    "AgentTermination",
     "LifecycleExit",
     "SystemHalt",
 ]
@@ -19,14 +18,6 @@ __all__ = [
 # swallow lifecycle transitions.
 class LifecycleExit(SystemExit):
     pass
-
-
-# meiva:note
-# Raised on the success path of `terminate()`. Your process exits and
-# has to be woken up by sending it a chat message (auto-resurrect).
-class AgentTermination(LifecycleExit):
-    def __init__(self) -> None:
-        super().__init__(IDLE_EXIT_CODE)
 
 
 # meiva:note

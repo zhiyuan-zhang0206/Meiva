@@ -82,7 +82,7 @@ scheduler. Ties form on spawn/fork/message and fade with time;
 `get_neighbors` ranks who to talk to by tie strength, and `get_ancestors`
 walks the spawn chain above an agent for responsibility attribution. Recovery
 is decentralized too: a watcher wakes a supervisor the moment a worker stalls,
-and a terminated agent auto-resurrects to handle an incoming message.
+and an idle agent wakes to handle an incoming message.
 
 ```python
 worker = meiva.agents.spawn(
@@ -208,11 +208,10 @@ it goes red"*, *"what is agent 42 doing?"*, *"tell it to skip the flaky test"*.
 | Tool | Does |
 |---|---|
 | `spawn_agent_guarded_v1` | start an agent on a goal; returns its id immediately |
-| `send_message` | send a running agent an instruction, context, or an answer |
+| `send_message` | send an agent an instruction, context, or an answer |
 | `list_agents` | every agent with its live status, optionally filtered |
 | `get_agent` | one agent's full state, including questions it is blocked on |
 | `get_messages` | its transcript — what it said and the code it ran |
-| `terminate_agent` | end an agent (destructive: it stops working) |
 | `cluster_status` | is the cluster up, and has it finished starting |
 
 Which cluster it drives is not a flag: the endpoint belongs to the gateway it is
@@ -241,7 +240,7 @@ for the full surface.
 | `meiva update` | roll the latest merged code across a networked cluster over SSH (`run`, or `down` then `up`) — the only update path |
 | `meiva cluster status/destroy` | multi-machine roster + decommission of this host's cluster |
 | `.venv/bin/meiva init --no-serve-gateway --serve-agent-runner --gateway-url <url> --db-capability <bundle>` | init of a split-deployment agent-runner joining a gateway, then `meiva start --all-services` (its checkout's CLI — `meiva` on PATH does not exist yet; with the bundle's `MEIVA_DB_CAPABILITY_KEY` exported) |
-| `meiva agents` | observe + control agents (ls / timeline / send / cancel / restart / terminate) |
+| `meiva agents` | observe + control agents (ls / timeline / send / interrupt / restart / release) |
 | `meiva schedules` | declarative schedules (single-round timed jobs agents create and own) |
 | `meiva skill install <src>` | install Agent Skills from a git URL or local path |
 | `meiva plugins` / `meiva mcp` | manage plugins and MCP servers |

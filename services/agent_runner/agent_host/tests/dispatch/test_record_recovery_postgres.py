@@ -9,7 +9,6 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.inbound import RuntimeOwnershipLostError
-from base.clock.tests.manual_timers import ManualTimers
 from base.db import Database, create_agent
 from base.db.protocols import AsyncConnectionLike
 from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS
@@ -20,8 +19,6 @@ from base.lm.harness.registry import SessionRecord
 from base.lm.harness.session.transcript.entries import Notice
 from base.lm.harness.session.transcript.record_file import FileRow, RecordFile, UnreadRows
 from base.native_process.runtime_incarnation import RuntimeIncarnation
-from services.agent_runner.agent_host.dispatcher import TurnScheduler
-from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
     ReadBudget,
@@ -34,7 +31,6 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     PreparedSource,
     SourceRegistration,
 )
-from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.store import (
     RecordStore,
@@ -187,7 +183,6 @@ class _LostCommitAcknowledgment:
 _CUTS = (
     "provider-write",
     "source-discovery",
-    "dispatch",
     "first-read",
     "before-commit",
     "after-commit",
@@ -277,22 +272,8 @@ async def _cut_recovery(
 ) -> PreparedSource | None:
     if cut == "provider-write":
         return None
-    wakes = await scan_rows(pool, _MACHINE, recovery=OwnerRecordRecovery(scanner, stage, uuid4))
-    assert wakes == [binding.agent_id]
+    assert await scanner.wake_ids(_MACHINE) == [binding.agent_id]
     if cut == "source-discovery":
-        return None
-    if cut == "dispatch":
-
-        async def would_read(_agent_id: int) -> None:
-            pytest.fail("the cut should occur before the scheduled turn runs")
-
-        scheduler = TurnScheduler(would_read, timers=ManualTimers())
-        try:
-            assert scheduler.wake(binding.agent_id) is not None
-            assert scheduler.active_agents == {binding.agent_id}
-        finally:
-            await scheduler.aclose()
-        assert scheduler.active_agents == set()
         return None
     [prepared] = await scanner.prepare(owner, _MACHINE)
     if cut == "first-read":
@@ -762,6 +743,11 @@ async def test_real_record_seal_appends_parent_timeline_locators(
             "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active) "
             "VALUES (%s,%s,%s,true)",
             (binding.agent_id, binding.epoch, uuid4()),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO inbound_messages(agent_id, content, kind, source) "
+            "VALUES (%s, 'Start the test turn', 'chat', 'user')",
+            (binding.agent_id,),
         )
     db_conn.commit()
     owner = await admit_hosted_runtime(aops_pool, binding.agent_id, _MACHINE, uuid4(), db=database)

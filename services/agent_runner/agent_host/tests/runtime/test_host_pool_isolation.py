@@ -87,7 +87,7 @@ class TestPoolIsolation:
         control = _single_connection_pool(db_url)
         async with workload, control:
             host, _, stored = wired_with(
-                {11: Row(status="idling")},
+                {11: Row(status="idling", pending_chat="Start work")},
                 graph,
                 workload_pool=workload,
                 control_pool=control,

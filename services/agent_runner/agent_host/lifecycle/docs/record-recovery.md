@@ -36,10 +36,13 @@ on the owning machine and are never returned as public timeline identifiers.
 
 ## Discovery and settlement
 
-The selector walks due interested bindings with a bounded batch. Redis may make
-a wake arrive earlier. The machine, live agent state and due time control enumeration.
-The scanner observes file metadata as a hint without acknowledging a source.
-A failed wake or a restart leaves the previous cut eligible for another scan.
+The host's record-recovery worker scans due interested bindings in bounded
+batches. It acquires an idle writer lease only for a discovered change, pending
+usage settlement or an opened session. Recovery preserves the agent's idle
+status and runs without a harness invocation. The inbox dispatcher wakes turns
+for claimable input separately. An admitted turn recovers its record before and
+after provider work. The scanner observes file metadata as a hint, and a failed
+scan or a restart leaves the previous cut eligible for another scan.
 JSONL recovery advances only through complete lines. A chained digest covers
 the ordered prefix. Prefix verification and tail reads have separate budgets.
 Prefix checkpoints resume under an exact revision stamp. If the file changes
@@ -63,7 +66,7 @@ associated parent range must be proved before advancing a sidecar observation
 over eligible facts.
 
 The reader gathers observations outside the write transaction. The store first
-takes the original runtime admission's owner lock. It then checks the binding
+takes the current runtime writer's owner lock. It then checks the binding
 revision and source cut before passing new source facts to the supplied reducer.
 The reducer writes any settlement facts and effect intents on the same connection
 and returns the still-pending references it owns. The fact locator, pending
@@ -97,8 +100,8 @@ hint was lost. Existing graph settlement still owns user reply publication.
 The B2 write-lease guard can be injected on the same connection. It must use the
 original incarnation and hold the owner lock until commit.
 
-The PostgreSQL recovery tests use an isolated database, the actual dispatcher
-scheduler, and a recorded Codex parent return. They assert that the stable notice
+The PostgreSQL recovery tests use an isolated database, the idle recovery
+worker, and a recorded Codex parent return. They assert that the stable notice
 and its test effect intent survive rollback and unknown commit outcomes exactly
 once. Production source activation and live provider cutover require the
 lease-backed External Host reducer.

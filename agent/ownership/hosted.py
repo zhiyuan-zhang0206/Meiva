@@ -49,7 +49,7 @@ from agent.ownership.lifecycle_plan import (
 )
 from agent.ownership.transfer_admission import lock_launchable_placement, lock_local_placement
 from base.agents.epochs.model import RecordExtentReader, SwitchExtents
-from base.agents.incarnation.lifecycle_commands import after_external_terminate
+from base.agents.incarnation.lifecycle_commands import pending_wake_inbound
 from base.agents.incarnation.restart_transition import (
     RestartTransition,
     restart_transition_of,
@@ -63,7 +63,6 @@ from base.agents.incarnation.write_lease import (
     matches_runtime_writer,
     read_write_lease,
 )
-from base.agents.messages.inbound import not_passive_inbound
 from base.agents.messages.lifecycle_text import fast_acknowledgement_note
 from base.api_contracts.agent_contract import AgentStatus
 from base.db.protocols import AsyncConnectionLike, AsyncPool, DatabaseLike
@@ -402,17 +401,58 @@ async def admit_hosted_runtime(
     return incarnation
 
 
-async def _only_pre_terminate_work(conn: AsyncConnectionLike, agent_id: int) -> bool:
+async def admit_record_writer(
+    pool: AsyncPool,
+    agent_id: int,
+    machine: str,
+    owner: UUID,
+    *,
+    home: Path,
+) -> RuntimeIncarnation | None:
+    """Fence recovery writes for an idle agent without admitting a turn."""
+    with ExitStack() as local:
+        try:
+            marker = lock_local_placement(local, home, agent_id)
+        except BlockingIOError:
+            return None
+        async with async_write_transaction(pool) as conn:
+            if await lock_launchable_placement(conn, agent_id, machine, marker) != "idling":
+                return None
+            row = await lock_owner(conn, agent_id)
+            if row is None:
+                return None
+            generation = row.generation if row.owner == owner else None
+            if (
+                generation is not None
+                and row.lease_id is not None
+                and row.activation_version == HOSTED_WRITE_ACTIVATION_VERSION
+            ):
+                lease = await read_write_lease(
+                    conn, agent_id, row, row.lease_id, HOSTED_WRITE_ACTIVATION_VERSION
+                )
+                return RuntimeIncarnation(agent_id, generation, owner, lease)
+            if generation is None:
+                updated = await (
+                    await conn.execute(
+                        "UPDATE agents_meta SET runtime_owner=%s, runtime_generation=gen_random_uuid() "
+                        "WHERE id=%s RETURNING runtime_generation",
+                        (owner, agent_id),
+                    )
+                ).fetchone()
+                if updated is None or not isinstance(updated[0], UUID):
+                    raise TypeError("record writer admission did not return a generation")
+                generation = updated[0]
+            lease = await _grant_write_lease(conn, agent_id, owner, row, None)
+            return RuntimeIncarnation(agent_id, generation, owner, lease)
+
+
+async def _has_admissible_work(conn: AsyncConnectionLike, agent_id: int) -> bool:
     row = await (
         await conn.execute(
             "SELECT EXISTS (SELECT 1 FROM inbound_messages m "  # noqa: S608
-            "WHERE m.agent_id = %(agent)s AND m.status = 'pending' "
-            f"AND NOT ({after_external_terminate('m')})) "
-            "AND NOT EXISTS (SELECT 1 FROM inbound_messages m "
-            "WHERE m.agent_id = %(agent)s AND ((m.status = 'pending' "
-            f"AND {not_passive_inbound('m')} AND {after_external_terminate('m')}) "
-            "OR m.status = 'claimed'))",
-            {"agent": agent_id},
+            "WHERE m.agent_id = %s AND "
+            f"(({pending_wake_inbound('m')}) OR m.status = 'claimed'))",
+            (agent_id,),
         )
     ).fetchone()
     return row == (True,)
@@ -428,7 +468,7 @@ async def _admit_locked(
 ) -> tuple[UUID, RuntimeIncarnation, Event] | None:
     from base.agents.recovery.breaker import admit_pending_wake_locked
 
-    if await _only_pre_terminate_work(conn, agent_id) or not await admit_pending_wake_locked(
+    if not await _has_admissible_work(conn, agent_id) or not await admit_pending_wake_locked(
         conn, agent_id
     ):
         return None
@@ -508,11 +548,6 @@ class AdmissionRefused:
     suppress_reason: str | None = None
     suppressed_until: datetime | None = None
 
-    # meiva:note
-    # The one sentence a reader gets, and the numbers the repair needs. Each branch names its
-    # own repair; the leftover branch (`other`) deliberately shares no wording with the other
-    # three, so a reader can never mistake a race for a terminated row, a foreign host or a
-    # tripped breaker.
     def describe(self) -> str:
         match self.reason:
             case AdmissionRefusal.PLACED_ELSEWHERE:
@@ -527,7 +562,7 @@ class AdmissionRefused:
                     "admits the next turn"
                 )
             case AdmissionRefusal.OTHER:
-                return f"the row changed under this read (row left {self.status})"
+                return f"current agent status is {self.status or 'unknown'}"
 
 
 # meiva:note
@@ -561,14 +596,8 @@ class _RefusalRow:
 
 
 # meiva:note
-# Classify a refusal by reading the row. Callers use this only after admission returned
-# None, so it costs one extra SELECT on a path that is already idle.
-#
-# Order is the honest one: a terminated row is terminated whatever else is on it, then a row
-# owned elsewhere, then a tripped breaker. `other` is the leftover — the row changed between
-# the admission read and this one, or an idling row on this machine with a clear breaker was
-# refused for a reason none of these describe — and it must never borrow another reason's
-# wording.
+# Read the placement and breaker again after admission refuses. These fields
+# describe current evidence rather than an earlier view of the queue.
 async def explain_admission_refusal(
     pool: AsyncPool, agent_id: int, machine: str
 ) -> AdmissionRefused:
@@ -651,18 +680,8 @@ async def settle_hosted_runtime(
 
 
 # meiva:note
-# Mark this incarnation's row crash-dead after the hosted runner saw the
-# turn die (fatal LLM class or an unclassified exception).
-#
-# COALESCE keeps the FIRST death since the last completed LLM turn: a corpse
-# re-woken by heartbeats keeps re-crashing, and re-stamping each time would
-# restart the reap grace forever — the reaper would never fire. Recovery
-# clears the mark (a completed LLM turn, or the resurrect transition), so the
-# next crash re-arms it fresh.
-#
-# Best-effort and settle-independent: a settlement blocked by unsettled
-# resources must not lose the death evidence (the 5858 corpse settled 3m52s
-# after its last turn ended; the stamp landed regardless).
+# Record the first unresolved turn failure independently of turn settlement.
+# A completed turn clears the stamp. Further failures preserve the original timestamp.
 async def stamp_turn_fatal(
     pool: AsyncPool,
     incarnation: RuntimeIncarnation,
