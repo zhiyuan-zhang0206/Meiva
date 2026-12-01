@@ -11,7 +11,7 @@
   "output": "Output",
   "workingFor": "Working for {duration}",
   "workingElapsedSinceSend": "Elapsed since send",
-  "workActivity": "Context",
+  "contextActivity": "Session context",
   "worked": "Worked",
   "workedFor": "Worked for {duration}",
   "ranFor": "Ran for {duration}",

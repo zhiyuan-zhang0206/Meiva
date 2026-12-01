@@ -264,7 +264,7 @@ describe("value sanitization", () => {
   it("omits the value for non-scalar payloads", () => {
     const sendBeacon = stubBeacon();
     setTelemetryPage("control/config");
-    track("setting-change", { key: "display.sidebar_sort", value: { key: "id" } });
+    track("setting-change", { key: "display.custom", value: { mode: "example" } });
     expect(telemetryTestControl.flush()).toBe(1);
     const body = beaconBody(sendBeacon);
     expect("value" in body.events[0]).toBe(false);

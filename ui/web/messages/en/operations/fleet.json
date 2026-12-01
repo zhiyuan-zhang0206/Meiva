@@ -33,7 +33,6 @@
     "agent": "Agent #{id}",
     "running": "Working",
     "idling": "Idle",
-    "impersonated": "Impersonated",
     "activityScore": "Activity score: {score}",
     "stats": "{nodes} nodes · {edges} edges",
     "legend": "Agent graph legend",

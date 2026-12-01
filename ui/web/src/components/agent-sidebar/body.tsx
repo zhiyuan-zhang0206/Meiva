@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useMemo } from "react";
 
@@ -17,13 +18,13 @@ import { FLEX, FLEX_1, MIN_H_0 } from "@/lib/layout/layout";
 
 export function SidebarBody(props: InnerProps) {
   const t = useTranslations("sidebar");
-  const { agents, ancestors, directory, showAll, isLoading, pendingSpawnCount, onSpawn } = props;
+  const { agents, ancestors, directory, showHidden, isLoading, pendingSpawnCount, onSpawn } = props;
   const tree = useMemo(() => {
-    if (showAll) return buildAgentTree(agents, { ancestors });
+    if (showHidden) return buildAgentTree(agents, { ancestors });
     return buildAgentTree(agents.filter((agent) => agent.display_to_user !== false), {
       ancestors: [...(ancestors ?? []), ...agents],
     });
-  }, [agents, ancestors, showAll]);
+  }, [agents, ancestors, showHidden]);
   const treeProps = pendingSpawnCount > 0 ? { ...props, activeId: null } : props;
 
   return (
@@ -33,7 +34,7 @@ export function SidebarBody(props: InnerProps) {
           <div className={cn("items-center justify-center py-8", FLEX)}>
             <Spinner label={t("loadingAgents")} />
           </div>
-        ) : tree.length === 0 && pendingSpawnCount === 0 && directory.isSuccess ? (
+        ) : tree.length === 0 && pendingSpawnCount === 0 && (!showHidden || directory.isSuccess) ? (
           // meiva:note
           // Zero agents is the one moment the create action needs words: a bare
           // + does not explain itself to someone who has never spawned (the
@@ -41,7 +42,12 @@ export function SidebarBody(props: InnerProps) {
           // meiva:link ui/web/src/docs/frontend-components/frontend-components.md
           <div className="px-4 py-4 text-xs text-muted-foreground">
             <div className="space-y-2">
-              <p>{t("emptyAgents")}</p>
+              {showHidden ? <p>{t("emptyAgents")}</p> : (
+                <p>
+                  {t("emptyVisibleAgents")}{" "}
+                  <Link href="/control/display#display-sidebar" className="underline">{t("hiddenAgentsSettings")}</Link>
+                </p>
+              )}
               <SpawnPopover variant="cta" onSpawn={onSpawn} />
             </div>
           </div>
@@ -61,7 +67,7 @@ export function SidebarBody(props: InnerProps) {
             ))}
           </ul>
         )}
-        {!isLoading && <DirectoryControls directory={directory} />}
+        {showHidden && !isLoading && <DirectoryControls directory={directory} />}
       </ScrollArea>
     </AgentHoverGroup>
   );

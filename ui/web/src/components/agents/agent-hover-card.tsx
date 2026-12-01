@@ -21,7 +21,7 @@ import {
 } from "react";
 
 import { formatRelativeTime } from "@/lib/agents/sidebar";
-import { displayAgentStatus, type AgentRow, type DisplayAgentStatus } from "@/lib/contracts/types";
+import { type AgentRow, type AgentStatus } from "@/lib/contracts/types";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { cn } from "@/lib/format/utils";
 import { harnessLabel } from "@/lib/harness/harness";
@@ -34,7 +34,7 @@ export const AGENT_HOVER_WARMUP_MS = 300;
 
 type AgentRowKey = Parameters<ReturnType<typeof useTranslations<"agentRow">>>[0];
 
-const STATUS_LABEL_KEY: Record<DisplayAgentStatus, AgentRowKey> = {
+const STATUS_LABEL_KEY: Record<AgentStatus, AgentRowKey> = {
   running: "statusWorking",
   idling: "statusIdling",
 };
@@ -247,12 +247,15 @@ export function AgentHoverCard({
       >
         <p className="font-mono text-xs font-semibold leading-snug break-words">
           {displayLabel}
+          {agent.display_to_user === false && (
+            <span className="ml-2 rounded bg-sidebar-accent px-1 py-0.5 text-[10px] font-normal text-muted-foreground">{t("hidden")}</span>
+          )}
         </p>
 
         <div className="mt-1.5 space-y-1 text-[11px]">
           <p className={cn("items-center gap-1.5 text-muted-foreground", MIN_W_0, FLEX)}>
             <span className="text-popover-foreground">
-              {offline ? t("statusOffline") : t(STATUS_LABEL_KEY[displayAgentStatus(agent.status)])}
+              {offline ? t("statusOffline") : t(STATUS_LABEL_KEY[agent.status])}
             </span>
             <span aria-hidden>·</span>
             <span>{harnessLabel(agent.harness)}</span>
@@ -261,7 +264,7 @@ export function AgentHoverCard({
           </p>
 
           <p className="tabular-nums text-muted-foreground">
-            {t("hoverActive", { time: activeTime })} · {t("hoverSpawned", { time: spawnedTime })}
+            {t("hoverActive", { time: activeTime })} · {t("hoverCreated", { time: spawnedTime })}
           </p>
 
           {agent.llm_model != null ? (
@@ -284,7 +287,7 @@ export function AgentHoverCard({
             </p>
           ) : spawnerAgentId != null ? (
             <p className="font-mono text-[10.5px] text-muted-foreground">
-              {t("hoverSpawnedBy", { id: spawnerAgentId })}
+              {t("hoverCreatedBy", { id: spawnerAgentId })}
             </p>
           ) : null}
 

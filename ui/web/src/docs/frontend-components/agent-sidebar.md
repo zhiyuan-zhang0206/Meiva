@@ -1,12 +1,9 @@
 # Agent Sidebar
 
-The desktop rail and mobile drawer share one agent tree. The header carries
-search, **Show all agents**, create, and close. By default the tree shows live
-agents with sidebar visibility enabled. Hidden and historical ancestors still
-connect their visible descendants to the nearest visible ancestor. The row
-context menu updates sidebar visibility through the gateway. Opening a hidden
-conversation leaves its visibility intact. Sending a message lets the gateway
-promote it and publish the roster update.
+The desktop rail and mobile drawer share one agent tree. The header holds
+search, create, and close. The visible roster supplies the default rows and
+lineage links through hidden ancestors. Opening a hidden conversation keeps
+it hidden until the user unhides it or sends a message.
 
 ## Footer icon row
 
@@ -37,7 +34,7 @@ popover separates its unwindowed state above from its windowed `Usage` section
 below:
 
 - **Point-in-time section** (above the rule, never governed by a window picker):
-  `Live agents` and any plugin-declared status cards (`contributions.ui.stats`,
+  Plugin-declared status cards (`contributions.ui.stats`,
   such as provider balances and subscription quota windows).
 - **Windowed `Usage` section** (below the rule, headed by `Usage` and its own
   `WindowSelect` offering `5m` / `1h` / `6h` / `24h` / `3d` / `7d` / `30d`): a
@@ -64,16 +61,22 @@ Keeping the panel behind the footer trigger means the closed sidebar spends no
 height on numbers a reader checks occasionally (the old inline bar occupied a
 row permanently).
 
-## Show all agents
+## Hidden agents
 
-The eye toggle persists its state under the existing `display.show_terminated`
-user setting. The default tree shows agents with sidebar visibility enabled,
-including historical cards from the directory. The eye toggle also shows
-hidden agents, whose titles use a muted color. **Load more agents** advances
-through bounded directory pages. The separate search overlay queries the full
-directory by label or ID (including `#ID`), independent of the toggle. Historical
-cards show Idle and accept new messages through the ordinary composer. Theme
-and appearance are configured in Control → Settings.
+**Show hidden agents** appears in Control → General and in Display settings.
+The preference is stored as `display.show_hidden_agents` and defaults to off.
+When enabled, the sidebar appends paginated directory reads filtered by
+`display_to_user=false` to the visible roster. **Load more agents** advances the
+hidden directory cursor. A search by label or ID queries the full directory.
+
+Hidden rows and search results carry an eye-off icon. Unselected hidden rows
+use reduced text opacity, and the hover card labels them **Hidden**. The row
+menu offers **Hide** or **Unhide**, with **Undo** after a successful hide. A
+hidden conversation has an eye-off button beside its title to unhide it.
+
+When the visible roster is empty and the preference is off, the sidebar
+links to the setting. When the enabled directory confirms the cluster has
+no agents, the sidebar offers to create the first one.
 
 ## Create popover
 

@@ -4,20 +4,14 @@
 
 Meiva frontend subsystem—Next.js 16 web interface for fleet supervision, agent conversations and cluster configuration. All source code is in `ui/web/src/`.
 
-The console exposes four agent statuses: `running`, `idling`, `impersonated`,
-and `terminated`. The first, second and last are the gateway's lifecycle
-states (`AgentStatus`); every frontend ingest path (`/api/agents`, lifecycle SSE
-snapshots, and the fleet graph) projects them through an exhaustive switch
-before they enter a cache, so a new wire state fails type-checking instead of
-inventing a display fallback. Machine/process reachability remains the separate
-`liveness_state` axis, so this projection never hides an offline runner.
-`impersonated` is a separate, card-level projection (`projectAgentStatus` in
-`src/lib/types.ts`): only the roster/directory card carries the open
-impersonation lease's phase, and only an `active` lease (an external tool has
-actually taken the agent over, not merely requested or accepted a takeover)
-overrides the lifecycle projection to `impersonated`. The selected-agent detail
-read and the fleet graph carry no lease field, so they never produce it — an
-impersonated agent there still reads as its underlying `running`/`idling`.
+Agents have two work statuses, `running` and `idling`. The gateway exposes
+machine reachability separately as `liveness_state`. The sidebar uses
+`display_to_user` for visibility. Hidden cards are discoverable by search,
+can be shown in the sidebar through Settings, and can be opened by ID.
+
+All four harnesses share the same empty conversation: a blank timeline and a
+composer that invites the first message. Native session context remains in
+the conversation once the timeline contains it.
 
 The schedules control page presents trigger kind and next fire, creates declarative
 triggers, and filters system, agent-owned, and completed rows. Declarative output is

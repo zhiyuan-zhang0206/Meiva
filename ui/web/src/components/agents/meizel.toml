@@ -1,4 +1,4 @@
-exports = ["agent-row.tsx", "spawn-form.tsx", "window-select.tsx"]
+exports = ["agent-row.tsx", "row-activity.tsx", "spawn-form.tsx", "window-select.tsx"]
 
 [uses]
 "agent-prompt-dialog.test.tsx" = ["agent-prompt-dialog.tsx"]

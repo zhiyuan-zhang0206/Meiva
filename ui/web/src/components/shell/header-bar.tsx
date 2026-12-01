@@ -5,7 +5,7 @@
 // Control) moved to the sidebar footer (2026-08-05, user ruling); the right-
 // side children slot homes the Alerts badge and Inspector toggle.
 
-import { Menu, PanelLeft } from "lucide-react";
+import { EyeOff, Menu, PanelLeft } from "lucide-react";
 import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 
@@ -24,6 +24,7 @@ import {
 
 interface Props {
   label: string;
+  onUnhide?: () => void;
   onOpenSidebar: () => void;
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
@@ -52,8 +53,9 @@ interface Props {
   maxWidthCss?: string;
 }
 
-export function HeaderBar({ label, onOpenSidebar, sidebarCollapsed, onToggleSidebar, alerts = null, mobileAttentionCount = 0, mobileAttentionState = "ready", pinnedRight, children, maxWidthCss }: Props) {
+export function HeaderBar({ label, onUnhide, onOpenSidebar, sidebarCollapsed, onToggleSidebar, alerts = null, mobileAttentionCount = 0, mobileAttentionState = "ready", pinnedRight, children, maxWidthCss }: Props) {
   const t = useTranslations("nav");
+  const agentText = useTranslations("agentRow");
   const sidebarT = useTranslations("sidebar");
   const alertsLabel = useAlertsLabel();
   const attentionCount = mobileAttentionCount ?? 0;
@@ -143,6 +145,17 @@ export function HeaderBar({ label, onOpenSidebar, sidebarCollapsed, onToggleSide
             ) : null}
           </button>
           <span className="truncate">{label}</span>
+          {onUnhide && (
+            <button
+              type="button"
+              aria-label={agentText("unhideConversation")}
+              title={agentText("unhideConversation")}
+              className="shrink-0 rounded p-1 opacity-75 hover:bg-sidebar-accent hover:opacity-100 focus-visible:outline-ring"
+              onClick={onUnhide}
+            >
+              <EyeOff className={ICON_SIZE_CLASS} aria-hidden />
+            </button>
+          )}
         </div>
         <div className={cn("items-center gap-2", FLEX)}>{children}</div>
       </div>

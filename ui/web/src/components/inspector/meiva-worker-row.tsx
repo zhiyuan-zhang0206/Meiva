@@ -1,7 +1,7 @@
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 
-import { displayAgentStatus, type MeivaWorker } from "@/lib/contracts/types";
+import { type MeivaWorker } from "@/lib/contracts/types";
 import { formatRelative } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
 import { harnessLabel } from "@/lib/harness/harness";
@@ -14,7 +14,7 @@ export function MeivaWorkerRow({ worker, now, onNavigate }: {
   onNavigate?: () => void;
 }) {
   const t = useTranslations("agentRow");
-  const working = displayAgentStatus(worker.status) === "running";
+  const working = worker.status === "running";
   const status = t(working ? "statusWorking" : "statusIdling");
   const label = worker.label ? `#${worker.id} · ${worker.label}` : `#${worker.id}`;
   return (

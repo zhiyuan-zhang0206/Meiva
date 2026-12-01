@@ -21,7 +21,7 @@ import { useAgentActions } from "./use-agent-actions";
 
 const MESSAGES = {
   agentRow: {
-    launchFailedCreated: "Agent #{id} was created, but launch failed. Select it to retry.",
+    launchFailedCreated: "Agent #{id} was created. Its launch failed.",
   },
 };
 

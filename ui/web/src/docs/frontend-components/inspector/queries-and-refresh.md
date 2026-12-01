@@ -24,8 +24,8 @@ showing the old numbers, rendering empty metric skeleton cards, or remounting th
   invalidate-on-transition owns this).
 - Statistics refresh: the Cost + Activity section header's ⟳ re-fires the
   windowed statistics read alone.
-- Task output: opening a shell or CLI sub-agent preview starts its detail read. Its own
-  refresh and paging controls read only the selected task. Closing the row,
+- Task output: opening a shell preview starts its detail read. Its refresh
+  control reads the selected shell output. Closing the row,
   closing the panel or switching agents aborts the read and discards its output.
 - Window picker: re-scopes the windowed statistics read; `All` is cumulative
   since spawn (`null`), `5m` is `0`, and `1h` / `24h` / `7d` are the backend's
@@ -34,8 +34,9 @@ showing the old numbers, rendering empty metric skeleton cards, or remounting th
   `WindowSelect` keeps a compact visible label separate from its transparent
   native select: touch devices retain a 16px native control to prevent iOS focus
   zoom without enlarging the section header's time range.
-- Question events: the global questions fold invalidates only the live query without
-  re-reading statistics.
+- Activity refresh: `agent_updated` invalidates the affected agent’s live query.
+  Clicking a sidebar activity badge opens the Inspector, refreshes that query,
+  and focuses the corresponding section once it is available.
 - 60-second interval (while open) reconciles statistics; compact invalidation is
   commit-safe; a reconnect repairs the live read immediately
   (statistics reconcile on their next interval), and repeated reconnect storms

@@ -133,6 +133,7 @@ export async function setupInspectorTest() {
   getAgentInspectStatistics.mockResolvedValue(fixture());
   getAgentInspectLive.mockResolvedValue(liveFixture());
   getAgentRoster.mockResolvedValue({ agents: [], ancestors: [] });
+  getAgent.mockRejectedValue(new Error("Agent detail unavailable"));
 }
 
 export async function cleanupInspectorTest() {
@@ -204,29 +205,40 @@ export function fixture(overrides: Partial<AgentInspectStatistics> = {}): AgentI
 }
 
 
-export function liveFixture(overrides: Partial<AgentInspectLive> = {}): AgentInspectLive {
+export function liveFixture({
+  shells = [
+    { id: 0, name: "dev-server", created_at: new Date(Date.now() - 8040_000).toISOString(), uptime_seconds: 8040 },
+    { id: 1, name: null, created_at: null, uptime_seconds: 45 },
+    { id: 2, name: "watcher", created_at: new Date(Date.now() - 660_000).toISOString(), uptime_seconds: 660 },
+  ],
+  shells_available = true,
+  ...overrides
+}: Partial<AgentInspectLive> = {}): AgentInspectLive {
   return {
     agent_id: 1,
     machine: "test-host",
     status: "running",
     liveness_state: "online",
     last_probe_at: null,
-    shells_available: true,
-    shells: [
-      {
-        id: 0,
-        name: "dev-server",
-        created_at: new Date(Date.now() - 8040_000).toISOString(),
-        uptime_seconds: 8040,
-      },
-      { id: 1, name: null, created_at: null, uptime_seconds: 45 },
-      {
-        id: 2,
-        name: "watcher",
-        created_at: new Date(Date.now() - 660_000).toISOString(),
-        uptime_seconds: 660,
-      },
-    ],
+    shells_available,
+    shells: [],
+    background_work: {
+      shells_available: shells_available === true,
+      subagents_state: "unsupported",
+      tasks: shells.map((shell) => {
+        const inspectable = Number.isSafeInteger(shell.id) && shell.id >= 0;
+        return {
+          task_id: `shell:${shell.id}`,
+          kind: "shell",
+          status: "running",
+          label: shell.name ?? null,
+          started_at: shell.created_at,
+          uptime_seconds: shell.uptime_seconds,
+          inspectable,
+          shell_session_id: inspectable ? shell.id : undefined,
+        };
+      }),
+    },
     schedules: [],
     config_overlay: { llm_model: "claude-opus-4-8", auto_compact_fraction: 0.7 },
     spawned_at: "2026-06-14T12:00:00Z",

@@ -30,7 +30,7 @@ import type {
   ReplySuggestionResponse,
 } from "../../contracts/types";
 import type { RuntimeTimelineResponse } from "../../contracts/types";
-import { projectAgentStatus } from "../../contracts/types";
+import { isAgentStatus, projectAgentStatus } from "../../contracts/types";
 import { agentShellPath, backgroundTaskPath, commandsPath, inspectStatisticsPath, listAgentsPath } from "./routes/agent-routes";
 import { createControlApi } from "./api-control";
 import { agentQuestionsPath } from "./routes/control-routes";
@@ -169,7 +169,10 @@ export function createApi(http: Http) {
         INSPECT_REQUEST_TIMEOUT_MS,
         signal,
         "Inspector live request",
-      );
+      ).then((inspect) => {
+        if (!isAgentStatus(inspect.status)) throw new Error(`Unknown agent status: ${inspect.status}`);
+        return inspect;
+      });
     },
 
     getBackgroundTask: (
@@ -224,7 +227,7 @@ export function createApi(http: Http) {
         agents: roster.agents.map(projectAgentStatus), ancestors: roster.ancestors,
       })),
 
-    listAgents: (options: { scope?: "live" | "terminated" | "all"; query?: string; beforeId?: number; limit?: number; displayToUser?: boolean; signal?: AbortSignal } = {}): Promise<AgentDirectoryPage> => {
+    listAgents: (options: { query?: string; beforeId?: number; limit?: number; displayToUser?: boolean; signal?: AbortSignal } = {}): Promise<AgentDirectoryPage> => {
       return f(listAgentsPath(options), { signal: options.signal }).then(ok<WireAgentDirectoryPage>)
         .then((page) => ({ ...page, agents: page.agents.map(projectAgentStatus) }));
     },

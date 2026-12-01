@@ -117,12 +117,11 @@ describe("useFleetGraph", () => {
     ]);
   });
 
-  it("projects raw fleet-node lifecycle states to the public status model", async () => {
+  it("preserves the two fleet-node work statuses", async () => {
     const raw: WireFleetGraph = {
       nodes: [
         { ...API_GRAPH.nodes[0], agent_id: 1, status: "running" },
         { ...API_GRAPH.nodes[0], agent_id: 2, status: "idling" },
-        { ...API_GRAPH.nodes[0], agent_id: 3, status: "terminated" },
       ],
       edges: [],
     };
@@ -134,7 +133,6 @@ describe("useFleetGraph", () => {
     expect(result.current.graph.nodes.map((node) => node.status)).toEqual([
       "running",
       "idling",
-      "terminated",
     ]);
   });
 

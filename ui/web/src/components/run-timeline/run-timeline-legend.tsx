@@ -77,6 +77,8 @@ export function RunTimelineLegend({
         className={cn(FLEX, "flex-wrap gap-x-1 gap-y-1 pl-[88px] text-[10px] text-muted-foreground")}
       >
         {LINK_KINDS.map((kind) => {
+          const count = linkCounts.get(kind) ?? 0;
+          if ((kind === "terminate" || kind === "resurrect") && count === 0) return null;
           const on = linkKinds.has(kind);
           return (
             <li key={kind}>
@@ -88,7 +90,7 @@ export function RunTimelineLegend({
                 className={cn(FLEX, "items-center gap-1 rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground", !on && "opacity-50")}
               >
                 <span aria-hidden="true" className="inline-block h-0.5 w-3.5 rounded-sm" style={{ background: LINK_COLORS[kind] }} />
-                {`${linkLabels[kind]} ${linkCounts.get(kind) ?? 0}`}
+                {`${linkLabels[kind]} ${count}`}
               </button>
             </li>
           );

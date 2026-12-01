@@ -125,6 +125,12 @@ describe("bounded reads", () => {
     expect(await pending).toMatchObject({ name: "AbortError" });
   });
 
+  it("rejects an unknown work status in the Inspector response", async () => {
+    answer = { kind: "json", body: { agent_id: 7, status: "unknown_status" } };
+    await expect(rigWith(steppedClock(1)).api.getAgentInspectLive(7))
+      .rejects.toThrow("Unknown agent status: unknown_status");
+  });
+
   it("getAgentInspectStatistics aborts fetch and rejects when its response deadline expires", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     answer = { kind: "hang" };

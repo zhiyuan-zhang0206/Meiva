@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { buildAgentTree } from "./agent-tree";
-import type { AgentRow, PublicAgentStatus } from "../contracts/types";
+import type { AgentRow, AgentStatus } from "../contracts/types";
 
 let nextTs = 1000;
 function ag(
   agent_id: number,
   spawner: string,
-  status: PublicAgentStatus = "running",
+  status: AgentStatus = "running",
   /** Test-only last_active override — defaults to monotonically following spawned_at (later-inserted = more recently active). */
   lastActiveOverride?: string,
 ): AgentRow {
@@ -33,6 +33,10 @@ function ag(
     has_pending_question: false, has_unread_user_messages: false,
     liveness_state: "online",
   };
+}
+
+function hidden(id: number, spawner: string): AgentRow {
+  return { ...ag(id, spawner, "idling"), display_to_user: false };
 }
 
 describe("buildAgentTree", () => {
@@ -75,43 +79,43 @@ describe("buildAgentTree", () => {
     expect(root2.children[0].agent.agent_id).toBe(4);
   });
 
-  it("terminated agent stays in tree, preserves spawn lineage", () => {
+  it("a hidden agent keeps its spawn lineage when included in the tree", () => {
     const roots = buildAgentTree([
       ag(1, "user"),
-      ag(2, "agent:1", "terminated"),
+      hidden(2, "agent:1"),
       ag(3, "agent:1"),
     ]);
     expect(roots).toHaveLength(1);
     const root = roots[0];
     // Children ordered purely by id — status never reorders, so the
-    // terminated agent 2 keeps its lineage slot after the alive 3.
+    // hidden agent 2 keeps its lineage slot after agent 3.
     expect(root.children.map((c) => c.agent.agent_id)).toEqual([3, 2]);
-    expect(root.children[1].agent.status).toBe("terminated");
+    expect(root.children[1].agent.display_to_user).toBe(false);
   });
 
   it("siblings sort purely by id — status does not reorder", () => {
     // 4 top-level roots with mixed statuses: id desc regardless of status,
-    // so a terminated row never sinks and a running row never floats.
+    // so an idle row never sinks and a running row never floats.
     const roots = buildAgentTree([
       ag(1, "user"),
-      ag(2, "user", "terminated"),
+      hidden(2, "user"),
       ag(3, "user"),
-      ag(4, "user", "terminated"),
+      hidden(4, "user"),
     ]);
     expect(roots.map((r) => r.agent.agent_id)).toEqual([4, 3, 2, 1]);
   });
 
-  it("sub-agent stays attached to parent after suicide (the user core case)", () => {
+  it("a hidden sub-agent stays attached to its parent", () => {
     const roots = buildAgentTree([
       ag(1, "user"),
-      ag(2, "agent:1", "terminated"),
+      hidden(2, "agent:1"),
     ]);
     expect(roots).toHaveLength(1);
     const root = roots[0];
     expect(root.agent.agent_id).toBe(1);
     expect(root.children).toHaveLength(1);
     expect(root.children[0].agent.agent_id).toBe(2);
-    expect(root.children[0].agent.status).toBe("terminated");
+    expect(root.children[0].agent.display_to_user).toBe(false);
   });
 
   it("broken-chain spawner=agent:999 (parent missing) → surfaces as its own root", () => {
@@ -150,11 +154,11 @@ describe("buildAgentTree", () => {
     // changes (idling -> running, terminate, resurrect, etc.). Mixed
     // statuses in scrambled id order still come out strictly by id.
     const roots = buildAgentTree([
-      ag(1, "user", "terminated"),
+      hidden(1, "user"),
       ag(2, "user", "idling"),
       ag(3, "user", "idling"),
       ag(4, "user", "running"),
-      ag(5, "user", "terminated"),
+      hidden(5, "user"),
       ag(6, "user", "running"),
     ]);
     expect(roots.map((r) => r.agent.agent_id)).toEqual([6, 5, 4, 3, 2, 1]);
@@ -300,7 +304,7 @@ describe("buildAgentTree ID-sort stability (RCS: no resort on state change)", ()
 describe("buildAgentTree with ancestor links", () => {
   it("attaches a visible descendant to its nearest visible ancestor", () => {
     const parent = ag(228, "user", "idling");
-    const middle = ag(240, "agent:228", "terminated");
+    const middle = hidden(240, "agent:228");
     const child = ag(312, "agent:240", "idling");
 
     const roots = buildAgentTree([parent, child], { ancestors: [middle] });
@@ -312,7 +316,7 @@ describe("buildAgentTree with ancestor links", () => {
   it("keeps the historical agent's lineage when its card is visible", () => {
     const roots = buildAgentTree([
       ag(228, "user", "idling"),
-      ag(240, "agent:228", "terminated"),
+      hidden(240, "agent:228"),
       ag(312, "agent:240", "idling"),
     ]);
 

@@ -3,7 +3,6 @@
 import { modelLabel } from "@/lib/contracts/models";
 
 import {
-  Clock,
   HeartPulse,
   SlidersHorizontal,
 } from "lucide-react";
@@ -11,9 +10,9 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 
 import { Metric, Section } from "@/components/inspector/inspector-section";
-import { useAgentRoster } from "@/lib/agents/use-agents";
+import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
+import type { Harness } from "@/lib/harness/harness";
 import {
-  displayAgentStatus,
   type AgentInspectLive,
   type InspectorScheduleInfo,
 } from "@/lib/contracts/types";
@@ -62,12 +61,13 @@ export function SchedulesSection({ inspect }: { inspect: AgentInspectLive }) {
   const now = useNow(1_000, useWallNow());
   const t = useTranslations("inspector");
   if (schedules.length === 0) return null;
+  const { Icon, section, title } = AGENT_ACTIVITIES.schedules;
 
   return (
     <Section
-      icon={<Clock className="size-3" />}
-      title={t("sectionSchedules")}
-      focusTarget="schedules"
+      icon={<Icon className="size-3" aria-hidden />}
+      title={t(title)}
+      focusTarget={section}
       badge={String(schedules.length)}
     >
       <ul className="space-y-1">
@@ -188,29 +188,26 @@ export function ConfigOverlaySection({ inspect }: { inspect: AgentInspectLive })
 }
 
 export function LivenessSection({
-  agentId,
+  harness,
   inspect,
   pending,
   errorMessage,
   fetching,
   onRetry,
 }: {
-  agentId: number;
+  harness?: Harness;
   inspect: AgentInspectLive | undefined;
   pending: boolean;
   errorMessage: string;
   fetching: boolean;
   onRetry: () => void;
 }) {
-  const { data: roster } = useAgentRoster();
-  const rosterRow = roster?.agents.find((agent) => agent.agent_id === agentId);
   // meiva:note
   // Which harness runs the agent and which model it was born on belong to the agent's
   // current state, not to its configuration overrides: the title bar stopped naming the
   // harness (user 2026-10-21), and the overlay's llm_model row is hidden below, so the
   // two facts a reader checks first sit together here.
   // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-  const harness = rosterRow?.harness;
   const model = typeof inspect?.config_overlay.llm_model === "string" ? inspect.config_overlay.llm_model : undefined;
   const offline = inspect?.liveness_state === "offline";
   const t = useTranslations("inspector");
@@ -236,7 +233,7 @@ export function LivenessSection({
         <div className="grid grid-cols-2 gap-1">
           <Metric
             className="col-span-2"
-            label={t("metricBirth")}
+            label={t("metricCreated")}
             value={`${formatRelative(inspect.spawned_at, now, { capitalize: true })}, ${formatAbsolute(inspect.spawned_at)}`}
           />
           <Metric label={t("metricHarness")} value={harness ? harnessLabel(harness) : "—"} />
@@ -244,7 +241,7 @@ export function LivenessSection({
           <Metric label={t("metricMachine")} value={inspect.machine} />
           <Metric
             label={t("metricStatus")}
-            value={tStatus(displayAgentStatus(inspect.status) === "running" ? "statusWorking" : "statusIdling")}
+            value={tStatus(offline ? "statusOffline" : inspect.status === "running" ? "statusWorking" : "statusIdling")}
           />
         </div>
       )}

@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useStore } from "@/lib/state/store";
 import { transport } from "@/test-support/fake-api";
@@ -25,73 +25,73 @@ beforeAll(installMenuPolyfills);
 afterEach(cleanup);
 beforeEach(resetSidebarTestState);
 
-describe("Show all agents", () => {
-  const showAllButton = () => screen.getByRole("button", { name: "Show all agents" });
-
+describe("Hidden agents", () => {
   beforeEach(() => {
     state.agents = [
       makeAgent({ agent_id: 1 }),
-      makeAgent({ agent_id: 2, spawner: "agent:1", status: "terminated" }),
+      makeAgent({ agent_id: 2, spawner: "agent:1" }),
       makeAgent({ agent_id: 3, spawner: "agent:2", display_to_user: false, label: "Hidden reviewer" }),
       makeAgent({ agent_id: 4, spawner: "agent:3" }),
-      makeAgent({ agent_id: 5, status: "terminated", display_to_user: false }),
+      makeAgent({ agent_id: 5, display_to_user: false }),
     ];
   });
 
-  it("shows visible historical rows and skips hidden ancestors", async () => {
+  it("shows the visible roster and uses hidden ancestors for lineage", async () => {
     wrap(<AgentSidebar {...handlers} />);
-    expect(showAllButton().getAttribute("aria-pressed")).toBe("false");
-    expect(showAllButton().getAttribute("title")).toBe("Show all agents");
     await screen.findByText("#2");
     expect(rowOrder()).toEqual(["1", "2", "4"]);
     expect(treeGuideDepths(4)).toEqual([0, 1]);
     expect(queryRow(3)).toBeNull();
     expect(queryRow(5)).toBeNull();
+    expect(transport.listAgents).not.toHaveBeenCalled();
+  });
+
+  it("loads hidden cards and marks them even when one is selected", async () => {
+    state.showHidden = true;
+    wrap(<AgentSidebar {...handlers} />);
+    act(() => useStore.setState({ activeId: 5 }));
+    await screen.findByText("#5");
+    expect(rowOrder()).toEqual(["5", "1", "2", "3", "4"]);
+    expect(treeGuideDepths(4)).toEqual([0, 1, 2]);
+    expect(rowItem(5).querySelector(".agent-row-pill-active [aria-label=Hidden]")).toBeTruthy();
     expect(transport.listAgents).toHaveBeenCalledWith(expect.objectContaining({
-      scope: "terminated", displayToUser: true, limit: 50,
+      displayToUser: false, limit: 50,
     }));
   });
 
-  it("persists both toggle states and restores full lineage in the same list", async () => {
-    wrap(<AgentSidebar {...handlers} />);
-    fireEvent.click(showAllButton());
-    await screen.findByText("#5");
-    expect(transport.putSetting).toHaveBeenCalledWith("display.show_terminated", true);
-    expect(showAllButton().getAttribute("aria-pressed")).toBe("true");
-    expect(showAllButton().getAttribute("title")).toBe("Hide hidden agents");
-    expect(rowOrder()).toEqual(["5", "1", "2", "3", "4"]);
-    expect(treeGuideDepths(2)).toEqual([0]);
-    expect(treeGuideDepths(4)).toEqual([0, 1, 2]);
-    expect(rowItem(1).parentElement).toBe(rowItem(2).parentElement);
-    expect(screen.queryByText("Agent history")).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Hidden/ })).toBeNull();
-
-    fireEvent.click(showAllButton());
-    await waitFor(() => expect(rowOrder()).toEqual(["1", "2", "4"]));
-    expect(transport.putSetting).toHaveBeenLastCalledWith("display.show_terminated", false);
-  });
-
-  it("reads a stored true setting and restores hidden rows through the context menu", async () => {
-    state.showAll = true;
-    transport.patchAgentVisibility.mockResolvedValue({ display_to_user: true, supported: true });
-    wrap(<AgentSidebar {...handlers} />);
-    expect(showAllButton().getAttribute("aria-pressed")).toBe("true");
+  it("offers Unhide in the context menu of a hidden row", async () => {
+    const onVisibility = vi.fn();
+    wrap(<AgentSidebar {...handlers} onVisibility={onVisibility} />, { "display.show_hidden_agents": true });
+    await screen.findByText("#3 · Hidden reviewer");
     openRowMenu(3);
-    fireEvent.click(await screen.findByText("Show in sidebar"));
-    await waitFor(() => expect(transport.patchAgentVisibility).toHaveBeenCalledWith(3, true));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Unhide" }));
+    expect(onVisibility).toHaveBeenCalledWith(3, true);
   });
 
   it("treats a malformed stored setting as disabled", () => {
-    state.userSettings["display.show_terminated"] = "true";
+    state.userSettings["display.show_hidden_agents"] = "true";
     wrap(<AgentSidebar {...handlers} />);
-    expect(showAllButton().getAttribute("aria-pressed")).toBe("false");
-    expect(rowOrder()).toEqual(["1", "4"]);
+    expect(rowOrder()).toEqual(["1", "2", "4"]);
+    expect(transport.listAgents).not.toHaveBeenCalled();
+  });
+
+  it("offers the setting when the visible roster is empty and renders a separate confirmed-empty state", async () => {
+    const view = wrap(<AgentSidebar {...handlers} agents={[]} />);
+    expect(screen.getByRole("link", { name: "Show hidden agents in Settings" })).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Search agents"));
+    expect(screen.getByText("No visible agents. Search by label or ID.")).toBeTruthy();
+    expect(transport.listAgents).not.toHaveBeenCalled();
+    view.unmount();
+
+    transport.listAgents.mockResolvedValueOnce({ agents: [], next_cursor: null });
+    wrap(<AgentSidebar {...handlers} agents={[]} />, { "display.show_hidden_agents": true });
+    expect(await screen.findByText("No agents yet.")).toBeTruthy();
   });
 
   it("loads older agents into the same tree in bounded pages", async () => {
-    state.showAll = true;
-    const parent = makeAgent({ agent_id: 1, status: "terminated" });
-    const child = makeAgent({ agent_id: 2, spawner: "agent:1", status: "terminated" });
+    state.showHidden = true;
+    const parent = makeAgent({ agent_id: 1, status: "idling", display_to_user: false });
+    const child = makeAgent({ agent_id: 2, spawner: "agent:1", status: "idling", display_to_user: false });
     state.agents = [];
     transport.listAgents
       .mockResolvedValueOnce({ agents: [child], next_cursor: 2 })
@@ -100,21 +100,21 @@ describe("Show all agents", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Load more agents" }));
     await screen.findByText("#1");
     expect(transport.listAgents).toHaveBeenLastCalledWith(expect.objectContaining({
-      scope: "terminated", limit: 50, beforeId: 2,
+      displayToUser: false, limit: 50, beforeId: 2,
     }));
     expect(rowOrder()).toEqual(["1", "2"]);
     expect(treeGuideDepths(2)).toEqual([0]);
     expect(screen.queryByRole("button", { name: "Load more agents" })).toBeNull();
   });
 
-  it("keeps live rows visible and lets history retry on failure", async () => {
-    state.showAll = true;
+  it("keeps visible rows and retries the hidden directory on failure", async () => {
+    state.showHidden = true;
     transport.listAgents.mockRejectedValueOnce(new Error("unavailable"));
     wrap(<AgentSidebar {...handlers} />);
     const retry = await screen.findByRole("button", { name: "Retry loading agents" });
     expect(queryRow(1)).toBeTruthy();
     fireEvent.click(retry);
-    expect(await screen.findByText("#2")).toBeTruthy();
+    expect(await screen.findByText("#5")).toBeTruthy();
   });
 
   it.each([
@@ -124,9 +124,11 @@ describe("Show all agents", () => {
     wrap(<AgentSidebar {...handlers} />);
     fireEvent.click(screen.getByLabelText("Search agents"));
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: query } });
-    fireEvent.click(await screen.findByTestId(`overlay-result-${id}`));
+    const result = await screen.findByTestId(`overlay-result-${id}`);
+    expect(result.querySelector('[aria-label="Hidden"]')).toBeTruthy();
+    fireEvent.click(result);
     expect(useStore.getState().activeId).toBe(id);
-    expect(transport.listAgents).toHaveBeenLastCalledWith(expect.objectContaining({ scope: "all", query }));
+    expect(transport.listAgents).toHaveBeenLastCalledWith(expect.objectContaining({ query, displayToUser: undefined }));
     expect(queryRow(id)).toBeNull();
   });
 
@@ -148,7 +150,7 @@ describe("Show all agents", () => {
 });
 
 describe("Header layout + search overlay (task #723)", () => {
-  it("expanded header: search, show all, create, collapse - one row, four icons", () => {
+  it("expanded header: search, create, and collapse", () => {
     state.agents = [makeAgent({ agent_id: 1 })];
     wrap(<AgentSidebar {...handlers} />);
     const header = screen.getByText("Meiva").closest("header")!;
@@ -157,7 +159,6 @@ describe("Header layout + search overlay (task #723)", () => {
     );
     expect(labels.filter(Boolean)).toEqual([
       "Search agents",
-      "Show all agents",
       "Create agent",
       "Hide sidebar",
     ]);

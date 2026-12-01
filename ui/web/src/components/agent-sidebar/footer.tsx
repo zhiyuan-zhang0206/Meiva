@@ -56,7 +56,7 @@ export const STATUS_POPOVER_CLASS =
   "z-50 w-80 max-w-[calc(var(--visual-viewport-width,100vw)-1.5rem)] overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-md outline-none";
 
 // meiva:note
-// Point-in-time cluster state (`live_count` and plugin-declared balances / subscription
+// Point-in-time cluster state (plugin-declared balances / subscription
 // quotas) sits in its own unwindowed section above the `Usage` block, matching the
 // Inspector panel's separation between live state and windowed metrics so the window
 // selector only governs the time-aggregated grid below.
@@ -236,28 +236,13 @@ export function StatusCards({
           ) : null}
         </div>
       </div>
-      <div className="space-y-1 px-3 py-2">
-        <div
-          title={errMsg ?? t("liveAgentsTitle")}
-          className={cn("items-center justify-between rounded bg-sidebar-accent/40 px-2.5 py-1.5", FLEX)}
-        >
-          <span className="text-[10px] tracking-wide text-muted-foreground">
-            {t("liveAgents")}
-          </span>
-          {firstLoad ? (
-            <Spinner className="size-3" />
-          ) : (
-            <span className={valueClass}>{stats ? String(stats.live_count) : placeholder}</span>
-          )}
-        </div>
-        {pluginCards.length > 0 ? (
-          <div className="mt-2 divide-y divide-border/60 border-t border-border/60">
+      {pluginCards.length > 0 && (
+          <div className="divide-y divide-border/60 px-3 py-2">
             {pluginCards.map((card) => (
               <PluginStatCard key={card.key} card={card} now={now} />
             ))}
           </div>
-        ) : null}
-      </div>
+      )}
       <div className="border-t border-border">
         <div className={cn("items-center justify-between px-3 pt-2 pb-1.5", FLEX)}>
           <div className={cn("items-center gap-1.5 text-[10px] font-medium tracking-wide text-muted-foreground", FLEX)}>

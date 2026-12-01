@@ -69,7 +69,7 @@ export const state = {
   isLoading: false,
   mobileSidebarOpen: false,
   sidebarCollapsed: false,
-  showAll: false,
+  showHidden: false,
   statsWindowHours: 24 as StatsWindowHours,
   searchQuery: "",
   userSettings: {} as Record<string, unknown>,
@@ -85,7 +85,7 @@ export const state = {
 function scenarioSettings(): Record<string, unknown> {
   return {
     "display.sidebar_collapsed": state.sidebarCollapsed,
-    "display.show_terminated": state.showAll,
+    "display.show_hidden_agents": state.showHidden,
     "display.stats_window_hours": state.statsWindowHours,
     ...state.userSettings,
   };
@@ -130,8 +130,8 @@ export const navigation = fakeNavigation();
 
 const NO_ALERTS: FiringAlerts = { state: "ok", firing: 0, critical: 0, error: 0, warning: 0 };
 
-export function wrap(ui: ReactElement) {
-  const settings = scenarioSettings();
+export function wrap(ui: ReactElement, settingOverrides: Record<string, unknown> = {}) {
+  const settings = { ...scenarioSettings(), ...settingOverrides };
   // meiva:note
   // The gateway is a small settings store: it answers what the cache was seeded with, and a
   // write (`putSetting`) is remembered, so the refetch that follows a write re-reads the value
@@ -199,7 +199,7 @@ export function makeAgent(overrides: Partial<AgentRow>): AgentRow {
 
 function lineageOf(agents: readonly AgentRow[]): AgentLineage[] {
   return agents
-    .filter((agent) => agent.status === "terminated")
+    .filter((agent) => agent.display_to_user === false)
     .map(({ agent_id, spawner, fork_source_agent_id }) => ({ agent_id, spawner, fork_source_agent_id }));
 }
 
@@ -213,7 +213,7 @@ const handlerFns = {
 
 export const handlers = new Proxy(handlerFns, {
   get(target, prop, receiver): unknown {
-    if (prop === "agents") return state.agents.filter((a) => a.status !== "terminated");
+    if (prop === "agents") return state.agents.filter((a) => a.display_to_user !== false);
     if (prop === "ancestors") return lineageOf(state.agents);
     if (prop === "pendingActions") return state.pendingActions;
     if (prop === "pendingSpawnCount") return state.pendingSpawnCount;
@@ -244,10 +244,9 @@ export const handlers = new Proxy(handlerFns, {
 export function resetSidebarTestState(): void {
   resetTransport();
   transport.patchAgentLabel.mockResolvedValue(undefined);
-  transport.listAgents.mockImplementation(({ scope, query, displayToUser } = {}) =>
+  transport.listAgents.mockImplementation(({ query, displayToUser } = {}) =>
     Promise.resolve({
       agents: state.agents
-        .filter((agent) => scope === "all" || agent.status === "terminated")
         .filter((agent) => displayToUser === undefined || (agent.display_to_user !== false) === displayToUser)
         .filter((agent) => !query || (agent.label ?? "").toLowerCase().includes(query.toLowerCase()) ||
           query.replace(/^#/, "") === String(agent.agent_id))
@@ -263,7 +262,7 @@ export function resetSidebarTestState(): void {
   state.pendingSpawnCount = 0;
   state.mobileSidebarOpen = false;
   state.sidebarCollapsed = false;
-  state.showAll = false;
+  state.showHidden = false;
   state.statsWindowHours = 24;
   state.searchQuery = "";
   state.userSettings = {};

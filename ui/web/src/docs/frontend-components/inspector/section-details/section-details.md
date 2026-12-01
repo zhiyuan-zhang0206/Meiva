@@ -28,18 +28,16 @@ renders nothing before the first LLM call (all zeros). Context occupancy lives
 exclusively in the Inspector and on `/insights/run/{agentId}` — the composer
 carries no context meter (user ruling 2026-11-01).
 
-**Sub-Agents.** Active hidden Meiva workers link to their conversations and
-appear before running CLI sub-agents, which provide a read-only output preview.
-An offline CLI observation shows an availability message alongside any known
-active workers.
+**Sub-Agents.** Active sub-agents from the Inspector snapshot link to their
+conversations. The sidebar activity buttons and Inspector use the same icon
+metadata and order: Schedules, Background Shells, and Sub-Agents.
 
 **Background Shells.** Running sessions show their session ID and elapsed time.
 The monitor link opens `/shell/{agentId}/{shellId}` without prefetch, independent
 of preview availability. An unavailable shell observation shows an availability
 message alongside any known sessions.
 
-Opening a preview reads the shell output tail or a bounded page of CLI output.
-Refresh and pagination are explicit. Closing the row or panel, switching
+Opening a preview reads the shell output tail. Refresh reads it again on demand. Closing the row or panel, switching
 agents, or removing a finished task unmounts its query and aborts in-flight reads.
 
 **Schedules.** Renders the agent's associated schedules from the live snapshot —

@@ -4,56 +4,22 @@
 // label) and what stands in for an agent whose timeline is not there yet. The view is a review of what
 // happened, so it shows nothing about an agent's present state.
 
-import { useQueries, useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { buttonVariants } from "@/components/ui/button";
-import { useAgentRoster } from "@/lib/agents/use-agents";
-import { AGENT_DETAIL_QUERY_KEY } from "@/lib/fold/agents";
+import { useAgent, useAgentCards } from "@/lib/agents/use-agents";
 import type { Harness } from "@/lib/harness/harness";
 import { FLEX } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
 import { RunTimelineChartLoading } from "../run-timeline-loading";
-import { useApi } from "@/lib/transport/transport-context";
-
-function useAgentLabel(agentId: number): string | undefined {
-  const client = useApi();
-  const roster = useAgentRoster();
-  const live = roster.data?.agents.find((agent) => agent.agent_id === agentId);
-  // An agent off the live roster (an old, terminated one) is read by id.
-  const detail = useQuery({
-    queryKey: [...AGENT_DETAIL_QUERY_KEY, agentId],
-    queryFn: ({ signal }) => client.getAgent(agentId, signal),
-    enabled: roster.isSuccess && live === undefined,
-    staleTime: 30_000,
-    retry: false,
-  });
-  return (live ?? detail.data)?.label ?? undefined;
-}
 
 export function useAgentsHarness(agentIds: readonly number[]): Map<number, Harness | undefined> {
-  const client = useApi();
-  const roster = useAgentRoster();
-  const details = useQueries({
-    queries: agentIds.map((agentId) => {
-      const live = roster.data?.agents.find((agent) => agent.agent_id === agentId);
-      return {
-        queryKey: [...AGENT_DETAIL_QUERY_KEY, agentId],
-        queryFn: ({ signal }: { signal: AbortSignal }) => client.getAgent(agentId, signal),
-        enabled: roster.isSuccess && live === undefined,
-        staleTime: 30_000,
-        retry: false,
-      };
-    }),
-  });
-  const result = new Map<number, Harness | undefined>();
-  agentIds.forEach((agentId, index) => {
-    const live = roster.data?.agents.find((agent) => agent.agent_id === agentId);
-    result.set(agentId, live?.harness ?? details[index]?.data?.harness);
-  });
-  return result;
+  // Keep the IDs as keys because the displayed run groups can be reordered while
+  // hidden cards are still being fetched.
+  const cards = useAgentCards(agentIds);
+  return new Map(agentIds.map((agentId, index) => [agentId, cards[index]?.harness]));
 }
 
 export function AgentGroupHeader({
@@ -65,7 +31,7 @@ export function AgentGroupHeader({
   onRemove: ((agent: number) => void) | null;
 }) {
   const t = useTranslations("runTimeline");
-  const label = useAgentLabel(agentId);
+  const label = useAgent(agentId).data?.label;
   return (
     <div className={cn(FLEX, "items-center gap-2 pl-[88px] text-xs")}>
       <span className="truncate font-mono" data-testid="run-timeline-agent">

@@ -154,7 +154,7 @@ describe("detail-block duration display", () => {
     const { rerender } = render(<TimelineView items={[first, waiting, busyLocal]} turnActive workingStartedAt={sentAt} />);
     expect(screen.getAllByTestId("pending-live-activity-window")).toHaveLength(1);
     expect(screen.getByTestId("pending-live-activity-window").textContent).toContain("Working for 3s");
-    expect(screen.queryByText("Context")).toBeNull();
+    expect(screen.queryByText("Session context")).toBeNull();
 
     const reasoning = makeItem({ kind: "agent_reasoning", item_id: "11.0", payload: "thinking deeply", reasoningStartedAt: sentAt + 1_000 });
     rerender(<TimelineView items={[first, reasoning, busyLocal]} turnActive workingStartedAt={sentAt} />);
@@ -234,7 +234,7 @@ describe("detail-block duration display", () => {
 
     rerender(<TimelineView items={[prompt, note, partialReply]} turnActive workingStartedAt={sentAt} />);
     expect(screen.getByTestId("turn-toggle").closest("[data-virtual-group]")).toBe(slot);
-    expect(screen.getByTestId("turn-toggle").textContent).toBe("Context");
+    expect(screen.getByTestId("turn-toggle").textContent).toBe("Session context");
     expect(screen.queryByText(/Working for/)).toBeNull();
     expect(screen.getByText("READY")).toBeTruthy();
 
@@ -379,7 +379,7 @@ describe("detail-block duration display", () => {
       />,
     );
     const header = runToggle();
-    expect(header.textContent).toBe("Context");
+    expect(header.textContent).toBe("Session context");
     fireEvent.click(header);
     expect(screen.getByText("1 system note")).toBeTruthy();
   });

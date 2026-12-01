@@ -262,7 +262,6 @@ describe("useReplySuggestion", () => {
   });
 
   it.each([
-    ["the agent is terminated", { status: "terminated" as const }],
     ["there is no agent", { agentId: null }],
     ["the last item is not the agent's message", { items: [item("inbound_chat", "1.0", { source: "user" })] }],
     ["the agent's message is still streaming", { items: [item("agent_chat", "2.0", { partial: true })] }],

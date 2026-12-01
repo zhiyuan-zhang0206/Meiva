@@ -200,7 +200,7 @@ describe("InspectorPanel", () => {
     const liveness = screen.getByLabelText("Liveness loading");
     expect(liveness.getAttribute("aria-busy")).toBe("true");
     expect(screen.queryByText("Liveness")).toBeNull();
-    for (const label of ["Birth", "Harness", "Model", "Machine", "Status"]) {
+    for (const label of ["Created", "Harness", "Model", "Machine", "Status"]) {
       expect(within(liveness).queryByText(label)).toBeNull();
     }
     expect(liveness.querySelectorAll(".animate-spin")).toHaveLength(1);
@@ -243,7 +243,7 @@ describe("InspectorPanel", () => {
     render(<InspectorPanel agentId={1} />);
 
     const livenessSection = screen.getByLabelText("Liveness loading");
-    expect(within(livenessSection).queryByText("Birth")).toBeNull();
+    expect(within(livenessSection).queryByText("Created")).toBeNull();
     const activitySection = screen.getByLabelText("Activity loading");
     expect(within(activitySection).queryByText("Cost (API)")).toBeNull();
 
@@ -254,7 +254,7 @@ describe("InspectorPanel", () => {
     await waitFor(() => expect(screen.getByText("test-host")).toBeTruthy());
 
     expect(screen.getByText("Liveness").closest("section")).toBe(livenessSection);
-    expect(within(livenessSection).getByText("Birth")).toBeTruthy();
+    expect(within(livenessSection).getByText("Created")).toBeTruthy();
     expect(screen.getByText("Activity").closest("section")).toBe(activitySection);
     expect(within(activitySection).getByText("Cost (API)")).toBeTruthy();
 

@@ -72,7 +72,7 @@ export type CompactAgentResponse = Schemas["CompactAgentResponse"];
 export type RetryLaunchAccepted = Schemas["RetryLaunchAccepted"];
 
 export type AgentVisibilityResult = Schemas["AgentVisibilityResult"];
-export type WireAgentStatus = Schemas["AgentStatus"];
+export type AgentStatus = Schemas["AgentStatus"];
 export type WireAgentRow = Schemas["AgentRow"];
 export type WireAgentCard = Schemas["AgentCard"];
 export type AgentLineage = Schemas["AgentLineage"];
@@ -82,60 +82,30 @@ export type WireAgentRoster = Schemas["AgentRoster"];
 export type WireAgentDirectoryPage = Schemas["AgentDirectoryPage"];
 
 // meiva:note
-// Older Gateways can return a historical `terminated` row. Keep that value
-// decodable during rollout. The display renders it as `idling` and renders
-// liveness from `AgentRow.liveness_state`.
-export type PublicAgentStatus = WireAgentStatus | "terminated";
+// The roster supplies activity counts. An ID-addressed detail can be projected
+// to a card before activity counts are available.
 type AgentActivityCount = "active_schedules_count" | "active_shells_count" | "active_workers_count";
 export type AgentRow = Omit<
   WireAgentCard,
-  "status" | "observation" | "display_to_user" | AgentActivityCount
+  "observation" | "display_to_user" | AgentActivityCount
 > & Partial<Pick<WireAgentCard, AgentActivityCount>> & {
-  readonly status: PublicAgentStatus;
   readonly display_to_user?: boolean;
   readonly observation?: WireAgentCard["observation"] | null;
 };
 
 // meiva:note
-// Validate the wire status before it enters frontend state.
-// The switch is deliberately exhaustive: adding a backend enum member fails
-// type-checking here, and an unknown runtime value throws instead of silently
-// inventing a display fallback.
-export function projectAgentStatusValue(status: PublicAgentStatus): PublicAgentStatus {
-  switch (status) {
-    case "running":
-      return "running";
-    case "terminated":
-      return "terminated";
-    case "idling":
-      return "idling";
-    default: {
-      const unknownStatus: never = status;
-      throw new Error(`unknown internal agent status: ${String(unknownStatus)}`);
-    }
-  }
-}
-
-export type DisplayAgentStatus = Exclude<PublicAgentStatus, "terminated">;
-
-export function displayAgentStatus(status: string): DisplayAgentStatus {
-  switch (status) {
-    case "running":
-      return "running";
-    case "idling":
-    case "terminated":
-      return "idling";
-    default:
-      throw new Error(`Unknown agent status: ${status}`);
-  }
+// Reject unknown status values at HTTP ingest and leave historical event roles
+// to the timeline and Fleet event decoders.
+export function isAgentStatus(status: unknown): status is AgentStatus {
+  return status === "running" || status === "idling";
 }
 
 // meiva:note
 // Project one gateway card or selected detail before it enters frontend state.
 export function projectAgentStatus(row: WireAgentCard | WireAgentRow | AgentRow): AgentRow {
-  const status: PublicAgentStatus = projectAgentStatusValue(row.status);
+  if (!isAgentStatus(row.status)) throw new Error(`Unknown agent status: ${String(row.status)}`);
   if (!("questions_awaiting_response" in row)) {
-    return status === row.status ? row : { ...row, status };
+    return row;
   }
   // Keep future wire fields by default; selected-detail bodies and lineage/probe
   // evidence are deliberately excluded from the operator-facing card.
@@ -147,7 +117,6 @@ export function projectAgentStatus(row: WireAgentCard | WireAgentRow | AgentRow)
   } = row;
   return {
     ...cardFields,
-    status,
     // meiva:note
     // A selected-detail body carries no model projection, so the card it projects says
     // "unknown" rather than guessing: the hover card renders nothing for these two.
@@ -419,27 +388,18 @@ export type CommandItem = Schemas["CommandItem"];
 // agent-to-agent message traffic (one edge per (from,to,event_type),
 // event_count accumulating repeats, weight a recency*frequency score).
 //
-// The raw endpoint types come from OpenAPI below. The console overlays only
-// its public lifecycle vocabulary and normalized edge-event vocabulary; every
-// other field (including liveness, nullable machine, data staleness, telemetry
-// health, and snapshot time) stays pinned to the generated wire contract.
+// The graph uses the generated node contract and normalizes edge event names.
 
 // Lineage ties (spawn / fork / resurrect) + the message tie. The backend emits
 // the raw event value `send_message`; normalizeGraph maps it to `message`
 // (the graph's vocabulary), so the view keys on `message` here.
 export type GraphEventType = "spawn" | "fork" | "resurrect" | "message";
 
-export type WireFleetGraphNode = Omit<Schemas["FleetGraphNode"], "status"> & {
-  status: PublicAgentStatus;
-};
+export type WireFleetGraphNode = Schemas["FleetGraphNode"];
 export type WireFleetGraphEdge = Schemas["FleetGraphEdge"];
-export type WireFleetGraph = Omit<Schemas["FleetGraphResponse"], "nodes"> & {
-  nodes: WireFleetGraphNode[];
-};
+export type WireFleetGraph = Schemas["FleetGraphResponse"];
 
-export type FleetGraphNode = Omit<WireFleetGraphNode, "status"> & {
-  readonly status: PublicAgentStatus;
-};
+export type FleetGraphNode = WireFleetGraphNode;
 
 export type FleetGraphEdge = Omit<WireFleetGraphEdge, "event_type"> & {
   readonly event_type: GraphEventType;

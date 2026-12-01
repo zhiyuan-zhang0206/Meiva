@@ -44,7 +44,7 @@ describe("DesktopSidebar collapse/expand", () => {
     expect(container.querySelector("aside")).toBeNull();
     expect(screen.queryByLabelText("Expand sidebar")).toBeNull();
     expect(screen.queryByText("#1")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Spawn" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
     expect(container.querySelectorAll(".animate-spin").length).toBe(0);
     expect(container.querySelectorAll(".animate-pulse").length).toBe(0);
   });
@@ -96,7 +96,7 @@ describe("DesktopSidebar collapse/expand", () => {
     // effort / harness), and the form's own Spawn button is what spawns.
     // meiva:link ui/web/src/docs/frontend-components/frontend-components.md
     fireEvent.click(screen.getByTestId("sidebar-create"));
-    const spawn = screen.getByRole<HTMLButtonElement>("button", { name: "Spawn" });
+    const spawn = screen.getByRole<HTMLButtonElement>("button", { name: "Create" });
     await waitFor(() => expect(spawn.disabled).toBe(false));
     fireEvent.click(spawn);
     await waitFor(() => expect(handlers.onSpawn).toHaveBeenCalled());
@@ -160,15 +160,14 @@ describe("MobileSidebar open/close", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(1);
   });
 
-  it("drawer header keeps create and the show-all toggle", async () => {
+  it("drawer header keeps create and search", async () => {
     state.mobileSidebarOpen = true;
     state.agents = [makeAgent({ agent_id: 1 })];
     wrap(<AgentSidebar {...handlers} />);
-    const toggle = screen.getByRole("button", { name: "Show all agents" });
-    fireEvent.click(toggle);
-    await waitFor(() => expect(toggle.getAttribute("aria-pressed")).toBe("true"));
+    expect(screen.queryByRole("button", { name: "Show all agents" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Search agents" })).toBeTruthy();
     fireEvent.click(screen.getByTestId("sidebar-create"));
-    const spawn = screen.getByRole<HTMLButtonElement>("button", { name: "Spawn" });
+    const spawn = screen.getByRole<HTMLButtonElement>("button", { name: "Create" });
     await waitFor(() => expect(spawn.disabled).toBe(false));
     fireEvent.click(spawn);
     await waitFor(() => expect(handlers.onSpawn).toHaveBeenCalled());
@@ -183,20 +182,20 @@ describe("SidebarBody empty / tree / spawning placeholder", () => {
 
   it("empty roster → the body says so and offers a full-width create button", async () => {
     wrap(<AgentSidebar {...handlers} />);
-    expect(await screen.findByText("No agents to show.")).toBeTruthy();
+    expect(await screen.findByText(/No visible agents/)).toBeTruthy();
     // meiva:note
     // The CTA opens the same form as the header's +.
     // meiva:link ui/web/src/docs/frontend-components/frontend-components.md
-    expect(screen.queryByRole("button", { name: "Spawn" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
     fireEvent.click(screen.getByTestId("sidebar-create-cta"));
-    expect(await screen.findByRole("button", { name: "Spawn" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Create" })).toBeTruthy();
   });
 
   it("the list body carries no spawn bar and no display toolbar", () => {
     state.agents = [makeAgent({ agent_id: 1 })];
     wrap(<AgentSidebar {...handlers} />);
-    expect(screen.queryByRole("button", { name: "Spawn" })).toBeNull();
-    expect(screen.queryByText("Show terminated")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show hidden agents" })).toBeNull();
     expect(screen.queryByText("Tree")).toBeNull();
   });
 

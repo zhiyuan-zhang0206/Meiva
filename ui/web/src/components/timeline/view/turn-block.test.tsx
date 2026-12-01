@@ -989,7 +989,7 @@ describe("Working title Silver Glint shimmer", () => {
         onToggle={vi.fn()}
       />,
     );
-    expect(screen.getByTestId("turn-toggle").textContent).toContain("Context");
+    expect(screen.getByTestId("turn-toggle").textContent).toContain("Session context");
     expect(container.querySelector(".timeline-title-working")).toBeNull();
   });
 
