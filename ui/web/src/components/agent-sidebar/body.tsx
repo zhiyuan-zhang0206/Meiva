@@ -86,7 +86,7 @@ function SpawningRow({ active }: { active: boolean }) {
         )}
         style={{ paddingLeft: "10px" }}
       >
-        <span className={cn("items-center min-h-4", FLEX_1, FLEX)}>
+        <span className={cn("items-center min-h-5 pointer-coarse:min-h-6", FLEX_1, FLEX)}>
           <span className="text-[10px] opacity-60 leading-none">…</span>
         </span>
         <span className="w-9 shrink-0" />

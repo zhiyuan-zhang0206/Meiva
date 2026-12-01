@@ -685,3 +685,76 @@ it.each(["blur", "Escape", "Shift+Enter"])("rename retains %s behavior", (action
   if (action === "Escape") expect(onRename).not.toHaveBeenCalled();
   else expect(onRename).toHaveBeenCalledWith("New label");
 });
+
+describe("AgentRow height stability", () => {
+  it("locks Selection to the same desktop/touch height floor as RowActivity across quiet and busy rows", () => {
+    const { container } = render(
+      <ul>
+        <AgentRow
+          {...baseProps}
+          onInspect={noop}
+          agent={ag(10, {
+            active_schedules_count: 0,
+            active_shells_count: 0,
+            active_workers_count: 0,
+          })}
+          label="quiet"
+          depth={0}
+          ancestorsIsLast={[]}
+        />
+        <AgentRow
+          {...baseProps}
+          onInspect={noop}
+          pending="restarting"
+          agent={ag(11, {
+            display_to_user: false,
+            liveness_state: "offline",
+            has_pending_question: true,
+            availability: { reason: "launch_rejected", observed_at: "2026-05-07T00:00:00.000000Z" },
+            active_schedules_count: 2,
+            active_shells_count: 1,
+            active_workers_count: 3,
+          })}
+          label="busy"
+          depth={0}
+          ancestorsIsLast={[]}
+        />
+      </ul>,
+    );
+
+    const selections = Array.from(
+      container.querySelectorAll("li > .agent-row-pill > button:first-child"),
+    );
+    expect(selections).toHaveLength(2);
+    for (const selection of selections) {
+      expect(selection.classList.contains("min-h-5")).toBe(true);
+      expect(selection.classList.contains("pointer-coarse:min-h-6")).toBe(true);
+    }
+
+    const activityButtons = Array.from(
+      container.querySelectorAll("li > .agent-row-pill > div button"),
+    );
+    expect(activityButtons).toHaveLength(3);
+    for (const button of activityButtons) {
+      expect(button.classList.contains("h-5")).toBe(true);
+      expect(button.classList.contains("pointer-coarse:h-6")).toBe(true);
+      const countBadge = button.querySelector("span > span");
+      expect(countBadge?.classList.contains("absolute")).toBe(true);
+    }
+  });
+
+  it("keeps the same height floor in rename editing state", () => {
+    const { container } = render(
+      <AgentRow {...baseProps} onInspect={noop} agent={ag(12)} label="rename-me" depth={0} ancestorsIsLast={[]} />,
+    );
+    fireEvent.doubleClick(screen.getByText("#12 · rename-me"));
+
+    const selection = container.querySelector("li > .agent-row-pill > div:first-child")!;
+    expect(selection.classList.contains("min-h-5")).toBe(true);
+    expect(selection.classList.contains("pointer-coarse:min-h-6")).toBe(true);
+
+    const input = screen.getByLabelText("Rename agent 12");
+    expect(input.classList.contains("h-5")).toBe(true);
+    expect(input.classList.contains("pointer-coarse:h-6")).toBe(true);
+  });
+});
