@@ -32,14 +32,11 @@ _SURFACE: dict[str, list[str]] = {
         "get_neighbors",
         "get_status",
         "harness_availability",
-        "hide",
         "interrupt",
         "list_agents",
         "list_machines",
-        "restart",
         "send_message",
         "spawn",
-        "unhide",
     ],
     "self": [
         "AGENT_ID",
@@ -47,7 +44,6 @@ _SURFACE: dict[str, list[str]] = {
         "MachineSpec",
         "attach",
         "compact",
-        "restart",
         "set_label",
     ],
     "schedules": [
@@ -68,7 +64,7 @@ _SURFACE: dict[str, list[str]] = {
     "skills": [],
     "files": ["append", "delete", "edit", "glob", "read", "write"],
     "cwd": ["get", "set"],
-    "shell": ["SessionHandle", "run", "run_background", "sessions"],
+    "shell": ["run", "run_background", "sessions"],
 }
 
 _TOP_LEVEL = [

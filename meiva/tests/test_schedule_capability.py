@@ -3,7 +3,7 @@
 #
 # A schedule-launched process carries its owner as `agent_id` and `schedule:<id>` as its actor, so
 # every SDK entry is reachable from an unattended script. What it must never aim at that owner is a
-# lifecycle or visibility change that would let a timer seize the agent whose identity it
+# lifecycle change that would let a timer seize the agent whose identity it
 # borrowed. Scheduled batches can still send messages, spawn workers and read the cluster.
 #
 # The refusal runs before the gateway call, so a refused target never reaches the network, and the
@@ -37,10 +37,7 @@ _STEERING_ACTIONS = (
 # The entries that steer a loop, and the one argument each is aimed with. Written out here rather
 # than imported so a renamed entry or a dropped guard fails this test instead of shrinking the rule.
 _STEERING: tuple[tuple[str, Callable[[int], object]], ...] = (
-    ("agents.hide", meiva.agents.hide),
     ("agents.interrupt", partial(meiva.agents.interrupt, message="why")),
-    ("agents.restart", partial(meiva.agents.restart, message="why")),
-    ("agents.unhide", meiva.agents.unhide),
 )
 
 # meiva:note

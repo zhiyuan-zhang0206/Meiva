@@ -35,10 +35,6 @@ class _StatusAnswer(_Answer):
     status: str
 
 
-class _VisibilityAnswer(_Answer):
-    supported: bool
-
-
 class _InboundIdAnswer(_Answer):
     inbound_id: int
 
@@ -314,13 +310,15 @@ def get_born_chain(
 
 def list_agents(
     *,
-    scope: str = "live",
+    display_to_user: bool | None = None,
     query: str = "",
     before_id: int | None = None,
     limit: int = 100,
 ) -> dict[str, object]:
     """Read one bounded directory page; the caller owns cursor traversal."""
-    plan = plans.list_agents_request(scope=scope, query=query, before_id=before_id, limit=limit)
+    plan = plans.list_agents_request(
+        display_to_user=display_to_user, query=query, before_id=before_id, limit=limit
+    )
     return _transport.json_object(_run(plan, _ctx(None)))
 
 
@@ -333,39 +331,9 @@ def patch_label(agent_id: int, label: str, *, source: Literal["user", "self"] = 
     _run(plans.patch_label_request(agent_id, label, source), _ctx(None))
 
 
-def set_agent_visibility(agent_id: int, *, visible: bool) -> bool:
-    plan = Request("PATCH", f"/api/agents/{agent_id}/visibility", body={"display_to_user": visible})
-    answer = _transport.json_object(_run(plan, _ctx(None)))
-    return _VisibilityAnswer.model_validate(answer).supported
-
-
 def get_agent(agent_id: int) -> dict[str, object]:
     """Read an agent directly, independently of directory scope or pagination."""
     return _transport.json_object(_run(Request("GET", f"/api/agents/{agent_id}"), _ctx(None)))
-
-
-# meiva:note
-# POST /api/agents/{id}/restart → status string.
-#
-# An omitted source requires the established actor identity. Callers without an agent or system
-# identity must supply an explicit source. `at_turn_end` records the restart for the turn boundary
-# instead of acting now; only the agent's own restart sets it.
-def restart(
-    agent_id: int,
-    *,
-    message: str,
-    config_overlay: dict[str, object] | None = None,
-    source: str | None = None,
-    at_turn_end: bool = False,
-) -> str:
-    plan = agent_plans.restart_request(
-        agent_id,
-        _actor_or(source),
-        message=message,
-        config_overlay=config_overlay,
-        at_turn_end=at_turn_end,
-    )
-    return _StatusAnswer.model_validate(_transport.json_object(_run(plan, _ctx(None)))).status
 
 
 # meiva:note

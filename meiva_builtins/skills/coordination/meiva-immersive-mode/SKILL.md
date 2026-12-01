@@ -86,16 +86,16 @@ Two distinct clocks govern the loop:
    foreground/background split, tightened foreground exec ceiling (when native),
    and that the human can end the mode at any time.
 3. **Tighten `exec_timeout_seconds` (native Meiva harness)**: Call
-   `meiva.self.restart("Enter immersive mode", config_overlay={"exec_timeout_seconds": <tight_s>})` to set
+   `meiva agents restart <id> --source agent:<id> --message "Enter immersive mode" --config <json>`
+   with `exec_timeout_seconds` in the overlay to set
    a hard single-call ceiling (typically `25`–`30`s, at most half the silence
    watchdog cap, and strictly below `exec_node_timeout_seconds`). Kernel timeout
    enforcement prevents an accidental slow foreground call from wedging the live
-   loop. Because `restart` replaces the process and resumes the turn, writing the
-   ledger *before* `restart` ensures the resumed turn sees entry is complete and
-   proceeds directly without repeating the announcement.
+   loop. Write the ledger before requesting the restart and end the turn after
+   acceptance. Its message should tell the next turn to read the ledger and
+   proceed directly without repeating the announcement.
    - **Attached harnesses**: In an attached provider harness (Claude Code,
-     Codex, Antigravity) the exec ceiling does not govern the loop, and
-     `meiva.self.restart` there applies only after the current turn ends. Skip
+     Codex, Antigravity) the exec ceiling does not govern the loop. Skip
      `restart` on both entry and exit, record the harness boundary in the
      ledger, and enforce the same hot/cold split by discipline alone.
 4. **Establish the live feedback rig first**: When the primary surface is
@@ -157,8 +157,8 @@ When the human ends the session:
 2. Send a concise close: what changed, what remains delegated (with owners and
    ledger path), and the next milestone under default batched reporting.
 3. On the native Meiva harness, call
-   `meiva.self.restart("Exit immersive mode", config_overlay={"exec_timeout_seconds": <saved_value>})`
-   to restore the original timeout recorded in the ledger; when the post-restart
+   `meiva agents restart <id> --source agent:<id> --message "Exit immersive mode" --config <json>`
+   with the saved `exec_timeout_seconds` in the overlay to restore the original timeout recorded in the ledger; when the post-restart
    turn resumes, see the closed ledger and stop quietly without repeating the
    closing message.
 4. Revert fully to `reduce-context-switch-for-human` (queue results, batch

@@ -107,7 +107,7 @@ def cmd_agents_visibility(access: GatewayAccess, agent_id: int, *, visible: bool
     response.raise_for_status()
     answer = _VisibilityAnswer.model_validate_json(response.content)
     if not answer.supported:
-        print("meiva: this database does not support agent visibility", file=sys.stderr)
+        print("meiva: gateway did not apply the visibility change", file=sys.stderr)
         return 1
     print(f"agent {agent_id} display_to_user: {str(answer.display_to_user).lower()}")
     return 0
@@ -408,6 +408,59 @@ def _require_appointment_source(at: str | None, source: str | None) -> None:
         raise ProvenanceError("--at requires explicit --source")
 
 
+def _restart_caller(
+    agent_id: int,
+    *,
+    source: str | None,
+    caller_agent_id: str | None,
+    at: str | None,
+    at_turn_end: bool,
+    scheduled_attempt: bool,
+) -> dict[str, object]:
+    own_source = f"agent:{agent_id}"
+    if source is None and caller_agent_id == str(agent_id) and not scheduled_attempt:
+        source = own_source
+    own_restart = source == own_source and not scheduled_attempt
+    if at is not None and (at_turn_end or own_restart):
+        raise ProvenanceError("--at cannot be combined with a turn-end self restart")
+    if at_turn_end and not own_restart:
+        raise ProvenanceError(
+            f"--at-turn-end requires --source {own_source} and an immediate request"
+        )
+    _require_appointment_source(at, source)
+    caller: dict[str, object] = {**_explicit_caller(source)}
+    if own_restart:
+        caller["at_turn_end"] = True
+    return caller
+
+
+def _report_restart(resp: httpx.Response, agent_id: int, *, scheduled: bool, deferred: bool) -> int:
+    if resp.is_client_error:
+        try:
+            detail = response_object(resp).get("detail")
+        except ValueError:
+            detail = None
+        print(
+            f"agent {agent_id} restart refused ({resp.status_code}): "
+            f"{detail or resp.reason_phrase}",
+            file=sys.stderr,
+        )
+        return 1
+    resp.raise_for_status()
+    if scheduled:
+        answer = response_object(resp)
+        print(
+            f"schedule_id={answer['schedule_id']} run_at={answer['run_at']}; "
+            f"cancel: meiva schedules cancel {answer['schedule_id']}"
+        )
+        return 0
+
+    status = response_object(resp).get("status")
+    suffix = " (applies after the current turn ends)" if deferred and status == "enqueued" else ""
+    print(f"  ✓ agent {agent_id} restart: {status}{suffix}")
+    return 0
+
+
 def cmd_agents_restart(
     access: GatewayAccess,
     agent_id: int,
@@ -417,15 +470,24 @@ def cmd_agents_restart(
     message: str | None = None,
     at: str | None = None,
     scheduled_attempt: bool = False,
+    at_turn_end: bool = False,
+    caller_agent_id: str | None = None,
 ) -> int:
-    _require_appointment_source(at, source)
+    caller = _restart_caller(
+        agent_id,
+        source=source,
+        caller_agent_id=caller_agent_id,
+        at=at,
+        at_turn_end=at_turn_end,
+        scheduled_attempt=scheduled_attempt,
+    )
     if not message or not message.strip():
         print("restart requires a non-blank --message", file=sys.stderr)
         return 1
     url = _api(
         access, f"agents/{agent_id}/restart" + ("/scheduled-attempt" if scheduled_attempt else "")
     )
-    payload: dict[str, object] = {**_explicit_caller(source), "message": message}
+    payload = {**caller, "message": message}
     if config_json is not None:
         try:
             config_overlay = loads(config_json)
@@ -439,32 +501,13 @@ def cmd_agents_restart(
     resp = http_dial.post(
         url,
         params={"at": at} if at is not None else None,
-        json=payload or None,
+        json=payload,
         timeout=_TIMEOUT_S,
         headers=gateway_auth_headers(access),
     )
-    if resp.is_client_error:
-        try:
-            detail = response_object(resp).get("detail")
-        except ValueError:
-            detail = None
-        print(
-            f"agent {agent_id} restart refused ({resp.status_code}): "
-            f"{detail or resp.reason_phrase}",
-            file=sys.stderr,
-        )
-        return 1
-    resp.raise_for_status()
-    if at is not None:
-        answer = response_object(resp)
-        print(
-            f"schedule_id={answer['schedule_id']} run_at={answer['run_at']}; "
-            f"cancel: meiva schedules cancel {answer['schedule_id']}"
-        )
-        return 0
-
-    print(f"  ✓ agent {agent_id} restart: {response_object(resp).get('status')}")
-    return 0
+    return _report_restart(
+        resp, agent_id, scheduled=at is not None, deferred="at_turn_end" in caller
+    )
 
 
 # meiva:note

@@ -247,7 +247,7 @@ installed ─enable─▶ enabled ─(activate)─▶ ready ─▶ (running, fai
 
 ### Reload boundary — no in-process hot reload (user ruling 2026-08-13 13:18)
 
-**The reload boundary is the agent process's `self.restart`.** There is no
+**The reload boundary is an agent restart.** There is no
 in-process hot-reload requirement; a process restart is the natural backstop
 that guarantees a clean state. `dispose` therefore means *ordered cleanup at
 restart / uninstall / disable* — never a mid-flight in-process swap of a live
@@ -356,7 +356,7 @@ machine satisfying it.
 3. **`reusable` multi-instance / fork trees** — Meiva plugins are per-machine
    singletons; per-agent parameterization already exists (config overlay /
    birth config).
-4. **In-process HMR** — the reload boundary is `self.restart` (user ruling
+4. **In-process HMR** — the reload boundary is an agent restart (user ruling
    2026-08-13 13:18); hot reload is complexity for a boundary that does not
    exist.
 
@@ -394,7 +394,7 @@ machine satisfying it.
   = install/upgrade refused.
 - **`failed` recovery**: `failed` → dispose; next load retries; manual
   re-enable; no auto-resurrection loop (2026-08-13).
-- **Reload boundary**: agent process `self.restart`; no in-process hot reload
+- **Reload boundary**: an agent restart; no in-process hot reload
   (2026-08-13 13:18). Dispose = ordered cleanup at restart/uninstall/disable.
 - **Schedule**: S0–S2 land before the open-source release (2026-08-13 13:15);
   S3–S5 after it, synchronized with #1212 Steps 3–5.

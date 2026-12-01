@@ -1,9 +1,7 @@
 # meiva:note
-# What `meiva.self` decides before it acts, over values its facade read: whether the harness the
-# process runs under may take a lifecycle action, whether the caller is a controller attached
-# through a lease, the overlay a restart stores and the receipt of a withdrawn model it rewrote,
-# and the texts of a compaction. The facade (`meiva/self/__init__.py`) reads the bound context, the
-# database row and the installation, runs the SQL `plans.py` returns and publishes the wake; these
+# What `meiva.self` decides before it acts, over values its facade read: whether the harness may take a lifecycle
+# action and what a compaction reports. The facade (`meiva/self/__init__.py`) reads the bound context, the
+# database row, runs the SQL `plans.py` returns and publishes the wake; these
 # functions only choose.
 # meiva:link meiva/self/README.md
 
@@ -11,14 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 
-from pydantic import BaseModel
-
-from base.agents.context.identity import AgentIdentity
-from base.lm.catalog import ModelCatalog
-from base.lm.registry import normalize_overlay_llm_model
-from base.packages.plugins.config_registration import validate_config_overlay
 from meiva.sdk_surface.pure.caller.identity_plan import native_harness_refusal
 
 
@@ -34,7 +25,7 @@ class HarnessFacts:
 
 
 # meiva:note
-# The refusal an external harness earns for `action` (restart, compact and attach belong to the
+# The refusal an external harness earns for `action` (compact and attach belong to the
 # native harness), checked first on the context's harness, then on the attached capture's, which
 # is "external" when its registration names none. None when the action may go ahead.
 def harness_refusal(action: str, facts: HarnessFacts) -> str | None:
@@ -51,43 +42,6 @@ def stored_harness_refusal(action: str, row: tuple[object, ...] | None) -> str |
     if row is None:
         return None
     return native_harness_refusal(str(row[0]), action)
-
-
-# meiva:note
-# Whether the caller is a controller attached through an external lease that owns the loop: it
-# borrows the agent identity and needs no identity check.
-def is_attached_controller(identity: AgentIdentity | None) -> bool:
-    return identity is not None and identity.owns_loop and identity.lease is not None
-
-
-# meiva:note
-# The overlay a restart stores: the caller's overlay validated against the installed plugin
-# configs and the catalog's models, a copy of which has a withdrawn `llm_model` replaced by its
-# registered fallback. `receipt` is (requested, resolved) when it did, so the shell can log it.
-@dataclass(frozen=True, slots=True)
-class StoredOverlay:
-    overlay: Mapping[str, object]
-    receipt: tuple[str, str] | None
-
-
-def restart_overlay(
-    config_overlay: dict[str, object],
-    *,
-    configs: Mapping[str, BaseModel] | None,
-    catalog: ModelCatalog,
-    home: Path,
-) -> StoredOverlay:
-    validate_config_overlay(
-        config_overlay,
-        configs,
-        models=catalog.models,
-        decision_models=catalog.decision_models,
-        prices=catalog.prices,
-        home=home,
-    )
-    stored = dict(config_overlay)
-    receipt = normalize_overlay_llm_model(stored, models=catalog.models)
-    return StoredOverlay(stored, receipt)
 
 
 # meiva:note

@@ -10,14 +10,12 @@ Agents move between working and idle. Report results and end the turn when work 
 
 ### Lifecycle
 - `spawn(prompt=None, fork_from=None, machine=None, config_overlay=None, label=None, display_to_user=False) → int` — start a new agent, returns agent ID, non-blocking. `prompt` is the first message (should be self-contained); `fork_from` copies the parent agent's conversation state as of the call — a fork taken while that agent is inside a tool call carries the call without its result, and the new agent sees it as already interrupted rather than still running; `machine` defaults to self. `config_overlay` carries per-agent config fields; keys it does not name follow the cluster default. Its `harness` key selects the initial runtime loop ([Harness](harness.md)), the same key `restart` uses to switch it. `config_overlay={"eval_isolation": true}` starts an eval-isolated agent; `eval_network_allowlist` can explicitly retain `web` or `understand`, while `mcps` and `ui` have no allowlist. Identity-class config you do NOT name (model, reasoning effort, skill set, prompt shaping) is resolved from the cluster default at spawn and frozen onto the new agent for its life — a later default change never re-brains it. `label` sets the new agent's role name, which peers and the fleet view show. Use `display_to_user=True` to show a new agent in the sidebar.
-- `restart(agent_id, message, *, config_overlay=None) → RestartResult` — agent restarts as a fresh process with the same ID after completing the current turn (or interrupting after grace if in flight); non-empty `message` is required explaining why or who requested the restart. Supports switching harness via `config_overlay={"harness": "..."}` when the agent is idle (an agent switches itself, while running, with `meiva.self.restart`).
 - `interrupt(agent_id, message) → InterruptResult` — interrupt the agent's running turn and tell it why: it is told its turn was interrupted by you, then receives the required `message` as a chat from you. Returns
   `interrupted` when a turn was running or `not_running` when there was none (the message is delivered either way). Use it to make an agent that is busy in a long command read your message now; background work is not stopped.
 - `compact(agent_id)` — queue a compaction of the agent's history for its next turn; returns once the request is durable.
 
 ### Visibility
 
-- `hide(agent_id)` and `unhide(agent_id)` update `display_to_user` independently of work status.
   Human contact may make the agent visible again.
 - Operators reclaim resources with `meiva agents release <id> [--hide]`. The agent keeps its conversation and workspace.
 
@@ -27,7 +25,7 @@ Agents move between working and idle. Report results and end the turn when work 
 - `get_last_message(agent_id) → str | None` — read the last AI message text from the agent (None if none).
 
 ### Discovery
-- `list_agents(*, scope="live", query="", before_id=None, limit=100) → AgentDirectoryPage` — read one newest-first page, at most 200 rows; search by label substring or exact ID. `live` includes all nonterminated states; `terminated` and `all` make history explicit. Continue with `next_cursor` and the same filters; no implicit traversal.
+- `list_agents(*, display_to_user=None, query="", before_id=None, limit=100) → AgentDirectoryPage` — read one newest-first page, at most 200 rows; search by label substring or exact ID. `display_to_user=True` returns visible agents, `False` returns hidden agents, and `None` returns both. Continue with `next_cursor` and the same filters; no implicit traversal.
 - `get_status(agent_id) → AgentStatus` — current status read directly by ID, independent of directory pages.
 - `list_machines() → list[Machine]` — list all machines and their alive status.
 - `harness_availability() → list[HarnessAvailability]` — which harnesses this machine can run ([Harness](harness.md)).
@@ -61,3 +59,6 @@ The runtime assigns each creation or fork an operation UID and reuses it when re
 tool call settles in the child: [Fork copy boundary](fork-copy-boundary.md).
 
 Launch recovery for an accepted agent is handled by the [gateway](../../../gateway/agents/docs/launch-retry.md).
+
+Manage restarts and sidebar visibility from the CLI with `meiva agents restart`,
+`meiva agents hide`, and `meiva agents unhide`.

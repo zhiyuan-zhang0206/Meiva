@@ -16,12 +16,10 @@
 import json
 from typing import Any
 
-import httpx
 import pytest
 
 import meiva
 from base.agents.context import MeivaContext
-from meiva.gateway_client import use_client
 from meiva.sdk_surface import agent_identity
 from meiva.tests.bootstrap.probe_runner import run_probe
 from meiva.tests.fixtures.pin_agent import pin_agent
@@ -144,30 +142,10 @@ def test_require_actor_raises_with_no_identity() -> None:
         agent_identity.require_actor()
 
 
-def test_restart_default_source_requires_identity_before_http() -> None:
-    pin_agent(None)
-
-    def forbidden(request: httpx.Request) -> httpx.Response:
-        raise AssertionError("missing provenance cannot reach HTTP")
-
-    with (
-        httpx.Client(base_url="http://gateway", transport=httpx.MockTransport(forbidden)) as http,
-        use_client(http),
-        pytest.raises(RuntimeError, match="no established actor or agent identity"),
-    ):
-        meiva.agents.restart(7, "restart reason")
-
-
-@pytest.mark.parametrize("action", ["compact", "restart"])
-def test_lifecycle_self_actions_refuse_from_launched_script(db_url: str, action: str) -> None:
+def test_compact_refuses_from_launched_script(db_url: str) -> None:
     pin_agent(1, owns_loop=False)
-
-    invoke = {
-        "compact": lambda: meiva.self.compact("summary"),
-        "restart": lambda: meiva.self.restart("summary"),
-    }[action]
     with pytest.raises(RuntimeError, match="can only be called from inside an agent process"):
-        invoke()
+        meiva.self.compact("summary")
 
 
 @pytest.mark.parametrize("action", ["attach", "compact"])

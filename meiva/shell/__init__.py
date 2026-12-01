@@ -1,7 +1,7 @@
 """Shell operations: one-shot run, background run with completion notice,
 and persistent sessions."""
 
-__all_for_meiva__ = ["SessionHandle", "run", "run_background", "sessions"]
+__all_for_meiva__ = ["run", "run_background", "sessions"]
 
 import os
 import subprocess
@@ -13,7 +13,6 @@ from meiva.sdk_surface.validation import coerce_str, coerce_typed
 
 from . import background, background_plan, log_ring
 from . import sessions as sessions
-from .handle import SessionHandle as SessionHandle
 from .session_plan import MAX_SYSTEM_TTL_SECONDS as MAX_SYSTEM_TTL_SECONDS
 
 
@@ -118,8 +117,8 @@ def run_background(
     keep: bool = False,
     ttl: float,
     notify: str | None = None,
-) -> SessionHandle:
-    """You get a message when it finishes — no polling.
+) -> tuple[int, str]:
+    """Start a command and return `(session_id, output_path)` immediately.
 
     `cmd` is a single line (join steps with `;` / `&&`, or run a script file); `name` is a
     lowercase slug like `"build"`; `cwd` defaults to

@@ -121,7 +121,8 @@ See [External before-turn preparation](../../../../agent/preparation/external/RE
 **There is no capability gate.** A stored declaration is a record, not a check
 (user ruling, 2026-10-19), so an attached harness agent has the same rights as a
 native one. Native-loop self-calls (`compact`, `attach`) are refused for an
-external harness. `meiva.self.restart` operates on the attached identity. The request is
+external harness. Run `meiva agents restart <id> --source agent:<id> --at-turn-end --message <reason>`
+with the attached agent ID. The request is
 recorded through the gateway and applied
 by the host when the turn ends, and returns a receipt instead of ending the process
 ([decision](../../../../docs/decisions/agents/graph/2026-11-11-self-restart-at-turn-end.md)).

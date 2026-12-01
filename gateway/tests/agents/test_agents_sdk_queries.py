@@ -193,20 +193,20 @@ class TestListAgents:
         ):
             assert (
                 gateway_client.list_agents(
-                    scope="terminated", query="research", before_id=42, limit=5
+                    display_to_user=False, query="research", before_id=42, limit=5
                 )
                 == page
             )
         [request] = calls
         assert (request.method, request.url.path) == ("GET", "/api/agents")
         assert dict(request.url.params) == {
-            "scope": "terminated",
+            "display_to_user": "false",
             "query": "research",
             "before_id": "42",
             "limit": "5",
         }
 
-    def test_default_scope_includes_legacy_rows_as_idling(
+    def test_unfiltered_directory_includes_legacy_rows_as_idling(
         self,
         db_conn: psycopg.Connection,
         *,
@@ -236,44 +236,6 @@ class TestListAgents:
         ]
         assert page.next_cursor is None
 
-    def test_terminated_pages_preserve_cursor_and_search(
-        self,
-        db_conn: psycopg.Connection,
-        *,
-        config_authority: ConfigAuthority,
-        database_gate: ProcessDbGate,
-        machine_identity: MachineIdentityReader,
-    ) -> None:
-        ids = [
-            spawn_agent(
-                config_authority=config_authority,
-                database_gate=database_gate,
-                local_machine=machine_identity,
-            )
-            for _ in range(5)
-        ]
-        for agent_id in ids:
-            db_conn.execute(
-                "UPDATE agents_meta SET status = 'terminated' WHERE id = %s", (agent_id,)
-            )
-            db_conn.execute(
-                "UPDATE agents SET label = %s WHERE id = %s", ("archived worker", agent_id)
-            )
-        db_conn.execute("UPDATE agents SET label = 'unrelated' WHERE id = %s", (ids[2],))
-        db_conn.commit()
-
-        first = meiva.agents.list_agents(scope="terminated", query="archived", limit=2)
-        assert [row.agent_id for row in first.agents] == [ids[4], ids[3]]
-        assert first.next_cursor == ids[3]
-        second = meiva.agents.list_agents(
-            scope="terminated",
-            query="archived",
-            before_id=first.next_cursor,
-            limit=2,
-        )
-        assert [row.agent_id for row in second.agents] == [ids[1], ids[0]]
-        assert second.next_cursor is None
-
     def test_empty_page_has_no_cursor(self, db_conn: psycopg.Connection) -> None:
         page = meiva.agents.list_agents()
         assert page.agents == []
@@ -282,7 +244,6 @@ class TestListAgents:
     @pytest.mark.parametrize(
         "kwargs",
         [
-            {"scope": "active"},
             {"limit": 0},
             {"limit": 201},
             {"before_id": 0},

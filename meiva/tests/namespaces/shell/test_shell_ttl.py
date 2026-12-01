@@ -86,12 +86,12 @@ def test_create_session_requires_ttl() -> None:
 
 
 def test_run_background_tracks_explicit_ttl(db_conn: psycopg.Connection, _agent_row: int) -> None:
-    handle = meiva.shell.run_background("sleep 60", name="test-bg-ttl", keep=True, ttl=120)
+    session_id, _ = meiva.shell.run_background("sleep 60", name="test-bg-ttl", keep=True, ttl=120)
     try:
-        assert _deadline(db_conn, _agent_row, handle.session_id) is not None
+        assert _deadline(db_conn, _agent_row, session_id) is not None
     finally:
         with contextlib.suppress(ValueError, RuntimeError):
-            meiva.shell.sessions.kill(handle.session_id)
+            meiva.shell.sessions.kill(session_id)
 
 
 @pytest.mark.parametrize("ttl", [0.0, -1.0, float("inf"), float("nan"), 86400.1, 1e9])
@@ -183,20 +183,20 @@ def test_renew_rejects_unknown_session() -> None:
 
 
 def test_renew_accepts_background_session(db_conn: psycopg.Connection, _agent_row: int) -> None:
-    wid = meiva.shell.run_background("sleep 60", ttl=30, name="test-renew-background")
+    session_id, _ = meiva.shell.run_background("sleep 60", ttl=30, name="test-renew-background")
     try:
         before = datetime.now(UTC)
-        new_deadline = meiva.shell.sessions.renew(wid, ttl=120)
+        new_deadline = meiva.shell.sessions.renew(session_id, ttl=120)
         assert (
             before + timedelta(seconds=119)
             <= new_deadline
             <= datetime.now(UTC) + timedelta(seconds=121)
         )
-        renewals, _ = _facts(db_conn, _agent_row, wid.session_id)
+        renewals, _ = _facts(db_conn, _agent_row, session_id)
         assert renewals == 1
     finally:
         with contextlib.suppress(ValueError, RuntimeError):
-            meiva.shell.sessions.kill(wid)
+            meiva.shell.sessions.kill(session_id)
 
 
 def test_renew_rejects_expired_row(db_conn: psycopg.Connection, _agent_row: int) -> None:

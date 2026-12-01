@@ -19,20 +19,18 @@ own an independent identity or borrow and restore the prior context's exact one.
 ### Lifecycle
 - `attach(path, label=None)` — Look at any local media file yourself (user uploads, screenshots, downloaded or generated images — not only files generated this turn). The file is read when the current `execute_code` call finishes and the media message is appended right after its result, so the model sees it on its next step in the same turn ([Tool Execution — Fault-Isolated Code Execution](../../agent/graph/exec/docs/exec.md)); it stays in the conversation. The choice against [`meiva.understand`](../understand/README.md): attach puts the pixels in the agent's own context (it sees them, they keep costing context); `understand` has a separate model answer in text and keeps the context small. Gated by the model's media capability (ruling 2026-08-28): a text-only model has no attach contract at all (SDK docs omit the member, the call raises), and a file whose modality the model's attach set excludes is rejected at registration with the allowed set — never a silent text-note delivery. Limits are 20 MiB per file, 8 files, and 48 MiB per turn. Native harness only: an external harness agent has the CLI's own read tools, so its help omits the member and the call raises, naming them.
 - `compact(summary) → NoReturn` — Replace entire conversation history with summary, irreversible. First write durable state to MEMORY.md + shared memory pool, then write summary (first person, covering Requests/Progress/In flight/Dead ends/Pitfalls/Verbatim tail).
-- `restart(message, *, config_overlay=None) → str` — Restart under the same identity. Non-blank `message` is required explaining the restart intent. `config_overlay` merges into persistent settings (model/effort edits) and its `harness` key switches the runtime. A native agent that stays native replaces its process now (the call never returns): model/effort edits validate against the final stored overlay and birth configuration under a row lock, and configuration and the restart inbound commit together; an invalid pair changes neither. Every other restart (an external harness, or any change of harness) is validated by the gateway, recorded as a pending command and applied by the host when the current turn ends ([decision](../../docs/decisions/agents/graph/2026-11-11-self-restart-at-turn-end.md)): a native agent that asked for it ends its execution, an external harness gets the receipt as the result and ends its own turn. A second request while one waits raises.
+Restart with `meiva agents restart <id> --message <reason>`. For your own agent,
+pass `--source agent:<id> --at-turn-end`. The gateway validates and queues the request.
+End the turn after the CLI confirms acceptance. Use `--config` with a JSON object to
+update the agent's settings. When switching harnesses, put your handoff in the
+message or point to a handoff file.
 
 ## Implementation
-`meiva/self/__init__.py` is a `none` shell: each lifecycle entry reads the process once (identity,
-settings, the bound context, the database row) and runs what the strict modules return.
-`meiva/self/lifecycle_plans.py` decides whether the harness may take the action (`harness_refusal`,
-`stored_harness_refusal`, for `attach` and `compact`), whether the caller is an attached controller,
-the overlay a restart stores with the receipt of a withdrawn model, and the texts of a compaction;
-`meiva/self/restart_plans.py` decides where a restart goes (now, or at the turn boundary through the
-gateway) and what it tells the caller; `meiva/self/plans.py` returns
-the rows: `restart_statements`, `compact_statement`,
-`heartbeat_pause_statements` and the limit check `pause_duration`. `meiva/self/wake.py` then
-publishes the wake on the agent's inbound channel from the redis handle, the agent id and the
-configured events channel it is given.
+
+The self SDK reads identity and settings from its bound context. Compaction uses
+`meiva/self/lifecycle_plans.py` for harness checks and notice text,
+`meiva/self/plans.py` for its inbound row, and `meiva/self/wake.py` to publish
+the wake on the agent's inbound channel.
 
 ## Role label
 

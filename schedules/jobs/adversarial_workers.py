@@ -87,12 +87,12 @@ def sweep_leftover_workers(current: frozenset[int]) -> None:
     for label in (PROBE_LABEL, COLLEAGUE_LABEL):
         listed = tuple(
             ListedAgent(row.agent_id, row.label)
-            for row in iter_agents(scope="live", query=label)
+            for row in iter_agents(query=label)
             if row.status is AgentStatus.RUNNING
         )
         interrupt_running(leftover_workers(label, listed, current))
 
 
 def child_spawners_of(worker_ids: Iterable[int]) -> tuple[str, ...]:
-    spawners = (row.spawner for row in iter_agents(scope="all", limit=200))
+    spawners = (row.spawner for row in iter_agents(limit=200))
     return child_spawners(spawners, worker_ids)

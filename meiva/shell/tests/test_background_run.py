@@ -15,7 +15,6 @@ import pytest
 from meiva.shell import background, log_ring
 from meiva.shell.background import BackgroundRun, BackgroundSite
 from meiva.shell.background_plan import EXIT_TAIL_BYTES, Notice, NotifyPolicy, notified_line
-from meiva.shell.handle import SessionHandle
 from meiva.shell.session_env import SessionHost
 from meiva.shell.sessions import ShellSessions
 
@@ -45,7 +44,7 @@ def _start(
     name: str = "test-bg",
     keep: bool = False,
     notify: NotifyPolicy | None = None,
-) -> SessionHandle:
+) -> tuple[int, str]:
     site = BackgroundSite(
         agent_id=shell.agent_id,
         cli=cli,
@@ -71,18 +70,20 @@ def _poll_log(path: Path, ready: Callable[[str], bool], seconds: float = 5.0) ->
         time.sleep(0.05)
 
 
-def _closed(shell: ShellSessions, handle: SessionHandle) -> bool:
-    return handle.session_id not in shell.list()
+def _closed(shell: ShellSessions, session_id: int) -> bool:
+    return session_id not in shell.list()
 
 
-def _assert_completion_notice_argv(argv: list[str], handle: SessionHandle, agent_id: int) -> None:
+def _assert_completion_notice_argv(
+    argv: list[str], session_id: int, output_path: str, agent_id: int
+) -> None:
     assert argv[0] == "agents"
     assert argv[1] == "send"
     assert argv[2] == str(agent_id)
     assert "finished" in argv[3]
     assert "exited with code" not in argv[3]
-    assert f"shell:{handle.session_id}" in argv
-    assert handle.output_path in argv
+    assert f"shell:{session_id}" in argv
+    assert output_path in argv
     assert "--completion" in argv
 
 
@@ -93,17 +94,21 @@ def test_a_run_logs_notifies_and_closes_its_session(
     argv_file = tmp_path / "argv.txt"
     cli = _recording_cli(tmp_path, argv_file)
 
-    handle = _start(live_shell, live_host, "echo hello-bg; exit 3", cwd=tmp_path, cli=cli)
+    session_id, output_path = _start(
+        live_shell, live_host, "echo hello-bg; exit 3", cwd=tmp_path, cli=cli
+    )
 
     _poll_until(argv_file.exists, 15)
     assert argv_file.exists(), "completion notice never fired"
-    log = _poll_log(Path(handle.output_path), lambda text: "[exit 3]" in text)
+    log = _poll_log(Path(output_path), lambda text: "[exit 3]" in text)
     assert "hello-bg" in log, log
     assert log.strip().endswith("[exit 3]"), log
-    _assert_completion_notice_argv(argv_file.read_text().splitlines(), handle, live_shell.agent_id)
-    _poll_until(lambda: _closed(live_shell, handle), 10)
-    assert _closed(live_shell, handle)
-    assert not Path(handle.output_path).with_suffix(".sh").exists()
+    _assert_completion_notice_argv(
+        argv_file.read_text().splitlines(), session_id, output_path, live_shell.agent_id
+    )
+    _poll_until(lambda: _closed(live_shell, session_id), 10)
+    assert _closed(live_shell, session_id)
+    assert not Path(output_path).with_suffix(".sh").exists()
 
 
 @pytest.mark.flaky
@@ -113,7 +118,7 @@ def test_a_grandchild_holding_stdout_does_not_postpone_the_notice(
     argv_file = tmp_path / "argv.txt"
     cli = _recording_cli(tmp_path, argv_file)
 
-    held = _start(
+    held_id, held_path = _start(
         live_shell,
         live_host,
         "( bash -c 'echo started; sleep 20 &' )",
@@ -125,11 +130,11 @@ def test_a_grandchild_holding_stdout_does_not_postpone_the_notice(
     try:
         _poll_until(argv_file.exists, 10)
         assert argv_file.exists(), "notice waited for the grandchild holding stdout"
-        held_log = _poll_log(Path(held.output_path), lambda text: "started" in text)
+        held_log = _poll_log(Path(held_path), lambda text: "started" in text)
         assert "started" in held_log, held_log
     finally:
         with contextlib.suppress(Exception):
-            live_shell.kill(held.session_id)
+            live_shell.kill(held_id)
 
 
 @pytest.mark.flaky
@@ -139,7 +144,7 @@ def test_a_killed_command_still_sends_a_notice_without_a_status(
     argv_file = tmp_path / "argv.txt"
     cli = _recording_cli(tmp_path, argv_file)
 
-    handle = _start(
+    session_id, _ = _start(
         live_shell,
         live_host,
         "( bash -c 'kill -KILL $$' )",
@@ -152,8 +157,8 @@ def test_a_killed_command_still_sends_a_notice_without_a_status(
     _poll_until(argv_file.exists, 15)
     assert argv_file.exists(), "completion notice never fired"
     assert "exited with code" not in argv_file.read_text()
-    _poll_until(lambda: _closed(live_shell, handle), 10)
-    assert _closed(live_shell, handle)
+    _poll_until(lambda: _closed(live_shell, session_id), 10)
+    assert _closed(live_shell, session_id)
 
 
 @pytest.mark.flaky
@@ -162,7 +167,7 @@ def test_a_failed_notice_still_closes_the_session(
 ) -> None:
     # meiva:note
     # Bug B regression (Task #1115): a failed command must close the session even when the completion notice cannot be delivered. A shell that outlives its command is a live session nobody intended to keep. The CLI exits 1: under the old `&& exit` the close was gated on delivery; with the unconditional `; exit $_ec` the session must end regardless.
-    handle = _start(
+    session_id, _ = _start(
         live_shell,
         live_host,
         "false",
@@ -171,8 +176,8 @@ def test_a_failed_notice_still_closes_the_session(
         name="test-bg-fail",
     )
 
-    _poll_until(lambda: _closed(live_shell, handle), 15)
-    assert _closed(live_shell, handle)
+    _poll_until(lambda: _closed(live_shell, session_id), 15)
+    assert _closed(live_shell, session_id)
 
 
 @pytest.mark.flaky
@@ -182,16 +187,16 @@ def test_a_kept_session_survives_its_command(
     argv_file = tmp_path / "argv.txt"
     cli = _recording_cli(tmp_path, argv_file)
 
-    handle = _start(
+    session_id, _ = _start(
         live_shell, live_host, "echo done", cwd=tmp_path, cli=cli, name="test-keep", keep=True
     )
     try:
         _poll_until(argv_file.exists, 15)
         assert argv_file.exists(), "completion notice never fired"
         time.sleep(0.5)
-        assert handle.session_id in live_shell.list()
+        assert session_id in live_shell.list()
     finally:
-        live_shell.kill(handle.session_id)
+        live_shell.kill(session_id)
 
 
 def test_long_paths_survive_shell_startup(
@@ -203,7 +208,7 @@ def test_long_paths_survive_shell_startup(
     argv_file = long_dir / "argv.txt"
     cli = _recording_cli(long_dir, argv_file)
 
-    handle = _start(
+    session_id, output_path = _start(
         live_shell,
         live_host,
         "echo long-bg; exit 3",
@@ -214,13 +219,15 @@ def test_long_paths_survive_shell_startup(
     )
 
     _poll_until(argv_file.exists, 15)
-    assert argv_file.exists(), live_shell.capture(handle.session_id, 30, scrollback=True)
-    _assert_completion_notice_argv(argv_file.read_text().splitlines(), handle, live_shell.agent_id)
-    log = _poll_log(Path(handle.output_path), lambda text: text.strip().endswith("[exit 3]"))
+    assert argv_file.exists(), live_shell.capture(session_id, 30, scrollback=True)
+    _assert_completion_notice_argv(
+        argv_file.read_text().splitlines(), session_id, output_path, live_shell.agent_id
+    )
+    log = _poll_log(Path(output_path), lambda text: text.strip().endswith("[exit 3]"))
     assert log.strip() == "long-bg\n[exit 3]", log
-    _poll_until(lambda: _closed(live_shell, handle), 10)
-    assert _closed(live_shell, handle)
-    assert not Path(handle.output_path).with_suffix(".sh").exists()
+    _poll_until(lambda: _closed(live_shell, session_id), 10)
+    assert _closed(live_shell, session_id)
+    assert not Path(output_path).with_suffix(".sh").exists()
 
 
 def test_a_launch_file_that_cannot_be_written_leaves_no_session(
@@ -257,15 +264,15 @@ def test_a_second_run_gets_the_next_session_id(
 ) -> None:
     cli = _failing_cli(tmp_path)
 
-    first = _start(
+    first_id, _ = _start(
         live_shell, live_host, "sleep 30", cwd=tmp_path, cli=cli, name="first", keep=True
     )
-    second = _start(
+    second_id, second_path = _start(
         live_shell, live_host, "sleep 30", cwd=tmp_path, cli=cli, name="second", keep=True
     )
 
-    assert (first.session_id, second.session_id) == (0, 1)
-    assert Path(second.output_path) == tmp_path / ".shell_logs" / "1_second.log"
+    assert (first_id, second_id) == (0, 1)
+    assert Path(second_path) == tmp_path / ".shell_logs" / "1_second.log"
     assert live_shell.list() == {0: "first", 1: "second"}
 
 

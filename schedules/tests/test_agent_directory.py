@@ -232,13 +232,13 @@ def test_a_failed_notification_is_named_and_raised(
     assert "probe-schedule could not notify the P0 lead" in capsys.readouterr().out
 
 
-def test_every_agent_of_a_scope_is_read_across_pages(sdk_environment: MeivaContext) -> None:
+def test_every_agent_is_read_across_pages(sdk_environment: MeivaContext) -> None:
     pages = (
         DirectoryPage("", None, (AgentRowSpec(300, "a"), AgentRowSpec(250, None)), 250),
         DirectoryPage("", 250, (AgentRowSpec(200, "b"),), None),
     )
     with serve_gateway(pages) as gateway, gateway.client() as client, use_client(client):
-        ids = [row.agent_id for row in iter_agents(scope="all", limit=2)]
+        ids = [row.agent_id for row in iter_agents(limit=2)]
 
     assert ids == [300, 250, 200]
     assert gateway.directory_cursors() == [None, "250"]

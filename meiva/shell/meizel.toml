@@ -3,15 +3,14 @@ exports = ["background.py", "completion_recovery.py", "session_env.py", "session
 [uses]
 "background_plan.py" = ["completion_plan.py"]
 "completion_recovery.py" = ["completion_plan.py"]
-"__init__.py" = ["background.py", "background_plan.py", "handle.py", "log_ring.py", "session_plan.py", "sessions.py"]
-"background.py" = ["background_plan.py", "handle.py", "log_ring.py", "session_env.py", "sessions.py"]
-"sessions.py" = ["handle.py", "session_env.py", "session_plan.py", "ttl_store.py"]
-"tests" = ["completion_plan.py", "completion_recovery.py", "background.py", "background_plan.py", "handle.py", "log_ring.py", "session_env.py", "session_plan.py", "sessions.py", "ttl_store.py"]
+"__init__.py" = ["background.py", "background_plan.py", "log_ring.py", "session_plan.py", "sessions.py"]
+"background.py" = ["background_plan.py", "log_ring.py", "session_env.py", "sessions.py"]
+"sessions.py" = ["session_env.py", "session_plan.py", "ttl_store.py"]
+"tests" = ["completion_plan.py", "completion_recovery.py", "background.py", "background_plan.py", "log_ring.py", "session_env.py", "session_plan.py", "sessions.py", "ttl_store.py"]
 
 [purity]
 "completion_plan.py" = "strict"
 "background_plan.py" = "strict"
-"handle.py" = "strict"
 "log_ring.py" = "strict"
 "session_env.py" = "strict"
 "session_plan.py" = "strict"

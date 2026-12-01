@@ -102,7 +102,7 @@ below apply only when you choose this pattern.
    watcher = watcher.replace("TARGET_AGENT_ID = 0", f"TARGET_AGENT_ID = {target_id}")
    watcher_path = Path(f"goal-idle-{target_id}.py").resolve()
    meiva.files.write(str(watcher_path), watcher)
-   watcher_session_id = meiva.shell.run_background(
+   watcher_session_id, _ = meiva.shell.run_background(
        shlex.join([sys.executable, str(watcher_path)]), ttl=21600, name="goal-idle"
    )
    ```
@@ -169,7 +169,7 @@ below apply only when you choose this pattern.
      watcher = watcher.replace("TARGET_AGENT_ID = 0", f"TARGET_AGENT_ID = {target_id}")
      watcher_path = Path(f"goal-idle-{target_id}.py").resolve()
      meiva.files.write(str(watcher_path), watcher)
-     watcher_session_id = meiva.shell.run_background(
+     watcher_session_id, _ = meiva.shell.run_background(
          shlex.join([sys.executable, str(watcher_path)]), ttl=21600, name="goal-idle"
      )
      ```
