@@ -388,23 +388,6 @@ class AgentPromptSettings(EnvSettings):
         },
     )
 
-    prompt_outcome_reporting_enabled: bool | None = Field(
-        title="Include honest reporting guidance",
-        default=None,
-        alias="MEIVA_SYSTEM_PROMPT_REPORTING",
-        description=(
-            "Inject a 'Reporting honestly' section: state outcomes as they are, "
-            "don't round a partial result up to success. Unset resolves the "
-            "per-model default (shared floor: on)."
-        ),
-        json_schema_extra={
-            "restart_required": "agent",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
     prompt_action_caution_enabled: bool | None = Field(
         title="Include guidance for consequential actions",
         default=None,
@@ -413,24 +396,6 @@ class AgentPromptSettings(EnvSettings):
             "Inject a 'Before irreversible or outward-facing actions' section: "
             "confirm before hard-to-reverse or outward actions, and treat sending "
             "to an external service as publishing. Unset resolves the per-model "
-            "default (shared floor: on)."
-        ),
-        json_schema_extra={
-            "restart_required": "agent",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    prompt_align_before_action_enabled: bool | None = Field(
-        title="Include guidance on aligning before action",
-        default=None,
-        alias="MEIVA_SYSTEM_PROMPT_ALIGN",
-        description=(
-            "Inject an 'Aligning before you commit to a direction' section: resolve "
-            "material outcome, cost, autonomy, and authority choices while respecting "
-            "existing consent. Unset resolves the per-model "
             "default (shared floor: on)."
         ),
         json_schema_extra={

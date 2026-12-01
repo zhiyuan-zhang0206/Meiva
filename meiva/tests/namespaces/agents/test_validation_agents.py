@@ -146,16 +146,6 @@ class TestAgentsEntries:
                 id="get_status",  # pyright: ignore[reportArgumentType]
             ),  # pyright: ignore[reportArgumentType]
             pytest.param(
-                lambda: agents.get_neighbors(("7",)),  # pyright: ignore[reportArgumentType]
-                "agent_id must be int",
-                id="get_neighbors",  # pyright: ignore[reportArgumentType]
-            ),  # pyright: ignore[reportArgumentType]
-            pytest.param(
-                lambda: agents.get_neighbors(7, depth=("1",)),  # pyright: ignore[reportArgumentType]
-                "depth must be int",
-                id="depth",  # pyright: ignore[reportArgumentType]
-            ),  # pyright: ignore[reportArgumentType]
-            pytest.param(
                 lambda: agents.send_message(("7",), "hi"),  # pyright: ignore[reportArgumentType]
                 "agent_id must be int",
                 id="send_message-id",

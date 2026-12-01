@@ -1,6 +1,6 @@
 # meiva:note
 # Gateway JSON -> SDK types: the one place that turns a reply row into an
-# `AgentRow`, `Machine` or `Neighbor`. The gateway client
+# public `AgentRow` type. The gateway client
 # answers `dict[str, object]`, so every field arrives here as `object`; these
 # readers decide what a row may contain, and a wrong-typed field raises with
 # its name instead of flowing on as a wrong-typed value.
@@ -15,12 +15,10 @@ from datetime import datetime
 from base.api_contracts.agent_contract import AgentStatus
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from meiva.agents import row_text
-from meiva.agents.contracts import Neighbor
 
 __all_for_meiva__ = [
     "AgentDirectoryPage",
     "AgentRow",
-    "neighbor_from_row",
     "object_rows",
     "row_from_dict",
 ]
@@ -111,12 +109,6 @@ def optional_integer(value: object, name: str) -> int | None:
     return integer(value, name)
 
 
-def number(value: object, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError(f"{name} must be a number, got {type(value).__name__}")
-    return float(value)
-
-
 def boolean(value: object, name: str) -> bool:
     if not isinstance(value, bool):
         raise TypeError(f"{name} must be a boolean, got {type(value).__name__}")
@@ -143,16 +135,6 @@ def object_rows(value: object, name: str) -> list[Mapping[str, object]]:
             raise TypeError(f"{name}[{index}] must be an object, got {type(row).__name__}")
         rows.append(row)
     return rows
-
-
-def neighbor_from_row(row: Mapping[str, object]) -> Neighbor:
-    return Neighbor(
-        agent_id=integer(row["agent_id"], "agent_id"),
-        label=optional_text(row.get("label"), "label"),
-        status=AgentStatus(text(row["status"], "status")),
-        depth=integer(row["depth"], "depth"),
-        score=number(row["score"], "score"),
-    )
 
 
 def row_from_dict(data: Mapping[str, object]) -> AgentRow:

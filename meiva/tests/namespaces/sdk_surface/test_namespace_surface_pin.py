@@ -20,10 +20,7 @@ _SURFACE: dict[str, list[str]] = {
         "AgentStatus",
         "Harness",
         "InterruptResult",
-        "Neighbor",
-        "get_ancestors",
         "get_last_message",
-        "get_neighbors",
         "get_status",
         "interrupt",
         "list_agents",
@@ -89,6 +86,12 @@ def test_the_agent_visible_names_of_a_core_namespace_are_pinned(namespace: str) 
         "shell": meiva.shell,
     }[namespace]
     assert agent_visible_names(module) == _SURFACE[namespace]
+
+
+def test_agent_relationship_queries_are_absent_from_sdk() -> None:
+    assert not hasattr(meiva.agents, "Neighbor")
+    assert not hasattr(meiva.agents, "get_ancestors")
+    assert not hasattr(meiva.agents, "get_neighbors")
 
 
 def test_agent_resource_release_and_legacy_controls_are_absent_from_sdk() -> None:

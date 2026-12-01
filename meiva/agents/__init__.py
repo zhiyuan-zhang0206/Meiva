@@ -31,7 +31,6 @@ from base.api_contracts.agent_contract import SpawnTargetNotAgentRunner as Spawn
 from base.host.boundary.json_values import is_object_dict
 from meiva import gateway_client
 from meiva.agents import peers, schedule_capability
-from meiva.agents.contracts import Neighbor
 from meiva.agents.gateway_rows import (
     AgentDirectoryPage as AgentDirectoryPage,
 )
@@ -39,7 +38,6 @@ from meiva.agents.gateway_rows import (
     AgentRow as AgentRow,
 )
 from meiva.agents.gateway_rows import (
-    neighbor_from_row,
     object_rows,
     optional_integer,
     row_from_dict,
@@ -53,59 +51,13 @@ __all_for_meiva__ = [
     "AgentStatus",
     "Harness",
     "InterruptResult",
-    "Neighbor",
-    "get_ancestors",
     "get_last_message",
-    "get_neighbors",
     "get_status",
     "interrupt",
     "list_agents",
     "send_message",
     "spawn",
 ]
-
-
-# meiva:note
-# Omitting depth or limit resolves the configured display defaults via config_authority();
-# triggering process_context.current_context() first ensures a cold external-harness child
-# attaches and installs its ConfigAuthority before reading those defaults.
-def get_neighbors(
-    agent_id: int, depth: int | None = None, limit: int | None = None
-) -> list[Neighbor]:
-    """Rank the agents most strongly tied to `agent_id`.
-
-    Ties form on spawn, fork, or send_message and fade with time;
-    `depth` is how many hops out to look. Omit `depth`/`limit` for the
-    configured defaults (``display.neighbors_default_depth`` /
-    ``display.neighbors_default_limit`` - 1 / 20 out of the box).
-    """
-    from meiva.sdk_surface.settings import config_authority
-
-    agent_id = coerce_typed(agent_id, "agent_id", int)
-    resolved_depth = None if depth is None else coerce_typed(depth, "depth", int)
-    resolved_limit = None if limit is None else coerce_typed(limit, "limit", int)
-    if resolved_depth is None or resolved_limit is None:
-        _ = process_context.current_context()
-    if resolved_depth is None:
-        resolved_depth = config_authority().service_field_value("neighbors_default_depth")
-    if resolved_limit is None:
-        resolved_limit = config_authority().service_field_value("neighbors_default_limit")
-    rows = object_rows(
-        gateway_client.get_neighbors(agent_id, depth=resolved_depth, limit=resolved_limit),
-        "neighbors",
-    )
-    return [neighbor_from_row(row) for row in rows]
-
-
-def get_ancestors(agent_id: int) -> list[Neighbor]:
-    """The spawn/fork chain above `agent_id`, nearest ancestor first.
-
-    Message ties never form ancestors, and an agent spawned by the user (or
-    with no recorded spawn) returns [].
-    """
-    agent_id = coerce_typed(agent_id, "agent_id", int)
-    rows = object_rows(gateway_client.get_ancestors(agent_id), "ancestors")
-    return [neighbor_from_row(row) for row in rows]
 
 
 def list_agents(
