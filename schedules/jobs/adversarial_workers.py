@@ -14,7 +14,6 @@ from datetime import datetime, timedelta
 from typing import assert_never
 
 import meiva
-from meiva.agents import AgentStatus
 from schedules.jobs.agent_directory import iter_agents
 from schedules.plans.adversarial_workers import (
     GiveUp,
@@ -43,7 +42,7 @@ BATCH_DEADLINE = timedelta(minutes=25)
 
 def _read_worker(agent_id: int) -> WorkerRead:
     status = meiva.agents.get_status(agent_id)
-    has_output = status is AgentStatus.IDLING and bool(
+    has_output = status == "idling" and bool(
         (meiva.agents.get_last_message(agent_id) or "").strip()
     )
     return WorkerRead(status, has_output)
@@ -79,7 +78,7 @@ def wait_for_workers(
 
 def interrupt_running(agent_ids: Iterable[int]) -> None:
     for agent_id in sorted(agent_ids):
-        if meiva.agents.get_status(agent_id) is AgentStatus.RUNNING:
+        if meiva.agents.get_status(agent_id) == "running":
             meiva.agents.interrupt(agent_id, "This batch has ended. Stop work on this run.")
 
 
@@ -88,7 +87,7 @@ def sweep_leftover_workers(current: frozenset[int]) -> None:
         listed = tuple(
             ListedAgent(row.agent_id, row.label)
             for row in iter_agents(query=label)
-            if row.status is AgentStatus.RUNNING
+            if row.status == "running"
         )
         interrupt_running(leftover_workers(label, listed, current))
 

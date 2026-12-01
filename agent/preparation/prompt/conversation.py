@@ -80,6 +80,7 @@ def _reply_section(inputs: SectionInputs, *, claude_code: bool = False) -> str:
         syntax = f"{syntax}\n\n{_CLAUDE_CODE_VISIBILITY_WHY}"
     acknowledgement = _FAST_ACK_ON if prompt.fast_acknowledgement else _FAST_ACK_OFF
     return (
+        "# Responding to the user\n\n"
         f"## Visibility syntax\n\n{syntax}\n\n"
         f"## When to surface to the user\n\n{_USER_ATTENTION}\n\n{acknowledgement}\n\n"
         f"## Language\n\n{_LANGUAGE}"

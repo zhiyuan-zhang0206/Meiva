@@ -308,7 +308,7 @@ def test_sdk_overview_and_expanded_stubs_are_fenced_python_code_blocks(
 
     overview = get_meiva_overview()
     assert overview.startswith("# meiva\n\n```python\n")
-    assert overview.endswith("\n```\n")
+    assert overview.endswith("\n```")
 
     expanded = sdk_expand_section(SectionInputs(_slices(["cwd", "self"]), model_catalog, _live()))
     assert "## meiva.cwd\n\n```python\n" in expanded

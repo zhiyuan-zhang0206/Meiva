@@ -51,26 +51,26 @@ from .preparation.recall import recall_delta, recall_exclusions
 # every agent on every turn — so it belongs in the system prompt, not in a note
 # beside the indexes: an index carries content that changes as the agent writes,
 # this does not.
-_DISCIPLINE = """\
-# Remembering across sessions
-
-- **Three scopes.** Shared memory (meiva.memory.SHARED_PATH) holds reusable rules
-  and user rulings for the cluster. Personal memory (meiva.memory.PERSONAL_PATH)
-  holds your own durable context across sessions and compactions. Put domain rules
-  for descendants in `INHERIT.md` in your personal memory folder. Descendants
-  inherit it automatically. When unsure, use personal memory.
-- **What to write.** Save reusable, durable rules, preferences, and environment
-  facts. Save corrections and newly learned hard environment facts in the same
-  turn. A reply alone does not save them. Keep live status and branch or PR
-  inventories in their operational records.
-- **Maintain existing notes.** Check for duplicates before writing. Correct or
-  delete stale or wrong entries in place in the same turn. Write free-form
-  plain Markdown. Dream consolidation handles organization and metadata.
-- **Verify against the source.** Prefer self-verifying sources (code, runtime,
-  database, filesystem) over declared documentation (AGENTS.md, docs), and
-  documentation over memory snapshots. Record the path, command, or commit
-  used to verify repo facts. When sources conflict, check the self-verifying
-  source and correct the stale memory."""
+_DISCIPLINE = (
+    "# Remembering across sessions\n\n"
+    "- **Three scopes.** Shared memory (meiva.memory.SHARED_PATH) holds reusable rules "
+    "and user rulings for the cluster. Personal memory (meiva.memory.PERSONAL_PATH) "
+    "holds your own durable context across sessions and compactions. Put domain rules "
+    "for descendants in `INHERIT.md` in your personal memory folder. Descendants "
+    "inherit it automatically. When unsure, use personal memory.\n"
+    "- **What to write.** Save reusable, durable rules, preferences, and environment "
+    "facts. Save corrections and newly learned hard environment facts in the same "
+    "turn. A reply alone does not save them. Keep live status and branch or PR "
+    "inventories in their operational records.\n"
+    "- **Maintain existing notes.** Check for duplicates before writing. Correct or "
+    "delete stale or wrong entries in place in the same turn. Write free-form "
+    "plain Markdown. Dream consolidation handles organization and metadata.\n"
+    "- **Verify against the source.** Prefer self-verifying sources (code, runtime, "
+    "database, filesystem) over declared documentation (AGENTS.md, docs), and "
+    "documentation over memory snapshots. Record the path, command, or commit "
+    "used to verify repo facts. When sources conflict, check the self-verifying "
+    "source and correct the stale memory."
+)
 
 
 def memory_discipline_section(slices: AgentSlices, *, catalog: ModelCatalog) -> str:

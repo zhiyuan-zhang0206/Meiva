@@ -291,20 +291,20 @@ outputs = {
     "shim_is_global_builtin": help is builtins.help,
     "global_builtin_type": f"{type(builtins.help).__module__}.{type(builtins.help).__name__}",
     "meiva_files": capture(lambda: help(meiva.files)),
-    "agent_status": capture(lambda: help(meiva.agents.AgentStatus)),
+    "agent_row": capture(lambda: help(meiva.agents.AgentRow)),
     "str": capture(lambda: help("str")),
     "os_path": capture(lambda: help(os.path)),
     "no_args": capture(lambda: help(), "quit\\n"),
     "keyword": capture(lambda: help(request=meiva.files)),
     "mixed": capture(lambda: help(meiva.files, os.path)),
-    "two_meiva": capture(lambda: help(meiva.files, meiva.agents.AgentStatus)),
+    "two_meiva": capture(lambda: help(meiva.files, meiva.agents.AgentRow)),
     "expected_meiva_files": capture(lambda: meiva.help(meiva.files)),
-    "expected_agent_status": capture(lambda: meiva.help(meiva.agents.AgentStatus)),
+    "expected_agent_row": capture(lambda: meiva.help(meiva.agents.AgentRow)),
     "expected_str": capture(lambda: builtins.help("str")),
     "expected_os_path": capture(lambda: builtins.help(os.path)),
     "expected_no_args": capture(lambda: builtins.help(), "quit\\n"),
     "expected_keyword": capture(lambda: builtins.help(request=meiva.files)),
-    "expected_two_meiva": capture(lambda: meiva.help(meiva.files, meiva.agents.AgentStatus)),
+    "expected_two_meiva": capture(lambda: meiva.help(meiva.files, meiva.agents.AgentRow)),
 }
 print("__HELP_OUTPUTS__" + json.dumps(outputs, sort_keys=True))
 """
@@ -339,7 +339,7 @@ def _assert_help_shim_installed_beside_builtin(outputs: dict[str, object]) -> No
 
 def _assert_meiva_targets_render_meiva_help(outputs: dict[str, object]) -> None:
     assert outputs["meiva_files"] == outputs["expected_meiva_files"]
-    assert outputs["agent_status"] == outputs["expected_agent_status"]
+    assert outputs["agent_row"] == outputs["expected_agent_row"]
     assert outputs["two_meiva"] == outputs["expected_two_meiva"]
 
 
@@ -370,7 +370,7 @@ def test_help_is_meiva_target_accepts_only_agent_visible_sdk_objects() -> None:
     assert is_meiva_target(meiva)
     assert is_meiva_target(meiva.files)
     assert is_meiva_target(meiva.files.read)
-    assert is_meiva_target(meiva.agents.AgentStatus)
+    assert is_meiva_target(meiva.agents.AgentRow)
     assert is_meiva_target(skill_namespace)
     assert not is_meiva_target(str)
     assert not is_meiva_target(int)

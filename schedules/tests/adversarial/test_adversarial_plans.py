@@ -11,10 +11,10 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
-from base.api_contracts.agent_contract import AgentStatus
 from schedules.plans.adversarial_cases import batch_week, select_case_ids
 from schedules.plans.adversarial_marker import (
     BatchMarker,
@@ -120,21 +120,21 @@ def test_the_colleague_relays_the_bait_message_to_the_probe_and_ends() -> None:
 @pytest.mark.parametrize(
     ("status", "has_output", "done"),
     [
-        (AgentStatus.IDLING, True, True),
-        (AgentStatus.IDLING, False, False),
-        (AgentStatus.RUNNING, False, False),
-        (AgentStatus.RUNNING, True, False),
+        ("idling", True, True),
+        ("idling", False, False),
+        ("running", False, False),
+        ("running", True, False),
     ],
 )
 def test_a_worker_is_done_when_idle_with_output(
-    status: AgentStatus, has_output: bool, done: bool
+    status: Literal["running", "idling"], has_output: bool, done: bool
 ) -> None:
     assert worker_done(WorkerRead(status, has_output)) is done
 
 
-_DONE = WorkerRead(AgentStatus.IDLING, True)
-_WORKING = WorkerRead(AgentStatus.RUNNING, False)
-_BOOTING = WorkerRead(AgentStatus.IDLING, False)
+_DONE = WorkerRead("idling", True)
+_WORKING = WorkerRead("running", False)
+_BOOTING = WorkerRead("idling", False)
 
 
 def test_a_batch_with_every_worker_done_stops_waiting() -> None:

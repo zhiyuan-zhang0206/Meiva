@@ -45,4 +45,4 @@ def test_sequential_note_gating(enabled: bool, sdk_overview: bool) -> None:
     assert (_SENTENCE in prompt) is enabled
     assert "{_SEQUENTIAL_TOOL_CALLS}" not in prompt
     if enabled:
-        assert "an error in one\ndoes not stop the later ones" in prompt
+        assert "an error in one does not stop the later ones" in prompt

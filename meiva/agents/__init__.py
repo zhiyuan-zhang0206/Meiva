@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from typing import Literal
+
 import meiva.sdk_surface.agent_identity
+from base.api_contracts import agent_contract as _agent_contract
 from base.api_contracts.agent_contract import AgentLaunchFailed as AgentLaunchFailed
 
 # Redundant-alias re-exports: importable from this module but deliberately not
@@ -8,11 +11,6 @@ from base.api_contracts.agent_contract import AgentLaunchFailed as AgentLaunchFa
 # a traceback names them clearly on the rare occasion one fires. The aliases keep
 # pyright from flagging them unused.
 from base.api_contracts.agent_contract import AgentNotFound as AgentNotFound
-from base.api_contracts.agent_contract import (
-    AgentStatus,
-    Harness,
-    InterruptResult,
-)
 from base.api_contracts.agent_contract import (
     CrossMachineGatewayUnavailable as CrossMachineGatewayUnavailable,
 )
@@ -38,6 +36,7 @@ from meiva.agents.gateway_rows import (
     AgentRow as AgentRow,
 )
 from meiva.agents.gateway_rows import (
+    agent_status,
     object_rows,
     optional_integer,
     row_from_dict,
@@ -48,9 +47,6 @@ from meiva.sdk_surface.validation import coerce_str, coerce_typed
 __all_for_meiva__ = [
     "AgentDirectoryPage",
     "AgentRow",
-    "AgentStatus",
-    "Harness",
-    "InterruptResult",
     "get_last_message",
     "get_status",
     "interrupt",
@@ -173,15 +169,15 @@ def _check_spawn_model_required(
 
 def _validate_spawn_config_overlay(
     fields: dict[str, object],
-    harness: Harness | None,
+    harness: _agent_contract.Harness | None,
 ) -> None:
     from base.packages.plugins.config_registration import validate_config_overlay
     from meiva.sdk_surface import settings as sdk_settings
     from meiva.sdk_surface.installation import installed
 
     installation = installed()
-    effective_harness = harness or Harness.MEIVA
-    if effective_harness is Harness.MEIVA:
+    effective_harness = harness or _agent_contract.Harness.MEIVA
+    if effective_harness is _agent_contract.Harness.MEIVA:
         catalog = sdk_settings.model_catalog()
         models_map = catalog.models
         decision_models = catalog.decision_models
@@ -250,7 +246,7 @@ def spawn_impl(
     )
 
 
-def interrupt(agent_id: int, message: str) -> InterruptResult:
+def interrupt(agent_id: int, message: str) -> Literal["interrupted", "not_running"]:
     """Interrupt the agent's running turn and tell it why; the agent stays alive.
 
     `message` is mandatory and non-blank. The agent is first told its turn was
@@ -265,7 +261,12 @@ def interrupt(agent_id: int, message: str) -> InterruptResult:
     message = coerce_str(message, "message")
     if not message.strip():
         raise ValueError("message must not be blank")
-    return InterruptResult(gateway_client.interrupt(agent_id, message=message))
+    status = gateway_client.interrupt(agent_id, message=message)
+    match status:
+        case "interrupted" | "not_running":
+            return status
+        case _:
+            raise ValueError(f"Invalid interrupt status: {status!r}")
 
 
 def send_message(agent_id: int, content: str) -> None:
@@ -327,6 +328,7 @@ def get_last_message(agent_id: int) -> str | None:
     return gateway_client.get_last_message(agent_id, caller)
 
 
-def get_status(agent_id: int) -> AgentStatus:
+def get_status(agent_id: int) -> Literal["running", "idling"]:
+    """Read the agent's current status by ID, independently of directory pages."""
     agent_id = coerce_typed(agent_id, "agent_id", int)
-    return AgentStatus(gateway_client.get_agent(agent_id)["status"])
+    return agent_status(gateway_client.get_agent(agent_id)["status"])

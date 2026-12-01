@@ -39,7 +39,9 @@ _HEADINGS = ("## Visibility syntax", "## When to surface to the user", "## Langu
 def _blocks(prompt: str) -> tuple[str, str, str]:
     visibility, attention, language = _HEADINGS
     assert tuple(line for line in prompt.splitlines() if line.startswith("## ")) == _HEADINGS
-    syntax, policy = prompt.removeprefix(visibility).split(attention)
+    title = f"# Responding to the user\n\n{visibility}"
+    assert prompt.startswith(title)
+    syntax, policy = prompt.removeprefix(title).split(attention)
     policy, language_text = policy.split(language)
     return syntax.strip(), policy.strip(), language_text.strip()
 

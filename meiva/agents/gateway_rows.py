@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal, assert_never
 
 from base.api_contracts.agent_contract import AgentStatus
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -28,36 +29,18 @@ __all_for_meiva__ = [
 class AgentRow:
     agent_id: int
     label: str | None
-    status: AgentStatus
+    status: Literal["running", "idling"]
     spawner: str
-    fork_source_agent_id: int | None
     machine: str
-    spawned_at: datetime
-    # meiva:note
-    # `last_active_at` is the agent's real-activity clock (every completed LLM
-    # turn) — the value triage surfaces should use for "is it alive". The API
-    # also carries `last_inbound_at` ("when did anyone last talk to it") since
-    # the two diverge during long single turns (issue #183).
     last_active_at: datetime
-    last_inbound_at: datetime
-    # meiva:note
-    # How this agent's external harness session ended (task #5616). None means
-    # "still running, or never recorded" — including every built-in meiva agent,
-    # which has no CLI child at all; it never means "exited cleanly". 0 = the child
-    # exited normally, non-zero = it exited abnormally. `harness_exit_at` is when that
-    # status was read (the session's retirement, after the child was reaped).
-    harness_exit_code: int | None = None
-    harness_exit_at: datetime | None = None
     display_to_user: bool = True
 
     def __str__(self) -> str:
         label_part = f"{self.label} " if self.label else ""
-        parts = [f"#{self.agent_id} {label_part} {self.status.value}"]
-        parts.append(f"machine={self.machine}")
-        parts.append(f"spawned={_relative_time(self.spawned_at)}")
-        if self.last_active_at != self.spawned_at:
-            parts.append(f"last_active={_relative_time(self.last_active_at)}")
-        return "  ".join(parts)
+        return (
+            f"#{self.agent_id} {label_part} {self.status}  machine={self.machine}"
+            f"  last_active={_relative_time(self.last_active_at)}"
+        )
 
 
 @dataclass
@@ -119,10 +102,14 @@ def timestamp(value: object, name: str) -> datetime:
     return datetime.fromisoformat(text(value, name))
 
 
-def optional_timestamp(value: object, name: str) -> datetime | None:
-    if value is None:
-        return None
-    return timestamp(value, name)
+def agent_status(value: object) -> Literal["running", "idling"]:
+    status = AgentStatus(text(value, "status"))
+    match status:
+        case AgentStatus.RUNNING:
+            return "running"
+        case AgentStatus.IDLING:
+            return "idling"
+    assert_never(status)
 
 
 def object_rows(value: object, name: str) -> list[Mapping[str, object]]:
@@ -142,14 +129,9 @@ def row_from_dict(data: Mapping[str, object]) -> AgentRow:
     return AgentRow(
         agent_id=integer(data["agent_id"], "agent_id"),
         label=optional_text(data.get("label"), "label"),
-        status=AgentStatus(text(data["status"], "status")),
+        status=agent_status(data["status"]),
         spawner=text(data["spawner"], "spawner"),
-        fork_source_agent_id=optional_integer(data["fork_source_agent_id"], "fork_source_agent_id"),
         machine=text(data["machine"], "machine"),
-        spawned_at=timestamp(data["spawned_at"], "spawned_at"),
         last_active_at=timestamp(data["last_active_at"], "last_active_at"),
-        last_inbound_at=timestamp(data["last_inbound_at"], "last_inbound_at"),
-        harness_exit_code=optional_integer(data.get("harness_exit_code"), "harness_exit_code"),
-        harness_exit_at=optional_timestamp(data.get("harness_exit_at"), "harness_exit_at"),
         display_to_user=boolean(data.get("display_to_user", True), "display_to_user"),
     )

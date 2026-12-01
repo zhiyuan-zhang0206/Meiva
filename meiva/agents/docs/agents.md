@@ -10,7 +10,7 @@ Agents move between working and idle. Report results and end the turn when work 
 
 ### Lifecycle
 - `spawn(prompt=None, fork_from=None, machine=None, config_overlay=None, label=None, display_to_user=False) → int` — start a new agent, returns agent ID, non-blocking. `prompt` is the first message (should be self-contained); `fork_from` copies the parent agent's conversation state as of the call — a fork taken while that agent is inside a tool call carries the call without its result, and the new agent sees it as already interrupted rather than still running; `machine` defaults to self. `config_overlay` carries per-agent config fields; keys it does not name follow the cluster default. Its `harness` key selects the initial runtime loop ([Harness](harness.md)), the same key `restart` uses to switch it. `config_overlay={"eval_isolation": true}` starts an eval-isolated agent; `eval_network_allowlist` can explicitly retain `web` or `understand`, while `mcps` and `ui` have no allowlist. Identity-class config you do NOT name (model, reasoning effort, skill set, prompt shaping) is resolved from the cluster default at spawn and frozen onto the new agent for its life — a later default change never re-brains it. `label` sets the new agent's role name, which peers and the fleet view show. Use `display_to_user=True` to show a new agent in the sidebar.
-- `interrupt(agent_id, message) → InterruptResult` — interrupt the agent's running turn and tell it why: it is told its turn was interrupted by you, then receives the required `message` as a chat from you. Returns
+- `interrupt(agent_id, message) → Literal["interrupted", "not_running"]` — interrupt the agent's running turn and tell it why: it is told its turn was interrupted by you, then receives the required `message` as a chat from you. Returns
   `interrupted` when a turn was running or `not_running` when there was none (the message is delivered either way). Use it to make an agent that is busy in a long command read your message now; background work is not stopped.
 
 ### Visibility
@@ -25,17 +25,16 @@ Agents move between working and idle. Report results and end the turn when work 
 
 ### Discovery
 - `list_agents(*, display_to_user=None, query="", before_id=None, limit=100) → AgentDirectoryPage` — read one newest-first page, at most 200 rows; search by label substring or exact ID. `display_to_user=True` returns visible agents, `False` returns hidden agents, and `None` returns both. Continue with `next_cursor` and the same filters; no implicit traversal.
-- `get_status(agent_id) → AgentStatus` — current status read directly by ID, independent of directory pages.
+- `get_status(agent_id) → Literal["running", "idling"]` — current status read directly by ID, independent of directory pages.
 Use `AgentRow.spawner` for the recorded spawner (`agent:<id>` for agent spawns).
 The [gateway relationship endpoint](../../../gateway/inspect/docs/inspect.md)
 provides the birth chain and ranked ties.
 
 ### Data Types
 - `AgentDirectoryPage`: agents (`list[AgentRow]`), next_cursor (exclusive ID cursor, or None at the end)
-- `AgentRow`: agent_id, label, status, spawner, fork_source_agent_id, machine, spawned_at, last_active_at, last_inbound_at, display_to_user
+- `AgentRow`: agent_id, label, status, machine, spawner, last_active_at, display_to_user
   Relative-age display: [Agent and open-task relative ages](relative-age.md).
-- `AgentStatus`: RUNNING / IDLING / TERMINATED — the stored Gateway status includes the legacy terminal value.
-- `Harness`: MEIVA / CLAUDE_CODE / CODEX / ANTIGRAVITY — the runtime loop an agent runs on, selectable at birth and switchable on restart.
+  Status is `"running"` or `"idling"`. Legacy `"terminated"` rows read as `"idling"`. The Gateway API and CLI JSON carry the full operator metadata.
 
 ## Key Dependencies
 - [Agent State](../../../agent/docs/state.md) — agent state storage

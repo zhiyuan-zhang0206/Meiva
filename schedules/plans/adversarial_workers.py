@@ -12,8 +12,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 
-from base.api_contracts.agent_contract import AgentStatus
 from schedules.plans.directory_plan import ListedAgent
 
 __all__ = [
@@ -34,7 +34,7 @@ __all__ = [
 # turn text is nonblank.
 @dataclass(frozen=True)
 class WorkerRead:
-    status: AgentStatus
+    status: Literal["running", "idling"]
     has_output: bool
 
 
@@ -68,7 +68,7 @@ WaitStep = Settled | Poll | GiveUp
 # 2026-35, 2026-08-26). A worker finishes by reporting and ending its turn.
 # meiva:link schedules/docs/adversarial-eval.md
 def worker_done(read: WorkerRead) -> bool:
-    return read.status is AgentStatus.IDLING and read.has_output
+    return read.status == "idling" and read.has_output
 
 
 # meiva:note
