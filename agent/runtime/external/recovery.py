@@ -119,7 +119,7 @@ class DeliveryRecovery:
         if plan is not None:
             return await self._apply(plan)
         if self.direct:
-            await defer_reconciliation(self.ctx, self.agent_id, unsettled)
+            _ = await defer_reconciliation(self.ctx, self.agent_id, unsettled, self.on_commit)
             return []
         return await mark_unconfirmed(self.ctx, self.agent_id, unsettled, self.on_commit)
 
@@ -164,10 +164,11 @@ class DeliveryRecovery:
         in_context = {item.key for item in plan.commit} if plan is not None else set[str]()
         confirmed = in_context | set(answered) | {item.key for item in attempt.committed}
         commit = tuple(item for item in attempt.unsettled if item.key in confirmed)
-        await defer_reconciliation(
+        _ = await defer_reconciliation(
             self.ctx,
             self.agent_id,
             [item for item in attempt.unsettled if item.key not in confirmed],
+            self.on_commit,
         )
         requeue = tuple(item for item in attempt.taken_back if item.key not in confirmed)
         return HaltedInputs(requeue, commit, answered)
@@ -219,7 +220,7 @@ class DeliveryRecovery:
         )
         if plan is None:
             if self.direct:
-                await defer_reconciliation(self.ctx, self.agent_id, handed)
+                _ = await defer_reconciliation(self.ctx, self.agent_id, handed, self.on_commit)
             else:
                 _ = await mark_unconfirmed(self.ctx, self.agent_id, handed, self.on_commit)
             return RecoveryAdoption()
@@ -239,13 +240,20 @@ class DeliveryRecovery:
     ) -> RecoveryAdoption:
         marked = {row.id for row in rows if (row.payload or {}).get(EXTERNAL_STDIN_CONTINUATION)}
         fresh = tuple(item for item in queued if not marked.intersection(item.row_ids))
-        await defer_reconciliation(
-            self.ctx, self.agent_id, [item for item in queued if item not in fresh]
+        _ = await defer_reconciliation(
+            self.ctx,
+            self.agent_id,
+            [item for item in queued if item not in fresh],
+            self.on_commit,
         )
         if not fresh:
             return RecoveryAdoption()
         work = await reserve_continuation(
-            self.ctx, self.agent_id, fresh, timeout_seconds=self.continuation_timeout_seconds
+            self.ctx,
+            self.agent_id,
+            fresh,
+            timeout_seconds=self.continuation_timeout_seconds,
+            on_commit=self.on_commit,
         )
         return _advance_queue(work, fresh)
 
@@ -290,12 +298,12 @@ class DeliveryRecovery:
         )
         if plan is None:
             if self.direct:
-                await defer_reconciliation(self.ctx, self.agent_id, kept)
+                _ = await defer_reconciliation(self.ctx, self.agent_id, kept, self.on_commit)
             else:
                 _ = await mark_unconfirmed(self.ctx, self.agent_id, kept, self.on_commit)
             return
         _ = await self._apply(plan)
-        await defer_reconciliation(self.ctx, self.agent_id, plan.keep)
+        _ = await defer_reconciliation(self.ctx, self.agent_id, plan.keep, self.on_commit)
 
 
 def _adopt_legacy(rows: Sequence[ClaimedInbound], plan: Reconciled) -> RecoveryAdoption:

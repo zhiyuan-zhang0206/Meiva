@@ -22,7 +22,8 @@ the database layer imports none of them.
 - `compact.py` — `insert_compact_request_inbound`, the native compact envelope.
 - `rows.py` — `InboundRow` and `list_pending_inbounds`.
   The composer strip keeps a claimed external-harness chat visible until
-  provider acceptance moves it into the timeline and consumes its inbox row.
+  provider acceptance moves it into the timeline or delivery uncertainty is
+  recorded.
 
 ## Key dependencies
 

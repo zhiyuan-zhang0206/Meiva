@@ -315,3 +315,47 @@ def test_external_pending_excludes_retained_native_claims(db_conn: psycopg.Conne
     [item] = response.json()
     assert item["content"] == "external"
     assert item["quote"]["text"] == QUOTE_PAYLOAD["text"]
+
+
+def test_external_pending_excludes_deferred_claims_and_keeps_active_claims_and_pending(
+    db_conn: psycopg.Connection,
+) -> None:
+    tid = _seed_agent(db_conn)
+    _ = db_conn.execute("UPDATE agents_meta SET harness='antigravity' WHERE id=%s", (tid,))
+    rows = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id, content, kind, source, status, claimed_at, payload) "
+        "VALUES "
+        "(%s, 'queued', 'chat', 'user', 'pending', NULL, NULL), "
+        "(%s, 'in-flight', 'chat', 'user', 'claimed', now(), %s), "
+        "(%s, 'deferred', 'chat', 'user', 'claimed', now(), %s), "
+        "(%s, 'deferred-late-check', 'chat', 'user', 'claimed', now(), %s) "
+        "RETURNING id, content",
+        (
+            tid,
+            tid,
+            Jsonb({"harness_input_key": "inbound-active"}),
+            tid,
+            Jsonb({"harness_input_key": "inbound-deferred", "harness_reconcile_deferred": True}),
+            tid,
+            Jsonb(
+                {
+                    "harness_input_key": "inbound-late",
+                    "harness_reconcile_deferred": True,
+                    "external_late_record_check": {"attempt": "inbound-late"},
+                }
+            ),
+        ),
+    ).fetchall()
+    db_conn.commit()
+    ids = {content: row_id for row_id, content in rows}
+
+    assert [row.id for row in list_pending_inbounds(db_conn, tid)] == [
+        ids["queued"],
+        ids["in-flight"],
+    ]
+
+    with gateway_test_client() as client:
+        response = client.get(f"/api/agents/{tid}/pending")
+
+    assert response.status_code == 200
+    assert [item["content"] for item in response.json()] == ["queued", "in-flight"]

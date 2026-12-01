@@ -179,6 +179,7 @@ class ReadTimelineSink:
         self._parser = entry_reader(self._harness, self._unread)
         self._last: ProjectedItem | None = None
         self._announced: set[int] = set()
+        self._committed_emitted: set[int] = set()
         self._dirty = asyncio.Event()
         self._busy = asyncio.Lock()
         self._closed_turns = 0
@@ -224,9 +225,11 @@ class ReadTimelineSink:
             error=error,
         )
 
-    def inbound_committed(self, *, human_input: bool = False) -> None:
+    def inbound_committed(self, *, human_input: bool = False, cleared: Sequence[int] = ()) -> None:
         if human_input:
             self._non_human_wake = False
+        for inbound_id in cleared:
+            self._emit_inbound_committed(inbound_id)
         self._dirty.set()
 
     # meiva:note
@@ -520,24 +523,24 @@ class ReadTimelineSink:
 
     def _publish_retired(self, retires: list[str], end: int) -> None:
         if retires:
-            self._publisher.emit(
-                TimelineSnapshot(
-                    agent_id=self._agent_id, items=[], msg_count=end, retires=retires
-                ).model_dump_json()
+            snap = TimelineSnapshot(
+                agent_id=self._agent_id, items=[], msg_count=end, retires=retires
             )
+            self._publisher.emit(snap.model_dump_json())
+
+    def _emit_inbound_committed(self, inbound: int) -> None:
+        if inbound not in self._committed_emitted:
+            self._committed_emitted.add(inbound)
+            payload = InboundCommitted(agent_id=self._agent_id, inbound_id=inbound)
+            self._publisher.emit(payload.model_dump_json())
 
     def _emit_committed_inbounds(self, sent: Sequence[ProjectedItem]) -> None:
-        for item in sent:
-            inbound = item.item.inbound_id
-            if (
-                item.item.kind == "inbound_chat"
-                and inbound is not None
-                and inbound not in self._announced
-            ):
-                self._announced.add(inbound)
-                self._publisher.emit(
-                    InboundCommitted(agent_id=self._agent_id, inbound_id=inbound).model_dump_json()
-                )
+        for entry in sent:
+            inbound = entry.item.inbound_id
+            if entry.item.kind != "inbound_chat" or inbound is None or inbound in self._announced:
+                continue
+            self._announced.add(inbound)
+            self._emit_inbound_committed(inbound)
 
     async def _deliver_anchored_reply(self, event: TurnStarted) -> None:
         start, reply = event.record_start, event.record_reply

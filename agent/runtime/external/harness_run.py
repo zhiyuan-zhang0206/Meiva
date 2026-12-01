@@ -231,12 +231,11 @@ class ForegroundRun:
     async def retire_unconfirmed(self) -> list[int]:
         return await self._recovery.retire_unconfirmed(self._unsettled())
 
-    def _inbound_committed(self, *, human_input: bool = False) -> None:
+    def _inbound_committed(self, *, human_input: bool = False, cleared: Sequence[int] = ()) -> None:
         if human_input:
             self.protocol.non_human_wake = False
-        self._projector.post(
-            partial(self._projector.sink.inbound_committed, human_input=human_input)
-        )
+        sink = self._projector.sink.inbound_committed
+        self._projector.post(partial(sink, human_input=human_input, cleared=tuple(cleared)))
 
     async def _adopt_claimed(self) -> None:
         adoption = await self._recovery.adopt_claimed()
@@ -440,7 +439,10 @@ class ForegroundRun:
             )
             return
         if self._direct and lost:
-            await defer_reconciliation(self._ctx, self._agent_id, (settlement.handed,))
+            handed = (settlement.handed,)
+            _ = await defer_reconciliation(
+                self._ctx, self._agent_id, handed, self._inbound_committed
+            )
             return
         if self._direct and isinstance(settlement, Requeue) and settlement.handed.key in self._kept:
             return
