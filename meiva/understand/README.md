@@ -6,7 +6,7 @@
 
 ## Core API
 
-- `understand(targets: list[dict], max_concurrent=12) → list[str]` — Batch-only. Each target is a dict with `prompt` plus exactly one of `text` / `paths`. Answers come back in input order.
+- `understand(targets: list[dict[str, str | list[str]]], effort="max", max_concurrent=12) → list[str]` — Batch-only. Each target is a dict with `prompt` plus exactly one of `text` / `paths`. Answers come back in input order.
   - `paths`: non-empty list of file paths (relative path resolution same as other file operations) — a single file is a one-element list. Text files are read as UTF-8; images/video/audio/PDF are classified by suffix (the shared `ATTACH_MEDIA_MIME` table, one owner for suffix → type) and sent as the provider-native blocks of the shared attach packing; the per-file size limits (shared 20 MiB ceiling, then the provider's own) and `AttachPolicy.image_dimension_tiers` pixel-dimension limits apply. Every file is sent in ONE model call as separate parts, so the model can compare them (e.g. a design frame plus a page screenshot); the content types present pick that one model ([Routing](#routing)).
   - `text`: material itself (literal string).
 

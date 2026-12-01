@@ -34,7 +34,6 @@ _SURFACE: dict[str, list[str]] = {
     ],
     "schedules": [
         "Schedule",
-        "TriggerKind",
         "at",
         "cancel",
         "cron",
@@ -46,7 +45,7 @@ _SURFACE: dict[str, list[str]] = {
         "run_now",
     ],
     "ui": ["ask", "close_question", "publish"],
-    "web": ["ReasoningEffort", "SearchResult", "fetch", "search"],
+    "web": ["SearchResult", "fetch", "search"],
     "skills": [],
     "files": ["append", "delete", "edit", "glob", "read", "write"],
     "cwd": ["get", "set"],

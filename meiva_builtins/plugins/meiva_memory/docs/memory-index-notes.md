@@ -39,8 +39,8 @@ the tracked cwd (audit #577); that statement belongs to the SDK core.
 ## Wording of the two notes
 
 Each framing names its index, absolute folder and corresponding SDK constant.
-The shared framing points to semantic search. The personal framing gives the
-index pointer syntax and the location of `INHERIT.md`. The memory discipline
+The shared framing points to semantic search. The personal framing names the
+personal memory folder and the location of `INHERIT.md`. The memory discipline
 in `agent_runtime.py` supplies the writing guidance for both native and
 external harnesses.
 

@@ -27,7 +27,7 @@ class FetchPlan:
 
     targets: list[tuple[str, str]]
     max_chars: int
-    effort: ReasoningEffort | None
+    effort: ReasoningEffort
     max_concurrent: int | None
 
 
@@ -59,7 +59,7 @@ def plan_search(queries: object, count: int, max_concurrent: int | None) -> Sear
 def plan_fetch(
     targets: object,
     max_chars: int,
-    effort: str | ReasoningEffort | None,
+    effort: str,
     max_concurrent: int | None,
 ) -> FetchPlan:
     """Check the targets and coerce `max_chars` and `effort`; raise on the first invalid input."""
@@ -70,7 +70,7 @@ def plan_fetch(
         )
 
     max_chars = coerce_typed(max_chars, "max_chars", int)
-    checked_effort = coerce_str(effort, "effort", allow_none=True)
+    checked_effort = coerce_str(effort, "effort")
     pairs: list[tuple[str, str]] = []
     for i, pair in enumerate(targets):
         if not _is_object_tuple(pair) or len(pair) != 2:
@@ -84,6 +84,7 @@ def plan_fetch(
         pairs.append((url, prompt))
 
     resolved = coerce_effort(checked_effort, example="meiva.web.fetch(targets, effort='high')")
+    assert resolved is not None  # noqa: S101 — fetch's default is 'none', never None
     validate_max_concurrent(max_concurrent, example="meiva.web.fetch(targets, max_concurrent=4)")
     return FetchPlan(
         targets=pairs, max_chars=max_chars, effort=resolved, max_concurrent=max_concurrent

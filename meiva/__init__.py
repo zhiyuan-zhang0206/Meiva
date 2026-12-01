@@ -369,22 +369,32 @@ def _current_help_profile() -> _ModelHelpProfile:
     except RuntimeError:
         catalog = None
         model_setting = None
+    user_delivery_mode: str | None
+    if context.agent is not None:
+        user_delivery_mode = context.agent.prompt.user_delivery_mode
+    else:
+        try:
+            raw_mode = sdk_settings.agent_setting("user_delivery_mode")
+            user_delivery_mode = raw_mode if isinstance(raw_mode, str) else None
+        except RuntimeError:
+            user_delivery_mode = None
     return _ModelHelpProfile.for_process(
         harness=context.harness,
         external_attach=external_attach,
         model_setting=model_setting,
         catalog=catalog,
+        user_delivery_mode=user_delivery_mode,
     )
 
 
 # The agent-facing FQN a help() heading shows comes from `fn.__module__`
-# (`meiva.help` → `# meiva.help`). The implementations live in `meiva/sdk_surface/`
-# modules, so the re-exported entry points get the package-level `__module__`
-# back and `help(meiva.X)` headings read `meiva.X`. (`meiva.understand` keeps its own
-# `meiva.understand` module path.)
+# (`meiva.help` → `## meiva.help`, `meiva.understand` → `## meiva.understand`).
+# The implementations live in submodules, so the top-level entry points get the
+# package-level `__module__` back and `help(meiva.X)` headings read `meiva.X`.
 for _entry in (
     help,
     const,
+    understand,
 ):
     _entry.__module__ = "meiva"
 

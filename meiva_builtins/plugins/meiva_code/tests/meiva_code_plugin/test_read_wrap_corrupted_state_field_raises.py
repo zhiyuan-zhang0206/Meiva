@@ -22,7 +22,6 @@ from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_contract import BuildContext
-from base.lm.effort import ReasoningEffort
 from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.extensions import PluginContributions, SdkNamespace, SdkWrap
 from base.paths import meiva_home
@@ -386,7 +385,7 @@ def test_understand_wrap_forwards_effort(
         "max",
         "low",
     ]
-    assert inspect.signature(meiva.understand).parameters["effort"].default == ReasoningEffort.MAX
+    assert inspect.signature(meiva.understand).parameters["effort"].default == "max"
 
 
 # meiva:note
