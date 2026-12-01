@@ -18,7 +18,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import type { BackendTimelineItem, PublicAgentStatus, ReplySuggestionResponse } from "../contracts/types";
+import type { BackendTimelineItem, AgentStatus, ReplySuggestionResponse } from "../contracts/types";
 import { errMsg } from "../contracts/errors";
 import { useDocumentVisible } from "../layout/use-document-visible";
 import { useApi } from "../transport/transport-context";
@@ -28,7 +28,7 @@ export const REPLY_SUGGESTION_DELAY_MS = 1000;
 
 interface Params {
   agentId: number | null;
-  status: PublicAgentStatus | undefined;
+  status: AgentStatus | undefined;
   /** The agent is mid-turn (the page's steady busy signal). */
   busy: boolean;
   items: readonly BackendTimelineItem[];

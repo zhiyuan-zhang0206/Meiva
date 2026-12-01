@@ -39,9 +39,12 @@ describe("InspectorPanel", () => {
         }],
         background_work: {
           ...emptyWork,
+          meiva_workers: [{
+            id: 2, label: "Docs", harness: "meiva", status: "running", active: true,
+            last_active_at: "2026-11-30T08:58:00Z", active_workers_count: 0, active_shells_count: 0,
+          }],
           tasks: [
             { task_id: "shell:7", kind: "shell", label: "Build", status: "running", inspectable: false },
-            { task_id: "subagent:docs", kind: "subagent", label: "Docs", status: "running", inspectable: false },
           ],
         },
       });
@@ -87,35 +90,14 @@ describe("InspectorPanel", () => {
     expect(document.querySelector(`[data-inspector-section="${section}"]`)).toBeNull();
   });
 
-  it.each(["available", "unsupported", undefined] as const)(
-    "omits empty task sections with CLI sub-agent support %s",
-    async (state) => {
-      getAgentInspectLive.mockResolvedValue(liveFixture({
-        shells: [],
-        shells_available: true,
-        background_work: state === undefined
-          ? undefined
-          : { tasks: [], shells_available: true, subagents_state: state },
-        config_overlay: {},
-      }));
-      render(<InspectorPanel agentId={1} />);
-
-      await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-      expect(screen.queryByRole("region", { name: "Background Shells" })).toBeNull();
-      expect(screen.queryByRole("region", { name: "Sub-Agents" })).toBeNull();
-      expect(screen.queryByText("Configuration")).toBeNull();
-    },
-  );
-
-  it("shows the Sub-Agents section when observation fails", async () => {
-    getAgentInspectLive.mockResolvedValue(liveFixture({
-      background_work: { tasks: [], shells_available: true, subagents_state: "offline" },
-    }));
+  it("omits activity sections with an empty background work response", async () => {
+    getAgentInspectLive.mockResolvedValue(liveFixture({ shells: [], config_overlay: {} }));
     render(<InspectorPanel agentId={1} />);
 
-    expect(await screen.findByText("Sub-agent status is unavailable")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Sub-Agents" })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
     expect(screen.queryByRole("region", { name: "Background Shells" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Sub-Agents" })).toBeNull();
+    expect(screen.queryByText("Configuration")).toBeNull();
   });
 
   it("does not render observation details", async () => {

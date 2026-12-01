@@ -1,13 +1,14 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Eye, EyeOff, PanelLeft, Search, X } from "lucide-react";
+import { PanelLeft, Search, X } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { useApi } from "@/lib/transport/transport-context";
 import { useBreakpoint } from "@/lib/layout/breakpoint";
-import { AGENTS_QUERY_KEY, AGENT_DIRECTORY_QUERY_KEY, AGENT_DETAIL_QUERY_KEY } from "@/lib/fold/agents";
+import { AGENTS_QUERY_KEY, AGENT_DIRECTORY_QUERY_KEY } from "@/lib/fold/agents";
+import { inspectLiveQueryKey } from "@/lib/inspector/inspector-queries";
 import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import { errMsg } from "@/lib/contracts/errors";
 import { useSidebarCollapsed } from "@/lib/agents/sidebar";
@@ -43,9 +44,8 @@ export function AgentSidebar(props: Props) {
   // remains the only thing that collapses it.
   // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
   const collapsed = collapsedSetting;
-  const { settings, setSetting } = useUserSettings();
-  const showAll = settings["display.show_terminated"] === true;
-  const onToggleShowAll = () => setSetting("display.show_terminated", !showAll);
+  const { settings } = useUserSettings();
+  const showHidden = settings["display.show_hidden_agents"] === true;
   const queryClient = useQueryClient();
 
   const activeId = useStore((s) => s.activeId);
@@ -63,15 +63,14 @@ export function AgentSidebar(props: Props) {
 
   const sidebarOpen = isNarrow ? mobileSidebarOpen : !collapsed;
   // meiva:note
-  // The roster endpoint omits legacy rows. Load their cards in bounded pages
-  // until the gateway roster is visibility-based.
+  // Hidden cards are paged only while the preference is enabled and the sidebar is open.
+  // Search runs its own directory query for an explicit label or ID.
   // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
   const directory = useSidebarDirectory(
-    "terminated",
-    !props.isLoading && (sidebarOpen || searchOpen),
-    { displayToUser: showAll ? undefined : true },
+    showHidden && !props.isLoading && sidebarOpen,
+    { displayToUser: false },
   );
-  const pages = directory.data?.pages;
+  const pages = showHidden ? directory.data?.pages : undefined;
   const sidebarAgents = useMemo(() => {
     const cards = new Map<number, AgentRow>();
     for (const page of pages ?? []) {
@@ -93,29 +92,10 @@ export function AgentSidebar(props: Props) {
   const { setOpen: setInspectorOpen } = useInspectorOpen();
   const onInspect: NonNullable<DesktopProps["onInspect"]> = (id, section) => {
     handleSelect(id);
+    void queryClient.invalidateQueries({ queryKey: inspectLiveQueryKey(id) });
     useStore.getState().setInspectorFocus(section);
     setInspectorOpen(true);
   };
-  const t = useTranslations("agentRow");
-  const pendingVisibility = useRef(new Set<number>());
-  const onVisibility = async (id: number, visible: boolean) => {
-    if (pendingVisibility.current.has(id)) return;
-    pendingVisibility.current.add(id);
-    try {
-      const result = await client.patchAgentVisibility(id, visible);
-      if (!result.supported) showToast(t("visibilityUnsupported"));
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY }),
-        queryClient.invalidateQueries({ queryKey: AGENT_DIRECTORY_QUERY_KEY }),
-        queryClient.invalidateQueries({ queryKey: [...AGENT_DETAIL_QUERY_KEY, id] }),
-      ]);
-    } catch (error) {
-      showToast(t("visibilityFailed", { error: errMsg(error) }));
-    } finally {
-      pendingVisibility.current.delete(id);
-    }
-  };
-
   const handleRename = (id: number, label: string) => {
     client
       .patchAgentLabel(id, label)
@@ -140,7 +120,7 @@ export function AgentSidebar(props: Props) {
         activeId={activeId}
         onSelect={handleSelect}
         onInspect={onInspect}
-        onVisibility={onVisibility}
+        onVisibility={props.onVisibility}
         onSpawn={props.onSpawn}
         onRestart={props.onRestart}
         onFork={props.onFork}
@@ -149,8 +129,7 @@ export function AgentSidebar(props: Props) {
         pendingSpawnCount={pendingSpawnCount}
         isLoading={props.isLoading}
         onRename={handleRename}
-        showAll={showAll}
-        onToggleShowAll={onToggleShowAll}
+        showHidden={showHidden}
         collapsed={collapsed}
         onToggleCollapsed={() => setCollapsed(!collapsedSetting)}
         onSearchOpen={openSearch}
@@ -163,7 +142,7 @@ export function AgentSidebar(props: Props) {
         activeId={activeId}
         onSelect={handleSelect}
         onInspect={onInspect}
-        onVisibility={onVisibility}
+        onVisibility={props.onVisibility}
         onSpawn={props.onSpawn}
         onRestart={props.onRestart}
         onFork={props.onFork}
@@ -172,8 +151,7 @@ export function AgentSidebar(props: Props) {
         pendingSpawnCount={pendingSpawnCount}
         isLoading={props.isLoading}
         onRename={handleRename}
-        showAll={showAll}
-        onToggleShowAll={onToggleShowAll}
+        showHidden={showHidden}
         mobileOpen={mobileSidebarOpen}
         onMobileClose={() => setMobileSidebarOpen(false)}
         onSearchOpen={openSearch}
@@ -191,24 +169,10 @@ export function AgentSidebar(props: Props) {
   );
 }
 
-function ShowAllButton({ showAll, onClick }: { showAll: boolean; onClick: () => void }) {
-  const t = useTranslations("sidebar");
-  const Icon = showAll ? Eye : EyeOff;
-  return (
-    <SidebarIconButton
-      label={t("showAllAgents")}
-      title={t(showAll ? "hideHiddenAgents" : "showAllAgents")}
-      aria-pressed={showAll}
-      onClick={onClick}
-    >
-      <Icon className={ICON_SIZE_CLASS} />
-    </SidebarIconButton>
-  );
-}
 
 function DesktopSidebar(props: DesktopProps) {
   const t = useTranslations("sidebar");
-  const { collapsed, onSearchOpen, onToggleCollapsed, showAll, onToggleShowAll } = props;
+  const { collapsed, onSearchOpen, onToggleCollapsed } = props;
   if (collapsed) return null;
 
   return (
@@ -231,7 +195,6 @@ function DesktopSidebar(props: DesktopProps) {
             <SidebarIconButton label={t("searchAgents")} onClick={onSearchOpen}>
               <Search className={ICON_SIZE_CLASS} />
             </SidebarIconButton>
-            <ShowAllButton showAll={showAll} onClick={onToggleShowAll} />
             <SpawnPopover variant="icon" onSpawn={props.onSpawn} />
             <SidebarIconButton
               label={t("hideSidebar")}
@@ -252,7 +215,7 @@ function DesktopSidebar(props: DesktopProps) {
 
 function MobileSidebar(props: MobileProps) {
   const t = useTranslations("sidebar");
-  const { mobileOpen, onMobileClose, onSearchOpen, showAll, onToggleShowAll } = props;
+  const { mobileOpen, onMobileClose, onSearchOpen } = props;
   if (!mobileOpen) return null;
   return (
     <div
@@ -273,7 +236,6 @@ function MobileSidebar(props: MobileProps) {
               <SidebarIconButton label={t("searchAgents")} onClick={onSearchOpen}>
                 <Search className={ICON_SIZE_CLASS} />
               </SidebarIconButton>
-              <ShowAllButton showAll={showAll} onClick={onToggleShowAll} />
               <SpawnPopover variant="icon" onSpawn={props.onSpawn} />
               <SidebarIconButton label={t("closeSidebar")} onClick={onMobileClose}>
                 <X className={ICON_SIZE_CLASS} />

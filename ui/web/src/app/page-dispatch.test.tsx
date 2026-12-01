@@ -328,12 +328,22 @@ describe("home loading presentation through the selected timeline reader", () =>
 });
 
 describe("composerMode derivation", () => {
-  it("continues a historical conversation from the ordinary Composer", async () => {
+  it.each(["meiva", "claude_code", "codex", "antigravity"] as const)(
+    "offers the same first-message composer for an empty %s conversation",
+    (harness) => {
+      hooksState.activeId = 5;
+      hooksState.agents = [makeAgent({ agent_id: 5, harness, status: "idling" })];
+      wrap(<HomePageView {...homePageProps()} Composer={Composer} />);
+      expect(screen.getByPlaceholderText("Send the first message")).toBeTruthy();
+    },
+  );
+
+  it("continues a hidden conversation from the ordinary Composer", async () => {
     hooksState.activeId = 5;
-    hooksState.agents = [makeAgent({ agent_id: 5, status: "terminated" })];
+    hooksState.agents = [makeAgent({ agent_id: 5, status: "idling", display_to_user: false })];
     wrap(<HomePageView {...homePageProps()} Composer={Composer} />);
 
-    const input = screen.getByPlaceholderText("Send a message");
+    const input = screen.getByPlaceholderText("Send the first message");
     fireEvent.change(input, { target: { value: "Continue our conversation" } });
     fireEvent.keyDown(input, { key: "Enter" });
 

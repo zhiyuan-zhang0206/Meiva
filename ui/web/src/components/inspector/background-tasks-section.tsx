@@ -1,10 +1,11 @@
 "use client";
 
-import { Bot, ChevronDown, ChevronRight, ExternalLink, SquareTerminal } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, SquareTerminal } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useId, useState } from "react";
 
+import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { Section } from "@/components/inspector/inspector-section";
 import type { AgentInspectLive, BackgroundTask } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
@@ -17,106 +18,76 @@ import { useWallNow } from "@/lib/transport/transport-context";
 import { MeivaWorkerRow } from "./meiva-worker-row";
 import { BackgroundTaskDetails } from "./background-task-details";
 
-export function BackgroundWorkSections({ inspect, onWorkerNavigate }: {
+export function SubagentsSection({ inspect, onWorkerNavigate }: {
   inspect: AgentInspectLive;
   onWorkerNavigate?: () => void;
 }) {
   const t = useTranslations("inspector");
-  const [selected, setSelected] = useState<string>();
   const now = useNow(1_000, useWallNow());
-  const { background_work: work } = inspect;
-  const shellsAvailable = work?.shells_available ?? inspect.shells_available === true;
-  const tasks: BackgroundTask[] = work?.tasks ?? (shellsAvailable ? inspect.shells.map((shell) => {
-    const inspectable = Number.isSafeInteger(shell.id) && shell.id >= 0;
-    return {
-      task_id: `shell:${shell.id}`,
-      kind: "shell",
-      status: "running",
-      label: shell.name ?? null,
-      started_at: shell.created_at,
-      uptime_seconds: shell.uptime_seconds,
-      inspectable,
-      shell_session_id: inspectable ? shell.id : undefined,
-    };
-  }) : []);
-  const subagentProbeFailed = work?.subagents_state === "offline";
-  const workers = work?.meiva_workers ?? [];
-  const activeWorkers = workers.filter((worker) => worker.active)
+  const workers = (inspect.background_work?.meiva_workers ?? [])
+    .filter((worker) => worker.active)
     .sort((a, b) => Number(b.status === "running") - Number(a.status === "running"));
-  const runningTasks = tasks.filter((task) => task.status === "running");
-  const shells = runningTasks.filter((task) => task.kind === "shell");
-  const cliSubagents = runningTasks.filter((task) => task.kind === "subagent");
-  const subagentCount = activeWorkers.length + cliSubagents.length;
-  if (selected !== undefined && !runningTasks.some((task) => task.task_id === selected)) {
-    setSelected(undefined);
-  }
-  const renderTask = (task: BackgroundTask) => (
-    <BackgroundTaskRow
-      key={task.task_id}
-      agentId={inspect.agent_id}
-      task={task}
-      open={selected === task.task_id}
-      legacyShell={!work}
-      onToggle={() => setSelected(selected === task.task_id ? undefined : task.task_id)}
-    />
-  );
-
+  if (workers.length === 0) return null;
+  const { Icon, section, title } = AGENT_ACTIVITIES.subagents;
   return (
-    <>
-      {(subagentCount > 0 || subagentProbeFailed) && (
-        <Section
-          icon={<Bot className="size-3" aria-hidden />}
-          title={t("sectionSubagents")}
-          focusTarget="subagents"
-          badge={String(subagentCount)}
-        >
-          {subagentCount > 0 && (
-            <ul className="space-y-1">
-              {activeWorkers.map((worker) => <MeivaWorkerRow key={worker.id} worker={worker} now={now} onNavigate={onWorkerNavigate} />)}
-              {cliSubagents.map(renderTask)}
-            </ul>
-          )}
-          {subagentProbeFailed && <p className="text-muted-foreground">{t("subagentTasksUnavailable")}</p>}
-        </Section>
+    <Section icon={<Icon className="size-3" aria-hidden />} title={t(title)} focusTarget={section} badge={String(workers.length)}>
+      <ul className="space-y-1">
+        {workers.map((worker) => <MeivaWorkerRow key={worker.id} worker={worker} now={now} onNavigate={onWorkerNavigate} />)}
+      </ul>
+    </Section>
+  );
+}
+
+export function ShellsSection({ inspect }: { inspect: AgentInspectLive }) {
+  const t = useTranslations("inspector");
+  const [selected, setSelected] = useState<string>();
+  const work = inspect.background_work;
+  const shells = (work?.tasks ?? []).filter((task) => task.kind === "shell" && task.status === "running");
+  const unavailable = work?.shells_available === false;
+  if (selected !== undefined && !shells.some((task) => task.task_id === selected)) setSelected(undefined);
+  if (shells.length === 0 && !unavailable) return null;
+  const { Icon, section, title } = AGENT_ACTIVITIES.shells;
+  return (
+    <Section icon={<Icon className="size-3" aria-hidden />} title={t(title)} focusTarget={section} badge={String(shells.length)}>
+      {shells.length > 0 && (
+        <ul className="space-y-1">
+          {shells.map((task) => (
+            <BackgroundTaskRow
+              key={task.task_id}
+              agentId={inspect.agent_id}
+              task={task}
+              open={selected === task.task_id}
+              onToggle={() => setSelected(selected === task.task_id ? undefined : task.task_id)}
+            />
+          ))}
+        </ul>
       )}
-      {(shells.length > 0 || !shellsAvailable) && (
-        <Section
-          icon={<SquareTerminal className="size-3" aria-hidden />}
-          title={t("sectionBackgroundShells")}
-          focusTarget="shells"
-          badge={String(shells.length)}
-        >
-          {shells.length > 0 && <ul className="space-y-1">{shells.map(renderTask)}</ul>}
-          {!shellsAvailable && <p className="text-muted-foreground">{t("shellTasksUnavailable")}</p>}
-        </Section>
-      )}
-    </>
+      {unavailable && <p className="text-muted-foreground">{t("shellTasksUnavailable")}</p>}
+    </Section>
   );
 }
 
 function BackgroundTaskRow({
-  agentId, task, open, legacyShell, onToggle,
+  agentId, task, open, onToggle,
 }: {
   agentId: number;
   task: BackgroundTask;
   open: boolean;
-  legacyShell: boolean;
   onToggle: () => void;
 }) {
   const t = useTranslations("inspector");
   const panelId = useId();
   const now = useNow(1_000, useWallNow());
-  const Icon = task.kind === "shell" ? SquareTerminal : Bot;
   const openedAt = task.started_at ? Date.parse(task.started_at) : NaN;
-  const duration = task.kind === "shell" && Number.isFinite(openedAt)
+  const duration = Number.isFinite(openedAt)
     ? Math.max(0, Math.floor((now.getTime() - openedAt) / 1000))
     : task.uptime_seconds;
-  const kind = t(task.kind === "shell" ? "taskShell" : "taskCliSubagent");
-  const shellSessionId = task.kind === "shell" ? task.shell_session_id : undefined;
+  const kind = t("taskShell");
+  const shellSessionId = task.shell_session_id;
   const rowStyle = cn(FLEX, MIN_W_0, "w-full items-center gap-2 rounded px-2.5 py-2 text-left");
   const content = (
     <>
-      <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
       <span className={cn(MIN_W_0, FLEX_1)}>
         <span className="block break-words text-xs font-medium">{task.label ?? t("unnamed")}</span>
         <span className="block text-[10.5px] text-muted-foreground">
@@ -163,7 +134,6 @@ function BackgroundTaskRow({
           id={panelId}
           agentId={agentId}
           task={task}
-          legacyShellSessionId={legacyShell ? task.shell_session_id ?? undefined : undefined}
         />
       )}
     </li>

@@ -1,6 +1,5 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
 import { Activity, Gauge, RefreshCw } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
@@ -9,14 +8,12 @@ import { WindowSelect } from "@/components/agents/window-select";
 import { InlineError } from "@/components/ui/inline-error";
 import { ContextButton } from "@/components/inspector/context-breakdown";
 import { Metric, Section } from "@/components/inspector/inspector-section";
-import { useAgentRoster } from "@/lib/agents/use-agents";
-import type { AgentInspectStatistics, AgentRow } from "@/lib/contracts/types";
-import { AGENT_DETAIL_QUERY_KEY } from "@/lib/fold/agents";
+import type { AgentInspectStatistics } from "@/lib/contracts/types";
 import { formatTokens } from "@/lib/format/format-number";
+import type { Harness } from "@/lib/harness/harness";
 import { cn } from "@/lib/format/utils";
 import { FLEX } from "@/lib/layout/layout";
 import { useTimelineStore } from "@/lib/timeline/timeline-store";
-import { useApi } from "@/lib/transport/transport-context";
 
 // meiva:note
 // `labelKey` carries the translator's own key type: a window whose label key is missing fails at
@@ -49,23 +46,8 @@ export function InspectReadError({ message, retryLabel, pending, onRetry }: {
   );
 }
 
-export function useAgentHarness(agentId: number) {
-  const client = useApi();
-  const { data: roster } = useAgentRoster();
-  const selected = useQuery<AgentRow>({
-    queryKey: [...AGENT_DETAIL_QUERY_KEY, agentId],
-    queryFn: ({ signal }) => client.getAgent(agentId, signal),
-    enabled: false,
-    staleTime: Infinity,
-    gcTime: 0,
-    retry: false,
-  });
-  return (roster?.agents.find((agent) => agent.agent_id === agentId) ?? selected.data)?.harness;
-}
-
-export function ContextSection({ agentId }: { agentId: number }) {
+export function ContextSection({ agentId, harness }: { agentId: number; harness?: Harness }) {
   const t = useTranslations("inspector");
-  const harness = useAgentHarness(agentId);
   const [breakdownOpen, setBreakdownOpen] = useState(false);
   const contextTokens = useTimelineStore((s) => s.tokenUsage);
   const maxContextTokens = useTimelineStore((s) => s.maxContextTokens);

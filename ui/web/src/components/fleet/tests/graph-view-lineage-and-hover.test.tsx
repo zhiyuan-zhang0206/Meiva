@@ -55,7 +55,7 @@ function rosterRow(agent_id: number, over: Partial<AgentRow> = {}): AgentRow {
     harness: "meiva",
     spawner: "user",
     fork_source_agent_id: null,
-    status: "terminated",
+    status: "idling",
     spawned_at: "2026-06-17T00:00:00Z",
     last_active_at: "2026-06-17T00:00:00Z",
     last_inbound_at: "2026-06-17T00:00:00Z",
@@ -99,14 +99,14 @@ function renderGraph(
     fetch = "ok",
   }: {
     graph?: WireFleetGraph;
-    roster?: { live?: AgentRow[]; terminated?: AgentRow[] };
+    roster?: { visible?: AgentRow[]; ancestors?: AgentRow[] };
     fetch?: GraphFetch;
   } = {},
 ) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   queryClient.setQueryData(AGENTS_QUERY_KEY, {
-    agents: roster?.live ?? [],
-    ancestors: roster?.terminated ?? [],
+    agents: roster?.visible ?? [],
+    ancestors: roster?.ancestors ?? [],
   });
   if (fetch === "pending") {
     transport.getFleetGraph.mockImplementation(neverSettles);
@@ -171,12 +171,12 @@ describe("GraphView lineage, hover, and empty states", () => {
           snapshot_at: null,
         },
         roster: {
-          live: [rosterRow(3, {
+          visible: [rosterRow(3, {
             status: "idling",
             spawner: kind === "fork" ? "user" : "agent:2",
             fork_source_agent_id: kind === "fork" ? 2 : null,
           })],
-          terminated: [rosterRow(2, { spawner: "agent:1" })],
+          ancestors: [rosterRow(2, { spawner: "agent:1" })],
         },
       },
     );
@@ -202,7 +202,7 @@ describe("GraphView lineage, hover, and empty states", () => {
           snapshot_at: null,
         },
         roster: {
-          live: [rosterRow(2, {
+          visible: [rosterRow(2, {
             status: "running",
             spawner: "agent:99",
             fork_source_agent_id: 1,

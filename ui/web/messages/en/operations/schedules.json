@@ -37,5 +37,6 @@
   "updatingState": "Updating…",
   "stopAction": "Stop",
   "startAction": "Start",
-  "reportedState": "Last reported: {state} · Machine: {machine}. This is not a live process check."
+  "reportedState": "Last reported: {state} · Machine: {machine}. This is not a live process check.",
+  "cancelledState": "Cancelled"
 }

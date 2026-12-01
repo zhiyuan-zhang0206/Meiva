@@ -242,40 +242,39 @@ describe("AgentRow action button visibility", () => {
     expect(row!.className).toContain("cursor-default");
   });
 
-  it("renders a historical row with selection only and an Idle hover status", async () => {
+  it("marks a hidden row and reports its Idle status", async () => {
     vi.useFakeTimers();
-    const { container } = render(
-      <AgentRow {...baseProps} agent={ag(2, { status: "terminated" })} depth={0} ancestorsIsLast={[]} />,
+    render(
+      <AgentRow {...baseProps} agent={ag(2, { status: "idling", display_to_user: false })} depth={0} ancestorsIsLast={[]} />,
     );
-    const row = screen.getByRole("button", { name: "#2" });
-    expect(screen.getAllByRole("button")).toEqual([row]);
-    expect(container.querySelector(".lucide-rotate-cw")).toBeNull();
-    expect(screen.getByText("#2").classList.contains("text-muted-foreground")).toBe(false);
+    const row = screen.getByText("#2").closest("button")!;
+    expect(screen.getByRole("img", { name: "Hidden" })).toBeTruthy();
+    expect(screen.getByText("#2").classList.contains("opacity-65")).toBe(true);
 
     fireEvent.mouseEnter(row);
     await act(() => vi.advanceTimersByTimeAsync(AGENT_HOVER_OPEN_DELAY_MS));
     const card = screen.getByTestId("agent-hover-card");
     expect(card.textContent).toContain("Idle");
-    expect(card.textContent).not.toContain("Terminated");
+    expect(card.textContent).toContain("Hidden");
   });
 
   it.each([
-    { visible: true, action: "Hide from sidebar" },
-    { visible: false, action: "Show in sidebar" },
-  ])("offers $action on a historical row", ({ visible, action }) => {
+    { visible: true, action: "Hide" },
+    { visible: false, action: "Unhide" },
+  ])("offers $action for its visibility", ({ visible, action }) => {
     const onVisibility = vi.fn();
     const { container } = render(
       <AgentRow
         {...baseProps}
-        agent={ag(2, { status: "terminated", display_to_user: visible })}
+        agent={ag(2, { status: "idling", display_to_user: visible })}
         depth={0}
         ancestorsIsLast={[]}
         onVisibility={onVisibility}
       />,
     );
     fireEvent.contextMenu(container.querySelector("li")!);
-    expect(screen.queryByRole("menuitem", { name: "Restart" })).toBeNull();
-    expect(screen.queryByRole("menuitem", { name: "Compact" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Restart" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Compact" })).toBeTruthy();
     fireEvent.click(screen.getByRole("menuitem", { name: action }));
     expect(onVisibility).toHaveBeenCalledExactlyOnceWith(!visible);
   });
@@ -370,7 +369,7 @@ describe("AgentRow lifecycle markers", () => {
 
   it("mutes the title of a hidden row", () => {
     const { getByText } = render(<AgentRow {...baseProps} agent={ag(1, { display_to_user: false })} depth={0} ancestorsIsLast={[]} />);
-    expect(getByText("#1").classList.contains("text-muted-foreground")).toBe(true);
+    expect(getByText("#1").classList.contains("opacity-65")).toBe(true);
   });
 });
 
@@ -520,8 +519,8 @@ describe("AgentRow single-line truncation and hover peek card", () => {
     expect(card.textContent).toContain("Claude Code");
     expect(card.textContent).toContain("mac-studio");
     expect(card.textContent).toContain("Active 5m ago");
-    expect(card.textContent).toContain("Spawned 3h ago");
-    expect(card.textContent).toContain("Spawned by #42");
+    expect(card.textContent).toContain("Created 3h ago");
+    expect(card.textContent).toContain("Created by #42");
     expect(card.textContent).not.toContain("awaiting reply");
 
     fireEvent.mouseLeave(row);
@@ -545,11 +544,11 @@ describe("AgentRow single-line truncation and hover peek card", () => {
     await act(() => vi.advanceTimersByTimeAsync(AGENT_HOVER_OPEN_DELAY_MS));
 
     const card = screen.getByTestId("agent-hover-card");
-    expect(card.textContent).toContain("Offline — machine unreachable or process lost");
+    expect(card.textContent).toContain("Offline — machine unreachable");
     expect(card.textContent).not.toContain("Working");
     expect(card.querySelector(".bg-muted-foreground\\/50")).toBeNull();
     expect(
-      card.textContent.split("Offline — machine unreachable or process lost").length,
+      card.textContent.split("Offline — machine unreachable").length,
     ).toBe(2);
   });
 

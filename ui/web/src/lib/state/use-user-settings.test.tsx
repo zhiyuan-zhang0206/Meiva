@@ -166,17 +166,17 @@ describe("useUserSettings", () => {
     const { result } = renderHook(() => useUserSettings(), { wrapper });
 
     // Default (quiet) value before the toggle.
-    expect(result.current.settings["display.show_agent_status"]).toBe(false);
+    expect(result.current.settings["display.show_hidden_agents"]).toBe(false);
 
     await act(async () => {
-      result.current.setSetting("display.show_agent_status", true);
+      result.current.setSetting("display.show_hidden_agents", true);
       await arrived;
       await Promise.resolve();
     });
 
     // meiva:note
     // Optimistic flip lands even with the GET unresolved.
-    expect(result.current.settings["display.show_agent_status"]).toBe(true);
+    expect(result.current.settings["display.show_hidden_agents"]).toBe(true);
 
     // meiva:note
     // The failed PUT rolls it back to the default, not a stuck true. The assertion reads the
@@ -185,7 +185,7 @@ describe("useUserSettings", () => {
       const unsubscribe = qc.getQueryCache().subscribe((event) => {
         if (event.type !== "updated") return;
         const data = event.query.state.data as Record<string, unknown> | undefined;
-        if (data?.["display.show_agent_status"] === false) {
+        if (data?.["display.show_hidden_agents"] === false) {
           unsubscribe();
           resolve();
         }
@@ -195,7 +195,7 @@ describe("useUserSettings", () => {
       releasePut({ kind: "json", status: 500, body: { detail: "Server error" } });
       await rolledBack;
     });
-    expect(qc.getQueryData<Record<string, unknown>>(["user-settings"])?.["display.show_agent_status"]).toBe(false);
+    expect(qc.getQueryData<Record<string, unknown>>(["user-settings"])?.["display.show_hidden_agents"]).toBe(false);
   });
 
   it("caches settings and does not refetch on every call", async () => {

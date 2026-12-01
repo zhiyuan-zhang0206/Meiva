@@ -1,7 +1,6 @@
 // Lifecycle events are invalidation hints, never unversioned cache snapshots.
-// Authoritative roster reads replace the whole bounded live tree, so terminated
-// history cannot accumulate in a browser that stays open indefinitely.
-import type { SystemEvent } from "../contracts/types";
+// Authoritative roster reads replace the whole visible tree.
+import { inspectLiveQueryKey, type SystemEvent } from "../contracts/types";
 import type { FoldOutcome } from "./types";
 import { NO_FOLD } from "./types";
 
@@ -26,5 +25,6 @@ export function foldAgents(ev: SystemEvent): FoldOutcome {
     { key: AGENTS_QUERY_KEY },
     { key: AGENT_DIRECTORY_QUERY_KEY },
     { key: [...AGENT_DETAIL_QUERY_KEY, ev.agent_id] },
+    ...(ev.role === "agent_updated" ? [{ key: inspectLiveQueryKey(ev.agent_id) }] : []),
   ] };
 }

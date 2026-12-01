@@ -10,9 +10,7 @@
   "pluginStatResetIn": "resets in {time}",
   "pluginStatUpdated": "Updated {ago}",
   "searchAgents": "Search agents",
-  "collapseSidebar": "Collapse sidebar",
   "closeSidebar": "Close sidebar",
-  "expandSidebar": "Expand sidebar",
   "searchPlaceholder": "Search agent…",
   "clearSearch": "Clear search",
   "statusPanelWindow": "Status time window",
@@ -23,8 +21,6 @@
   "openaiCost": "OpenAI API",
   "anthropicCost": "Anthropic API",
   "googleCost": "Google API",
-  "liveAgents": "Live agents",
-  "liveAgentsTitle": "Number of running + idling agents",
   "tokens": "Tokens",
   "tokensTitle": "LLM tokens over the past {win} (input + output)",
   "tokensTitleDetail": "in {inp} / out {out} / cached {cache}%",
@@ -45,9 +41,10 @@
   "hideSidebar": "Hide sidebar",
   "showContextPanel": "Show shared context",
   "hideContextPanel": "Hide shared context",
-  "emptyAgents": "No agents to show.",
-  "showAllAgents": "Show all agents",
-  "hideHiddenAgents": "Hide hidden agents",
+  "emptyAgents": "No agents yet.",
   "directoryRetry": "Retry loading agents",
-  "directoryMore": "Load more agents"
+  "directoryMore": "Load more agents",
+  "emptyVisibleAgents": "No visible agents.",
+  "emptySearch": "No visible agents. Search by label or ID.",
+  "hiddenAgentsSettings": "Show hidden agents in Settings"
 }

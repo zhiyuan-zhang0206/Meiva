@@ -25,9 +25,8 @@ export const DEFAULT_DATE_FORMAT: DateFormat = "absolute";
 
 export const USER_SETTING_DEFAULTS: Record<string, unknown> = {
   "behavior.navFallbackMs": 5000,
-  "display.show_terminated": false,
+  "display.show_hidden_agents": false,
   "display.date_format": DEFAULT_DATE_FORMAT,
-  "display.show_agent_status": false,
   "display.show_timestamp_weekday": true,
   "display.clock_format": "24h",
 
@@ -37,20 +36,13 @@ export const USER_SETTING_DEFAULTS: Record<string, unknown> = {
   "display.inspector_open": false,
 
   "display.sidebar_collapsed": false,
-  "display.sidebar_view_mode": "flat",
-
-  "display.sidebar_sort": { key: "id", dir: "desc" },
 
   "display.stats_window_hours": 24,
-
-
 
   "display.shell_terminal_theme": "system",
   "display.theme": "system",
 
   "display.theme_pack": null,
-
-  "behavior.confirm_restart": true,
 
   "behavior.replySuggestions": true,
   "behavior.spawn_model": null,
@@ -63,8 +55,6 @@ export const USER_SETTING_DEFAULTS: Record<string, unknown> = {
   "models.hidden_providers": [],
 
 } as const;
-
-
 
 export type OngoingDocument = Schemas["OngoingDocument"];
 export type ToUserDocument = Schemas["ToUserDocument"];

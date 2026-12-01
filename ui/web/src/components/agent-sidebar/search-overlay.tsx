@@ -1,6 +1,6 @@
 "use client";
 
-import { Search, X } from "lucide-react";
+import { EyeOff, Search, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
@@ -30,6 +30,7 @@ export function SearchOverlay({
   onSelect: (id: number) => void;
 }) {
   const t = useTranslations("sidebar");
+  const agentText = useTranslations("agentRow");
   const query = searchQuery.trim().slice(0, MAX_QUERY_LENGTH);
   const [settledQuery, setSettledQuery] = useState("");
   useEffect(() => {
@@ -38,7 +39,7 @@ export function SearchOverlay({
     return () => clearTimeout(timer);
   }, [open, query]);
   const searching = open && query !== "" && query === settledQuery;
-  const directory = useSidebarDirectory("all", searching, { query: settledQuery });
+  const directory = useSidebarDirectory(searching, { query: settledQuery });
 
   // Esc closes the overlay.
   useEffect(() => {
@@ -102,7 +103,7 @@ export function SearchOverlay({
           <ul className="py-1">
             {reportNoMatch && (
               <li className="px-3 py-2.5 text-xs text-muted-foreground">
-                {t("noMatch", { query: searchQuery })}
+                {query ? t("noMatch", { query }) : t("emptySearch")}
               </li>
             )}
             {results.map((a) => (
@@ -118,7 +119,10 @@ export function SearchOverlay({
                 >
                   {/* Same shape as sidebar rows (task #750): `#id · label`, or
                       bare `#id` when there is no label. */}
-                  <span className="truncate">
+                  {a.display_to_user === false && (
+                    <EyeOff role="img" aria-label={agentText("hidden")} className="size-3 shrink-0 opacity-60" />
+                  )}
+                  <span className={cn("truncate", a.display_to_user === false && "opacity-65")}>
                     {a.label ? `#${a.agent_id} · ${a.label}` : `#${a.agent_id}`}
                   </span>
                 </button>

@@ -1,15 +1,14 @@
 "use client";
 
-// One coherent live tree; a selected historical conversation is a separate
-// ID-addressed read. Neither selection nor lineage depends on loading history.
-import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+// Visible cards come from one roster. Hidden cards are read by ID.
+import { queryOptions, skipToken, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
 
 import type { BrowserStorage } from "../browser/browser";
 import { useBrowser } from "../browser/browser-provider";
 import { FILE_PARAM, LEGACY_PARAM, VIEW_PARAMS } from "../context/reference-url";
 import { errMsg } from "../contracts/errors";
-import type { AgentRoster } from "../contracts/types";
+import type { AgentRoster, AgentRow } from "../contracts/types";
 import { AGENT_DETAIL_QUERY_KEY, AGENTS_QUERY_KEY } from "../fold/agents";
 import { useStore } from "../state/store";
 import { useApi } from "../transport/transport-context";
@@ -45,8 +44,42 @@ export function useAgentRoster() {
   });
 }
 
-export function useAgents(showError: (msg: string) => void) {
+function agentDetailOptions(
+  client: ReturnType<typeof useApi>,
+  roster: ReturnType<typeof useAgentRoster>,
+  id: number | null,
+) {
+  const visible = roster.data?.agents.find((agent) => agent.agent_id === id);
+  return {
+    visible,
+    query: queryOptions({
+      queryKey: [...AGENT_DETAIL_QUERY_KEY, id],
+      queryFn: id === null ? skipToken : ({ signal }: { signal: AbortSignal }) => client.getAgent(id, signal),
+      enabled: !roster.isPending && visible === undefined && id !== null,
+      staleTime: Infinity,
+      gcTime: 0,
+      retry: false,
+    }),
+  };
+}
+
+export function useAgent(id: number | null) {
   const client = useApi();
+  const roster = useAgentRoster();
+  const { visible, query } = agentDetailOptions(client, roster, id);
+  const detail = useQuery(query);
+  return { data: visible ?? detail.data, error: visible ? null : detail.error };
+}
+
+export function useAgentCards(ids: readonly number[]): (AgentRow | undefined)[] {
+  const client = useApi();
+  const roster = useAgentRoster();
+  const reads = ids.map((id) => agentDetailOptions(client, roster, id));
+  const details = useQueries({ queries: reads.map(({ query }) => query) });
+  return reads.map(({ visible }, index) => visible ?? details[index]?.data);
+}
+
+export function useAgents(showError: (msg: string) => void) {
   const queryClient = useQueryClient();
   // meiva:note
   // The page's address and its local storage enter through the browser port: the hook steers
@@ -63,17 +96,9 @@ export function useAgents(showError: (msg: string) => void) {
   const hydrated = useRef(false);
   const previousId = useRef<number | null>(null);
   const traversal = useRef(false);
-  const liveSelected = agents.find((agent) => agent.agent_id === activeId);
-  const selected = useQuery({
-    queryKey: [...AGENT_DETAIL_QUERY_KEY, activeId],
-    queryFn: activeId == null ? skipToken : ({ signal }) => client.getAgent(activeId, signal),
-    enabled: activeId != null && liveSelected == null,
-    staleTime: Infinity,
-    gcTime: 0,
-    retry: false,
-  });
-  const activeAgent = liveSelected ?? selected.data;
-  const actionAgents = activeAgent && !liveSelected ? [...agents, activeAgent] : agents;
+  const selected = useAgent(activeId);
+  const activeAgent = selected.data;
+  const actionAgents = activeAgent && !agents.some((agent) => agent.agent_id === activeId) ? [...agents, activeAgent] : agents;
   const actions = useAgentActions(showError, actionAgents);
 
   useEffect(() => {

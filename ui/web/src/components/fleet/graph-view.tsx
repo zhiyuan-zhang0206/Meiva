@@ -25,7 +25,7 @@ import { WindowSelect } from "@/components/agents/window-select";
 import { InlineError } from "@/components/ui/inline-error";
 import { Spinner } from "@/components/ui/spinner";
 import { STATS_WINDOW_LABELS, STATS_WINDOWS, type StatsWindowHours } from "@/lib/agents/sidebar";
-import { displayAgentStatus, type DisplayAgentStatus } from "@/lib/contracts/types";
+import { type AgentStatus } from "@/lib/contracts/types";
 import { useFleetGraph } from "@/lib/fleet/use-fleet-graph";
 import { useAgentRoster } from "@/lib/agents/use-agents";
 
@@ -38,7 +38,7 @@ import { agentStatusKey } from "./presentation/labels";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
-const STATUS_TEXT: Record<DisplayAgentStatus, string> = {
+const STATUS_TEXT: Record<AgentStatus, string> = {
   running: "text-sky-500",
   idling: "text-emerald-500",
 };
@@ -120,7 +120,7 @@ export function GraphView({
   const liveRoster = roster?.agents;
   const ancestors = roster?.ancestors;
 
-  const statusLabels: Record<DisplayAgentStatus, string> = useMemo(
+  const statusLabels: Record<AgentStatus, string> = useMemo(
     () => ({
       running: t("running"),
       idling: t("idling"),
@@ -155,7 +155,7 @@ export function GraphView({
       graph.nodes.map((n) => ({
         id: n.agent_id,
         label: n.label,
-        status: displayAgentStatus(n.status),
+        status: n.status,
         score: n.node_score,
         pulse: false,
       })),

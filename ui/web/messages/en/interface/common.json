@@ -38,5 +38,6 @@
   "liveUpdatesDisconnected": "Live updates disconnected — reconnecting automatically. You can also retry.",
   "retry": "Retry",
   "quote": "Quote",
-  "removeQuote": "Remove quote"
+  "removeQuote": "Remove quote",
+  "composerFirstMessage": "Send the first message"
 }

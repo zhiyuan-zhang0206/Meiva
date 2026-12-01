@@ -38,7 +38,18 @@ describe("InspectorPanel liveness identity rows", () => {
     expect(within(livenessSection!).getByText("Claude Opus 4.8")).toBeTruthy();
   });
 
-  it("falls back to an em dash when the roster has not loaded", async () => {
+  it("reads the harness of a hidden agent by ID", async () => {
+    getAgentRoster.mockResolvedValue({ agents: [], ancestors: [] });
+    getAgent.mockResolvedValue({ ...rosterFixture({ harness: "codex" }).agents[0], agent_id: 7, display_to_user: false });
+    getAgentInspectLive.mockResolvedValue(liveFixture({ agent_id: 7 }));
+    render(<InspectorPanel agentId={7} />);
+    const livenessSection = (await screen.findByText("Liveness")).closest("section")!;
+    expect(await within(livenessSection).findByText("Codex")).toBeTruthy();
+    expect(getAgent).toHaveBeenCalledExactlyOnceWith(7, expect.any(AbortSignal));
+  });
+
+  it("falls back to an em dash when the detail read fails", async () => {
+    getAgent.mockRejectedValue(new Error("Agent detail unavailable"));
     getAgentRoster.mockResolvedValue({ agents: [], ancestors: [] });
     getAgentInspectLive.mockResolvedValue(liveFixture({ config_overlay: { auto_compact_fraction: 0.7 } }));
     render(<InspectorPanel agentId={1} />);
@@ -81,7 +92,7 @@ describe("InspectorPanel liveness (merged section, Task #1195)", () => {
     );
     const { container } = render(<InspectorPanel agentId={1} />);
     await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    expect(screen.queryByText("offline")).toBeNull();
+    expect(screen.getByText("Offline — machine unreachable")).toBeTruthy();
     expect(container.querySelector(".text-destructive")).not.toBeNull();
     expect(screen.queryByText("never")).toBeNull();
   });
@@ -89,7 +100,6 @@ describe("InspectorPanel liveness (merged section, Task #1195)", () => {
   it.each([
     ["running", "Working"],
     ["idling", "Idle"],
-    ["terminated", "Idle"],
   ] as const)("shows the machine and work status for %s", async (status, label) => {
     getAgentInspectLive.mockResolvedValue(liveFixture({ liveness_state: "online", status }));
     render(<InspectorPanel agentId={1} />);
@@ -100,7 +110,7 @@ describe("InspectorPanel liveness (merged section, Task #1195)", () => {
     expect(within(screen.getByText("Liveness").closest("section")!).getByText(label)).toBeTruthy();
   });
 
-  it("orders the liveness cells birth, harness/model, then machine/status", async () => {
+  it("orders the liveness cells creation, harness/model, then machine/status", async () => {
     getAgentInspectLive.mockResolvedValue(
       liveFixture({
         liveness_state: "online",
@@ -111,7 +121,7 @@ describe("InspectorPanel liveness (merged section, Task #1195)", () => {
     const section = screen.getByText("Liveness").closest("section");
     expect(section).not.toBeNull();
     const text = section!.textContent;
-    const labels = ["Birth", "Harness", "Model", "Machine", "Status"];
+    const labels = ["Created", "Harness", "Model", "Machine", "Status"];
     const idx = labels.map((label) => text.indexOf(label));
     expect(idx.every((i) => i >= 0)).toBe(true);
     expect(idx).toEqual([...idx].sort((a, b) => a - b));
