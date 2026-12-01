@@ -350,6 +350,28 @@ def _squash_reset_history(conn: psycopg.Connection, names: set[str]) -> None:
         cur.execute("DELETE FROM schema_migrations WHERE name = ANY(%s)", (sorted(names),))
 
 
+def _plan_pending_migrations(
+    conn: psycopg.Connection,
+    *,
+    migrations_dir: Path,
+    manifest: tuple[ForwardMigration, ...],
+    gate: ProcessDbGate | None,
+) -> tuple[set[str], list[tuple[str, Path]], set[str]]:
+    markers = forward_by_name(manifest)
+    files = [
+        (name, path)
+        for name, path in list_migration_files(migrations_dir=migrations_dir)
+        if name not in markers
+    ]
+    applied = _applied_migration_set(conn)
+    required = {BASELINE_NAME} | {name for name, _ in files}
+    if gate is not None:
+        gate.observe_minimum(read_minimum_code_version(conn))
+    squash = _reset_candidates(conn, applied, required, markers)
+    pending = [(name, path) for name, path in files if name not in applied]
+    return required - applied, pending, squash
+
+
 def apply_pending_migrations(
     conn: psycopg.Connection,
     *,
@@ -368,17 +390,11 @@ def apply_pending_migrations(
     body SQL and the INSERT are in the same transaction; failure rolls back
     together -> schema state does not advance.
 
-    The whole loop runs under `schema_mutation_lock(conn)` (a Postgres advisory
-    lock on this connection) so concurrent mutators serialize on the schema rather
-    than the loser failing on the schema_migrations primary key.
-
-    The production entry uses a dedicated autocommit connection so each migration
-    commits before the session lock is released. A caller already in a transaction
-    owns its outer commit or rollback.
-
-    Before applying anything (and only then — see the comment at the call site)
-    `_assert_migration_authority` requires this checkout to be the cluster's
-    gateway unit, so no other checkout sharing the DB can migrate it.
+    When pending mutations exist on an authorized gateway checkout, the loop
+    runs under `schema_mutation_lock(conn)` (a Postgres session advisory lock)
+    so concurrent mutators serialize cleanly. No-op calls and unauthorized
+    non-gateway checkouts exit before taking the session lock so callers
+    behind transaction-mode pooling (PgBouncer) never acquire and leak it.
 
     Exceptions:
         MigrationFailed: SQL failed; `__cause__` is the original psycopg exception.
@@ -386,34 +402,28 @@ def apply_pending_migrations(
         MigrationLayoutError: layout broken.
         MigrationAuthorityMismatch: this checkout does not own the cluster.
     """
+    # Fast path + authority check before taking the session lock so no-op
+    # runners and unauthorized callers behind PgBouncer never acquire it.
+    _, pending, squash = _plan_pending_migrations(
+        conn, migrations_dir=migrations_dir, manifest=manifest, gate=gate
+    )
+    if not pending and not squash:
+        return []
+    _assert_migration_authority(
+        conn, machine_name=machine_name, migrations_dir=migrations_dir, home=home
+    )
+
     with schema_mutation_lock(conn):
-        markers = forward_by_name(manifest)
-        files = [
-            (name, path)
-            for name, path in list_migration_files(migrations_dir=migrations_dir)
-            if name not in markers
-        ]
-        applied = _applied_migration_set(conn)
-        required = {BASELINE_NAME} | {name for name, _ in files}
-        if gate is not None:
-            gate.observe_minimum(read_minimum_code_version(conn))
-        squash = _reset_candidates(conn, applied, required, markers)
+        unapplied_required, pending, squash = _plan_pending_migrations(
+            conn, migrations_dir=migrations_dir, manifest=manifest, gate=gate
+        )
+        if not pending and not squash:
+            return []
+        _assert_migration_authority(
+            conn, machine_name=machine_name, migrations_dir=migrations_dir, home=home
+        )
 
-        # Authority is checked only when there is something to mutate, so an
-        # agent-runner's `meiva start` — which legitimately calls this on the
-        # cluster's central DB and normally applies nothing — keeps working. The
-        # refusal fires exactly when a non-gateway checkout would mutate the
-        # schema (a squash is a mutation too).
-        pending = [(name, path) for name, path in files if name not in applied]
-        if pending or squash:
-            _assert_migration_authority(
-                conn,
-                machine_name=machine_name,
-                migrations_dir=migrations_dir,
-                home=home,
-            )
-
-        resetting = RESET_ANCHOR in required - applied
+        resetting = RESET_ANCHOR in unapplied_required
         if squash and not resetting:
             with conn.transaction():
                 _squash_reset_history(conn, squash)

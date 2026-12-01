@@ -176,7 +176,7 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
         name="20261201T000001_retire-lifecycle-interval-trigger",
         dependencies=frozenset(),
         sql_sha256="6e1785179519e557ce26c671a90c9a932e3272c3fc3e9fb9f7bb8fbd8eeff7d2",
-        compatible_release=None,
+        compatible_release="8ff7f242b82ac8ff172a3026a637f1d13b2463af",
         verify="""
             SELECT to_regprocedure('public.record_agent_lifecycle_interval()') IS NULL
                 AND NOT EXISTS (
@@ -190,7 +190,7 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
         name="20261201T010000_retire-legacy-agent-settings",
         dependencies=frozenset({AGENT_STATUS_NORMALIZATION}),
         sql_sha256="0e5f156fc30523badb7722fd36998320593583f5e821b5ae8bfa0e0ae53c95b9",
-        compatible_release=None,
+        compatible_release="8ff7f242b82ac8ff172a3026a637f1d13b2463af",
         verify="""
             SELECT NOT EXISTS (
                 SELECT FROM public.agents_meta WHERE termination_source IS NOT NULL
@@ -203,14 +203,14 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
             {"20261130T043400_agent-display-to-user", RETIRE_LIFECYCLE_INTERVAL_TRIGGER}
         ),
         sql_sha256="e9d37c2be2e64081d222d543b5c1171bb0059ee78cc989d66198834e7c589dc1",
-        compatible_release=None,
+        compatible_release="8ff7f242b82ac8ff172a3026a637f1d13b2463af",
         verify="SELECT NOT EXISTS (SELECT FROM public.agents_meta WHERE status = 'terminated')",
     ),
     ForwardMigration(
         name="20261130T113100_runtime-usage-receipts",
         dependencies=frozenset({RUNTIME_TIMELINE_INDEX}),
         sql_sha256="f1596a95d07de15d72dc6d790331f95d8c54ac47de3f24f4b1a6405421966541",
-        compatible_release=None,
+        compatible_release="8ff7f242b82ac8ff172a3026a637f1d13b2463af",
         verify="""
             SELECT
                 (SELECT array_agg(attname || ':' || format_type(atttypid, atttypmod)
@@ -246,21 +246,21 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
         name="20261130T064808_runtime-timeline-index",
         dependencies=frozenset({"20261129T225515_runtime-record-bindings"}),
         sql_sha256="4cf71286c4dc079c9cf150966537496d15aeb9927f57ed739c3ee8ede1bdee36",
-        compatible_release=None,
+        compatible_release="8ff7f242b82ac8ff172a3026a637f1d13b2463af",
         verify=_RUNTIME_TIMELINE_CONTRACT,
     ),
     ForwardMigration(
         name="20261130T064809_runtime-publication-reference",
         dependencies=frozenset({RUNTIME_TIMELINE_INDEX}),
         sql_sha256="c8dd9fcb3002a6a68ef43fed4230f8528d9bbdb65e16f1e208bae3884cf1bdff",
-        compatible_release=None,
+        compatible_release="8ff7f242b82ac8ff172a3026a637f1d13b2463af",
         verify=_RUNTIME_PUBLICATION_CONTRACT,
     ),
     ForwardMigration(
         name="20261130T064810_runtime-publication-reference-feed-index",
         dependencies=frozenset({RUNTIME_PUBLICATION_REFERENCE}),
         sql_sha256="05cc23911f803092d72f4298019e3f18d736421e27bcd9c0d84289dc1e2efdd2",
-        compatible_release=None,
+        compatible_release="8ff7f242b82ac8ff172a3026a637f1d13b2463af",
         verify=_RUNTIME_PUBLICATION_CONTRACT,
         index=ConcurrentIndex(
             schema="public",
@@ -273,7 +273,7 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
         name="20261130T042900_harness-auth-retirement",
         dependencies=frozenset({RESET_ANCHOR}),
         sql_sha256="b8b7467247bbf935799958ad65ae027df5d6819603e00e33072fa846fe274fe1",
-        compatible_release=None,
+        compatible_release="8ff7f242b82ac8ff172a3026a637f1d13b2463af",
         verify="""
             SELECT EXISTS (
                 SELECT 1 FROM pg_attribute
@@ -287,7 +287,7 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
         name="20261130T043400_agent-display-to-user",
         dependencies=frozenset({RESET_ANCHOR}),
         sql_sha256="ccaa34776a2b48278f35c605703ed09589ef3f576f79b733052185ad7a23b427",
-        compatible_release=None,
+        compatible_release="8ff7f242b82ac8ff172a3026a637f1d13b2463af",
         verify="""
             SELECT EXISTS (
                 SELECT 1 FROM pg_attribute a JOIN pg_attrdef d
@@ -303,7 +303,7 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
         name="20261129T221252_runtime-transfer-fence",
         dependencies=frozenset({RESET_ANCHOR}),
         sql_sha256="e1b18402003b9bd2a716c36940a26986a143d3c57787bca80739850ce5e4ec87",
-        compatible_release=None,
+        compatible_release="8ff7f242b82ac8ff172a3026a637f1d13b2463af",
         verify=(
             "SELECT to_regclass('public.runtime_transfer_results') IS NOT NULL "
             "AND to_regclass('public.runtime_transfer_one_prepared') IS NOT NULL "
@@ -320,7 +320,7 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
         name="20261129T221343_runtime-write-lease",
         dependencies=frozenset(),
         sql_sha256="dcfb06dac5e909e557aa1786f116d9ed2f7ce2c6fbcd3b8c61915d8771e29fe3",
-        compatible_release=None,
+        compatible_release="8ff7f242b82ac8ff172a3026a637f1d13b2463af",
         verify="""
             SELECT EXISTS (
                 SELECT 1 FROM pg_attribute
@@ -346,7 +346,7 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
         name="20261128T155000_external-fork-birth",
         dependencies=frozenset({RESET_ANCHOR}),
         sql_sha256="3e71fe1cd68227d4a00dbaf493e49a91b34def42b3657ef61cdbb9543dc59ec8",
-        compatible_release=None,
+        compatible_release="8ff7f242b82ac8ff172a3026a637f1d13b2463af",
         verify="""
         SELECT
             (SELECT array_agg(attname::text || ':' || atttypid::regtype::text ORDER BY attname)
@@ -383,7 +383,7 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
         name="20261129T225515_runtime-record-bindings",
         dependencies=frozenset({"20261125T062000_agent-harness-epochs"}),
         sql_sha256="165e6551a85d7fce8dcd8f8324a15ba3e2293dd785e9de92eb02aa03f9e2837b",
-        compatible_release=None,
+        compatible_release="8ff7f242b82ac8ff172a3026a637f1d13b2463af",
         verify=_RUNTIME_RECORD_BINDINGS_CONTRACT,
     ),
     ForwardMigration(
@@ -392,7 +392,7 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
             {"20261125T062000_agent-harness-epochs", RUNTIME_WRITE_LEASE_MARKER}
         ),
         sql_sha256="ba9e4fe49b9f6e31042beb84576615b3ab717d3cbc372d58b831f4299294cded",
-        compatible_release=None,
+        compatible_release="8ff7f242b82ac8ff172a3026a637f1d13b2463af",
         verify="""
             SELECT
                 (SELECT array_agg(attname || ':' || format_type(atttypid, atttypmod)

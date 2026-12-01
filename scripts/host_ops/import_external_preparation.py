@@ -120,8 +120,10 @@ async def _verify_seed(
 async def import_frozen_seed(dsn: str, home: Path, seed: LegacyPreparationSeed) -> bool:
     async with await psycopg.AsyncConnection.connect(dsn) as conn, conn.transaction():
         owner = await lock_owner(conn, seed.agent_id)
-        if owner is None or owner.status != "terminated" or owner.lease_id is not None:
-            raise ValueError("the External agent must be frozen before importing preparation")
+        if owner is None or owner.status == "running" or owner.lease_id is not None:
+            raise ValueError(
+                "the External agent must be idle with no active writer before importing preparation"
+            )
         cursor = await conn.execute(
             "SELECT checkpoint_id FROM checkpoints WHERE thread_id=%s AND checkpoint_ns='' "
             "ORDER BY checkpoint_id DESC LIMIT 1",
