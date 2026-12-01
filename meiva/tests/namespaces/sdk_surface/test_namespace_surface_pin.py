@@ -24,7 +24,6 @@ _SURFACE: dict[str, list[str]] = {
         "Machine",
         "Neighbor",
         "ProbedHarnessModel",
-        "RestartResult",
         "commands",
         "compact",
         "get_ancestors",
@@ -32,14 +31,11 @@ _SURFACE: dict[str, list[str]] = {
         "get_neighbors",
         "get_status",
         "harness_availability",
-        "hide",
         "interrupt",
         "list_agents",
         "list_machines",
-        "restart",
         "send_message",
         "spawn",
-        "unhide",
     ],
     "self": [
         "AGENT_ID",
@@ -47,7 +43,6 @@ _SURFACE: dict[str, list[str]] = {
         "MachineSpec",
         "attach",
         "compact",
-        "restart",
         "set_label",
     ],
     "schedules": [
@@ -68,7 +63,7 @@ _SURFACE: dict[str, list[str]] = {
     "skills": [],
     "files": ["append", "delete", "edit", "glob", "read", "write"],
     "cwd": ["get", "set"],
-    "shell": ["SessionHandle", "run", "run_background", "sessions"],
+    "shell": ["run", "run_background", "sessions"],
 }
 
 _TOP_LEVEL = [
@@ -104,6 +99,11 @@ def test_the_agent_visible_names_of_a_core_namespace_are_pinned(namespace: str) 
 
 
 def test_agent_resource_release_and_legacy_controls_are_absent_from_sdk() -> None:
+    assert not hasattr(meiva.self, "restart")
+    assert not hasattr(meiva.agents, "restart")
+    assert not hasattr(meiva.agents, "RestartResult")
+    assert not hasattr(meiva.agents, "hide")
+    assert not hasattr(meiva.agents, "unhide")
     assert not hasattr(meiva.self, "terminate")
     assert not hasattr(meiva.self, "release")
     assert not hasattr(meiva.agents, "terminate")

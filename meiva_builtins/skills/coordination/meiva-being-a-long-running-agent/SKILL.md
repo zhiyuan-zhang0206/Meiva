@@ -101,11 +101,11 @@ resumable checklist is useful. Update it on meaningful changes and before compac
 |--------|--------------|
 | **Idle** (text only, no tool call) | Ends the turn; a watcher, a peer, or the user can wake you. |
 | **End the turn** | Report completed work and become idle. A message wakes the agent with its conversation intact. |
-| **`meiva.self.restart()`** | Replaces the process with a fresh one under the same identity. |
+| **`meiva agents restart <id> --at-turn-end --source agent:<id> --message <reason>`** | Replaces the process with a fresh one under the same identity. |
 
 ## Surviving restarts
 
-A machine reboot or `meiva.self.restart()` replaces your process. Check the recorded
+A machine reboot or `meiva agents restart <id> --at-turn-end --source agent:<id> --message <reason>` replaces your process. Check the recorded
 watcher and schedule references when you return; restore missing monitors that
 are still needed, without duplicating ones that survived. Your task file
 and memory pool notes survive; run the same recovery sequence as after

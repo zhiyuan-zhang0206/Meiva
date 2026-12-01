@@ -151,7 +151,7 @@ for arbitrarily long or concurrent runs.
 | File | scenario | What it validates |
 |---|---|---|
 | `lifecycle/test_idle_and_release.py` | `lifecycle_idle` | a follow-up wakes the same idle agent, including after resource release |
-| `lifecycle/test_self_restart.py` | `lifecycle_restart` | `meiva.self.restart` → restarter respawn → new PID + status back to idling |
+| `lifecycle/test_self_restart.py` | `lifecycle_restart` | CLI self restart → successor runtime generation → status back to idling |
 | `lifecycle/test_fork_identity.py` | `fork_identity` | `POST /api/keyed/v1/agents` fork_from=source+prompt → forked agent (new id) replies `FORK_OK` after a model call sees both the fork marker and prompt; does not prove this was the first call |
 | `flow/test_message_flow.py` | `message_flow` | **Panoramic Case 1 (#1018)** — one user message → reasoning + code tool call + real exec + reply; REST timeline fan-out (reasoning/code/output/chat), reply rendered in browser via SSE, zero unrecognized-marker alarms + zero `[timeline] unrecognized` console warnings |
 | `flow/test_compact_flow.py` | `compact_flow` | **Panoramic Case 2 (#1018)** — native compact history fixture (not public manual admission) → Compaction LLM (script turn) → clean wipe → `inbound_compact_request` envelope renders, NO unrecognized-marker alarm (#1017 regression), agent replies post-compact |

@@ -33,11 +33,13 @@ def test_run_background_requires_name() -> None:
 @pytest.mark.flaky
 def test_run_background_runs_in_the_workspace_and_logs_there(_agent_row: int) -> None:
     command = shlex.join([sys.executable, str(Path(__file__).with_name("background_sdk_probe.py"))])
-    handle = meiva.shell.run_background(f"{command} && pwd", name="test-facade", keep=True, ttl=120)
+    session_id, output_path = meiva.shell.run_background(
+        f"{command} && pwd", name="test-facade", keep=True, ttl=120
+    )
     try:
         workspace = workspace_dir(_agent_row, home=meiva_home())
-        log_path = Path(handle.output_path)
-        assert log_path == workspace / ".shell_logs" / f"{handle.session_id}_test-facade.log"
+        log_path = Path(output_path)
+        assert log_path == workspace / ".shell_logs" / f"{session_id}_test-facade.log"
         deadline = time.monotonic() + 15
         log = ""
         while time.monotonic() < deadline and "[exit 0]" not in log:
@@ -46,6 +48,6 @@ def test_run_background_runs_in_the_workspace_and_logs_there(_agent_row: int) ->
         assert f"facade-owner: {_agent_row}" in log, log
         assert str(workspace.resolve()) in log or str(workspace) in log, log
         assert log.strip().endswith("[exit 0]"), log
-        assert meiva.shell.sessions.list()[handle.session_id] == "test-facade"
+        assert meiva.shell.sessions.list()[session_id] == "test-facade"
     finally:
-        meiva.shell.sessions.kill(handle)
+        meiva.shell.sessions.kill(session_id)

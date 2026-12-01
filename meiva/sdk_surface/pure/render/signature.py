@@ -20,4 +20,4 @@ def format_signature(target: object) -> str:
         return "(...)"
     sig = re.sub(r"(: |-> )'([^']*)'(?=[,)= ]|$)", r"\1\2", sig)
     sig = re.sub(r"<(\w+(?:\.\w+)+): [^<>]*>", r"\1", sig)
-    return sig.replace("typing.", "")
+    return re.sub(r"(?<![\w.])pathlib\.Path\b", "Path", sig.replace("typing.", ""))

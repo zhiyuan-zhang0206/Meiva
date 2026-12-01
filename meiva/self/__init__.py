@@ -1,37 +1,30 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
 from pathlib import Path
 from typing import LiteralString, NamedTuple, NoReturn, Protocol
 
-from base.agents.incarnation.lifecycle_signals import AgentRestart, SystemHalt
+from base.agents.incarnation.lifecycle_signals import SystemHalt
 from meiva.files import workspace_base_for
 from meiva.sdk_surface import attachment_transport, process_context
 from meiva.sdk_surface import settings as _settings
 from meiva.sdk_surface.pure.render.hidden import (
     HARNESS_HIDDEN_SELF_MEMBERS as HARNESS_HIDDEN_SELF_MEMBERS,
 )
-from meiva.sdk_surface.validation import coerce_str, coerce_typed
-from meiva.self import lifecycle_plans, plans, restart_plans
+from meiva.sdk_surface.validation import coerce_str
+from meiva.self import lifecycle_plans, plans
 
 HARNESS_SELF_MEMBERS: tuple[str, ...] = (
     "AGENT_ID",
     "MACHINE_SPEC",
     "MachineSpec",
-    "restart",
 )
 
-# Deliberately NOT in __all_for_meiva__ (importable, but out of the rendered SDK
-# docs): AgentRestart is the framework control-flow exception that ends
-# native execution on a successful restart; InvalidConfigOverlay is a rare outcome whose traceback
-# explains itself when one fires.
 __all_for_meiva__ = [
     "AGENT_ID",
     "MACHINE_SPEC",
     "MachineSpec",
     "attach",
     "compact",
-    "restart",
     "set_label",
 ]
 
@@ -77,20 +70,7 @@ def __getattr__(name: str) -> object:
     if name == "MACHINE_SPEC":
         machine = process_context.current_context().require_machine()
         return MachineSpec(machine.name(), machine.description() or "")
-    if name == "InvalidConfigOverlay":
-        from base.packages.plugins.plugin_errors import InvalidConfigOverlay
-
-        return InvalidConfigOverlay
     raise AttributeError(f"module 'meiva.self' has no attribute {name!r}")
-
-
-# `InvalidConfigOverlay` is lazily bound via module __getattr__ —
-# any eager `from base.packages.plugins.config_registration import ...` in meiva.self triggers
-# agent.__init__ → agent.preparation.prompt._base_prompt calling `meiva.help(...)`
-# which reverse-accesses an meiva attribute, while meiva.__init__ is still
-# running line 91 `import meiva.self` and meiva.help isn't registered yet →
-# AttributeError. Lazy makes this import chain only resolve when the
-# caller actually accesses InvalidConfigOverlay.
 
 
 class _Cursor(Protocol):
@@ -185,123 +165,6 @@ def _publish_self_inbound_wake() -> None:
 def _run(cur: _Cursor, statements: tuple[plans.SqlStatement, ...]) -> None:
     for statement in statements:
         cur.execute(statement.sql, statement.params)
-
-
-def restart(message: str, *, config_overlay: dict[str, object] | None = None) -> str:
-    """Restart yourself under the same identity, preserving your conversation.
-
-    `message` is a mandatory, non-blank natural language explanation of why you restarted.
-    `config_overlay` is a flat `{field_name: value}` mapping merged into your
-    persistent per-agent settings. Its `harness` key switches the runtime that runs you
-    ("meiva", "claude_code", "codex" or "antigravity"); a switch also needs an explicit
-    `llm_model` for the new runtime. Invalid input raises before anything is recorded.
-
-    A harness switch shares no conversation: the new runtime cannot see anything said or
-    done before the switch, so `message` is the only handoff. Put the handoff in it; if it
-    is long, write it to a file first and point to that path in the message.
-
-    On the native runtime this call ends the current execution; finish required work
-    before calling it. On an external runtime the restart is recorded and applied after
-    your current turn ends, never during it: the call returns a receipt (print it), you
-    finish your work and end the turn, and your next turn starts with a note carrying
-    your message. A second restart while one is waiting raises."""
-    message = coerce_str(message, "message")
-    if not message.strip():
-        raise ValueError("message must not be blank")
-    config_overlay = coerce_typed(config_overlay, "config_overlay", dict, allow_none=True)
-    from meiva.sdk_surface import agent_identity
-
-    route = restart_plans.restart_route(
-        current_harness=agent_identity.process_harness_name(), overlay=config_overlay
-    )
-    config_overlay = route.overlay
-    if route.deferred:
-        return _restart_at_turn_end(message, route)
-    agent_identity.assert_self_action("restart")
-    stored: Mapping[str, object] | None = None
-    if config_overlay:
-        from meiva.sdk_surface.installation import installed
-
-        installation = installed()
-        prepared = lifecycle_plans.restart_overlay(
-            config_overlay,
-            configs=None if installation is None else installation.configs,
-            catalog=_settings.model_catalog(),
-            home=process_context.current_context().require_meiva_home(),
-        )
-        stored = prepared.overlay
-        # Settle a withdrawn llm_model before it is stored (task #4306): the
-        # rewrite is reported in this agent's own log — the spawner-visible
-        # receipt for the self-restart path.
-        if prepared.receipt is not None:
-            from loguru import logger
-
-            logger.warning(
-                "restart config_overlay llm_model {requested!r} is withdrawn; "
-                "storing the registered fallback {resolved!r} — update the "
-                "template (task #4306)",
-                event="restart_config_normalized",
-                requested=prepared.receipt[0],
-                resolved=prepared.receipt[1],
-            )
-
-    agent_id = agent_identity.require_agent_id()
-    with process_context.current_context().sql.cursor() as cur, cur.connection.transaction():
-        cur.execute("SET TRANSACTION READ WRITE")
-        cur.execute("SELECT harness FROM agents_meta WHERE id = %s", (agent_id,))
-        refused = restart_plans.stored_native_restart_refusal(cur.fetchone())
-        if refused is not None:
-            raise RuntimeError(refused)
-        if stored:
-            from base.agents.model.restart_config import validate_restart_model_config
-
-            validate_restart_model_config(
-                cur,
-                agent_id,
-                stored,
-                catalog=_settings.model_catalog(),
-                default_model=_settings.agent_setting("llm_model"),
-            )
-        _run(cur, plans.restart_statements(agent_id, message, stored))
-    _publish_self_inbound_wake()
-    raise AgentRestart
-
-
-# meiva:note
-# The restart that waits for the turn boundary: the gateway validates it as it validates any
-# restart and the agent's home records it as a pending command (`ops/lifecycle/deferred_restart.py`),
-# so a refusal reaches the caller here. A native agent then ends its execution (the claim takes
-# the command at once); an agent on an external harness gets the receipt as the call's result and
-# ends its turn itself, because the harness CLI owns that turn and nothing here may stop it.
-# An attached controller skips the identity check because its identity is borrowed. A plain refusal of the gateway (an unknown or unlaunchable harness, a missing
-# model) carries its reason only in the response body, so it is read out of it for the caller.
-def _restart_at_turn_end(message: str, route: restart_plans.RestartRoute) -> str:
-    import httpx
-
-    from meiva import gateway_client
-    from meiva.sdk_surface import agent_identity
-
-    ctx = process_context.ambient_context()
-    if not lifecycle_plans.is_attached_controller(None if ctx is None else ctx.identity):
-        agent_identity.assert_self_action("restart")
-    agent_id = agent_identity.require_agent_id()
-    try:
-        status = gateway_client.restart(
-            agent_id,
-            message=message,
-            config_overlay=route.overlay,
-            source=f"agent:{agent_id}",
-            at_turn_end=True,
-        )
-    except httpx.HTTPStatusError as exc:
-        raise RuntimeError(
-            restart_plans.restart_refusal(exc.response.status_code, exc.response.text)
-        ) from exc
-    if status != "enqueued":
-        raise RuntimeError(f"the restart was not recorded: the gateway answered {status!r}")
-    if agent_identity.process_harness_name() == "meiva":
-        raise AgentRestart
-    return restart_plans.deferred_restart_receipt(route)
 
 
 def compact(summary: str) -> NoReturn:

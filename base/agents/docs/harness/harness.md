@@ -60,7 +60,7 @@ Harness is a property of the agent initialized at birth and switchable on restar
   `POST /api/agents/{id}/restart` with `config_overlay={"harness": "..."}` and a
   mandatory `message`. The update trigger that once made the column immutable was retired to
   enable controlled operator and agent transitions. A running agent switches itself with
-  `meiva.self.restart(message, config_overlay={"harness": ..., "llm_model": ...})`: the
+  `meiva agents restart <id> --source agent:<id> --at-turn-end --message <handoff> --config <json>`: the
   same validation, then a pending command the host applies when the turn ends
   ([decision](../../../../docs/decisions/agents/graph/2026-11-11-self-restart-at-turn-end.md)).
 
@@ -82,7 +82,7 @@ timeline page composes its earlier pages from these rows
 prompt and cannot see anything said or done before the switch. Meiva does not replay or summarize the
 old conversation and appends no note about it to the built-in checkpoint. The restart message is the
 only handoff: the caller (an operator through the SDK, CLI or REST API, or the agent itself through
-`meiva.self.restart`; the web UI's Restart never switches) writes the handoff there and, when it is long, writes it to a file and points to the path.
+a CLI turn-end self restart; the web UI's Restart never switches) writes the handoff there and, when it is long, writes it to a file and points to the path.
 The switch note the new harness receives says so in one sentence, and the SDK docstrings, the
 `meiva-guide` agents skill and the CLI help carry the same rule. Switching back to a harness resumes
 that harness's own session record (see

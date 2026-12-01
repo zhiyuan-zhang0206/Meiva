@@ -4,7 +4,7 @@
 # filesystem and the shell like any other, so a list of permitted SDK entries would neither describe
 # nor bound what it can do -- `schedules/` already calls tasks, shell, web and
 # `agents.spawn/send_message`. The boundary prevents the schedule from
-# changing the lifecycle or visibility of the agent whose identity it carries.
+# changing the lifecycle of the agent whose identity it carries.
 #
 # The actor string is the evidence. The runner binds `schedule:<id>` with the owner as the agent id,
 # and a script cannot mint one (`establish_actor` does not exist, and the source scan in
@@ -23,15 +23,6 @@ from meiva.sdk_surface import agent_identity
 
 _SCHEDULE_ACTOR_PREFIX = "schedule:"
 
-_STEERING_ACTIONS: frozenset[str] = frozenset(
-    {
-        "agents.hide",
-        "agents.interrupt",
-        "agents.restart",
-        "agents.unhide",
-    }
-)
-
 
 # meiva:note
 # Refuse a `schedule:<id>` process that steers the agent it speaks for, and raise `RuntimeError`
@@ -41,14 +32,12 @@ def assert_schedule_capability(action: str, *, target_agent_id: int | None) -> N
     caller = agent_identity.bound_caller()
     if caller is None or not (caller.actor or "").startswith(_SCHEDULE_ACTOR_PREFIX):
         return
-    if action not in _STEERING_ACTIONS or target_agent_id is None:
-        return
     if target_agent_id != caller.agent_id:
         return
     raise RuntimeError(
         f"meiva.{action}({target_agent_id}) is refused here: this process was launched by a "
         f"schedule and carries agent {target_agent_id} as its identity (`schedule:<id>` with that "
-        f"owner bound). Changing the lifecycle or visibility of its owner would "
+        f"owner bound). Changing the lifecycle of its owner would "
         f"let a timer seize the agent it was handed. Drive a worker "
         f"instead, or do this from the agent itself. This is not a sandbox: the script still holds "
         f"the database, the filesystem and the shell of the process it runs in."

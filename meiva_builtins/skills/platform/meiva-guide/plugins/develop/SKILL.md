@@ -42,10 +42,10 @@ Enable it on this machine: `meiva plugins enable <name>` (writes the per-machine
 
 ### 2. Test at the restart boundary
 
-**The reload boundary is the agent process's `self.restart`** (user ruling
+**The reload boundary is the agent restart** (user ruling
 2026-08-13, recorded in `docs/conventions/extensions/plugin-spec-v2.md`). There is no
 in-process hot reload: after editing plugin code, restart the affected agent process
-(internal agents can use `meiva.self.restart(...)`; operators use the documented
+(agents and operators use the documented
 agent restart command) and the fresh process loads the new code. Canary it
 on yourself first; today enablement is per-machine, so every agent on the
 machine loads an enabled plugin — per-agent activation (enable for ONE agent,

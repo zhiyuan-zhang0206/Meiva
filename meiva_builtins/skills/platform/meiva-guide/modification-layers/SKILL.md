@@ -15,7 +15,7 @@ unreviewed change through a shortcut that does not exist. The design record is
 |---|---|---|---|
 | **L1 — install** | Add an existing extension: `meiva plugins install <url>`, `meiva skill install <url>`, `meiva mcp install <url>` | Next skill scan / next use — no restart | Deployment owner (install-time supply-chain scan) |
 | **L2 — skill edit** | A SKILL.md under `$MEIVA_HOME/skills/` (or a repo/plugin source synced there) | Immediately at the next invocation — skill bodies are read fresh (mtime-cached) each time a skill is loaded | The agent / deployment owner |
-| **L3 — plugin development** | A plugin package (its own repo or `~/.meiva/plugins/<name>/`) | The agent process's `self.restart` boundary — no in-process hot reload (user ruling 2026-08-13) | Deployment owner |
+| **L3 — plugin development** | A plugin package (its own repo or `~/.meiva/plugins/<name>/`) | An agent restart — no in-process hot reload (user ruling 2026-08-13) | Deployment owner |
 | **L4 — kernel change** | The Meiva kernel repo itself | PR → CI → human merge → operator update (`meiva update`) | Upstream maintainer + CI |
 
 An operator cluster update belongs to **L4 only** (plus routine version tracking).
@@ -53,7 +53,7 @@ rollout is involved.
 Equally: there is **no in-process shortcut** at any layer. Editing source that
 a running process already imported and calling `importlib.reload(...)` does
 not take effect and can corrupt in-flight state. L2 applies at the next skill
-invocation, L3 at `self.restart`, L4 at the rollout — nothing applies by
+invocation, L3 at agent restart, L4 at the rollout — nothing applies by
 reloading a live module.
 
 ## When something is broken at a lower layer than you can fix

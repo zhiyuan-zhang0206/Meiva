@@ -28,7 +28,7 @@ report the result and end the turn.
   stays alive; its background work and shell sessions keep running. Use
   `send_message` when you do not need the running turn to stop.
 - `hide` / `unhide` — change whether the agent appears in the user's sidebar
-  (`meiva.agents.hide(id)`, `meiva.agents.unhide(id)` or `meiva agents hide|unhide <id>`).
+  (`meiva agents hide <id>` or `meiva agents unhide <id>`).
   `display_to_user` controls sidebar visibility independently of work status.
   Set it explicitly at spawn to make a new agent visible. A human contacting the
   agent can make it visible again.
@@ -89,22 +89,19 @@ restart call is the only handoff, and it arrives as the first note on the new ha
 Write the handoff yourself, in that message. If it is longer than a few paragraphs,
 write it to a file first and point to the path in the message. The same holds for
 every entry point below. The web UI's Restart is a plain restart on the same harness; a
-switch is started only from the agent itself, the CLI, the SDK or the REST API.
+switch uses the CLI or the gateway API.
 
-- **SDK**: `meiva.agents.restart(agent_id, message="<handoff or path>", config_overlay={"harness": "codex", "llm_model": "<model>", "reasoning_effort": "<effort>"})`
 - **CLI**: `meiva agents restart <agent_id> -m "<handoff or path>" --config '{"harness": "codex", "llm_model": "<model>", "reasoning_effort": "<effort>"}'`
 - **Gateway REST API**: `POST /api/agents/{agent_id}/restart` with body `{"message": "<handoff or path>", "config_overlay": {"harness": "...", "llm_model": "<model>", "reasoning_effort": "<effort>"}}`
-- **From the agent itself** (on any harness): `print(meiva.self.restart("<handoff or path>", config_overlay={"harness": "codex", "llm_model": "<model>", "reasoning_effort": "<effort>"}))`.
-  The request is validated
-  like any restart (a refusal raises at once), recorded, and applied when the current turn
-  ends, never during it. On the native harness the call ends your execution; on an external
-  harness it returns a receipt and you end the turn yourself. Your message arrives as the
-  first note on the new harness.
+- **From the agent itself** (any harness): add `--source agent:<agent_id> --at-turn-end`
+  to the CLI command. The gateway validates and queues the request. End your turn
+  after the CLI confirms acceptance. Your message arrives as the first note on the
+  new harness.
 
 ### Preconditions, Invariants & Handoff Process
 1. **Agent State**: The agent must be idle. A working
-   agent will be rejected with `409 Conflict` (the agent's own `meiva.self.restart`
-   waits for its turn to end instead). Scheduled `--at` submissions accept running
+   agent will be rejected with `409 Conflict` (a self restart from the CLI
+   waits for the current turn to end). Scheduled `--at` submissions accept running
    targets and check for quiescence once when the schedule fires.
 2. **Mandatory Message**: `message` is mandatory across all restart calls (minimum
    1 non-whitespace character). For a harness switch it is also the handoff (item 4).
@@ -171,7 +168,7 @@ before using them.
 
 ```bash
 meiva agents transfer <id> --to <machine> --operation-key <key> --message "Move after this turn" --at +60s --source agent:<caller_id>
-meiva agents restart <id> -m "Switch after this turn; handoff: <path>" --config '{"harness": "codex", "llm_model": "<model>", "reasoning_effort": "<effort>"}' --at +60s --source agent:<caller_id>
+meiva agents restart <id> -m "Scheduled peer switch; handoff: <path>" --config '{"harness": "codex", "llm_model": "<model>", "reasoning_effort": "<effort>"}' --at +60s --source agent:<caller_id>
 ```
 
 `--at` accepts relative times such as `+60s` / `+10m` or an ISO-8601 timestamp,
@@ -181,9 +178,8 @@ For transfer, retain the key before sending and reuse it with the original optio
 At that time, the operation makes one attempt and requires an idle agent;
 a still-running target causes failure and an outcome notice so the actors can coordinate.
 
-For yourself, write the handoff, submit with `--source agent:<your_id>`, and finish
-your turn before `run_at`. Submission sends no waking message to yourself. For a
-peer, a running target receives a heads-up to wrap up; sleeping targets stay asleep
+For a self restart, use `--at-turn-end` and end your turn after acceptance. For a
+self transfer, finish your turn before `run_at`. For a peer, a running target receives a heads-up to wrap up; sleeping targets stay asleep
 until a successful operation. Agent callers receive the outcome; running targets
 also receive a refusal notice if they were still busy. Inspect or cancel the
 schedule using the commands above when plans change.
@@ -268,10 +264,8 @@ meiva.agents.spawn(prompt="...", config_overlay={"skills_to_inject_into_system_p
 Per-agent config is snapshotted into the agent row at spawn; a later
 cluster-default change does not affect agents already spawned.
 
-To change an agent's config after spawn: restart it with a new `config_overlay`
-(`meiva.agents.restart(agent_id, message=...)` in SDK, or
-`meiva agents restart <id> --message "..."` in CLI —
-the restart path accepts a config_overlay).
+To change an agent's config after spawn, run
+`meiva agents restart <id> --message "<reason>" --config <json>`.
 
 #### User settings
 

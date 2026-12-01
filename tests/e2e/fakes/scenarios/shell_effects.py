@@ -16,9 +16,9 @@ import time
 from pathlib import Path
 root = Path({str(sandbox())!r})
 start = time.monotonic()
-job = meiva.shell.run_background("sleep 5; echo BG-TAIL-MARK; exit 7", name="e2e-background", ttl=120, notify="always")
-(root / "background-handle").write_text(f"{{job.session_id}}\\n{{job.output_path}}\\n{{time.monotonic() - start}}")
-print("background-started", job.session_id)
+job_id, job_path = meiva.shell.run_background("sleep 5; echo BG-TAIL-MARK; exit 7", name="e2e-background", ttl=120, notify="always")
+(root / "background-handle").write_text(f"{{job_id}}\\n{{job_path}}\\n{{time.monotonic() - start}}")
+print("background-started", job_id)
 """
     return RecordingModel(
         # meiva:note
@@ -34,10 +34,10 @@ def build_background_policy(model: str, *, agent_id: int | None) -> RecordingMod
 import meiva
 from pathlib import Path
 root = Path({str(sandbox())!r})
-success = meiva.shell.run_background("sleep 2; echo POLICY-SUCCESS", name="e2e-success", ttl=120)
-failure = meiva.shell.run_background("sleep 4; echo POLICY-FAILURE; exit 9", name="e2e-failure", ttl=120)
-(root / "policy-handles").write_text(f"{{success.session_id}}\\n{{success.output_path}}\\n{{failure.session_id}}\\n{{failure.output_path}}")
-print("policy-jobs", success.session_id, failure.session_id)
+success_id, success_path = meiva.shell.run_background("sleep 2; echo POLICY-SUCCESS", name="e2e-success", ttl=120)
+failure_id, failure_path = meiva.shell.run_background("sleep 4; echo POLICY-FAILURE; exit 9", name="e2e-failure", ttl=120)
+(root / "policy-handles").write_text(f"{{success_id}}\\n{{success_path}}\\n{{failure_id}}\\n{{failure_path}}")
+print("policy-jobs", success_id, failure_id)
 """
     # meiva:note
     # "jobs buffered" answers a background exit the caller asked to be told about
@@ -109,7 +109,7 @@ import meiva
 import datetime
 from pathlib import Path
 root = Path({str(sandbox())!r})
-launch = meiva.shell.run_background(
+launch_id, _ = meiva.shell.run_background(
     "echo LAUNCH-OUTPUT-MARK", ttl=30, name="e2e-launch", notify="always",
 )
 at = meiva.schedules.at(
@@ -120,9 +120,9 @@ cron = meiva.schedules.cron(
     "* * * * *", message="CRON-WAKE-MARK", timezone="UTC", name="e2e-cron",
 )
 (root / "watcher-ids").write_text(
-    f"{{launch.session_id}} {{at.id}} {{cron.id}}"
+    f"{{launch_id}} {{at.id}} {{cron.id}}"
 )
-print("watchers-created", launch.session_id, at.id, cron.id)
+print("watchers-created", launch_id, at.id, cron.id)
 """
     return RecordingModel(
         agent_id=agent_id, script=(exec_call(1, code), *(say("watcher wake") for _ in range(8)))
@@ -133,10 +133,10 @@ def build_watcher_timeout(model: str, *, agent_id: int | None) -> RecordingModel
     code = f"""
 import meiva
 from pathlib import Path
-wid = meiva.shell.run_background("sleep 60", ttl=2,
+session_id, _ = meiva.shell.run_background("sleep 60", ttl=2,
     name="e2e-timeout", notify="always")
-Path({str(sandbox() / "timeout-id")!r}).write_text(str(wid.session_id))
-print("timeout-watcher", wid)
+Path({str(sandbox() / "timeout-id")!r}).write_text(str(session_id))
+print("timeout-watcher", session_id)
 """
     return RecordingModel(
         agent_id=agent_id,
@@ -176,8 +176,8 @@ def build_watcher_orphan(model: str, *, agent_id: int | None) -> RecordingModel:
         "import meiva, shlex, sys\nfrom pathlib import Path\n"
         f"script = Path({str(root / 'e2e-orphan.py')!r})\n"
         f"meiva.files.write(str(script), {watcher_code!r})\n"
-        "wid = meiva.shell.run_background(shlex.join([sys.executable, str(script)]), ttl=60, name='e2e-orphan')\n"
-        "(script.parent / 'orphan-session').write_text(str(wid.session_id))\n"
-        "print('orphan-watcher', wid)"
+        "session_id, _ = meiva.shell.run_background(shlex.join([sys.executable, str(script)]), ttl=60, name='e2e-orphan')\n"
+        "(script.parent / 'orphan-session').write_text(str(session_id))\n"
+        "print('orphan-watcher', session_id)"
     )
     return RecordingModel(agent_id=agent_id, script=(exec_call(1, code), say("orphan guard armed")))

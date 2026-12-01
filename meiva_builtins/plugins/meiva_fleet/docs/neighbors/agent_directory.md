@@ -7,9 +7,9 @@ List agents and machines in the fleet — not based on the relationship graph (t
 ## `list_agents`
 
 `list_agents` returns an `AgentDirectoryPage` with `agents` and `next_cursor`.
-Use `scope="all"` to include historical records. `query` searches the directory on the server.
+Set `display_to_user=True` for visible agents, `False` for hidden agents, and omit it to include both. `query` searches the directory on the server.
 Rows are newest first. Pass the returned cursor as `before_id` to read the
-next page, keeping the same scope and query; `next_cursor=None` ends the
+next page, keeping the same visibility filter and query; `next_cursor=None` ends the
 result. `limit` defaults to 100 and cannot exceed 200.
 
 A page is not the complete directory. Consumers that genuinely need every
@@ -58,13 +58,13 @@ class Machine:
 ## Typical Use
 
 ```python
-# Search one bounded page of live peers.
-page = meiva.agents.list_agents(scope="live", query="reviewer")
+# Search one bounded page of visible peers.
+page = meiva.agents.list_agents(display_to_user=True, query="reviewer")
 for agent in page.agents:
     print(f"#{agent.agent_id} {agent.label or '(no label)'} on {agent.machine}")
 if page.next_cursor is not None:
     next_page = meiva.agents.list_agents(
-        scope="live", query="reviewer", before_id=page.next_cursor,
+        display_to_user=True, query="reviewer", before_id=page.next_cursor,
     )
 
 # Check machine liveness

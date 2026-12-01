@@ -68,7 +68,7 @@ Which models the operator wants used, and which are stopped, is configuration,
 not skill text:
 
 - The spawning agent's own model and effort are what an omitted overlay inherits.
-- A **per-agent config** (the spawn overlay, or `meiva.self.restart(config_overlay=...)`)
+- A **per-agent config** (the spawn overlay, or `meiva agents restart <id> --config <json>`)
   pins one agent.
 - The registry's roster flags express availability: a model with
   `spawnable=False` cannot be selected, and `superseded_by` hides a

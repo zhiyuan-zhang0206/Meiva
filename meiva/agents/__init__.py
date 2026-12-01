@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Literal
-
 import meiva.sdk_surface.agent_identity
 from base.api_contracts.agent_contract import AgentLaunchFailed as AgentLaunchFailed
 
@@ -14,7 +12,6 @@ from base.api_contracts.agent_contract import (
     AgentStatus,
     Harness,
     InterruptResult,
-    RestartResult,
 )
 from base.api_contracts.agent_contract import (
     CrossMachineGatewayUnavailable as CrossMachineGatewayUnavailable,
@@ -67,7 +64,6 @@ __all_for_meiva__ = [
     "Machine",
     "Neighbor",
     "ProbedHarnessModel",
-    "RestartResult",
     "commands",
     "compact",
     "get_ancestors",
@@ -75,14 +71,11 @@ __all_for_meiva__ = [
     "get_neighbors",
     "get_status",
     "harness_availability",
-    "hide",
     "interrupt",
     "list_agents",
     "list_machines",
-    "restart",
     "send_message",
     "spawn",
-    "unhide",
 ]
 
 
@@ -129,41 +122,33 @@ def get_ancestors(agent_id: int) -> list[Neighbor]:
     return [neighbor_from_row(row) for row in rows]
 
 
-# meiva:note
-# Wider than the `Literal` parameter on purpose: the model can pass any string, and the check below
-# is the fail-fast boundary for it.
-_DIRECTORY_SCOPES: tuple[str, ...] = ("live", "terminated", "all")
-
-
 def list_agents(
     *,
-    scope: Literal["live", "terminated", "all"] = "live",
+    display_to_user: bool | None = None,
     query: str = "",
     before_id: int | None = None,
     limit: int = 100,
 ) -> AgentDirectoryPage:
     """Read one page of agents, newest IDs first.
 
-    `live` and `all` include all agents. The legacy `terminated` scope
-    selects hidden agents. Search by label substring or exact ID with
+    `display_to_user=True` selects visible agents, `False` selects hidden
+    agents, and `None` includes both. Search by label substring or exact ID with
     `query` (at most 200 characters). The page holds at most
     `limit` agents (1 through 200). Continue explicitly with `next_cursor`
-    as `before_id`, retaining the same scope and query.
+    as `before_id`, retaining the same visibility filter and query.
     """
-    requested_scope = coerce_str(scope, "scope")
+    display_to_user = coerce_typed(display_to_user, "display_to_user", bool, allow_none=True)
     query = coerce_str(query, "query")
     if len(query) > 200:
         raise ValueError("query must be at most 200 characters")
     before_id = coerce_typed(before_id, "before_id", int, allow_none=True)
     limit = coerce_typed(limit, "limit", int)
-    if requested_scope not in _DIRECTORY_SCOPES:
-        raise ValueError("scope must be 'live', 'terminated', or 'all'")
     if not 1 <= limit <= 200:
         raise ValueError("limit must be between 1 and 200")
     if before_id is not None and not 1 <= before_id <= 9223372036854775807:
         raise ValueError("before_id must be a positive bigint agent ID")
     page = gateway_client.list_agents(
-        scope=requested_scope, query=query, before_id=before_id, limit=limit
+        display_to_user=display_to_user, query=query, before_id=before_id, limit=limit
     )
     if not is_object_dict(page):
         raise TypeError(f"agents page must be an object, got {type(page).__name__}")
@@ -225,8 +210,7 @@ def spawn(
     `label` names the new agent's role, which peers and the fleet view show; omit it to let the
     system name the agent. `display_to_user` controls whether the new agent appears in the user's sidebar.
     It defaults to False for a spawn or fork.
-    Set it to True to make the agent visible to the user from birth. Databases
-    awaiting the visibility migration treat every agent as visible.
+    Set it to True to make the agent visible to the user from birth.
 
     `machine` defaults to yours (for a fork of a "claude_code" or "codex" agent, to the source's machine, the only one it can be born on). `config_overlay` carries per-agent config
     fields; keys it does not name follow the shared default. Identity config you do not name
@@ -236,7 +220,7 @@ def spawn(
     model other than yours must give `llm_model` and `reasoning_effort` (one of that model's
     effort options; none for a model that has no effort levels), or it is refused. Naming
     neither inherits your own model and effort. Its `harness` key selects the initial runtime
-    loop, the way `restart` switches it later: "meiva" (the default), "claude_code", "codex" or
+    loop, the way `meiva agents restart` switches it later: "meiva" (the default), "claude_code", "codex" or
     "antigravity". An unknown name is refused. `harness_availability()` reports which ones this
     machine can run. A harness no launcher can start yet is refused with `HarnessNotLaunchable`
     before any row is written, and so is a fork of an agent born on one.
@@ -360,55 +344,6 @@ def spawn_impl(
         display_to_user=display_to_user,
         idempotency_key=process_context.current_context().sdk_operation_uid(),
     )
-
-
-def restart(
-    agent_id: int, message: str, *, config_overlay: dict[str, object] | None = None
-) -> RestartResult:
-    """Restart an agent under the same id.
-
-    `message` is a mandatory, non-blank explanation shown to the agent.
-    `config_overlay` carries persistent configuration changes such as `llm_model`.
-    Set its `harness` field to switch the runtime loop of an idle agent;
-    a running agent switches itself with `meiva.self.restart`. A harness switch shares no
-    conversation: the agent cannot see anything said or done before it, so `message` is the
-    only handoff. Put the handoff in it; if it is long, write it to a file and point to
-    that path in the message.
-    An agent staying on "meiva" can restart and continue a turn in progress."""
-    agent_id = coerce_typed(agent_id, "agent_id", int)
-    schedule_capability.assert_schedule_capability("agents.restart", target_agent_id=agent_id)
-    message = coerce_str(message, "message")
-    if not message.strip():
-        raise ValueError("message must not be blank")
-    config_overlay = coerce_typed(config_overlay, "config_overlay", dict, allow_none=True)
-    return RestartResult(
-        gateway_client.restart(agent_id, message=message, config_overlay=config_overlay)
-    )
-
-
-def hide(agent_id: int) -> bool:
-    """Hide an agent (including yourself) from the user's sidebar.
-
-    Returns True when visibility controls are available, including when already
-    hidden. Older databases return False. Human contact may make the agent
-    visible again. A schedule cannot hide the agent it speaks for.
-    Raises AgentNotFound for an unknown agent.
-    """
-    agent_id = coerce_typed(agent_id, "agent_id", int)
-    schedule_capability.assert_schedule_capability("agents.hide", target_agent_id=agent_id)
-    return gateway_client.set_agent_visibility(agent_id, visible=False)
-
-
-def unhide(agent_id: int) -> bool:
-    """Show an agent (including yourself) in the user's sidebar.
-
-    Returns True when visibility controls are available, including when already
-    visible. Older databases return False. A schedule cannot unhide the agent
-    it speaks for. Raises AgentNotFound for an unknown agent.
-    """
-    agent_id = coerce_typed(agent_id, "agent_id", int)
-    schedule_capability.assert_schedule_capability("agents.unhide", target_agent_id=agent_id)
-    return gateway_client.set_agent_visibility(agent_id, visible=True)
 
 
 def interrupt(agent_id: int, message: str) -> InterruptResult:

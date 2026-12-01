@@ -131,9 +131,9 @@ class TestAgentsEntries:
         ("call", "match"),
         [
             pytest.param(
-                lambda: agents.restart(("7",), "msg"),  # pyright: ignore[reportArgumentType]
-                "agent_id must be int",
-                id="restart",
+                lambda: agents.list_agents(display_to_user="false"),  # pyright: ignore[reportArgumentType]
+                "display_to_user must be bool",
+                id="list-agents-display-to-user",
             ),
             pytest.param(
                 lambda: agents.interrupt(cast(Any, ("7",)), "why"),

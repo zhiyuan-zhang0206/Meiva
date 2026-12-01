@@ -20,7 +20,6 @@ from base.telemetry.delivery.pipeline import EventPipeline
 from meiva.files import agent_workspace
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
 from meiva.shell import session_env, session_plan
-from meiva.shell.handle import SessionHandle
 from meiva.shell.session_env import SessionHost
 from meiva.shell.session_plan import validate_ttl
 
@@ -268,30 +267,28 @@ def new(name: str, *, ttl: float) -> int:
     return session_id
 
 
-# `id` / `list` shadow builtins intentionally: these are the agent-facing names.
-# (flake8-builtins `A` is not in this repo's ruff select, so no noqa is needed.)
-def send(id: int | SessionHandle, cmd: str, *, enter: bool = True) -> None:
+def send(session_id: int, cmd: str, *, enter: bool = True) -> None:
     """Send text asynchronously, without waiting for the command to finish.
 
     Set `enter=False` to type without submitting. Terminal applications may
     truncate long input. For long instructions, use the receiver's supported
     paste mode or send a short pointer to a file it can read."""
-    id = _session_id(id)
+    session_id = coerce_typed(session_id, "session_id", int)
     cmd = coerce_str(cmd, "cmd")
     enter = coerce_typed(enter, "enter", bool)
-    shell_sessions().send(id, cmd, enter=enter)
+    shell_sessions().send(session_id, cmd, enter=enter)
 
 
-def send_keys(id: int | SessionHandle, *keys: str) -> None:
+def send_keys(session_id: int, *keys: str) -> None:
     """Send raw keys to a session without submitting a line. Each argument is
     one key: a single character, or a name like `C-c`, `Escape`, `Up`,
     `Enter`, `Space`, `PageUp`."""
-    id = _session_id(id)
+    session_id = coerce_typed(session_id, "session_id", int)
     keys = tuple(coerce_str(key, "key") for key in keys)
-    shell_sessions().send_keys(id, *keys)
+    shell_sessions().send_keys(session_id, *keys)
 
 
-def capture(id: int | SessionHandle, lines: int | None = None, *, scrollback: bool = True) -> str:
+def capture(session_id: int, lines: int | None = None, *, scrollback: bool = True) -> str:
     """The session's most recent `lines` of output, including history that
     has scrolled past. Omit `lines` for the configured default
     (``display.shell_capture_default_lines``, 200 out of the box). Pass
@@ -300,37 +297,29 @@ def capture(id: int | SessionHandle, lines: int | None = None, *, scrollback: bo
     ignored then)."""
     from meiva.sdk_surface.settings import config_authority
 
-    id = _session_id(id)
+    session_id = coerce_typed(session_id, "session_id", int)
     resolved_lines = None if lines is None else coerce_typed(lines, "lines", int)
     scrollback = coerce_typed(scrollback, "scrollback", bool)
     sessions = shell_sessions()
     if resolved_lines is None:
         resolved_lines = config_authority().service_field_value("shell_capture_default_lines")
-    return sessions.capture(id, resolved_lines, scrollback=scrollback)
+    return sessions.capture(session_id, resolved_lines, scrollback=scrollback)
 
 
-def _session_id(id: object) -> int:
-    # meiva:note
-    # Background commands return SessionHandle; accept its id before the strict int check.
-    if isinstance(id, SessionHandle):
-        return id.session_id
-    return coerce_typed(id, "id", int)
-
-
-def kill(id: int | SessionHandle) -> None:
-    id = _session_id(id)
-    shell_sessions().kill(id)
+def kill(session_id: int) -> None:
+    session_id = coerce_typed(session_id, "session_id", int)
+    shell_sessions().kill(session_id)
 
 
 # Not in __all_for_meiva__, so never rendered into the SDK docs: a prefix-scoped
 # cleanup helper used by test fixtures. The agent exit path deliberately does
 # NOT reap sessions — they outlive the turn (see services/agent_runner/agent_host/host.py); the agent
-# itself kills sessions one by one via kill(id).
+# itself kills sessions one by one via kill(session_id).
 def kill_all() -> int:
     return shell_sessions().kill_all()
 
 
-def renew(id: int | SessionHandle, *, ttl: float) -> datetime:
+def renew(session_id: int, *, ttl: float) -> datetime:
     """Move a live session's expiry to now + `ttl` seconds.
 
     Each renewal accepts at most 24 hours and replaces, rather than extends, the
@@ -339,9 +328,9 @@ def renew(id: int | SessionHandle, *, ttl: float) -> datetime:
 
     Returns:
         The new expiry time."""
-    id = _session_id(id)
+    session_id = coerce_typed(session_id, "session_id", int)
     ttl = validate_ttl(coerce_typed(ttl, "ttl", (int, float)))
-    return shell_sessions().renew(id, ttl)
+    return shell_sessions().renew(session_id, ttl)
 
 
 def list() -> dict[int, str | None]:

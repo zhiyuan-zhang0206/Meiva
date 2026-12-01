@@ -505,8 +505,6 @@ def test_unexpanded_database_accepts_spawn_and_contact(
 ) -> None:
     assert_schema_current(db_url)
     assert _visible(sdk_via_gateway, self_agent)
-    assert meiva.agents.hide(self_agent) is False
-    assert meiva.agents.unhide(self_agent) is False
     child = meiva.agents.spawn(prompt="Work")
     assert _visible(sdk_via_gateway, child)
     _send_user_chat(sdk_via_gateway, child, "old-db-message")
@@ -597,9 +595,19 @@ def test_human_interrupt_promotes(
     message: str | None,
 ) -> None:
     child = meiva.agents.spawn()
-    assert meiva.agents.unhide(child) is True
+    assert (
+        sdk_via_gateway.patch(
+            f"/api/agents/{child}/visibility", json={"display_to_user": True}
+        ).status_code
+        == 200
+    )
     assert _visible(sdk_via_gateway, child)
-    assert meiva.agents.hide(child) is True
+    assert (
+        sdk_via_gateway.patch(
+            f"/api/agents/{child}/visibility", json={"display_to_user": False}
+        ).status_code
+        == 200
+    )
     assert not _visible(sdk_via_gateway, child)
     assert not hasattr(meiva.agents, "release")
     assert not hasattr(meiva.self, "release")
@@ -672,3 +680,28 @@ def test_human_chat_promotes_a_legacy_agent(
     assert response.json()["status"] == "idling"
     assert _visible(sdk_via_gateway, child)
     assert ("Read after resuming", "chat", "user") in inbound_rows(db_conn, child)
+
+
+def test_hidden_pages_preserve_cursor_and_search(
+    db_conn: psycopg.Connection,
+    expanded_visibility: None,
+    sdk_via_gateway: TestClient,
+    self_agent: int,
+) -> None:
+    ids = [meiva.agents.spawn(label="archived worker", display_to_user=(i == 5)) for i in range(6)]
+    db_conn.execute("UPDATE agents SET label = 'unrelated' WHERE id = %s", (ids[2],))
+    db_conn.commit()
+
+    visible = meiva.agents.list_agents(display_to_user=True, query="archived")
+    assert [row.agent_id for row in visible.agents] == [ids[5]]
+    first = meiva.agents.list_agents(display_to_user=False, query="archived", limit=2)
+    assert [row.agent_id for row in first.agents] == [ids[4], ids[3]]
+    assert first.next_cursor == ids[3]
+    second = meiva.agents.list_agents(
+        display_to_user=False,
+        query="archived",
+        before_id=first.next_cursor,
+        limit=2,
+    )
+    assert [row.agent_id for row in second.agents] == [ids[1], ids[0]]
+    assert second.next_cursor is None

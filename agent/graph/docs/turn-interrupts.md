@@ -110,8 +110,7 @@ also `interrupted_by_restart`. That mark exists because `halted` cannot say whet
 the turn is over: an agent that finished or was paused is halted, and so is a turn a
 restart cut short. The claim that takes the restart (`handle_restart`) calls the
 agent idle only if it is halted without the mark, or has no history, and the
-restart is not the agent's own; `meiva.self.restart()` ends its exec halted with the
-turn unfinished, so it never counts as idle. After the claim `halted` is that
+restart is not the agent's own; a self restart never counts as an idle peer restart. After the claim `halted` is that
 verdict: set, the agent was idle and reads `restart_accepted_text(source, message)`
 ("Restart was accepted from ..." plus `: {message}` when the restart row carried
 a non-empty `content`); clear,
@@ -137,8 +136,7 @@ An accepted Native foreground stop stays bound to its original invocation across
 
 ## The agent's own restart waits for the turn to end, on any harness
 
-`meiva.self.restart` on an external harness, or from any harness with a `harness` in the overlay,
-is recorded as a pending `restart` command (`source='self'`) carrying a `restart_transition`
+A CLI self restart on any harness is recorded as a pending `restart` command (`source='self'`) carrying a `restart_transition`
 (`base/agents/incarnation/restart_transition.py`): the target harness and the overlay to merge.
 The home runner writes it after the gateway's usual validation
 (`ops/lifecycle/deferred_restart.py`); nothing about the agent changes while its turn runs. The
