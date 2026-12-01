@@ -65,3 +65,43 @@ def test_run_background_runs_in_the_workspace_and_logs_there(_agent_row: int) ->
     finally:
         with contextlib.suppress(ValueError, RuntimeError):
             meiva.shell.sessions.kill(session_id)
+
+
+@pytest.mark.flaky
+def test_run_background_follows_meiva_cwd_and_allows_override(
+    _agent_row: int, tmp_path: Path
+) -> None:
+    from types import SimpleNamespace
+
+    from meiva.sdk_surface import process_context
+
+    tracked = tmp_path / "bg-tracked"
+    override = tmp_path / "bg-override"
+    tracked.mkdir()
+    override.mkdir()
+
+    def _run_and_read_pwd(name: str, *, cwd: Path | None = None) -> str:
+        sid, output_path = meiva.shell.run_background("pwd", name=name, cwd=cwd, timeout=120)
+        try:
+            log_path = Path(output_path)
+            deadline = time.monotonic() + 15
+            log = ""
+            while time.monotonic() < deadline and "[exit 0]" not in log:
+                time.sleep(0.1)
+                log = log_path.read_text()
+            assert log.strip().endswith("[exit 0]"), log
+            return log
+        finally:
+            with contextlib.suppress(ValueError, RuntimeError):
+                meiva.shell.sessions.kill(sid)
+
+    process_context.set_state(SimpleNamespace(cwd=str(tracked)))
+    process_context.set_state_update({})
+    try:
+        tracked_log = _run_and_read_pwd("test-bg-tracked")
+        assert str(tracked.resolve()) in tracked_log, tracked_log
+
+        override_log = _run_and_read_pwd("test-bg-override", cwd=override)
+        assert str(override.resolve()) in override_log, override_log
+    finally:
+        process_context.unbind_exec_turn()

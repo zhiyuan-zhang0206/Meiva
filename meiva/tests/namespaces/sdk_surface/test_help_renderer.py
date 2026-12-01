@@ -690,3 +690,92 @@ def test_class_stub_suppresses_dataclass_auto_doc_and_mro_doc() -> None:
 def test_file_operations_render_the_same_path_type() -> None:
     assert format_signature(meiva.files.append) == "(path: str | Path, content: str) -> None"
     assert format_signature(meiva.files.delete) == "(path: str | Path) -> None"
+
+
+def test_format_signature_strips_double_quoted_annotations_and_builtins_prefix() -> None:
+    def fn(mode: str = "a") -> list[int]:
+        return []
+
+    fn.__annotations__ = {
+        "mode": "Literal['a', 'b']",
+        "return": "builtins.list[int]",
+    }
+    assert format_signature(fn) == "(mode: Literal['a', 'b'] = 'a') -> list[int]"
+
+
+def test_schedules_help_renders_clean_types_and_payload_docs() -> None:
+    out = _render(meiva.schedules)
+    assert "TypeAliasType" not in out
+    assert "TriggerKind" not in out
+    assert ": Owner" not in out
+    assert "Owner =" not in out
+    assert "builtins.list" not in out
+    assert "trigger_kind: Literal['at', 'cron', 'every']" in out
+    assert "owner_agent_id: int | Literal['self'] | None = 'self'" in out
+    assert "def list() -> list[Schedule]:" in out
+    for fn in (meiva.schedules.at, meiva.schedules.cron, meiva.schedules.every):
+        fn_out = _render(fn)
+        assert "`script`" in fn_out
+        assert "`message`" in fn_out
+        assert "`target_agent_id`" in fn_out
+
+
+def test_understand_and_web_help_surfaces_have_no_enum_or_internal_leaks() -> None:
+    understand_out = _render(meiva.understand)
+    assert understand_out.startswith("## meiva.understand\n\n")
+    assert "meiva.understand.understand" not in understand_out
+    assert "TargetValue" not in understand_out
+    assert "targets: list[dict[str, str | list[str]]]" in understand_out
+    assert (
+        "effort: Literal['none', 'low', 'medium', 'high', 'xhigh', 'max'] = 'max'" in understand_out
+    )
+    assert not hasattr(meiva.understand, "ReasoningEffort")
+
+    web_out = _render(meiva.web)
+    assert "ReasoningEffort" not in web_out
+    assert "StrEnum" not in web_out
+    assert "base.lm.effort" not in web_out
+    assert "effort: Literal['none', 'low', 'medium', 'high', 'xhigh', 'max'] = 'none'" in web_out
+    assert "-> list[list[SearchResult]]:" in web_out
+
+
+def test_self_agents_and_shell_help_surfaces() -> None:
+    self_out = _render(meiva.self)
+    assert '"""Name and description of the machine you are running on."""' in self_out
+    assert "bound context" not in self_out
+
+    agents_out = _render(meiva.agents)
+    assert "def interrupt(agent_id: int, message: str) -> bool:" in agents_out
+    assert "eval_isolation" not in agents_out
+    assert "eval_network_allowlist" not in agents_out
+
+    shell_out = _render(meiva.shell)
+    sessions_out = _render(meiva.shell.sessions)
+    assert "def run(cmd: str, *, cwd: str | Path | None = None" in shell_out
+    assert "def run_background(cmd: str, *, name: str, cwd: str | Path | None = None" in shell_out
+    assert (
+        "def new(name: str, *, cwd: str | Path | None = None, ttl: float) -> int:" in sessions_out
+    )
+
+
+def test_core_sdk_surface_exports_no_strenum() -> None:
+    import enum
+
+    core_modules = (
+        meiva,
+        meiva.agents,
+        meiva.files,
+        meiva.schedules,
+        meiva.self,
+        meiva.shell,
+        meiva.shell.sessions,
+        meiva.ui,
+        meiva.web,
+    )
+    exported_enums = [
+        f"{mod.__name__}.{name}"
+        for mod in core_modules
+        for name, child in module_children(mod)
+        if inspect.isclass(child) and issubclass(child, enum.StrEnum)
+    ]
+    assert exported_enums == []

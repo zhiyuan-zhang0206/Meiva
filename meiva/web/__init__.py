@@ -1,13 +1,14 @@
+from __future__ import annotations
+
 __all_for_meiva__ = [
-    "ReasoningEffort",
     "SearchResult",
     "fetch",
     "search",
 ]
 
 from dataclasses import dataclass
+from typing import Literal
 
-from base.lm.effort import ReasoningEffort
 from meiva.sdk_surface.pure.plans.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
 from meiva.web import plans
 from meiva.web.errors import FetchError as FetchError
@@ -61,7 +62,7 @@ def search(
 def fetch(
     targets: list[tuple[str, str]],
     max_chars: int = 50_000,
-    effort: str | ReasoningEffort | None = None,
+    effort: Literal["none", "low", "medium", "high", "xhigh", "max"] = "none",
     max_concurrent: int | None = DEFAULT_BATCH_MAX_CONCURRENT,
 ) -> list[str]:
     """Fetch web pages in parallel and answer a prompt about each.

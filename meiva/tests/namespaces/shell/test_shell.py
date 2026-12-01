@@ -345,6 +345,39 @@ def test_new_default_cwd_is_agent_workspace(_agent_row: int) -> None:
         shell.sessions.kill(sid)
 
 
+def test_new_follows_meiva_cwd_and_explicit_cwd_overrides(_agent_row: int, tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    tracked = tmp_path / "tracked"
+    override = tmp_path / "override"
+    tracked.mkdir()
+    override.mkdir()
+
+    process_context.set_state(SimpleNamespace(cwd=str(tracked)))
+    process_context.set_state_update({})
+    sid_tracked: int | None = None
+    sid_override: int | None = None
+    try:
+        stdout, _, _ = meiva.shell.run("pwd", cwd=override)
+        assert Path(stdout.strip()).resolve() == override.resolve()
+
+        sid_tracked = shell.sessions.new("test-tracked-cwd", ttl=120)
+        _ready(sid_tracked)
+        shell.sessions.send(sid_tracked, "pwd")
+        _capture_until(sid_tracked, str(tracked.resolve()))
+
+        sid_override = shell.sessions.new("test-override-cwd", cwd=override, ttl=120)
+        _ready(sid_override)
+        shell.sessions.send(sid_override, "pwd")
+        _capture_until(sid_override, str(override.resolve()))
+    finally:
+        process_context.unbind_exec_turn()
+        for sid in (sid_tracked, sid_override):
+            if sid is not None:
+                with contextlib.suppress(ValueError, RuntimeError):
+                    shell.sessions.kill(sid)
+
+
 def test_kill_reaps_session_and_foreground_child(_agent_row: int) -> None:
     """kill() removes the session and reaps the shell and its ready foreground job."""
     import psutil

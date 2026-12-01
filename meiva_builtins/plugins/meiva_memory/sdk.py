@@ -30,7 +30,6 @@ A result from `search` may refer to a note that is still syncing to this machine
 _PERSONAL_PATH_DOC = """Root folder of your personal notes within your workspace.
 
 Write a note with `meiva.files.write(meiva.memory.PERSONAL_PATH / "name.md", text)`.
-Maintain `MEMORY.md` with one line per note: `- [Title](<slug>.md) - description`.
 The inheritance file is `INHERIT.md` in this folder.
 """
 

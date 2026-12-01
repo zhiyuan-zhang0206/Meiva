@@ -11,12 +11,8 @@ from pydantic import BaseModel, ConfigDict
 import meiva.sdk_surface.agent_identity
 from meiva import gateway_client
 
-type TriggerKind = Literal["at", "cron", "every"]
-type Owner = int | Literal["self"] | None
-
 __all_for_meiva__ = [
     "Schedule",
-    "TriggerKind",
     "at",
     "cancel",
     "cron",
@@ -46,7 +42,7 @@ class Schedule(BaseModel):
     machine: str
     owner_agent_id: int | None
     created_by_agent_id: int | None = None
-    trigger_kind: TriggerKind
+    trigger_kind: Literal["at", "cron", "every"]
     run_at: datetime | None
     cron_expr: str | None
     interval_seconds: int | None
@@ -56,7 +52,7 @@ class Schedule(BaseModel):
     next_launch_at: datetime | None
 
 
-def _owner(value: Owner) -> int | None:
+def _owner(value: int | Literal["self"] | None) -> int | None:
     if value != "self":
         return value
     current = meiva.sdk_surface.agent_identity.agent_id()
@@ -83,7 +79,7 @@ def _create(
     description: str | None,
     enabled: bool,
     machine: str | None,
-    owner_agent_id: Owner,
+    owner_agent_id: int | Literal["self"] | None,
 ) -> Schedule:
     if (script is None) == (message is None):
         raise ValueError("exactly one of script or message is required")
@@ -128,11 +124,13 @@ def at(
     description: str | None = None,
     enabled: bool = True,
     machine: str | None = None,
-    owner_agent_id: Owner = "self",
+    owner_agent_id: int | Literal["self"] | None = "self",
 ) -> Schedule:
     """Create a one-shot schedule; a missed instant fires once after service recovery.
 
-    The owner defaults to the current agent. Pass ``owner_agent_id=None`` for a
+    Pass exactly one payload: `script` (Python code to run) or `message`
+    (delivered to `target_agent_id`, defaulting to the owner agent).
+    The owner defaults to the current agent. Pass `owner_agent_id=None` for a
     system schedule, or an explicit agent id for another agent-owned schedule.
     """
     if run_at.utcoffset() is None:
@@ -169,12 +167,14 @@ def cron(
     description: str | None = None,
     enabled: bool = True,
     machine: str | None = None,
-    owner_agent_id: Owner = "self",
+    owner_agent_id: int | Literal["self"] | None = "self",
 ) -> Schedule:
     """Create a cron schedule whose fires never overlap or replay old missed slots.
 
-    ``timezone`` defaults to the configured timezone. Ownership defaults to the
-    current agent; pass ``owner_agent_id=None`` for a system schedule.
+    Pass exactly one payload: `script` (Python code to run) or `message`
+    (delivered to `target_agent_id`, defaulting to the owner agent).
+    `timezone` defaults to the configured timezone. Ownership defaults to the
+    current agent; pass `owner_agent_id=None` for a system schedule.
     """
     return _create(
         name=name,
@@ -208,12 +208,14 @@ def every(
     description: str | None = None,
     enabled: bool = True,
     machine: str | None = None,
-    owner_agent_id: Owner = "self",
+    owner_agent_id: int | Literal["self"] | None = "self",
 ) -> Schedule:
     """Create a fixed-interval schedule, with at least 30 seconds between fires.
 
+    Pass exactly one payload: `script` (Python code to run) or `message`
+    (delivered to `target_agent_id`, defaulting to the owner agent).
     The interval advances after completion. Ownership defaults to the current
-    agent; pass ``owner_agent_id=None`` for a system schedule.
+    agent; pass `owner_agent_id=None` for a system schedule.
     """
     if interval_seconds < 30:
         raise ValueError("interval_seconds must be at least 30")

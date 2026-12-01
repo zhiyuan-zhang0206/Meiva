@@ -221,13 +221,18 @@ class TestSpawnConfig:
 
 
 class TestLifecycleResults:
-    @pytest.mark.parametrize("wire_status", ["interrupted", "not_running"])
-    def test_interrupt_returns_a_plain_string(self, self_agent: int, wire_status: str) -> None:
+    @pytest.mark.parametrize(
+        ("wire_status", "expected"),
+        [("interrupted", True), ("not_running", False)],
+    )
+    def test_interrupt_returns_a_bool(
+        self, self_agent: int, wire_status: str, expected: bool
+    ) -> None:
         with gateway_wire(httpx.Response(200, json={"status": wire_status})):
             result = meiva.agents.interrupt(self_agent + 1, "Read the update.")
 
-        assert result == wire_status
-        assert type(result) is str
+        assert result is expected
+        assert type(result) is bool
 
     def test_restart_result_matches_gateway_schema(self) -> None:
         from typing import get_type_hints
