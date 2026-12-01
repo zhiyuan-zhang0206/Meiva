@@ -903,7 +903,6 @@
   "base/lm/harness/antigravity/reconciliation/queue_files.py": 1,
   "base/lm/harness/antigravity/reconciliation/tests/test_reconcile.py": 1,
   "base/lm/harness/antigravity/rpc.py": 5,
-  "base/lm/harness/antigravity/schedules.py": 1,
   "base/lm/harness/antigravity/subagents.py": 2,
   "base/lm/harness/antigravity/tests/fake_agy.py": 2,
   "base/lm/harness/antigravity/tests/test_schedules.py": 1,
