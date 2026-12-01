@@ -18,21 +18,12 @@ from .preparation.indexes import (
 
 
 # meiva:note
-# Both index notes are also given to an external harness, which writes files with its own tools
-# rather than `meiva.files`, so the framing names a folder, not a tool: an absolute path (with the
-# SDK constant that names it) and "write a file there". The same text then holds for every harness.
+# Use absolute paths because native and external harnesses can have different working directories.
 # meiva:link meiva_builtins/plugins/meiva_memory/docs/memory-index-notes.md
 def shared_index_framing(shared: Path) -> str:
     return (
-        "The shared memory index — visible to every agent in the cluster (your personal "
-        "memory is separate and yours alone). Below is MEMORY.md in the shared memory folder "
-        f"{shared} (meiva.memory.SHARED_PATH): a Setup section carrying inline the few facts "
-        "every agent needs, then Pointers, one line per note as "
-        "`- [Title](path.md) — one-line description`. Shared memory is a plain folder of "
-        "notes there — read a pointer, list/glob/grep to browse, or meiva.memory.search for "
-        "a semantic lookup. A note's body lives in its own file, never in a pointer line. "
-        f"Write a shared note as a Markdown file under {shared}; "
-        "meiva.help(meiva.memory) shows the format."
+        f"Shared memory index (MEMORY.md) in {shared} (meiva.memory.SHARED_PATH). "
+        "Use meiva.memory.search for semantic lookup."
     )
 
 
@@ -56,26 +47,11 @@ def memory_index_note(ctx: MeivaContext) -> HumanMessage | None:
 
 
 # meiva:link meiva_builtins/plugins/meiva_memory/docs/memory-index-notes.md
-def personal_index_framing(personal: Path, shared: Path) -> str:
+def personal_index_framing(personal: Path) -> str:
     return (
-        "Your personal memory index. Where a compact summary records what happened "
-        "in one conversation round, this persists across compactions and sessions. Personal "
-        "memory is yours alone; the shared memory that every agent reads is separate "
-        f"({shared}, meiva.memory.SHARED_PATH).\n\n"
-        f"Below is MEMORY.md in your personal memory folder {personal} "
-        "(meiva.memory.PERSONAL_PATH), your index of personal entry files. "
-        "MEMORY.md and the entries `<short-kebab-slug>.md` beside it hold your own personal "
-        "memory (tied to your own identity and task state, never inherited by descendants). "
-        f"Write a personal entry as a pure Markdown file in {personal}; "
-        "meiva.help(meiva.memory) shows the format. You keep the "
-        "index yourself: one line per memory, `- [Title](<slug>.md) - description`, and never "
-        f"entry content. Read an entry on demand from `{personal}/<slug>.md`. "
-        "Domain context and execution rules that your spawned descendants should inherit "
-        f"belong in `{personal}/INHERIT.md` (plus optional detail files under "
-        f"`{personal}/inherit/<slug>.md`), written directly in pure Markdown — descendants "
-        "automatically receive INHERIT.md at startup. Detailed task notes, logs, and "
-        "artifacts stay in workspace files; facts other agents need go to shared memory "
-        f"({shared})."
+        f"Personal memory index (MEMORY.md) in {personal} (meiva.memory.PERSONAL_PATH). "
+        "Maintain the index with one line per note: `- [Title](<slug>.md) - description`. "
+        f"Inheritance file: `{personal}/INHERIT.md`."
     )
 
 
@@ -107,8 +83,7 @@ def per_agent_memory_note(ctx: MeivaContext) -> HumanMessage | None:
     )
     now = ctx.require_clock().now()
     return system_note_message(
-        content=f"{personal_index_framing(mem_dir, memory_dir(home=ctx.require_meiva_home()))}"
-        f"\n\n{index.body}{index.maintenance_suffix}",
+        content=f"{personal_index_framing(mem_dir)}\n\n{index.body}{index.maintenance_suffix}",
         tag=NoteTag.AGENT_MEMORY,
         picked_up_at=now,
         created_at=now,
