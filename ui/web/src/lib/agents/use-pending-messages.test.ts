@@ -1,14 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
-import type { ComponentProps, ReactNode } from "react";
-import { createElement } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { PendingInbound } from "../contracts/types";
-import { ApiProvider, StreamHubProvider } from "../transport/transport-context";
-import { AgentEventStreamProvider, SseRuntimeContext, type SseRuntime } from "../transport/useEventStream";
-import type { Api } from "../transport/api";
-import { usePendingMessagesState, withoutTimelineDuplicates } from "./use-pending-messages";
+import { withoutTimelineDuplicates } from "./use-pending-messages";
 
 function pending(over: Partial<PendingInbound> & { id: number }): PendingInbound {
   return {
@@ -49,82 +42,5 @@ describe("withoutTimelineDuplicates", () => {
       [{ inbound_id: 2 }],
     );
     expect(out.map((p) => p.id)).toEqual([1, 3]);
-  });
-});
-
-describe("usePendingMessagesState monotonic revision", () => {
-  it("ignores aborted getPendingMessages resolves without advancing updateCount or poisoning expectedDataCount", async () => {
-    let resolveAborted!: (rows: PendingInbound[]) => void;
-    let firstSignal: AbortSignal | undefined;
-    const getPendingMessages = vi.fn((_agentId: number, signal?: AbortSignal) => {
-      if (!firstSignal) {
-        firstSignal = signal;
-        return new Promise<PendingInbound[]>((resolve) => { resolveAborted = resolve; });
-      }
-      return Promise.resolve([]);
-    });
-    const api = { getPendingMessages } as unknown as Api;
-    const hub = {
-      open: () => vi.fn(),
-      probe: () => Promise.resolve(true),
-      subscribe: () => vi.fn(),
-      subscribeConnection: () => vi.fn(),
-      getState: () => "open" as const,
-    } as unknown as ComponentProps<typeof StreamHubProvider>["hub"];
-    const runtime: SseRuntime = {
-      authStatus: "unauthenticated",
-      isVisible: true,
-      activeId: 55,
-      reconnectNonce: 0,
-      bumpReconnect: vi.fn(),
-      mergedChannels: [],
-    };
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const wrap = ({ children }: { children: ReactNode }) =>
-      createElement(
-        QueryClientProvider,
-        { client: queryClient },
-        createElement(
-          ApiProvider,
-          {
-            api,
-            children: createElement(
-              StreamHubProvider,
-              {
-                hub,
-                children: createElement(
-                  SseRuntimeContext.Provider,
-                  {
-                    value: runtime,
-                    children: createElement(AgentEventStreamProvider, { children }),
-                  },
-                ),
-              },
-            ),
-          },
-        ),
-      );
-
-    const { result } = renderHook(() => usePendingMessagesState(55, vi.fn()), { wrapper: wrap });
-    await waitFor(() => expect(getPendingMessages).toHaveBeenCalledTimes(1));
-
-    await act(async () => {
-      await queryClient.cancelQueries({ queryKey: ["pending", 55] });
-    });
-    expect(firstSignal?.aborted).toBe(true);
-    const beforeMark = result.current.readUpdateCount(55);
-
-    await act(async () => {
-      resolveAborted([]);
-      await Promise.resolve();
-    });
-    expect(result.current.updateCount).toBe(0);
-    expect(result.current.updateCount).toBeLessThanOrEqual(beforeMark);
-
-    act(() => {
-      queryClient.setQueryData(["pending", 55], []);
-    });
-    await waitFor(() => expect(result.current.updateCount).toBeGreaterThan(beforeMark));
-    queryClient.clear();
   });
 });

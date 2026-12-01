@@ -15,10 +15,8 @@ row and its offset preserve the reader's exact scroll position. The
 pointer-dependent visibility zone for the down arrow is independent of tail
 following. Upward wheel and touch intent release the tail before the scroll
 event so a concurrent stream cannot pull back the reader. Placements set the
-anchor through the same writer, including an active send, a quote, a toggle
-and the down arrow. A send anchors the bubble bottom and supplies a temporary
-reserve beneath the log. The arrow animates the move and releases the unread
-boundary or the send placement.
+anchor through the same writer, including a quote, a toggle and the down arrow.
+The arrow animates the move and releases the unread boundary.
 
 ## Opening a conversation
 

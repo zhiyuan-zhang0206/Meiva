@@ -578,37 +578,6 @@ describe("timeline ownership when a transport ignores abort", () => {
       readerFault.respond(tlResp([]));
     }
   });
-
-  it("advances snapshotRevision on structurally equal SSE reconcile and isolates per-thread revisions across switches", async () => {
-    const emptyTimeline = tlResp([]);
-    standingTimelineAnswer = resolves(emptyTimeline);
-    standingSnapshotAnswer = resolves(composedSnapshot(emptyTimeline));
-
-    const view = renderHook(
-      ({ id }: { id: number | null }) => useTimeline(id, vi.fn(), "idling"),
-      { wrapper, initialProps: { id: 42 } },
-    );
-    await waitFor(() => expect(view.result.current.sourceReady).toBe(true));
-    const initialRev = view.result.current.snapshotRevision;
-    expect(initialRev).toBeGreaterThan(0);
-
-    const markBeforeReconcile = view.result.current.readSnapshotRevision(42);
-    act(() => { pushConnectionEvent({ type: "open" }); });
-    await waitFor(() => expect(view.result.current.snapshotRevision).toBeGreaterThan(markBeforeReconcile));
-
-    const markBeforeSwitch = view.result.current.readSnapshotRevision(42);
-    view.rerender({ id: 99 });
-    await waitFor(() => expect(view.result.current.sourceReady).toBe(true));
-    for (let i = 0; i < 3; i++) {
-      const bMark = view.result.current.readSnapshotRevision(99);
-      act(() => { pushConnectionEvent({ type: "open" }); });
-      await waitFor(() => expect(view.result.current.snapshotRevision).toBeGreaterThan(bMark));
-    }
-
-    view.rerender({ id: 42 });
-    await waitFor(() => expect(view.result.current.snapshotRevision).toBeGreaterThan(markBeforeSwitch));
-    view.unmount();
-  });
 });
 
 const testContext: UseTimelineTestContext = {

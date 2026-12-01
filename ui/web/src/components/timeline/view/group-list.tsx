@@ -35,7 +35,7 @@ function memberTurnIdentity(
   member: { source: "buffer" | "canonical"; rank: number; item: BackendTimelineItem },
   bufferEpoch: number | undefined,
 ): string {
-  return `${member.source}:${member.source === "buffer" ? (bufferEpoch ?? "") : ""}:${member.rank}:${member.item.browser_send_id ?? member.item.item_id}`;
+  return `${member.source}:${member.source === "buffer" ? (bufferEpoch ?? "") : ""}:${member.rank}:${member.item.item_id}`;
 }
 
 // meiva:note
@@ -185,7 +185,7 @@ export function useTimelineGroupWindow({
     setTurnKeySnapshot(activeTurnKeys);
   }
 
-  const activeGroup = groups.findLastIndex((group) => group.kind === "turn" || !group.member.item.localSend);
+  const activeGroup = groups.length - 1;
   const groupEntries = useMemo<GroupEntry[]>(() => groups.map((group, index) => {
     const groupKey = activeTurnKeys.turnOverrideKeys[index];
     const virtualKey = activeTurnKeys.virtualKeys[index];
@@ -243,7 +243,6 @@ export function TimelineGroupList({
   compactBuffer,
   streamingCode,
   turnActive,
-  workingStartedAt,
   loading = false,
   lastEventAt = 0,
   overrides,
@@ -259,7 +258,6 @@ export function TimelineGroupList({
   compactBuffer: CompactTransitionBuffer | null;
   streamingCode: boolean;
   turnActive: boolean;
-  workingStartedAt?: number;
   loading?: boolean;
   lastEventAt?: number;
   overrides: ReadonlyMap<string, boolean>;
@@ -279,7 +277,7 @@ export function TimelineGroupList({
   ) => {
     const renderKey = source === "buffer"
       ? `buffer:${compactBuffer?.epoch}:${rank}:${item.item_id}`
-      : `canonical:${item.browser_send_id ?? item.item_id}`;
+      : `canonical:${item.item_id}`;
     const config = cardConfigFor(item);
     const streaming =
       streamingCode && index === items.length - 1 && item.kind === "agent_code";
@@ -327,7 +325,6 @@ export function TimelineGroupList({
     !loading && turnActive &&
     (lastGroup === null ||
       (lastGroup.kind === "single" &&
-        !lastGroup.member.item.localSend &&
         lastGroup.member.item.kind === "inbound_chat" &&
         inboundKind(lastGroup.member.item.source) === "human"));
   // meiva:note
@@ -360,15 +357,10 @@ export function TimelineGroupList({
             const first = group.members.at(0);
             const anchor = first ?? group.prompt;
             if (!anchor) return null;
-            const turnId = first ? first.item.item_id : `_work.${anchor.item.browser_send_id ?? anchor.item.item_id}`;
+            const turnId = first ? first.item.item_id : `_work.${anchor.item.item_id}`;
             const promptStartedAt = group.prompt?.item.created_at ? Date.parse(group.prompt.item.created_at) : Number.NaN;
-            const liveStartedAt = isLiveTurn && workingStartedAt !== undefined
-              ? (group.prompt?.item.startsLocalWork
-                  ? workingStartedAt
-                  : Number.isFinite(promptStartedAt) && promptStartedAt >= workingStartedAt
-                    ? promptStartedAt
-                    : undefined)
-              : undefined;
+            const turnFallbackAnchorAt =
+              Number.isFinite(promptStartedAt) && promptStartedAt > 0 ? promptStartedAt : lastEventAt;
             const rows = rowRange(virtualRange.start + offset);
             return (
               <TurnBlock
@@ -382,8 +374,7 @@ export function TimelineGroupList({
                 expanded={runExpanded}
                 onToggle={toggleTurn}
                 turnActive={isLiveTurn}
-                lastEventAt={lastEventAt}
-                workingStartedAt={liveStartedAt}
+                lastEventAt={turnFallbackAnchorAt}
                 liveWindow={isLiveTurn}
                 timelineSource={anchor.source}
                 displayRank={anchor.rank}

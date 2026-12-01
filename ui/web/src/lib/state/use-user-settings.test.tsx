@@ -1,4 +1,4 @@
-// useUserSettings hook tests — query loading, optimistic update, error rollback.
+// useUserSettings hook tests — query loading, server-confirmed PUT updates, error handling.
 
 // meiva:note
 // @vitest-environment happy-dom
@@ -8,6 +8,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { useStore } from "./store";
 import { useDebouncedSetting, useUserSettings } from "./use-user-settings";
 import {
   gatewayRig,
@@ -112,7 +113,8 @@ describe("useUserSettings", () => {
     expect(result.current.settings["display.show_timestamp_weekday"]).toBe(false);
   });
 
-  it("setSetting rolls back on server error", async () => {
+  it("leaves cached value unchanged and surfaces toast on server error", async () => {
+    useStore.setState({ toast: null });
     const { wrapper } = await setupSettingsGateway({
       onPut: () => ({
         kind: "json",
@@ -125,29 +127,77 @@ describe("useUserSettings", () => {
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-    // Initial value from defaults
     expect(result.current.settings["display.show_timestamp_weekday"]).toBe(true);
 
-    // Attempt to update — should fail and roll back
-    result.current.setSetting("display.show_timestamp_weekday", false);
+    act(() => {
+      result.current.setSetting("display.show_timestamp_weekday", false);
+    });
 
-    // After error, value should still be the default (rolled back)
     await waitFor(() => {
-      expect(result.current.settings["display.show_timestamp_weekday"]).toBe(true);
+      expect(useStore.getState().toast).toContain("Failed to save setting");
+    });
+    expect(result.current.settings["display.show_timestamp_weekday"]).toBe(true);
+    expect(result.current.isPending).toBe(false);
+  });
+
+  it("does not mutate cache while PUT is in flight and updates only after server confirmation", async () => {
+    let releasePut: (reply: GatewayReply) => void = () => undefined;
+    let putArrived: () => void = () => undefined;
+    const arrived = new Promise<void>((resolve) => {
+      putArrived = resolve;
+    });
+    let serverValue = false;
+    const { wrapper } = await setupSettingsGateway({
+      onGet: () => ({
+        kind: "json",
+        body: {
+          settings: serverValue
+            ? [{ key: "display.show_hidden_agents", value: true, updated_at: "2026-01-01T00:00:01Z" }]
+            : [],
+        },
+      }),
+      onPut: () => {
+        putArrived();
+        return new Promise<GatewayReply>((resolve) => {
+          releasePut = resolve;
+        });
+      },
+    });
+
+    const { result } = renderHook(() => useUserSettings(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.settings["display.show_hidden_agents"]).toBe(false);
+    expect(result.current.isPending).toBe(false);
+
+    await act(async () => {
+      result.current.setSetting("display.show_hidden_agents", true);
+      await arrived;
+    });
+
+    // While PUT is in flight: no optimistic write, and isPending reflects the in-flight mutation.
+    expect(result.current.settings["display.show_hidden_agents"]).toBe(false);
+    await waitFor(() => expect(result.current.isPending).toBe(true));
+
+    serverValue = true;
+    act(() => {
+      releasePut({
+        kind: "json",
+        body: {
+          key: "display.show_hidden_agents",
+          value: true,
+          updated_at: "2026-01-01T00:00:01Z",
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(result.current.settings["display.show_hidden_agents"]).toBe(true);
+      expect(result.current.isPending).toBe(false);
     });
   });
 
-  // meiva:note
-  // The read never answers, so the rollback can only be seen once the PUT's rejection lands.
-  // Both halves are settled by hand and asserted on the call itself: no `waitFor`, so a
-  // loaded machine cannot turn this into a failure and a real regression cannot hide behind
-  // a longer timeout.
-  // meiva:note
-  // The GET never answers and the PUT is released by hand. Both halves are events the test
-  // waits for (the request reaching the gateway, the query cache taking the rolled-back
-  // value), not clocks: a loaded machine cannot turn this into a failure, and a real
-  // regression cannot hide behind a longer timeout.
-  it("rolls back to defaults when the PUT fails before the initial GET resolves", async () => {
+  it("keeps defaults unchanged when PUT fails before the initial GET resolves", async () => {
+    useStore.setState({ toast: null });
     let releasePut: (reply: GatewayReply) => void = () => undefined;
     let putArrived: () => void = () => undefined;
     const arrived = new Promise<void>((resolve) => {
@@ -165,37 +215,25 @@ describe("useUserSettings", () => {
 
     const { result } = renderHook(() => useUserSettings(), { wrapper });
 
-    // Default (quiet) value before the toggle.
     expect(result.current.settings["display.show_hidden_agents"]).toBe(false);
 
     await act(async () => {
       result.current.setSetting("display.show_hidden_agents", true);
       await arrived;
-      await Promise.resolve();
     });
 
-    // meiva:note
-    // Optimistic flip lands even with the GET unresolved.
-    expect(result.current.settings["display.show_hidden_agents"]).toBe(true);
+    expect(result.current.settings["display.show_hidden_agents"]).toBe(false);
+    expect(qc.getQueryData(["user-settings"])).toBeUndefined();
 
-    // meiva:note
-    // The failed PUT rolls it back to the default, not a stuck true. The assertion reads the
-    // cache the hook derives `settings` from, and waits for the cache to take that value.
-    const rolledBack = new Promise<void>((resolve) => {
-      const unsubscribe = qc.getQueryCache().subscribe((event) => {
-        if (event.type !== "updated") return;
-        const data = event.query.state.data as Record<string, unknown> | undefined;
-        if (data?.["display.show_hidden_agents"] === false) {
-          unsubscribe();
-          resolve();
-        }
-      });
-    });
-    await act(async () => {
+    act(() => {
       releasePut({ kind: "json", status: 500, body: { detail: "Server error" } });
-      await rolledBack;
     });
-    expect(qc.getQueryData<Record<string, unknown>>(["user-settings"])?.["display.show_hidden_agents"]).toBe(false);
+
+    await waitFor(() => {
+      expect(useStore.getState().toast).toContain("Failed to save setting");
+    });
+    expect(result.current.settings["display.show_hidden_agents"]).toBe(false);
+    expect(qc.getQueryData(["user-settings"])).toBeUndefined();
   });
 
   it("caches settings and does not refetch on every call", async () => {
@@ -213,19 +251,43 @@ describe("useUserSettings", () => {
     expect(getCount()).toBe(1);
   });
 
-  it("setSetting optimistically updates and calls PUT", async () => {
-    const { gateway, wrapper } = await setupSettingsGateway();
+  it("setSetting sends PUT and applies the confirmed server value", async () => {
+    let saved = true;
+    const { gateway, wrapper } = await setupSettingsGateway({
+      onGet: () => ({
+        kind: "json",
+        body: {
+          settings: [
+            {
+              key: "display.show_timestamp_weekday",
+              value: saved,
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+        },
+      }),
+      onPut: (key, value) => {
+        saved = value as boolean;
+        return {
+          kind: "json",
+          body: { key, value, updated_at: "2026-01-01T00:00:01Z" },
+        };
+      },
+    });
 
     const { result } = renderHook(() => useUserSettings(), { wrapper });
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-    result.current.setSetting("display.show_timestamp_weekday", false);
+    act(() => {
+      result.current.setSetting("display.show_timestamp_weekday", false);
+    });
 
     await waitFor(() => {
       expect(putRequests(gateway)).toEqual([
         { key: "display.show_timestamp_weekday", value: false },
       ]);
+      expect(result.current.settings["display.show_timestamp_weekday"]).toBe(false);
     });
   });
 });

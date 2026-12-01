@@ -125,25 +125,13 @@ export function groupTimelineSegments(
       afterReply = true;
       continue;
     }
-    if (item.localSend && run.length > 0) {
-      groups.push({ kind: "single", member });
-      continue;
-    }
     if (run.length > 0) flush();
     groups.push({ kind: "single", member });
     afterReply = false;
-    const isLiveHumanPrompt =
-      item.kind === "inbound_chat" &&
-      item.source === "user" &&
-      Boolean(item.browser_send_id) &&
-      (!item.localSend || item.localSend.state === "sending" || item.localSend.state === "accepted");
-    if (item.startsLocalWork && isLiveHumanPrompt) {
+    if (item.kind === "inbound_chat" && item.source === "user" && Boolean(item.browser_send_id)) {
       prompt = member;
       workIndex = groups.length;
     } else if (prompt !== null) {
-      workIndex = groups.length;
-    } else if (isLiveHumanPrompt) {
-      prompt = member;
       workIndex = groups.length;
     }
   }

@@ -49,7 +49,6 @@ interface TurnBlockProps {
   onToggle: (id: string, currentlyExpanded: boolean, button: HTMLButtonElement) => void;
   turnActive?: boolean;
   liveWindow?: boolean;
-  workingStartedAt?: number;
   children?: ReactNode;
   timelineSource?: "buffer" | "canonical";
   displayRank?: number;
@@ -87,7 +86,6 @@ function turnBlockPropsEqual(prev: TurnBlockProps, next: TurnBlockProps): boolea
     prev.onToggle === next.onToggle &&
     prev.turnActive === next.turnActive &&
     prev.lastEventAt === next.lastEventAt &&
-    prev.workingStartedAt === next.workingStartedAt &&
     prev.liveWindow === next.liveWindow &&
     prev.children === next.children &&
     prev.timelineSource === next.timelineSource &&
@@ -115,7 +113,6 @@ export const TurnBlock = memo(function TurnBlock({
   timelineSource = "canonical",
   displayRank,
   lastEventAt = 0,
-  workingStartedAt,
 }: TurnBlockProps) {
   const t = useTranslations("timeline");
   const titleRef = useSyncedShimmer(Boolean(turnActive));
@@ -128,14 +125,14 @@ export const TurnBlock = memo(function TurnBlock({
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
   const liveAnchor = useLiveAnchor(
     Boolean(turnActive),
-    workingStartedAt ?? summary.liveSegmentStartMs ?? (lastEventAt > 0 ? lastEventAt : null),
+    summary.liveSegmentStartMs ?? (lastEventAt > 0 ? lastEventAt : null),
   );
   const liveNow = useNow(Boolean(turnActive));
 
   const hasWork = summary.thinking > 0 || summary.code > 0 || summary.output > 0;
   const liveDuration =
     liveAnchor !== null
-      ? formatWholeSecondsDuration((workingStartedAt === undefined ? summary.priorActiveMs : 0) + Math.max(liveNow - liveAnchor, 0))
+      ? formatWholeSecondsDuration(summary.priorActiveMs + Math.max(liveNow - liveAnchor, 0))
       : null;
   const settledDuration =
     !turnActive && hasWork && summary.settledActiveMs !== null
@@ -213,7 +210,6 @@ export const TurnBlock = memo(function TurnBlock({
         data-testid={!hasDetails ? (liveWindow ? "pending-live-activity-window" : "worked-activity-window") : undefined}
         data-turn-header
         data-expanded={expanded}
-        title={liveWindow && workingStartedAt !== undefined ? t("workingElapsedSinceSend") : undefined}
       >
         {hasDetails ? (
           <button

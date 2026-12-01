@@ -16,27 +16,7 @@ export interface RowRef {
 export type ViewAnchor =
   | { kind: "tail" }
   | { kind: "bounded-tail"; row: RowRef }
-  | { kind: "row"; row: RowRef; offset: number; clearTurnHeader?: true; clampToTail?: true; send?: SendPlacement };
-
-interface SendPlacement {
-  itemId: string;
-  bottomOffset: number;
-}
-
-export function localSendRow(viewport: HTMLElement, itemId: string): HTMLElement | null {
-  return viewport.querySelector<HTMLElement>(`[data-local-send-id="${esc(itemId)}"]`);
-}
-
-export function sentBubbleBottom(node: HTMLElement): number {
-  const bubble = node.querySelector<HTMLElement>('[data-testid="user-message-bubble"]') ?? node;
-  return bubble.getBoundingClientRect().bottom;
-}
-
-export function sendBottomOffset(viewportHeight: number, overlayHeight: number): number {
-  const readableEnd = Math.max(0, viewportHeight - overlayHeight);
-  const readableHeight = Math.max(0, readableEnd - BAR_HEIGHT_PX);
-  return readableEnd - readableHeight / 3;
-}
+  | { kind: "row"; row: RowRef; offset: number; clearTurnHeader?: true; clampToTail?: true };
 
 export const TAIL: ViewAnchor = { kind: "tail" };
 

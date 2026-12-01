@@ -15,14 +15,13 @@ afterEach(() => {
 describe("detail-block duration display", () => {
   it("swaps Working for the first drawable reply text in the same slot and leaves no Worked row", () => {
     const sentAt = Date.now() - 2_500;
-    const outbound = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "_local.chat", payload: "hello" }),
-      browser_send_id: "web-send:chat", startsLocalWork: true, localSend: { state: "sending" as const },
+    const prompt = {
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "1.0", payload: "hello", created_at: new Date(sentAt).toISOString() }),
+      browser_send_id: "web-send:chat",
     };
-    const accepted = { ...outbound, item_id: "1.0", localSend: undefined };
     const reply = (payload: string) => ({ ...makeItem({ kind: "agent_chat", item_id: "2.0", payload }), partial: true });
     const { rerender, unmount } = render(
-      <TimelineView items={[outbound]} turnActive workingStartedAt={sentAt} />,
+      <TimelineView items={[prompt]} turnActive />,
     );
     expect(screen.getByTestId("user-message-bubble").textContent).toBe("hello");
     const header = screen.getByTestId("pending-live-activity-window");
@@ -31,17 +30,17 @@ describe("detail-block duration display", () => {
     expect(screen.queryByTestId("turn-toggle")).toBeNull();
 
     for (const pending of ["", "  \n", "**", "```", "```py\n", "![alt](https://exa"]) {
-      rerender(<TimelineView items={[accepted, reply(pending)]} turnActive workingStartedAt={sentAt} />);
+      rerender(<TimelineView items={[prompt, reply(pending)]} turnActive />);
       expect(screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]")).toBe(slot);
       expect(document.querySelector('[data-item-id="2.0"]')).toBeNull();
     }
 
-    rerender(<TimelineView items={[accepted, reply("**an")]} turnActive workingStartedAt={sentAt} />);
+    rerender(<TimelineView items={[prompt, reply("**an")]} turnActive />);
     expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
     expect(document.querySelector('[data-item-id="2.0"]')?.closest("[data-virtual-group]")).toBe(slot);
     expect(screen.getByText(/an/)).toBeTruthy();
 
-    const settled = [{ ...accepted, startsLocalWork: false }, { ...reply("**answer**"), partial: undefined, model_call_ms: 4_100 }];
+    const settled = [prompt, { ...reply("**answer**"), partial: undefined, model_call_ms: 4_100 }];
     rerender(<TimelineView items={settled} />);
     expect(document.querySelector('[data-item-id="2.0"]')?.closest("[data-virtual-group]")).toBe(slot);
     expect(screen.queryByTestId("worked-activity-window")).toBeNull();
@@ -51,131 +50,59 @@ describe("detail-block duration display", () => {
     expect(screen.queryByTestId("worked-activity-window")).toBeNull();
     expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
 
-    render(<TimelineView items={[accepted, makeItem({ kind: "agent_chat", item_id: "3.0", payload: "---" })]} />);
+    render(<TimelineView items={[prompt, makeItem({ kind: "agent_chat", item_id: "3.0", payload: "---" })]} />);
     expect(document.querySelector('[data-item-id="3.0"]')).not.toBeNull();
   });
 
   it("hands an external harness's live reply to its transcript row inside the same slot", () => {
     const sentAt = Date.now() - 2_000;
     const prompt = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "h10.0", payload: "hi" }),
-      browser_send_id: "web-send:ext", startsLocalWork: true,
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "h10.0", payload: "hi", created_at: new Date(sentAt).toISOString() }),
+      browser_send_id: "web-send:ext",
     };
     const live = { ...makeItem({ kind: "agent_chat", item_id: "live.turn-1.n0", payload: "Hel" }), partial: true };
-    const { rerender } = render(<TimelineView items={[prompt]} turnActive workingStartedAt={sentAt} />);
+    const { rerender } = render(<TimelineView items={[prompt]} turnActive />);
     const slot = screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]");
-    rerender(<TimelineView items={[prompt, { ...live, payload: " " }]} turnActive workingStartedAt={sentAt} />);
+    rerender(<TimelineView items={[prompt, { ...live, payload: " " }]} turnActive />);
     expect(screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]")).toBe(slot);
 
-    rerender(<TimelineView items={[prompt, live]} turnActive workingStartedAt={sentAt} />);
+    rerender(<TimelineView items={[prompt, live]} turnActive />);
     expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
     expect(document.querySelector('[data-item-id="live.turn-1.n0"]')?.closest("[data-virtual-group]")).toBe(slot);
 
     const committed = makeItem({ kind: "agent_chat", item_id: "h11.0", payload: "Hello there" });
-    rerender(<TimelineView items={[{ ...prompt, startsLocalWork: false }, committed]} />);
+    rerender(<TimelineView items={[prompt, committed]} />);
     expect(document.querySelectorAll('[data-item-id^="live."]')).toHaveLength(0);
     expect(document.querySelector('[data-item-id="h11.0"]')?.closest("[data-virtual-group]")).toBe(slot);
     expect(screen.queryByTestId("worked-activity-window")).toBeNull();
     expect(screen.queryByTestId("turn-toggle")).toBeNull();
   });
 
-  it("keeps the empty work slot after the latest human row of a busy stretch", () => {
-    const sentAt = Date.now() - 2_000;
-    const first = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "1.0", payload: "first" }),
-      browser_send_id: "web-send:first", startsLocalWork: true,
-    };
-    const busyLocal = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "_local.second", payload: "second" }),
-      browser_send_id: "web-send:second", localSend: { state: "sending" as const },
-    };
-    const busyCanonical = { ...busyLocal, item_id: "2.0", localSend: undefined };
-    const order = () => [...document.querySelectorAll("[data-virtual-group]")].map((group) =>
-      group.querySelector('[data-testid="pending-live-activity-window"]')
-        ? "working" : group.querySelector('[data-testid="user-message-bubble"]')?.textContent);
-    const { rerender } = render(<TimelineView items={[first]} turnActive workingStartedAt={sentAt} />);
-    const slot = screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]");
-    rerender(<TimelineView items={[first, busyLocal]} turnActive workingStartedAt={sentAt} />);
-    expect(order()).toEqual(["first", "second", "working"]);
-    rerender(<TimelineView items={[first, busyCanonical]} turnActive workingStartedAt={sentAt} />);
-    expect(order()).toEqual(["first", "second", "working"]);
-    expect(screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]")).toBe(slot);
-    rerender(<TimelineView items={[first, busyCanonical, makeItem({ kind: "agent_chat", item_id: "3.0", payload: "both" })]} turnActive workingStartedAt={sentAt} />);
-    expect(document.querySelector('[data-item-id="3.0"]')?.closest("[data-virtual-group]")).toBe(slot);
-  });
-
-  it("keeps Working continuous under a busy second turn after reply 1 settles until reply 2 swaps into the same slot", () => {
+  it("keeps Working continuous under a second turn after reply 1 settles until reply 2 swaps into the same slot", () => {
     const sentAt1 = Date.now() - 4_000;
     const sentAt2 = Date.now() - 2_000;
     const first = {
       ...makeItem({ kind: "inbound_chat", source: "user", item_id: "63.0", payload: "first", created_at: new Date(sentAt1).toISOString() }),
-      browser_send_id: "web-send:first", startsLocalWork: true,
+      browser_send_id: "web-send:first",
     };
     const reply1 = makeItem({ kind: "agent_chat", item_id: "64.1", payload: "Reply 1" });
-    const secondLocal = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "_local.second", payload: "second", created_at: new Date(sentAt2).toISOString() }),
-      browser_send_id: "web-send:second", localSend: { state: "accepted" as const },
+    const second = {
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "65.0", payload: "second", created_at: new Date(sentAt2).toISOString() }),
+      browser_send_id: "web-send:second",
     };
-    const secondCanonical = { ...secondLocal, item_id: "65.0", localSend: undefined };
     const keepalive = { ...makeItem({ kind: "agent_reasoning", item_id: "66.0", payload: "" }), llmWaiting: true, partial: true };
     const reply2 = makeItem({ kind: "agent_chat", item_id: "66.1", payload: "Reply 2" });
 
-    const { rerender } = render(<TimelineView items={[first, reply1, secondLocal]} turnActive workingStartedAt={sentAt1} />);
+    const { rerender } = render(<TimelineView items={[first, reply1, second]} turnActive />);
     const slot2 = screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]");
     expect(screen.getByTestId("pending-live-activity-window").textContent).toContain("Working for 2s");
 
-    rerender(<TimelineView items={[first, reply1, secondCanonical]} turnActive workingStartedAt={sentAt1} />);
+    rerender(<TimelineView items={[first, reply1, second, keepalive]} turnActive />);
     expect(screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]")).toBe(slot2);
 
-    rerender(<TimelineView items={[first, reply1, secondCanonical, keepalive]} turnActive workingStartedAt={sentAt1} />);
-    expect(screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]")).toBe(slot2);
-
-    rerender(<TimelineView items={[first, reply1, secondCanonical, reply2]} turnActive workingStartedAt={sentAt1} />);
+    rerender(<TimelineView items={[first, reply1, second, reply2]} turnActive />);
     expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
     expect(document.querySelector('[data-item-id="66.1"]')?.closest("[data-virtual-group]")).toBe(slot2);
-
-    const failedSecond = { ...secondLocal, localSend: { state: "failed" as const } };
-    rerender(<TimelineView items={[first, reply1, failedSecond]} turnActive workingStartedAt={sentAt1} />);
-    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
-  });
-
-  it("does not prematurely settle Turn 1 or flash Context when a busy local send arrives during llmWaiting or reasoning", () => {
-    const sentAt = Date.now() - 3_000;
-    const first = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "10.0", payload: "first", created_at: new Date(sentAt).toISOString() }),
-      browser_send_id: "web-send:t1", startsLocalWork: true,
-    };
-    const waiting = { ...makeItem({ kind: "agent_reasoning", item_id: "11.0", payload: "" }), llmWaiting: true, partial: true };
-    const busyLocal = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "_local.t2", payload: "second", created_at: new Date(sentAt + 500).toISOString() }),
-      browser_send_id: "web-send:t2", localSend: { state: "accepted" as const },
-    };
-
-    const { rerender } = render(<TimelineView items={[first, waiting, busyLocal]} turnActive workingStartedAt={sentAt} />);
-    expect(screen.getAllByTestId("pending-live-activity-window")).toHaveLength(1);
-    expect(screen.getByTestId("pending-live-activity-window").textContent).toContain("Working for 3s");
-    expect(screen.queryByText("Context")).toBeNull();
-
-    const reasoning = makeItem({ kind: "agent_reasoning", item_id: "11.0", payload: "thinking deeply", reasoningStartedAt: sentAt + 1_000 });
-    rerender(<TimelineView items={[first, reasoning, busyLocal]} turnActive workingStartedAt={sentAt} />);
-    const toggle = screen.getByTestId("turn-toggle");
-    expect(toggle.textContent).toContain("Working for 3s");
-    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
-
-    const remotePrompt = makeItem({ kind: "inbound_chat", source: "user", item_id: "20.0", payload: "from other tab" });
-    const remoteReasoning = makeItem({ kind: "agent_reasoning", item_id: "21.0", payload: "working on remote", reasoningStartedAt: sentAt + 1_000 });
-    rerender(<TimelineView items={[remotePrompt, remoteReasoning, busyLocal]} turnActive />);
-    const groups = [...document.querySelectorAll("[data-virtual-group]")];
-    const turnIdx = groups.findIndex((g) => g.querySelector('[data-testid="turn-toggle"]'));
-    const busyIdx = groups.findIndex((g) => g.querySelector('[data-item-id="_local.t2"]'));
-    expect(turnIdx).toBeGreaterThan(-1);
-    expect(busyIdx).toBeGreaterThan(turnIdx);
-
-    const directReply = makeItem({ kind: "agent_chat", item_id: "11.1", payload: "Direct!" });
-    rerender(<TimelineView items={[first, waiting, directReply]} turnActive workingStartedAt={sentAt} />);
-    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
-    expect(screen.queryByTestId("turn-toggle")).toBeNull();
-    expect(screen.getByText("Direct!")).toBeTruthy();
   });
 
   it("does not let a historical unanswered browser send hijack a new send or heartbeat Working clock", () => {
@@ -187,10 +114,10 @@ describe("detail-block duration display", () => {
     };
     const fresh = {
       ...makeItem({ kind: "inbound_chat", source: "user", item_id: "6.0", payload: "new prompt", created_at: new Date(newAt).toISOString() }),
-      browser_send_id: "web-send:new", startsLocalWork: true,
+      browser_send_id: "web-send:new",
     };
 
-    const { rerender } = render(<TimelineView items={[historical, fresh]} turnActive workingStartedAt={newAt} />);
+    const { rerender } = render(<TimelineView items={[historical, fresh]} turnActive />);
     expect(screen.getByTestId("pending-live-activity-window").textContent).toContain("Working for 2s");
 
     const hb = makeItem({ kind: "agent_reasoning", item_id: "7.0", payload: "heartbeat step", reasoningStartedAt: newAt });
@@ -201,14 +128,14 @@ describe("detail-block duration display", () => {
   it("keeps an expandable Worked row when observable detail precedes the reply, live or committed together", () => {
     const sentAt = Date.now() - 2_000;
     const prompt = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "h1.0", payload: "hi" }),
-      browser_send_id: "web-send:detail", startsLocalWork: true,
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "h1.0", payload: "hi", created_at: new Date(sentAt).toISOString() }),
+      browser_send_id: "web-send:detail",
     };
     const thought = makeItem({ kind: "agent_reasoning", item_id: "h2.0", payload: "public thought", reasoning_ms: 900 });
     const answer = makeItem({ kind: "agent_chat", item_id: "h3.0", payload: "Answer" });
-    const { rerender } = render(<TimelineView items={[prompt]} turnActive workingStartedAt={sentAt} />);
+    const { rerender } = render(<TimelineView items={[prompt]} turnActive />);
     const slot = screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]");
-    rerender(<TimelineView items={[{ ...prompt, startsLocalWork: false }, thought, answer]} />);
+    rerender(<TimelineView items={[prompt, thought, answer]} />);
     const toggle = screen.getByTestId("turn-toggle");
     expect(toggle.closest("[data-virtual-group]")).toBe(slot);
     expect(toggle.textContent).toContain("Worked");
@@ -220,19 +147,19 @@ describe("detail-block duration display", () => {
   it("settles a system-note work block to Context in the same commit as the first drawable reply and never flashes Context when empty", () => {
     const sentAt = Date.now() - 2_000;
     const prompt = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "42.0", payload: "hi" }),
-      browser_send_id: "web-send:sysnote", startsLocalWork: true,
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "42.0", payload: "hi", created_at: new Date(sentAt).toISOString() }),
+      browser_send_id: "web-send:sysnote",
     };
     const note = makeItem({ kind: "system_marker", source: "skill_recall", item_id: "43.0", payload: "Loaded skill" });
     const partialReply = { ...makeItem({ kind: "agent_chat", item_id: "44.1", payload: "READY" }), partial: true };
-    const { rerender } = render(<TimelineView items={[prompt]} turnActive workingStartedAt={sentAt} />);
+    const { rerender } = render(<TimelineView items={[prompt]} turnActive />);
     const slot = screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]");
 
-    rerender(<TimelineView items={[prompt, note]} turnActive workingStartedAt={sentAt} />);
+    rerender(<TimelineView items={[prompt, note]} turnActive />);
     expect(screen.getByTestId("turn-toggle").closest("[data-virtual-group]")).toBe(slot);
     expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 2s");
 
-    rerender(<TimelineView items={[prompt, note, partialReply]} turnActive workingStartedAt={sentAt} />);
+    rerender(<TimelineView items={[prompt, note, partialReply]} turnActive />);
     expect(screen.getByTestId("turn-toggle").closest("[data-virtual-group]")).toBe(slot);
     expect(screen.getByTestId("turn-toggle").textContent).toBe("Context");
     expect(screen.queryByText(/Working for/)).toBeNull();
@@ -247,15 +174,15 @@ describe("detail-block duration display", () => {
   it("keeps the same Work group when public reasoning replaces the wait, then counts actual work once", () => {
     const sentAt = Date.now() - 3_000;
     const outbound = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "1.0", payload: "hello" }),
-      browser_send_id: "web-send:chat", startsLocalWork: true,
+      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "1.0", payload: "hello", created_at: new Date(sentAt).toISOString() }),
+      browser_send_id: "web-send:chat",
     };
-    const { rerender } = render(<TimelineView items={[outbound]} turnActive workingStartedAt={sentAt} />);
+    const { rerender } = render(<TimelineView items={[outbound]} turnActive />);
     const work = screen.getByTestId("pending-live-activity-window").closest("[data-turn-id]");
     const reasoning = makeItem({ kind: "agent_reasoning", item_id: "2.0", payload: "public reasoning", reasoningStartedAt: sentAt + 2_000 });
-    rerender(<TimelineView items={[outbound, reasoning]} turnActive workingStartedAt={sentAt} />);
+    rerender(<TimelineView items={[outbound, reasoning]} turnActive />);
     expect(screen.getByTestId("turn-toggle").closest("[data-turn-id]")).toBe(work);
-    expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 3s");
+    expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 1s");
     expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
     fireEvent.click(screen.getByTestId("turn-toggle"));
     expect(screen.getByTestId("card-toggle")).toBeTruthy();
@@ -264,7 +191,7 @@ describe("detail-block duration display", () => {
     const code = { ...measured, item_id: "2.1", kind: "agent_code" as const, payload: "tool code" };
     const result = makeItem({ kind: "code_output", item_id: "3.0", payload: "done", exec_ms: 3_000, created_at: new Date(sentAt + 8_000).toISOString() });
     const answer = { ...makeItem({ kind: "agent_chat", item_id: "4.0", payload: "answer" }), created_at: new Date(sentAt + 16_000).toISOString(), model_call_ms: 4_000 };
-    rerender(<TimelineView items={[{ ...outbound, startsLocalWork: false }, measured, code, result, answer]} />);
+    rerender(<TimelineView items={[outbound, measured, code, result, answer]} />);
     const settled = screen.getByTestId("turn-toggle");
     expect(settled.closest("[data-turn-id]")).toBe(work);
     expect(settled.textContent).toContain("Worked for 10s");
