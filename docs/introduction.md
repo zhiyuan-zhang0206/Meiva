@@ -63,7 +63,7 @@ for product in products:
         label=f"research-{product}",
     )
 meiva.shell.run_background(
-    '"$MEIVA_PYTHON" gather_wave_1.py', ttl=30 * 60, name="gather-w1",
+    '"$MEIVA_PYTHON" gather_wave_1.py', timeout=30 * 60, name="gather-w1",
 )
 ```
 

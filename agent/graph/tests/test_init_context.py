@@ -60,6 +60,7 @@ from base.packages.plugins.extensions import (
     ContextNote,
     ExtensionRegistry,
     PluginContributions,
+    PromptSection,
 )
 from base.paths import meiva_home, resolve_meiva_home, skills_dir, workspace_dir
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
@@ -204,7 +205,7 @@ async def test_a_plugin_declaration_reaches_the_head_through_the_context_registr
             (
                 "demo",
                 PluginContributions(
-                    system_prompt_sections=(plugin_section,),
+                    system_prompt_sections=(PromptSection(plugin_section),),
                     context_notes=(ContextNote(plugin_note),),
                 ),
             ),

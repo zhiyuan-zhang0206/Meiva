@@ -38,7 +38,7 @@ def contribute() -> PluginContributions:
 """
 
 _SECTION_ONLY_RUNTIME = """
-from base.packages.plugins.extensions import PluginContributions
+from base.packages.plugins.extensions import PluginContributions, PromptSection
 
 
 def runtime_section(_slices: object, *, catalog: object) -> str:
@@ -46,7 +46,7 @@ def runtime_section(_slices: object, *, catalog: object) -> str:
 
 
 def contribute() -> PluginContributions:
-    return PluginContributions(system_prompt_sections=(runtime_section,))
+    return PluginContributions(system_prompt_sections=(PromptSection(runtime_section),))
 """
 
 

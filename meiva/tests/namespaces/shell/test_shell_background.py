@@ -1,9 +1,11 @@
 # meiva:note
-# `meiva.shell.run_background`: the SDK entry's argument checks and its wiring to the agent's workspace, session and log.  The line a run executes, its log ring and the end-to-end behaviour of a run (notice, close, keep, failures) are the implementation's, tested in `meiva/shell/tests` against a real pty-sessions service with a recording CLI. Here the entry runs with the real `meiva` CLI beside the interpreter.
+# `meiva.shell.run_background`: the SDK entry's argument checks and its wiring to the agent's workspace, session and log.  The line a run executes, its log ring and the end-to-end behaviour of a run (notice, close, failures) are the implementation's, tested in `meiva/shell/tests` against a real pty-sessions service with a recording CLI. Here the entry runs with the real `meiva` CLI beside the interpreter.
+import contextlib
 import shlex
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -17,12 +19,12 @@ pytestmark = [
 
 def test_run_background_rejects_empty_cmd() -> None:
     with pytest.raises(ValueError, match="cmd cannot be empty"):
-        meiva.shell.run_background("   ", name="test-empty", ttl=120)
+        meiva.shell.run_background("   ", name="test-empty", timeout=120)
 
 
 def test_run_background_rejects_unknown_notify() -> None:
     with pytest.raises(ValueError, match="notify must be one of"):
-        meiva.shell.run_background("echo hi", name="test-notify", ttl=120, notify="success")
+        meiva.shell.run_background("echo hi", name="test-notify", timeout=120, notify="success")
 
 
 def test_run_background_requires_name() -> None:
@@ -30,11 +32,19 @@ def test_run_background_requires_name() -> None:
         meiva.shell.run_background("echo hi")  # type: ignore[call-arg]
 
 
+def test_run_background_rejects_removed_keep_and_ttl_kwargs() -> None:
+    fn: Any = meiva.shell.run_background
+    with pytest.raises(TypeError):
+        fn("echo hi", name="test-keep", timeout=60, keep=True)
+    with pytest.raises(TypeError):
+        fn("echo hi", name="test-ttl", ttl=60)
+
+
 @pytest.mark.flaky
 def test_run_background_runs_in_the_workspace_and_logs_there(_agent_row: int) -> None:
     command = shlex.join([sys.executable, str(Path(__file__).with_name("background_sdk_probe.py"))])
     session_id, output_path = meiva.shell.run_background(
-        f"{command} && pwd", name="test-facade", keep=True, ttl=120
+        f"{command} && pwd", name="test-facade", timeout=120
     )
     try:
         workspace = workspace_dir(_agent_row, home=meiva_home())
@@ -48,6 +58,10 @@ def test_run_background_runs_in_the_workspace_and_logs_there(_agent_row: int) ->
         assert f"facade-owner: {_agent_row}" in log, log
         assert str(workspace.resolve()) in log or str(workspace) in log, log
         assert log.strip().endswith("[exit 0]"), log
-        assert meiva.shell.sessions.list()[session_id] == "test-facade"
+        close_deadline = time.monotonic() + 10
+        while time.monotonic() < close_deadline and session_id in meiva.shell.sessions.list():
+            time.sleep(0.1)
+        assert session_id not in meiva.shell.sessions.list()
     finally:
-        meiva.shell.sessions.kill(session_id)
+        with contextlib.suppress(ValueError, RuntimeError):
+            meiva.shell.sessions.kill(session_id)

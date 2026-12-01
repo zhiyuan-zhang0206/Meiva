@@ -65,7 +65,7 @@ def test_render_mentions_identity_and_schedule(tmp_path: Path) -> None:
 
 def test_render_routes_detached_sdk_work_to_a_managed_shell(tmp_path: Path) -> None:
     text = handoff(tmp_path).render()
-    assert "`meiva.shell.run_background` from the live session with an explicit TTL" in text
+    assert "`meiva.shell.run_background` from the live session with an explicit timeout" in text
     assert "process ancestry required" in text
 
 

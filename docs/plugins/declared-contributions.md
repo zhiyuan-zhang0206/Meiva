@@ -4,7 +4,7 @@ A plugin does not register hooks, state, system prompt sections or context notes
 `contribute() -> PluginContributions` (`base/packages/plugins/extensions.py`), a pure function returning a
 frozen declaration.
 
-- `system_prompt_sections` — `(slices: AgentSlices, *, catalog: ModelCatalog) -> str`; an empty string contributes nothing.
+- `system_prompt_sections` — `PromptSection(build, rank=DEFAULT_SECTION_RANK)`; `build(slices: AgentSlices, *, catalog: ModelCatalog) -> str`; an empty string contributes nothing. Lower `rank` sits closer to the top; default rank (`100`) places plugin behavior sections after core framework sections and before `# Capabilities` (`200`).
 - `context_notes` — `ContextNote(build, on_fork, rank)`; `build(ctx: MeivaContext)` returns a `HumanMessage` or `None` when it has
   nothing to say. Lower `rank` sits closer to the SystemMessage; `on_fork` also grafts the note onto a fork.
 - `after_init` / `before_llm` / `before_exec` / `after_exec` — `Hook` instances ([Plugin Graph-Edge Hooks](graph-edge-hooks.md)).

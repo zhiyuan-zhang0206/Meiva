@@ -51,7 +51,6 @@ def test_lost_acceptance_replays_same_key_and_preserves_exit(
         f"printf 'finished payload\\n'; exit {exit_code}",
         Notice(5, "Test completion", source, cli),
         output_path=log,
-        keep=False,
     )
     # meiva:note
     # The generated shell line executes only this test's command and CLI.
@@ -84,7 +83,6 @@ def test_success_clears_intent_and_preserves_always_policy(tmp_path: Path) -> No
         "true",
         Notice(5, "Test", "shell:1", cli),
         output_path=log,
-        keep=False,
         notify=NotifyPolicy.ALWAYS,
     )
     # meiva:note

@@ -46,7 +46,7 @@ until the next fire, `write_beat`, or a resident daemon inside a schedule. Raise
 on failure so the run and `last_error` capture the error. A skipped round can
 simply return. For event/threshold work, use an `every` trigger whose script checks
 once and sends a message only when action is needed. Short-lived event-stream
-waits belong in `meiva.shell.run_background(..., ttl=...)` instead.
+waits belong in `meiva.shell.run_background(..., timeout=...)` instead.
 
 The payload runs on its selected machine in
 `$MEIVA_HOME/workspaces/<owner_agent_id>/schedules/<schedule_id>/`.

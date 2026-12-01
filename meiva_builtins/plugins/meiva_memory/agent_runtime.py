@@ -24,12 +24,13 @@ from agent.preparation.prompt.context_notes import (
     RANK_INHERITED_MEMORY,
     RANK_PER_AGENT_MEMORY,
 )
+from agent.preparation.prompt.system_prompt import RANK_MEMORY_DISCIPLINE
 from agent.state import AgentState, MemoryState
 from base.agents.context import MeivaContext
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.log import logger
-from base.packages.plugins.extensions import ContextNote, PluginContributions
+from base.packages.plugins.extensions import ContextNote, PluginContributions, PromptSection
 from base.paths import memory_dir
 
 from .inheritance.inherit import inherited_memory_note
@@ -195,7 +196,9 @@ passive_memory_recall_before_llm = _PassiveMemoryRecallHook()
 def contribute() -> PluginContributions:
     """What this plugin declares for the agent runtime."""
     return PluginContributions(
-        system_prompt_sections=(memory_discipline_section,),
+        system_prompt_sections=(
+            PromptSection(memory_discipline_section, rank=RANK_MEMORY_DISCIPLINE),
+        ),
         before_turn=(passive_memory_recall_before_llm,),
         context_notes=(
             ContextNote(memory_index_note, rank=RANK_CLUSTER_MEMORY),

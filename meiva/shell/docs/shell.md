@@ -10,7 +10,7 @@ Interface for executing shell commands. Three modes: one-shot `run()`, backgroun
 - `run(cmd, *, cwd=None, timeout=30.0) → tuple[str, str, int]` — Run a command and return `(stdout, stderr, returncode)`. An exit status of 0 indicates success. Non-zero exit does not raise. Exceeding `timeout` seconds kills the command and raises `subprocess.TimeoutExpired`. The working directory defaults to the tracked directory (`meiva.cwd`).
 
 ### Background (auto-report on completion)
-- `run_background(cmd, *, name, cwd=None, keep=False, ttl, notify=None) → tuple[int, str]` — Run a long command in a new persistent session, return immediately, then the session auto-closes. `name` is a lowercase slug. Omitted `notify` applies the target agent's `completion_notice_policy`: `all` (the default) preserves one completion message per exit and `hourly` emits a restart-safe hourly digest of every completion. Explicit `notify="always"` overrides that agent policy for this run. The message carries only the log path and the last 3 output lines; the log's last line is `[exit N]`, so the tail shows the command's own status (the message text names none). Output is streamed to `.shell_logs/<sid>_<name>.log` in workspace (relative path, can read/grep to view progress) and visible live in the session capture. `keep=True` retains the session after command ends. `ttl` max 86400s (24 hours). Use for one-shot long tasks like build/test/download; interactive programs still use `sessions`. Returns `(session_id, output_path)`. Pass the integer `session_id` to `sessions`.
+- `run_background(cmd, *, name, cwd=None, timeout, notify=None) → tuple[int, str]` — Run a long command in a new persistent session, return immediately, then the session auto-closes. `name` is a lowercase slug. Omitted `notify` applies the target agent's `completion_notice_policy`: `all` (the default) preserves one completion message per exit and `hourly` emits a restart-safe hourly digest of every completion. Explicit `notify="always"` overrides that agent policy for this run. The message carries only the log path and the last 3 output lines; the log's last line is `[exit N]`, so the tail shows the command's own status (the message text names none). Output is streamed to `.shell_logs/<sid>_<name>.log` in workspace (relative path, can read/grep to view progress) and visible live in the session capture. `timeout` is a required hard limit in seconds (max 86400s / 24 hours) after which the session is force-killed; extend it with `sessions.renew()`. Use for one-shot long tasks like build/test/download; interactive programs still use `sessions`. Returns `(session_id, output_path)`. Pass the integer `session_id` to `sessions`.
 
 ### Persistent Sessions (`meiva.shell.sessions`)
 - `new(name: str, *, ttl) → int` — Create a named session (name is a lowercase slug), return session ID. `ttl` (seconds) is **required** (max 86400 = 24 hours — sessions live at most one day): the gateway force-kills the session when it elapses, so pass a large value for a long-resident session.
@@ -43,19 +43,17 @@ omitted activation. Other ambient variables remain inherited; explicit
 envfile activation and watcher runner overrides still win. This is a
 creation-time rule; a later `cd` does not change it.
 
-A background command's completion notice fires when the command subshell exits —
-except that a closing run (`keep=False`) first waits, bounded at one second, for
-the run's own `[exit N]` line to reach the end of its log. The session close kills
-the process group the moment the shell exits, so a `tee` caught mid-drain died
-with the command's last lines still in the pipe, leaving a log file that existed
-and stayed empty; that line is the proof the log is complete, and the shell does
-not exit before it lands. The wait is on the file rather than on the writer: a
-process substitution is not a waitable child in bash 3.2, which macOS still
-ships. The bound only bites when a grandchild inherits stdout and outlives the
-command. A retained session (`keep=True`) never closes on the command, so it
-fires at the subshell exit and a grandchild must not postpone it; the writer keeps
-draining into the log and session capture in the background. The log's last line is `[exit N]`,
-written before the pipe closes, so the notice's tail — and any later read of the
-log — carries the command's own status; the message text still names no status. The launch line is sourced from disk
-to keep long paths out of a canonical-mode PTY input buffer, and it preserves
-the command status, keep/exit behavior and the watcher's orphan-guard parent.
+A background command's completion notice fires when the command subshell exits,
+after waiting (bounded at one second) for the run's own `[exit N]` line to reach
+the end of its log. The session close kills the process group the moment the
+shell exits, so a `tee` caught mid-drain died with the command's last lines
+still in the pipe, leaving a log file that existed and stayed empty; that line
+is the proof the log is complete, and the shell does not exit before it lands.
+The wait is on the file rather than on the writer: a process substitution is not
+a waitable child in bash 3.2, which macOS still ships. The bound only bites when
+a grandchild inherits stdout and outlives the command. The log's last line is
+`[exit N]`, written before the pipe closes, so the notice's tail — and any later
+read of the log — carries the command's own status; the message text still names
+no status. The launch line is sourced from disk to keep long paths out of a
+canonical-mode PTY input buffer, and it preserves the command status, exit
+behavior and the watcher's orphan-guard parent.

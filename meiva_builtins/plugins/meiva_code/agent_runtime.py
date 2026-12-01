@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from agent.graph.hooks.cwd import ValidateCwdAfterInitHook as ValidateCwdAfterInitHook
 from agent.state import PluginStateHandle
-from base.packages.plugins.extensions import PluginContributions
+from base.packages.plugins.extensions import PluginContributions, PromptSection
 
 from ._prompt_sections import coding_tools_section, engineering_workflow_section
 from ._state import MeivaCodeState
@@ -14,6 +14,9 @@ def state_handle() -> PluginStateHandle[MeivaCodeState]:
 
 def contribute() -> PluginContributions:
     return PluginContributions(
-        system_prompt_sections=(coding_tools_section, engineering_workflow_section),
+        system_prompt_sections=(
+            PromptSection(coding_tools_section),
+            PromptSection(engineering_workflow_section),
+        ),
         state=(MeivaCodeState,),
     )

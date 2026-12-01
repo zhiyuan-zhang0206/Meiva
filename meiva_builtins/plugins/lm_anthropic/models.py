@@ -30,9 +30,6 @@ MODELS = {
             # tuning-values.md Decision 4; "" is exactly equivalent to omitting
             # the parameter, whose default is high). NOT the ladder floor.
             reasoning_effort="high",
-            # meiva:note
-            # User decision (2026-09-03): Claude family defaults this section off.
-            prompt_user_tone_enabled=False,
         ),
         media_types=frozenset({"image", "pdf"}),
     ),
@@ -48,7 +45,6 @@ MODELS = {
         thinking_always_on=True,
         tuning=ModelTuning(
             reasoning_effort="high",
-            prompt_user_tone_enabled=False,
         ),
         media_types=frozenset({"image", "pdf"}),
     ),
@@ -61,7 +57,6 @@ MODELS = {
         effort_levels=ADAPTIVE_EFFORT,
         tuning=ModelTuning(
             reasoning_effort="medium",
-            prompt_user_tone_enabled=False,
         ),
         media_types=frozenset({"image", "pdf"}),
     ),
@@ -82,9 +77,6 @@ MODELS = {
             # Manual extended thinking defaults OFF on this model (budget_tokens
             # default 0) — the honest concrete default is the off rung.
             reasoning_effort="none",
-            # meiva:note
-            # User decision (2026-09-03): Claude family defaults this section off.
-            prompt_user_tone_enabled=False,
         ),
         media_types=frozenset({"image", "pdf"}),
     ),
@@ -105,9 +97,6 @@ MODELS = {
             # Pinned 2026-08-01 (task #568): Anthropic documents `high` as the
             # family default (see claude-sonnet-5).
             reasoning_effort="high",
-            # meiva:note
-            # User decision (2026-09-03): Claude family defaults this section off.
-            prompt_user_tone_enabled=False,
         ),
         media_types=frozenset({"image", "pdf"}),
     ),
@@ -126,7 +115,6 @@ MODELS = {
             # meiva:note
             # Anthropic documents `medium` as Opus 5.5's default reasoning effort.
             reasoning_effort="medium",
-            prompt_user_tone_enabled=False,
         ),
         media_types=frozenset({"image", "pdf"}),
     ),
@@ -146,9 +134,6 @@ MODELS = {
             # Pinned 2026-08-01 (task #568): Anthropic documents `high` as the
             # family default (see claude-sonnet-5).
             reasoning_effort="high",
-            # meiva:note
-            # User decision (2026-09-03): Claude family defaults this section off.
-            prompt_user_tone_enabled=False,
             # meiva:note
             # Fable 5.x shares one combined rate pool across Fable 5.1 and 5:
             # 25-40% of every other model's ITPM/OTPM at every tier, plus 2.5x
@@ -181,9 +166,6 @@ MODELS = {
             # family default (see claude-sonnet-5).
             reasoning_effort="high",
             # meiva:note
-            # User decision (2026-09-03): Claude family defaults this section off.
-            prompt_user_tone_enabled=False,
-            # meiva:note
             # Fable 5.x shares one combined rate pool across Fable 5.1 and 5:
             # 25-40% of every other model's ITPM/OTPM at every tier, plus 2.5x
             # fewer RPM above the Start tier, while costing 2x Opus and running
@@ -212,9 +194,6 @@ MODELS = {
             # meiva:note
             # Anthropic documents `high` as Fable 5.2's default reasoning effort.
             reasoning_effort="high",
-            # meiva:note
-            # User decision (2026-09-03): Claude family defaults this section off.
-            prompt_user_tone_enabled=False,
             # meiva:note
             # Fable 5.x shares the constrained Fable rate pool and runs the longest turns,
             # so silent SDK 429 retries need the same retry and TTFT headroom as Fable 5.1.

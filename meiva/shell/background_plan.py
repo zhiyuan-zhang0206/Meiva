@@ -13,7 +13,7 @@ from typing import assert_never
 from meiva.shell.completion_plan import Completion
 
 # meiva:note
-# How long a closing run (keep=False) waits for its log to catch up, and how often it looks. The shell exits the moment the command does, and the session close then kills the process group; a `tee` still draining the pipe dies with the command's last lines in it, leaving a log that exists (`allocate_output_path` touches it) and stays empty. The wait is bounded so a grandchild that inherited stdout cannot postpone the notice, and it costs one `tail` in the normal case.
+# How long a run waits for its log to catch up before exiting, and how often it looks. The shell exits the moment the command does, and the session close then kills the process group; a `tee` still draining the pipe dies with the command's last lines in it, leaving a log that exists (`allocate_output_path` touches it) and stays empty. The wait is bounded so a grandchild that inherited stdout cannot postpone the notice, and it costs one `tail` in the normal case.
 LOG_FLUSH_WAIT_S = 1.0
 LOG_FLUSH_POLL_S = 0.05
 
@@ -71,7 +71,6 @@ def notified_line(
     notice: Notice,
     *,
     output_path: Path,
-    keep: bool,
     notify: NotifyPolicy | None = None,
 ) -> str:
     if "\n" in cmd or "\r" in cmd:
@@ -98,23 +97,19 @@ def notified_line(
         f'"$_ec" {shlex.quote(suffix)} > {q_tmp} && mv -f -- {q_tmp} {q_marker}'
     )
     send_notice = shlex.join([str(notice.cli), *receipt.argv()])
+    polls = int(LOG_FLUSH_WAIT_S / LOG_FLUSH_POLL_S)
     line = (
         f"exec 3> >(tee {q_path}); ( {cmd} ) >&3 2>&1; _ec=$?; "
         f"printf '[exit %s]\\n' \"$_ec\" >&3; exec 3>&-; "
+        f'_polls=0; while [ "$_polls" -lt {polls} ]; do '
+        f'case "$(tail -c {EXIT_TAIL_BYTES} {q_path} 2>/dev/null)" in '
+        f'*"[exit $_ec]") break;; esac; '
+        f"sleep {LOG_FLUSH_POLL_S}; _polls=$((_polls + 1)); done; "
     )
-    if not keep:
-        polls = int(LOG_FLUSH_WAIT_S / LOG_FLUSH_POLL_S)
-        line += (
-            f'_polls=0; while [ "$_polls" -lt {polls} ]; do '
-            f'case "$(tail -c {EXIT_TAIL_BYTES} {q_path} 2>/dev/null)" in '
-            f'*"[exit $_ec]") break;; esac; '
-            f"sleep {LOG_FLUSH_POLL_S}; _polls=$((_polls + 1)); done; "
-        )
     match notify:
         case NotifyPolicy.ALWAYS | None:
             line += f"if {persist}; then {send_notice} && rm -f -- {q_marker}; fi"
         case _:
             assert_never(notify)
-    if not keep:
-        line += "; exit $_ec"
+    line += "; exit $_ec"
     return line

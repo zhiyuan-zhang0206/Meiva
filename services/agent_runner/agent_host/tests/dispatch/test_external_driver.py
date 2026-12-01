@@ -55,7 +55,7 @@ from base.lm.harness import (
 )
 from base.lm.harness.handoff import instructions_path
 from base.lm.harness.tests.roots import bridge_root_values
-from base.packages.plugins.extensions import ExtensionRegistry, PluginContributions
+from base.packages.plugins.extensions import ExtensionRegistry, PluginContributions, PromptSection
 from services.agent_runner.agent_host import TurnOutcome
 from services.agent_runner.agent_host.lifecycle.external_driver import drive_external
 
@@ -346,7 +346,7 @@ async def test_drive_external_sets_handoff_on_cold_session_and_refreshes_disk_wh
         return "# Custom Plugin Section\n\nFollow the cluster workflow."
 
     registry = ExtensionRegistry(
-        (("demo", PluginContributions(system_prompt_sections=(custom_section,))),)
+        (("demo", PluginContributions(system_prompt_sections=(PromptSection(custom_section),))),)
     )
     base = harness_runtime(None, agent_id=agent_id)
     ctx = replace(

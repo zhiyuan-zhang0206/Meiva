@@ -29,7 +29,7 @@ and a real resource.
   mandatory `agent_shell_ttls` row, the guarded renewal and its audit row. It imports
   psycopg, so `ShellSessions` loads it when a session is created or renewed.
 - `meiva/shell/background.py:start` — runs a `BackgroundRun` (the validated command, name,
-  directory, keep, ttl and notify policy) with a `BackgroundSite` (the agent, the CLI that
+  directory, timeout and notify policy) with a `BackgroundSite` (the agent, the CLI that
   delivers the notice, the log directory, the machine facts). A run that fails after its
   session exists removes the launch file and kills the session, whatever step failed.
 - `meiva/shell/background_plan.py` (strict) — the single line a background session runs

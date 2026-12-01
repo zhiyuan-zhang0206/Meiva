@@ -85,8 +85,10 @@ def test_create_session_requires_ttl() -> None:
         meiva.shell.sessions.create_session("test-no-ttl")  # type: ignore[call-arg]
 
 
-def test_run_background_tracks_explicit_ttl(db_conn: psycopg.Connection, _agent_row: int) -> None:
-    session_id, _ = meiva.shell.run_background("sleep 60", name="test-bg-ttl", keep=True, ttl=120)
+def test_run_background_tracks_explicit_timeout(
+    db_conn: psycopg.Connection, _agent_row: int
+) -> None:
+    session_id, _ = meiva.shell.run_background("sleep 60", name="test-bg-ttl", timeout=120)
     try:
         assert _deadline(db_conn, _agent_row, session_id) is not None
     finally:
@@ -100,10 +102,10 @@ def test_sessions_new_rejects_invalid_ttl(ttl: float) -> None:
         meiva.shell.sessions.new("test-invalid", ttl=ttl)
 
 
-@pytest.mark.parametrize("ttl", [0.0, -1.0, float("inf"), float("nan"), 86400.1, 1e9])
-def test_run_background_rejects_invalid_ttl(ttl: float) -> None:
+@pytest.mark.parametrize("timeout", [0.0, -1.0, float("inf"), float("nan"), 86400.1, 1e9])
+def test_run_background_rejects_invalid_timeout(timeout: float) -> None:
     with pytest.raises(ValueError, match="ttl"):
-        meiva.shell.run_background("true", name="test-invalid", ttl=ttl)
+        meiva.shell.run_background("true", name="test-invalid", timeout=timeout)
 
 
 # ─────────────── sessions.renew — explicit TTL renewal (task #2647) ───────────────
@@ -183,7 +185,7 @@ def test_renew_rejects_unknown_session() -> None:
 
 
 def test_renew_accepts_background_session(db_conn: psycopg.Connection, _agent_row: int) -> None:
-    session_id, _ = meiva.shell.run_background("sleep 60", ttl=30, name="test-renew-background")
+    session_id, _ = meiva.shell.run_background("sleep 60", timeout=30, name="test-renew-background")
     try:
         before = datetime.now(UTC)
         new_deadline = meiva.shell.sessions.renew(session_id, ttl=120)
