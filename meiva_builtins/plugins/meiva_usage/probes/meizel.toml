@@ -6,8 +6,14 @@ exports = ["__init__.py"]
 [uses]
 "__init__.py" = ["anthropic_costs.py", "antigravity.py", "claude.py", "codex.py", "deepseek.py", "http_client.py", "openai_costs.py", "transport.py"]
 "anthropic_costs.py" = ["transport.py"]
-"antigravity.py" = ["transport.py"]
-"claude.py" = ["transport.py"]
+"antigravity.py" = ["terminal.py"]
+"claude.py" = ["terminal.py"]
+"terminal.py" = ["tty_child.py"]
+"tests" = ["antigravity.py", "claude.py", "terminal.py"]
 "deepseek.py" = ["transport.py"]
 "http_client.py" = ["transport.py"]
 "openai_costs.py" = ["transport.py"]
+
+[roots]
+"terminal.py" = { kinds = ["pid"], why = "Creates a fresh CLI workspace and launches the PTY child with the active Python interpreter" }
+"tty_child.py" = { kinds = ["argv"], why = "Attaches the child terminal and executes the official CLI supplied by its parent" }

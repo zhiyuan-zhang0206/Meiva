@@ -21,6 +21,9 @@ _COMPILED_CARD_ID_RE = re.compile(CARD_ID_RE)
 
 ProviderKind = Literal["claude", "codex", "antigravity", "deepseek", "openai", "anthropic"]
 
+CLI_USAGE_MIN_INTERVAL_MINUTES = 15
+_CLI_PROVIDERS = ("antigravity", "claude")
+
 ANTIGRAVITY_GEMINI_SUFFIX = "-gemini"
 ANTIGRAVITY_CLAUDE_GPT_SUFFIX = "-claude-gpt"
 
@@ -66,10 +69,7 @@ def _selector_fields(collector: CollectorConfig) -> dict[str, object]:
     return {
         "key_env": collector.key_env,
         "credentials_path": collector.credentials_path,
-        "keychain_account": collector.keychain_account,
         "account_email": collector.account_email,
-        "oauth_client_id_env": collector.oauth_client_id_env,
-        "oauth_client_secret_env": collector.oauth_client_secret_env,
         "known_balance_usd": collector.known_balance_usd,
         "balance_as_of": collector.balance_as_of,
     }
@@ -81,8 +81,6 @@ def _check_disallowed_fields(
     selected = _selector_fields(collector)
     for field in disallowed:
         if selected[field] is not None:
-            if field.startswith("oauth_"):
-                raise ValueError(f"{name} collector does not accept OAuth client env vars")
             raise ValueError(f"{name} collector does not accept {field}")
 
 
@@ -93,10 +91,7 @@ def _validate_deepseek_selectors(collector: CollectorConfig) -> None:
         collector,
         (
             "credentials_path",
-            "keychain_account",
             "account_email",
-            "oauth_client_id_env",
-            "oauth_client_secret_env",
             "known_balance_usd",
             "balance_as_of",
         ),
@@ -104,19 +99,17 @@ def _validate_deepseek_selectors(collector: CollectorConfig) -> None:
     )
 
 
-def _validate_claude_selectors(collector: CollectorConfig) -> None:
+def _validate_cli_selectors(collector: CollectorConfig) -> None:
     _check_disallowed_fields(
         collector,
-        (
-            "key_env",
-            "account_email",
-            "oauth_client_id_env",
-            "oauth_client_secret_env",
-            "known_balance_usd",
-            "balance_as_of",
-        ),
-        "Claude",
+        ("key_env", "credentials_path", "account_email", "known_balance_usd", "balance_as_of"),
+        collector.provider,
     )
+    if collector.interval_minutes < CLI_USAGE_MIN_INTERVAL_MINUTES:
+        raise ValueError(
+            f"{collector.provider} collector interval_minutes must be at least "
+            f"{CLI_USAGE_MIN_INTERVAL_MINUTES}"
+        )
 
 
 def _validate_codex_selectors(collector: CollectorConfig) -> None:
@@ -124,28 +117,11 @@ def _validate_codex_selectors(collector: CollectorConfig) -> None:
         collector,
         (
             "key_env",
-            "keychain_account",
-            "oauth_client_id_env",
-            "oauth_client_secret_env",
             "known_balance_usd",
             "balance_as_of",
         ),
         "Codex",
     )
-
-
-def _validate_antigravity_selectors(collector: CollectorConfig) -> None:
-    _check_disallowed_fields(
-        collector,
-        ("key_env", "keychain_account", "known_balance_usd", "balance_as_of"),
-        "Antigravity",
-    )
-    has_id = collector.oauth_client_id_env is not None
-    has_secret = collector.oauth_client_secret_env is not None
-    if has_id != has_secret:
-        raise ValueError(
-            "oauth_client_id_env and oauth_client_secret_env must be configured together"
-        )
 
 
 def _validate_openai_selectors(collector: CollectorConfig) -> None:
@@ -155,10 +131,7 @@ def _validate_openai_selectors(collector: CollectorConfig) -> None:
         collector,
         (
             "credentials_path",
-            "keychain_account",
             "account_email",
-            "oauth_client_id_env",
-            "oauth_client_secret_env",
         ),
         "OpenAI",
     )
@@ -172,10 +145,7 @@ def _validate_anthropic_selectors(collector: CollectorConfig) -> None:
         collector,
         (
             "credentials_path",
-            "keychain_account",
             "account_email",
-            "oauth_client_id_env",
-            "oauth_client_secret_env",
         ),
         "Anthropic",
     )
@@ -184,9 +154,9 @@ def _validate_anthropic_selectors(collector: CollectorConfig) -> None:
 
 _PROVIDER_VALIDATORS = {
     "deepseek": _validate_deepseek_selectors,
-    "claude": _validate_claude_selectors,
+    "claude": _validate_cli_selectors,
     "codex": _validate_codex_selectors,
-    "antigravity": _validate_antigravity_selectors,
+    "antigravity": _validate_cli_selectors,
     "openai": _validate_openai_selectors,
     "anthropic": _validate_anthropic_selectors,
 }
@@ -219,8 +189,13 @@ def _validate_no_outer_whitespace(val: str | None, name: str) -> None:
 
 def _validate_collector_optional_strings(collector: CollectorConfig) -> None:
     _validate_no_outer_whitespace(collector.credentials_path, "credentials_path")
-    _validate_no_whitespace(collector.keychain_account, "keychain_account")
     _validate_no_whitespace(collector.account_email, "account_email")
+
+
+def _default_interval_minutes(data: dict[str, object]) -> int:
+    if data.get("provider") in _CLI_PROVIDERS:
+        return CLI_USAGE_MIN_INTERVAL_MINUTES
+    return 10
 
 
 class CollectorConfig(BaseModel):
@@ -230,23 +205,16 @@ class CollectorConfig(BaseModel):
     label: str = Field(min_length=1, max_length=80)
     provider: ProviderKind
     machine: str = Field(min_length=1)
-    interval_minutes: int = Field(default=10, ge=1, le=1440)
+    interval_minutes: int = Field(default_factory=_default_interval_minutes, ge=1, le=1440)
     enabled: bool = True
     key_env: str | None = None
     credentials_path: str | None = None
-    keychain_account: str | None = None
     account_email: str | None = None
-    oauth_client_id_env: str | None = None
-    oauth_client_secret_env: str | None = None
     known_balance_usd: float | None = Field(default=None, ge=0.0)
     balance_as_of: str | None = None
 
     def secret_env_vars(self) -> tuple[str, ...]:
-        ordered: list[str] = []
-        for name in (self.key_env, self.oauth_client_id_env, self.oauth_client_secret_env):
-            if name is not None and name not in ordered:
-                ordered.append(name)
-        return tuple(ordered)
+        return (self.key_env,) if self.key_env is not None else ()
 
     def stat_cards(self) -> tuple[StatCardSpec, ...]:
         if self.provider == "antigravity":
@@ -262,8 +230,6 @@ class CollectorConfig(BaseModel):
         _validate_collector_strings(self)
         self.stat_cards()
         _validate_env_var_name(self.key_env, "key_env")
-        _validate_env_var_name(self.oauth_client_id_env, "oauth_client_id_env")
-        _validate_env_var_name(self.oauth_client_secret_env, "oauth_client_secret_env")
         _validate_collector_optional_strings(self)
         _validate_provider_selectors(self)
         return self

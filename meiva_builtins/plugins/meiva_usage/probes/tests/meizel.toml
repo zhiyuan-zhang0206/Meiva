@@ -1,0 +1,2 @@
+[uses]
+"test_usage_panels.py" = ["child_usage_cli.py"]

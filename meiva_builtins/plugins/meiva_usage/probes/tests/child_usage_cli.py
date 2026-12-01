@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+import fcntl
+import os
+import signal
+import sys
+import tty
+from pathlib import Path
+
+
+def _expect(fd: int, expected: bytes) -> None:
+    received = bytearray()
+    while len(received) < len(expected):
+        received.extend(os.read(fd, len(expected) - len(received)))
+    assert received == expected
+
+
+def _show(fd: int, text: str) -> None:
+    _ = os.write(fd, b"\x1b[2J\x1b[H" + text.replace("\n", "\r\n").encode())
+
+
+def _interactive() -> None:
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in os.environ
+    fd = os.open("/dev/tty", os.O_RDWR)
+    tty.setraw(fd)
+    scope = f"Accessing workspace:\n{Path.cwd()}\n"
+    _show(fd, scope + "\u276f No, exit\n   Yes, I trust this folder\n")
+    _expect(fd, b"\x1b[B")
+    _show(fd, scope + "   No, exit\n\u276f Yes, I trust this folder\n")
+    _expect(fd, b"\r")
+    _show(fd, "Claude Code vtest\n\u276f\n")
+    _expect(fd, b"/usage")
+    _show(fd, "Claude Code vtest\n\u276f /usage\n")
+    _expect(fd, b"\r")
+    _show(fd, "fixture quota panel ready\n")
+    _expect(fd, b"\x1b")
+
+
+def main(argv: list[str]) -> None:
+    if argv[0] == "interactive":
+        _interactive()
+        return
+    if argv[0] == "signed-out":
+        print("Please sign in to continue", flush=True)
+        return
+    if argv[0] != "hang":
+        raise AssertionError("unexpected child process")
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    fd = os.open(argv[1], os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    _ = os.fork()
+    signal.pause()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

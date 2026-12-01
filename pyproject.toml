@@ -901,6 +901,9 @@ root = "meiva_builtins/plugins/meiva_memory/tests"
 root = "meiva_builtins/plugins/meiva_to_user/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "meiva_builtins/plugins/meiva_usage/probes/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "meiva_builtins/plugins/meiva_usage/tests"
 
 [[tool.pyright.executionEnvironments]]
