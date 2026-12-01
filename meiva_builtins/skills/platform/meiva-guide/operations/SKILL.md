@@ -22,7 +22,7 @@ for symptom → fix recovery of a broken cluster see `docs/conventions/runbook.m
 - Node anomaly detection and recovery are centralized on the operator —
   any agent finding an anomaly reports to the operator, not to the peer that
   discovered it.
-- Alert review runs on a schedule (watcher, e.g. every 2h window): triage the
+- Alert review runs on a recurring schedule (e.g. every 2h): triage the
   window's new alerts, classify, and record the disposition. Every alert must
   end up in one of: **known/closed** (already handled — with the incident
   reference), **transient** (self-resolved, no action), or **action needed**
