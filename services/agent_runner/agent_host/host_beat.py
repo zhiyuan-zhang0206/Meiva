@@ -26,6 +26,13 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import NoPermissionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
+from base.agents.observation.harness_background import (
+    HARNESS_BACKGROUND_TTL_S,
+    HARNESS_BACKGROUND_WRITE_TIMEOUT_S,
+    AgentHarnessBackground,
+    changed_background_agent_ids,
+    write_harness_background,
+)
 from base.agents.observation.shell_counts import (
     SHELL_COUNTS_TTL_S,
     SHELL_COUNTS_WRITE_TIMEOUT_S,
@@ -345,3 +352,115 @@ class ShellActivitySync:
         while True:
             _ = await self.sync_once()
             await self._clock.asleep(self._poll_interval_s)
+
+
+HARNESS_BACKGROUND_POLL_INTERVAL_S = 0.5
+HARNESS_BACKGROUND_REFRESH_INTERVAL_S = AGENT_HOST_BEAT_INTERVAL_S
+HARNESS_BACKGROUND_RETRY_BACKOFF_S = 5.0
+
+
+# meiva:link gateway/inspect/docs/inspect.md
+class HarnessBackgroundSync:
+    def __init__(
+        self,
+        *,
+        bus: EventBus,
+        machine: str,
+        clock: Clock,
+        read_snapshot: Callable[[float], dict[int, AgentHarnessBackground]],
+        poll_interval_s: float = HARNESS_BACKGROUND_POLL_INTERVAL_S,
+        refresh_interval_s: float = HARNESS_BACKGROUND_REFRESH_INTERVAL_S,
+        retry_backoff_s: float = HARNESS_BACKGROUND_RETRY_BACKOFF_S,
+        ttl_s: int = HARNESS_BACKGROUND_TTL_S,
+        write_timeout_s: float = HARNESS_BACKGROUND_WRITE_TIMEOUT_S,
+    ) -> None:
+        self._bus = bus
+        self._machine = machine
+        self._clock = clock
+        self._read_snapshot = read_snapshot
+        self._poll_interval_s = poll_interval_s
+        self._refresh_interval_s = refresh_interval_s
+        self._retry_backoff_s = retry_backoff_s
+        self._ttl_s = ttl_s
+        self._write_timeout_s = write_timeout_s
+        self._lock = asyncio.Lock()
+        self._wake = asyncio.Event()
+        self._last_snapshot: dict[int, AgentHarnessBackground] | None = None
+        self._last_write_monotonic: float | None = None
+        self._last_failure_monotonic: float | None = None
+
+    def notify(self) -> None:
+        self._wake.set()
+
+    async def sync_once(self) -> bool:
+        async with self._lock:
+            mono_now = self._clock.monotonic()
+            wall_now = self._clock.now().timestamp()
+            is_initial = self._last_snapshot is None
+            try:
+                snapshot = self._read_snapshot(wall_now)
+            except Exception:
+                host_log.warning(
+                    "[agent-host] harness background snapshot read failed for %s",
+                    self._machine,
+                    exc_info=True,
+                )
+                self._last_failure_monotonic = mono_now
+                return False
+            changed = is_initial or snapshot != self._last_snapshot
+            refresh_due = (
+                self._last_write_monotonic is None
+                or (mono_now - self._last_write_monotonic) >= self._refresh_interval_s
+            )
+            if not (changed or refresh_due):
+                return False
+            if (
+                self._last_failure_monotonic is not None
+                and (mono_now - self._last_failure_monotonic) < self._retry_backoff_s
+            ):
+                return False
+            wrote = await write_harness_background(
+                self._bus,
+                self._machine,
+                snapshot,
+                ttl_s=self._ttl_s,
+                timeout_s=self._write_timeout_s,
+            )
+            if not wrote:
+                self._last_failure_monotonic = mono_now
+                return False
+            self._last_failure_monotonic = None
+            previous = self._last_snapshot
+            self._last_snapshot = dict(snapshot)
+            self._last_write_monotonic = mono_now
+            if previous is not None:
+                for agent_id in changed_background_agent_ids(previous, snapshot):
+                    await publish_agent_updated(self._bus, agent_id)
+            return True
+
+    async def _wait_interval(self) -> None:
+        if self._wake.is_set():
+            self._wake.clear()
+            return
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(self._poll_interval_s):
+                _ = await self._wake.wait()
+        self._wake.clear()
+
+    async def run_forever(self) -> None:
+        while True:
+            _ = await self.sync_once()
+            await self._wait_interval()
+
+
+def bind_harness_background_sync(
+    host: AgentHost, *, bus: EventBus, machine: str, clock: Clock
+) -> HarnessBackgroundSync:
+    sync = HarnessBackgroundSync(
+        bus=bus,
+        machine=machine,
+        clock=clock,
+        read_snapshot=lambda now: host.harness_background_snapshot(now=now),
+    )
+    host.bind_background_sync(sync.notify, sync.sync_once)
+    return sync

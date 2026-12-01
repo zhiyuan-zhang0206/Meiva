@@ -65,8 +65,12 @@ export function SchedulesSection({ inspect }: { inspect: AgentInspectLive }) {
       badge={String(schedules.length)}
     >
       <ul className="space-y-1">
-        {schedules.map((s) => (
-          <ScheduleItemRow key={s.id} schedule={s} now={now} />
+        {schedules.map((s, index) => (
+          <ScheduleItemRow
+            key={s.source === "harness" ? `harness:${s.external_id ?? index}` : `platform:${s.id ?? index}`}
+            schedule={s}
+            now={now}
+          />
         ))}
       </ul>
     </Section>
@@ -82,12 +86,14 @@ function ScheduleItemRow({
 }) {
   const t = useTranslations("inspector");
   const { formatFuture } = useTimeFormat();
-  const validId = Number.isFinite(schedule.id) && schedule.id > 0;
-  const isCluster = schedule.owner_agent_id == null;
+  const isHarness = schedule.source === "harness";
+  const validId = !isHarness && schedule.id != null && Number.isFinite(schedule.id) && schedule.id > 0;
+  const isCluster = !isHarness && schedule.owner_agent_id == null;
   const running = schedule.status === "running";
   const titleRef = useSyncedShimmer(running);
   const statusKey = SCHEDULE_STATUS_KEY[schedule.status];
   const statusLabel = statusKey ? t(statusKey) : schedule.status;
+  const harnessName = schedule.harness ? harnessLabel(schedule.harness) : t("sourceHarness");
   const rightLabel =
     schedule.status === "scheduled" && schedule.next_launch_at != null
       ? formatFuture(schedule.next_launch_at, now)
@@ -98,7 +104,8 @@ function ScheduleItemRow({
     statusLabel,
     schedule.machine,
   ];
-  if (isCluster) tooltipParts.push(t("scheduleScopeCluster"));
+  if (isHarness) tooltipParts.push(t("harnessSessionScope", { harness: harnessName }));
+  else if (isCluster) tooltipParts.push(t("scheduleScopeCluster"));
   const tooltip = tooltipParts.join(" · ");
 
   const rowClass =
@@ -114,7 +121,14 @@ function ScheduleItemRow({
       >
         {schedule.name}
       </span>
-      {isCluster ? (
+      {isHarness ? (
+        <span
+          data-testid="schedule-source-harness"
+          className="shrink-0 rounded bg-muted px-1 py-0.5 text-[9.5px] leading-none text-muted-foreground"
+        >
+          {harnessName}
+        </span>
+      ) : isCluster ? (
         <span
           data-testid="schedule-scope-cluster"
           className="shrink-0 rounded bg-muted px-1 py-0.5 text-[9.5px] leading-none text-muted-foreground"

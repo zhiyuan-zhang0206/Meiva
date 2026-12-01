@@ -616,6 +616,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             _task_id(message),
             description=str(getattr(message, "description", "") or ""),
             task_type=str(getattr(message, "task_type", "") or ""),
+            started_at=self._clock.now().timestamp(),
         )
         self._persist_pending()
 

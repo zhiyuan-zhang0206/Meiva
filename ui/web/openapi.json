@@ -9554,13 +9554,32 @@
         "properties": {
           "task_id": {
             "type": "string",
-            "pattern": "^shell:[A-Za-z0-9_-]{1,128}$",
+            "pattern": "^(?:shell|harness):[A-Za-z0-9_.:-]{1,128}$",
             "title": "Task Id"
           },
           "kind": {
             "type": "string",
             "const": "shell",
             "title": "Kind"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "platform",
+              "harness"
+            ],
+            "title": "Source",
+            "default": "platform"
+          },
+          "harness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Harness"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
             "type": "string",
@@ -12246,8 +12265,45 @@
       "InspectorScheduleInfo": {
         "properties": {
           "id": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Id"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "platform",
+              "harness"
+            ],
+            "title": "Source",
+            "default": "platform"
+          },
+          "harness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Harness"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "type": "string",
@@ -12345,7 +12401,6 @@
         },
         "type": "object",
         "required": [
-          "id",
           "name",
           "enabled",
           "status",
@@ -13115,8 +13170,35 @@
       "MeivaWorker": {
         "properties": {
           "id": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Id"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "platform",
+              "harness"
+            ],
+            "title": "Source",
+            "default": "platform"
           },
           "label": {
             "anyOf": [
@@ -13136,14 +13218,34 @@
             "$ref": "#/components/schemas/Harness"
           },
           "last_active_at": {
-            "type": "string",
-            "format": "date-time",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Last Active At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
           },
           "active_shells_count": {
             "type": "integer",
             "minimum": 0.0,
-            "title": "Active Shells Count"
+            "title": "Active Shells Count",
+            "default": 0
           },
           "active_schedules_count": {
             "type": "integer",
@@ -13154,18 +13256,15 @@
           "active_workers_count": {
             "type": "integer",
             "minimum": 0.0,
-            "title": "Active Workers Count"
+            "title": "Active Workers Count",
+            "default": 0
           }
         },
         "type": "object",
         "required": [
-          "id",
           "label",
           "status",
-          "harness",
-          "last_active_at",
-          "active_shells_count",
-          "active_workers_count"
+          "harness"
         ],
         "title": "MeivaWorker"
       },
