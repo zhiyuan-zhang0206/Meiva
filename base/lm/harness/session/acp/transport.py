@@ -16,6 +16,7 @@ from base.lm.harness.process import (
     ProcessFamily,
     PsutilChildProbe,
     WaitClock,
+    apply_process_oom_score_adj,
     drain_pipe,
     iter_lines,
     stderr_lines,
@@ -55,6 +56,7 @@ class AcpTransport:
         harness: str,
         executable_label: str,
         max_frame_bytes: int = MAX_FRAME_BYTES,
+        oom_score_adj: int | None = None,
     ) -> None:
         self._cwd = cwd
         self._environ = dict(environ)
@@ -66,6 +68,7 @@ class AcpTransport:
         self._harness = harness
         self._label = executable_label
         self._max_frame_bytes = max_frame_bytes
+        self._oom_score_adj = oom_score_adj
         self._process: asyncio.subprocess.Process | None = None
         self._stdio: asyncio.SubprocessTransport | None = None
         self._family: ProcessFamily | None = None
@@ -138,8 +141,10 @@ class AcpTransport:
         process = asyncio.subprocess.Process(io, protocol, loop)
         self._process = process
         self._stdio = io
+        probe = PsutilChildProbe()
+        _ = apply_process_oom_score_adj(process.pid, self._oom_score_adj, probe=probe)
         self._family = ProcessFamily(
-            process.pid, PsutilChildProbe(), uid=self._owner_uid, marker=self._process_marker
+            process.pid, probe, uid=self._owner_uid, marker=self._process_marker
         )
         if process.stdout is None or process.stderr is None:
             raise RuntimeError(f"{self._label} stdio pipes are not available")

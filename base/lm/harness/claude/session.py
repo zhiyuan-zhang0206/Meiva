@@ -73,6 +73,7 @@ from base.lm.harness.faults import requires_session_recycle
 from base.lm.harness.process import (
     ChildProbe,
     SdkClient,
+    apply_process_oom_score_adj,
     client_pid,
     client_process,
     process_returncode,
@@ -205,6 +206,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         await client.connect()
         self._client = client
         self._cli_pid = client_pid(client)
+        _ = apply_process_oom_score_adj(self._cli_pid, self.config.oom_score_adj, probe=self._probe)
         await self._enter_tasks()
         self._reader = self._spawn(self._read_loop())
 

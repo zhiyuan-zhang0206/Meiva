@@ -57,6 +57,35 @@ async def test_request_reply_is_correlated_by_id(tmp_path: Path) -> None:
         await server.close()
 
 
+@pytest.mark.requires_host("linux")
+async def test_codex_stdio_app_server_raises_real_oom_score_adj(tmp_path: Path) -> None:
+    parent_before = Path("/proc/self/oom_score_adj").read_text(encoding="utf-8").strip()
+    server = StdioAppServer(
+        [sys.executable, str(SERVER)],
+        cwd=tmp_path,
+        environ={},
+        request_timeout=5.0,
+        stderr=asyncio.subprocess.DEVNULL,
+        oom_score_adj=800,
+    )
+    await server.start()
+    try:
+        assert server.pid is not None
+        assert (
+            Path(f"/proc/{server.pid}/oom_score_adj").read_text(encoding="utf-8").strip() == "800"
+        )
+        assert await server.request("initialize", {}) == {"userAgent": "fake-stdio"}
+        held = await server.request("hold_stderr", {})
+        grand_pid = held["pid"]
+        assert isinstance(grand_pid, int)
+        assert Path(f"/proc/{grand_pid}/oom_score_adj").read_text(encoding="utf-8").strip() == "800"
+        assert Path("/proc/self/oom_score_adj").read_text(encoding="utf-8").strip() == parent_before
+    finally:
+        (tmp_path / "release-stderr").touch()
+        await server.close()
+    assert server.returncode is not None
+
+
 async def test_stderr_drains_oversized_lines_and_logs_following_diagnostics(
     tmp_path: Path, loguru_records: LogRecords
 ) -> None:

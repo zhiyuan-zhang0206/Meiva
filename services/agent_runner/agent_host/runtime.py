@@ -54,6 +54,7 @@ from services.agent_runner.agent_host.scheduling import stored_config
 
 __all__ = [
     "AgentRuntime",
+    "HarnessOomPolicy",
     "HostCachePolicy",
     "HostPolicy",
     "HostStats",
@@ -63,6 +64,15 @@ __all__ = [
     "WorkspaceHygienePolicy",
     "admit_stored_model",
 ]
+
+
+@dataclass(frozen=True)
+class HarnessOomPolicy:
+    visible_score_adj: int = 500
+    hidden_score_adj: int = 800
+
+    def score_for(self, *, display_to_user: bool) -> int:
+        return self.visible_score_adj if display_to_user else self.hidden_score_adj
 
 
 # meiva:note
@@ -141,6 +151,7 @@ class HostPolicy:
     workspace_hygiene: WorkspaceHygienePolicy = field(default_factory=WorkspaceHygienePolicy)
     personal_dream: PersonalDreamPolicy = field(default_factory=PersonalDreamPolicy)
     harness_otlp: HarnessOtlp | None = None
+    harness_oom: HarnessOomPolicy = field(default_factory=HarnessOomPolicy)
     user_delivery_mode: UserDeliveryMode = UserDeliveryMode.SDK
 
     def resolve_slices(
@@ -472,6 +483,7 @@ async def build_runtime(
     harness_root: BridgeRootValues,
     contributions: Iterable[HarnessContribution] = (),
     unsolicited: UnsolicitedSink | None = None,
+    oom_score_adj: int | None = None,
 ) -> AgentRuntime:
     """Build the retained model after the host repaired its original admission."""
     llm, _binding = await boot_agent_scope(
@@ -505,6 +517,7 @@ async def build_runtime(
         unsolicited=unsolicited,
         home=home,
         fork_source=fork_source,
+        oom_score_adj=oom_score_adj,
     )
     if bridge is not None:
         credential_home = Path(harness_environ["HOME"]) if harness_environ.get("HOME") else home

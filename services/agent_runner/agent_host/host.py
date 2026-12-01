@@ -273,6 +273,9 @@ class AgentHost:
                     harness=harness,
                     birth_config=stored.birth_config,
                     fork_source=stored.pinned_fork or stored.fork_source_agent_id,
+                    oom_score_adj=self._policy.harness_oom.score_for(
+                        display_to_user=stored.display_to_user
+                    ),
                 )
                 outcome = await self._drive_turns(
                     agent_id, runtime, slices, incarnation=incarnation, resources=resources
@@ -396,6 +399,7 @@ class AgentHost:
         harness: Harness = Harness.MEIVA,
         birth_config: Mapping[str, object] | None = None,
         fork_source: int | PinnedFork | None = None,
+        oom_score_adj: int | None = None,
     ) -> AgentRuntime:
         """Build a cold/stale model from this turn's slices, or retain its cache."""
         return await cached_runtime(
@@ -410,6 +414,7 @@ class AgentHost:
                 harness=harness,
                 birth_config=birth_config,
                 fork_source=fork_source,
+                oom_score_adj=oom_score_adj,
             ),
             self._evict,
             retire=self._sessions.retire,
@@ -433,6 +438,7 @@ class AgentHost:
         harness: Harness = Harness.MEIVA,
         birth_config: Mapping[str, object] | None = None,
         fork_source: int | PinnedFork | None = None,
+        oom_score_adj: int | None = None,
     ) -> AgentRuntime:
         """Reconcile claimed inbounds, then prepare the model."""
         await self._sessions.join(agent_id)
@@ -470,6 +476,7 @@ class AgentHost:
             ),
             contributions=tuple(hc for _, hc in extensions.harness_contributions(harness)),
             unsolicited=partial(self._report_unsolicited, incarnation),
+            oom_score_adj=oom_score_adj,
         )
 
     # meiva:link base/lm/harness/docs/attribution.md

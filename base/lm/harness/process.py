@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import os
 from collections.abc import AsyncIterator, Coroutine, Iterable, Mapping
+from pathlib import Path
 from typing import Protocol
 
 import psutil
@@ -15,6 +16,40 @@ SIGTERM = 15
 SIGKILL = 9
 _STDERR_LOG_CHARS = 4096
 READ_CHUNK_BYTES = 65536
+PROC_ROOT = Path("/proc")
+OOM_SCORE_ADJ_MIN = 0
+OOM_SCORE_ADJ_MAX = 1000
+
+
+def clamp_oom_score_adj(score: int) -> int:
+    return min(max(score, OOM_SCORE_ADJ_MIN), OOM_SCORE_ADJ_MAX)
+
+
+def apply_process_oom_score_adj(
+    pid: int | None,
+    score: int | None,
+    *,
+    proc_root: Path = PROC_ROOT,
+    probe: ChildProbe | None = None,
+) -> int | None:
+    if pid is None or pid <= 1 or score is None:
+        return None
+    clamped = clamp_oom_score_adj(score)
+    if clamped == 0:
+        return None
+    root_path = proc_root / str(pid) / "oom_score_adj"
+    try:
+        _ = root_path.write_text(str(clamped), encoding="utf-8")
+    except OSError:
+        return None
+    if probe is not None:
+        for child_pid in probe.descendants(pid):
+            if child_pid > 1:
+                with contextlib.suppress(OSError):
+                    _ = (proc_root / str(child_pid) / "oom_score_adj").write_text(
+                        str(clamped), encoding="utf-8"
+                    )
+    return clamped
 
 
 async def iter_lines(stream: asyncio.StreamReader, *, max_frame_bytes: int) -> AsyncIterator[bytes]:
