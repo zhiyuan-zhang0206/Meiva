@@ -73,6 +73,7 @@ export type RetryLaunchAccepted = Schemas["RetryLaunchAccepted"];
 
 export type AgentVisibilityResult = Schemas["AgentVisibilityResult"];
 export type AgentStatus = Schemas["AgentStatus"];
+export type HarnessCapabilities = Schemas["HarnessCapabilities"];
 export type WireAgentRow = Schemas["AgentRow"];
 export type WireAgentCard = Schemas["AgentCard"];
 export type AgentLineage = Schemas["AgentLineage"];

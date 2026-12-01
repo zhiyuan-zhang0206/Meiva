@@ -33,6 +33,7 @@ from base.api_contracts.agent_contract import (
     HarnessStatus,
     ProbedHarnessModel,
     coerce_harness,
+    harness_capabilities,
     parse_spawner_agent_id,
 )
 from base.host.boundary.json_values import is_object_dict
@@ -97,12 +98,12 @@ def _require_launchable(
 def _refuse_unforkable_source(
     source: Harness, fork_from: int, *, source_machine: object, target_machine: str | None
 ) -> None:
-    if source is Harness.ANTIGRAVITY:
+    if not harness_capabilities(source).can_fork:
         raise ForkHarnessMismatch(
-            f"cannot fork agent {fork_from}: it runs on 'antigravity', and agy has no supported "
+            f"cannot fork agent {fork_from}: it runs on {source.value!r}, and agy has no supported "
             f"fork entry (the in-process RPC `ForkConversation` is not a public interface, and a "
             f"fork made through it gets no cache hit). Spawn a new agent with "
-            f"config_overlay={{'harness': 'antigravity'}} instead."
+            f"config_overlay={{'harness': {source.value!r}}} instead."
         )
     if (
         source is not Harness.MEIVA

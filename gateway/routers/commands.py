@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from fastapi import APIRouter, Request
 
+from base.api_contracts.agent_contract import HarnessCapabilities, harness_capabilities
 from base.db.rows import query_one
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from gateway.http.config import gateway_rpc, gateway_state
@@ -26,12 +27,14 @@ _log = logging.getLogger(__name__)
 _AGENT_SKILL_VIEW_TIMEOUT_S = 3.0
 
 
-_HARNESS_FORBIDDEN_COMMANDS: frozenset[str] = frozenset({"compact"})
+def _command_allowed(name: object, capabilities: HarnessCapabilities) -> bool:
+    return name != "compact" or capabilities.can_compact
 
 
 def _local_commands(request: Request, *, harness: str = "meiva") -> list[CommandItem]:
     """The gateway-local catalog: the unscoped view and the availability fallback."""
     discovered = gateway_state(request).command_catalog.discover()
+    capabilities = harness_capabilities(harness)
     return [
         CommandItem(
             name=c["name"],
@@ -39,7 +42,7 @@ def _local_commands(request: Request, *, harness: str = "meiva") -> list[Command
             instruction_hint=c["instruction_hint"],
         )
         for c in discovered
-        if harness == "meiva" or c["name"] not in _HARNESS_FORBIDDEN_COMMANDS
+        if _command_allowed(c["name"], capabilities)
     ]
 
 
@@ -110,8 +113,9 @@ async def get_commands(request: Request, agent_id: int | None = None) -> list[Co
             exc,
         )
         return _local_commands(request, harness=harness)
+    capabilities = harness_capabilities(harness)
     return [
         CommandItem.model_validate(command)
         for command in _command_entries(result.get("commands"))
-        if harness == "meiva" or command.get("name") not in _HARNESS_FORBIDDEN_COMMANDS
+        if _command_allowed(command.get("name"), capabilities)
     ]

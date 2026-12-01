@@ -26,7 +26,13 @@ from base.agents.observation.evidence import (
     observation,
 )
 from base.agents.to_user.delivery.visibility import present_sql, reference_schema
-from base.api_contracts.agent_contract import AgentStatus, Harness, LivenessState
+from base.api_contracts.agent_contract import (
+    AgentStatus,
+    Harness,
+    HarnessCapabilities,
+    LivenessState,
+    harness_capabilities,
+)
 from base.api_contracts.question import QuestionSpec
 from base.db import Database
 from base.db.rows import query_one
@@ -138,6 +144,7 @@ class AgentSnapshot(BaseModel):
     fork_source_checkpoint_id: str | None
     status: AgentStatus
     harness: Harness
+    capabilities: HarnessCapabilities
     spawned_at: datetime
     last_active_at: datetime
     last_inbound_at: datetime
@@ -354,6 +361,7 @@ def _row_to_snapshot(
             "fork_source_checkpoint_id": checkpoint,
             "status": AgentStatus(row.status),
             "harness": row.harness,
+            "capabilities": harness_capabilities(row.harness),
             "spawned_at": row.spawned_at,
             "last_active_at": row.last_active_at,
             "last_inbound_at": row.last_inbound_at,

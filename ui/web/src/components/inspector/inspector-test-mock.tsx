@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-query";
 import { cleanup } from "@testing-library/react";
 
+import { capabilitiesForHarness } from "@/test-support/harness-capabilities";
 import { renderWithBrowser } from "@/test-support/render";
 import type { ReactNode } from "react";
 import { vi } from "vitest";
@@ -249,12 +250,14 @@ export function liveFixture({
 }
 
 export function rosterFixture(overrides: Partial<WireAgentCard> = {}): AgentRoster {
+  const harness = overrides.harness ?? "meiva";
   return {
     agents: [projectAgentStatus({
       agent_id: 1,
       display_to_user: true,
       spawner: "user",
-      harness: "meiva",
+      harness,
+      capabilities: capabilitiesForHarness(harness),
       fork_source_agent_id: null,
       status: "idling",
       spawned_at: "2026-06-14T12:00:00Z",

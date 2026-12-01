@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup } from "@testing-library/react";
 
+import { capabilitiesForHarness } from "@/test-support/harness-capabilities";
 import { renderWithBrowser } from "@/test-support/render";
 import { useEffect } from "react";
 import type { ComponentProps } from "react";
@@ -109,10 +110,12 @@ export function ComposerMock({
 }
 
 export function makeAgent(overrides: Partial<AgentRow>): AgentRow {
+  const harness = overrides.harness ?? "meiva";
   return {
     agent_id: 1,
     spawner: "user",
-    harness: "meiva",
+    harness,
+    capabilities: capabilitiesForHarness(harness),
     fork_source_agent_id: null,
     status: "idling",
     spawned_at: "2026-05-15T00:00:00Z",
