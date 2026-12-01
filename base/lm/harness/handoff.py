@@ -250,7 +250,7 @@ class Handoff:
             lines.extend(
                 [
                     "",
-                    "# Memory note format and search over shared memory",
+                    "# Shared memory search",
                     "meiva.help(meiva.memory)",
                 ]
             )

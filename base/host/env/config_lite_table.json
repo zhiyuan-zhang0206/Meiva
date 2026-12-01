@@ -428,9 +428,7 @@
     "prompt_action_caution_enabled": "agent",
     "prompt_align_before_action_enabled": "agent",
     "prompt_codeact_enabled": "agent",
-    "prompt_cross_machine_delegation_enabled": "agent",
     "prompt_delegation_check_enabled": "agent",
-    "prompt_file_driven_work_enabled": "agent",
     "prompt_invest_future_enabled": "agent",
     "prompt_keep_it_simple_enabled": "agent",
     "prompt_knowledge_cutoff_enabled": "agent",
@@ -824,9 +822,7 @@
     "prompt_action_caution_enabled": "MEIVA_SYSTEM_PROMPT_CAUTION",
     "prompt_align_before_action_enabled": "MEIVA_SYSTEM_PROMPT_ALIGN",
     "prompt_codeact_enabled": "MEIVA_SYSTEM_PROMPT_CODEACT",
-    "prompt_cross_machine_delegation_enabled": "MEIVA_SYSTEM_PROMPT_CROSS_MACHINE_DELEGATION",
     "prompt_delegation_check_enabled": "MEIVA_SYSTEM_PROMPT_DELEGATION_CHECK",
-    "prompt_file_driven_work_enabled": "MEIVA_SYSTEM_PROMPT_FILE_DRIVEN_WORK",
     "prompt_invest_future_enabled": "MEIVA_SYSTEM_PROMPT_INVEST_FUTURE",
     "prompt_keep_it_simple_enabled": "MEIVA_SYSTEM_PROMPT_KEEP_IT_SIMPLE",
     "prompt_knowledge_cutoff_enabled": "MEIVA_PROMPT_KNOWLEDGE_CUTOFF",
@@ -1220,9 +1216,7 @@
     "prompt_action_caution_enabled": "cluster-pinned",
     "prompt_align_before_action_enabled": "cluster-pinned",
     "prompt_codeact_enabled": "cluster-default",
-    "prompt_cross_machine_delegation_enabled": "cluster-pinned",
     "prompt_delegation_check_enabled": "cluster-pinned",
-    "prompt_file_driven_work_enabled": "cluster-pinned",
     "prompt_invest_future_enabled": "cluster-pinned",
     "prompt_keep_it_simple_enabled": "cluster-pinned",
     "prompt_knowledge_cutoff_enabled": "cluster-pinned",
@@ -1616,9 +1610,7 @@
     "prompt_action_caution_enabled": "agent-runner",
     "prompt_align_before_action_enabled": "agent-runner",
     "prompt_codeact_enabled": "agent-runner",
-    "prompt_cross_machine_delegation_enabled": "agent-runner",
     "prompt_delegation_check_enabled": "agent-runner",
-    "prompt_file_driven_work_enabled": "agent-runner",
     "prompt_invest_future_enabled": "agent-runner",
     "prompt_keep_it_simple_enabled": "agent-runner",
     "prompt_knowledge_cutoff_enabled": "agent-runner",
@@ -1834,9 +1826,6 @@
     "lm_typesafe": [
       "local_endpoint",
       "local_models"
-    ],
-    "meiva_fleet": [
-      "reduce_context_switch"
     ],
     "meiva_usage": [
       "collectors"

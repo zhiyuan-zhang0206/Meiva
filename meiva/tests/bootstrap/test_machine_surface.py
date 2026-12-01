@@ -21,12 +21,6 @@ def test_spawn_has_machine_arg() -> None:
     assert "machine" in (inspect.getdoc(meiva.agents.spawn) or "").lower()
 
 
-def test_machine_names_in_agents_all() -> None:
-    assert "list_machines" in meiva.agents.__all_for_meiva__
-    assert "Machine" in meiva.agents.__all_for_meiva__
-    assert callable(meiva.agents.list_machines)
-
-
 def test_self_exports_machine_consts() -> None:
     assert "MACHINE_SPEC" in meiva.self.__all_for_meiva__
     from base.agents.context import MeivaContext

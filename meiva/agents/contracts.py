@@ -2,61 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from base.api_contracts.agent_contract import (
-    AgentStatus,
-    Harness,
-    HarnessStatus,
-    ProbedHarnessModel,
-)
+from base.api_contracts.agent_contract import AgentStatus
 
-__all_for_meiva__ = [
-    "HarnessAvailability",
-    "Machine",
-    "Neighbor",
-]
-
-
-@dataclass(frozen=True)
-class HarnessAvailability:
-    """One harness's availability on the machine you are running on.
-
-    harness: which harness the row describes.
-    status: "available" (installed, signed in, and model options read),
-        "unavailable" (not installed, or installed but not signed in), or
-        "unknown" (installed, but sign-in or model options cannot be read here).
-    reason: one readable sentence explaining the status.
-    binary: the executable this machine would run, or None when the harness has no
-        CLI of its own or none was found.
-    on_path: whether the executable was found through PATH; False means only a
-        conventional install directory held it, so a process started with a
-        trimmed PATH may not see it.
-    models: live model and reasoning-effort options reported by the harness CLI
-        when status is "available" (empty for the built-in meiva runtime, which
-        uses the shared model catalog).
-    """
-
-    harness: Harness
-    status: HarnessStatus
-    reason: str
-    binary: str | None
-    on_path: bool
-    models: tuple[ProbedHarnessModel, ...] = ()
-
-    def __str__(self) -> str:
-        location = self.binary if self.binary is not None else "built in"
-        return f"{self.harness.value}  [{self.status}]  {location}  {self.reason}"
-
-
-@dataclass(frozen=True)
-class Machine:
-    name: str
-    description: str | None
-    live: bool
-
-    def __str__(self) -> str:
-        state = "live" if self.live else "offline"
-        desc = f"  {self.description}" if self.description else ""
-        return f"{self.name}  [{state}]{desc}"
+__all_for_meiva__ = ["Neighbor"]
 
 
 @dataclass(frozen=True)

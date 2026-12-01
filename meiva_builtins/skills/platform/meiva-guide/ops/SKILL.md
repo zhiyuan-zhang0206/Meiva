@@ -25,7 +25,7 @@ Hold this mental model once and the commands stop looking arbitrary.
   is just the special case where the only reachable address is loopback, not a
   separate mode you switch on. Each machine carries a free-text description of
   what it is for, so when a task needs a capability your box lacks you read the
-  other machines' descriptions (`meiva.agents.list_machines()`) and spawn a peer
+  other machines' descriptions (`meiva cluster machines`) and spawn a peer
   there.
 
 ## Data Plane Discipline

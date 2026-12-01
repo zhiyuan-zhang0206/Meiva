@@ -38,22 +38,9 @@ class AgentRow:
 | `IDLING` | Idle, waiting for wake-up |
 | `TERMINATED` | Legacy stored status |
 
-## `list_machines`
+## Find a target machine
 
-```python
-def list_machines() -> list[Machine]
-```
-
-List all machines in the cluster.
-
-### `class Machine`
-
-```python
-class Machine:
-    name: str
-    description: str | None
-    live: bool   # probed in real time at call time, not cached
-```
+Run `meiva cluster machines` to list agent runners, descriptions and last known liveness.
 
 ## Typical Use
 
@@ -66,11 +53,6 @@ if page.next_cursor is not None:
     next_page = meiva.agents.list_agents(
         display_to_user=True, query="reviewer", before_id=page.next_cursor,
     )
-
-# Check machine liveness
-for m in meiva.agents.list_machines():
-    if not m.live:
-        print(f"⚠️ {m.name} offline")
 ```
 
 ## Relationship to Other Subsystems

@@ -28,11 +28,8 @@ to; only the reason is unproven.
 
 Read the row before answering anyone:
 
-```python
-import meiva
-
-for row in meiva.agents.harness_availability():
-    print(row.harness, row.status, row.binary, row.on_path, "|", row.reason)
+```sh
+meiva harness status
 ```
 
 That call describes **the machine you are running on**. A spawn on another
@@ -40,11 +37,11 @@ machine reads that machine's row; the cross-machine view is `doctor`, in step 4.
 
 Both readings can lag reality, differently. The picker's row is the answer for
 that machine kept for 30 seconds — an install or a sign-in does not change faster
-than that, and the form reopens often — while `harness_availability()` asks again
+than that, and the form reopens often — while `meiva harness status` asks again
 on every call, running the harness CLIs, so a call takes a few seconds when `agy`
 is among the rows (its catalogue fetch dominates; measured 4.5 s for all three).
 So a machine someone just fixed can still show `unavailable` in the picker for
-that half-minute; one call from an agent settles it.
+that half-minute. Run the command on the target host for a fresh reading.
 
 ## The check, in the order the probe runs it
 

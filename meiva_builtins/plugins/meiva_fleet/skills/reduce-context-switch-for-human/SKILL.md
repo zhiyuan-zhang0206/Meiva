@@ -9,10 +9,8 @@ Every visible delivery costs the human attention, including a queued message
 that creates an unread indicator. Apply the core user-attention test first;
 queue versus push and recipient routing come after that decision.
 
-Since 2026-09-20 this discipline is a platform default: every agent's system
-prompt carries its interruption boundary, gated by
-the Fleet image field `reduce_context_switch` (default on). Reporting cadence, aggregation, and delivery procedures live here
-and load on demand. Read this skill as the full playbook behind those rules.
+The core prompt gives every agent the interruption boundary. This skill supplies
+the detailed reporting cadence, aggregation and delivery procedures.
 
 ## Default: queue, never push
 

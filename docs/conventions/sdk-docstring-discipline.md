@@ -47,7 +47,7 @@ Sorted by frequency:
   `cluster` / `runner` / `host` — the agent's world is just "machines" (places it runs,
   spawns onto, and reads a `description` for); how the fleet is deployed is not something
   it reasons over. Say "machine(s)". (The operator UI still sees roles via `/api/status`;
-  the agent's `meiva.agents.list_machines()` shows only the machines that run agents.)
+  the agent's `meiva cluster machines` shows only the machines that run agents.)
 - **History pointers**: `PR #191` / `since 2026-05-12 changed to` /
   `legacy: was X, then changed to Y`
 - **Design internals**: `internal read-modify-write, not atomic` / `wrap of X` / `passes through original read` /

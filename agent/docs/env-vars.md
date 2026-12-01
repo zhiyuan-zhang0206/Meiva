@@ -35,7 +35,7 @@ Cluster identity is **path-only** (`base/cluster/`, #629/#633): there is no `MEI
 | `MEIVA_SDK_DISABLE` | environment variable | Comma-separated list of SDK module names to disable |
 | `MEIVA_LLM_OVERRIDE` | environment variable | Inject custom LLM factory (testing/multi-instance) |
 | `MEIVA_SYSTEM_PROMPT_*` | environment variable | Control toggles for system prompt sections. `MEIVA_SYSTEM_PROMPT_CONCISENESS` and `MEIVA_SYSTEM_PROMPT_UI_DELIVERY` default off (shared floor in `DEFAULT_TUNING`); an explicit value, per agent overlay or per-model tuning turns them on |
-| `MEIVA_FAST_ACKNOWLEDGEMENT` | cluster setting / per-agent overlay | Dual-layer switch (`False` default) controlling `## Fast acknowledgement`: off forbids low-information acks and stays silent until results/blockers; on sends one concise confirmation before calling tools on direct requests |
+| `MEIVA_FAST_ACKNOWLEDGEMENT` | cluster setting / per-agent overlay | Dual-layer switch (`False` default) in the user-attention section: off forbids low-information acks and stays silent until results/blockers; on sends one concise confirmation before calling tools on direct requests |
 
 ### DB
 | Variable | Set at | Purpose |

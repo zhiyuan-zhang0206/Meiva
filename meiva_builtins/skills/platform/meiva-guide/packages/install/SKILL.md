@@ -244,6 +244,6 @@ meiva.agents.spawn(machine="<machine-name>", prompt=(
 ))
 ```
 
-`meiva.agents.list_machines()` names the hosts. That agent runs this same skill on
+`meiva cluster machines` names the hosts. That agent runs this same skill on
 its own box — including the confirm gate, which it will bring to the user in its
 own session.

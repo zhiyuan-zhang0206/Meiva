@@ -124,27 +124,12 @@ Capabilities rather than standing as its own section.
   report in the final answer. The delegation check still makes consultation
   mandatory as its first step and drops that step when this section renders
   nothing.
-- **Core communication policy** — `agent/preparation/prompt/conversation.py:user_reply_section`,
-  always present: answer directly. Pre-tool confirmation vs strict silent
-  execution is governed solely by `## Fast acknowledgement` (`fast_acknowledgement`,
-  env `MEIVA_FAST_ACKNOWLEDGEMENT`, cluster default `False`, per-agent
-  `config_overlay` override). Ordinary assistant text follows the user's requested
-  language, including standing preferences in injected memory. Each message is
-  self-contained, substantive communication with the user. Execution updates
-  default to milestones meaningful to the user; routine operations stay in tool
-  feedback or working notes. Automated wakes and peer messages do not require
-  courtesy replies or closing summaries; every assistant text block declares its
-  visibility on the first line. `MEIVA_DISPLAY_TO_USER` routes meaningful
-  user-facing text to the main conversation. `MEIVA_HIDE_FROM_USER` routes
-  working notes to Details, which the user can expand. Invalid or missing
-  markers also fold into Details and trigger a correction note.
-  Both `user_reply_section` and `harness_user_reply_section` append
-  `## Fast acknowledgement`: when off, it explicitly instructs agents not to send
-  empty or low-information acknowledgements (before tools or mid-task) and to
-  work silently until the final answer or a real blocker; when on, it instructs
-  agents to emit one concise `MEIVA_DISPLAY_TO_USER` (or `meiva.ui.publish`)
-  confirmation before calling tools on new, unambiguous requests sent directly
-  by the human in the conversation (not agent briefs or relays), and stay silent after pure-action commands instead of interrupting a second time.
+- **Core communication policy** — `agent/preparation/prompt/conversation.py` renders
+  visibility syntax for the selected delivery mode, shared user-attention policy,
+  and language. The attention section contains the `fast_acknowledgement` guidance
+  (cluster default `False`, per-agent `config_overlay` override) and the default to
+  queue deliveries. Load `reduce-context-switch-for-human` for detailed procedures.
+
 - **`meiva_memory` behavior** — `meiva_builtins/plugins/meiva_memory/plugin.py:memory_discipline_section()`
   (declared in the plugin's `contribute()`; the old `agent/preparation/prompt/system_prompt.py:_memory_behavior_section`
   moved out of core with the plugin split),
@@ -197,23 +182,10 @@ Capabilities rather than standing as its own section.
     debugging mindset, opt-in by adding `meiva_code_workflow` to
     `settings.agent.system_prompt_extra` (env `MEIVA_SYSTEM_PROMPT_EXTRA`).
     Coding-specific, so it is owned by the plugin rather than the core prompt.
-- **Efficient long-running operation** — core `_long_running_operation_section`,
-  always present, including without fleet. Owns lifecycle and cost principles;
-  the long-running-agent skill supplies waiting and recovery procedures.
-- **Agent-to-agent communication** — fleet `_fleet_self_section`. Owns useful
-  updates, commitments, receipt boundaries, and deduplicated delivery, including
-  generated watchers and schedules. Independent of the human guidance toggle.
-- **Reduce context switch for the human** —
-  `meiva_builtins/plugins/meiva_fleet/agent_runtime.py:reduce_context_switch_section`,
-  on by default via the Fleet `reduce_context_switch` config image field
-  (user ruling 2026-09-20): the human-attention default
-  every fleet agent carries — essential delivery and interruption semantics.
-  Detailed label, task, delegation, lifecycle, cadence and roll-up procedures
-  belong to `meiva-fleet/reference/operating-contract.md`, loaded through the
-  Fleet skill only when using those capabilities. Plugin-owned: a deployment that disables the fleet
-  surface (no human supervision) drops it with the rest of that surface. The
-  `reduce-context-switch-for-human` skill stays as the deep playbook and no longer
-  carries the whole mechanism by itself.
+- **Efficient long-running operation** — core `_long_running_operation_section`
+  covers idle wakes, scheduled scripts, background commands and durable progress.
+- **Agent-to-agent communication** — Fleet's `fleet_self_section` covers peer
+  messaging, one reporter per milestone and delegated handoff.
 
 Everything else (git/PR protocol, scope discipline, doc discipline) is loaded at
 runtime from the project's `AGENTS.md`, not baked into the framework prompt.
@@ -324,7 +296,6 @@ using that plugin's store, task surface, or hook.
 |---|---|---|---|
 | `# Invest in the future` | framework | `MEIVA_SYSTEM_PROMPT_INVEST_FUTURE` (default on) | The ONE cross-domain future-signal rule: trigger, three closing actions, over-capture bias, and closing presentation. |
 | `# Remembering across sessions` | `meiva_memory` plugin | `MEIVA_SYSTEM_PROMPT_MEMORY` | Durable-knowledge domain instance: dual stores, fix stale, format, and verification; no generic rule restatement. |
-| `## Reduce context switch for the human` | `meiva_fleet` plugin | Fleet `reduce_context_switch` (default on) | Human-attention default: queue-never-push + emergency-only push, one notice per manager updated in place, milestone cadence, decision/progress bisection. |
 | Fleet task-interaction instance (PR2) | `meiva_fleet` plugin | plugin enabled | Lands separately with task-specific interaction guidance. |
 
 Review every section with these questions:
@@ -337,8 +308,7 @@ Review every section with these questions:
 ## Communication policy (implemented)
 
 An unconditional communication policy lives in `conversation.user_reply_section`: a
-human request gets a direct answer, and `## Fast acknowledgement` (`fast_acknowledgement`,
-cluster default `False`, per-agent `config_overlay` override) controls whether
+human request gets a direct answer, and `fast_acknowledgement` (cluster default `False`, per-agent `config_overlay` override) controls whether
 a concise pre-tool confirmation is emitted on new, unambiguous requests sent
 directly by the human in the conversation, not agent briefs or relays (`True`)
 or empty acknowledgements are suppressed until results/blockers (`False`).
@@ -371,7 +341,7 @@ must remain self-contained and useful to the user.
 
 The conversation section lives in the **Meiva core** prompt — it is general-agent
 behavior, not coding-specific. Reply routing, language, milestone rules, and
-`## Fast acknowledgement` (`fast_acknowledgement`) are all owned by
+`fast_acknowledgement` are all owned by
 `conversation.user_reply_section`. There is no communication-style enum: the
 former `MEIVA_AGENT_COMMUNICATION_STYLE` setting (`off` / `oriented` / `concise` /
 `silent`) was removed; its default `off` omitted the section, and the other
@@ -489,11 +459,8 @@ Landed so far:
   existing context is valuable"), and 58 of 3,778 births were forks while 78 of
   1,081 agents that held tasks ever created a child.
 
-- A one-sentence cross-machine delegation hint (`MEIVA_SYSTEM_PROMPT_CROSS_MACHINE_DELEGATION`,
-  default on) rendered right after the delegation check: when work spans
-  machines, spawn an agent on the target machine so it can use that machine's
-  resources directly. Semantic steer only — no API detail, so it cannot go
-  stale. User-finalized wording, shipped verbatim.
+- The delegation check points to `meiva.agents.spawn(machine=...)` when work
+  requires direct access to another machine's resources.
 - A CodeAct batching section (`MEIVA_SYSTEM_PROMPT_CODEACT`, **on by default**):
   pack several operations into one `execute_code` call to save LLM API calls
   (default-on user ruling 2026-10-07, superseding the 2026-08-26 opt-in default).

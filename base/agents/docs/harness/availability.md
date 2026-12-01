@@ -2,7 +2,7 @@
 
 ## Local probe
 
-`meiva.agents.harness_availability()` reports one row per harness for this machine.
+`meiva harness status` reports one row per harness for this machine.
 A row carries a status — `available` (installed, signed in, and live model options
 read), `unavailable` (not installed, no sign-in, or credentials that cannot renew
 and have expired) or `unknown` (installed, but sign-in or live model options could

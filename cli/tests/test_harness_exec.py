@@ -205,3 +205,33 @@ def test_parser_uses_the_bridge_environment_handle(
     args.runtime = runtime
     assert args.func(args) == 1
     assert "no harness session matches this handle" in capsys.readouterr().err
+
+
+def test_harness_status_is_registered() -> None:
+    assert build_parser().parse_args(["harness", "status"]).harness_cmd == "status"
+
+
+def test_harness_status_renders_probe_results(capsys: pytest.CaptureFixture[str]) -> None:
+    from base.agents.birth.harness import HarnessProbe
+    from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
+    from cli.commands.harness import cmd_harness_status
+
+    rows = [
+        HarnessProbe(Harness.MEIVA, "available", "Built-in runtime"),
+        HarnessProbe(
+            Harness.CODEX,
+            "available",
+            "Signed in",
+            "/opt/bin/codex",
+            False,
+            (ProbedHarnessModel("gpt-test", ("low", "high"), "high"),),
+        ),
+        HarnessProbe(Harness.ANTIGRAVITY, "unknown", "Login check timed out", "/bin/agy", True),
+    ]
+    assert cmd_harness_status(rows) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "meiva  [available]  built in  Built-in runtime",
+        "codex  [available]  /opt/bin/codex (off PATH)  Signed in",
+        "  gpt-test  low, high (default: high)",
+        "antigravity  [unknown]  /bin/agy  Login check timed out",
+    ]

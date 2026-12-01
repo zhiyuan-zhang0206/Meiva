@@ -85,26 +85,6 @@ class SystemStatus(BaseModel):
     cluster: ClusterPanel
 
 
-class AgentMachineRow(BaseModel):
-    """One machine as exposed to agents via meiva.agents.list_machines().
-
-    Intentionally minimal: name + free-text description + determinate liveness.
-    A paused host is still live, but a reached host whose status operation
-    failed has no liveness verdict, so `live=False` until a probe returns a
-    concrete paused value. role / gateway_url stay internal to ops and are not
-    surfaced to agents.
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    name: str
-    description: str | None = None
-    live: bool
-    # Operator-set staging flag — agents see it so a peer can tell a staging
-    # host from a production rollout target (e.g. before enrolling against it).
-    is_staging: bool = False
-
-
 class MachineDeleteResponse(BaseModel):
     """DELETE /api/cluster/machines/{name} response."""
 

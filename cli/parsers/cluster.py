@@ -78,6 +78,14 @@ def _h_cluster_status(args: argparse.Namespace) -> int:
     )
 
 
+def _h_cluster_machines(args: argparse.Namespace) -> int:
+    from base.cluster.machine.boot import gateway_access_from_boot
+    from cli.commands.cluster.control import cmd_cluster_machines
+    from cli.database.runtime import runtime_of
+
+    return cmd_cluster_machines(access=gateway_access_from_boot(runtime_of(args).config))
+
+
 def _h_cluster_mark_staging(args: argparse.Namespace) -> int:
     from base.cluster.machine.boot import gateway_access_from_boot
     from cli.commands.cluster.control import cmd_cluster_mark_staging
@@ -277,6 +285,10 @@ def add_cluster_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser])
         "gateway assembles it + probes each agent-runner server-side)",
     )
     cluster_status_p.set_defaults(func=_h_cluster_status)
+    machines_p = cluster_sub.add_parser(
+        "machines", help="[cluster] list agent runners with descriptions and cached liveness"
+    )
+    machines_p.set_defaults(func=_h_cluster_machines)
     for flag, help_text in (
         (
             "mark-staging",

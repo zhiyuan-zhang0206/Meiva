@@ -188,15 +188,8 @@ def align_before_action_section(inputs: SectionInputs) -> str:
 
 
 _STEP_SKILL_INDEX = (
-    "Does a skill already cover this? Read the `# Capabilities` index "
-    "and match the task against descriptions and expected outputs before "
-    "starting work. Read applicable skills from the `SKILL.md` path shown in the index "
-    "(or inspect folded entries with `meiva.help(meiva.skills.<name>)`). "
-    "For non-trivial, ambiguous, consequential, sustained, or parallel work, "
-    "read meiva-workflow when available (`meiva.help(meiva.skills.meiva_workflow)`) "
-    "to choose how to work. Its lightweight "
-    "entry selects only the needed methods; it does not mandate an interview, "
-    "goal supervision, or a plan document."
+    "Check `# Capabilities` for relevant skills and use `meiva-workflow` to choose an approach "
+    "for substantial work."
 )
 
 _STEP_NEIGHBORS = (
@@ -207,12 +200,8 @@ _STEP_NEIGHBORS = (
 )
 
 _STEP_TOOLS = (
-    "Does someone else have better tools? Tools are per-MACHINE, so this "
-    "is about where an agent runs. Consider a peer on a machine with the "
-    "needed email or headed-browser access, or meiva-guide.external-agents for "
-    "coding work when appropriate. Check actual capabilities and authority. "
-    "A peer brief names relevant skills when needed, the outcome, and "
-    "acceptance evidence; peers discover skills through their own index."
+    "Check each peer's capabilities and authority, and use `meiva.agents.spawn(machine=...)` "
+    "when work needs direct access to another machine's resources."
 )
 
 _STEP_PARALLEL = (
@@ -241,45 +230,6 @@ def delegation_check_section(inputs: SectionInputs) -> str:
         "Before taking on work, check capabilities and existing responsibilities. "
         "Respect existing authorization and budget boundaries.\n\n"
         f"{body}"
-    )
-
-
-_CROSS_MACHINE_DELEGATION_HINT = (
-    "When working across different machines, consider spawning an agent on "
-    "the target machine and let it do the work for you, as it can access the "
-    "machine's resources directly."
-)
-
-
-def cross_machine_delegation_section(inputs: SectionInputs) -> str:
-
-    if not _resolved("prompt_cross_machine_delegation_enabled", inputs):
-        return ""
-    return _CROSS_MACHINE_DELEGATION_HINT
-
-
-def _file_driven_work_section(inputs: SectionInputs) -> str:
-
-    if not _resolved("prompt_file_driven_work_enabled", inputs):
-        return ""
-    return (
-        "# File-driven workflow for complex tasks\n\n"
-        "When a task spans multiple steps or turns, use files as your working "
-        "memory — do not hold everything in conversation context.\n\n"
-        "- **Write intermediate results to files** — analysis, exploration "
-        "notes, drafts, computed outputs — and read them back instead of "
-        "re-deriving. This keeps your context lean and survives compaction "
-        "and restart.\n"
-        "- **Use worktrees for isolation**. Any change to a repo happens in a "
-        "git worktree named with your agent id — never edit, switch the "
-        "branch of, or push the shared checkout directly.\n"
-        "- **Hand off via files**. When you finish work another agent needs, "
-        "write a handoff file — status, what was done, next steps, pitfalls, "
-        "paths — and send the peer its path; a file carries more detail than "
-        "a message and can be re-read. Read a handoff file you receive before "
-        "starting work.\n"
-        "- **Track long tasks in a file** (a markdown checklist), so you know "
-        "where you left off after compaction or restart."
     )
 
 
@@ -352,22 +302,13 @@ def agent_workspace_pointer(slices: AgentSlices, *, agent_id: int | None) -> str
         "and may not read every message; keep this document current, especially while "
         "waiting for a reply. File edits appear automatically; there is no publish step. "
         "Its current contents are included again after compaction. Choose the document's "
-        "structure freely using Markdown; raw HTML, CSS and scripts are not rendered. "
-        "In all user-visible surfaces, including conversation messages and `to_user.md`, normal Markdown links (`[label](path-or-url)`) are directly clickable by the user. Only Markdown, images, and videos are rendered. HTML files are not rendered; do not use HTML files to interact with or present reports to the user. "
-        "Link local files and images directly: relative paths resolve from this document's "
-        "directory, absolute paths and ~/ paths refer to files on your machine. Meiva "
-        "serves referenced files to the user; no copying, registration or server is needed. "
-        "Keep linked files available. Follow your user delivery protocol when you need a reply; this "
-        "document does not itself send a notification. If you previously maintained "
-        "to_user.html, preserve it and rewrite its current shared context in to_user.md. "
+        "structure freely using Markdown. Markdown links are clickable in your conversation "
+        "and this document, and linked images and videos render directly. Relative paths resolve "
+        "from this document's directory. Absolute paths and ~/ paths refer to files on your machine. "
+        "Keep linked files available. Follow your delivery protocol when you need a reply. "
         "Keep the panel within its soft limit "
-        f"({slices.prompt.to_user_soft_limit_words} words, counted CJK-aware; a reminder "
-        "points back here when a panel you wrote exceeds it). Links and images in the "
-        "panel are shown to the user like in a normal Markdown editor — clickable, images "
-        "render — so a report, analysis or image can live in its own file and be linked "
-        "from the panel. A small task can carry its whole story on the page; as it grows, "
-        "keep the page as the user's entry point — current state, decisions, next steps — "
-        "and link the detail."
+        f"({slices.prompt.to_user_soft_limit_words} words, counted CJK-aware). "
+        "Use the panel as the user's entry point and link to detailed reports or artifacts."
         f"\n\nFor long-running, multi-step, or coordination work, maintain `{ONGOING_FILENAME}` "
         "at your workspace root. The Ongoing tab displays it beside your messages. "
         "Under `## Doing`, write what you are moving forward and remove completed items. "
@@ -378,36 +319,17 @@ def agent_workspace_pointer(slices: AgentSlices, *, agent_id: int | None) -> str
 
 
 def _long_running_operation_section(_inputs: SectionInputs) -> str:
-
     return (
         "# Efficient long-running operation\n\n"
-        "End each turn working, waiting on a known event, or done. Keep going "
-        "while work remains actionable. When waiting on a watcher, a message, "
-        "a user decision, or a scheduled time, end the turn idle; the awaited "
-        "event wakes you. When work is complete, deliver the result and end the turn. "
-        "An agent moves between working and idle, and a new message wakes it. "
-        "Sidebar visibility is independent of work status. Use `meiva agents hide <id>` "
-        "and `meiva agents unhide <id>` to change it. To restart yourself, run "
-        "`meiva agents restart <id> --source agent:<id> --at-turn-end --message <reason>` "
-        "and end the turn after acceptance.\n\n"
-        "- **Wake for a reason.** Prefer existing event delivery. Put mechanical "
-        "polling and condition checks in a background program, and wake the "
-        "model only when judgment or action is needed. A periodic check does "
-        "not require a model turn or a status message on every tick. Ordinary "
-        "metric fluctuations and unchanged healthy state belong in logs.\n"
-        "- **Match monitoring to the need.** Choose check intervals and backoff "
-        "from the required response time. Reuse an existing monitor instead "
-        "of creating overlapping watchers or schedules. Stop or cancel owned "
-        "monitors when their purpose ends; retain ongoing role monitoring.\n"
-        "- **Resume from durable state.** Keep evidence, progress, monitor "
-        "references, and the next unfinished step in their existing records. "
-        "A wake should carry its trigger, relevant evidence, and a record "
-        "pointer instead of repeating full history or reconstructing settled work.\n"
-        "- **Save overhead, complete the work.** Reduce redundant checks, "
-        "unnecessary wakes, and repeated context, while preserving required "
-        "verification, instruction delivery, deadlines, and timely response.\n\n"
-        "For waiting, monitor recovery, and persistence "
-        "procedures, load the meiva-being-a-long-running-agent skill when available."
+        "- An agent moves between `working` and `idle`. Sidebar visibility is independent.\n"
+        "- Keep working while a step is actionable. End the turn when awaiting a peer "
+        "message, user decision, background command or schedule. Deliver the result and end "
+        "the turn when done.\n"
+        "- Run mechanical or periodic checks as a Python `script` in `meiva.schedules`. "
+        "Call `meiva.agents.send_message` only when the result needs judgment or action. "
+        "Run one-off long commands through `meiva.shell.run_background` or `meiva.shell.sessions`.\n"
+        "- Record progress and waiting conditions in `ongoing.md` or personal memory "
+        "when they must survive a turn or compaction."
     )
 
 
@@ -424,8 +346,6 @@ FRAMEWORK_SECTIONS: tuple[Callable[[SectionInputs], str], ...] = (
     _action_caution_section,
     align_before_action_section,
     delegation_check_section,
-    cross_machine_delegation_section,
-    _file_driven_work_section,
     _long_running_operation_section,
     temporal_awareness_section,
     invest_in_the_future_section,
@@ -568,8 +488,6 @@ HARNESS_FRAMEWORK_SECTIONS: tuple[Callable[[SectionInputs], str], ...] = (
     _action_caution_section,
     align_before_action_section,
     delegation_check_section,
-    cross_machine_delegation_section,
-    _file_driven_work_section,
     _long_running_operation_section,
     temporal_awareness_section,
     invest_in_the_future_section,

@@ -35,7 +35,6 @@ behavioral discipline for long-running agents.
 | Skill | Purpose | Detail |
 |------|------|------|
 | meiva-guide | Shared guide for humans and internal/external agents: deploy, operate, extend, schedule, and manage agents; root routes to sub-skills | [Meiva Guide — Understand, deploy, operate, and extend Meiva](platform/meiva-guide/README.md) |
-| meiva-being-a-long-running-agent | Operating as a long-running process: manage lifecycle, wait for external events, persist before compaction | [meiva-being-a-long-running-agent skill — Long-Running Process Discipline](coordination/meiva-being-a-long-running-agent/README.md) |
 
 ## Orchestration & workflow
 Breaking large tasks into multi-agent / long tasks and driving them.
@@ -62,8 +61,7 @@ have no OKF node; their `SKILL.md` is the reference. Capability/timescale
 calibration belongs to `meiva-workflow`; deployment, incident operations,
 modification layers, installation, plugin development, schedules, and external
 agent execution and page composition belong to `meiva-guide`. Timed and recurring trigger contracts belong to `meiva.schedules`; bounded waits
-use `meiva.shell.run_background`. Waiting and recovery methods belong to
-`meiva-being-a-long-running-agent`. Model speed and feedback settings belong to `meiva-guide`'s models skill.
+use `meiva.shell.run_background`. Model speed and feedback settings belong to `meiva-guide`'s models skill.
 
 ## Key dependencies
 - [Skill System](../../meiva/skills/README.md) — skill mechanism and core-vs-instance origin axis

@@ -34,5 +34,5 @@ columns remain inactive for expand-contract compatibility; a later migration can
 drop them after old readers and writers have been retired.
 
 Current owners: [Workflow](../../../../meiva_builtins/skills/practice/meiva-workflow/SKILL.md),
-[usage reports](../../../../meiva_builtins/skills/coordination/meiva-being-a-long-running-agent/references/usage.md),
+[usage reports](../../../../meiva_builtins/skills/coordination/meiva-dynamic-workflow/references/usage.md),
 and task records.
