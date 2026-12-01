@@ -45,7 +45,8 @@ async def seed_running_agent(gate: ProcessDbGate) -> tuple[int, int]:
         conn.execute("UPDATE agents SET label='Existing work' WHERE id=%s", (agent_id,))
         historical = create_agent(conn)
         conn.execute(
-            "INSERT INTO agents_meta (id,status,spawner) VALUES (%s,'terminated','user')",
+            "INSERT INTO agents_meta (id,status,spawner,display_to_user) "
+            "VALUES (%s,'idling','user',FALSE)",
             (historical,),
         )
         conn.commit()
@@ -76,7 +77,9 @@ def test_broken_provider_preserves_browser_history_text_and_stop(
     assert unauthorized.status_code == 401
     models = gateway_get(f"{GATEWAY_URL}/api/models")
     assert models.status_code == 503 and models.json()["code"] == "model_catalog_unavailable"
-    roster = gateway_get(f"{GATEWAY_URL}/api/agents/roster").json()
+    roster_resp = gateway_get(f"{GATEWAY_URL}/api/agents/roster")
+    assert roster_resp.status_code == 200
+    roster = roster_resp.json()
     assert roster["agents"][0]["supports_vision"] is None
     page = playwright_page
     page.goto(f"{FRONTEND_URL}?agent_id={historical}")

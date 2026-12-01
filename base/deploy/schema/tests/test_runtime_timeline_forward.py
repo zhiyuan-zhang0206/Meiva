@@ -155,6 +155,11 @@ def test_agent_status_normalization_is_optional_and_preserves_visibility(
     )
     _ = db_conn.execute("UPDATE agents_meta SET termination_source='user' WHERE id=96101")
     _ = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id, content, kind, source, status) VALUES "
+        "(96101, 'pre-kill backlog', 'chat', 'user', 'pending'), "
+        "(96101, '', 'terminate', 'user', 'done')"
+    )
+    _ = db_conn.execute(
         "INSERT INTO user_settings(key) VALUES ('display.show_terminated'), ('display.show_agent_status'), "
         "('display.sidebar_view_mode'), ('display.sidebar_sort'), ('display.show_hidden_agents')"
     )
@@ -192,3 +197,7 @@ def test_agent_status_normalization_is_optional_and_preserves_visibility(
     assert db_conn.execute(
         "SELECT status, display_to_user FROM agents_meta WHERE id BETWEEN 96101 AND 96103 ORDER BY id"
     ).fetchall() == [("idling", False), ("idling", True), ("running", False)]
+    assert db_conn.execute(
+        "SELECT status, claimed_at, payload->>'consumed_without_execution' "
+        "FROM inbound_messages WHERE agent_id=96101 AND content='pre-kill backlog'"
+    ).fetchone() == ("done", None, "true")
