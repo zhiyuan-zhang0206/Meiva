@@ -99,7 +99,7 @@ describe("useStatsDashboard shared polling", () => {
   it("uses one 30s cadence for staggered observers of the same page cache", async () => {
     vi.useFakeTimers();
     getStatsDashboard.mockResolvedValue({
-      live_count: 1,
+      working_count: 1,
       window_hours: 24,
       tokens: { input: 0, output: 0, cache_read: 0, cache_hit_pct: 0 },
       cost_usd: 0,
@@ -182,7 +182,7 @@ describe("useStatsDashboard shared polling", () => {
     // Recovery: the first succeeding poll resets the cadence to 30s, so the
     // ticks after it resume at the plain interval.
     getStatsDashboard.mockResolvedValue({
-      live_count: 1,
+      working_count: 1,
       window_hours: 24,
       tokens: { input: 0, output: 0, cache_read: 0, cache_hit_pct: 0 },
       cost_usd: 0,

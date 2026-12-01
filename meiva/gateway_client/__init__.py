@@ -332,7 +332,7 @@ def patch_label(agent_id: int, label: str, *, source: Literal["user", "self"] = 
 
 
 def get_agent(agent_id: int) -> dict[str, object]:
-    """Read an agent directly, independently of directory scope or pagination."""
+    """Read an agent directly, independently of directory filters or pagination."""
     return _transport.json_object(_run(Request("GET", f"/api/agents/{agent_id}"), _ctx(None)))
 
 

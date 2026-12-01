@@ -148,12 +148,14 @@ def _api(access: GatewayAccess, path: str) -> str:
 def cmd_agents_ls(
     access: GatewayAccess,
     *,
-    scope: str = "live",
+    display_to_user: bool | None = None,
     query: str = "",
     before_id: int | None = None,
     limit: int = 100,
 ) -> int:
-    params: dict[str, str | int] = {"scope": scope, "query": query, "limit": limit}
+    params: dict[str, str | int | bool] = {"query": query, "limit": limit}
+    if display_to_user is not None:
+        params["display_to_user"] = display_to_user
     if before_id is not None:
         params["before_id"] = before_id
     resp = http_dial.get(

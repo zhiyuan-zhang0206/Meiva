@@ -252,7 +252,7 @@
      },
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT count(*) AS \"live agents\" FROM agents_meta WHERE status IN ('running','idling')",
+     "rawSql": "SELECT count(*) AS \"working agents\" FROM agents_meta WHERE status = 'running'",
      "refId": "A",
      "sql": {
       "columns": [],
@@ -261,7 +261,7 @@
      }
     }
    ],
-   "title": "Live agents",
+   "title": "Working agents",
    "type": "stat"
   },
   {

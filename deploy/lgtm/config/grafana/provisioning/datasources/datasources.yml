@@ -46,7 +46,7 @@ datasources:
     access: proxy
     url: $__env{MEIVA_TELEMETRY_PROMETHEUS_URL}
 
-  # Read-only Postgres — the one remaining SQL panel is core_live_agents
+  # Read-only Postgres — the one remaining SQL panel is core_working_agents
   # (reads the live agents_meta table). Task #1280 decision (405 2026-08-14):
   # agents_meta is the authoritative live source, so the panel stays SQL
   # instead of an event-stream approximation; the event panels read Loki and

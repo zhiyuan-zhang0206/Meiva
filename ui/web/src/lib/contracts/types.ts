@@ -208,12 +208,10 @@ export type RunTimelineMessagePart = Schemas["RunTimelineMessagePart"];
 export type AgentInspectStatistics = Schemas["AgentInspectStatistics"];
 export type AgentInspectLive = Schemas["AgentInspectLive"];
 export type InspectorScheduleInfo = Schemas["InspectorScheduleInfo"];
-export type ShellInfo = Schemas["ShellInfo"];
 export type MeivaWorker = Schemas["MeivaWorker"];
 export type BackgroundTask = Schemas["BackgroundTask"];
 export type BackgroundTaskDetail =
   | Schemas["ShellTaskDetail"]
-  | Schemas["SubagentOutputPage"]
   | Schemas["BackgroundTaskUnavailable"];
 export type ShellCapture = Schemas["ShellCaptureResponse"];
 export type AgentCost = Schemas["AgentCost"];

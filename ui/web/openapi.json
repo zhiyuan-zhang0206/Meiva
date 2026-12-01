@@ -349,7 +349,7 @@
       },
       "get": {
         "summary": "Get Agent",
-        "description": "Full detail addressed by ID, including terminated agents outside loaded pages.\n\nThe browser and SDK status readers use this independent selection boundary.\nNotice bodies stay here and in the Inbox; directory cards contain counts.\nA nonexistent ID returns 404 rather than falling back to another agent.",
+        "description": "Full detail addressed by ID, including hidden agents outside loaded pages.\n\nThe browser and SDK status readers use this independent selection boundary.\nNotice bodies stay here and in the Inbox; directory cards contain counts.\nA nonexistent ID returns 404 rather than falling back to another agent.",
         "operationId": "get_agent_api_agents__agent_id__get",
         "parameters": [
           {
@@ -458,24 +458,9 @@
     "/api/agents": {
       "get": {
         "summary": "Get Agents",
-        "description": "Read one directory page. Filter the directory by visibility, label or ID. The legacy terminated scope selects hidden agents.",
+        "description": "Read one directory page. Filter the directory by visibility, label or ID.",
         "operationId": "get_agents_api_agents_get",
         "parameters": [
-          {
-            "name": "scope",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "enum": [
-                "live",
-                "terminated",
-                "all"
-              ],
-              "type": "string",
-              "default": "live",
-              "title": "Scope"
-            }
-          },
           {
             "name": "query",
             "in": "query",
@@ -1561,7 +1546,7 @@
     "/api/agents/{agent_id}/system-note": {
       "post": {
         "summary": "Post Agent System Note",
-        "description": "Deliver a framework system note to the specified agent.\n\nThe note is queued as a kind='system_note' inbound; the agent's claim\nrenders it as a system note (system_marker, NoteTag `body.note_tag`) in\nits timeline — no Agent prefix, no peer timestamp — instead of peer chat.\n\n`body.resurrect` controls whether the gateway wakes an idle recipient.\n\nA required Idempotency-Key names one logical note, including its\nwake policy. Replays return the original inbound id and repair\nits wake tail; changed requests conflict (409). The inbound remains kind='system_note'.\n\n404: agent_id does not exist. 413: content exceeds the 1 MiB transport\nlimit. 422: note_tag is not a NoteTag value, or source is not a legal\nenvelope source.",
+        "description": "Deliver a framework system note to the specified agent.\n\nThe note is queued as a kind='system_note' inbound; the agent's claim\nrenders it as a system note (system_marker, NoteTag `body.note_tag`) in\nits timeline — no Agent prefix, no peer timestamp — instead of peer chat.\n\n`body.wake` controls whether the gateway wakes an idle recipient.\n\nA required Idempotency-Key names one logical note, including its\nwake policy. Replays return the original inbound id and repair\nits wake tail; changed requests conflict (409). The inbound remains kind='system_note'.\n\n404: agent_id does not exist. 413: content exceeds the 1 MiB transport\nlimit. 422: note_tag is not a NoteTag value, or source is not a legal\nenvelope source.",
         "operationId": "post_agent_system_note_api_agents__agent_id__system_note_post",
         "parameters": [
           {
@@ -2007,25 +1992,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(shell:[0-9]{1,19}|subagent:[A-Za-z0-9_-]{1,128})$",
+              "pattern": "^shell:[0-9]{1,19}$",
               "title": "Task Id"
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "pattern": "^[A-Za-z0-9_-]{1,128}$"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Cursor"
             }
           }
         ],
@@ -2038,9 +2006,6 @@
                   "anyOf": [
                     {
                       "$ref": "#/components/schemas/ShellTaskDetail"
-                    },
-                    {
-                      "$ref": "#/components/schemas/SubagentOutputPage"
                     },
                     {
                       "$ref": "#/components/schemas/BackgroundTaskUnavailable"
@@ -6979,7 +6944,7 @@
     "/api/stats/dashboard": {
       "get": {
         "summary": "Get Stats Dashboard",
-        "description": "Pull all data for the sidebar Status popover in one shot.\n\nData sources:\n- `live_count`: agents_meta table — all agents (running/idling)\n- `alerts`: alerts Grafana reports firing now, read from Grafana (excluding the synthetic watchdog heartbeat and silenced or inhibited instances) — shared with `/api/alerts/firing`; `state` says whether the counts are known\n- `tokens` / cost slices: the window's usage-ledger rows",
+        "description": "Pull all data for the sidebar Status popover in one shot.\n\nData sources:\n- `working_count`: agents_meta rows with status running\n- `alerts`: alerts Grafana reports firing now, read from Grafana (excluding the synthetic watchdog heartbeat and silenced or inhibited instances) — shared with `/api/alerts/firing`; `state` says whether the counts are known\n- `tokens` / cost slices: the window's usage-ledger rows",
         "operationId": "get_stats_dashboard_api_stats_dashboard_get",
         "parameters": [
           {
@@ -8681,38 +8646,13 @@
               }
             ]
           },
-          "shells_available": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Shells Available"
-          },
           "spawned_at": {
             "type": "string",
             "format": "date-time",
             "title": "Spawned At"
           },
-          "shells": {
-            "items": {
-              "$ref": "#/components/schemas/ShellInfo"
-            },
-            "type": "array",
-            "title": "Shells"
-          },
           "background_work": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/InspectorBackgroundWork"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/InspectorBackgroundWork"
           },
           "schedules": {
             "items": {
@@ -8734,7 +8674,7 @@
           "status",
           "liveness_state",
           "spawned_at",
-          "shells",
+          "background_work",
           "config_overlay"
         ],
         "title": "AgentInspectLive",
@@ -8872,7 +8812,7 @@
           "status"
         ],
         "title": "AgentMessageEnqueued",
-        "description": "POST /messages receipt — durable inbound id plus current agent status.\n\nSame-key retries return the same `inbound_id`; `status` may be recomputed\nbecause auto-resurrection can advance while the client reconciles."
+        "description": "POST /messages receipt — durable inbound id plus current agent status.\n\nSame-key retries return the same `inbound_id`; `status` may be recomputed\nbecause the agent can wake while the client reconciles."
       },
       "AgentMessagesResponse": {
         "properties": {
@@ -9602,27 +9542,17 @@
         "properties": {
           "task_id": {
             "type": "string",
-            "pattern": "^(shell|subagent):[A-Za-z0-9_-]{1,128}$",
+            "pattern": "^shell:[A-Za-z0-9_-]{1,128}$",
             "title": "Task Id"
           },
           "kind": {
             "type": "string",
-            "enum": [
-              "shell",
-              "subagent"
-            ],
+            "const": "shell",
             "title": "Kind"
           },
           "status": {
             "type": "string",
-            "enum": [
-              "running",
-              "waiting",
-              "completed",
-              "failed",
-              "cancelled",
-              "unknown"
-            ],
+            "const": "running",
             "title": "Status"
           },
           "label": {
@@ -9636,27 +9566,6 @@
             ],
             "title": "Label"
           },
-          "summary": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Summary"
-          },
-          "harness": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Harness"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "started_at": {
             "anyOf": [
               {
@@ -9668,40 +9577,6 @@
               }
             ],
             "title": "Started At"
-          },
-          "updated_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated At"
-          },
-          "owner_turn_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Owner Turn Id"
-          },
-          "keeps_session_alive": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Keeps Session Alive"
           },
           "inspectable": {
             "type": "boolean",
@@ -9730,6 +9605,18 @@
               }
             ],
             "title": "Shell Session Id"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
           }
         },
         "type": "object",
@@ -9754,9 +9641,7 @@
             "type": "string",
             "enum": [
               "expired",
-              "offline",
-              "forbidden",
-              "unsupported"
+              "offline"
             ],
             "title": "Reason"
           }
@@ -12299,22 +12184,12 @@
           "shells_available": {
             "type": "boolean",
             "title": "Shells Available"
-          },
-          "subagents_state": {
-            "type": "string",
-            "enum": [
-              "available",
-              "offline",
-              "unsupported"
-            ],
-            "title": "Subagents State"
           }
         },
         "type": "object",
         "required": [
           "tasks",
-          "shells_available",
-          "subagents_state"
+          "shells_available"
         ],
         "title": "InspectorBackgroundWork"
       },
@@ -13215,10 +13090,6 @@
             "format": "date-time",
             "title": "Last Active At"
           },
-          "active": {
-            "type": "boolean",
-            "title": "Active"
-          },
           "active_shells_count": {
             "type": "integer",
             "minimum": 0.0,
@@ -13237,7 +13108,6 @@
           "status",
           "harness",
           "last_active_at",
-          "active",
           "active_shells_count",
           "active_workers_count"
         ],
@@ -17716,60 +17586,6 @@
         "title": "ShellCaptureResponse",
         "description": "GET /api/agents/{id}/shell/{sid} response — a recent tail of one\npersistent-shell session's terminal output.\n\n`lines` is the session's most recent output (up to the last 200 lines,\nhistory that has scrolled past included), one string per line with no\ntrailing newline. `session_name` is the resolved session name the\ncapture came from. Backs the shell monitor page, which polls it while open;\nthe session must be live (404 otherwise).\n\n`created_at` / `uptime_seconds` come from the runner's session record\n(the launch epoch + probe-time uptime); `expires_at` is the gateway-owned\nTTL deadline from `agent_shell_ttls` — None when the session has no TTL\nrow (page and schedule sessions carry their own lifecycle).\n`renewals` / `last_renewed_at` carry the\nrow's explicit-renewal facts (meiva.shell.sessions.renew); the monitor page\nshows a renewed-count badge so an extension is visible, never silent.\nTogether they let the monitor page's title bar render runtime + TTL\nwithout a second probe."
       },
-      "ShellInfo": {
-        "properties": {
-          "id": {
-            "type": "integer",
-            "title": "Id"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "created_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created At"
-          },
-          "uptime_seconds": {
-            "type": "integer",
-            "title": "Uptime Seconds",
-            "default": 0
-          },
-          "expires_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expires At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id"
-        ],
-        "title": "ShellInfo",
-        "description": "One live persistent-shell session of an agent — a session named\n`…-agent-<id>-shell-<sid>[-<name>]`. `id` is the agent-local session id\n(the int the agent uses to drive it); `name` is the optional slug label\n(a watcher carries the conventional name \"watcher\"), None when unnamed.\nThe agent's own process session has no `-shell-` segment and is excluded.\n\n`created_at` / `uptime_seconds` come from the runner's session record\n(the launch epoch, resolved to the cluster timezone); `expires_at` is\nthe gateway-owned TTL deadline from `agent_shell_ttls` — None when the\nsession has no TTL row (page and schedule sessions carry their own\nlifecycle)."
-      },
       "ShellTaskDetail": {
         "properties": {
           "kind": {
@@ -18113,10 +17929,10 @@
       },
       "StatsDashboard": {
         "properties": {
-          "live_count": {
+          "working_count": {
             "type": "integer",
             "minimum": 0.0,
-            "title": "Live Count"
+            "title": "Working Count"
           },
           "window_hours": {
             "$ref": "#/components/schemas/StatsWindowHours"
@@ -18218,7 +18034,7 @@
         },
         "type": "object",
         "required": [
-          "live_count",
+          "working_count",
           "window_hours",
           "tokens",
           "cost_usd",
@@ -18227,7 +18043,7 @@
           "plugin_stats"
         ],
         "title": "StatsDashboard",
-        "description": "GET /api/stats/dashboard response — the sidebar Status popover's data pulled in one shot.\n\nPoint-in-time fields (`live_count`, `alerts`, `plugin_stats`) report live cluster state.\nWindowed fields (`tokens`, cost slices) aggregate over `applied_window_hours`.\n\n- `alerts`: alerts Grafana reports firing now (excluding the synthetic watchdog heartbeat and silenced or inhibited instances), the same answer as `/api/alerts/firing`; `state` says whether the counts are known."
+        "description": "GET /api/stats/dashboard response — the sidebar Status popover's data pulled in one shot.\n\nPoint-in-time fields (`working_count`, `alerts`, `plugin_stats`) report live cluster state.\nWindowed fields (`tokens`, cost slices) aggregate over `applied_window_hours`.\n\n- `alerts`: alerts Grafana reports firing now (excluding the synthetic watchdog heartbeat and silenced or inhibited instances), the same answer as `/api/alerts/firing`; `state` says whether the counts are known."
       },
       "StatsTokens": {
         "properties": {
@@ -18282,42 +18098,6 @@
           720
         ],
         "title": "StatsWindowHours"
-      },
-      "SubagentOutputPage": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "const": "subagent",
-            "title": "Kind",
-            "default": "subagent"
-          },
-          "task": {
-            "$ref": "#/components/schemas/BackgroundTask"
-          },
-          "output": {
-            "type": "string",
-            "maxLength": 16384,
-            "title": "Output"
-          },
-          "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_-]{1,128}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Cursor"
-          }
-        },
-        "type": "object",
-        "required": [
-          "task",
-          "output"
-        ],
-        "title": "SubagentOutputPage"
       },
       "SuggestionFeedback": {
         "properties": {
@@ -18374,19 +18154,20 @@
             "type": "string",
             "title": "Note Tag"
           },
-          "resurrect": {
+          "wake": {
             "type": "boolean",
-            "title": "Resurrect",
+            "title": "Wake",
             "default": true
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "content",
           "note_tag"
         ],
         "title": "SystemNoteIn",
-        "description": "POST /api/agents/{id}/system-note request body — a framework system\nnotification delivered to the agent as a system note (system_marker in\nthe timeline), never a peer chat message.\n\n`content` is the note text. `source` follows the same envelope whitelist\nas chat messages (system / agent:N / user / ...), defaulting to 'system';\nit is recorded for audit but the note itself renders without a sender\nprefix. `note_tag` identifies the timeline marker and must be a NoteTag\nvalue. `resurrect` controls whether delivery wakes an idle recipient."
+        "description": "POST /api/agents/{id}/system-note request body — a framework system\nnotification delivered to the agent as a system note (system_marker in\nthe timeline), never a peer chat message.\n\n`content` is the note text. `source` follows the same envelope whitelist\nas chat messages (system / agent:N / user / ...), defaulting to 'system';\nit is recorded for audit but the note itself renders without a sender\nprefix. `note_tag` identifies the timeline marker and must be a NoteTag\nvalue. `wake` controls whether delivery wakes an idle recipient."
       },
       "SystemStatus": {
         "properties": {

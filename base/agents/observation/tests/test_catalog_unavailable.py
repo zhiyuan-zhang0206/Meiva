@@ -34,12 +34,9 @@ def test_unavailable_capabilities_preserve_ancestors_and_keyset_history(
     assert all(card.supports_vision is None for card in roster.agents)
     assert all(card.llm_model is None and card.reasoning_effort is None for card in roster.agents)
     assert [link.agent_id for link in roster.ancestors] == [1]
-    first = list_directory(
-        existing_agents, scope="all", limit=2, catalog=None, default_model=DEFAULT_MODEL
-    )
+    first = list_directory(existing_agents, limit=2, catalog=None, default_model=DEFAULT_MODEL)
     second = list_directory(
         existing_agents,
-        scope="all",
         limit=2,
         before_id=first.next_cursor,
         catalog=None,

@@ -31,37 +31,19 @@ their lifecycle is managed separately. Launch time never synthesizes a deadline.
 
 ## Background Tasks
 
-`/inspect/live` adds a metadata-only `background_work` projection. Shell
-summaries come from the same owning runner probe as the legacy `shells`
-field. Schedules continue to come from the schedule owner and have their own
-section. The projection is independent of timeline and foreground state.
+`/inspect/live` returns shell summaries and active direct Meiva workers in
+`background_work`. The owning runner supplies shell observations.
+`shells_available` distinguishes an empty inventory from an unavailable runner.
 
 `GET /api/agents/{agent_id}/inspect/background-tasks/{task_id}` resolves the
-current placement and checks task membership. Shell details return a locator
-for the existing shell capture route. A sub-agent owner may return one bounded
-page, a continuation cursor, or a typed availability result. The owner
-resolves cursors and records within the selected parent's scope. The Gateway
-accepts opaque IDs and cursors and never uses them as filesystem paths.
+current placement and checks shell membership. A reachable, unexpired shell
+returns a locator for the shell capture route.
 
-The production Gateway reports CLI sub-agent observation as `unsupported`.
-Native agents have no CLI sub-agents, and external harnesses currently have
-no Inspector inventory provider. Session-retention signals do not expose a
-public task inventory. The Inspector quietly omits an unsupported source and
-still shows Meiva workers. An installed provider that times out reports
-`offline`, which the Inspector displays alongside any other observed tasks.
-The isolated fixture supplies owner responses through the same route contract.
-Live metadata enumeration does not read child transcripts.
+A worker is active while its turn runs, it owns an observed shell, or it has an
+active descendant. Worker visibility and activity are independent.
 
-The live Inspector's `background_work.meiva_workers` lists direct hidden Meiva
-children. It puts active workers first and then returns up to
-`MEIVA_INSPECTOR_RECENT_IDLE_WORKERS_LIMIT` recent idling workers (20 by default)
-so completed work cannot grow the live panel without bound. A hidden
-worker is active while its turn runs, it owns a live PTY shell, or it owns an
-active hidden worker. A visible child has its own sidebar entry.
-
-The directory and live roster expose the three `active_*_count` fields on each
-card. Both aggregate enabled schedules and active hidden children in the card
-query. PTY counts are observed with one compact listing per registered runner,
-independent of agent count and pagination. An unavailable runner contributes
-zero observed shells, and databases without the visibility column treat every
-agent as visible. The Inspector reads only worker metadata and PTY names.
+The Inspector lists enabled schedules owned by the agent, excluding completed
+and cancelled schedules. The directory and live roster use the same predicate
+for `active_schedules_count`. Their shell counts use one compact listing per
+registered runner, independent of agent count and pagination. An unavailable
+runner contributes zero observed shells.

@@ -178,11 +178,10 @@ export function createApi(http: Http) {
     getBackgroundTask: (
       agentId: number,
       taskId: string,
-      cursor?: string,
       signal?: AbortSignal,
     ): Promise<BackgroundTaskDetail> => {
       return jsonWithTimeout<BackgroundTaskDetail>(
-        backgroundTaskPath(agentId, taskId, cursor),
+        backgroundTaskPath(agentId, taskId),
         { cache: "no-store" },
         INSPECT_REQUEST_TIMEOUT_MS,
         signal,

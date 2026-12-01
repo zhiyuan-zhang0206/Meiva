@@ -309,10 +309,9 @@ def add_cluster_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser])
     for verb, help_text, with_reason in (
         (
             "pause",
-            "[cluster] temporarily pull a machine out of the cluster: drain its tasks "
-            "(reassign in_progress to #405 with a note), terminate its agents, then "
-            "hide it from roster/probe/fan-out/spawn (no offline signal). Registration "
-            "kept for `meiva cluster resume`",
+            "[cluster] pause machine admission, interrupt its running turns and omit it "
+            "from active roster, probes and fan-outs. Registration is kept for "
+            "`meiva cluster resume`",
             True,
         ),
         (

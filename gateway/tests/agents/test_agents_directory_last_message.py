@@ -73,7 +73,7 @@ class TestList:
         assert by_id[b_id]["label"] is None
 
     @pytest.mark.usefixtures("gateway_local_runner")
-    def test_directory_normalizes_legacy_rows_and_keeps_archive_filter(
+    def test_directory_normalizes_legacy_rows_and_filters_visibility(
         self,
         db_conn: psycopg.Connection,
     ) -> None:
@@ -87,24 +87,22 @@ class TestList:
                 )
             db_conn.commit()
 
-            all_rows = client.get("/api/agents", params={"scope": "all"}).json()["agents"]
-            default_rows = client.get("/api/agents").json()["agents"]
-            live_rows = client.get("/api/agents", params={"scope": "live"}).json()["agents"]
-            terminated_rows = client.get("/api/agents", params={"scope": "terminated"}).json()[
+            rows = client.get("/api/agents").json()["agents"]
+            visible_rows = client.get("/api/agents", params={"display_to_user": "true"}).json()[
                 "agents"
             ]
-        assert {row["agent_id"] for row in all_rows} == {live_id, terminated_id}
-        for row in default_rows + live_rows:
-            row["availability"].pop("observed_at")
-        assert default_rows == live_rows
-        assert {row["agent_id"] for row in live_rows} == {live_id, terminated_id}
-        assert {row["status"] for row in live_rows} == {"idling"}
-        assert [row["agent_id"] for row in terminated_rows] == [terminated_id]
-        assert terminated_rows[0]["status"] == "idling"
+            hidden_rows = client.get("/api/agents", params={"display_to_user": "false"}).json()[
+                "agents"
+            ]
+        assert {row["agent_id"] for row in rows} == {live_id, terminated_id}
+        assert {row["status"] for row in rows} == {"idling"}
+        assert [row["agent_id"] for row in visible_rows] == [live_id]
+        assert [row["agent_id"] for row in hidden_rows] == [terminated_id]
+        assert hidden_rows[0]["status"] == "idling"
 
-    def test_get_agents_rejects_unknown_scope(self) -> None:
+    def test_get_agents_rejects_invalid_visibility(self) -> None:
         with gateway_test_client() as client:
-            response = client.get("/api/agents", params={"scope": "future"})
+            response = client.get("/api/agents", params={"display_to_user": "future"})
         assert response.status_code == 422
 
     @pytest.mark.parametrize("harness", [Harness.MEIVA, Harness.CLAUDE_CODE, Harness.CODEX])
@@ -179,7 +177,6 @@ class TestList:
         operation = openapi_document().paths["/api/agents"].get
         assert operation is not None
         assert {parameter.name for parameter in operation.parameters} == {
-            "scope",
             "query",
             "before_id",
             "limit",

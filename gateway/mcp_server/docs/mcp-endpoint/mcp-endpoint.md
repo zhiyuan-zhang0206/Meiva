@@ -14,7 +14,7 @@ tool returns.
 
 | Tool | Request |
 |---|---|
-| `list_agents` | `GET /api/agents` (`scope`, `query`, `before_id`, `limit` as query parameters) |
+| `list_agents` | `GET /api/agents` (`display_to_user`, `query`, `before_id`, `limit` as query parameters) |
 | `get_agent` | `GET /api/agents/{agent_id}` |
 | `cluster_status` | `GET /api/cluster/status` |
 | `spawn_agent_guarded_v1` | `POST /api/keyed/v1/agents` (`Idempotency-Key` from `idempotency_key`; body `prompt`, `prompt_source` (default `user`), `spawner` (default `mcp`), `label`, `machine`, `config=config_overlay`) |

@@ -32,15 +32,15 @@ def system_note_blocking(
     provenance: InboundProvenance | None = None,
     *,
     client_message_id: str,
-    resurrect: bool = True,
+    wake: bool = True,
 ) -> int:
     """Sync system-note INSERT — via to_thread (pool work off the event loop)."""
     payload: dict[str, object] = {
         "note_tag": note_tag,
     }
     # Freeze the delivery policy with the inbound receipt.
-    payload["delivery_resurrect"] = resurrect
-    if not resurrect:
+    payload["delivery_resurrect"] = wake
+    if not wake:
         payload[PASSIVE_INBOUND_KEY] = True
     prepared_event = None
     with write_transaction(pool) as conn:
@@ -68,7 +68,7 @@ def system_note_blocking(
 
     if prepared_event is not None:
         telemetry.emit_prepared(prepared_event)
-    if resurrect:
+    if wake:
         publish_inbound_wake(db, bus, agent_id, str(inbound_id))
     return inbound_id
 

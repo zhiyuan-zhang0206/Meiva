@@ -103,8 +103,6 @@ API_STUBS: dict[str, object] = {
         "status": "running",
         "liveness_state": "online",
         "last_probe_at": None,
-        "shells_available": True,
-        "shells": [{"id": 1, "name": "dev-server", "created_at": None, "uptime_seconds": 120}],
         "background_work": {
             "tasks": [
                 {
@@ -118,7 +116,6 @@ API_STUBS: dict[str, object] = {
                 }
             ],
             "shells_available": True,
-            "subagents_state": "unsupported",
         },
         "config_overlay": {f"setting_{i}": f"value_{i}" for i in range(24)},
         "spawned_at": "2026-09-17T00:00:00Z",

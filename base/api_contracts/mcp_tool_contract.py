@@ -5,8 +5,8 @@ from __future__ import annotations
 _TOOL_DESCRIPTIONS: dict[str, str] = {
     "list_agents": """Read one agent directory page, newest IDs first.
 
-        `live` includes all nonterminated agents; use `terminated` for history
-        or `all` for both. `query` matches a label substring or an exact agent
+        Set `display_to_user` to true for visible agents or false for hidden
+        agents. Omit it to include both. `query` matches a label substring or an exact agent
         ID. Returns `agents` and `next_cursor`: pass that cursor as `before_id`
         with the same filters to continue. None means no further results.
         Each call reads at most `limit` agents (1 through 200).

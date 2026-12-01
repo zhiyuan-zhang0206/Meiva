@@ -70,7 +70,7 @@ class AgentMessageEnqueued(BaseModel):
     """POST /messages receipt — durable inbound id plus current agent status.
 
     Same-key retries return the same `inbound_id`; `status` may be recomputed
-    because auto-resurrection can advance while the client reconciles.
+    because the agent can wake while the client reconciles.
     """
 
     status: AgentStatus
@@ -87,13 +87,15 @@ class SystemNoteIn(BaseModel):
     as chat messages (system / agent:N / user / ...), defaulting to 'system';
     it is recorded for audit but the note itself renders without a sender
     prefix. `note_tag` identifies the timeline marker and must be a NoteTag
-    value. `resurrect` controls whether delivery wakes an idle recipient.
+    value. `wake` controls whether delivery wakes an idle recipient.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     content: str = Field(min_length=1)
     source: str = Field(default="system", min_length=1, max_length=64)
     note_tag: str
-    resurrect: bool = True
+    wake: bool = True
 
     @field_validator("note_tag")
     @classmethod

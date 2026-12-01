@@ -113,7 +113,7 @@ class TestSystemNote:
                 json={
                     "content": "Context was refreshed.",
                     "note_tag": "context",
-                    "resurrect": False,
+                    "wake": False,
                 },
                 headers=keyed_headers(str(uuid4())),
             )

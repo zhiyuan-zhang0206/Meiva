@@ -27,7 +27,7 @@ restored by task #3689). All sections are **expanded by default**
 (`collapsed: false`, 2026-08-23 #382):
 
 1. **`core`** — the user's daily first screen: ten stat tiles cover the
-   core counters (LLM calls / Warning / Error / Live agents / LLM cost /
+   core counters (LLM calls / Warning / Error / Working agents / LLM cost /
    Tokens / LLM input tokens / LLM output tokens / Cache hit / Avg turn
    duration). It then shows Event health,
    Event rate, Token usage — Input, Token usage — Output + Reasoning, Cache

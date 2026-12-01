@@ -11,9 +11,7 @@ import { useApi } from "@/lib/transport/transport-context";
 
 const UNAVAILABLE_LABEL = {
   expired: "taskExpired",
-  forbidden: "taskForbidden",
   offline: "taskOffline",
-  unsupported: "taskUnsupported",
 } as const;
 
 const ON_DEMAND_QUERY_OPTIONS = {
@@ -35,7 +33,7 @@ export function BackgroundTaskDetails({
   const t = useTranslations("inspector");
   const result = useQuery({
     queryKey: ["inspector-background-task", agentId, task.task_id],
-    queryFn: ({ signal }) => client.getBackgroundTask(agentId, task.task_id, undefined, signal),
+    queryFn: ({ signal }) => client.getBackgroundTask(agentId, task.task_id, signal),
     ...ON_DEMAND_QUERY_OPTIONS,
   });
   const detail = result.data;
@@ -55,7 +53,6 @@ export function BackgroundTaskDetails({
       : status === 503 ? "taskOffline" : "loadFailed";
   return (
     <div id={id} className="space-y-2 border-t border-border px-2.5 py-2" aria-busy={outputResult.isFetching}>
-      {task.summary && <p className="break-words text-muted-foreground">{task.summary}</p>}
       {outputResult.isPending && <p role="status">{t("loadingTaskOutput")}</p>}
       {outputResult.isError && <p role="status">{t(errorText)}</p>}
       {!result.isError && detail?.kind === "unavailable" && (

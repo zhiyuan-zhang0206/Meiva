@@ -13,7 +13,6 @@ import argparse
 import json
 import sys
 from dataclasses import dataclass
-from typing import Literal
 
 from base.host.boundary.options import options
 
@@ -77,7 +76,7 @@ class _AgentId:
 
 @dataclass(frozen=True)
 class _LsOptions:
-    scope: Literal["live", "terminated", "all"]
+    display_to_user: bool | None
     query: str
     before_id: int | None
     limit: int
@@ -150,7 +149,6 @@ class _TransferOptions:
 @dataclass(frozen=True)
 class _QuestionsListOptions:
     agent: int | None
-    stale: bool
 
 
 @dataclass(frozen=True)
@@ -162,9 +160,8 @@ class _QuestionsAnswerOptions:
 
 @dataclass(frozen=True)
 class _QuestionsSkipOptions:
-    agent: int | None
+    agent: int
     force: bool
-    stale: bool
 
 
 def _h_agents_ls(args: argparse.Namespace) -> int:
@@ -175,7 +172,7 @@ def _h_agents_ls(args: argparse.Namespace) -> int:
     opts = options(args, _LsOptions)
     return cmd_agents_ls(
         gateway_access_from_boot(runtime_of(args).config),
-        scope=opts.scope,
+        display_to_user=opts.display_to_user,
         query=opts.query,
         before_id=opts.before_id,
         limit=opts.limit,
@@ -344,7 +341,6 @@ def _h_questions_list(args: argparse.Namespace) -> int:
     return cmd_questions_list(
         gateway_access_from_boot(runtime_of(args).config),
         agent_id=opts.agent,
-        stale=opts.stale,
     )
 
 
@@ -380,7 +376,6 @@ def _h_questions_skip(args: argparse.Namespace) -> int:
         gateway_access_from_boot(runtime.config),
         agent_id=opts.agent,
         force=opts.force,
-        stale=opts.stale,
         stdin=runtime.terminal.stdin,
         rng=runtime.rng,
     )
@@ -404,10 +399,18 @@ def _add_timeline_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser
 
 
 def _add_list_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    agents_ls_p = sub.add_parser(
-        "ls", help="read one agent directory page (live agents by default)"
+    agents_ls_p = sub.add_parser("ls", help="read one agent directory page")
+    visibility = agents_ls_p.add_mutually_exclusive_group()
+    visibility.add_argument(
+        "--visible",
+        dest="display_to_user",
+        action="store_true",
+        default=None,
+        help="only agents visible to the user (default: both visible and hidden)",
     )
-    agents_ls_p.add_argument("--scope", choices=("live", "terminated", "all"), default="live")
+    visibility.add_argument(
+        "--hidden", dest="display_to_user", action="store_false", help="only hidden agents"
+    )
     agents_ls_p.add_argument("--query", default="", help="search agent IDs and labels")
     agents_ls_p.add_argument("--before-id", type=int, help="exclusive cursor from a prior page")
     agents_ls_p.add_argument("--limit", type=int, default=100, help="page size, 1..200")
@@ -668,9 +671,6 @@ def _add_questions_parsers(sub: argparse._SubParsersAction[argparse.ArgumentPars
         help="list unresolved questions; filter with --agent",
     )
     questions_list_p.add_argument("--agent", type=int, default=None, help="agent id")
-    questions_list_p.add_argument(
-        "--stale", action="store_true", help="only questions of terminated agents"
-    )
     questions_list_p.set_defaults(func=_h_questions_list)
 
     questions_answer_p = questions_sub.add_parser(
@@ -691,13 +691,8 @@ def _add_questions_parsers(sub: argparse._SubParsersAction[argparse.ArgumentPars
 
     questions_skip_p = questions_sub.add_parser(
         "skip",
-        help="skip every open question of one agent, or of terminated agents (--stale)",
+        help="skip every open question of one agent",
     )
-    questions_skip_p.add_argument("--agent", type=int, default=None)
+    questions_skip_p.add_argument("--agent", type=int, required=True)
     questions_skip_p.add_argument("--force", action="store_true")
-    questions_skip_p.add_argument(
-        "--stale",
-        action="store_true",
-        help="skip open questions of terminated agents (not --agent)",
-    )
     questions_skip_p.set_defaults(func=_h_questions_skip)
