@@ -63,7 +63,12 @@ seal records that evidence and retires the matching pending locators in one
 commit. A duplicate sent entry cannot reopen an already resolved input. Only
 the original parent interval supplies a bound entry to the reducer. A sidecar's
 associated parent range must be proved before advancing a sidecar observation
-over eligible facts.
+over eligible facts. The scanner prepares a binding's primary record before its
+sidecars and defers sidecars while the parent record still has pending prefix
+checks, tail bytes, or concurrent disk growth. Owner recovery drains bounded
+prepare-and-seal passes while source cuts or prefix checkpoints advance, so
+multi-chunk prefixes and sidecars converge in one recovery cycle instead of
+waiting across periodic wake intervals.
 
 The reader gathers observations outside the write transaction. The store first
 takes the current runtime writer's owner lock. It then checks the binding
