@@ -47,6 +47,7 @@ class ScheduleSummary(BaseModel):
     owner_plugin: str | None = None
     owner_agent_id: int | None = None
     created_by_agent_id: int | None = None
+    managed: bool = False
     trigger_kind: TriggerKind
     run_at: datetime | None = None
     cron_expr: str | None = None

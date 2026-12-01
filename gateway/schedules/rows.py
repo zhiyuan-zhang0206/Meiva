@@ -150,7 +150,9 @@ class InsertedId:
 # Who owns a schedule: the plugin that declared it, NULL for operator-created and builtin ones.
 @dataclass(frozen=True)
 class OwnerRow:
+    name: str
     owner_plugin: str | None
+    owner_agent_id: int | None
     trigger_kind: TriggerKind
 
 

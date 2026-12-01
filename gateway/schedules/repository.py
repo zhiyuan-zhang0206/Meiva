@@ -3,11 +3,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import psycopg
 from fastapi import HTTPException
 from psycopg import sql
 from psycopg_pool import ConnectionPool
 
+from base.daemon.schedules.builtin_schedules import (
+    BuiltinSchedule,
+    load_manifest,
+    template_for_schedule_name,
+)
 from base.db.rows import query_all, query_one
 from gateway.schedules.contracts import ScheduleSummary, ScheduleView
 from gateway.schedules.placement import MachineSnapshot, judge_placement
@@ -68,7 +75,39 @@ def _snapshot(row: ScheduleSummaryRow | ScheduleFullRow) -> MachineSnapshot:
     )
 
 
-def summary(row: ScheduleSummaryRow | ScheduleFullRow) -> ScheduleSummary:
+def is_builtin_schedule(
+    *,
+    name: str,
+    owner_agent_id: int | None,
+    manifest: Sequence[BuiltinSchedule] | None = None,
+) -> bool:
+    if owner_agent_id is not None:
+        return False
+    entries = load_manifest() if manifest is None else manifest
+    return template_for_schedule_name(name, entries) is not None
+
+
+def is_managed_schedule(
+    *,
+    name: str,
+    owner_plugin: str | None,
+    owner_agent_id: int | None,
+    manifest: Sequence[BuiltinSchedule] | None = None,
+) -> bool:
+    if owner_plugin is not None:
+        return True
+    return is_builtin_schedule(
+        name=name,
+        owner_agent_id=owner_agent_id,
+        manifest=manifest,
+    )
+
+
+def summary(
+    row: ScheduleSummaryRow | ScheduleFullRow,
+    *,
+    manifest: Sequence[BuiltinSchedule] | None = None,
+) -> ScheduleSummary:
     placement = judge_placement(machine=row.machine, snapshot=_snapshot(row))
     return ScheduleSummary(
         id=row.id,
@@ -84,6 +123,12 @@ def summary(row: ScheduleSummaryRow | ScheduleFullRow) -> ScheduleSummary:
         owner_plugin=row.owner_plugin,
         owner_agent_id=row.owner_agent_id,
         created_by_agent_id=row.created_by_agent_id,
+        managed=is_managed_schedule(
+            name=row.name,
+            owner_plugin=row.owner_plugin,
+            owner_agent_id=row.owner_agent_id,
+            manifest=manifest,
+        ),
         trigger_kind=row.trigger_kind,
         run_at=row.run_at,
         cron_expr=row.cron_expr,
@@ -97,8 +142,12 @@ def summary(row: ScheduleSummaryRow | ScheduleFullRow) -> ScheduleSummary:
     )
 
 
-def view(row: ScheduleFullRow) -> ScheduleView:
-    projected = summary(row)
+def view(
+    row: ScheduleFullRow,
+    *,
+    manifest: Sequence[BuiltinSchedule] | None = None,
+) -> ScheduleView:
+    projected = summary(row, manifest=manifest)
     return ScheduleView(
         id=projected.id,
         name=projected.name,
@@ -113,6 +162,7 @@ def view(row: ScheduleFullRow) -> ScheduleView:
         owner_plugin=projected.owner_plugin,
         owner_agent_id=projected.owner_agent_id,
         created_by_agent_id=projected.created_by_agent_id,
+        managed=projected.managed,
         trigger_kind=projected.trigger_kind,
         run_at=projected.run_at,
         cron_expr=projected.cron_expr,
@@ -128,8 +178,12 @@ def view(row: ScheduleFullRow) -> ScheduleView:
 
 
 def list_blocking(pool: ConnectionPool) -> list[ScheduleSummary]:
+    manifest = load_manifest()
     with pool.connection() as conn:
-        return [summary(row) for row in query_all(conn, ScheduleSummaryRow, SUMMARY_QUERY)]
+        return [
+            summary(row, manifest=manifest)
+            for row in query_all(conn, ScheduleSummaryRow, SUMMARY_QUERY)
+        ]
 
 
 def fetch_full_blocking(pool: ConnectionPool, schedule_id: int) -> ScheduleFullRow:

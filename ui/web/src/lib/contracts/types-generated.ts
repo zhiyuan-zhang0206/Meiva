@@ -3603,6 +3603,7 @@ export interface components {
             owner_plugin?: string | null;
             owner_agent_id?: number | null;
             created_by_agent_id?: number | null;
+            managed: boolean;
             trigger_kind: components["schemas"]["TriggerKind"];
             run_at?: string | null;
             cron_expr?: string | null;
@@ -3639,6 +3640,7 @@ export interface components {
             owner_plugin?: string | null;
             owner_agent_id?: number | null;
             created_by_agent_id?: number | null;
+            managed: boolean;
             trigger_kind: components["schemas"]["TriggerKind"];
             run_at?: string | null;
             cron_expr?: string | null;

@@ -353,6 +353,12 @@ def test_api_guards_prevent_manual_delete_and_code_update(
         sched_id = row[0]
 
     with schedule_client() as client:
+        listed = client.get("/api/schedules")
+        assert listed.status_code == 200
+        plugin_items = [item for item in listed.json() if item["id"] == sched_id]
+        assert len(plugin_items) == 1
+        assert plugin_items[0]["managed"] is True
+
         del_resp = client.delete(f"/api/schedules/{sched_id}")
         assert del_resp.status_code == 409
         assert "owned by plugin 'guard_plug'" in del_resp.json()["detail"]

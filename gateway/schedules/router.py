@@ -45,6 +45,7 @@ from gateway.schedules.repository import (
 )
 from gateway.schedules.repository import (
     fetch_full_blocking,
+    is_builtin_schedule,
     refuse_active_relocation,
 )
 from gateway.schedules.repository import (
@@ -497,7 +498,8 @@ def delete_blocking(pool: ConnectionPool, schedule_id: int) -> DeletedRow:
         row = query_one(
             conn,
             OwnerRow,
-            "SELECT owner_plugin, trigger_kind FROM schedules WHERE id = %s FOR UPDATE",
+            "SELECT name, owner_plugin, owner_agent_id, trigger_kind "
+            "FROM schedules WHERE id = %s FOR UPDATE",
             (schedule_id,),
         )
         if row is None:
@@ -506,6 +508,11 @@ def delete_blocking(pool: ConnectionPool, schedule_id: int) -> DeletedRow:
             raise HTTPException(
                 status_code=409,
                 detail=f"cannot delete schedule: owned by plugin '{row.owner_plugin}'",
+            )
+        if is_builtin_schedule(name=row.name, owner_agent_id=row.owner_agent_id):
+            raise HTTPException(
+                status_code=409,
+                detail=f"cannot delete built-in schedule '{row.name}'; disable it instead",
             )
         refuse_active_relocation(conn, schedule_id)
         deleted = query_one(
