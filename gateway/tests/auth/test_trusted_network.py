@@ -10,12 +10,22 @@ from fastapi import Depends, HTTPException, Request
 from pydantic import ValidationError
 from starlette.testclient import TestClient
 
-from base.agents.messages.inbound_provenance import HUMAN_CREDENTIAL_FACTS, TRUSTED_NETWORK_FACT
+from base.agents.messages.inbound_provenance import (
+    HUMAN_CREDENTIAL_FACTS,
+    RUNNER_SESSION_FACT,
+    TRUSTED_NETWORK_FACT,
+    USER_INTERACTION_FACTS,
+    InboundProvenance,
+    is_human_message,
+)
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.domains.gateway import GatewaySettings
 from base.host.net.auth import bearer_header, cookie_name
-from gateway.http.auth.request_principal import require_human_credential
+from gateway.http.auth.request_principal import (
+    has_user_interaction_credential,
+    require_human_credential,
+)
 from gateway.http.middleware.cors import request_host, trusted_request_hosts
 from gateway.tests.auth.gateway_config import (
     gateway_config_of,
@@ -192,14 +202,36 @@ def test_trusted_hosts_collect_every_declared_source() -> None:
 
 def test_require_human_credential_accepts_the_trusted_network_fact() -> None:
     assert TRUSTED_NETWORK_FACT in HUMAN_CREDENTIAL_FACTS
+    assert RUNNER_SESSION_FACT not in HUMAN_CREDENTIAL_FACTS
 
-    def request(fact: str) -> Request:
+    def request(fact: str | None) -> Request:
         return Request({"type": "http", "headers": [], "state": {"source_verified_by": fact}})
 
     require_human_credential(request(TRUSTED_NETWORK_FACT))
-    with pytest.raises(HTTPException) as refused:
-        require_human_credential(request("machine_token:gateway"))
-    assert refused.value.status_code == 403
+    for rejected in ("machine_token:gateway", "machine_token:runner", RUNNER_SESSION_FACT):
+        with pytest.raises(HTTPException) as refused:
+            require_human_credential(request(rejected))
+        assert refused.value.status_code == 403
+
+
+def test_runner_session_is_interactive_user_without_human_credential_authority() -> None:
+    assert RUNNER_SESSION_FACT in USER_INTERACTION_FACTS
+
+    def request(fact: str | None) -> Request:
+        return Request({"type": "http", "headers": [], "state": {"source_verified_by": fact}})
+
+    assert has_user_interaction_credential(request(RUNNER_SESSION_FACT))
+    assert has_user_interaction_credential(request(TRUSTED_NETWORK_FACT))
+    for non_interactive in ("machine_token:runner", "agent_token:7", "webhook:github", None):
+        assert not has_user_interaction_credential(request(non_interactive))
+
+    runner_prov = InboundProvenance(RUNNER_SESSION_FACT, "http")
+    assert not runner_prov.is_human
+    assert runner_prov.is_interactive_user
+    assert is_human_message("user", runner_prov)
+    assert not is_human_message("agent:7", runner_prov)
+    assert not is_human_message("user", InboundProvenance("machine_token:runner", "http"))
+    assert not is_human_message("user", InboundProvenance("agent_token:7", "http"))
 
 
 def test_human_auth_defaults_to_trusted_network_and_rejects_unknown_values() -> None:

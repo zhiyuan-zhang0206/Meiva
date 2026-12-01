@@ -24,6 +24,8 @@ from starlette.requests import Request
 from base.agents.messages.inbound_provenance import (
     HUMAN_CREDENTIAL_FACTS,
     HUMAN_SESSION_FACT,
+    RUNNER_SESSION_FACT,
+    USER_INTERACTION_FACTS,
 )
 from base.api_contracts.idempotency import PRINCIPAL_SCOPE as PRINCIPAL_SCOPE
 from base.api_contracts.idempotency import SCOPE_HEADER as SCOPE_HEADER
@@ -91,7 +93,7 @@ _SESSION_KEY = re.compile(r"^[0-9a-f]{64}$")
 _MINT_FACTS = {
     "password": HUMAN_SESSION_FACT,
     "human": HUMAN_SESSION_FACT,
-    "runner": "machine_session:runner",
+    "runner": RUNNER_SESSION_FACT,
 }
 
 SESSION_CREDENTIAL_FACTS = frozenset(_MINT_FACTS.values())
@@ -246,6 +248,10 @@ def session_mints(
 
 def has_human_credential(request: Request) -> bool:
     return getattr(request.state, "source_verified_by", None) in HUMAN_CREDENTIAL_FACTS
+
+
+def has_user_interaction_credential(request: Request) -> bool:
+    return getattr(request.state, "source_verified_by", None) in USER_INTERACTION_FACTS
 
 
 # meiva:note

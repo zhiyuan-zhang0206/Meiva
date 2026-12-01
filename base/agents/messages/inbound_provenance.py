@@ -17,8 +17,10 @@ SOURCE_VERIFIED_BY_MAX_LENGTH = 120
 SOURCE_TRANSPORT_MAX_LENGTH = 80
 CONTENT_HASH_LENGTH = 64
 HUMAN_SESSION_FACT = "user_session"
+RUNNER_SESSION_FACT = "machine_session:runner"
 TRUSTED_NETWORK_FACT = "trusted_network"
 HUMAN_CREDENTIAL_FACTS = frozenset({"cluster_bearer", HUMAN_SESSION_FACT, TRUSTED_NETWORK_FACT})
+USER_INTERACTION_FACTS = HUMAN_CREDENTIAL_FACTS | frozenset({RUNNER_SESSION_FACT})
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +33,10 @@ class InboundProvenance:
     @property
     def is_human(self) -> bool:
         return self.source_verified_by in HUMAN_CREDENTIAL_FACTS
+
+    @property
+    def is_interactive_user(self) -> bool:
+        return self.source_verified_by in USER_INTERACTION_FACTS
 
     def __post_init__(self) -> None:
         if (
@@ -54,7 +60,7 @@ def source_assertion_match(source: str, provenance: InboundProvenance) -> bool |
 
 
 def is_human_message(source: str, provenance: InboundProvenance | None) -> bool:
-    return source == "user" and provenance is not None and provenance.is_human
+    return source == "user" and provenance is not None and provenance.is_interactive_user
 
 
 def content_sha256(content: str) -> str:
