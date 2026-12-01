@@ -27,7 +27,11 @@ from gateway.agents.schemas import (
     AgentVisibilityResult,
     LabelPatchRequest,
 )
-from gateway.http.auth.request_principal import PRINCIPAL_SCOPE, SCOPE_HEADER, has_human_credential
+from gateway.http.auth.request_principal import (
+    PRINCIPAL_SCOPE,
+    SCOPE_HEADER,
+    has_user_interaction_credential,
+)
 from gateway.http.config import gateway_clock, gateway_ensure_harnesses, gateway_rpc, gateway_state
 from gateway.http.model_catalog import (
     catalog_for_observation,
@@ -245,7 +249,7 @@ async def post_guarded_agents(
             catalog=require_model_catalog(request),
             authority=gateway_state(request).config_authority,
             creation_key=key,
-            default_display_to_user=has_human_credential(request),
+            default_display_to_user=has_user_interaction_credential(request),
             gateway_machine=gateway_state(request).machine.name(),
             clock=gateway_clock(request),
             rpc=gateway_rpc(request),
