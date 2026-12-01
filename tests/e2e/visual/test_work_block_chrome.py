@@ -312,6 +312,10 @@ def test_work_block_agent_message_matches_primary_hover_chrome(
         )
 
         for item_id in ("1.1", "1.2"):
+            page.evaluate(
+                "() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); }"
+            )
+            page.mouse.move(0, 0)
             row = page.locator(f'.timeline-item[data-item-id="{item_id}"]')
             body = row.locator("[data-quote-body] > *").first
             band = row.locator('[data-testid="card-chrome"]')
