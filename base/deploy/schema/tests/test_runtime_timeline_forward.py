@@ -28,7 +28,7 @@ from base.deploy.schema.migrations import (
 from base.deploy.schema.tests.migration_support import SCHEMA_SQL, throwaway_database
 
 
-def test_e_recognizes_index_and_refuses_to_apply_unpinned_marker(
+def test_e_recognizes_index_and_pins_compatible_release(
     db_conn: psycopg.Connection,
 ) -> None:
     markers = forward_by_name(FORWARD_MIGRATIONS)
@@ -39,7 +39,7 @@ def test_e_recognizes_index_and_refuses_to_apply_unpinned_marker(
         RUNTIME_USAGE_RECEIPTS,
     ):
         marker = markers[name]
-        assert marker.compatible_release is None
+        assert marker.compatible_release == "8ff7f242b82ac8ff172a3026a637f1d13b2463af"
         verify_forward_contract(db_conn, marker)
     with pytest.raises(MigrationFailed):
         verify_forward_contract(
@@ -145,7 +145,7 @@ def test_agent_status_normalization_is_optional_and_preserves_visibility(
     marker = markers[AGENT_STATUS_NORMALIZATION]
     visibility_name = "20261130T043400_agent-display-to-user"
     assert marker.dependencies == {visibility_name, RETIRE_LIFECYCLE_INTERVAL_TRIGGER}
-    assert marker.compatible_release is None
+    assert marker.compatible_release == "8ff7f242b82ac8ff172a3026a637f1d13b2463af"
     _ = db_conn.execute("INSERT INTO agents (id) VALUES (96101), (96102), (96103)")
     _ = db_conn.execute(
         "INSERT INTO agents_meta (id, status) "

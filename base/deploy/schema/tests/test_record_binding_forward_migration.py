@@ -20,7 +20,7 @@ from base.deploy.schema.migrations import (
 
 def test_record_bindings_are_an_optional_forward_expansion(db_conn: psycopg.Connection) -> None:
     marker = next(m for m in FORWARD_MIGRATIONS if m.name.endswith("_runtime-record-bindings"))
-    assert marker.compatible_release is None
+    assert marker.compatible_release == "8ff7f242b82ac8ff172a3026a637f1d13b2463af"
     assert marker.name in applied_migration_names(db_conn)
     db_conn.execute("DROP TABLE agent_runtime_usage_receipts")
     db_conn.execute("DROP FUNCTION guard_runtime_usage_receipt()")

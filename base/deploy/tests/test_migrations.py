@@ -7,12 +7,14 @@ import psycopg
 import pytest
 
 from base.cluster.machine import MachineIdentityReader
+from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config import settings
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR
 from base.deploy.schema.migrations import (
     BASELINE_NAME,
     CodeBehindSchema,
+    MigrationAuthorityMismatch,
     MigrationLayoutError,
     SchemaVersionMismatch,
     applied_migration_names,
@@ -224,3 +226,70 @@ def test_schema_mutation_lock_released_on_exception(db_conn: psycopg.Connection)
         raise RuntimeError("boom")
     assert try_lock_from_other_conn() is True
     db_conn.rollback()
+
+
+def test_apply_pending_migrations_noop_skips_session_lock(
+    db_conn: psycopg.Connection,
+    tmp_path: Path,
+    *,
+    machine_identity: ConfiguredMachineIdentity,
+) -> None:
+    init_repo(tmp_path)
+    with (
+        psycopg.connect(settings.data_plane.db_url, autocommit=True) as lock_conn,
+        schema_mutation_lock(lock_conn),
+        psycopg.connect(
+            settings.data_plane.db_url,
+            autocommit=True,
+            options="-c statement_timeout=200",
+        ) as conn,
+    ):
+        assert (
+            apply_pending_migrations(
+                conn,
+                machine_name=machine_identity.name,
+                migrations_dir=tmp_path,
+                home=resolve_meiva_home(),
+            )
+            == []
+        )
+
+
+def test_apply_pending_migrations_refuses_non_gateway_before_taking_session_lock(
+    db_conn: psycopg.Connection,
+    tmp_path: Path,
+    *,
+    machine_identity: ConfiguredMachineIdentity,
+) -> None:
+    (tmp_path / f"{SYN}.sql").write_text("-- noop")
+    init_repo(tmp_path)
+    with psycopg.connect(settings.data_plane.db_url, autocommit=True) as setup_conn:
+        setup_conn.execute(
+            "INSERT INTO machine_units "
+            "(machine_name, home, serve_gateway, serve_agent_runner) "
+            "VALUES ('gateway-host', '/Users/meiva/.meiva', true, true) "
+            "ON CONFLICT (machine_name, home) DO NOTHING"
+        )
+    try:
+        machine_identity.set(name="runner-a")
+        with (
+            psycopg.connect(settings.data_plane.db_url, autocommit=True) as lock_conn,
+            schema_mutation_lock(lock_conn),
+            psycopg.connect(
+                settings.data_plane.db_url,
+                autocommit=True,
+                options="-c statement_timeout=200",
+            ) as conn,
+            pytest.raises(MigrationAuthorityMismatch),
+        ):
+            apply_pending_migrations(
+                conn,
+                machine_name=machine_identity.name,
+                migrations_dir=tmp_path,
+                home=Path("/home/meiva/.meiva"),
+            )
+    finally:
+        with psycopg.connect(settings.data_plane.db_url, autocommit=True) as cleanup_conn:
+            cleanup_conn.execute(
+                "DELETE FROM machine_units WHERE machine_name = 'gateway-host' AND home = '/Users/meiva/.meiva'"
+            )
