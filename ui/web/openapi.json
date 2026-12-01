@@ -16828,6 +16828,11 @@
             ],
             "title": "Created By Agent Id"
           },
+          "managed": {
+            "type": "boolean",
+            "title": "Managed",
+            "default": false
+          },
           "trigger_kind": {
             "$ref": "#/components/schemas/TriggerKind"
           },
@@ -17136,6 +17141,11 @@
               }
             ],
             "title": "Created By Agent Id"
+          },
+          "managed": {
+            "type": "boolean",
+            "title": "Managed",
+            "default": false
           },
           "trigger_kind": {
             "$ref": "#/components/schemas/TriggerKind"
