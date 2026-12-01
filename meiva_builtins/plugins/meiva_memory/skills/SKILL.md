@@ -15,25 +15,9 @@ arbiter or steward role. Follow the role and scope supplied by the current task.
   `score` and the `chunk` that matched, so weigh a weak score before opening the
   note, then read the matching note and inspect its ownership. Another agent's role is context,
   not your identity. Do not start maintenance merely to answer a query.
-- To write or update a note, search first, then write it with `meiva.files.write`
-  under `meiva.memory.SHARED_PATH` (shared) or `meiva.memory.PERSONAL_PATH` (your own)
-  directly in **pure Markdown** (`# Title` + a concise high-level description
-  paragraph + body, ≤ 8000 chars) with **zero write-time validation or YAML
-  frontmatter burden** (legacy `type`, `meiva_agent`, `meiva_machine`,
-  `timestamp`, `tags`, or HTML attribution comments are retired — `validate.py`,
-  canonical OKF frontmatter (`description`, `verified`, and optional
-  `stale_after`), inline body source references, and `MEMORY.md` index rebuilds run **only during the Meiva
-  Dream consolidation stage**). Maintain **one canonical dateless file per rule
-  or topic slot**: when a ruling or fact changes, overwrite the existing
-  canonical note in place (and `git rm` superseded date-suffixed fragments
-  during consolidation) rather than creating a new date-suffixed fork, and write
-  explicit `YYYY-MM-DD` dates instead of relative time words. Directory
-  `index.md` files are optional high-level directory descriptions rather than
-  generated file inventories. Consolidation of a remote-backed pool
-  commits from an isolated git worktree and lands by PR, never on the shared checkouts.
-- When recording user preferences or corrections, read
-  [user-dimension maintenance](reference/user-dimension.md). Search first,
-  update the existing standing note, and keep durable shared facts in the pool.
+- Follow the memory discipline in the standing instructions when writing or
+  updating notes. For user preferences and corrections, see
+  [user-dimension maintenance](reference/user-dimension.md).
 - For consolidation, read [consolidation](consolidation/SKILL.md) to run the
   four-phase **Meiva Dream** cycle (`Orientation` -> `Gather Signal` ->
   `Consolidation` -> `Prune & Index`), then follow only the single-box, arbiter,

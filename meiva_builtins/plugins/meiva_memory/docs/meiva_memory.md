@@ -43,7 +43,7 @@ This plugin **owns** the `meiva.memory` namespace — `plugin.py` assembles it a
   (description empty string when absent; tags are empty or come from optional frontmatter tags)
 - `meiva.memory.PERSONAL_PATH` — the agent's personal memory folder (`<workspace>/memory`), resolved from the SDK identity when read; maintained by that agent alone
 
-**External harness handoff**: for Claude Code, Codex and Antigravity the plugin contributes the `meiva.memory` entry point, one boundary rule (prefer Meiva Memory over the CLI's own memory or notes file) and a `Meiva Memory` handoff section built from the handoff's `home` and `workspace`. The section names both folders by absolute path, says what belongs in shared memory and what personal memory keeps across compactions and sessions, where each `MEMORY.md` index and `INHERIT.md` live, and that the CLI's own file tools read and write them (`agent_runtime.py:_memory_handoff_section`; the section mechanism is in [the handoff document](../../../../base/lm/harness/docs/handoff.md)).
+**External harness handoff**: for Claude Code, Codex and Antigravity the plugin contributes the `meiva.memory` entry point, one boundary rule (prefer Meiva Memory over the CLI's own memory or notes file) and a `Meiva Memory` handoff section built from the handoff's `home` and `workspace`. The section lists the absolute memory paths and embeds the available indexes and inheritance file (`preparation/handoff.py:_memory_handoff_section`). The same memory discipline in `agent_runtime.py` supplies the writing guidance for native and external harnesses. See [the handoff document](../../../../base/lm/harness/docs/handoff.md).
 
 There is no writer: an agent writes notes with `meiva.files.write` (see [Memory API](memory-api.md)). `IndexerUnavailable` remains reachable but deliberately excluded from `help(meiva.memory)`.
 
@@ -70,7 +70,6 @@ There is no writer: an agent writes notes with `meiva.files.write` (see [Memory 
 - Pool path: `$MEIVA_HOME/vault/memory`, resolved per access; no `MEIVA_MEMORY_POOL` variable.
 - `settings.passive_memory_recall_enabled`: passive recall feature toggle (default in [Memory Recall — Passive Memory Recall](memory-recall.md))
 - `settings.agent.memory_inherit_depth`: ancestor hops a descendant inherits `memory/INHERIT.md` from (per-agent, default 1; 0 disables). Size guardrails: `memory_inherit_max_block_chars` / `memory_inherit_max_total_chars` (0 disables one)
-- Memory note format: pure Markdown (`# Title` + high-level description paragraph + body; YAML frontmatter is optional)
 
 ## Notes
 

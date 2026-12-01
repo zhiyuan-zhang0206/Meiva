@@ -188,20 +188,7 @@ still find it.
 
 ### Note Format & Directory Structure Rules (Two-Stage OKF Discipline)
 
-1. **Stage 1 — Write-Time Pure Markdown (Working Agents, Zero Frontmatter Burden)**:
-   - Working agents write notes directly as pure Markdown: start with `# Title`,
-     followed by a short high-level description paragraph stating the rule or fact,
-     then the body:
-     ```markdown
-     # <Title>
-
-     <One-paragraph high-level description of the rule or fact.>
-
-     <Body with details, Why, and How to apply...>
-     ```
-   - YAML frontmatter (`--- ... ---`) is completely optional at write time. Never
-     write legacy boilerplate (`type: Memory`, `meiva_agent`, `meiva_machine`,
-     `timestamp`, `tags: [type/...]`) or inline HTML attribution comments.
+1. **Write time.** Working agents write free-form Markdown.
 2. **Stage 2 — Dream Consolidation Auto-OKF (Memory Arbiter)**:
    - During Dream Phase 3/4, the Memory Arbiter populates and refreshes
      canonical OKF provenance and lifecycle fields on canonical notes:

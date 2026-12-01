@@ -248,17 +248,8 @@ git -C ~/.meiva/vault worktree add -q -B mem/dream-<mmdd-hhmm> $W origin/main
 
 ## Note Format & Validator Rules (Two-Stage OKF)
 
-Working agents write notes directly as pure Markdown (`# Title` + a short high-level description paragraph + body; YAML frontmatter is optional at write time):
+Working agents write free-form Markdown.
 
-```markdown
-# <Title>
-
-<One-paragraph high-level description of the rule or fact.>
-
-<Body with details, Why, and How to apply...>
-```
-
-- At write time, no `type`, `meiva_agent`, `meiva_machine`, `timestamp`, `tags`, `description`, or HTML attribution comments are required.
 - During Dream consolidation, the Memory Arbiter populates/refreshes canonical OKF fields on canonical notes (`description`, `verified: "YYYY-MM-DD"`, and optional `stale_after: "YYYY-MM-DD"`) and strips legacy boilerplate fields.
 - If optional YAML frontmatter (`--- ... ---`) is included, `validate.py` checks that it is a valid YAML mapping without unquoted `' #'` or `': '` truncation, rejects any `sources` key, validates `verified` / `stale_after` (quoted `YYYY-MM-DD` date strings), and checks inline body file links.
 - `index.md` is an optional directory-level high-level description (not a mandatory generated file-pointer inventory).

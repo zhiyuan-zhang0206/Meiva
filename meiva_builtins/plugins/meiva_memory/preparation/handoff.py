@@ -65,29 +65,11 @@ def _memory_handoff_section(handoff: Handoff) -> HandoffSection:
     return HandoffSection(
         "Meiva Memory",
         (
-            "Meiva keeps two memory stores, shared memory and personal memory. Both are plain "
-            "folders of Markdown notes that you read and write with your CLI's own file tools; "
-            "`meiva.help(meiva.memory)` describes the note format.",
-            "",
-            "**Shared memory** is read by every agent in the cluster.",
-            f"- Folder: `{shared}` (`meiva.memory.SHARED_PATH`). Its index is "
-            f"`{shared}/MEMORY.md`: a Setup section of facts every agent needs, then one pointer "
-            "line per note.",
-            "- Write here a reusable rule (with its Why and How to apply), a fact many agents "
-            "repeatedly reach for, or a user ruling. Leave events and your working details out.",
-            "- `meiva.memory.search` finds notes semantically.",
-            "",
-            "**Personal memory** is yours alone.",
-            f"- Folder: `{personal}`, inside your workspace (`meiva.memory.PERSONAL_PATH`). Only "
-            "you maintain it and no other agent reads it.",
-            f"- Index: `{personal}/MEMORY.md`, one line per note as "
-            "`- [Title](<slug>.md) - description`; the notes are `<slug>.md` beside it.",
-            "- It outlives compactions and sessions: keep your durable state here, such as how "
-            "you work with the user, your role boundaries and the working state you need after a "
-            "compaction.",
-            f"- `{personal}/INHERIT.md` (and optional `{personal}/inherit/<slug>.md`) holds "
-            "domain context and execution rules for the agents you spawn; they receive it at "
-            "startup.",
+            f"- Shared memory: `{shared}` (`meiva.memory.SHARED_PATH`), "
+            f"index `{shared}/MEMORY.md`.",
+            f"- Personal memory: `{personal}` (`meiva.memory.PERSONAL_PATH`), "
+            f"index `{personal}/MEMORY.md`.",
+            f"- Inheritance file: `{personal}/INHERIT.md`.",
             *(
                 line
                 for index in indexes
@@ -113,16 +95,12 @@ MEMORY_HANDOFF = HarnessContribution(
     entries=(
         EntryPoint(
             "meiva.memory",
-            "the memory note format (`meiva.help(meiva.memory)`) and `search` over shared "
-            "memory; both memory folders are listed under Meiva Memory below",
+            "semantic `search` over shared memory",
         ),
     ),
     overlaps=(
-        "Record what must outlive this session in Meiva Memory (shared memory and personal "
-        "memory, below) in preference to your CLI's own memory or notes-file feature. Shared "
-        "memory is read by every agent in the cluster and kept in order by Meiva; personal "
-        "memory is yours alone and survives compactions and sessions. A CLI's own memory is "
-        "local to that install, and no peer or later agent reads it.",
+        "Use shared memory and personal memory in Meiva in preference to your CLI's own memory "
+        "or notes-file feature.",
     ),
     sections=(_memory_handoff_section,),
     refreshes=(_memory_refreshes,),
