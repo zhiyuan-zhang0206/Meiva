@@ -14,6 +14,7 @@ with the combined model ID in `session/set_model`. The first prompt after a
 load verifies output against the newly recorded input row and planner rows.
 This keeps late historical chunks outside the new prompt and allows the verified
 planner counters to supply usage when its ACP result omits usage.
+The component default is `gemini-4-neon-high` when the caller supplies no model.
 
 Each input is one `session/prompt` with ordered text and base64 image blocks.
 A steer sends another prompt within the foreground turn. On 1.5.14 the previous
@@ -251,14 +252,24 @@ can wake the parent. Descriptor checks continue while a notice is pending, even
 when the parent transcript is unchanged. The parent session and timeline never
 open child transcripts. See [sub-agent activity](../../docs/subagent-text.md).
 
+Orchestrator can hand a single prompt from planner to executor and back.
+The transcript reader skips the hidden mode-change system messages and
+keeps each handoff result attached to its tool call. Planner rows from
+both roles contribute to the same foreground prompt.
+
 ## Usage
 
-The ACP result reports uncached input, cache read and write, visible output,
-and thought tokens. Meiva combines the input counters and bills thought as
-output. A result can omit usage on cancel or steer, while a later result may
-cover several planner steps. A single prompt's usage is authoritative. For a
-steered turn, the adapter checks ordered receipt spans against planner rows
-bounded by its input markers and final streamed answer. A disjoint set of
+The ACP result reports uncached input, cache read and write, output, and thought
+tokens. Meiva sums the three input counters for billed input. In captured
+`agy` 1.5.14, 1.5.16, and 1.5.20 receipts, `outputTokens` includes
+`thoughtTokens` and matches the transcript output. The adapter keeps both raw
+counters for receipt matching and billing. It bills `outputTokens` by default,
+including when `totalTokens` is absent or inconsistent. It adds thought tokens
+only when `totalTokens` equals uncached input plus cache read, cache write,
+output, and a nonzero thought count. A result can omit usage on cancel or steer,
+while a later result may cover several planner steps. A single prompt's usage
+is authoritative. For a steered turn, the adapter checks ordered receipt spans
+against planner rows bounded by its input markers and final streamed answer. A disjoint set of
 receipts must cover the owned rows in sequence. A cumulative final receipt
 must cover the span, and each available earlier receipt must match a proper
 prefix. If a superseded request omitted usage, the terminal cumulative receipt

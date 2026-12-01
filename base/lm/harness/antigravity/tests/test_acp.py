@@ -56,7 +56,7 @@ async def test_one_prompt_preserves_ordered_text_and_images_and_recovers_its_rec
             {"type": "image", "mimeType": "image/png", "data": "YQ=="},
             {"type": "text", "text": "tail"},
         ]
-        assert done.text == "OK" and done.usage == Usage(40, 5, 0, 30)
+        assert done.text == "OK" and done.usage == Usage(40, 3, 0, 30)
         assert await harness.session.reconcile(["one", "absent"]) == {
             "one": Reconciliation.IN_CONTEXT,
             "absent": Reconciliation.UNKNOWN,
@@ -141,7 +141,7 @@ async def test_background_completion_and_answer_arrive_while_idle(tmp_path: Path
             lambda e: isinstance(e, TurnCompleted) and e.text == "OK" and e.turn_id != done.turn_id
         )
         assert background.text == "BACKGROUND" and sink == []
-        assert new.text == "OK" and new.usage == Usage(40, 5, 0, 30)
+        assert new.text == "OK" and new.usage == Usage(40, 3, 0, 30)
         assert not harness.session.background_work().items
         assert len(harness.prompts()) == 2
     finally:
@@ -176,7 +176,7 @@ async def test_detached_timer_reply_stays_out_of_an_already_active_turn(tmp_path
         background = await harness.wait_for(_is_background)
         assert background.text == "BACKGROUND"
         assert done.text == "ORIGINAL_DONE\nSTEER_DONE"
-        assert done.usage == Usage(80, 10, 0, 60) and not done.usage_uncertain
+        assert done.usage == Usage(80, 6, 0, 60) and not done.usage_uncertain
     finally:
         await harness.stop()
 
@@ -428,7 +428,7 @@ async def test_single_prompt_usage_wins_over_unrelated_and_incomplete_rows(tmp_p
     try:
         await harness.session.deliver([HarnessInput.of("metered", "noisy-usage")])
         done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
-        assert done.usage == Usage(40, 5, 0, 30) and done.steps == ()
+        assert done.usage == Usage(40, 3, 0, 30) and done.steps == ()
     finally:
         await harness.stop()
 
@@ -438,14 +438,14 @@ def test_usage_handles_cumulative_steer_and_missing_cancel_usage() -> None:
     early = PromptUsage(10, 3, 30, 0, 2)
     cumulative = PromptUsage(25, 12, 80, 0, 7)
     complete = turn_usage((early, cumulative), steps, request_count=2, terminal_reported=True)
-    assert complete.usage == Usage(105, 19, 0, 80) and not complete.uncertain
+    assert complete.usage == Usage(105, 12, 0, 80) and not complete.uncertain
     for partial in (steps[:1], ()):
         incomplete = turn_usage(
             (early, cumulative), partial, request_count=2, terminal_reported=True
         )
         assert incomplete.usage == cumulative.billed() and incomplete.uncertain
     cancelled = turn_usage((early,), steps, request_count=2, terminal_reported=False)
-    assert cancelled.usage == Usage(105, 14, 0, 80) and cancelled.uncertain
+    assert cancelled.usage == Usage(105, 12, 0, 80) and cancelled.uncertain
     single = turn_usage((cumulative,), steps[:1], request_count=1, terminal_reported=True)
     assert single.usage == cumulative.billed() and not single.uncertain
 
@@ -508,12 +508,12 @@ def test_disjoint_steer_usage_survives_background_overlap_and_requires_first_pla
     ]
     steps = planner_usage(rows, ("one", "two"), "FINAL")
     bill = turn_usage(reports, steps, request_count=2, terminal_reported=True)
-    assert bill.usage == Usage(34_430, 231, 0, 29_767) and not bill.uncertain
+    assert bill.usage == Usage(34_430, 148, 0, 29_767) and not bill.uncertain
     billed = bill_prompt(rows, ("one", "two"), "FINAL", dict(enumerate(reports, 1)), 2)
-    assert billed.calls == 2 and billed.usage == bill.usage and not billed.steps
+    assert billed.calls == 2 and billed.usage == bill.usage and billed.steps == steps
     partial = planner_usage([rows[0], *rows[2:]], ("one", "two"), "FINAL")
     bill = turn_usage(reports, partial, request_count=2, terminal_reported=True)
-    assert bill.usage == Usage(17_349, 106, 0, 15_032) and bill.uncertain
+    assert bill.usage == Usage(17_349, 59, 0, 15_032) and bill.uncertain
 
 
 @pytest.mark.parametrize("answers", [("BACKGROUND",), ("BACKGROUND", "FOREGROUND")])
@@ -735,7 +735,7 @@ def test_terminal_cumulative_steer_usage_without_early_receipt(
     ]
     done = turn.complete(rows, "end_turn", "conv", 0.0, 1)
     assert done.text == "BEGIN_ALPHA\nDONE_ALPHA and STEER_BRAVO"
-    assert done.usage == Usage(25_742, 4_611, 0, 19_166)
+    assert done.usage == Usage(25_742, 4_268, 0, 19_166)
     assert done.num_turns == 2 and not done.usage_uncertain
 
 
