@@ -1,0 +1,18 @@
+exports = ["__init__.py", "tracker.py"]
+
+[uses]
+"__init__.py" = ["collectors.py", "commands.py", "schedules.py", "subagents.py"]
+"collectors.py" = ["commands.py", "schedules.py", "subagents.py"]
+"commands.py" = []
+"schedules.py" = []
+"subagents.py" = []
+"tracker.py" = ["collectors.py"]
+
+[purity]
+"." = "strict"
+"__init__.py" = "strict"
+"collectors.py" = "strict"
+"commands.py" = "strict"
+"schedules.py" = "strict"
+"subagents.py" = "strict"
+"tracker.py" = { mode = "off", why = "owns the session's asyncio wakeup event and delegates clock reads and registry persistence through injected callbacks" }

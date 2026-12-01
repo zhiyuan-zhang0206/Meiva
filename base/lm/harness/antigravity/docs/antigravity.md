@@ -194,8 +194,39 @@ reply first matches by task ID. A prompt can release one eligible unidentified
 timer when the identity is distinct from expired candidates. A verified late
 reply consumes an expired identity when it is distinguishable from live
 timers. Cron-like calls retain the existing one-day bound. Timers also
-supply the foreground watchdog's silence floor while a prompt is active. See
-[background work](../../docs/background-work.md).
+supply the foreground watchdog's silence floor while a prompt is active.
+
+In addition to schedules, `AgySession.background_work()` collects two other
+process-owned background classes so idle eviction does not kill live work and
+process restarts report what was lost via `lost_work_note`:
+
+- **Sub-agents (`BackgroundKind.AGENT`)**: tracked from `invoke_subagent`
+  results (pairing `conversationId` with `Role` / `TypeName` or the parent's
+  child descriptor) and reactivated by `send_message` calls to a child.
+  Reconciled authoritatively by `manage_subagents(Action="list")` (`running`
+  and `waiting_for_dependents` remain active; `idle` and `errored` clear active
+  status while keeping the label; absent IDs are dropped), cleared by
+  `manage_subagents(Action="kill" | "kill_all")` and by parent callbacks
+  (`BackgroundNotice` from that child), and bounded by
+  `subagent_silence_seconds` (two hours without observed activity, matching
+  Codex's `CHILD_SILENCE_SECONDS`). Parent sessions never open child
+  transcripts.
+- **Background commands (`BackgroundKind.COMMAND`)**: tracked when
+  `run_command` returns `Tool is running as a background task with task id: …`
+  (or via paired parent transcript `GENERIC` `RUNNING` launch rows), marking
+  `IsDaemon=true` commands with a `[daemon]` prefix. Reconciled by
+  `manage_task(Action="list")` (filtering to `toolName == "run_command"` and
+  dropping vanished tasks) and `manage_task(Action="status")` (`RUNNING`
+  refreshes the bound; non-`RUNNING` clears), cleared by
+  `manage_task(Action="kill")` and `Task id "…" finished` notices, refreshed by
+  `Background command is still running after …` progress notices, and bounded
+  by `background_command_ttl_seconds` (two hours for normal commands) or
+  `daemon_command_ttl_seconds` (one day for daemons).
+
+A foreground turn interrupt (`session/cancel`) cancels in-flight foreground
+tools without clearing already-backgrounded commands or sub-agents. Process
+retirement or restart clears all three collectors and hands their pending items
+to `take_lost_background()`. See [background work](../../docs/background-work.md).
 
 For an answered turn, the stall watchdog reads the live parent's
 `GetCascadeTrajectory` status. An IDLE parent with no live planner step can
@@ -306,6 +337,9 @@ transport retirement. This local read is outside ACP startup timing.
 | `max_idle_descendant_probes` | 8 | Caps fallback probes of historical IDLE summaries. Older IDLE children outside the window can go unconfirmed. RUNNING summaries and the last confirmed live descendant remain eligible within the wall-clock budget. |
 | `background_wait_probe_interval_seconds` | 2 s | Bounds reuse of planner and parked-work samples across wakeups. A confirmed timer can expire sooner. |
 | `max_schedule_timer_seconds` | 86400 s | Caps the wait declared by any one schedule so malformed durations cannot disable stall detection indefinitely. |
+| `subagent_silence_seconds` | 7200 s | Caps how long an active Antigravity sub-agent holds the session without a spawn, wake, `manage_subagents(Action="list")` confirmation, or parent callback (mirrors Codex's `CHILD_SILENCE_SECONDS`), preventing orphaned sub-agents from pinning a runtime forever. |
+| `background_command_ttl_seconds` | 7200 s | Caps how long a non-daemon background `run_command` task holds the session without a completion notice, still-running progress wakeup, or `manage_task` status/list confirmation. |
+| `daemon_command_ttl_seconds` | 86400 s | Caps how long an `IsDaemon=true` background `run_command` task holds the session without confirmation (matches the one-day bound for cron-like schedules so a crashed daemon whose exit notice was missed cannot pin a runtime indefinitely). |
 | `MAX_FRAME_BYTES` | 256 MiB | Allows multi-megabyte tool results and caps memory for an unterminated frame. |
 
 ## Native reasoning measurements

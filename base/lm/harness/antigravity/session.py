@@ -7,6 +7,8 @@ from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.antigravity.acp import content_text, prompt_blocks
+from base.lm.harness.antigravity.background import BackgroundState
+from base.lm.harness.antigravity.background.tracker import BackgroundTracker
 from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.foreground import (
     OpenPrompt,
@@ -25,7 +27,6 @@ from base.lm.harness.antigravity.mapping import (
 )
 from base.lm.harness.antigravity.reconciliation.opening import AgyOpening, SessionCleanup
 from base.lm.harness.antigravity.reconciliation.queue_files import agy_home, reconcile_acp_inputs
-from base.lm.harness.antigravity.schedules import Schedules
 from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.timing_refresh import TimingRefresh
 from base.lm.harness.antigravity.transcript.input_store import drop_input, log_prompt, settle_inputs
@@ -111,17 +112,25 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._recycle_when_idle = False
         self._retirement: asyncio.Task[None] | None = None
         self._retirement_error: Exception | None = None
-        self._background_changed = asyncio.Event()
         self._prompt_turn: PromptTurn | None = None
         self._projection: OutputProjection | None = None
         self._tools = ToolUpdates()
         self._idle_replies = IdleReplies(0, config.max_buffered_events)
         self._adopted: set[str] = set()
-        self._schedules = Schedules(
-            max_timer_seconds=config.max_schedule_timer_seconds,
-            reply_wait_seconds=config.background_reply_seconds,
-        )
         self._subagents = SubagentReader(self._home)
+        self._background = BackgroundTracker(
+            BackgroundState.configured(
+                max_timer_seconds=config.max_schedule_timer_seconds,
+                reply_wait_seconds=config.background_reply_seconds,
+                subagent_silence_seconds=config.subagent_silence_seconds,
+                command_ttl_seconds=config.background_command_ttl_seconds,
+                daemon_ttl_seconds=config.daemon_command_ttl_seconds,
+            ),
+            clock=clock,
+            persist=self._persist_background,
+            invalidate_wait=self._invalidate_background_wait,
+            child_label=lambda cid: self._subagents.child_label(self._session_id, cid),
+        )
         self._timing_refresh = TimingRefresh(
             clock, self._spawn, agent_id=self.agent_id, interval=timing_refresh_interval
         )
@@ -192,7 +201,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             if ticket.started_at is None:
                 self._apply(self._ledger.rejected(ticket.input_key, reason))
             ticket.interrupt_ready.set()
-        self._background_changed.set()
+        self._background.signal()
         transport = self._transport
         self._active = self._prompt_turn = self._transport = None
         try:
@@ -275,14 +284,13 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
 
     async def _await_background_reply(self) -> None:
         while not self._closed and self._prompt_turn is None:
-            self._background_changed.clear()
+            self._background.clear_wait()
             if self._transport is not None:
                 self._replay_idle()
-            now = self._clock.now().timestamp()
             draining = bool(self._projection and self._projection.has_undrained_native)
-            if not self._schedules.blocks_prompt(now, draining_echo=draining):
+            if not self._background.blocks_prompt(draining_echo=draining):
                 break
-            await self._background_changed.wait()
+            await self._background.wait()
             if self._transport_failed:
                 raise SessionClosedError("agy ACP session failed during timer wait")
         if self._closed:
@@ -341,9 +349,9 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         starts_turn: bool = False,
     ) -> None:
         if not starts_turn:
-            self._schedules = self._schedules.release_silence_floor(turn.ticket.turn_id)
+            self._background.release_silence_floor(turn.ticket.turn_id)
         request = transport.acp.next_request_id()
-        turn.prior_timers[entry.key] = self._schedules.timer_ids
+        turn.prior_timers[entry.key] = self._background.timer_ids
         turn.register_request(
             request, entry.key, accepted_input_watermark=entry.accepted_input_watermark
         )
@@ -420,10 +428,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._transport_failed = error is not None
         self._recycle_when_idle = False
         self._timing_refresh.cancel()
-        lost = self._schedules.pending_at(self._clock.now().timestamp())
-        self._schedules = self._schedules.cleared()
-        self._lose_background(lost)
-        self._background_changed.set()
+        self._lose_background(self._background.retire())
         self._tools.clear()
         self._subagents.defer_replies(self._projection if error is None else None, self._session_id)
         self._projection = None
@@ -537,28 +542,25 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         )
         for event in (begun, text, completed):
             self._emit(event)
-        before = self._schedules
-        self._schedules = before.reply_finished(
-            reply.notice.sender, reply.timer_prompt, now=self._clock.now().timestamp()
+        self._background.observe_notice(
+            reply.notice.sender,
+            reply.notice.prompt,
+            row_index=reply.notice_row,
+            timer_prompt=reply.timer_prompt,
         )
-        if self._schedules is not before:
-            self._schedule_changed()
 
     def _tool_update(self, turn: PromptTurn | None, update: dict[str, object]) -> None:
         for event in self._tools.update(update, turn.ticket.turn_id if turn else None):
             if isinstance(event, ToolUse) and turn is not None:
                 self._flush_text(turn)
             self._emit(event)
-            self._track_schedule(event)
+            self._background.observe_tool(event)
 
     def _flush_text(self, turn: PromptTurn) -> None:
         for event in turn.flush_text():
             self._emit(event)
             if isinstance(event, AssistantText):
-                self._invalidate_background_wait()
-                self._schedules = self._schedules.on_assistant_text(
-                    turn.ticket.turn_id, monotonic_now=self._monotonic()
-                )
+                self._background.on_assistant_text(turn.ticket.turn_id)
 
     def _replay_idle(self) -> None:
         if result := self._subagents.replay_idle(
@@ -567,8 +569,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             projection, replies, needed = result
             for reply in replies:
                 self._finish_background_reply(reply)
-            self._projection = projection if needed or self._schedules.has_detached else None
-            self._background_changed.set()
+            self._projection = projection if needed or self._background.has_detached else None
+            self._background.signal()
 
     def _handle_result(self, request: int, response: dict[str, object]) -> None:
         turn = self._prompt_turn
@@ -612,10 +614,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             return
         self._apply(self._ledger.in_context(key, turn.ticket.turn_id))
         self._adopted.discard(key)
-        self._invalidate_background_wait()
-        self._schedules = self._schedules.on_input(
+        self._background.on_input(
             turn.ticket.turn_id,
-            monotonic_now=self._monotonic(),
             prior_timers=turn.prior_timers.pop(key, frozenset[str]()),
         )
 
@@ -634,21 +634,17 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         if turn.interrupted:
             for result in self._tools.cancel(ticket.turn_id):
                 self._emit(result)
-                self._track_schedule(result)
+                self._background.observe_tool(result)
         self._emit(completion)
         if turn.interrupted:
             self._emit(InterruptConfirmed(ticket.turn_id, self.generation))
         self.request_timing_refresh()
-        now = self._clock.now().timestamp()
-        self._schedules = self._schedules.finish_turn(
-            ticket.turn_id, now=now, monotonic_now=self._monotonic(), cancelled=turn.interrupted
-        )
-        self._schedule_changed()
+        self._background.finish_turn(ticket.turn_id, cancelled=turn.interrupted)
         self._prompt_turn = None
         self._idle_replies = IdleReplies(len(rows), self.config.max_buffered_events)
         if self._projection is not None:
             turn.close_projection(self._projection, rows)
-        elif self._schedules.has_detached:
+        elif self._background.has_detached:
             self._projection = OutputProjection(len(rows))
         self._complete(ticket)
         turn.finished.set()
@@ -691,7 +687,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
     def _watch_output(self) -> str | None:
         projection, turn, mono = self._projection, self._prompt_turn, self._monotonic()
         now = self._clock.now().timestamp()
-        deadline = self._schedules.reply_deadline(now)
+        deadline = self._background.reply_deadline()
         if turn is None:
             self._replay_idle()
         elif projection is not None and (
@@ -701,9 +697,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             turn = self._prompt_turn
         if turn is not None and turn.stop_reason and mono >= turn.stop_deadline:
             return "agy ACP output attribution timed out"
-        self._schedules, expired = self._schedules.expire_replies(now)
-        if expired:
-            self._schedule_changed()
+        if expired := self._background.tick():
             self._recycle_when_idle = True
             logger.warning(
                 "Expired agy ACP timer keepalive without a verified reply",
@@ -732,39 +726,34 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self, turn: PromptTurn, rows: list[dict[str, object]] | None
     ) -> None:
         resolved = self._subagents.observe_parent(
-            turn, rows, self._session_id, self._emit, limit=self.config.max_buffered_events
+            turn,
+            rows,
+            self._session_id,
+            self._emit_parent_tool,
+            limit=self.config.max_buffered_events,
+            on_command=self._background.observe_launched_command,
         )
-        for _ in range(resolved):
-            self._schedules = self._schedules.on_wakeup(
-                turn.ticket.turn_id, monotonic_now=self._monotonic()
-            )
-            self._invalidate_background_wait()
+        for row_index, notice in resolved:
+            self._background.on_wakeup(turn.ticket.turn_id)
+            self._background.observe_notice(notice.sender, notice.prompt, row_index=row_index)
+
+    def _emit_parent_tool(self, event: BridgeEvent) -> None:
+        self._emit(event)
+        if isinstance(event, ToolUse | ToolResult):
+            self._background.observe_tool(event, include_schedules=False)
 
     def _track_schedule(self, event: ToolUse | ToolResult) -> None:
-        before = self._schedules
-        self._schedules = before.observe_tool(
-            event, now=self._clock.now().timestamp(), mono=self._monotonic()
-        )
-        if self._schedules is not before:
-            self._schedule_changed()
-
-    def _schedule_changed(self) -> None:
-        self._invalidate_background_wait()
-        self._persist_background(self._schedules.pending_at(self._clock.now().timestamp()))
-        self._background_changed.set()
+        self._background.observe_tool(event)
 
     def background_work(self) -> BackgroundWork:
-        if self._closed:
-            return BackgroundWork()
-        now = self._clock.now().timestamp()
-        return BackgroundWork(self._schedules.pending_at(now))
+        return BackgroundWork() if self._closed else BackgroundWork(self._background.pending())
 
     def _live_transport(self) -> AgyTransport | None:
         t = self._transport
         return t if t is not None and t.alive and self._session_id and not self._closed else None
 
     def silence_floor_monotonic(self, turn_ids: Collection[str]) -> float | None:
-        return None if self._closed else self._schedules.silence_floor_monotonic(turn_ids)
+        return None if self._closed else self._background.silence_floor_monotonic(turn_ids)
 
     def _invalidate_background_wait(self) -> None:
         if (transport := self._transport) is not None:
@@ -784,9 +773,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         return await confirm_background_wait(self._open_prompt, turn_ids, self._wait_until)
 
     def _wait_until(self, turn_id: str) -> float | None:
-        return self._schedules.confirmed_wait_until(
-            turn_id, now=self._clock.now().timestamp(), monotonic_now=self._monotonic()
-        )
+        return self._background.confirmed_wait_until(turn_id)
 
     def _open_prompt(self) -> OpenPrompt:
         return self._live_transport(), self._prompt_turn
