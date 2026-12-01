@@ -19,9 +19,12 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping, Sequence
+from dataclasses import asdict
 from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import Browser, BrowserContext, Page, Route
+
+from base.api_contracts.agent_contract import harness_capabilities
 
 # ── The stubbed Home page ──────────────────────────────────────────────
 # The deterministic page the shell-geometry suites drive: a fake EventSource
@@ -46,6 +49,7 @@ _AGENT = {
     "label": "layout-test",
     "machine": "test-host",
     "harness": "meiva",
+    "capabilities": asdict(harness_capabilities("meiva")),
     "supports_vision": True,
     "liveness_state": "unknown",
     "observation": {
