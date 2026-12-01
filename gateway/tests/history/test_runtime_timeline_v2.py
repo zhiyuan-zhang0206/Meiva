@@ -84,3 +84,54 @@ def test_old_schema_without_the_index_keeps_the_legacy_route(db_conn: psycopg.Co
             _ = db_conn.execute(
                 "INSERT INTO schema_migrations(name) VALUES (%s)", (RUNTIME_TIMELINE_INDEX,)
             )
+
+
+def test_rendered_overlay_omitted_for_lossless_v2_text_and_kept_for_metadata() -> None:
+    from base.agents.history.timeline_item import TimelineItem
+    from base.api_contracts.runtime_event import (
+        RuntimeBodyState,
+        RuntimeEventKind,
+        RuntimeEventV2,
+        RuntimeProvenance,
+        RuntimeTextBody,
+    )
+    from gateway.agents.history.runtime_timeline import needs_rendered_overlay
+
+    key = source_key(1, "src", "item", "reply")
+    plain_prompt = RuntimeEventV2(
+        schema_version=2,
+        agent_id=1,
+        seq="1",
+        epoch=0,
+        context_id="ctx",
+        kind=RuntimeEventKind.PROMPT,
+        source_key=key,
+        turn_id=None,
+        block_id=None,
+        provenance=RuntimeProvenance.NATIVE,
+        body_state=RuntimeBodyState.AVAILABLE,
+        body=RuntimeTextBody(text="System prompt"),
+    )
+    assert not needs_rendered_overlay(
+        plain_prompt,
+        TimelineItem(item_id="0.0", kind="system_prompt", payload="System prompt"),
+    )
+
+    plain_reply = plain_prompt.model_copy(
+        update={"kind": RuntimeEventKind.REPLY, "body": RuntimeTextBody(text="Hello")}
+    )
+    assert not needs_rendered_overlay(
+        plain_reply,
+        TimelineItem(item_id="1.0", kind="agent_chat", payload="Hello", user_facing=True),
+    )
+    assert needs_rendered_overlay(
+        plain_reply,
+        TimelineItem(item_id="1.0", kind="agent_chat", payload="Hello", user_facing=False),
+    )
+    reasoning = plain_prompt.model_copy(
+        update={"kind": RuntimeEventKind.REASONING, "body": RuntimeTextBody(text="Think")}
+    )
+    assert needs_rendered_overlay(
+        reasoning,
+        TimelineItem(item_id="1.0", kind="agent_reasoning", payload="Think", reasoning_ms=420),
+    )

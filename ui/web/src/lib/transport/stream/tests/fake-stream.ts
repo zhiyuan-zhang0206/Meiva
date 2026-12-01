@@ -61,7 +61,7 @@ class FakeLocks implements LockPort {
 
   request(name: string, options: LockOptions, callback: (lock: Lock | null) => Promise<void>): Promise<void> {
     if (this.failure !== null) return Promise.reject(this.failure);
-    if (name !== "meiva-ui-sse" || options.mode !== "exclusive") {
+    if ((name !== "meiva-ui-sse" && name !== "meiva-ui-sse-timeline-v2") || options.mode !== "exclusive") {
       return Promise.reject(new Error(`unexpected lock request ${name} ${String(options.mode)}`));
     }
     const signal = options.signal;

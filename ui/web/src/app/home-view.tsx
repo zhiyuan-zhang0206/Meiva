@@ -111,7 +111,7 @@ type TimelineViewState = Pick<
   | "error"
   | "isFetching"
   | "retryTimeline"
-> & Partial<Pick<UseTimelineResult, "cancelBackgroundOlderLoad" | "settlingIdle" | "snapshotRevision" | "readSnapshotRevision">>;
+> & Partial<Pick<UseTimelineResult, "liveCompact" | "cancelBackgroundOlderLoad" | "settlingIdle" | "snapshotRevision" | "readSnapshotRevision">>;
 
 // meiva:note
 // Every field is one source's value, read once by the route: a hook's result narrowed to what the
@@ -762,6 +762,7 @@ function HomeContent({
             localSendTarget={local.target?.agentId === activeId ? local.target : undefined}
             workingStartedAt={workingStartedAt}
             compactBuffer={compactBuffer}
+            liveCompact={timeline.liveCompact}
             threadKey={activeId != null ? String(activeId) : undefined}
             scrollMemoryKey={`${bfcacheId}:agent:${activeId ?? "unselected"}`}
             reloadRestore={reloadRestore}

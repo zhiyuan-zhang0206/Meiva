@@ -13,19 +13,54 @@ import {
   standingHeadNoteIds,
 } from "../fold";
 import { foldEvent } from "../fold/timeline";
-import type { BackendTimelineItem, ConnectionState, SystemEvent } from "../contracts/types";
+import type {
+  BackendTimelineItem,
+  CompactFinishedEvent,
+  CompactStartedEvent,
+  ConnectionState,
+  SystemEvent,
+} from "../contracts/types";
 import { findOldestTimelineCursor } from "./timeline-plan";
-
 
 export interface LiveCompact {
   compactId: string;
-
   startedAt: string | null;
   mode: "request" | "auto" | null;
-
   status: "success" | "failure" | "replaced" | null;
-
   finishedAt: string | null;
+}
+
+export function applyLiveCompactEvent(
+  current: LiveCompact | null,
+  ev: CompactStartedEvent | CompactFinishedEvent,
+): LiveCompact | null {
+  if (ev.role === "compact_started") {
+    return {
+      compactId: ev.compact_id,
+      startedAt: ev.started_at,
+      mode: ev.mode,
+      status: null,
+      finishedAt: null,
+    };
+  }
+  if (current !== null && current.compactId !== ev.compact_id) {
+    return current;
+  }
+  return {
+    compactId: ev.compact_id,
+    startedAt: current?.startedAt ?? null,
+    mode: current?.mode ?? null,
+    status: ev.status,
+    finishedAt: ev.finished_at,
+  };
+}
+
+export function retireLiveCompact(
+  live: LiveCompact | null,
+  items: readonly BackendTimelineItem[],
+): LiveCompact | null {
+  if (live === null) return live;
+  return items.some((it) => it.compact_id === live.compactId) ? null : live;
 }
 
 export interface TimelineState {
@@ -262,19 +297,6 @@ export function retainStandingContextOnTrim(
 }
 
 /**
- * Retire the live compact whose summary item just landed in `items` — the
- * item is the durable view the ticking block hands over to. Returns the same
- * reference while nothing matches, so per-field selectors stay quiet.
- */
-export function retireLiveCompact(
-  live: LiveCompact | null,
-  items: readonly BackendTimelineItem[],
-): LiveCompact | null {
-  if (live === null) return live;
-  return items.some((it) => it.compact_id === live.compactId) ? null : live;
-}
-
-/**
  * The per-event reducer shared by `processSseEvent` and
  * `processSseEventBatch` — one event, one state, one partial to merge
  * ({} = nothing changed). Pure: both entry points route through it, so the
@@ -293,35 +315,9 @@ export function applySseEvent(state: TimelineState, ev: SystemEvent, nowMs = 1):
   // ACTIVE thread (or agent_id=0 system signal): fold into the top-level
   // fields. This is the rendered thread, so its updates drive the UI.
   if (isEventForThread(ev, state.activeThreadId)) {
-    if (ev.role === "compact_started") {
-      // A new run supersedes any previous entry; the stale run's terminal,
-      // if it still arrives, is dropped by the compact_id pairing below.
-      return {
-        liveCompact: {
-          compactId: ev.compact_id,
-          startedAt: ev.started_at,
-          mode: ev.mode,
-          status: null,
-          finishedAt: null,
-        },
-      };
-    }
-    if (ev.role === "compact_finished") {
-      // Pair by compact_id — a terminal for a superseded run is stale and
-      // dropped. An entry-less terminal (start lost in an SSE gap) still
-      // records the outcome so the block can show it briefly.
-      if (state.liveCompact !== null && state.liveCompact.compactId !== ev.compact_id) {
-        return {};
-      }
-      return {
-        liveCompact: {
-          compactId: ev.compact_id,
-          startedAt: state.liveCompact?.startedAt ?? null,
-          mode: state.liveCompact?.mode ?? null,
-          status: ev.status,
-          finishedAt: ev.finished_at,
-        },
-      };
+    if (ev.role === "compact_started" || ev.role === "compact_finished") {
+      const next = applyLiveCompactEvent(state.liveCompact, ev);
+      return next === state.liveCompact ? {} : { liveCompact: next };
     }
     // Keep the visible content until the compact replacement arrives.
     if (ev.role === "compact_done") {

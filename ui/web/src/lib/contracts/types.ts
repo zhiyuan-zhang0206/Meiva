@@ -44,6 +44,7 @@ export {
   type RuntimeTimelineResponse,
   type TimelineSignal,
   type TimelineDraftEvent,
+  type TimelineDraftKind,
   type SystemEvent,
   type TimelineResponse,
   type TimelineSnapshotEvent,

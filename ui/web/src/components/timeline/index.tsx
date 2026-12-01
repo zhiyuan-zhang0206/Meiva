@@ -7,7 +7,7 @@ import type { BackendTimelineItem, Quote } from "@/lib/contracts/types";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { findOldestTimelineCursor, isReattachedTimelineContext, parseItemIdParts, standingHeadNoteIds } from "@/lib/timeline/timeline";
 import type { OlderLoadOrigin } from "@/lib/timeline/use-timeline";
-import { useTimelineStore } from "@/lib/timeline/timeline-store";
+import { useTimelineStore, type LiveCompact } from "@/lib/timeline/timeline-store";
 import type { CompactTransitionBuffer } from "@/lib/layout/compact-transition";
 import { BAR_CLEAR_TOP_PADDING_CLASS, FLEX_1, MIN_H_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
@@ -51,6 +51,7 @@ interface Props {
   workingStartedAt?: number;
   items: BackendTimelineItem[];
   compactBuffer?: CompactTransitionBuffer | null;
+  liveCompact?: LiveCompact | null;
   threadKey?: string;
   scrollMemoryKey?: string;
   reloadRestore?: ReloadRestoreConfig;
@@ -98,6 +99,7 @@ const DECIDED_NO_REVEAL: RevealDecision = { decided: true, itemId: null };
 export const TimelineView = memo(function TimelineView({
   items: canonicalItems,
   compactBuffer = null,
+  liveCompact,
   threadKey,
   scrollMemoryKey,
   reloadRestore = DEFAULT_RELOAD_RESTORE,
@@ -514,7 +516,7 @@ export const TimelineView = memo(function TimelineView({
               virtualRange={virtualRange}
               rowRange={rowRange}
             />
-            <CompactingBlock />
+            <CompactingBlock compact={liveCompact} />
             <div ref={endRef} />
           </div>
           <div ref={overlaySlackRef} data-timeline-overlay-slack aria-hidden="true" />

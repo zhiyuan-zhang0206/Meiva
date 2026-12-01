@@ -7,7 +7,7 @@ import { ScriptedAuth } from "./tests/scripted-auth";
 
 const UNION_DEBOUNCE_MS_FOR_TEST = 250;
 
-function tab(network: FakeNetwork, options: { merged?: SseChannel[]; solo?: boolean } = {}) {
+function tab(network: FakeNetwork, options: { merged?: SseChannel[]; solo?: boolean; timeline?: boolean } = {}) {
   const fake = new FakeTab({
     network,
     capability: options.solo ? "legacy" : "shared",
@@ -24,7 +24,12 @@ function tab(network: FakeNetwork, options: { merged?: SseChannel[]; solo?: bool
         invalidations.count += 1;
       },
     },
-    { base: "http://gateway.test", merged: new Set(options.merged ?? []), solo: options.solo ?? false },
+    {
+      base: "http://gateway.test",
+      merged: new Set(options.merged ?? []),
+      solo: options.solo ?? false,
+      timeline: options.timeline ?? false,
+    },
   );
   const listen = (ch: "system" | "systemAll", activeId: number | null = null) => {
     const onFrame = vi.fn<(raw: string) => void>();
@@ -305,6 +310,29 @@ describe("profile SSE transport", () => {
     expect(solo.sources).toHaveLength(2);
     expect(solo.sources[1].readyState).toBe(READY.CONNECTING);
     solo.transport.dispose();
+    await settle();
+  });
+
+  it("opens a systemAll-only timeline stream immediately with the active agent instead of agents=0", async () => {
+    const leader = tab(new FakeNetwork(), { merged: ["systemAll"], timeline: true });
+    const detail = leader.listen("systemAll", 7);
+    await settle();
+    expect(leader.sources).toHaveLength(1);
+    const first = new URL(leader.sources[0].url);
+    expect(first.pathname).toBe("/api/stream");
+    expect(first.searchParams.get("channels")).toBe("all");
+    expect(first.searchParams.get("agents")).toBe("7");
+    expect(first.searchParams.get("timeline")).toBe("2");
+
+    await vi.advanceTimersByTimeAsync(UNION_DEBOUNCE_MS_FOR_TEST);
+    expect(leader.sources).toHaveLength(1);
+
+    detail.unsubscribe();
+    const empty = leader.listen("systemAll", null);
+    await vi.advanceTimersByTimeAsync(UNION_DEBOUNCE_MS_FOR_TEST);
+    expect(leader.sources[0].readyState).toBe(READY.CLOSED);
+    expect(empty.onState).toHaveBeenLastCalledWith("closed");
+    leader.transport.dispose();
     await settle();
   });
 });

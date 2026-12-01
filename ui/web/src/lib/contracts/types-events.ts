@@ -226,12 +226,15 @@ export interface TimelineHeadEvent extends BaseEvent {
   readonly freshness: "fresh" | "stale";
 }
 
+export type TimelineDraftKind = "reply" | "reasoning" | "tool_call" | "tool_result";
+
 export interface TimelineDraftEvent extends BaseEvent {
   readonly role: "timeline_draft";
   readonly epoch: number;
   readonly context_id: string;
   readonly turn_id: string;
   readonly block_id: string | null;
+  readonly kind: TimelineDraftKind;
   readonly delta_seq: string;
   readonly op: "append" | "clear";
   readonly text: string;
