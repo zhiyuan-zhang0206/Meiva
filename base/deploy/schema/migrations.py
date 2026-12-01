@@ -83,7 +83,12 @@ from base.deploy.schema.forward_apply import (
     require_dependencies,
     verify_forward_contract,
 )
-from base.deploy.schema.forward_fence import raise_minimum, require_drained_writers
+from base.deploy.schema.forward_fence import (
+    DEFAULT_MAX_UNNAMED_ATTEMPTS,
+    DEFAULT_UNNAMED_RETRY_DELAY_S,
+    raise_minimum,
+    require_drained_writers,
+)
 from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS, ForwardMigration, forward_by_name
 from base.deploy.schema.migration_errors import CodeBehindSchema as CodeBehindSchema
 from base.deploy.schema.migration_errors import (
@@ -121,6 +126,7 @@ from base.deploy.schema.migration_layout import (
 from base.deploy.schema.migration_layout import (
     validate_migrations_at_ref as validate_migrations_at_ref,
 )
+from base.host.net.resilience import retry_sleep
 from base.log import logger
 from base.paths.home import home_checkout_error
 
@@ -497,6 +503,9 @@ def apply_forward_migration(
     require_fleet: Callable[[ForwardMigration], tuple[int, int]],
     pooler_clients: Callable[[], Iterable[tuple[str, str]]],
     manifest: tuple[ForwardMigration, ...] = FORWARD_MIGRATIONS,
+    max_unnamed_attempts: int = DEFAULT_MAX_UNNAMED_ATTEMPTS,
+    unnamed_retry_delay_s: float = DEFAULT_UNNAMED_RETRY_DELAY_S,
+    sleep: Callable[[float], None] = retry_sleep,
 ) -> None:
     """Run one explicit expand step on the direct, idle owner connection."""
     authority.require_forward_session(conn)
@@ -520,5 +529,12 @@ def apply_forward_migration(
             raise MigrationLayoutError(f"No tracked SQL for forward migration {name}")
         observed, target = require_fleet(marker)
         minimum = raise_minimum(conn, observed=observed, minimum=target)
-        require_drained_writers(conn, minimum=minimum, pooler_clients=pooler_clients())
+        require_drained_writers(
+            conn,
+            minimum=minimum,
+            pooler_clients=pooler_clients,
+            max_unnamed_attempts=max_unnamed_attempts,
+            unnamed_retry_delay_s=unnamed_retry_delay_s,
+            sleep=sleep,
+        )
         apply_forward_sql(conn, marker, path)

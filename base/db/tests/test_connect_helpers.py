@@ -11,6 +11,7 @@ from typing import Any, NoReturn
 
 import psycopg
 import pytest
+from psycopg import sql
 
 from base import db
 from base.config import settings
@@ -151,6 +152,7 @@ def test_a_stale_process_exits_before_accepting_the_minimum(
 class _Cursor:
     def __init__(self, conn: _FakeConn) -> None:
         self.conn = conn
+        self.description: tuple[object, ...] | None = ("60000", "app", conn.minimum)
 
     def __enter__(self) -> _Cursor:
         return self
@@ -158,25 +160,38 @@ class _Cursor:
     def __exit__(self, *_exc: object) -> None:
         return None
 
-    def execute(self, sql: str, params: tuple[str, ...] = ()) -> _Cursor:
-        self.conn.executed.append((sql, params))
+    def execute(self, query: Any, params: tuple[str, ...] = (), **kwargs: object) -> _Cursor:
+        rendered = query.as_string(None) if isinstance(query, sql.Composable) else query
+        self.conn.executed.append((rendered, params, kwargs))
         return self
 
+    def nextset(self) -> bool | None:
+        return None
+
     def fetchone(self) -> tuple[Any, ...] | None:
-        return ("60000", self.conn.executed[-1][1][0], self.conn.minimum)
+        return ("60000", self.conn.application_name, self.conn.minimum)
 
 
 class _FakeConn:
     """Records every statement with its parameters, and answers the combined read
     with `minimum`."""
 
-    def __init__(self, minimum: int) -> None:
+    def __init__(
+        self,
+        minimum: int,
+        *,
+        application_name: str = f"meiva:{_PROCESS}:v{_VERSION}",
+        autocommit: bool = True,
+    ) -> None:
         self.minimum = minimum
-        self.executed: list[tuple[str, tuple[str, ...]]] = []
+        self.application_name = application_name
+        self.autocommit = autocommit
+        self.executed: list[tuple[str, tuple[str, ...], dict[str, object]]] = []
         self.commits = 0
 
-    def execute(self, sql: str, params: tuple[str, ...] = (), **_kwargs: object) -> None:
-        self.executed.append((sql, params))
+    def execute(self, query: Any, params: tuple[str, ...] = (), **kwargs: object) -> None:
+        rendered = query.as_string(None) if isinstance(query, sql.Composable) else query
+        self.executed.append((rendered, params, kwargs))
 
     def cursor(self, **_kwargs: object) -> _Cursor:
         return _Cursor(self)
@@ -185,10 +200,29 @@ class _FakeConn:
         self.commits += 1
 
 
+def _expected_restore_sql(
+    budget: str,
+    application_name: str,
+    *,
+    with_minimum: bool,
+    wrap_transaction: bool = True,
+) -> str:
+    quoted = sql.Literal(application_name).as_string(None)
+    select = (
+        f"SELECT set_config('statement_timeout', '60000', false), "
+        f"set_config('application_name', {quoted}, false)"
+    )
+    if with_minimum:
+        select = f"{select}, {gate.MINIMUM_CODE_VERSION_SQL}"
+    if wrap_transaction:
+        return f"BEGIN; {budget}; {select}; COMMIT;"
+    return f"{budget}; {select}"
+
+
 def test_the_restore_reads_the_minimum_on_every_borrow(
     process_gate: gate.ProcessDbGate,
 ) -> None:
-    """The floor read uses the existing two-statement restore."""
+    """The floor read and session scrub share one simple-protocol round trip."""
     conn = _FakeConn(minimum=0)
     restore: Any = pooled_session.restore_pooled_session
 
@@ -196,18 +230,30 @@ def test_the_restore_reads_the_minimum_on_every_borrow(
     restore(conn, gate=process_gate)
     restore(conn, gate=process_gate)
 
-    name = (process_gate.application_name(),)
     budget, _ms = pooled_session.restore_budget_statement()
-    combined = pooled_session.PG_POOLED_RESTORE_WITH_MIN_SQL
+    expected = _expected_restore_sql(budget, process_gate.application_name(), with_minimum=True)
     assert conn.executed == [
-        (budget, ()),
-        (combined, name),
-        (budget, ()),
-        (combined, name),
-        (budget, ()),
-        (combined, name),
+        (expected, (), {"prepare": False}),
+        (expected, (), {"prepare": False}),
+        (expected, (), {"prepare": False}),
     ]
     assert conn.commits == 3
+
+
+def test_non_autocommit_restore_omits_nested_begin_commit(
+    process_gate: gate.ProcessDbGate,
+) -> None:
+    conn = _FakeConn(minimum=0, autocommit=False)
+    restore: Any = pooled_session.restore_pooled_session
+
+    restore(conn, gate=process_gate)
+
+    budget, _ms = pooled_session.restore_budget_statement()
+    expected = _expected_restore_sql(
+        budget, process_gate.application_name(), with_minimum=True, wrap_transaction=False
+    )
+    assert conn.executed == [(expected, (), {"prepare": False})]
+    assert conn.commits == 1
 
 
 class _AsyncCursor(_Cursor):
@@ -217,17 +263,23 @@ class _AsyncCursor(_Cursor):
     async def __aexit__(self, *_exc: object) -> None:
         return None
 
-    async def execute(self, sql: str, params: tuple[str, ...] = ()) -> _AsyncCursor:  # pyright: ignore[reportIncompatibleMethodOverride]
-        self.conn.executed.append((sql, params))
+    async def execute(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, query: Any, params: tuple[str, ...] = (), **kwargs: object
+    ) -> _AsyncCursor:
+        rendered = query.as_string(None) if isinstance(query, sql.Composable) else query
+        self.conn.executed.append((rendered, params, kwargs))
         return self
 
     async def fetchone(self) -> tuple[Any, ...] | None:  # pyright: ignore[reportIncompatibleMethodOverride]
-        return ("60000", self.conn.executed[-1][1][0], self.conn.minimum)
+        return ("60000", self.conn.application_name, self.conn.minimum)
 
 
 class _FakeAsyncConn(_FakeConn):
-    async def execute(self, sql: str, params: tuple[str, ...] = (), **_kwargs: object) -> None:  # pyright: ignore[reportIncompatibleMethodOverride]
-        self.executed.append((sql, params))
+    async def execute(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, query: Any, params: tuple[str, ...] = (), **kwargs: object
+    ) -> None:
+        rendered = query.as_string(None) if isinstance(query, sql.Composable) else query
+        self.executed.append((rendered, params, kwargs))
 
     def cursor(self, **_kwargs: object) -> _AsyncCursor:  # pyright: ignore[reportIncompatibleMethodOverride]
         return _AsyncCursor(self)
@@ -246,16 +298,12 @@ async def test_the_async_restore_follows_the_same_schedule(
     await restore(conn, gate=process_gate)
     await restore(conn, gate=process_gate)
 
-    name = (process_gate.application_name(),)
     budget, _ms = pooled_session.restore_budget_statement()
-    combined = pooled_session.PG_POOLED_RESTORE_WITH_MIN_SQL
+    expected = _expected_restore_sql(budget, process_gate.application_name(), with_minimum=True)
     assert conn.executed == [
-        (budget, ()),
-        (combined, name),
-        (budget, ()),
-        (combined, name),
-        (budget, ()),
-        (combined, name),
+        (expected, (), {"prepare": False}),
+        (expected, (), {"prepare": False}),
+        (expected, (), {"prepare": False}),
     ]
 
 
@@ -272,8 +320,24 @@ def test_an_exempt_process_keeps_the_plain_restore(monkeypatch: pytest.MonkeyPat
     restore(conn, gate=process_gate)
 
     budget, _ms = pooled_session.restore_budget_statement()
-    _reset, plain = pooled_session.PG_POOLED_BASELINE_RESTORE_SQL
-    assert conn.executed == [(budget, ()), (plain, ("meiva:cli",))]
+    expected = _expected_restore_sql(budget, "meiva:cli", with_minimum=False)
+    assert conn.executed == [(expected, (), {"prepare": False})]
+
+
+def test_restore_safely_quotes_application_name_literal() -> None:
+    process_gate = gate.ProcessDbGate(
+        process="odd'name",
+        version=lambda: _VERSION,
+        end_process=hard_exit,
+    )
+    conn = _FakeConn(minimum=0, application_name=process_gate.application_name())
+    restore: Any = pooled_session.restore_pooled_session
+
+    restore(conn, gate=process_gate)
+
+    budget, _ms = pooled_session.restore_budget_statement()
+    expected = _expected_restore_sql(budget, f"meiva:odd'name:v{_VERSION}", with_minimum=True)
+    assert conn.executed == [(expected, (), {"prepare": False})]
 
 
 # ── real Postgres ────────────────────────────────────────────────────────────
@@ -363,6 +427,64 @@ async def test_the_async_restore_reads_the_stored_minimum(
         cur = await aconn.execute("SHOW statement_timeout")
         row = await cur.fetchone()
         assert row is not None and row[0] == "1min"
+        cur = await aconn.execute("SHOW application_name")
+        app_row = await cur.fetchone()
+        assert app_row is not None and app_row[0] == f"meiva:{_PROCESS}:v{_VERSION}"
+    assert _gated_process == []
+
+
+def test_sync_autocommit_restore_scrubs_and_reads_minimum_in_one_batch(
+    process_gate: gate.ProcessDbGate,
+    stored_minimum: int,
+    _gated_process: list[int],
+) -> None:
+    from psycopg.pq import TransactionStatus
+
+    _set_minimum(_VERSION)
+    with psycopg.connect(settings.data_plane.db_url, autocommit=True) as conn:
+        conn.execute("SET search_path = nowhere")
+        conn.execute("SET statement_timeout = 0")
+        conn.execute("SET application_name = ''")
+        pooled_session.restore_pooled_session(conn, gate=process_gate)
+        assert conn.info.transaction_status == TransactionStatus.IDLE
+        assert conn.execute("SHOW statement_timeout").fetchone() == ("1min",)
+        assert conn.execute("SHOW transaction_timeout").fetchone() == ("0",)
+        assert conn.execute("SHOW application_name").fetchone() == (
+            f"meiva:{_PROCESS}:v{_VERSION}",
+        )
+        search_path = conn.execute("SHOW search_path").fetchone()
+        assert search_path is not None and search_path[0] != "nowhere"
+    assert _gated_process == []
+
+
+async def test_async_autocommit_restore_scrubs_and_reads_minimum_in_one_batch(
+    process_gate: gate.ProcessDbGate,
+    stored_minimum: int,
+    _gated_process: list[int],
+) -> None:
+    from psycopg.pq import TransactionStatus
+    from psycopg.rows import DictRow, dict_row
+
+    _set_minimum(_VERSION)
+    async with await psycopg.AsyncConnection[DictRow].connect(
+        settings.data_plane.db_url, autocommit=True, row_factory=dict_row
+    ) as aconn:
+        await aconn.execute("SET search_path = nowhere")
+        await aconn.execute("SET statement_timeout = 0")
+        await aconn.execute("SET application_name = ''")
+        await pooled_session.restore_pooled_session_async(aconn, gate=process_gate)
+        assert aconn.info.transaction_status == TransactionStatus.IDLE
+        assert await (await aconn.execute("SHOW statement_timeout")).fetchone() == {
+            "statement_timeout": "1min"
+        }
+        assert await (await aconn.execute("SHOW transaction_timeout")).fetchone() == {
+            "transaction_timeout": "0"
+        }
+        assert await (await aconn.execute("SHOW application_name")).fetchone() == {
+            "application_name": f"meiva:{_PROCESS}:v{_VERSION}"
+        }
+        search_path = await (await aconn.execute("SHOW search_path")).fetchone()
+        assert search_path is not None and search_path["search_path"] != "nowhere"
     assert _gated_process == []
 
 
