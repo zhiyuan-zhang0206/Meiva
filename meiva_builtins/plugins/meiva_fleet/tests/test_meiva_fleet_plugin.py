@@ -24,7 +24,6 @@ from meiva.tests.fixtures.pin_agent import pin_agent
 from meiva_builtins.plugins.meiva_fleet.tests.registry_support import (
     fleet_registry,
     installed_fleet_surface,
-    set_fleet_configuration,
 )
 
 ENVIRON = dict(os.environ)
@@ -56,7 +55,7 @@ def test_plugin_registers_prompt_section(load_activity_plugin: None):
     )
     assert "meiva.agents.send_message" in prompt
     assert "send the result to the agent who delegated it" in prompt
-    assert "GitHub Issues" in prompt
+    assert "without courtesy ACKs" in prompt
 
 
 def test_prompt_assigns_shared_milestone_reporting(load_activity_plugin: None):
@@ -100,7 +99,7 @@ def test_enabled_fleet_preserves_parallel_work_policy(load_activity_plugin: None
         home=meiva_home(),
         environ=ENVIRON,
     )
-    assert "Workflow selection belongs to `meiva-workflow`" in prompt
+    assert "Use `meiva-workflow` to choose how to work" in prompt
     assert prompt.count("Proactively parallelize independent work.") == 1
     assert "Do not let a separate piece of work queue behind your current one" in prompt
     assert "spawn a fresh agent with a written brief when it does not." in prompt
@@ -130,120 +129,7 @@ def test_fleet_does_not_duplicate_core_lifecycle(load_activity_plugin: None):
     assert "# Efficient long-running operation" not in section
     assert prompt.count("# Efficient long-running operation") == 1
     assert "send the result to the agent who delegated it" in section
-    assert "operating contract" in section
-
-
-def test_peer_communication_survives_human_guidance_toggle(
-    load_activity_plugin: None,
-    monkeypatch: pytest.MonkeyPatch,
-):
-
-    set_fleet_configuration(reduce_context_switch=False)
-    prompt = build_system_prompt(
-        fleet_registry(),
-        _fleet_slices(),
-        agent_id=1,
-        catalog=build_model_catalog(home=meiva_home()),
-        home=meiva_home(),
-        environ=ENVIRON,
-    )
-    assert prompt.count("## Agent-to-agent communication") == 1
-    assert "## Reduce context switch for the human" not in prompt
-    assert "explicit reporting agreements still apply" in prompt
-    assert "protocol receipt ACKs" not in prompt
-    assert "Periodic checking does not imply periodic broadcasting" in prompt
-    assert "without courtesy ACKs" in prompt
-
-
-def test_prompt_section_preserves_questions_until_answered_or_closed(load_activity_plugin: None):
-    from meiva_builtins.plugins.meiva_fleet.agent_runtime import fleet_self_section
-
-    section = fleet_self_section(_fleet_slices(), catalog=build_model_catalog(home=meiva_home()))
-    assert "Questions persist until the user answers or explicitly closes them" in section
-    assert "Text questions have one answer field" in section
-    assert "choices keep an optional Note" in section
-    assert "dismiss_notice" not in section
-
-
-def test_prompt_section_queue_delivery_mandate(load_activity_plugin: None):
-    from meiva_builtins.plugins.meiva_fleet.agent_runtime import fleet_self_section
-
-    section = fleet_self_section(_fleet_slices(), catalog=build_model_catalog(home=meiva_home()))
-    assert "Deliver qualifying information through the configured protocol" in section
-    assert "Ask for decisions with `meiva.ui.ask`" in section
-    assert "numbered notice" not in section
-    assert "User-only decisions reach the user directly" in section
-    assert "reduce-context-switch" not in section
-
-
-def test_prompt_section_reduce_context_switch_gating(
-    load_activity_plugin: None, monkeypatch: pytest.MonkeyPatch
-):
-    from meiva_builtins.plugins.meiva_fleet.agent_runtime import (
-        reduce_context_switch_section,
-    )
-
-    set_fleet_configuration(reduce_context_switch=True)
-    assert "Queue, never push" in reduce_context_switch_section(
-        _fleet_slices(), catalog=build_model_catalog(home=meiva_home())
-    )
-
-    set_fleet_configuration(reduce_context_switch=False)
-    assert (
-        reduce_context_switch_section(
-            _fleet_slices(), catalog=build_model_catalog(home=meiva_home())
-        )
-        == ""
-    )
-
-
-def test_prompt_section_reduce_context_switch_content(
-    load_activity_plugin: None, monkeypatch: pytest.MonkeyPatch
-):
-    from meiva_builtins.plugins.meiva_fleet.agent_runtime import (
-        reduce_context_switch_section,
-    )
-
-    set_fleet_configuration(reduce_context_switch=True)
-    section = reduce_context_switch_section(
-        _fleet_slices(), catalog=build_model_catalog(home=meiva_home())
-    )
-
-    assert "Queue, never push" in section
-    assert "irreversible risk in motion" in section
-    assert "lack of an answer does not justify escalation" in section
-    assert "Preserve each pending question" in section
-    assert "One notice per agent, updated in place" not in section
-    assert "reporting cadence, aggregation" in section
-    assert "Milestones, not motion" not in section
-    assert "reduce-context-switch-for-human" in section
-    assert "explicit request to be woken" in section
-
-
-def test_reduce_context_switch_reaches_the_prompt(
-    load_activity_plugin: None, monkeypatch: pytest.MonkeyPatch
-):
-
-    section = "## Reduce context switch for the human"
-    set_fleet_configuration(reduce_context_switch=True)
-    assert section in build_system_prompt(
-        fleet_registry(),
-        _fleet_slices(),
-        agent_id=1,
-        catalog=build_model_catalog(home=meiva_home()),
-        home=meiva_home(),
-        environ=ENVIRON,
-    )
-
-    set_fleet_configuration(reduce_context_switch=False)
-    assert section not in build_system_prompt(
-        fleet_registry(),
-        _fleet_slices(),
-        agent_id=1,
-        catalog=build_model_catalog(home=meiva_home()),
-        home=meiva_home(),
-        environ=ENVIRON,
-    )
+    assert "`meiva-fleet` for coordination" in section
 
 
 def test_fleet_operating_contract_is_loaded_on_demand(load_activity_plugin: None):
@@ -255,7 +141,7 @@ def test_fleet_operating_contract_is_loaded_on_demand(load_activity_plugin: None
     skill_directory = Path(agent_runtime.__file__).parent / "skills" / "meiva-fleet"
     skill = (skill_directory / "SKILL.md").read_text()
     contract = (skill_directory / "reference" / "operating-contract.md").read_text()
-    assert "load `meiva-fleet` and its applicable operating contract" in section
+    assert "Load `meiva-fleet` for coordination" in section
     assert "reference/operating-contract.md" in skill
     for obligation in (
         "When you accept delegated work",

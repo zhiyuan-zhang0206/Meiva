@@ -55,7 +55,7 @@ def coding_tools_section(slices: AgentSlices, *, catalog: ModelCatalog) -> str:
         "- Before calling a change done, run the narrowest check that proves it (the "
         "failing test, the exact command), then widen to nearby cases — don't claim "
         "success from reading the diff alone.\n"
-        "- `execute_code` has a hard timeout (default 300s); keep it to short, quick "
+        "- `execute_code` has a hard timeout; keep it to short, quick "
         "work. Run anything long-running (e.g. `time.sleep`, large downloads, long "
         "polling) in an `meiva.shell.sessions` persistent shell instead."
     )

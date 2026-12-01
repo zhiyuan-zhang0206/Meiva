@@ -46,13 +46,12 @@ python <skill-dir>/scripts/agent_usage.py \
   --usd-limit 1 --notify-agent 123 --notify-agent 456 --poll-seconds 30
 ```
 
-Run polling inside a watcher with an explicit lifetime timeout. Each poll
+Run polling via `meiva.shell.run_background` with an explicit TTL. Each poll
 re-discovers descendants. The script sends one reminder per recipient when
-recorded usage reaches a threshold, then exits. A failed send fails visibly;
-a partial delivery may need the agent to retry only the remaining recipients.
+recorded usage reaches a threshold, then exits. A failed send fails visibly.
+A partial delivery may need a retry for the remaining recipients.
 Normal peer messages wake idle recipients, so select recipients
-intentionally. Watchers are not automatically restarted; keep their session
-identity and recovery notes when the work needs continuity.
+intentionally. Keep the background command identity and recovery notes when the work needs continuity.
 
 Treat the reminder like a context-compaction warning: reassess, preserve useful
 results, finish a safe unit, prepare a handoff, or request a revised budget.

@@ -73,6 +73,8 @@ def needs_stop_probe(args_in: Sequence[str]) -> bool:
 # meiva:note
 # Whether a CLI invocation with `args_in` opts out of the gateway config fetch.
 def uses_lite_config(args_in: Sequence[str], *, unit_stopped: bool) -> bool:
+    if tuple(args_in[:2]) == ("harness", "status"):
+        return True
     if not args_in or args_in[0] not in LITE_VERBS:
         return False
     return args_in[0] != "stop" or "--force" in args_in or unit_stopped

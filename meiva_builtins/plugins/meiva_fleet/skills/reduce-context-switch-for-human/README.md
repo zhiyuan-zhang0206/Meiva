@@ -18,7 +18,7 @@ reading or ignoring an entry never grants authorization.
 
 ## Push Posture: Only Push for Truly Urgent Matters
 
-Out-of-band pushes are only allowed for truly urgent matters: irreversible risk en route / entirely blocked on user / user explicitly asked to be woken. Other qualifying results stay in the queue; routine internal results stay in records. Since 2026-09-20 the core rules are a **platform default**: the system prompt carries them to every agent (section gated by the Fleet image field `reduce_context_switch`, default on) — the switch gates the guidance; push timing itself stays the agent's judgment, not framework enforcement. push = deliver to where the human actually is, channel chosen by agent — the skill determines *when*, not *how*.
+Out-of-band pushes are only allowed for truly urgent matters: irreversible risk en route / entirely blocked on user / user explicitly asked to be woken. Other qualifying results stay in the queue; routine internal results stay in records. Since 2026-09-20 the core rules are a **platform default**: the system prompt carries them to every agent under `When to surface to the user`. The agent applies that guidance when choosing when to interrupt. push = deliver to where the human actually is, channel chosen by agent — the skill determines *when*, not *how*.
 
 ## Key Dependencies
 

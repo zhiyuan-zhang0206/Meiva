@@ -69,9 +69,9 @@ Each agent can have a **label** (`meiva.self.set_label`) — a
 human-readable role/name that persists once set; it is also stated in the
 agent's own agent-ID context note at each window establishment.
 
-SDK reference: `meiva.agents` (`spawn` / `restart` / `interrupt` / `hide` / `unhide` /
-`send_message` / `list_agents` / `list_machines` / `get_neighbors` /
-`get_ancestors` / `commands` / `get_last_message`).
+SDK reference: `meiva.agents` (`spawn` / `send_message` / `interrupt` /
+`get_status` / `get_last_message` / `list_agents` / `get_neighbors` /
+`get_ancestors`). Run `meiva cluster machines` to find agent runners.
 
 ## Switching Harnesses & Handoff Process
 

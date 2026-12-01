@@ -325,34 +325,31 @@ def test_inject_skips_fetch_on_fresh_snapshot(home: Path) -> None:
     assert env["MEIVA_GATEWAY_HEALTH_URL"] == f"{gateway.url}/api/health"
 
 
-def _fleet_projection(*, legacy: bool = False) -> str:
-    fleet: dict[str, object] = {"reduce_context_switch": False}
-    if legacy:
-        fleet["task_escalate_n"] = 3
+def _plugin_projection(*, legacy: bool = False) -> str:
+    retired = {"retired_setting": False} if legacy else {}
     return json.dumps(
         {
-            "meiva_fleet": fleet,
-            "lm_typesafe": {"local_endpoint": "", "local_models": {}},
+            "lm_typesafe": {"local_endpoint": "", "local_models": {}, **retired},
             "meiva_usage": {"collectors": []},
         }
     )
 
 
-def test_rejects_a_fleet_projection_with_retired_fields_before_writing(home: Path) -> None:
+def test_rejects_a_plugin_projection_with_retired_fields_before_writing(home: Path) -> None:
     from base.host.env.registry import PLUGIN_CLUSTER_CONFIG_ENV
 
     with (
-        serve_json({PLUGIN_CLUSTER_CONFIG_ENV: _fleet_projection(legacy=True)}) as gateway,
+        serve_json({PLUGIN_CLUSTER_CONFIG_ENV: _plugin_projection(legacy=True)}) as gateway,
         pytest.raises(bootstrap.BootstrapFetchError, match="invalid bootstrap configuration"),
     ):
         _resolve({"MEIVA_GATEWAY_URL": gateway.url}, home)
     assert not bootstrap.snapshot_path(home).exists()
 
 
-def test_recovers_immediately_from_a_fresh_v4_with_the_old_fleet_projection(home: Path) -> None:
+def test_recovers_immediately_from_a_fresh_v4_with_the_old_plugin_projection(home: Path) -> None:
     from base.host.env.registry import PLUGIN_CLUSTER_CONFIG_ENV
 
-    payload = {PLUGIN_CLUSTER_CONFIG_ENV: _fleet_projection()}
+    payload = {PLUGIN_CLUSTER_CONFIG_ENV: _plugin_projection()}
     with serve_json(payload) as gateway:
         _write_snapshot(
             home,
@@ -360,7 +357,7 @@ def test_recovers_immediately_from_a_fresh_v4_with_the_old_fleet_projection(home
             age_s=1.0,
             version=4,
             values={
-                PLUGIN_CLUSTER_CONFIG_ENV: _fleet_projection(legacy=True),
+                PLUGIN_CLUSTER_CONFIG_ENV: _plugin_projection(legacy=True),
             },
         )
         assert _resolve({"MEIVA_GATEWAY_URL": gateway.url}, home) == payload

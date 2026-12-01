@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
-from base.api_contracts.status import MachineStatus
+from base.api_contracts.status import AgentMachineRow, MachineStatus
 from base.cluster.machine import (
     GatewayAccess,
     GatewayApiBaseMissing,
@@ -118,7 +118,7 @@ class _ResumeAnswer(BaseModel):
 # POSTs /api/cluster/machines/{name}/pause on the gateway, which drains (reassigns
 # in_progress tasks of the machine's agents to the drain owner #405, with a note on each),
 # terminates every live agent on the machine and sets the pause latch. From then on the
-# machine is hidden from the roster / cluster panel / `meiva.agents.list_machines()`, is not
+# machine is hidden from the roster / cluster panel / `meiva cluster machines`, is not
 # probed (no offline signal), is skipped by cluster fan-outs and refuses spawns, so the
 # cluster shows only its active members. The registration row (URL/role) is preserved for
 # resume. Exit 1 when the gateway reports no such machine or refuses (own gateway).
@@ -166,6 +166,25 @@ def cmd_cluster_resume(name: str, *, access: GatewayAccess) -> int:
     resp.raise_for_status()
     for line in resume_lines(name, resumed=_ResumeAnswer.model_validate_json(resp.content).resumed):
         print(line)
+    return 0
+
+
+def cmd_cluster_machines(*, access: GatewayAccess) -> int:
+    try:
+        url = f"{gateway_api_base(access.gateway_url)}/api/cluster/machines"
+        response = dial_get(
+            url, timeout=_STATUS_READ_TIMEOUT_S, headers=gateway_auth_headers(access)
+        )
+        response.raise_for_status()
+        machines = TypeAdapter(list[AgentMachineRow]).validate_json(response.content, strict=True)
+    except (GatewayApiBaseMissing, httpx.HTTPError, ValueError) as exc:
+        print(f"cluster machines: {exc}", file=sys.stderr)
+        return 1
+    for machine in machines:
+        state = "live" if machine.live else "offline"
+        staging = " (staging)" if machine.is_staging else ""
+        description = f"  {machine.description}" if machine.description else ""
+        print(f"{machine.name}{staging}  [{state}]{description}")
     return 0
 
 

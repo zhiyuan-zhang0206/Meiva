@@ -53,9 +53,7 @@ _READS = frozenset(
         "get_last_message",
         "get_neighbors",
         "get_status",
-        "harness_availability",
         "list_agents",
-        "list_machines",
         "list_open_pages",
     }
 )

@@ -463,42 +463,6 @@ class AgentPromptSettings(EnvSettings):
         },
     )
 
-    prompt_cross_machine_delegation_enabled: bool | None = Field(
-        title="Include cross-machine delegation guidance",
-        default=None,
-        alias="MEIVA_SYSTEM_PROMPT_CROSS_MACHINE_DELEGATION",
-        description=(
-            "Inject a one-sentence cross-machine delegation hint: when working "
-            "across different machines, consider spawning an agent on the "
-            "target machine so it can use that machine's resources directly. "
-            "Unset resolves the per-model default (shared floor: on)."
-        ),
-        json_schema_extra={
-            "restart_required": "agent",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    prompt_file_driven_work_enabled: bool | None = Field(
-        title="Include file-driven workflow guidance",
-        default=None,
-        alias="MEIVA_SYSTEM_PROMPT_FILE_DRIVEN_WORK",
-        description=(
-            "Inject a 'File-driven workflow for complex tasks' section: write "
-            "intermediate results to files instead of holding everything in context; "
-            "use worktrees for isolation; hand off to peers via handoff files. "
-            "Unset resolves the per-model default (shared floor: on)."
-        ),
-        json_schema_extra={
-            "restart_required": "agent",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
     prompt_temporal_awareness_enabled: bool | None = Field(
         title="Include guidance on time-sensitive facts",
         default=None,

@@ -481,7 +481,7 @@ def lookup(db: Database, name: str) -> str:
     if row is None:
         raise MachineNotRegistered(
             f"no machine named {name!r} (it has not registered itself yet, or the name is "
-            f"misspelled); see meiva.agents.list_machines() for the valid names."
+            f"misspelled); see meiva cluster machines for the valid names."
         )
     if row.gateway_url is None:
         raise MachineGatewayUrlMissing(
@@ -505,7 +505,7 @@ def lookup_role(db: Database, name: str) -> list[str]:
     if row is None:
         raise MachineNotRegistered(
             f"no machine named {name!r} (it has not registered itself yet, or the name is "
-            f"misspelled); see meiva.agents.list_machines() for the valid names."
+            f"misspelled); see meiva cluster machines for the valid names."
         )
     return list(row.role)
 
@@ -647,7 +647,7 @@ def pause(db: Database, name: str, reason: str | None = None) -> bool:
     `list_agent_runners()` drops the row, so the heartbeat liveness pass does
     not probe it (no offline alert — an expected absence is not an incident)
     and the rollout fan-out skips it; the roster / cluster panel /
-    `meiva.agents.list_machines()` hide it; spawns targeting it are refused.
+    `meiva cluster machines` hide it; spawns targeting it are refused.
 
     The row itself is never deleted: `gateway_url` / `role` / `description`
     are the registration info `resume` needs, and a paused machine that comes
@@ -722,7 +722,7 @@ def is_paused(db: Database, name: str) -> bool:
     if row is None:
         raise MachineNotRegistered(
             f"no machine named {name!r} (it has not registered itself yet, or the name is "
-            f"misspelled); see meiva.agents.list_machines() for the valid names."
+            f"misspelled); see meiva cluster machines for the valid names."
         )
     return row.paused
 

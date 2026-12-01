@@ -19,7 +19,7 @@ A harness no launcher can start is refused rather than recorded: `spawn` raises
 `harness_not_launchable` (HTTP 400) and creates no agent,
 and the detail names the harnesses that can start a session. A fork of a row born
 on such a harness is refused the same way, because a fork keeps its source's
-harness. `harness_availability()` answers a different question — whether *this
+harness. `meiva harness status` answers a different question — whether *this
 machine* is set up to run a harness — and a harness can be launchable by the
 release while unavailable here.
 
@@ -48,8 +48,8 @@ fails with `fork_harness_mismatch`. A fork can switch harness after creation.
 
 ## Checking what this machine can run
 
-`harness_availability() → list[HarnessAvailability]` returns one row per harness
-for the machine the caller runs on:
+`meiva harness status` reports local harness availability, binary paths, login evidence,
+and model and reasoning-effort options.
 
 - `harness`: which harness the row describes.
 - `status`: `available` (installed, signed in, and live model options read),
@@ -61,10 +61,8 @@ for the machine the caller runs on:
   PATH resolved, which is the symlink itself when there is one, not its target),
   and whether PATH led to it. `on_path=false` means only a conventional install
   directory held it, so a process started with a trimmed PATH may not find it.
-- `models` and `default_model`: live `ProbedHarnessModel` entries (`id`,
-  `reasoning_effort_options`, `reasoning_effort_default`) and the CLI's default
-  model when `status="available"` on an external harness (empty for `meiva`,
-  which uses the shared model catalog).
+- Model names and reasoning-effort options are shown for available external harnesses.
+  The built-in runtime uses the shared model catalog.
 
 The check asks the CLI for its login state under a bounded timeout and falls back
 to the stored credential when the CLI cannot answer: it starts no session and

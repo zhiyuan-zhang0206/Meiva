@@ -12,8 +12,7 @@ Batch cheap units together to avoid paying for one peer per tiny item. Respect
 agreed scope and exclusions. A peer brief must contain the relevant context and
 explicit result contract; each peer can select its own applicable skills.
 
-When USD observation is needed, use `meiva-being-a-long-running-agent`'s existing
-usage script with the chosen agent IDs, birth lineage, and time window. Include
+When USD observation is needed, use the [agent usage script](usage.md) with the chosen agent IDs, birth lineage, and time window. Include
 all participating peers and probes in the agreed budget. Record the observation
 scope and cutoff; missing or in-flight costs are not zero. Budget reminders ask
 agents to make decisions; they do not kill peers or grant more spending.

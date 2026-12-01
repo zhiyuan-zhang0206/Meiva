@@ -29,7 +29,7 @@ peer directly. Workers end their turns after completing the agreed handoff.
 The one-shot orchestrator template and larger research/sweep demos remain
 illustrations, not resumable defaults. Read references for the current gap.
 
-USD accounting uses the existing long-running-agent usage script and explicit
+USD accounting uses the [agent usage script](references/usage.md) and explicit
 IDs, birth lineage, and windows. Reminders ask for decisions; preserve handoffs
 and pause state before more dispatch rather than hard-killing peers. Resume
 conditions and scope survive late results and script re-entry.

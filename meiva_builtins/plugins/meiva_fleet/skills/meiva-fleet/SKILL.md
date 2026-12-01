@@ -68,8 +68,8 @@ or decisions reach the user directly. Having no delegator chooses a direct route
 only for information that passes that test; completion and standing responsibilities
 do not create an independent reason to publish. Keep other results in working records.
 For communication with the user, follow `reduce-context-switch-for-human`.
-For mechanical monitoring and waiting, use `meiva-being-a-long-running-agent`
-and `meiva.help(meiva.schedules)`; bounded background waits and schedules follow the same fleet contract.
+Use Python scripts in `meiva.schedules` for recurring checks and
+`meiva.shell.run_background` for one-off commands.
 
 ## Two Dials: Effort and Autonomy
 
@@ -93,8 +93,7 @@ Authorization widens what you may do on your own; it does not remove the rails. 
 - **Don't touch prod** — no deploys, no prod data-plane writes, no rollout.
 - **Spend only what was authorized** — the budget in the approval is a ceiling, not a target.
 
-Load `meiva-being-a-long-running-agent` for
-its agent usage script: choose IDs, a time window, and spawn/fork birth lineage,
+Use the agent usage script in `meiva-dynamic-workflow`: choose IDs, a time window, and spawn/fork birth lineage,
 then notify the peers responsible for the work when the agreed threshold is
 reached. The receiving agent decides how to converge, finish a safe unit,
 preserve results, prepare a handoff, or ask for a revised budget.

@@ -12,7 +12,6 @@ Agents move between working and idle. Report results and end the turn when work 
 - `spawn(prompt=None, fork_from=None, machine=None, config_overlay=None, label=None, display_to_user=False) → int` — start a new agent, returns agent ID, non-blocking. `prompt` is the first message (should be self-contained); `fork_from` copies the parent agent's conversation state as of the call — a fork taken while that agent is inside a tool call carries the call without its result, and the new agent sees it as already interrupted rather than still running; `machine` defaults to self. `config_overlay` carries per-agent config fields; keys it does not name follow the cluster default. Its `harness` key selects the initial runtime loop ([Harness](harness.md)), the same key `restart` uses to switch it. `config_overlay={"eval_isolation": true}` starts an eval-isolated agent; `eval_network_allowlist` can explicitly retain `web` or `understand`, while `mcps` and `ui` have no allowlist. Identity-class config you do NOT name (model, reasoning effort, skill set, prompt shaping) is resolved from the cluster default at spawn and frozen onto the new agent for its life — a later default change never re-brains it. `label` sets the new agent's role name, which peers and the fleet view show. Use `display_to_user=True` to show a new agent in the sidebar.
 - `interrupt(agent_id, message) → InterruptResult` — interrupt the agent's running turn and tell it why: it is told its turn was interrupted by you, then receives the required `message` as a chat from you. Returns
   `interrupted` when a turn was running or `not_running` when there was none (the message is delivered either way). Use it to make an agent that is busy in a long command read your message now; background work is not stopped.
-- `compact(agent_id)` — queue a compaction of the agent's history for its next turn; returns once the request is durable.
 
 ### Visibility
 
@@ -27,8 +26,6 @@ Agents move between working and idle. Report results and end the turn when work 
 ### Discovery
 - `list_agents(*, display_to_user=None, query="", before_id=None, limit=100) → AgentDirectoryPage` — read one newest-first page, at most 200 rows; search by label substring or exact ID. `display_to_user=True` returns visible agents, `False` returns hidden agents, and `None` returns both. Continue with `next_cursor` and the same filters; no implicit traversal.
 - `get_status(agent_id) → AgentStatus` — current status read directly by ID, independent of directory pages.
-- `list_machines() → list[Machine]` — list all machines and their alive status.
-- `harness_availability() → list[HarnessAvailability]` — which harnesses this machine can run ([Harness](harness.md)).
 - `get_neighbors(agent_id, depth=1, limit=20) → list[Neighbor]` — related agents ranked by connection strength. Connections are established on spawn, fork and messaging and decay over time.
 - `get_ancestors(agent_id) → list[Neighbor]` — the spawn/fork chain ABOVE an agent (who spawned whom), nearest ancestor first; `depth` = hops up. Message ties never form ancestors; a user-spawned agent returns [].
 

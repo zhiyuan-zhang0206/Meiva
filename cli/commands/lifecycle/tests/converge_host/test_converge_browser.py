@@ -232,18 +232,18 @@ def test_step_registered_agent_runner_only() -> None:
 
 
 def test_plugin_config_images_converge_on_a_pure_gateway(ctx: ConvergeCtx) -> None:
-    image = ctx.meiva_home / "configs" / "meiva_fleet" / "config.json"
+    image = ctx.meiva_home / "configs" / "lm_typesafe" / "config.json"
     image.parent.mkdir(parents=True)
-    image.write_text('{"reduce_context_switch": false, "task_maintenance_enabled": false}')
+    image.write_text('{"local_endpoint": "", "local_models": {}, "retired_setting": false}')
     step = next(s for s in cv.CONVERGE_STEPS if s.name == "plugin config images")
     cv.run_converge(replace(ctx, roles=frozenset({"gateway"})), (step,), prod_install=False)
-    assert json.loads(image.read_text()) == {"reduce_context_switch": False}
+    assert json.loads(image.read_text()) == {"local_endpoint": "", "local_models": {}}
 
 
 def test_plugin_image_reconcile_failure_blocks_a_pure_gateway(ctx: ConvergeCtx) -> None:
-    image = ctx.meiva_home / "configs" / "meiva_fleet" / "config.json"
+    image = ctx.meiva_home / "configs" / "lm_typesafe" / "config.json"
     image.parent.mkdir(parents=True)
     image.write_text("not JSON")
     step = next(s for s in cv.CONVERGE_STEPS if s.name == "plugin config images")
-    with pytest.raises(RuntimeError, match=r"plugin config images: .*meiva_fleet"):
+    with pytest.raises(RuntimeError, match=r"plugin config images: .*lm_typesafe"):
         cv.run_converge(replace(ctx, roles=frozenset({"gateway"})), (step,), prod_install=False)

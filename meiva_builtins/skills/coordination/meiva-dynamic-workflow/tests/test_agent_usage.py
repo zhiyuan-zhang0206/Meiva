@@ -22,7 +22,7 @@ from meiva.tests.fixtures.gateway_wire import gateway_stub as gateway_stub
 from meiva.tests.fixtures.gateway_wire import wire as wire
 from meiva.tests.fixtures.pin_agent import pin_agent
 
-_SCRIPTS = "meiva_builtins.skills.coordination.meiva-being-a-long-running-agent.scripts"
+_SCRIPTS = "meiva_builtins.skills.coordination.meiva-dynamic-workflow.scripts"
 usage = importlib.import_module(f"{_SCRIPTS}.agent_usage")
 budget = importlib.import_module(f"{_SCRIPTS}.usage_budget")
 _CALLER = 42

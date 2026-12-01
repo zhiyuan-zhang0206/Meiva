@@ -27,11 +27,8 @@ prompt.
 Check live harness availability and supported models on the host before
 spawning:
 
-```python
-import meiva
-
-for row in meiva.agents.harness_availability():
-    print(row.harness, row.status, row.binary, row.on_path, row.models, "|", row.reason)
+```sh
+meiva harness status
 ```
 
 Spawn a fresh agent on `codex`, `claude_code`, or `antigravity` with the
@@ -145,7 +142,7 @@ instructions they receive.
 
 - The spawn picker prints one word — `unavailable` — for three different probe
   states (`available`, `unavailable`, `unknown`). When a harness is greyed out
-  or `meiva.agents.harness_availability()` reports a problem, follow
+  or `meiva harness status` reports a problem, follow
   [why a harness shows unavailable](references/harness-availability.md) for the
   probe order, per-CLI login checks, and macOS Keychain / credential-file false
   alarms.

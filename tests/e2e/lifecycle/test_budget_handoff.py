@@ -34,7 +34,7 @@ from tests.fixtures.gateway_config import post_spawn
 
 _OBSERVER = (
     Path(__file__).resolve().parents[3]
-    / "meiva_builtins/skills/coordination/meiva-being-a-long-running-agent/scripts/agent_usage.py"
+    / "meiva_builtins/skills/coordination/meiva-dynamic-workflow/scripts/agent_usage.py"
 )
 
 

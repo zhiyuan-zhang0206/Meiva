@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from base.agents.birth.harness import LAUNCHABLE_HARNESSES
 from base.api_contracts.contracts import MACHINE_ENDPOINTS_PATH
-from base.api_contracts.status import MachineStatus
+from base.api_contracts.status import AgentMachineRow, MachineStatus
 from base.cluster import machines
 from base.db.transaction import write_transaction
 from gateway.cluster.admin_events_plan import (
@@ -36,7 +36,7 @@ from gateway.cluster.harness_probe import (
 from gateway.cluster.harness_rows import availability_rows
 from gateway.cluster.ops_dispatch import dispatch_op
 from gateway.cluster.roster import snapshots
-from gateway.cluster.schemas import AgentMachineRow, HarnessAvailability, MachineDeleteResponse
+from gateway.cluster.schemas import HarnessAvailability, MachineDeleteResponse
 from gateway.cluster.status import RosterEnv, gather_cluster_status, read_local_facts, roster_env
 from gateway.events import loki_rows
 from gateway.events.schemas import AgentEventRow, AgentEventsResponse

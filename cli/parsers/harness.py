@@ -38,10 +38,23 @@ def _h_harness_verify_sessions(args: argparse.Namespace) -> int:
     return cmd_harness_verify_sessions(home=runtime_of(args).home)
 
 
+def _h_harness_status(args: argparse.Namespace) -> int:
+    from base.agents.birth.harness import probe_local_harnesses
+    from cli.commands.harness import cmd_harness_status
+    from cli.database.runtime import runtime_of
+
+    runtime = runtime_of(args)
+    return cmd_harness_status(
+        probe_local_harnesses(
+            home=runtime.session.user_home, now=runtime.clock.now(), environ=runtime.host.environ
+        )
+    )
+
+
 def add_harness_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     harness_p = sub.add_parser(
         "harness",
-        help="[local] run Python inside a provider harness attachment",
+        help="[local] inspect provider harnesses or use a harness attachment",
     )
     harness_sub = harness_p.add_subparsers(dest="harness_cmd", required=True)
 
@@ -77,3 +90,8 @@ def add_harness_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser])
         help="fail while a session record of this home is in a layout the code cannot read",
     )
     verify_p.set_defaults(func=_h_harness_verify_sessions)
+
+    status_p = harness_sub.add_parser(
+        "status", help="probe local harness installations, login and model availability"
+    )
+    status_p.set_defaults(func=_h_harness_status)

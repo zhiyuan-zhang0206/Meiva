@@ -14,8 +14,4 @@ Core `meiva.ui.ask` delivers questions and keeps them open until the user answer
 See [agent messaging](neighbors/agent_messaging.md), [agent lifecycle](spawn.md),
 [questions](questions.md), and the [Fleet skill](../skills/meiva-fleet/SKILL.md).
 
-## Configuration
-
-`FleetConfig.reduce_context_switch` controls the additional guidance for reaching the user.
-The gateway owns the cluster setting and delivers it in the bootstrap snapshot. A new agent
-turn reads the setting from its bound Fleet configuration.
+The core conversation prompt owns the guidance for reaching the user.
