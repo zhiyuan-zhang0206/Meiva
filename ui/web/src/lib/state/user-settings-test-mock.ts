@@ -43,10 +43,11 @@ export function useUserSettings(): {
   settings: Record<string, unknown>;
   setSetting: (key: string, value: unknown) => void;
   isLoading: boolean;
+  isPending: boolean;
 } {
   const settings = useSyncExternalStore(subscribe, snapshot, snapshot);
   const setSetting = useCallback((key: string, value: unknown) => setMockSetting(key, value), []);
-  return { settings, setSetting, isLoading: loading };
+  return { settings, setSetting, isLoading: loading, isPending: false };
 }
 
 export function useDebouncedSetting<T>(

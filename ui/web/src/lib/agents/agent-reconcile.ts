@@ -43,137 +43,10 @@ const QUEUE_MS = 0;
  *  uses for the same purpose. */
 const RETRY_MS = 200;
 
-export type SnapshotReadKind = "timeline" | "pending";
-
-interface SnapshotReadEntry {
-  started: number;
-  completed: number;
-  lastDataCount: number;
-  expectedDataCount: number;
-}
-
-interface SnapshotReadTracker {
-  entries: Map<string, SnapshotReadEntry>;
-  listeners: Set<() => void>;
-}
-
-const snapshotReadTrackers = new WeakMap<QueryClient, SnapshotReadTracker>();
-
-function trackerFor(client: QueryClient): SnapshotReadTracker {
-  let tracker = snapshotReadTrackers.get(client);
-  if (tracker === undefined) {
-    tracker = { entries: new Map(), listeners: new Set() };
-    snapshotReadTrackers.set(client, tracker);
-  }
-  return tracker;
-}
-
-function readEntryKey(kind: SnapshotReadKind, agentId: number): string {
-  return `${kind}:${agentId}`;
-}
-
-function entryFor(client: QueryClient, kind: SnapshotReadKind, agentId: number): SnapshotReadEntry {
-  const tracker = trackerFor(client);
-  const key = readEntryKey(kind, agentId);
-  let entry = tracker.entries.get(key);
-  if (entry === undefined) {
-    entry = { started: 0, completed: 0, lastDataCount: 0, expectedDataCount: 0 };
-    tracker.entries.set(key, entry);
-  }
-  return entry;
-}
-
-function notifyTracker(client: QueryClient): void {
-  for (const listener of trackerFor(client).listeners) listener();
-}
-
-function syncPendingCacheCount(client: QueryClient, agentId: number): boolean {
-  const entry = entryFor(client, "pending", agentId);
-  const count = client.getQueryState(["pending", agentId])?.dataUpdateCount ?? 0;
-  if (count <= entry.lastDataCount) return false;
-  entry.lastDataCount = count;
-  if (count !== entry.expectedDataCount) {
-    entry.started += 1;
-    entry.completed = Math.max(entry.completed, entry.started);
-    return true;
-  }
-  return false;
-}
-
-export function beginSnapshotRead(client: QueryClient, kind: SnapshotReadKind, agentId: number): number {
-  if (kind === "pending") syncPendingCacheCount(client, agentId);
-  const entry = entryFor(client, kind, agentId);
-  entry.started += 1;
-  return entry.started;
-}
-
-export function completeSnapshotRead(
-  client: QueryClient,
-  kind: SnapshotReadKind,
-  agentId: number,
-  seq: number,
-  expectCacheWrite = false,
-): void {
-  const entry = entryFor(client, kind, agentId);
-  const prev = entry.completed;
-  if (expectCacheWrite && kind === "pending") {
-    const count = client.getQueryState(["pending", agentId])?.dataUpdateCount ?? 0;
-    entry.expectedDataCount = count + 1;
-  }
-  entry.completed = Math.max(prev, seq);
-  if (entry.completed !== prev) notifyTracker(client);
-}
-
-export function completeExternalSnapshotRead(client: QueryClient, kind: SnapshotReadKind, agentId: number): void {
-  const entry = entryFor(client, kind, agentId);
-  entry.started += 1;
-  entry.completed = Math.max(entry.completed, entry.started);
-  notifyTracker(client);
-}
-
-export function readSnapshotWatermark(client: QueryClient, kind: SnapshotReadKind, agentId: number): number {
-  if (kind === "pending") syncPendingCacheCount(client, agentId);
-  const entry = entryFor(client, kind, agentId);
-  return Math.max(entry.started, entry.completed);
-}
-
-export function readCompletedSnapshotRevision(client: QueryClient, kind: SnapshotReadKind, agentId: number): number {
-  return entryFor(client, kind, agentId).completed;
-}
-
-export function useSnapshotReadRevision(kind: SnapshotReadKind, agentId: number | null): number {
-  const client = useQueryClient();
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => {
-      const tracker = trackerFor(client);
-      tracker.listeners.add(onStoreChange);
-      const unsubCache = kind === "pending"
-        ? client.getQueryCache().subscribe((event) => {
-            const key: unknown = event.query.queryKey;
-            if (!Array.isArray(key) || key[0] !== "pending" || typeof key[1] !== "number") return;
-            const advanced = syncPendingCacheCount(client, key[1]);
-            if (advanced && key[1] === agentId) onStoreChange();
-          })
-        : undefined;
-      return () => {
-        tracker.listeners.delete(onStoreChange);
-        unsubCache?.();
-      };
-    },
-    [agentId, client, kind],
-  );
-  const getSnapshot = useCallback(
-    () => (agentId === null ? 0 : readCompletedSnapshotRevision(client, kind, agentId)),
-    [agentId, client, kind],
-  );
-  return useSyncExternalStore(subscribe, getSnapshot, () => 0);
-}
-
 interface Reconcile {
   /** Conversation readers attached for this agent. */
   subscribers: number;
   readRevision: number;
-  timelineSeq: number;
   running: boolean;
   /** A request arrived during a run — another read is owed afterwards. */
   dirty: boolean;
@@ -186,7 +59,6 @@ export interface AgentReconcile {
   watch: (listener: () => void) => () => void;
   isRefreshing(agentId: number | null): boolean;
   readRevision(agentId: number | null): number;
-  readTimelineSeq(agentId: number | null): number;
   /** Attach one conversation reader for `agentId`; returns its detach.
    *  Detaching the last reader abandons in-flight and queued work. */
   subscribe(agentId: number): () => void;
@@ -235,8 +107,6 @@ export function createAgentReconcile(client: QueryClient, api: Pick<Api, "getCon
     const controller = new AbortController();
     entry.controller = controller;
     publish();
-    const timelineSeq = beginSnapshotRead(client, "timeline", agentId);
-    const pendingSeq = beginSnapshotRead(client, "pending", agentId);
     // Baselines for the ordering guard: any data identity that replaces these
     // while the read is in flight is newer than its snapshot (identity, not a
     // timestamp — two writes inside one millisecond must not conflate).
@@ -261,13 +131,11 @@ export function createAgentReconcile(client: QueryClient, api: Pick<Api, "getCon
       }
       if (includeTimeline && !runtimeRoute()) client.setQueryData(["timeline", agentId], snapshot.timeline);
       client.setQueryData(["token-usage", agentId], snapshot.token_usage);
-      completeSnapshotRead(client, "pending", agentId, pendingSeq, true);
       client.setQueryData(["pending", agentId], snapshot.pending);
       // meiva:note
       // Acceptance is observable even when structural sharing keeps the data
       // object unchanged. Aborted or superseded reads never reach this handoff.
       // meiva:link ui/web/src/docs/frontend-state/timeline-cache.md
-      entry.timelineSeq = timelineSeq;
       entry.readRevision = ++readRevision;
     } catch {
       if (controller.signal.aborted) return; // ownership was lost; nothing to repair
@@ -288,7 +156,6 @@ export function createAgentReconcile(client: QueryClient, api: Pick<Api, "getCon
   return {
     watch(listener) { watchers.add(listener); return () => { watchers.delete(listener); }; },
     readRevision(agentId) { return agentId === null ? 0 : entries.get(agentId)?.readRevision ?? 0; },
-    readTimelineSeq(agentId) { return agentId === null ? 0 : entries.get(agentId)?.timelineSeq ?? 0; },
     isRefreshing(agentId) {
       const entry = agentId === null ? undefined : entries.get(agentId);
       return !!entry && (entry.timer !== null || entry.controller !== null);
@@ -296,7 +163,7 @@ export function createAgentReconcile(client: QueryClient, api: Pick<Api, "getCon
     subscribe(agentId: number): () => void {
       let entry = entries.get(agentId);
       if (entry === undefined) {
-        entry = { subscribers: 0, readRevision: 0, timelineSeq: 0, running: false, dirty: false, timer: null, controller: null };
+        entry = { subscribers: 0, readRevision: 0, running: false, dirty: false, timer: null, controller: null };
         entries.set(agentId, entry);
       }
       entry.subscribers += 1;
@@ -364,7 +231,6 @@ export function useAgentReconcile(agentId: number | null): {
   abortReconcile: () => void;
   isReconciling: boolean;
   readRevision: number;
-  reconcileTimelineSeq: number;
 } {
   const api = useApi();
   const client = useQueryClient();
@@ -372,9 +238,7 @@ export function useAgentReconcile(agentId: number | null): {
   const coordinator = coordinatorFor(client, api);
   const refreshing = useCallback(() => coordinator.isRefreshing(agentId), [coordinator, agentId]);
   const acceptedRevision = useCallback(() => coordinator.readRevision(agentId), [coordinator, agentId]);
-  const acceptedTimelineSeq = useCallback(() => coordinator.readTimelineSeq(agentId), [coordinator, agentId]);
   const readRevision = useSyncExternalStore(coordinator.watch, acceptedRevision, () => 0);
-  const reconcileTimelineSeq = useSyncExternalStore(coordinator.watch, acceptedTimelineSeq, () => 0);
   const isReconciling = useSyncExternalStore(coordinator.watch, refreshing, () => false);
 
   useEffect(() => {
@@ -392,5 +256,5 @@ export function useAgentReconcile(agentId: number | null): {
     coordinator.abort(agentId);
   }, [coordinator, agentId]);
 
-  return { requestReconcile, abortReconcile, isReconciling, readRevision, reconcileTimelineSeq };
+  return { requestReconcile, abortReconcile, isReconciling, readRevision };
 }

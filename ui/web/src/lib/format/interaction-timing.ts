@@ -20,10 +20,8 @@ export function markMessageSent(agentId: number, sentAtMs: number): void {
   state.pendingMessageSentAt.set(agentId, sentAtMs);
 }
 
-export function clearMessageSent(agentId: number, expectedSentAt?: number): void {
-  if (expectedSentAt === undefined || state.pendingMessageSentAt.get(agentId) === expectedSentAt) {
-    state.pendingMessageSentAt.delete(agentId);
-  }
+export function clearMessageSent(agentId: number): void {
+  state.pendingMessageSentAt.delete(agentId);
 }
 
 export function noteTurnStart(agentId: number, turnStartMs: number): void {

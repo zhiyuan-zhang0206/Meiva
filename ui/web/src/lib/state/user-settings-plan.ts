@@ -16,7 +16,7 @@ export function mergeUserSettings(
   return merged;
 }
 
-export function withOptimisticSetting(
+export function withConfirmedSetting(
   old: Record<string, unknown> | undefined,
   key: string,
   value: unknown,

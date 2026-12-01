@@ -245,7 +245,6 @@ export function useRuntimeTimeline(agentId: number | null): UseTimelineResult {
     items: view.items, compactBuffer: view.compactBuffer, liveCompact: view.liveCompact,
     streamingCode: view.streamingCode, connectionState,
     turnActive: view.working, awaitingPickup: false, settlingIdle: false, runtimeCoordinates: true,
-    snapshotRevision: 0, readSnapshotRevision: () => 0,
     sourceReady: ready, isLoading: !ready && error === null, isRefetching: false,
     error, isFetching: !ready && error === null, loadingNewer: false, retryTimeline,
     hasMoreOlder: view.hasMoreOlder, loadingOlder, readerLoadingOlder: loadingOlder,

@@ -11,12 +11,7 @@ import { realNetwork, startGateway, type GatewayReply, type TestGateway } from "
 import { gatewayRig, httpRig, noUpload, type HttpRig } from "../transport/tests/api/api-provider";
 import { UncancellableFetch } from "../transport/tests/api/api-provider";
 import { systemKeySource } from "../transport/system-transport";
-import {
-  completeSnapshotRead,
-  createAgentReconcile,
-  readCompletedSnapshotRevision,
-  readSnapshotWatermark,
-} from "./agent-reconcile";
+import { createAgentReconcile } from "./agent-reconcile";
 import type { ConversationSnapshotResponse, PendingInbound } from "../contracts/types";
 
 function deferred<T>() {
@@ -255,48 +250,5 @@ describe("reconcile activity for the latest-messages indicator", () => {
     expect(reconcile.isRefreshing(42)).toBe(false);
     expect(reconcile.readRevision(42)).toBe(0);
     if (mode === "abort") detach();
-  });
-
-  it("holds in-flight conversation-snapshot reads below watermarks captured mid-flight and isolates threads", async () => {
-    const first = deferred<GatewayReply>();
-    const second = deferred<GatewayReply>();
-    queuedAnswers = [first.promise];
-    const detach42 = reconcile.subscribe(42);
-
-    reconcile.request(42);
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.waitFor(() => expect(reads).toHaveLength(1));
-
-    const tlMark = readSnapshotWatermark(client, "timeline", 42);
-    const pendingMark = readSnapshotWatermark(client, "pending", 42);
-
-    first.resolve(resolves(snapshot("stale")));
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.waitFor(() => expect(reconcile.readRevision(42)).toBe(1));
-    completeSnapshotRead(client, "timeline", 42, reconcile.readTimelineSeq(42), false);
-
-    expect(readCompletedSnapshotRevision(client, "timeline", 42)).toBeLessThanOrEqual(tlMark);
-    expect(readCompletedSnapshotRevision(client, "pending", 42)).toBeLessThanOrEqual(pendingMark);
-
-    const detach99 = reconcile.subscribe(99);
-    defaultAnswer = resolves(snapshot("other"));
-    for (let i = 0; i < 4; i++) {
-      reconcile.request(99);
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.waitFor(() => expect(reconcile.isRefreshing(99)).toBe(false));
-    }
-    detach99();
-
-    queuedAnswers = [second.promise];
-    reconcile.request(42);
-    await vi.advanceTimersByTimeAsync(0);
-    second.resolve(resolves(snapshot("new")));
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.waitFor(() => expect(reconcile.isRefreshing(42)).toBe(false));
-    completeSnapshotRead(client, "timeline", 42, reconcile.readTimelineSeq(42), false);
-
-    expect(readCompletedSnapshotRevision(client, "timeline", 42)).toBeGreaterThan(tlMark);
-    expect(readCompletedSnapshotRevision(client, "pending", 42)).toBeGreaterThan(pendingMark);
-    detach42();
   });
 });

@@ -104,6 +104,9 @@ describe("DisplaySettingsPage", () => {
   });
 
   it("persists the clock format under display.clock_format", async () => {
+    transport.putSetting.mockResolvedValue({
+      key: "display.clock_format", value: "12h", updated_at: "2026-10-19T00:00:00Z",
+    });
     transport.getSettings
       .mockResolvedValueOnce({ settings: [] })
       .mockResolvedValue({

@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { Quote } from "@/lib/contracts/types";
@@ -67,6 +68,7 @@ export function useComposerUploads({
   onDeliveringBatchChange?: (batch: DeliveredUploadStatus | null) => void;
   onUploadError?: (msg: string) => void;
 }) {
+  const queryClient = useQueryClient();
   const [attachments, setAttachments] = useState<StagedAttachment[]>([]);
   const attachmentsRef = useRef<StagedAttachment[]>(attachments);
   useEffect(() => {
@@ -250,6 +252,8 @@ export function useComposerUploads({
           clearActiveUploadBatch(session, agentId);
           setActiveBatchId(null);
           setActiveBatchStatus(null);
+          void queryClient.invalidateQueries({ queryKey: ["pending", agentId] });
+          void queryClient.invalidateQueries({ queryKey: ["timeline", agentId] });
           return;
         }
         setActiveBatchStatus(status);
@@ -270,7 +274,7 @@ export function useComposerUploads({
       controller.abort();
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [agentId, activeBatchId, activeBatchStatus?.state, client, session]);
+  }, [agentId, activeBatchId, activeBatchStatus?.state, client, queryClient, session]);
 
   const removeAttachment = useCallback(
     (key: string) => {
