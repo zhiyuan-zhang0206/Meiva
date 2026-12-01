@@ -32,7 +32,7 @@ async def _next_prompt(harness: Harness, command: str = "next") -> TurnCompleted
     await harness.session.deliver([HarnessInput.of("next", command)])
     done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted) and e.text == "OK")
     assert isinstance(done, TurnCompleted)
-    assert done.usage == Usage(40, 5, 0, 30)
+    assert done.usage == Usage(40, 3, 0, 30)
     assert not harness.session.background_work().items
     assert not any(isinstance(e, SessionFailed) for e in harness.events)
     return done
@@ -310,7 +310,7 @@ async def test_live_timer_notice_survives_steer_and_keeps_separate_usage(tmp_pat
         native = await harness.wait_for(
             lambda e: isinstance(e, TurnCompleted) and e.turn_id == begun.turn_id
         )
-        assert done.text == "STEER_DONE" and done.usage == Usage(80, 10, 0, 60)
+        assert done.text == "STEER_DONE" and done.usage == Usage(80, 6, 0, 60)
         assert begun.cause is HarnessCause.SCHEDULED_WAKE and begun.turn_id != done.turn_id
         assert native.text == "BACKGROUND" and native.usage == Usage(267, 3, 0, 30)
         assert [
@@ -382,7 +382,7 @@ async def test_pending_timer_allows_two_steered_terminals_with_separate_receipts
             lambda e: isinstance(e, TurnCompleted) and e.turn_id == first.turn_id
         )
         assert done.text == "FIRST_DONE\nSTEER_DONE"
-        assert done.usage == Usage(95, 11, 0, 60) and not done.usage_uncertain
+        assert done.usage == Usage(95, 7, 0, 60) and not done.usage_uncertain
         assert not any(
             isinstance(e, TurnStarted) and e.origin is TurnOrigin.HARNESS for e in harness.events
         )

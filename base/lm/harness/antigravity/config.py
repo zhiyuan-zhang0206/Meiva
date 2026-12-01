@@ -12,11 +12,9 @@ from base.lm.harness.antigravity.schedules import (
 )
 
 # meiva:note
-# The full model id from `agy models`, never an alias or a display name: the CLI
-# resolves an unknown id to its own default, so a short name would silently move
-# the bridge onto another model after an upgrade.
+# Use the full model id from `agy models` for ACP session configuration.
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
-DEFAULT_MODEL = "gemini-4-argon-high"
+DEFAULT_MODEL = "gemini-4-neon-high"
 MINIMUM_ACP_VERSION = (1, 5, 14)
 
 
