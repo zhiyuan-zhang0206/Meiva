@@ -524,25 +524,31 @@ describe("InspectorPanel", () => {
 
     const clusterLink = within(section!).getByText("cluster-watchdog").closest("a");
     expect(clusterLink?.getAttribute("href")).toBe("/control/schedules?schedule=11");
+    expect(clusterLink?.querySelector(".agent-title-working")?.textContent).toBe("cluster-watchdog");
     expect(within(clusterLink!).getByTestId("schedule-scope-cluster").textContent).toBe("Cluster");
-    expect(within(clusterLink!).getByText("Running")).toBeTruthy();
+    const clusterStatus = within(clusterLink!).getByText("Running");
+    expect(clusterStatus.className).toContain("text-muted-foreground");
     expect(clusterLink?.getAttribute("title")).toContain("cron */5 * * * *");
     expect(clusterLink?.getAttribute("title")).toContain("gateway");
 
     const errorLink = within(section!).getByText("broken-sync").closest("a");
     expect(errorLink?.getAttribute("href")).toBe("/control/schedules?schedule=12");
+    expect(errorLink?.querySelector(".agent-title-working")).toBeNull();
     expect(within(errorLink!).queryByTestId("schedule-scope-cluster")).toBeNull();
-    expect(within(errorLink!).getByTestId("schedule-dot-error")).toBeTruthy();
-    expect(within(errorLink!).getByText("Error")).toBeTruthy();
+    const errorStatus = within(errorLink!).getByText("Error");
+    expect(errorStatus.className).toContain("text-destructive");
 
     const ownedLink = within(section!).getByText("daily-digest").closest("a");
     expect(ownedLink?.getAttribute("href")).toBe("/control/schedules?schedule=10");
+    expect(ownedLink?.querySelector(".agent-title-working")).toBeNull();
     expect(within(ownedLink!).queryByTestId("schedule-scope-cluster")).toBeNull();
-    expect(within(ownedLink!).getByTestId("schedule-dot-scheduled")).toBeTruthy();
 
     const stoppedLink = within(section!).getByText("paused-job").closest("a");
     expect(stoppedLink?.getAttribute("href")).toBe("/control/schedules?schedule=13");
-    expect(within(stoppedLink!).getByTestId("schedule-dot-stopped")).toBeTruthy();
-    expect(within(stoppedLink!).getByText("Stopped")).toBeTruthy();
+    expect(stoppedLink?.querySelector(".agent-title-working")).toBeNull();
+    const stoppedStatus = within(stoppedLink!).getByText("Stopped");
+    expect(stoppedStatus.className).toContain("text-muted-foreground");
+
+    expect(section!.querySelectorAll("[data-testid^='schedule-dot-']")).toHaveLength(0);
   });
 });

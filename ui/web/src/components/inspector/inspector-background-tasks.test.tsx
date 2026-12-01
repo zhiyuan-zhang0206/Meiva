@@ -124,10 +124,10 @@ it("cancels an in-flight shell detail when the row is closed", async () => {
   expect(getBackgroundTask).toHaveBeenCalledTimes(1);
 });
 
-it("lists active sub-agents and uses the sidebar activity order", async () => {
+it("lists active sub-agents without status dots and summarizes why each is active", async () => {
   const worker = {
     id: 12, label: "Watch logs", status: "idling" as const, harness: "codex" as const,
-    last_active_at: "2026-11-30T08:58:00Z", active_shells_count: 1, active_workers_count: 0,
+    last_active_at: "2026-11-30T08:58:00Z", active_shells_count: 2, active_schedules_count: 0, active_workers_count: 0,
   };
   getAgentInspectLive.mockResolvedValue(liveFixture({
     schedules: [{
@@ -136,17 +136,43 @@ it("lists active sub-agents and uses the sidebar activity order", async () => {
     }],
     background_work: {
       tasks: [shell], shells_available: true,
-      meiva_workers: [worker, { ...worker, id: 25, label: "Build checks", status: "running", active_shells_count: 0 }],
+      meiva_workers: [
+        worker,
+        { ...worker, id: 25, label: "Build checks", status: "running", active_shells_count: 0, active_schedules_count: 0, active_workers_count: 0 },
+        { ...worker, id: 31, label: "Nightly sync", status: "idling", harness: "meiva" as const, active_shells_count: 0, active_schedules_count: 1, active_workers_count: 1 },
+      ],
     },
   }));
   render(<InspectorPanel agentId={1} />);
 
   const active = await screen.findByRole("link", { name: /#25 · Build checks/ });
   expect(active.getAttribute("href")).toBe("/?agent_id=25");
-  const section = within(screen.getByRole("region", { name: "Sub-Agents" }));
-  expect(section.getByText("2")).toBeTruthy();
+  const region = screen.getByRole("region", { name: "Sub-Agents" });
+  const section = within(region);
+  expect(section.getByText("3")).toBeTruthy();
   expect(section.getAllByRole("link").map((link) => link.getAttribute("href")))
-    .toEqual(["/?agent_id=25", "/?agent_id=12"]);
+    .toEqual(["/?agent_id=25", "/?agent_id=12", "/?agent_id=31"]);
+  expect(region.querySelectorAll("[role='img']")).toHaveLength(0);
+  expect(region.querySelectorAll(".bg-sky-500")).toHaveLength(0);
+  expect(region.querySelectorAll("button")).toHaveLength(0);
+
+  expect(active.querySelector(".agent-title-working")?.textContent).toBe("#25 · Build checks");
+  expect(within(active).getByText("Working")).toBeTruthy();
+  expect(within(active).getByText("Codex")).toBeTruthy();
+  expect(active.querySelectorAll("svg")).toHaveLength(0);
+
+  const shelled = screen.getByRole("link", { name: /#12 · Watch logs/ });
+  expect(shelled.querySelector(".agent-title-working")).toBeNull();
+  expect(within(shelled).getByText("Codex")).toBeTruthy();
+  const shellsBadge = within(shelled).getByTitle("2 running shells");
+  expect(within(shellsBadge).getByText("2")).toBeTruthy();
+
+  const scheduled = screen.getByRole("link", { name: /#31 · Nightly sync/ });
+  expect(scheduled.querySelector(".agent-title-working")).toBeNull();
+  expect(within(scheduled).getByText("Meiva")).toBeTruthy();
+  expect(within(within(scheduled).getByTitle("1 active schedule")).getByText("1")).toBeTruthy();
+  expect(within(within(scheduled).getByTitle("1 active sub-agent")).getByText("1")).toBeTruthy();
+
   expect(Array.from(document.querySelectorAll("[data-inspector-section]"), (el) =>
     el.getAttribute("data-inspector-section"),
   )).toEqual(["schedules", "shells", "subagents"]);

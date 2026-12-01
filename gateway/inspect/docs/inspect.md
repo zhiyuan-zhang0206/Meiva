@@ -39,8 +39,12 @@ their lifecycle is managed separately. Launch time never synthesizes a deadline.
 current placement and checks shell membership. A reachable, unexpired shell
 returns a locator for the shell capture route.
 
-A worker is active while its turn runs, it owns an observed shell, or it has an
-active descendant. Worker visibility and activity are independent.
+Sub-Agents (`active_workers_count` and `meiva_workers`) count only hidden
+(`NOT display_to_user`) child agents that are active: running a turn, owning an
+observed shell, owning an enabled non-completed/non-cancelled schedule, or having
+an active hidden descendant. Visible child agents already appear in the sidebar
+tree, so they are excluded from their parent's count and recursive roll-up stops
+at visible agents instead of penetrating them.
 
 The Inspector lists enabled schedules owned by the agent, excluding completed
 and cancelled schedules. The directory and live roster use the same predicate
