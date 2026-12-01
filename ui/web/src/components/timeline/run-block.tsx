@@ -147,7 +147,7 @@ export const TurnBlock = memo(function TurnBlock({
       ? settledDuration !== null
         ? t("workedFor", { duration: settledDuration })
         : t("worked")
-      : t("workActivity");
+      : t("contextActivity");
 
   const actionSummary = expanded ? formatTurnSummary(summary, (key, values) =>
     t(key as Parameters<typeof t>[0], values),

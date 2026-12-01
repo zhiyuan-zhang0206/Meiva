@@ -40,21 +40,20 @@ describe("StatusCards tri-state (loading / data / error)", () => {
     openStatus();
     expect(await screen.findByRole("status", { name: "Status is updating" })).toBeTruthy();
     // meiva:note
-    // Eight placeholder cells (live agents + seven windowed usage cards) each show a
+    // The seven windowed usage cards each show a
     // spinner; none of them keeps a placeholder bar shaped like a value.
     expect(document.querySelectorAll(".animate-pulse")).toHaveLength(0);
     expect(document.querySelectorAll(".animate-spin").length).toBeGreaterThanOrEqual(8);
     expect(screen.queryByText("—")).toBeNull();
   });
 
-  it("stats has data → live agents and 7 windowed usage cards show real numbers without alerts or diagnostics", async () => {
+  it("stats has data → seven windowed usage cards show real numbers without alerts or diagnostics", async () => {
     state.agents = [makeAgent({ agent_id: 1 })];
     state.stats = makeStats({
       alerts: { state: "ok" as const, firing: 3, critical: 1, error: 1, warning: 1 },
     });
     wrap(<AgentSidebar {...handlers} />);
     openStatus();
-    expect(await screen.findByText("5")).toBeTruthy();
     expect(await screen.findByText("19.1k")).toBeTruthy();
     expect(await screen.findByText("80.00%")).toBeTruthy();
     expect(await screen.findByText("$25.40")).toBeTruthy();
@@ -100,7 +99,7 @@ describe("StatusCards tri-state (loading / data / error)", () => {
     state.statsError = new Error("stats endpoint 500");
     wrap(<AgentSidebar {...handlers} />);
     openStatus();
-    expect((await screen.findAllByText("!")).length).toBe(8);
+    expect((await screen.findAllByText("!")).length).toBe(7);
     expect(document.querySelectorAll(".text-destructive").length).toBeGreaterThan(0);
     const retry = await screen.findByRole("button", { name: "Retry" });
     expect(retry.getAttribute("title")).toBe("stats endpoint 500");
@@ -124,11 +123,11 @@ describe("StatusCards tri-state (loading / data / error)", () => {
       wrap(<AgentSidebar {...handlers} />);
       openStatus();
       await vi.advanceTimersByTimeAsync(0);
-      expect(screen.getAllByText("5").length).toBeGreaterThan(0);
+      expect(screen.getByText("150")).toBeTruthy();
       await vi.advanceTimersByTimeAsync(30_000);
       await vi.advanceTimersByTimeAsync(1_000);
       expect(screen.getByRole("img", { name: "stats endpoint 500" })).toBeTruthy();
-      expect(screen.getAllByText("5").length).toBeGreaterThan(0);
+      expect(screen.getByText("150")).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }
@@ -327,7 +326,7 @@ describe("plugin status cards", () => {
 });
 
 describe("StatusCards window selector", () => {
-  it("hides stale windowed values while retaining live agents and plugin cards", async () => {
+  it("hides stale windowed values while retaining plugin cards", async () => {
     state.agents = [makeAgent({ agent_id: 1 })];
     state.statsWindowHours = 1;
     state.pluginStatDeclarations = [{ plugin: "deepseek_balance", id: "bal", label: "DeepSeek" }];
@@ -352,7 +351,6 @@ describe("StatusCards window selector", () => {
     });
     wrap(<AgentSidebar {...handlers} />);
     openStatus();
-    expect(await screen.findByText("5")).toBeTruthy();
     expect(await screen.findByText("$42.80")).toBeTruthy();
     expect(await screen.findAllByText("…")).toHaveLength(7);
     expect(await screen.findAllByTitle("Updating for 1h…")).toHaveLength(7);
@@ -427,14 +425,13 @@ describe("StatusCards window selector", () => {
     expect(subCard?.getAttribute("title")).toContain(`: ${sub}`);
   });
 
-  it("keeps Live agents above Usage and renders only the 7 Usage cards", async () => {
+  it("renders the seven Usage cards", async () => {
     state.agents = [makeAgent({ agent_id: 1 })];
     state.statsWindowHours = 1;
     wrap(<AgentSidebar {...handlers} />);
     openStatus();
-    const live = await screen.findByText("Live agents");
-    const usage = await screen.findByText("Usage");
-    expect(live.compareDocumentPosition(usage) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(await screen.findByText("Usage")).toBeTruthy();
+    expect(screen.queryByText("Live agents")).toBeNull();
     expect(await screen.findByText("Tokens")).toBeTruthy();
     expect(await screen.findByText("Cache hit")).toBeTruthy();
     expect(await screen.findByText("Cost (API)")).toBeTruthy();

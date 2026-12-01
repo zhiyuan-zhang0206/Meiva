@@ -256,7 +256,7 @@ describe("spawn table model & effort columns", () => {
     const form = await table();
     pick(form, EFFORT_COLUMN, "high");
     expect(selected(form, EFFORT_COLUMN, "high")).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Spawn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(onSpawn).toHaveBeenCalledWith(expect.objectContaining({ reasoning_effort: "high" }));
   });
 
@@ -270,7 +270,7 @@ describe("spawn table model & effort columns", () => {
     const efforts = within(column(form, EFFORT_COLUMN)).getAllByRole("button").map((b) => b.textContent);
     expect(efforts).toEqual(["Minimal", "Low", "Medium", "High"]);
     expect(selected(form, EFFORT_COLUMN, "medium")).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Spawn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(onSpawn).toHaveBeenCalledWith(expect.objectContaining({ model: "gpt-5.6", reasoning_effort: "medium" }));
   });
 
@@ -325,7 +325,7 @@ describe("spawn table model & effort columns", () => {
     expect(selected(form, MACHINE_COLUMN, "a-host")).toBe(true);
     expect(row(form, MACHINE_COLUMN, /b-host/).hasAttribute("disabled")).toBe(true);
     pick(form, MACHINE_COLUMN, "a-host");
-    fireEvent.click(screen.getByRole("button", { name: "Spawn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(onSpawn).toHaveBeenCalledWith(expect.objectContaining({ machine: "a-host" }));
   });
 });
@@ -338,7 +338,7 @@ describe("unavailable model catalog", () => {
     transport.getModels.mockRejectedValue(new Error("catalog down"));
     wrap();
     expect((await screen.findAllByText("Models unavailable")).length).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: "Spawn" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Create" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
     const refusal = screen.getByTestId("spawn-refusal");
     expect(refusal.textContent).toContain("Models unavailable");
@@ -353,7 +353,7 @@ describe("unavailable model catalog", () => {
     const form = await table();
     await waitFor(() => expect(selected(form, MODEL_COLUMN, /gpt-5.6/)).toBe(true));
     expect(screen.queryByText("Models unavailable")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Spawn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(onSpawn).toHaveBeenCalledWith({
       machine: "test-host",
       harness: "codex",
@@ -402,7 +402,7 @@ describe.each(["table", "stack"] as const)("%s API model visibility", (layout) =
     setMockSetting("models.hidden_providers", [provider]);
     const { onSpawn } = wrap(layout);
     const form = await readyPicker(layout);
-    const spawn = screen.getByRole<HTMLButtonElement>("button", { name: "Spawn" });
+    const spawn = screen.getByRole<HTMLButtonElement>("button", { name: "Create" });
     await waitFor(() => expect(spawn.disabled).toBe(false));
     if (layout === "stack") {
       expect(within(form).getByRole("button", { name: `Model ${modelLabel(model)}` })).toBeTruthy();
@@ -411,7 +411,7 @@ describe.each(["table", "stack"] as const)("%s API model visibility", (layout) =
       expect(selected(form, MODEL_COLUMN, model)).toBe(true);
     }
     pick(form, EFFORT_COLUMN, "low");
-    fireEvent.click(screen.getByRole("button", { name: "Spawn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(onSpawn).toHaveBeenCalledWith({
       machine: "test-host", harness, model, reasoning_effort: "low",
     });
@@ -451,7 +451,7 @@ describe("stacked picker", () => {
     expect(section(form, "Model DeepSeek V4 Pro")).toBeTruthy();
     expect(section(form, "Effort Max")).toBeTruthy();
     expect(within(form).queryByRole("list", { name: MODEL_COLUMN })).toBeNull();
-    expect(screen.getByRole("button", { name: "Spawn" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Create" })).toBeTruthy();
   });
 
   it.each([
@@ -505,7 +505,7 @@ describe("stacked picker", () => {
     fireEvent.click(section(form, "Effort Medium"));
     pick(form, EFFORT_COLUMN, "ultra");
     expect(section(form, "Effort Ultra")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Spawn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(onSpawn).toHaveBeenCalledWith({
       machine: "test-host", harness: "codex", model: "gpt-5.6", reasoning_effort: "ultra",
     });
@@ -521,7 +521,7 @@ describe("stacked picker", () => {
     fireEvent.click(within(models).getByRole("button", { name: /Claude Opus 4.8/ }));
     expect(section(form, "Model Claude Opus 4.8")).toBeTruthy();
     expect(within(form).queryByRole("list", { name: MODEL_COLUMN })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Spawn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(onSpawn).toHaveBeenCalledWith(
       expect.objectContaining({ machine: "test-host", model: "claude-opus-4-8" }),
     );
@@ -560,7 +560,7 @@ describe("stacked picker", () => {
     wrap("stack");
     await stack();
     expect(screen.getByTestId("spawn-refusal").textContent).toBe("unavailable");
-    expect(screen.getByRole("button", { name: "Spawn" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Create" }).hasAttribute("disabled")).toBe(true);
   });
 });
 
@@ -607,7 +607,7 @@ describe.each(["table", "stack"] as const)("manual harness refresh (%s)", (layou
     await readyPicker(layout);
     expect(transport.refreshHarnessAvailability).not.toHaveBeenCalled();
     const refresh = screen.getByRole("button", { name: "Refresh" });
-    const spawn = screen.getByRole("button", { name: "Spawn" });
+    const spawn = screen.getByRole("button", { name: "Create" });
     expect(refresh.compareDocumentPosition(spawn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(refresh);
     await waitFor(() => expect(transport.refreshHarnessAvailability).toHaveBeenCalledExactlyOnceWith("test-host"));
@@ -637,7 +637,7 @@ describe.each(["table", "stack"] as const)("manual harness refresh (%s)", (layou
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await screen.findByRole("alert");
     expect(transport.refreshHarnessAvailability).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Spawn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(onSpawn).toHaveBeenCalledWith({ machine: "test-host", harness: "codex", model: "gpt-5.6", reasoning_effort: "high" });
   });
 

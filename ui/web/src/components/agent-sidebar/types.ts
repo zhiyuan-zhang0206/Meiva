@@ -8,6 +8,7 @@ export interface Props {
   /** Server-driven agent list (TanStack Query cache, kept in sync by useAgents via SSE). */
   agents: AgentRow[];
   ancestors?: AgentLineage[];
+  onVisibility?: (id: number, visible: boolean) => void;
   /** Per-agent lifecycle pending state (mutation isPending → row spinner). */
   pendingActions: Record<number, PendingAction>;
   /** Number of SpawningRow placeholders to render (in-flight spawns awaiting AgentSpawned). */
@@ -40,8 +41,7 @@ export interface InnerProps {
   pendingSpawnCount: number;
   isLoading: boolean;
   onRename: (id: number, label: string) => void;
-  showAll: boolean;
-  onToggleShowAll: () => void;
+  showHidden: boolean;
 }
 
 

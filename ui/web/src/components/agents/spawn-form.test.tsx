@@ -246,7 +246,7 @@ describe("status loading and error states", () => {
     expect(screen.getByTestId("spawn-table")).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByText("Models unavailable")).toBeNull();
-    const spawn = screen.getByRole<HTMLButtonElement>("button", { name: "Spawn" });
+    const spawn = screen.getByRole<HTMLButtonElement>("button", { name: "Create" });
     expect(spawn.disabled).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Refresh" }).disabled).toBe(true);
 
@@ -316,7 +316,7 @@ describe("spawn table", () => {
     const form = await table();
     expect(selected(form, MODEL_COLUMN, /deepseek-v4-pro/)).toBe(true);
     expect(selected(form, EFFORT_COLUMN, "max")).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Spawn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(onSpawn).toHaveBeenCalledWith({
       machine: "test-host",
       model: "deepseek-v4-pro",
@@ -335,7 +335,7 @@ describe("spawn table", () => {
     // deployment detail, and "Spawn on preview" read as if the product knew it
     // was a preview build (user 2026-10-20).
     // meiva:link ui/web/src/docs/frontend-components/creation-availability/creation-availability.md
-    expect(screen.getByRole("button", { name: "Spawn" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Create" })).toBeTruthy();
     expect(screen.queryByText(/Spawn on/)).toBeNull();
   });
 
@@ -396,7 +396,7 @@ describe("spawn table", () => {
     expect(within(column(form, EFFORT_COLUMN)).queryByRole("button", { name: "Minimal" })).toBeNull();
     expect(within(column(form, EFFORT_COLUMN)).queryByRole("button", { name: "Medium" })).toBeNull();
     pick(form, EFFORT_COLUMN, "ultra");
-    fireEvent.click(screen.getByRole("button", { name: "Spawn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(onSpawn).toHaveBeenCalledWith({
       machine: "test-host", harness: "codex", model: "gpt-6.1-terra", reasoning_effort: "ultra",
     });
@@ -427,7 +427,7 @@ describe("spawn table", () => {
     wrap();
     const form = await table();
     pick(form, EFFORT_COLUMN, "high");
-    fireEvent.click(screen.getByRole("button", { name: "Spawn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     // meiva:note
     // No stored model or effort means the cascade filled them in; the spawn
     // writes what it actually sent, so the next open marks the same rows.
@@ -449,7 +449,7 @@ describe("spawn table", () => {
     pick(form, HARNESS_COLUMN, "Claude Code");
     expect(within(column(form, MODEL_COLUMN)).queryByText(modelLabel("deepseek-v4-pro"))).toBeNull();
     expect(selected(form, MODEL_COLUMN, /claude-opus-4-8/)).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Spawn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(onSpawn).toHaveBeenCalledWith({
       machine: "test-host",
       model: "claude-opus-4-8",
@@ -482,7 +482,7 @@ describe("spawn table", () => {
     expect(within(column(form, MODEL_COLUMN)).queryByText(modelLabel("gpt-5.6"))).toBeNull();
     pick(form, MODEL_COLUMN, /gpt-oss-120b/);
     expect(selected(form, EFFORT_COLUMN, "medium")).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Spawn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(onSpawn).toHaveBeenCalledWith({
       machine: "test-host",
       harness: "antigravity",
@@ -527,7 +527,7 @@ describe("spawn table", () => {
     pick(form, HARNESS_COLUMN, "Claude Code");
     pick(form, MACHINE_COLUMN, "c-host");
     await waitFor(() => expect(selected(form, HARNESS_COLUMN, "Meiva")).toBe(true));
-    fireEvent.click(screen.getByRole("button", { name: "Spawn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(onSpawn).toHaveBeenCalledWith(expect.objectContaining({ machine: "c-host" }));
     const opts = onSpawn.mock.calls[0][0] as { harness?: string };
     expect(opts.harness).toBeUndefined();

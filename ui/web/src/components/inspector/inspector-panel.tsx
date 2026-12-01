@@ -6,6 +6,8 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useCallback, useEffect, useRef } from "react";
 
+import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
+import { useAgent } from "@/lib/agents/use-agents";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { AgentInspectStatistics } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
@@ -23,14 +25,13 @@ import { useEventStream } from "@/lib/transport/useEventStream";
 import {
   ContextSection,
   CostActivitySection,
-  useAgentHarness,
 } from "./inspector-cost-section";
 import {
   ConfigOverlaySection,
   LivenessSection,
   SchedulesSection,
 } from "./inspector-live-sections";
-import { BackgroundWorkSections } from "./background-tasks-section";
+import { ShellsSection, SubagentsSection } from "./background-tasks-section";
 import { useApi } from "@/lib/transport/transport-context";
 
 function matchesInspectWindow(
@@ -48,7 +49,7 @@ export function InspectorPanel({ agentId, onWorkerNavigate }: {
 }) {
   const client = useApi();
   const t = useTranslations("inspector");
-  const harness = useAgentHarness(agentId);
+  const harness = useAgent(agentId).data?.harness;
   const { open } = useInspectorOpen();
   const { inspectorHours: hours, setInspectorHours: setHours } = useInspectorHours();
   const queryClient = useQueryClient();
@@ -151,14 +152,15 @@ export function InspectorPanel({ agentId, onWorkerNavigate }: {
                 </Link>
               </div>
             )}
-            {liveData && (
-              <>
-                <BackgroundWorkSections key={agentId} inspect={liveData} onWorkerNavigate={onWorkerNavigate} />
-                <SchedulesSection inspect={liveData} />
-              </>
-            )}
+            {liveData && Object.values(AGENT_ACTIVITIES).map(({ section }) => {
+              switch (section) {
+                case "schedules": return <SchedulesSection key={section} inspect={liveData} />;
+                case "shells": return <ShellsSection key={`${section}:${agentId}`} inspect={liveData} />;
+                case "subagents": return <SubagentsSection key={section} inspect={liveData} onWorkerNavigate={onWorkerNavigate} />;
+              }
+            })}
             <LivenessSection
-              agentId={agentId}
+              harness={harness}
               inspect={liveData}
               pending={liveQuery.isPending}
               errorMessage={liveQuery.error instanceof Error ? liveQuery.error.message : t("noData")}
@@ -166,7 +168,7 @@ export function InspectorPanel({ agentId, onWorkerNavigate }: {
               onRetry={() => void liveQuery.refetch()}
             />
             {liveData && <ConfigOverlaySection inspect={liveData} />}
-            <ContextSection agentId={agentId} />
+            <ContextSection agentId={agentId} harness={harness} />
             <CostActivitySection
               inspect={windowedData}
               failed={windowedQuery.error != null}

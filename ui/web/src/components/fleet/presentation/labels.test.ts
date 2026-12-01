@@ -112,7 +112,7 @@ describe("agentStatusKey", () => {
     for (const status of ["running", "idling"] as const) {
       expect(agentStatusKey(status)).toBe(status);
     }
-    expect(agentStatusKey("terminated")).toBe("idling");
+    expect(agentStatusKey("terminated")).toBeNull();
   });
 
   it("returns null for a status outside the vocabulary instead of asserting one", () => {

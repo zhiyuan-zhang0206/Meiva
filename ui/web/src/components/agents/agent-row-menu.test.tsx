@@ -95,7 +95,7 @@ it("places activity counts in icon badges and opens the matching section", () =>
   );
 
   const schedule = screen.getByRole("button", { name: "3 active schedules" });
-  const workers = screen.getByRole("button", { name: "12 active workers" });
+  const workers = screen.getByRole("button", { name: "12 active sub-agents" });
   expect(schedule.querySelector("svg.lucide-clock")).toBeTruthy();
   expect(workers.querySelector("svg.lucide-bot")).toBeTruthy();
   expect(workers.querySelector("span[aria-hidden=true]")?.textContent).toBe("12");
@@ -191,14 +191,14 @@ describe("AgentRow right-click context menu", () => {
   );
 
   it.each(["meiva", "claude_code", "codex", "antigravity"] as const)(
-    "offers only supported actions for a historical %s row",
+    "offers only supported actions for a hidden %s row",
     (harness) => {
       const { container } = render(
-        <AgentRow {...baseProps} agent={ag(2, { harness, status: "terminated" })} depth={0} ancestorsIsLast={[]} />,
+        <AgentRow {...baseProps} agent={ag(2, { harness, status: "idling", display_to_user: false })} depth={0} ancestorsIsLast={[]} />,
       );
       openMenu(container.querySelector("li")!);
       expect(screen.getAllByRole("menuitem").map((item) => item.textContent.trim())).toEqual(
-        harness === "meiva" ? ["Rename", "Fork", "Fork with prompt…"] : ["Rename"],
+        harness === "meiva" ? ["Rename", "Restart", "Compact", "Fork", "Fork with prompt…"] : ["Rename", "Restart"],
       );
     },
   );

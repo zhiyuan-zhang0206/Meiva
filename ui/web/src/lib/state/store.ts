@@ -77,7 +77,8 @@ interface UISlice {
 
   /** toast message — when non-null, shows in the bottom-right; auto-clears after 3s */
   toast: string | null;
-  showToast: (msg: string) => void;
+  toastAction?: { label: string; run: () => void };
+  showToast: (msg: string, action?: { label: string; run: () => void }) => void;
 
   /** Search query for filtering agents in the sidebar by label / ID. */
   searchQuery: string;
@@ -153,16 +154,16 @@ export const useStore = create<Store>()((set) => ({
   setInspectorHours: (hours) => set({ inspectorHours: hours }),
 
   toast: null,
-  showToast: (msg) => {
-    set({ toast: msg });
+  showToast: (msg, action) => {
+    set({ toast: msg, toastAction: action });
     // One 3s dismiss timer at a time — a burst of toasts must not let an
     // older timer clear the newer message early (the old code leaked a
     // timer per toast and the first one fired whenever).
     if (toastState.timer !== null) clearTimeout(toastState.timer);
     toastState.timer = setTimeout(() => {
       toastState.timer = null;
-      set({ toast: null });
-    }, 3000);
+      set({ toast: null, toastAction: undefined });
+    }, action ? 10_000 : 3000);
   },
 
 

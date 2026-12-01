@@ -5,7 +5,7 @@
 // and announced via role="alert" (a11y: errors visible to every perception
 // channel).
 
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ToastHost } from "./toast";
@@ -38,6 +38,17 @@ describe("ToastHost", () => {
     const container = screen.getByRole("alert").closest(".bottom-24");
     expect(container).toBeTruthy();
     expect(container?.className).toContain("z-[100]");
+  });
+
+  it("announces and invokes an undo action once", () => {
+    vi.useFakeTimers();
+    render(<ToastHost />);
+    const undo = vi.fn();
+    act(() => useStore.getState().showToast("Agent #7 hidden", { label: "Undo", run: undo }));
+    expect(screen.getByRole("status").textContent).toBe("Agent #7 hidden");
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("dismisses after 3s", () => {

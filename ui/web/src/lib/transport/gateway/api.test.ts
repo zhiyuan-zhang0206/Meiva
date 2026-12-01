@@ -125,8 +125,8 @@ describe("read endpoints reach their gateway route", () => {
     ["getRunTimelineMessages", "/api/agents/405/run-timeline/messages?start=10&end=11&snapshot=v1", (a) => a.getRunTimelineMessages(405, { start: 10, end: 11, snapshot: "v1" })],
     ["getRunTimelineLinks", "/api/insights/run-timeline/links?agents=405%2C6657&from=a&to=b", (a) => a.getRunTimelineLinks([405, 6657], { from: "a", to: "b" })],
     ["getRunTimelineLinkContent", "/api/insights/run-timeline/link-content?question_id=4", (a) => a.getRunTimelineLinkContent({ question_id: 4 })],
-    ["listAgents defaults to the live roster", "/api/agents?scope=live&limit=100", (a) => a.listAgents()],
-    ["listAgents requests terminated history only when explicit", "/api/agents?scope=terminated&limit=100", (a) => a.listAgents({ scope: "terminated" })],
+    ["listAgents lists the directory by default", "/api/agents?limit=100", (a) => a.listAgents()],
+    ["listAgents requests hidden agents by visibility", "/api/agents?limit=100&display_to_user=false", (a) => a.listAgents({ displayToUser: false })],
     ["getTimeline with no params", "/api/agents/22/timeline", (a) => a.getTimeline(22)],
     ["getTimeline forwards limit + before", "/api/agents/22/timeline?limit=100&before=12.0", (a) => a.getTimeline(22, { limit: 100, before: "12.0" })],
     ["getTokenUsage", "/api/agents/33/token-usage", (a) => a.getTokenUsage(33)],
@@ -150,21 +150,24 @@ describe("read endpoints reach their gateway route", () => {
     expect(requests()[0].path).toBe(path);
   });
 
-  it("listAgents projects every wire lifecycle state to the public model", async () => {
-    const statuses = ["running", "idling", "terminated"];
+  it("listAgents preserves status and visibility independently", async () => {
+    const statuses = ["running", "idling", "idling"];
     answer = () => ({
       kind: "json",
       body: {
         agents: statuses.map((status, index) => ({
           agent_id: index + 1,
           status,
+          display_to_user: index !== 2,
           has_pending_question: false,
         })),
         next_cursor: null,
       },
     });
     const rows = await api().listAgents();
-    expect(rows.agents.map((row) => row.status)).toEqual(["running", "idling", "terminated"]);
+    expect(rows.agents.map((row) => [row.status, row.display_to_user])).toEqual([
+      ["running", true], ["idling", true], ["idling", false],
+    ]);
   });
 
   it.each(["getTimeline", "getTokenUsage", "getPendingMessages"] as const)(

@@ -2,7 +2,7 @@
 // Label sizing and wrapping are shared by the graph renderer and its direct algorithm contracts.
 // meiva:link ui/web/src/docs/frontend-components/fleet-view.md
 
-import { displayAgentStatus, type DisplayAgentStatus, type PublicAgentStatus } from "@/lib/contracts/types";
+import { isAgentStatus, type AgentStatus } from "@/lib/contracts/types";
 
 export function radiusOf(score: number, maxScore: number, minR: number, maxR: number): number {
   const ratio = maxScore > 0 ? score / maxScore : 0;
@@ -88,13 +88,6 @@ export function wrapLabel(label: string, r: number): string[] {
 // Display tables use public agent statuses. This narrows a graph node's
 // status before choosing a color and label.
 // meiva:link ui/web/src/docs/frontend-components/fleet-view.md
-const AGENT_STATUSES: readonly PublicAgentStatus[] = [
-  "running",
-  "idling",
-  "terminated",
-];
-
-export function agentStatusKey(status: string): DisplayAgentStatus | null {
-  const known = AGENT_STATUSES.find((value) => value === status);
-  return known === undefined ? null : displayAgentStatus(known);
+export function agentStatusKey(status: string): AgentStatus | null {
+  return isAgentStatus(status) ? status : null;
 }

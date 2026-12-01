@@ -95,6 +95,7 @@ interface Props {
   // of replacing the console.
   diagnostics: Diagnostics;
   mode: ComposerMode;
+  emptyConversation?: boolean;
   children?: React.ReactNode;
   onSend: (content: string, fileIds: string[], clientMessageId: string, quote?: Quote) => Promise<boolean>;
   onLocalSend?: (request: LocalSendRequest) => Promise<boolean>;
@@ -115,6 +116,7 @@ interface Props {
 export function Composer({
   diagnostics,
   mode,
+  emptyConversation = false,
   onSend,
   onLocalSend,
   onStop,
@@ -588,7 +590,7 @@ export function Composer({
               data-lpignore="true"
               placeholder={
                 suggestionPlaceholder ??
-                t("composerPlaceholder")
+                t(emptyConversation ? "composerFirstMessage" : "composerPlaceholder")
               }
               value={value}
               onChange={(e) => {

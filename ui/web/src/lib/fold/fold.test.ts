@@ -7,7 +7,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import type { AgentRow, SystemEvent } from "../contracts/types";
+import { inspectLiveQueryKey, type AgentRow, type SystemEvent } from "../contracts/types";
 import { AGENTS_QUERY_KEY, foldAgents, AGENT_DIRECTORY_QUERY_KEY, AGENT_DETAIL_QUERY_KEY } from "./agents";
 import { foldFleetGraph } from "./graph";
 import { foldAgainstCache, applyEvent } from "./index";
@@ -36,6 +36,7 @@ describe("foldAgents", () => {
     const event = { role: "agent_updated", agent_id: 1, snapshot: baseAgent } as unknown as SystemEvent;
     expect(foldAgents(event)).toEqual({ writes: [], invalidations: [
       { key: AGENTS_QUERY_KEY }, { key: AGENT_DIRECTORY_QUERY_KEY }, { key: [...AGENT_DETAIL_QUERY_KEY, 1] },
+      { key: inspectLiveQueryKey(1) },
     ] });
   });
   it.each(["question_asked", "question_resolved"] as const)("%s repairs scalar attention without a lifecycle hint", (role) => {
@@ -46,12 +47,12 @@ describe("foldAgents", () => {
     expect(ctx.invalidateQueries).toHaveBeenCalledWith(AGENT_DIRECTORY_QUERY_KEY);
     expect(ctx.invalidateQueries).toHaveBeenCalledWith([...AGENT_DETAIL_QUERY_KEY, 1]);
   });
-  it("cannot accumulate terminated snapshots over an arbitrarily long session", () => {
+  it("cannot accumulate hidden snapshots over an arbitrarily long session", () => {
     const state = { agents: [baseAgent], ancestors: [] };
     const writes = vi.fn();
     const ctx = { getQueryData: () => state, setQueryData: writes, invalidateQueries: vi.fn() };
     for (let id = 2; id <= 10001; id++) {
-      applyEvent(ctx, { role: "agent_updated", agent_id: id, snapshot: { ...baseAgent, agent_id: id, status: "terminated" } } as unknown as SystemEvent);
+      applyEvent(ctx, { role: "agent_updated", agent_id: id, snapshot: { ...baseAgent, agent_id: id, status: "idling", display_to_user: false } } as unknown as SystemEvent);
     }
     expect(writes).not.toHaveBeenCalled();
     expect(state).toEqual({ agents: [baseAgent], ancestors: [] });

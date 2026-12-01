@@ -18,6 +18,6 @@ describe("MessagesProvider", () => {
         <Probe />
       </MessagesProvider>,
     );
-    expect(screen.getByText("Spawn agent")).toBeTruthy();
+    expect(screen.getByText("Create agent")).toBeTruthy();
   });
 });

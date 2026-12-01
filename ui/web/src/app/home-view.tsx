@@ -23,6 +23,7 @@ import { hasSavedTimelinePlace, hasTailDeparture, type ReloadRestoreConfig, type
 import { InlineError } from "@/components/ui/inline-error";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { usePendingMessagesState, withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
+import { useAgentVisibility } from "@/lib/agents/use-agent-visibility";
 import type { useAgents } from "@/lib/agents/use-agents";
 import type { useSidebarCollapsed } from "@/lib/agents/sidebar";
 import { useReplySuggestion } from "@/lib/composer/use-reply-suggestion";
@@ -174,6 +175,7 @@ export function HomePageView(props: HomePageProps) {
   } = agents;
   const diagnostics = useStreamHub().transport.diagnostics;
   const toUser = useToUser(activeId);
+  const setAgentVisibility = useAgentVisibility();
   const [mobileContextOpen, setMobileContextOpen] = useState(false);
   const sidebarEntryResetDone = useRef(false);
 
@@ -231,6 +233,7 @@ export function HomePageView(props: HomePageProps) {
         isLoading={agentsLoading}
         pendingActions={pendingActions}
         pendingSpawnCount={pendingSpawnCount}
+        onVisibility={setAgentVisibility}
         onSpawn={handleSpawn}
         onRestart={agents.restart}
         onFork={agents.fork}
@@ -242,6 +245,9 @@ export function HomePageView(props: HomePageProps) {
     <HomeContent
         activeId={activeId}
         activeAgent={activeAgent}
+        onUnhide={activeAgent?.display_to_user === false
+          ? () => void setAgentVisibility(activeAgent.agent_id, true)
+          : undefined}
         agentsLoading={agentsLoading}
         showError={showError}
         contextAvailable={!isLarge && activeId != null}
@@ -317,6 +323,7 @@ export function HomePageView(props: HomePageProps) {
 interface HomeContentProps {
   activeId: number | null;
   activeAgent: AgentRow | undefined;
+  onUnhide?: () => void;
   agentsLoading: boolean;
   showError: (msg: string) => void;
   contextAvailable: boolean;
@@ -341,6 +348,7 @@ interface HomeContentProps {
 function HomeContent({
   activeId,
   activeAgent,
+  onUnhide,
   agentsLoading,
   showError,
   contextAvailable,
@@ -779,6 +787,7 @@ function HomeContent({
           </LocalSendActions.Provider>
           <HeaderBar
             label={activeLabel}
+            onUnhide={onUnhide}
             onOpenSidebar={() => store.setMobileSidebarOpen(true)}
             sidebarCollapsed={sidebar.collapsed}
             alerts={alerts}
@@ -829,6 +838,9 @@ function HomeContent({
                   quoteSelection={quoteSelection}
                   maxWidthCss={composerMaxWidth}
                   mode={composerMode}
+                  emptyConversation={activeId !== null && sourceReady && !timelineError &&
+                    !timelineWorking && !hasMoreOlder && renderedItems.length === 0 &&
+                    visiblePendingMessages.length === 0 && pendingQuestions.length === 0}
                   onSend={handleSend}
                   onLocalSend={handleLocalSend}
                   onStop={handleStop}

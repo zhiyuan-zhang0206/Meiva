@@ -82,14 +82,14 @@ function renderGraph(
     fetch = "ok",
   }: {
     graph?: WireFleetGraph;
-    roster?: { live?: AgentRow[]; terminated?: AgentRow[] };
+    roster?: { visible?: AgentRow[]; ancestors?: AgentRow[] };
     fetch?: "ok" | "pending" | "reject";
   } = {},
 ) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  qc.setQueryData(AGENTS_QUERY_KEY, { agents: roster?.live ?? [], ancestors: roster?.terminated ?? [] });
+  qc.setQueryData(AGENTS_QUERY_KEY, { agents: roster?.visible ?? [], ancestors: roster?.ancestors ?? [] });
   if (fetch === "pending") {
     transport.getFleetGraph.mockImplementation(neverSettles);
   } else if (fetch === "reject") {
@@ -353,11 +353,11 @@ describe("GraphView", () => {
     expect(opacities[1]).toBeCloseTo(0.85);
   });
 
-  it("renders historical nodes and their edges", async () => {
+  it("renders idle nodes and their edges", async () => {
     transport.getFleetGraph.mockResolvedValue(graph({
         nodes: [
           node(1, { label: "live" }),
-          node(2, { label: "historical", status: "terminated" }),
+          node(2, { label: "idle worker", status: "idling" }),
           node(3, { label: "idling", status: "idling" }),
         ],
         edges: [

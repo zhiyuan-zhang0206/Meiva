@@ -40,7 +40,7 @@ let _qc: QueryClient;
 const noop = () => undefined;
 const MESSAGES = {
   agentRow: {
-    launchFailedCreated: "Agent #{id} was created, but launch failed. Select it to retry.",
+    launchFailedCreated: "Agent #{id} was created. Its launch failed.",
   },
 };
 // meiva:note
@@ -72,7 +72,7 @@ beforeEach(() => {
   useStore.setState({ activeId: null, toast: null });
   _qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   vi.mocked(api.getAgentRoster).mockResolvedValue({ agents: MOCK_AGENTS, ancestors: [] });
-  vi.mocked(api.getAgent).mockImplementation((id) => Promise.resolve(row(id, "terminated")));
+  vi.mocked(api.getAgent).mockImplementation((id) => Promise.resolve({ ...row(id), display_to_user: false }));
 });
 afterEach(() => { cleanup(); _qc.clear(); vi.restoreAllMocks(); });
 
@@ -103,19 +103,19 @@ describe("bounded roster and independent selection", () => {
     expect(result.current.activeAgent?.status).toBe("running");
     expect(result.current.agents).toHaveLength(2);
     expect(api.listAgents).not.toHaveBeenCalled();
-    vi.mocked(api.getAgent).mockResolvedValue({ ...row(99, "terminated"), supports_vision: null });
+    vi.mocked(api.getAgent).mockResolvedValue({ ...row(99), display_to_user: false, supports_vision: null });
     act(() => result.current.setActiveId(99));
     await waitFor(() => expect(result.current.activeAgent?.agent_id).toBe(99));
     await waitFor(() => expect(result.current.activeAgent?.supports_vision).toBeNull());
   });
-  it("loads one coherent tree without reading the archive", async () => {
+  it("loads one visible tree without reading the directory", async () => {
     vi.mocked(api.getAgentRoster).mockResolvedValue({ agents: [row(3)], ancestors: [{ agent_id: 2, spawner: "user", fork_source_agent_id: null }] });
     const { result } = renderHook(() => useAgents(noop), { wrapper });
     await waitFor(() => expect(result.current.agents).toHaveLength(1));
     expect(result.current.ancestors).toHaveLength(1);
     expect(api.listAgents).not.toHaveBeenCalled();
   });
-  it("reads a deep-linked terminated agent by ID without changing selection", async () => {
+  it("reads a deep-linked hidden agent by ID without changing selection", async () => {
     setUrlSearch("?agent_id=999");
     const { result } = renderHook(() => useAgents(noop), { wrapper });
     await waitFor(() => expect(result.current.activeAgent?.agent_id).toBe(999));
@@ -130,12 +130,12 @@ describe("bounded roster and independent selection", () => {
     await waitFor(() => expect(result.current.activeId).toBe(2));
     expect(new URL(browser.href()).searchParams.get("agent_id")).toBe("2");
   });
-  it("retains a selected agent as it leaves the live roster", async () => {
+  it("retains a selected agent as it becomes hidden", async () => {
     useStore.setState({ activeId: 2 });
     const { result } = renderHook(() => useAgents(noop), { wrapper });
     await waitFor(() => expect(result.current.activeAgent?.agent_id).toBe(2));
     act(() => { _qc.setQueryData(AGENTS_QUERY_KEY, { agents: [MOCK_AGENTS[0]], ancestors: [] }); });
-    await waitFor(() => expect(result.current.activeAgent?.status).toBe("terminated"));
+    await waitFor(() => expect(result.current.activeAgent?.display_to_user).toBe(false));
     expect(result.current.activeId).toBe(2);
   });
   // meiva:note
@@ -151,11 +151,11 @@ describe("bounded roster and independent selection", () => {
     await waitFor(() => expect(browser.localValues.get(ACTIVE_ID_KEY)).toBe("1"));
     expect(new URL(browser.href()).searchParams.get("agent_id")).toBe("1");
   });
-  it("cancels obsolete historical detail and retains only the current detail cache", async () => {
+  it("cancels obsolete hidden detail and retains only the current detail cache", async () => {
     let oldSignal: AbortSignal | undefined;
     vi.mocked(api.getAgent).mockImplementation((id, signal) => {
       if (id === 99) { oldSignal = signal; return new Promise(() => undefined); }
-      return Promise.resolve(row(id, "terminated"));
+      return Promise.resolve({ ...row(id), display_to_user: false });
     });
     useStore.setState({ activeId: 99 });
     const { result } = renderHook(() => useAgents(noop), { wrapper });
@@ -235,7 +235,7 @@ describe("useAgents.spawn", () => {
     expect(useStore.getState().activeId).toBe(1);
   });
 
-  it("releases a spawn placeholder after authoritative repair even if the agent already terminated", async () => {
+  it("releases a spawn placeholder after authoritative repair even if the agent already hidden", async () => {
     let resolveSpawn!: (value: { id: number }) => void;
     let resolveRoster!: (value: AgentRoster) => void;
     vi.mocked(api.spawnAgent).mockImplementation(() => new Promise((resolve) => { resolveSpawn = resolve; }));
@@ -279,14 +279,15 @@ describe("useAgents.fork", () => {
     expect(useStore.getState().activeId).toBe(99);
   });
 
-  it("forks a selected terminated conversation from the history cache", async () => {
-    const terminated = {
+  it("forks a selected hidden conversation from the detail cache", async () => {
+    const hidden = {
       ...MOCK_AGENTS[0],
       agent_id: 9,
-      machine: "archive-host",
-      status: "terminated" as const,
+      machine: "hidden-host",
+      status: "idling" as const,
+      display_to_user: false,
     };
-    _qc.setQueryData([...AGENT_DETAIL_QUERY_KEY, terminated.agent_id], terminated);
+    _qc.setQueryData([...AGENT_DETAIL_QUERY_KEY, hidden.agent_id], hidden);
     setUrlSearch("?agent_id=9");
     vi.mocked(api.spawnAgent).mockResolvedValue({ id: 43 });
 
@@ -298,7 +299,7 @@ describe("useAgents.fork", () => {
 
     expect(api.spawnAgent).toHaveBeenCalledWith({
       fork_from: 9,
-      machine: "archive-host",
+      machine: "hidden-host",
     }, expect.any(String));
   });
 

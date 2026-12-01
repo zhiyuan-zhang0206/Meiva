@@ -59,7 +59,7 @@ describe("FleetView", () => {
     const agents: AgentRow[] = [
       makeAgent({ agent_id: 1, label: "lead", status: "idling" }),
       makeAgent({ agent_id: 2, spawner: "agent:1", label: "worker" }),
-      makeAgent({ agent_id: 3, spawner: "agent:1", status: "terminated" }),
+      makeAgent({ agent_id: 3, spawner: "agent:1", status: "idling", display_to_user: false }),
     ];
     wrap(<FleetView navigate={navigate} />, { agents });
     expect(screen.getByText("1 working · 3 total")).toBeTruthy();

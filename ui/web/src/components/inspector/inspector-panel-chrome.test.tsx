@@ -241,8 +241,11 @@ describe("InspectorPanel section layout", () => {
           subagents_state: "available",
           tasks: [
             { task_id: "shell:7", kind: "shell", label: "Build", status: "running", inspectable: false },
-            { task_id: "subagent:docs", kind: "subagent", label: "Docs", status: "running", inspectable: false },
           ],
+          meiva_workers: [{
+            id: 2, label: "Docs", harness: "meiva", status: "running", active: true,
+            last_active_at: "2026-11-30T08:58:00Z", active_workers_count: 0, active_shells_count: 0,
+          }],
         },
         schedules: [
           {
@@ -280,11 +283,11 @@ describe("InspectorPanel section layout", () => {
     const activity = screen.getByText("Activity");
     const before = (first: Node, second: Node) =>
       first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING;
-    expect(before(runLink, subagents)).toBeTruthy();
-    expect(before(subagents, shells)).toBeTruthy();
+    expect(before(runLink, schedules)).toBeTruthy();
+    expect(before(schedules, shells)).toBeTruthy();
     expect(subagents.parentElement).toBe(shells.parentElement);
-    expect(before(shells, schedules)).toBeTruthy();
-    expect(before(schedules, liveness)).toBeTruthy();
+    expect(before(shells, subagents)).toBeTruthy();
+    expect(before(subagents, liveness)).toBeTruthy();
     expect(before(liveness, configOverlay)).toBeTruthy();
     expect(before(configOverlay, context)).toBeTruthy();
     expect(before(context, activity)).toBeTruthy();

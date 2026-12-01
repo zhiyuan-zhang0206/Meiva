@@ -89,7 +89,6 @@ export const CONTROL_SECTIONS: ControlSectionDef[] = [
       { id: "display-features", label: "Features", labelKey: "display-features" },
       { id: "display-timestamps", label: "Timestamps", labelKey: "display-timestamps" },
       { id: "display-timeline", label: "Timeline", labelKey: "display-timeline" },
-      { id: "display-confirmations", label: "Confirmations", labelKey: "display-confirmations" },
       { id: "display-model-picker", label: "Model picker", labelKey: "display-model-picker" },
     ],
   },

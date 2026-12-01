@@ -10,7 +10,7 @@
 import { isImeComposition } from "@/lib/input/enter-to-send";
 
 import * as Popover from "@radix-ui/react-popover";
-import { CircleQuestionMark, Eye, EyeOff, GitFork, Pencil, RotateCw, Shrink } from "lucide-react";
+import { CircleQuestionMark, CloudOff, Eye, EyeOff, GitFork, Pencil, RotateCw, Shrink } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 
@@ -178,11 +178,10 @@ export function AgentRow({
   };
 
   const visible = agent.display_to_user !== false;
-  const visibilityLabel = t(visible ? "hideFromSidebar" : "showInSidebar");
+  const visibilityLabel = t(visible ? "hide" : "unhide");
   const toggleVisibility = () => onVisibility?.(!visible);
-  const isTerminated = agent.status === "terminated";
   const isNative = agent.harness === "meiva";
-  const canRestart = !isTerminated && (isNative || agent.status !== "running");
+  const canRestart = isNative || agent.status !== "running";
   const Selection = editing ? "div" : "button";
 
   return (
@@ -227,6 +226,8 @@ export function AgentRow({
                 !editing && "relative before:absolute before:inset-x-0 before:-inset-y-1",
               )}
             >
+              {!visible && <EyeOff role="img" aria-label={t("hidden")} className="size-3 shrink-0 opacity-60" />}
+              {offline && <CloudOff role="img" aria-label={t("statusOffline")} className="size-3 shrink-0 text-destructive" />}
               {agent.availability?.reason.startsWith("launch_") && (
                 <span className="shrink-0 rounded bg-destructive/15 px-1 text-[9px] text-destructive"
                   title={t("launchFailed")}>
@@ -281,7 +282,7 @@ export function AgentRow({
                         "truncate",
                         MIN_W_0,
                         working && "agent-title-working",
-                        !active && !visible && "text-muted-foreground",
+                        !active && !visible && "opacity-65",
                       )}
                     >
                       {displayLabel}
@@ -347,7 +348,7 @@ export function AgentRow({
             {visible ? <EyeOff /> : <Eye />} {visibilityLabel}
           </ContextMenuItem>
         )}
-        {(canRestart || isNative) && <ContextMenuSeparator />}
+        {canRestart && <ContextMenuSeparator />}
         {canRestart && (
           <ContextMenuItem onSelect={restart} disabled={pending !== undefined}>
             <RotateCw /> {t("restart")}
@@ -355,11 +356,9 @@ export function AgentRow({
         )}
         {isNative && (
           <>
-            {!isTerminated && (
-              <ContextMenuItem onSelect={onCompact} disabled={pending !== undefined}>
-                <Shrink /> {t("compact")}
-              </ContextMenuItem>
-            )}
+            <ContextMenuItem onSelect={onCompact} disabled={pending !== undefined}>
+              <Shrink /> {t("compact")}
+            </ContextMenuItem>
             <ContextMenuItem onSelect={() => onFork()}>
               <GitFork /> {t("fork")}
             </ContextMenuItem>

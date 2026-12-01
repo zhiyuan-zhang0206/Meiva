@@ -283,7 +283,7 @@ describe("applySystemEvent — case label + template literal reinforcement", () 
     expect(result).toHaveLength(1);
     expect(result[0]).toMatchObject({
       kind: "system_marker",
-      payload: "error:Provider permanently rejected the request (classification: permanent; reason: bad_request). The agent is blocked and automated heartbeat retries are stopped. Recovery: Choose a different model overlay or resolve the provider policy rejection, then send a new message. Details: Content Exists Risk",
+      payload: "error:Provider permanently rejected the request (classification: permanent; reason: bad_request). The agent is blocked and will not retry automatically. Recovery: Choose a different model overlay or resolve the provider policy rejection, then send a new message. Details: Content Exists Risk",
     });
   });
 });

@@ -526,7 +526,7 @@ export function applySystemEvent(
         ev.recovery !== undefined
           ? "Provider permanently rejected the request " +
             `(classification: ${ev.error_class}; reason: ${ev.reason}). ` +
-            "The agent is blocked and automated heartbeat retries are stopped. " +
+            "The agent is blocked and will not retry automatically. " +
             `Recovery: ${ev.recovery} Details: ${ev.content}`
           : ev.content;
       return [

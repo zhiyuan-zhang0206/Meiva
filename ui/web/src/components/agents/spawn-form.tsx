@@ -367,7 +367,7 @@ export function SpawnForm({ onSpawn, onDone, layout = "table" }: Props) {
       )}
     >
       <Plus className="size-3.5" />
-      <span>{t("spawn")}</span>
+      <span>{t("create")}</span>
     </button>
   );
 

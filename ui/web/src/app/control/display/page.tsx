@@ -7,7 +7,7 @@
 
 import {
   Activity,
-  AlertTriangle,
+  EyeOff,
   Bookmark,
   Calendar,
   CalendarClock,
@@ -96,6 +96,18 @@ export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general"
   return (
     <div className="space-y-6">
       {general && (
+        <SettingsSection id="display-sidebar" title={t("sidebar")}>
+          <ToggleRow
+            icon={EyeOff}
+            label={t("showHiddenAgents")}
+            description={t("showHiddenAgentsDesc")}
+            value={settings["display.show_hidden_agents"] === true}
+            onChange={(value) => setSetting("display.show_hidden_agents", value)}
+          />
+        </SettingsSection>
+      )}
+
+      {general && (
       <SettingsSection id="display-composer" title={t("composer")}>
         <ToggleRow
           icon={MessageSquareText}
@@ -124,13 +136,13 @@ export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general"
           {themePacks.length > 0 && (
             <RadioRow
               icon={Palette}
-              label="Skin"
+              label={t("skin")}
               description={t("themeDescription")}
               options={[
-                { value: "", label: "Default (Meiva)" },
+                { value: "", label: t("defaultSkin") },
                 ...themePacks.map((p) => ({
                   value: themePackId(p),
-                  label: `${p.name} (${p.plugin})${p.dark_tokens ? "" : " — no dark variant"}`,
+                  label: t(p.dark_tokens ? "pluginSkin" : "pluginSkinLightOnly", { name: p.name, plugin: p.plugin }),
                 })),
               ]}
               value={readStoredSetting(settings["display.theme_pack"], "")}
@@ -156,29 +168,29 @@ export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general"
       <SettingsSection id="display-timestamps" title={t("timestamps")}>
         <ToggleRow
           icon={CalendarClock}
-          label="Show weekday in timestamps"
-          description="Show the weekday in timeline card timestamps (e.g. [2026-05-06 Tue 16:56:29])"
+          label={t("showWeekday")}
+          description={t("showWeekdayDesc")}
           value={settings["display.show_timestamp_weekday"] === true}
           onChange={(v) => setSetting("display.show_timestamp_weekday", v)}
         />
         <RadioRow
           icon={Clock}
-          label="Clock format"
-          description="How clock times are written across the console: 24-hour (15:45) or 12-hour (3:45 PM). Default 24-hour"
+          label={t("clockFormat")}
+          description={t("clockFormatDesc")}
           options={[
-            { value: "24h", label: "24-hour" },
-            { value: "12h", label: "12-hour" },
+            { value: "24h", label: t("clock24") },
+            { value: "12h", label: t("clock12") },
           ]}
           value={settings["display.clock_format"] === "12h" ? "12h" : "24h"}
           onChange={(v) => setSetting("display.clock_format", v)}
         />
         <RadioRow
           icon={Calendar}
-          label="Date format"
-          description="Display format for timestamps"
+          label={t("dateFormat")}
+          description={t("dateFormatDesc")}
           options={[
-            { value: "relative", label: "Relative (e.g. 3m ago)" },
-            { value: "absolute", label: "Absolute (e.g. 7/12 15:45)" },
+            { value: "relative", label: t("relative") },
+            { value: "absolute", label: t("absolute") },
           ]}
           value={readStoredSetting(settings["display.date_format"], DEFAULT_DATE_FORMAT)}
           onChange={(v) => setSetting("display.date_format", v)}
@@ -197,8 +209,13 @@ export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general"
         />
         <SliderRow
           icon={MoveHorizontal}
-          label="Timeline max width"
-          description={`Max width of the conversation column in pixels (${TIMELINE_WIDTH_PX_MIN}px–${TIMELINE_WIDTH_PX_MAX}px). The column fills its pane up to this ceiling and centers with side gutters when wider. Desktop only: on phones (below ${TIMELINE_NARROW_BREAKPOINT_PX}px) the timeline is full-width and this setting is ignored. Default ${TIMELINE_WIDTH_PX_DEFAULT}px.`}
+          label={t("timelineMaxWidth")}
+          description={t("timelineMaxWidthDesc", {
+            min: TIMELINE_WIDTH_PX_MIN,
+            max: TIMELINE_WIDTH_PX_MAX,
+            breakpoint: TIMELINE_NARROW_BREAKPOINT_PX,
+            def: TIMELINE_WIDTH_PX_DEFAULT,
+          })}
           min={TIMELINE_WIDTH_PX_MIN}
           max={TIMELINE_WIDTH_PX_MAX}
           step={TIMELINE_WIDTH_PX_STEP}
@@ -214,33 +231,19 @@ export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general"
 
 
       {advanced && (
-      <SettingsSection id="display-realtime" title="Realtime connection">
+      <SettingsSection id="display-realtime" title={t("connection")}>
         <ToggleRow
           icon={Activity}
-          label="Single realtime connection"
-          description="Carry the agent list and the open conversation over one stream instead of two. Off keeps one stream per channel, exactly as before; on frees connections for the page itself, which matters most on plain HTTP where a browser allows six per origin."
+          label={t("singleRealtimeConnection")}
+          description={t("singleRealtimeConnectionDesc")}
           value={settings["web.sseSingleStream"] === true}
           onChange={(v) => setSetting("web.sseSingleStream", v)}
         />
       </SettingsSection>
       )}
 
-
-
       {advanced && (
-      <SettingsSection id="display-confirmations" title="Confirmations">
-        <ToggleRow
-          icon={AlertTriangle}
-          label="Confirm before restart"
-          description="Show a confirmation dialog when restarting an agent"
-          value={settings["behavior.confirm_restart"] === true}
-          onChange={(v) => setSetting("behavior.confirm_restart", v)}
-        />
-      </SettingsSection>
-      )}
-
-      {advanced && (
-      <SettingsSection id="display-model-picker" title="Model picker">
+      <SettingsSection id="display-model-picker" title={t("modelPicker")}>
         <ModelPickerSection
           groups={modelGroups}
           models={modelsData?.models}

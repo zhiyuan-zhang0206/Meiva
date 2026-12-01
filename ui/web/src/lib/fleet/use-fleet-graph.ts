@@ -9,8 +9,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
 import { useApi } from "../transport/transport-context";
-import { projectAgentStatusValue } from "../contracts/types";
-import type { FleetGraph, GraphEventType, WireFleetGraph } from "../contracts/types";
+
+import { isAgentStatus, type FleetGraph, type GraphEventType, type WireFleetGraph } from "../contracts/types";
 
 const EMPTY_GRAPH: FleetGraph = {
   nodes: [],
@@ -43,12 +43,11 @@ function normalizeEventType(raw: string): GraphEventType {
 }
 
 function normalizeGraph(raw: WireFleetGraph): FleetGraph {
+  for (const node of raw.nodes) {
+    if (!isAgentStatus(node.status)) throw new Error(`Unknown agent status: ${String(node.status)}`);
+  }
   return {
     ...raw,
-    nodes: raw.nodes.map((node) => ({
-      ...node,
-      status: projectAgentStatusValue(node.status),
-    })),
     edges: raw.edges.map((rawEdge) => ({
       ...rawEdge,
       event_type: normalizeEventType(rawEdge.event_type),

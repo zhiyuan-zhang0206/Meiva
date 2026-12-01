@@ -23,13 +23,12 @@ export function commandsPath(agentId?: number | null): string {
 }
 
 export function listAgentsPath(options: {
-  scope?: "live" | "terminated" | "all";
   query?: string;
   beforeId?: number;
   limit?: number;
   displayToUser?: boolean;
 }): string {
-  const params = new URLSearchParams({ scope: options.scope ?? "live", limit: String(options.limit ?? 100) });
+  const params = new URLSearchParams({ limit: String(options.limit ?? 100) });
   if (options.displayToUser !== undefined) params.set("display_to_user", String(options.displayToUser));
   if (options.query) params.set("query", options.query);
   if (options.beforeId != null) params.set("before_id", String(options.beforeId));

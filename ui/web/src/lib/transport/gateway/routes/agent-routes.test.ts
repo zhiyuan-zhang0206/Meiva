@@ -4,21 +4,21 @@ import { agentShellPath, commandsPath, inspectStatisticsPath, listAgentsPath, to
 
 describe("agent routes", () => {
   it("listAgents defaults to the SQL-bounded live roster", () => {
-    expect(listAgentsPath({})).toBe("/api/agents?scope=live&limit=100");
+    expect(listAgentsPath({})).toBe("/api/agents?limit=100");
   });
 
-  it("listAgents requests terminated history only when explicit", () => {
-    expect(listAgentsPath({ scope: "terminated" })).toBe("/api/agents?scope=terminated&limit=100");
+  it("listAgents requests hidden cards by visibility", () => {
+    expect(listAgentsPath({ displayToUser: false })).toBe("/api/agents?limit=100&display_to_user=false");
   });
 
   it("listAgents passes the visibility filter to the directory", () => {
-    expect(listAgentsPath({ scope: "terminated", displayToUser: true, limit: 50 }))
-      .toBe("/api/agents?scope=terminated&limit=50&display_to_user=true");
+    expect(listAgentsPath({ displayToUser: true, limit: 50 }))
+      .toBe("/api/agents?limit=50&display_to_user=true");
   });
 
   it("listAgents carries the search, cursor and page size", () => {
-    expect(listAgentsPath({ scope: "all", query: "fix bug", beforeId: 90, limit: 25 }))
-      .toBe("/api/agents?scope=all&limit=25&query=fix+bug&before_id=90");
+    expect(listAgentsPath({ query: "fix bug", beforeId: 90, limit: 25 }))
+      .toBe("/api/agents?limit=25&query=fix+bug&before_id=90");
   });
 
   it("getCommands is global without query params and scoped to an agent on request", () => {

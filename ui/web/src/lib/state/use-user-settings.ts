@@ -6,7 +6,7 @@
 //
 // Usage:
 //   const { settings, setSetting, isLoading } = useUserSettings();
-//   const showAll = settings["display.show_terminated"] === true;
+//   const showHidden = settings["display.show_hidden_agents"] === true;
 //
 // The hook returns the merged settings map (defaults + server values) and
 // a setSetting(key, value) that optimistically updates the cache while

@@ -61,6 +61,10 @@ describe("DisplaySettingsPage", () => {
     expect(screen.queryByText("Show weekday in timestamps")).toBeNull();
     expect(screen.queryByText("Single realtime connection")).toBeNull();
     expect(transport.getModels).not.toHaveBeenCalled();
+    const hiddenAgents = screen.getByRole("switch", { name: "Show hidden agents" });
+    expect(hiddenAgents.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(hiddenAgents);
+    await waitFor(() => expect(transport.putSetting).toHaveBeenCalledWith("display.show_hidden_agents", true));
   });
 
   it("keeps the advanced clock editor connected to the existing preference", async () => {
@@ -149,7 +153,7 @@ describe("DisplaySettingsPage", () => {
     expect(screen.queryByText("Time display mode")).toBeNull();
     expect(screen.getByText("Date format")).toBeTruthy();
     expect(screen.queryByText("Confirm before terminate")).toBeNull();
-    expect(screen.getByText("Confirm before restart")).toBeTruthy();
+    expect(screen.queryByText("Confirm before restart")).toBeNull();
     expect(screen.queryByText("Confirm before force kill")).toBeNull();
   });
 
