@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
 
 import psycopg
 from psycopg import sql
@@ -33,8 +32,6 @@ from base.agents.to_user.delivery.visibility import present_sql, reference_schem
 from base.api_contracts.agent_contract import AgentStatus, Harness, LivenessState
 from base.db.rows import query_all, query_one
 from base.lm.catalog import ModelCatalog
-
-AgentDirectoryScope = Literal["live", "terminated", "all"]
 
 
 class AgentLineage(BaseModel):
@@ -103,7 +100,6 @@ class MeivaWorker(BaseModel):
     status: AgentStatus
     harness: Harness
     last_active_at: datetime
-    active: bool
     active_shells_count: NonNegativeInt
     active_workers_count: NonNegativeInt
 
@@ -151,14 +147,18 @@ _CARD_FROM = """
         ) AS has_unread_user_messages
     ) deliveries ON true
 """
+ACTIVE_SCHEDULE_PREDICATE = sql.SQL(
+    "schedules.enabled AND schedules.status NOT IN ('completed', 'cancelled')"
+)
+
 _SCHEDULE_COUNTS = sql.SQL("""
     schedule_counts AS (
         SELECT owner_agent_id, count(*) AS count
         FROM schedules JOIN selected ON selected.id = schedules.owner_agent_id
-        WHERE enabled AND status NOT IN ('completed', 'cancelled')
+        WHERE {active}
         GROUP BY owner_agent_id
     )
-""")
+""").format(active=ACTIVE_SCHEDULE_PREDICATE)
 
 # UNION (not UNION ALL) deduplicates ancestors shared by many live agents and
 # terminates even on corrupt cyclic links. Fork-source existence takes priority;
@@ -305,7 +305,6 @@ def list_directory(
     conn: psycopg.Connection,
     *,
     catalog: ModelCatalog | None,
-    scope: AgentDirectoryScope = "live",
     query: str = "",
     before_id: int | None = None,
     limit: int = 100,
@@ -317,12 +316,7 @@ def list_directory(
     if not 1 <= limit <= 200:
         raise ValueError("limit must be between 1 and 200")
     visibility = agent_visibility_sql(conn)
-    predicates = {
-        "live": sql.SQL("true"),
-        "terminated": sql.SQL("NOT ") + sql.SQL(visibility),
-        "all": sql.SQL("true"),
-    }
-    conditions = [predicates[scope]]
+    conditions: list[sql.SQL | sql.Composed] = []
     params: list[int | str | bool | Jsonb | None] = [Jsonb(shell_counts or {})]
     if display_to_user is not None:
         conditions.append(sql.SQL("{} = %s").format(sql.SQL(visibility)))
@@ -350,7 +344,7 @@ def list_directory(
             SELECT {columns}, {visibility} AS display_to_user {source} ORDER BY a.id DESC
         ) cards
     """).format(
-        where=sql.SQL(" AND ").join(conditions),
+        where=sql.SQL(" AND ").join(conditions) if conditions else sql.SQL("true"),
         activity=activity_ctes(),
         schedules=_SCHEDULE_COUNTS,
         columns=sql.SQL(
@@ -380,27 +374,19 @@ def list_directory(
 
 
 def read_meiva_workers(
-    conn: psycopg.Connection, agent_id: int, *, shell_counts: ShellCounts, recent_idle_limit: int
+    conn: psycopg.Connection, agent_id: int, *, shell_counts: ShellCounts
 ) -> list[MeivaWorker]:
     statement = sql.SQL("""
-        WITH RECURSIVE {activity}, children AS (
-            SELECT a.id, t.label, a.status, m.harness,
-                COALESCE(m.last_active_at, m.spawned_at) AS last_active_at,
-                a.active_shells_count, COALESCE(counts.count, 0) AS active_workers_count,
-                active.id IS NOT NULL AS active
-            FROM workers a
-            JOIN agents t ON t.id = a.id
-            JOIN agents_meta m ON m.id = a.id
-            LEFT JOIN active_workers active ON active.id = a.id
-            LEFT JOIN worker_counts counts ON counts.parent_id = a.id
-            WHERE a.parent_id = %s
-        ), recent_idle AS (
-            SELECT * FROM children WHERE NOT active ORDER BY last_active_at DESC, id DESC LIMIT %s
-        )
-        SELECT * FROM children WHERE active
-        UNION ALL SELECT * FROM recent_idle
-        ORDER BY active DESC, last_active_at DESC, id DESC
+        WITH RECURSIVE {activity}
+        SELECT a.id, t.label, a.status, m.harness,
+            COALESCE(m.last_active_at, m.spawned_at) AS last_active_at,
+            a.active_shells_count, COALESCE(counts.count, 0) AS active_workers_count
+        FROM workers a
+        JOIN active_workers active ON active.id = a.id
+        JOIN agents t ON t.id = a.id
+        JOIN agents_meta m ON m.id = a.id
+        LEFT JOIN worker_counts counts ON counts.parent_id = a.id
+        WHERE a.parent_id = %s
+        ORDER BY last_active_at DESC, a.id DESC
     """).format(activity=activity_ctes())
-    return query_all(
-        conn, MeivaWorker, statement, (Jsonb(shell_counts), agent_id, recent_idle_limit)
-    )
+    return query_all(conn, MeivaWorker, statement, (Jsonb(shell_counts), agent_id))

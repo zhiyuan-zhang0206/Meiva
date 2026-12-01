@@ -70,7 +70,7 @@ def test_emit_without_execution_tally(
         ("agents.interrupt", (12, "why"), {}, 12),
         ("agents.terminate", (), {"agent_id": 9}, 9),
         ("agents.spawn", ("a prompt",), {}, None),
-        ("agents.list_agents", (), {"scope": "live"}, None),
+        ("agents.list_agents", (), {"display_to_user": True}, None),
         ("files.read", (5,), {}, None),
     ],
 )

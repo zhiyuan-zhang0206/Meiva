@@ -46,14 +46,9 @@ class _Conflict(BaseModel):
     open: list[_Question]
 
 
-class _AgentStatus(BaseModel):
-    status: str
-
-
-def _print_question(n: _Question, i: int, total: int, *, agent_status: str | None = None) -> None:
+def _print_question(n: _Question, i: int, total: int) -> None:
     kind = "QUESTION"
     label = n.agent_label or ""
-    status = f" [{agent_status}]" if agent_status else ""
     # meiva:note
     # `source` is the credential the SERVER verified for the write, not the caller's
     # claim; it is what answers "which credential posted this", which the URL's
@@ -61,32 +56,12 @@ def _print_question(n: _Question, i: int, total: int, *, agent_status: str | Non
     source = n.source_verified_by
     print(
         f"[{i}/{total}] #{n.id} {kind} "
-        f"agent#{n.agent_id} {label}{status}: {n.title}"
-        + (f"  [source: {source}]" if source else "")
+        f"agent#{n.agent_id} {label}: {n.title}" + (f"  [source: {source}]" if source else "")
     )
     if n.content:
         print(f"    {n.content[:120]}")
     if n.question is not None:
         print(question_instructions(parse_question(n.question)))
-
-
-# meiva:note
-# Resolve only agents referenced by the bounded question result.
-#
-# Missing agents remain unknown and cannot authorize stale-question cleanup.
-def _agent_status_map(access: GatewayAccess, agent_ids: set[int]) -> dict[int, str]:
-    statuses: dict[int, str] = {}
-    for agent_id in sorted(agent_ids):
-        resp = http_dial.get(
-            f"{_api(access)}/agents/{agent_id}",
-            timeout=_TIMEOUT_S,
-            headers=gateway_auth_headers(access),
-        )
-        if resp.status_code == 404:
-            continue
-        resp.raise_for_status()
-        statuses[agent_id] = _AgentStatus.model_validate_json(resp.content).status
-    return statuses
 
 
 def _fetch_open_questions(access: GatewayAccess, *, agent_id: int | None = None) -> list[_Question]:
@@ -100,23 +75,14 @@ def _fetch_open_questions(access: GatewayAccess, *, agent_id: int | None = None)
     return _QUESTIONS.validate_json(resp.content)
 
 
-def _filter_questions(questions: list[_Question], *, agent_id: int | None) -> list[_Question]:
-    if agent_id is None:
-        return questions
-    return [n for n in questions if n.agent_id == agent_id]
-
-
 # meiva:note
 # List what `skip` will skip and ask for confirmation. An empty or closed stdin reads as
 # no.
-def _confirm_skip(
-    questions: list[_Question], *, stale: bool, agent_id: int | None, stdin: TextIO
-) -> bool:
+def _confirm_skip(questions: list[_Question], *, agent_id: int, stdin: TextIO) -> bool:
     for i, n in enumerate(questions, start=1):
         _print_question(n, i, len(questions))
-    target = "stale (terminated-agent) questions" if stale else f"agent #{agent_id}"
     print(
-        f"Skip {len(questions)} question(s): {target}? "
+        f"Skip {len(questions)} question(s): agent #{agent_id}? "
         "(skipped without an answer; re-run with --force to skip this prompt)"
     )
     print("y/N: ", end="", flush=True)
@@ -126,27 +92,17 @@ def _confirm_skip(
 
 # meiva:note
 # `meiva questions list` — every unresolved question across the fleet (or one agent).
-#
-# --stale narrows to questions whose agent is terminated: the invalid backlog of dead agents,
-# as opposed to live agents' open questions (Task #1149).
 def cmd_questions_list(
     access: GatewayAccess,
     *,
     agent_id: int | None,
-    stale: bool = False,
 ) -> int:
-    questions = _fetch_open_questions(access)
-    questions = _filter_questions(questions, agent_id=agent_id)
-    statuses: dict[int, str] = {}
-    if stale:
-        statuses = _agent_status_map(access, {n.agent_id for n in questions})
-        questions = [n for n in questions if statuses.get(n.agent_id) == "terminated"]
+    questions = _fetch_open_questions(access, agent_id=agent_id)
     if not questions:
-        print("No open questions." if not stale else "No stale questions (terminated agents).")
+        print("No open questions.")
         return 0
-    total = len(questions)
     for i, n in enumerate(questions, start=1):
-        _print_question(n, i, total, agent_status=statuses.get(n.agent_id) if stale else None)
+        _print_question(n, i, len(questions))
     return 0
 
 
@@ -210,49 +166,25 @@ def cmd_questions_answer(
 
 
 # meiva:note
-# The open questions a skip acts on: those of one agent, or those of every terminated agent.
-def _skip_targets(access: GatewayAccess, *, agent_id: int | None, stale: bool) -> list[_Question]:
-    questions = _fetch_open_questions(access)
-    if not stale:
-        return [n for n in questions if n.agent_id == agent_id]
-    statuses = _agent_status_map(access, {n.agent_id for n in questions})
-    return [n for n in questions if statuses.get(n.agent_id) == "terminated"]
-
-
-# meiva:note
-# `meiva questions skip --agent N` or `--stale` — skip every open question of one agent, or of every
-# terminated agent, after confirmation.
+# `meiva questions skip --agent N` skips every open question of one agent, after confirmation.
 def cmd_questions_skip(
     access: GatewayAccess,
     *,
-    agent_id: int | None,
+    agent_id: int,
     force: bool,
-    stale: bool = False,
     stdin: TextIO,
     rng: random.Random,
 ) -> int:
-    if stale and agent_id is not None:
-        print("--stale and --agent are mutually exclusive")
-        return 2
-    questions = _skip_targets(access, agent_id=agent_id, stale=stale)
+    questions = _fetch_open_questions(access, agent_id=agent_id)
     if not questions:
-        print(
-            "No stale questions (terminated agents)."
-            if stale
-            else f"agent #{agent_id}: no open questions."
-        )
+        print(f"agent #{agent_id}: no open questions.")
         return 0
-    if not force and not _confirm_skip(questions, stale=stale, agent_id=agent_id, stdin=stdin):
+    if not force and not _confirm_skip(questions, agent_id=agent_id, stdin=stdin):
         print("aborted.")
         return 1
-    by_agent: dict[int, list[int]] = {}
-    for n in questions:
-        by_agent.setdefault(n.agent_id, []).append(n.id)
-    skipped = 0
-    for owner, ids in by_agent.items():
-        results: list[dict[str, JsonValue]] = [{"id": i, "skip": True} for i in ids]
-        if _submit(access, owner, results, ids, new_uuid(rng).hex) == 0:
-            skipped += len(ids)
-    target = "stale questions" if stale else f"agent #{agent_id}"
-    print(f"skipped {skipped}/{len(questions)} questions: {target}")
+    ids = [n.id for n in questions]
+    results: list[dict[str, JsonValue]] = [{"id": i, "skip": True} for i in ids]
+    code = _submit(access, agent_id, results, ids, new_uuid(rng).hex)
+    skipped = len(ids) if code == 0 else 0
+    print(f"skipped {skipped}/{len(ids)} questions: agent #{agent_id}")
     return 0

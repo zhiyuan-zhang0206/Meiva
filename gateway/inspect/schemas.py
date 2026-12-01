@@ -12,9 +12,8 @@ from pydantic import (
 
 from base.agents.observation.evidence import AgentObservation
 from base.agents.observation.roster import MeivaWorker
-from base.api_contracts.agent_contract import Harness, LivenessState
+from base.api_contracts.agent_contract import LivenessState
 from gateway.schemas.stats import StatsWindowHours
-from ops.rpc_schemas import ShellInfo
 
 
 class AgentCost(BaseModel):
@@ -70,26 +69,15 @@ class InspectorScheduleInfo(BaseModel):
 class BackgroundTask(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    task_id: str = Field(pattern=r"^(shell|subagent):[A-Za-z0-9_-]{1,128}$")
-    kind: Literal["shell", "subagent"]
-    status: Literal["running", "waiting", "completed", "failed", "cancelled", "unknown"]
+    task_id: str = Field(pattern=r"^shell:[A-Za-z0-9_-]{1,128}$")
+    kind: Literal["shell"]
+    status: Literal["running"]
     label: str | None
-    summary: str | None = None
-    harness: Harness | None = None
     started_at: datetime | None = None
-    updated_at: datetime | None = None
-    owner_turn_id: str | None = None
-    keeps_session_alive: bool | None = None
     inspectable: bool
     uptime_seconds: NonNegativeInt | None = None
     shell_session_id: NonNegativeInt | None = None
-
-
-class SubagentTaskSnapshot(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    tasks: list[BackgroundTask]
-    state: Literal["available", "offline", "unsupported"] = "available"
+    expires_at: datetime | None = None
 
 
 class InspectorBackgroundWork(BaseModel):
@@ -98,14 +86,13 @@ class InspectorBackgroundWork(BaseModel):
     tasks: list[BackgroundTask]
     meiva_workers: list[MeivaWorker] = Field(default_factory=list)
     shells_available: bool
-    subagents_state: Literal["available", "offline", "unsupported"]
 
 
 class BackgroundTaskUnavailable(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     kind: Literal["unavailable"] = "unavailable"
-    reason: Literal["expired", "offline", "forbidden", "unsupported"]
+    reason: Literal["expired", "offline"]
 
 
 class ShellTaskDetail(BaseModel):
@@ -114,15 +101,6 @@ class ShellTaskDetail(BaseModel):
     kind: Literal["shell"] = "shell"
     task: BackgroundTask
     shell_session_id: NonNegativeInt
-
-
-class SubagentOutputPage(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    kind: Literal["subagent"] = "subagent"
-    task: BackgroundTask
-    output: str = Field(max_length=16_384)
-    next_cursor: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$")
 
 
 class AgentInspectLive(BaseModel):
@@ -142,10 +120,8 @@ class AgentInspectLive(BaseModel):
     liveness_state: LivenessState
     last_probe_at: datetime | None = None
     observation: AgentObservation | None = None
-    shells_available: bool | None = None
     spawned_at: datetime
-    shells: list[ShellInfo]
-    background_work: InspectorBackgroundWork | None = None
+    background_work: InspectorBackgroundWork
     schedules: list[InspectorScheduleInfo] = Field(default_factory=list[InspectorScheduleInfo])
     config_overlay: dict[str, object]
 

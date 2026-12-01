@@ -67,7 +67,7 @@ class TestSendSystemNote:
         database_gate: ProcessDbGate,
         machine_identity: MachineIdentityReader,
     ) -> None:
-        """A note with resurrect=True reaches a terminated
+        """A note with wake=True reaches a terminated
         agent — auto-resurrect is the gateway delivery detail, the SDK just
         posts the note and returns its id."""
         pin_agent(

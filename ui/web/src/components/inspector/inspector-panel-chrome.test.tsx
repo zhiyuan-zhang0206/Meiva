@@ -238,12 +238,11 @@ describe("InspectorPanel section layout", () => {
       liveFixture({
         background_work: {
           shells_available: true,
-          subagents_state: "available",
           tasks: [
             { task_id: "shell:7", kind: "shell", label: "Build", status: "running", inspectable: false },
           ],
           meiva_workers: [{
-            id: 2, label: "Docs", harness: "meiva", status: "running", active: true,
+            id: 2, label: "Docs", harness: "meiva", status: "running",
             last_active_at: "2026-11-30T08:58:00Z", active_workers_count: 0, active_shells_count: 0,
           }],
         },

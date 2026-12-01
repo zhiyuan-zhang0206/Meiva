@@ -76,7 +76,7 @@ _API_STUBS: dict[str, object] = {
     "/api/agents": {"agents": [], "next_cursor": None},
     "/api/agents/roster": {"agents": [], "ancestors": []},
     "/api/stats/dashboard": {
-        "live_count": 0,
+        "working_count": 0,
         "window_hours": 24,
         "tokens": {"input": 0, "output": 0, "cache_read": 0, "cache_hit_pct": 0},
         "cost_usd": 0,

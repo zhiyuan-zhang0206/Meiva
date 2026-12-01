@@ -1,7 +1,7 @@
 # meiva:note
 # Core ops-dashboard panels rendered into `meiva-ops-main.json` (ids < 1000).
 # Event panels query Loki LogQL with `event_name`/`agent_id` in the stream selector and
-# level/category/attribute filters after `| json`; `core_live_agents` stays SQL on `agents_meta`.
+# level/category/attribute filters after `| json`; `core_working_agents` stays SQL on `agents_meta`.
 # meiva:link deploy/lgtm/config/grafana/provisioning/dashboards/README.md
 
 from __future__ import annotations
@@ -166,8 +166,8 @@ def core_metrics() -> list[MetricSpec]:
 
     specs.append(
         MetricSpec(
-            name="core_live_agents",
-            title="Live agents",
+            name="core_working_agents",
+            title="Working agents",
             event_name="lifecycle",
             category="telemetry",
             unit="short",
@@ -175,7 +175,7 @@ def core_metrics() -> list[MetricSpec]:
             # NOT migratable to Loki: reads the live agents_meta table (agent
             # lifecycle state), not the event stream — stays on the PG
             # datasource by design (task #1280 note).
-            query="""SELECT count(*) AS "live agents" FROM agents_meta WHERE status IN ('running','idling')""",
+            query="""SELECT count(*) AS "working agents" FROM agents_meta WHERE status = 'running'""",
             width=8,
             height=4,
             panel_id=6,

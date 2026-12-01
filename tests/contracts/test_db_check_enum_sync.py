@@ -11,7 +11,6 @@ from base.api_contracts.agent_contract import (
     AgentStatus,
     Harness,
     LivenessState,
-    TerminationSource,
 )
 from base.cluster.machine import MachineRole
 from base.events.signals import SignalSeverity
@@ -28,7 +27,7 @@ _CASES: dict[tuple[str, str], set[str]] = {
     ("agents_meta", "liveness_state"): {s.value for s in LivenessState},
     ("agents_meta", "harness"): {s.value for s in Harness},
     ("agent_harness_epochs", "harness"): {s.value for s in Harness},
-    ("agents_meta", "termination_source"): {s.value for s in TerminationSource},
+    ("agents_meta", "termination_source"): set(),
     ("inbound_messages", "kind"): {s.value for s in InboundKind},
     ("machines", "role"): set(get_args(MachineRole)),
     ("extensions", "kind"): set(get_args(ExtensionKind)),
@@ -70,6 +69,9 @@ def _check_values(table: str, column: str) -> set[str]:
 # or require lossily rewriting stored provenance).
 # meiva:link base/agents/docs/harness/harness.md
 _RETIRED_DB_CHECK_VALUES: dict[tuple[str, str], frozenset[str]] = {
+    ("agents_meta", "termination_source"): frozenset(
+        {"user", "exit", "reaper", "launch-confirm", "integrity"}
+    ),
     ("agents_meta", "harness"): frozenset({"kimi_code"}),
     ("agent_harness_epochs", "harness"): frozenset({"kimi_code"}),
 }

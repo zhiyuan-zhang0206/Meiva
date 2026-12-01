@@ -12,7 +12,6 @@
   [write lint](../../scripts/lint/no_terminated_writes.py) rejects new writes of that retired value.
 - `LivenessState` owns observed reachability (`online` / `offline` / `unknown`), independently of
   turn status. Directory, snapshot, inspector, and Fleet projections use the same vocabulary.
-- `TerminationSource` describes historical row values for schema compatibility.
 
 ### Wire error protocol
 - `ErrorReason` (StrEnum) is the error identifier on the SDK ↔ gateway HTTP wire. `agent_launch_failed` is the post-commit spawn case: the envelope and SDK exception preserve the committed `agent_id`, current state, and ID-based retry path.

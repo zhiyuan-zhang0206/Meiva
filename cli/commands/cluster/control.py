@@ -115,13 +115,9 @@ class _ResumeAnswer(BaseModel):
 # meiva:note
 # `meiva cluster pause NAME [--reason ...]`: temporarily pull a machine out of the cluster.
 #
-# POSTs /api/cluster/machines/{name}/pause on the gateway, which drains (reassigns
-# in_progress tasks of the machine's agents to the drain owner #405, with a note on each),
-# terminates every live agent on the machine and sets the pause latch. From then on the
-# machine is hidden from the roster / cluster panel / `meiva cluster machines`, is not
-# probed (no offline signal), is skipped by cluster fan-outs and refuses spawns, so the
-# cluster shows only its active members. The registration row (URL/role) is preserved for
-# resume. Exit 1 when the gateway reports no such machine or refuses (own gateway).
+# The gateway latches the machine pause, interrupts running turns and fences any turn
+# whose runner cannot be reached. The paused machine leaves active cluster operations
+# and keeps its registration for resume. Exit 1 if the gateway refuses the pause.
 def cmd_cluster_pause(name: str, *, reason: str | None, access: GatewayAccess) -> int:
     url = f"{gateway_api_base(access.gateway_url)}/api/cluster/machines/{name}/pause"
     resp = dial_post(

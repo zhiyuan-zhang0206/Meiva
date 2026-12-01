@@ -15,7 +15,7 @@ to a read-only query only when none fits.
 | You want | Use |
 |---|---|
 | Your own identity | `meiva.self.AGENT_ID` |
-| Which agents exist, their status and machine | `meiva.agents` (`meiva.help(meiva.agents)`), or `meiva agents ls [--scope all] [--query Q] [--limit N]` |
+| Which agents exist, their status and machine | `meiva.agents` (`meiva.help(meiva.agents)`), or `meiva agents ls [--visible \| --hidden] [--query Q] [--limit N]` |
 | One agent's status, machine, harness, last activity | `meiva agents get <agent_id> [--json]` |
 | Whether a message reached an agent and whether it was picked up (pending, claimed, done; chat, system notes, heartbeats) | `meiva agents inbox <agent_id> [--status pending\|claimed\|done] [--kind K] [--source S] [--hours H] [--limit N] [--full]` (newest first; content is a 200-character preview unless `--full`) |
 | What an agent has been doing | `meiva agents timeline <agent_id> [--limit N] [--before ITEM_ID]` |

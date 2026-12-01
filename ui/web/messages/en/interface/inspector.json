@@ -24,7 +24,6 @@
   "taskExpired": "This task’s output has expired",
   "taskOffline": "The task owner is offline",
   "taskForbidden": "You don’t have access to this task",
-  "taskUnsupported": "This task’s output is unavailable",
   "loadingTaskOutput": "Loading output…",
   "noTaskOutput": "No output",
   "refreshTask": "Refresh output",

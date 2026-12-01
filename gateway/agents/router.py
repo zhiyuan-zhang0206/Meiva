@@ -151,11 +151,10 @@ def get_models(request: Request) -> ModelsResponse:
 
 @router.get(
     "/api/agents",
-    description="Read one directory page. Filter the directory by visibility, label or ID. The legacy terminated scope selects hidden agents.",
+    description="Read one directory page. Filter the directory by visibility, label or ID.",
 )
 async def get_agents(
     request: Request,
-    scope: Annotated[roster.AgentDirectoryScope, Query()] = "live",
     query: Annotated[str, Query(max_length=200)] = "",
     before_id: Annotated[int | None, Query(gt=0, le=9223372036854775807)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
@@ -174,7 +173,6 @@ async def get_agents(
             return roster.list_directory(
                 conn,
                 catalog=catalog_for_observation(request_catalog(request)),
-                scope=scope,
                 query=query,
                 before_id=before_id,
                 limit=limit,
@@ -274,7 +272,7 @@ async def post_guarded_agents(
 
 @router.get(
     "/api/agents/{agent_id}",
-    description="Full detail addressed by ID, including terminated agents outside loaded pages.\n\nThe browser and SDK status readers use this independent selection boundary.\nNotice bodies stay here and in the Inbox; directory cards contain counts.\nA nonexistent ID returns 404 rather than falling back to another agent.",
+    description="Full detail addressed by ID, including hidden agents outside loaded pages.\n\nThe browser and SDK status readers use this independent selection boundary.\nNotice bodies stay here and in the Inbox; directory cards contain counts.\nA nonexistent ID returns 404 rather than falling back to another agent.",
 )
 def get_agent(agent_id: int, request: Request) -> AgentRow:
 

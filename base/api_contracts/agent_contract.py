@@ -215,49 +215,6 @@ class ProbedHarnessModel:
         return f"{self.id} ({levels}{default})"
 
 
-class TerminationSource(StrEnum):
-    """WHO/WHAT wrote `agents_meta.status='terminated'` — stamped by EVERY code path
-    that writes it, so a corpse always records how it died.
-
-    Meaningful only while status='terminated'; cleared to NULL on the
-    terminated -> idling resurrect transition, so the mark is per-death.
-
-    The write sites embed these as SQL literals (a terminated-write stamps status
-    and source in ONE statement, so the pair can never come apart); this enum is
-    the value-set source of truth, locked to the column's CHECK by
-    `tests/contracts/test_db_check_enum_sync.py` and to the literals by
-    `scripts/lint/termination_source.py`.
-    """
-
-    # meiva:note
-    # Intentional — a terminate command ended the life: the user's will (force-kill, or a
-    # terminate that found the pid already dead) and every terminate command the hosted
-    # runtime applies, a self-terminate (`source='self'`) included
-    # (`agent/ownership/hosted.py`).
-    USER = "user"
-    # meiva:note
-    # Historical only — no code writes it now. It was the agent's own graceful
-    # process-exit finalize (`mark_agent_exited_op`, retired); a self-terminate is
-    # applied by `agent/ownership/hosted.py` like any terminate command and stamps
-    # USER, whatever the command's source. Old rows keep it, so the column CHECK and
-    # this enum still admit it; nothing may start writing it again.
-    EXIT = "exit"
-    # meiva:note
-    # Involuntary — a restarter corpse reaper found a dead pid / stale unclaimed idling
-    # row (OOM/SIGKILL/crash leaves no finally to run).
-    REAPER = "reaper"
-    # Involuntary — a launch that never confirmed: the launcher's confirm poll timed
-    # out, or the child's own early-boot gates rejected the
-    # boot before claiming its row (`agent/_starting.py` — schema mismatch or
-    # placement mismatch). Both are "the wake never came up".
-    LAUNCH_CONFIRM = "launch-confirm"
-    # A framework-detected inconsistency in the row's OWN state killed it — not a
-    # death anyone requested and not a launch that can be retried. No code writes
-    # it now; historical rows keep it. The row's history is corrupt: ops inspects,
-    # then resurrects by hand.
-    INTEGRITY = "integrity"
-
-
 class ShellKillMode(StrEnum):
     """The home runner's verdict for killing one agent-owned shell session."""
 

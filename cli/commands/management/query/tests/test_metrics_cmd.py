@@ -121,7 +121,7 @@ def test_a_refused_window_prints_the_gateways_reason_and_exits_1(
 
 def _dashboard(plugin_stats: list[dict[str, JsonValue]]) -> dict[str, object]:
     return {
-        "live_count": 12,
+        "working_count": 12,
         "window_hours": 24,
         "applied_window_hours": 24,
         "tokens": {"input": 1000, "output": 200, "cache_read": 500, "cache_hit_pct": 50.0},
@@ -155,7 +155,7 @@ def test_stats_prints_the_totals_and_the_plugin_cards(capsys: pytest.CaptureFixt
     out = capsys.readouterr().out.splitlines()
     assert out[:7] == [
         "window:        last 24 hour(s)",
-        "live agents:   12",
+        "working agents: 12",
         "tokens:        in 1000, out 200, cache read 500, cache hit 50.0%",
         "cost (usd):    api 12.50 (openai unknown, anthropic 4.25, google 1.15), subscription (virtual) 3.00",
         "usage coverage: 3 calls without price, 2 incomplete reports",

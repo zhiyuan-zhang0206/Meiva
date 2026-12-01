@@ -16,7 +16,7 @@ const ZERO_ALERTS = { state: "ok" as const, firing: 0, critical: 0, error: 0, wa
 
 function makeStats(overrides: Partial<StatsDashboard> = {}): StatsDashboard {
   return {
-    live_count: 5,
+    working_count: 5,
     window_hours: 24,
     tokens: { input: 12_345, output: 6_789, cache_read: 0, cache_hit_pct: 80 },
     cost_usd: 25.4,
@@ -79,7 +79,7 @@ describe("StatusCards tri-state (loading / data / error)", () => {
   it("unmetered cache shows N/A while tokens and cost remain visible", async () => {
     state.agents = [makeAgent({ agent_id: 1 })];
     state.stats = makeStats({
-      live_count: 1,
+      working_count: 1,
       tokens: { input: 6000, output: 0, cache_read: 0, cache_hit_pct: null },
       cost_usd: 3,
       openai_cost_usd: 1.5,
@@ -136,7 +136,7 @@ describe("StatusCards tri-state (loading / data / error)", () => {
   it("tokens compact: < 1000 raw, < 1M as k, >= 1M as M", async () => {
     state.agents = [makeAgent({ agent_id: 1 })];
     state.stats = makeStats({
-      live_count: 0,
+      working_count: 0,
       tokens: { input: 1_500_000, output: 0, cache_read: 0, cache_hit_pct: 0 },
       cost_usd: 0,
       openai_cost_usd: 0,
@@ -151,7 +151,7 @@ describe("StatusCards tri-state (loading / data / error)", () => {
   it("null provider cost slices (unavailable model catalog) show placeholder instead of $0.00", async () => {
     state.agents = [makeAgent({ agent_id: 1 })];
     state.stats = makeStats({
-      live_count: 2,
+      working_count: 2,
       tokens: { input: 100, output: 50, cache_read: 0, cache_hit_pct: 0 },
       cost_usd: 1.5,
       openai_cost_usd: null,
@@ -169,7 +169,7 @@ describe("StatusCards tri-state (loading / data / error)", () => {
 describe("plugin status cards", () => {
   function statsWith(pluginStats: StatsDashboard["plugin_stats"]): StatsDashboard {
     return makeStats({
-      live_count: 7,
+      working_count: 7,
       tokens: { input: 100, output: 50, cache_read: 0, cache_hit_pct: 0 },
       cost_usd: 0,
       openai_cost_usd: 0,
@@ -405,7 +405,7 @@ describe("StatusCards window selector", () => {
   ])("cost cards split API from subscription when $case", async ({ cost, subscription, api, sub }) => {
     state.agents = [makeAgent({ agent_id: 1 })];
     state.stats = makeStats({
-      live_count: 1,
+      working_count: 1,
       tokens: { input: 1000, output: 100, cache_read: 0, cache_hit_pct: 0 },
       cost_usd: cost,
       subscription_cost_usd: subscription,

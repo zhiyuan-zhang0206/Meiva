@@ -127,7 +127,7 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
     ),
     ("POST", "/api/cluster/machines/{name}/pause"): RouteContract(
         Idempotency.IDEMPOTENT,
-        note="control-plane op — sets the pause latch and terminates the machine's agents "
+        note="control-plane op — sets the pause latch and interrupts the machine's working agents "
         "(idempotent: re-pause repeats the sweep)",
     ),
     ("POST", "/api/cluster/machines/{name}/resume"): RouteContract(

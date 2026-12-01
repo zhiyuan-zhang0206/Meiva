@@ -138,7 +138,7 @@ router.add_api_route("/api/health", get_health, methods=["GET"], response_model=
     description=(
         "Pull all data for the sidebar Status popover in one shot.\n\n"
         "Data sources:\n"
-        "- `live_count`: agents_meta table — all agents (running/idling)\n"
+        "- `working_count`: agents_meta rows with status running\n"
         "- `alerts`: alerts Grafana reports firing now, read from Grafana (excluding the "
         "synthetic watchdog heartbeat and silenced or inhibited instances) — shared with "
         "`/api/alerts/firing`; `state` says whether the counts are known\n"
@@ -235,7 +235,9 @@ def _compute_stats_dashboard(
     with pool.connection() as conn:
         stats_events.set_statement_timeout(conn, config.stats_statement_timeout_ms)
         totals = stats_events.window_totals(conn, cluster=cluster, start=window_start, end=now)
-        live_count = count_one(conn, "SELECT COUNT(*) AS n FROM agents_meta")
+        working_count = count_one(
+            conn, "SELECT COUNT(*) AS n FROM agents_meta WHERE status = 'running'"
+        )
     cache_hit_pct = (
         round(totals.cache_read / totals.cache_input * 100, 2)
         if totals.cache_input
@@ -245,7 +247,7 @@ def _compute_stats_dashboard(
         totals.api_cost_by_model, catalog
     )
     return StatsDashboard(
-        live_count=live_count,
+        working_count=working_count,
         window_hours=hours,
         applied_window_hours=int(hours),
         tokens=StatsTokens(

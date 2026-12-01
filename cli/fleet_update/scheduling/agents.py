@@ -24,9 +24,7 @@ def running_agents(s: HostCommands, gateway: str) -> list[int]:
     seen: set[int] = set()
     while True:
         flag = f" --before-id {cursor}" if cursor is not None else ""
-        page = s.run(
-            gateway, f"{HOME}; {MEIVA} agents ls --scope live --limit 200{flag}", effect=False
-        )
+        page = s.run(gateway, f"{HOME}; {MEIVA} agents ls --limit 200{flag}", effect=False)
         try:
             running, cursor = directory_page(page)
         except ValueError as exc:

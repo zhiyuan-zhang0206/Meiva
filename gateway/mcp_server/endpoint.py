@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Literal
 
 import httpx
 from fastapi import FastAPI, Request
@@ -31,7 +30,7 @@ async def _call_api(
     method: str,
     path: str,
     *,
-    params: Mapping[str, str | int | None] | None = None,
+    params: Mapping[str, str | int | bool | None] | None = None,
     body: Mapping[str, object] | None = None,
     headers: dict[str, str] | None = None,
 ) -> dict[str, object]:
@@ -67,12 +66,18 @@ def _register_tools(server: MCPServer, app: FastAPI) -> None:
     @server.tool(description=tool_description("list_agents"))
     async def list_agents(
         ctx: Context,
-        scope: Literal["live", "terminated", "all"] | None = None,
+        *,
+        display_to_user: bool | None = None,
         query: str | None = None,
         before_id: int | None = None,
         limit: int | None = None,
     ) -> dict[str, object]:
-        params = {"scope": scope, "query": query, "before_id": before_id, "limit": limit}
+        params = {
+            "display_to_user": display_to_user,
+            "query": query,
+            "before_id": before_id,
+            "limit": limit,
+        }
         return await _call_api(app, ctx, "GET", "/api/agents", params=params)
 
     @server.tool(description=tool_description("get_agent"))

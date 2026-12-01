@@ -91,17 +91,14 @@ def test_expanded_visibility_keeps_legacy_and_hidden_rows_addressable(
     roster = select_roster(db_conn, catalog=model_catalog, default_model=settings.lm.llm_model)
     assert [card.agent_id for card in roster.agents] == [2]
     assert [ancestor.agent_id for ancestor in roster.ancestors] == [1]
-    for scope in ("live", "all"):
-        page = list_directory(
-            db_conn, scope=scope, catalog=model_catalog, default_model=settings.lm.llm_model
-        )
-        assert {card.agent_id: (card.status, card.display_to_user) for card in page.agents} == {
-            1: ("idling", False),
-            2: ("running", True),
-            3: ("idling", False),
-        }
+    page = list_directory(db_conn, catalog=model_catalog, default_model=settings.lm.llm_model)
+    assert {card.agent_id: (card.status, card.display_to_user) for card in page.agents} == {
+        1: ("idling", False),
+        2: ("running", True),
+        3: ("idling", False),
+    }
     hidden = list_directory(
-        db_conn, scope="terminated", catalog=model_catalog, default_model=settings.lm.llm_model
+        db_conn, display_to_user=False, catalog=model_catalog, default_model=settings.lm.llm_model
     )
     assert [card.agent_id for card in hidden.agents] == [3, 1]
     detail = snapshot.select_one(
@@ -117,14 +114,14 @@ def test_directory_is_bounded_searchable_and_cursor_ordered(
     seed(db_conn, [(i, "user", "terminated") for i in range(1, 8)])
     first = list_directory(
         db_conn,
-        scope="terminated",
+        display_to_user=False,
         limit=3,
         catalog=model_catalog,
         default_model=settings.lm.llm_model,
     )
     second = list_directory(
         db_conn,
-        scope="terminated",
+        display_to_user=False,
         before_id=first.next_cursor,
         limit=3,
         catalog=model_catalog,
@@ -132,7 +129,7 @@ def test_directory_is_bounded_searchable_and_cursor_ordered(
     )
     third = list_directory(
         db_conn,
-        scope="terminated",
+        display_to_user=False,
         before_id=second.next_cursor,
         limit=3,
         catalog=model_catalog,
@@ -146,7 +143,6 @@ def test_directory_is_bounded_searchable_and_cursor_ordered(
         a.agent_id
         for a in list_directory(
             db_conn,
-            scope="all",
             query="#3",
             catalog=model_catalog,
             default_model=settings.lm.llm_model,
@@ -156,7 +152,6 @@ def test_directory_is_bounded_searchable_and_cursor_ordered(
         a.agent_id
         for a in list_directory(
             db_conn,
-            scope="all",
             query="Agent 2",
             catalog=model_catalog,
             default_model=settings.lm.llm_model,
@@ -506,9 +501,7 @@ def test_roster_applies_the_given_default_to_each_unpinned_row(
     )
     default = "claude-future-fixture"
     if directory:
-        cards = list_directory(
-            db_conn, scope="all", catalog=model_catalog, default_model=default
-        ).agents
+        cards = list_directory(db_conn, catalog=model_catalog, default_model=default).agents
     else:
         cards = select_roster(db_conn, catalog=model_catalog, default_model=default).agents
     assert {card.agent_id: card.supports_vision for card in cards} == {1: True, 2: False, 3: True}

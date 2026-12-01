@@ -4,7 +4,8 @@
 
 - `meiva agents ls/get/timeline/inbox/send/interrupt/compact/restart/release/hide/unhide/transfer`: `ls` renders the
   authenticated agent summary projection as stable `id / status / machine /
-  label` columns. It does not expose runner-local workspace paths. `get ID [--json]`
+  display_to_user / label` columns. The directory includes visible and hidden agents by default.
+  Use `--visible` or `--hidden` to filter by visibility. `get ID [--json]`
   prints one agent's status, machine, harness and activity clocks (`GET /api/agents/{id}`).
   `inbox ID [--status pending|claimed|done] [--kind K] [--source S] [--hours H] [--limit N]
   [--full] [--json]` reads the agent's inbound queue, newest first (`GET
@@ -30,7 +31,7 @@
   for every open question of that agent and posts them with the open set it just read; a partial
   cover exits 2 without posting, and a changed set (409) prints the latest ids and exits 1 with
   nothing settled. `skip --agent N` skips every open question of that agent after confirmation
-  (`--force` skips confirmation); `skip --stale` targets only terminated agents. A submission is one
+  (`--force` skips confirmation). A submission is one
   keyed attempt (`principal-v1`) with a fresh key per invocation.
 - `meiva memory init`: explicitly provisions the memory-pool checkout and
   plugin-owned templates. Branch validation runs here, never during converge or

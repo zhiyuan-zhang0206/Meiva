@@ -222,7 +222,7 @@ async def post_agent_message(
 @router.post(
     "/api/agents/{agent_id}/system-note",
     status_code=201,
-    description="Deliver a framework system note to the specified agent.\n\nThe note is queued as a kind='system_note' inbound; the agent's claim\nrenders it as a system note (system_marker, NoteTag `body.note_tag`) in\nits timeline — no Agent prefix, no peer timestamp — instead of peer chat.\n\n`body.resurrect` controls whether the gateway wakes an idle recipient.\n\nA required Idempotency-Key names one logical note, including its\nwake policy. Replays return the original inbound id and repair\nits wake tail; changed requests conflict (409). The inbound remains kind='system_note'.\n\n404: agent_id does not exist. 413: content exceeds the 1 MiB transport\nlimit. 422: note_tag is not a NoteTag value, or source is not a legal\nenvelope source.",
+    description="Deliver a framework system note to the specified agent.\n\nThe note is queued as a kind='system_note' inbound; the agent's claim\nrenders it as a system note (system_marker, NoteTag `body.note_tag`) in\nits timeline — no Agent prefix, no peer timestamp — instead of peer chat.\n\n`body.wake` controls whether the gateway wakes an idle recipient.\n\nA required Idempotency-Key names one logical note, including its\nwake policy. Replays return the original inbound id and repair\nits wake tail; changed requests conflict (409). The inbound remains kind='system_note'.\n\n404: agent_id does not exist. 413: content exceeds the 1 MiB transport\nlimit. 422: note_tag is not a NoteTag value, or source is not a legal\nenvelope source.",
 )
 async def post_agent_system_note(
     agent_id: int,
@@ -262,7 +262,7 @@ async def post_agent_system_note(
         body.note_tag,
         request_inbound_provenance(request),
         client_message_id=idempotency_key,
-        resurrect=body.resurrect,
+        wake=body.wake,
     )
 
     note_kind = InboundKind.SYSTEM_NOTE
