@@ -16,6 +16,7 @@ from psycopg_pool import ConnectionPool
 
 from base import telemetry
 from base.agents.incarnation.lifecycle_commands import (
+    COMPLETED_TERMINATE,
     SYSTEM_NOTICE_SOURCE,
     after_external_terminate,
 )
@@ -122,8 +123,20 @@ def observe_recovery_halts(pool: ConnectionPool) -> None:
     with pool.connection() as conn:
         halted = count_one(
             conn,
-            sql.SQL("SELECT count(*) AS n FROM agents_meta WHERE NOT ({})").format(
-                sql.SQL(RECOVERY_BREAKER_CLEAR)
+            sql.SQL(
+                "SELECT count(*) AS n FROM agents_meta "
+                "WHERE status <> 'terminated' "
+                "  AND NOT ({breaker_clear}) "
+                "  AND recovery_halted_at IS NOT NULL "
+                "  AND NOT EXISTS ("
+                "      SELECT 1 FROM inbound_messages t "
+                "      WHERE t.agent_id = agents_meta.id "
+                "        AND {completed_terminate} "
+                "        AND COALESCE(t.claimed_at, t.created_at) >= agents_meta.recovery_halted_at"
+                "  )"
+            ).format(
+                breaker_clear=sql.SQL(RECOVERY_BREAKER_CLEAR),
+                completed_terminate=sql.SQL(COMPLETED_TERMINATE),
             ),
         )
     if halted:
