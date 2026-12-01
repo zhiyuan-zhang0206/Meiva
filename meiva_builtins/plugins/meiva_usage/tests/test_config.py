@@ -35,20 +35,6 @@ def test_valid_multi_account_config() -> None:
         machine="host-a",
         key_env="DEEPSEEK_API_KEY_2",
     )
-    c3 = CollectorConfig(
-        id="claude-personal",
-        label="Claude Personal",
-        provider="claude",
-        machine="host-b",
-        keychain_account="user@example.com",
-    )
-    c4 = CollectorConfig(
-        id="claude-work",
-        label="Claude Work",
-        provider="claude",
-        machine="host-b",
-        credentials_path="~/.claude/work.json",
-    )
     c5 = CollectorConfig(
         id="codex-default",
         label="Codex Default",
@@ -63,25 +49,8 @@ def test_valid_multi_account_config() -> None:
         machine="host-c",
         account_email="team@example.com",
     )
-    c7 = CollectorConfig(
-        id="antigravity-static",
-        label="Antigravity Static",
-        provider="antigravity",
-        machine="host-d",
-        account_email="dev@example.com",
-    )
-    ag_sec_env = "ANTIGRAVITY_CLIENT_SECRET"
-    c8 = CollectorConfig(
-        id="antigravity-refreshed",
-        label="Antigravity Refreshed",
-        provider="antigravity",
-        machine="host-d",
-        oauth_client_id_env="ANTIGRAVITY_CLIENT_ID",
-        oauth_client_secret_env=ag_sec_env,
-    )
-
-    config = UsageConfig(collectors=(c1, c2, c3, c4, c5, c6, c7, c8))
-    assert len(config.collectors) == 8
+    config = UsageConfig(collectors=(c1, c2, c5, c6))
+    assert len(config.collectors) == 4
 
 
 def test_duplicate_collector_id_rejected() -> None:
@@ -139,25 +108,13 @@ def test_invalid_env_name_format_rejected() -> None:
             )
 
 
-def test_unpaired_oauth_client_env_rejected() -> None:
-    with pytest.raises(ValueError, match="configured together"):
-        CollectorConfig(
-            id="ag-unpaired-id",
-            label="AG Unpaired ID",
-            provider="antigravity",
-            machine="host-a",
-            oauth_client_id_env="MY_CLIENT_ID",
-        )
-
-    unpaired_sec = "MY_CLIENT_SECRET"
-    with pytest.raises(ValueError, match="configured together"):
-        CollectorConfig(
-            id="ag-unpaired-sec",
-            label="AG Unpaired Secret",
-            provider="antigravity",
-            machine="host-a",
-            oauth_client_secret_env=unpaired_sec,
-        )
+@pytest.mark.parametrize("provider", ("antigravity", "claude"))
+def test_cli_collector_polling_interval(provider: str) -> None:
+    entry = {"id": "cli", "label": "CLI", "provider": provider, "machine": "host-a"}
+    assert CollectorConfig.model_validate(entry).interval_minutes == 15
+    with pytest.raises(ValueError, match="interval_minutes must be at least 15"):
+        CollectorConfig.model_validate({**entry, "interval_minutes": 14})
+    assert CollectorConfig.model_validate({**entry, "interval_minutes": 30}).interval_minutes == 30
 
 
 def test_deepseek_requires_key_env() -> None:
@@ -171,7 +128,7 @@ def test_deepseek_requires_key_env() -> None:
 
 
 def test_provider_mismatched_selectors_rejected() -> None:
-    with pytest.raises(ValueError, match="Claude collector does not accept key_env"):
+    with pytest.raises(ValueError, match="claude collector does not accept key_env"):
         CollectorConfig(
             id="claude-bad",
             label="Claude",
@@ -180,33 +137,13 @@ def test_provider_mismatched_selectors_rejected() -> None:
             key_env="SOME_KEY",
         )
 
-    with pytest.raises(ValueError, match="Codex collector does not accept keychain_account"):
-        CollectorConfig(
-            id="codex-bad",
-            label="Codex",
-            provider="codex",
-            machine="host-a",
-            keychain_account="user@example.com",
-        )
-
-    with pytest.raises(ValueError, match="Claude collector does not accept account_email"):
+    with pytest.raises(ValueError, match="claude collector does not accept account_email"):
         CollectorConfig(
             id="claude-bad-email",
             label="Claude",
             provider="claude",
             machine="host-a",
             account_email="user@example.com",
-        )
-
-    codex_sec = "SEC_ENV"
-    with pytest.raises(ValueError, match="Codex collector does not accept OAuth client env vars"):
-        CollectorConfig(
-            id="codex-bad-oauth",
-            label="Codex",
-            provider="codex",
-            machine="host-a",
-            oauth_client_id_env="ID_ENV",
-            oauth_client_secret_env=codex_sec,
         )
 
     with pytest.raises(ValueError, match="DeepSeek collector does not accept credentials_path"):
@@ -218,28 +155,6 @@ def test_provider_mismatched_selectors_rejected() -> None:
             key_env="DEEPSEEK_KEY",
             credentials_path="~/.deepseek/creds.json",
         )
-
-
-def test_secret_env_vars_deduplication() -> None:
-    same_var = "SAME_VAR"
-    c1 = CollectorConfig(
-        id="c1",
-        label="C1",
-        provider="antigravity",
-        machine="host-a",
-        oauth_client_id_env=same_var,
-        oauth_client_secret_env=same_var,
-    )
-    assert c1.secret_env_vars() == ("SAME_VAR",)
-
-    c2 = CollectorConfig(
-        id="c2",
-        label="C2",
-        provider="deepseek",
-        machine="host-a",
-        key_env="MY_KEY",
-    )
-    assert c2.secret_env_vars() == ("MY_KEY",)
 
 
 def test_contribute_returns_contributions() -> None:
@@ -297,10 +212,7 @@ def test_openai_and_anthropic_require_key_env() -> None:
 def test_openai_and_anthropic_disallow_other_selectors() -> None:
     disallowed_cases = (
         ("credentials_path", "~/.creds.json"),
-        ("keychain_account", "user@example.com"),
         ("account_email", "admin@company.com"),
-        ("oauth_client_id_env", "OAUTH_ID"),
-        ("oauth_client_secret_env", "OAUTH_SECRET"),
     )
     for provider in ("openai", "anthropic"):
         for field, value in disallowed_cases:
@@ -368,9 +280,9 @@ def test_balance_as_of_format_validation() -> None:
 def test_known_balance_disallowed_on_other_providers() -> None:
     for provider, extra in (
         ("deepseek", {"key_env": "KEY"}),
-        ("claude", {"credentials_path": "~/c.json"}),
+        ("claude", {}),
         ("codex", {"credentials_path": "~/c"}),
-        ("antigravity", {"account_email": "a@b.com"}),
+        ("antigravity", {}),
     ):
         kwargs1: dict[str, object] = {
             "id": f"{provider}-bal",

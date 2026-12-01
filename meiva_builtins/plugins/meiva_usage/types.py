@@ -48,20 +48,6 @@ class WindowPair:
     session: RateWindow | None = None
     weekly: RateWindow | None = None
 
-    def has_any(self) -> bool:
-        return self.session is not None or self.weekly is not None
-
-
-# meiva:note
-# `ignored` names every quota group that carried windows and still reached no card: a second group
-# of a family a card already took, or a group no family claims. The upstream payload has had one
-# group per family so far, and a new or split group would otherwise be dropped without a word.
-@dataclass(frozen=True)
-class AntigravityQuotaGroups:
-    gemini: WindowPair | None = None
-    claude_gpt: WindowPair | None = None
-    ignored: tuple[str, ...] = ()
-
 
 @dataclass(frozen=True)
 class CardReading:
@@ -79,24 +65,6 @@ class CardReading:
 class CostBucketsPage:
     daily_usd: Mapping[date, Decimal]
     next_page: str | None = None
-
-
-@dataclass(frozen=True)
-class ClaudeOAuthCredentials:
-    access_token: str
-    # meiva:note
-    # `None` when the blob carries no readable `expiresAt`: unknown is not "expired".
-    expires_at: datetime | None
-
-
-@dataclass(frozen=True)
-class AntigravityCredentials:
-    access_token: str
-    refresh_token: str | None = None
-    expiry: datetime | None = None
-    client_id: str | None = None
-    client_secret: str | None = None
-    email: str | None = None
 
 
 def should_write_failure(

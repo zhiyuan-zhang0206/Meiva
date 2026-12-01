@@ -211,35 +211,14 @@ privileges (mirrored in `db/schema.sql` and `base/cluster/authority/groups.py`):
 
 Consolidates the four external collectors into `meiva_builtins/plugins/meiva_usage/`:
 
-- **Config (`default_config.py`)**:
-  - `UsageConfig(collectors: tuple[CollectorConfig, ...] = ())` with
-    `scope="cluster-pinned"`. Repo default is empty — zero personal emails,
-    labels, machine names, or secrets in source.
-  - `CollectorConfig`:
-    - `id: str` (status card id, e.g. `"deepseek-main"`, `"claude-air"`)
-    - `label: str` (status card label)
-    - `provider: Literal["claude", "codex", "antigravity", "deepseek"]`
-    - `machine: str` (machine where the schedule runs)
-    - `interval_minutes: int = Field(default=10, ge=1, le=1440)`
-    - `enabled: bool = True`
-    - Provider-specific non-secret source selectors:
-      - `key_env: str | None = None` (e.g. `"DEEPSEEK_API_KEY"`,
-        `"DEEPSEEK_API_KEY_2"`)
-      - `credentials_path: str | None = None` (optional file path override for
-        Claude / Antigravity / Codex home)
-      - `keychain_account: str | None = None` (optional macOS Keychain account
-        for multiple Claude Code logins)
-      - `account_email: str | None = None` (Codex account matcher across
-        `~/.codex*` homes)
-      - `oauth_client_id_env: str | None = None` and
-        `oauth_client_secret_env: str | None = None` (optional env-var names for
-        Antigravity token refresh, keeping OAuth client secrets out of source)
+- **Config:** See the [current collector configuration](../../../meiva_builtins/plugins/meiva_usage/README.md#1-multi-account-collector-configuration-default_configpy).
+
 - **Faces**:
   - `plugin.py`: empty SDK surface (`PluginContributions()`), so agent and exec
     processes carry zero overhead.
   - `schedules.py`: maps each `CollectorConfig` to one declarative `every`
     `ScheduleSpec` on `collector.machine`, declaring `secret_env_vars` from
-    `key_env` / `oauth_client_*_env`.
+    `key_env`.
   - `ui_stats.py`: maps each `CollectorConfig` to `StatCardSpec(id=c.id, label=c.label)`.
 - **Execution (`runner.py` + pure core + provider probes)**:
   - Uses `open_schedule_entry` for gated `Database`, `Clock`, and machine name.

@@ -4,17 +4,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 
 from meiva_builtins.plugins.meiva_usage.default_config import CollectorConfig
 from meiva_builtins.plugins.meiva_usage.probes.anthropic_costs import probe_anthropic
 from meiva_builtins.plugins.meiva_usage.probes.antigravity import probe_antigravity
-from meiva_builtins.plugins.meiva_usage.probes.claude import (
-    probe_claude,
-    read_macos_keychain_claude_credentials,
-)
+from meiva_builtins.plugins.meiva_usage.probes.claude import probe_claude
 from meiva_builtins.plugins.meiva_usage.probes.codex import (
     CodexRpcRunner,
     default_codex_rpc_runner,
@@ -45,7 +42,6 @@ __all__ = (
     "probe_collector",
     "probe_deepseek",
     "probe_openai",
-    "read_macos_keychain_claude_credentials",
     "urllib_json_fetcher",
 )
 
@@ -58,7 +54,6 @@ def probe_collector(
     now: datetime,
     platform: str,
     http_fetch: HttpJsonFetcher | None = None,
-    keychain_reader: Callable[[str], str | None] | None = None,
     codex_rpc_runner: CodexRpcRunner | None = None,
     display_tz: tzinfo = UTC,
     timeout_s: float = 10.0,
@@ -67,27 +62,12 @@ def probe_collector(
 
     if collector.provider == "antigravity":
         return probe_antigravity(
-            collector,
-            user_home=user_home,
-            environ=environ,
-            now=now,
-            platform=platform,
-            http_fetch=fetcher,
-            display_tz=display_tz,
+            collector, user_home=user_home, environ=environ, now=now, display_tz=display_tz
         )
 
     reading: CardReading
     if collector.provider == "claude":
-        reading = probe_claude(
-            collector,
-            user_home=user_home,
-            environ=environ,
-            now=now,
-            platform=platform,
-            http_fetch=fetcher,
-            keychain_reader=keychain_reader,
-            display_tz=display_tz,
-        )
+        reading = probe_claude(user_home=user_home, environ=environ, now=now, display_tz=display_tz)
     elif collector.provider == "deepseek":
         reading = probe_deepseek(
             collector,
