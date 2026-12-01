@@ -310,7 +310,7 @@ class NoTimeline:
     def note_input_keys(self, keys: Sequence[str]) -> None:
         pass
 
-    def inbound_committed(self, *, human_input: bool = False) -> None:
+    def inbound_committed(self, *, human_input: bool = False, cleared: Sequence[int] = ()) -> None:
         pass
 
     async def on_event(self, event: BridgeEvent) -> None:

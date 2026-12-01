@@ -6,7 +6,7 @@ from typing import NamedTuple
 import psycopg
 from psycopg import sql
 
-from base.agents.messages.inbound import business_inbound_payload
+from base.agents.messages.inbound import EXTERNAL_DEFERRED, business_inbound_payload
 
 
 class InboundRow(NamedTuple):
@@ -41,11 +41,12 @@ def list_pending_inbounds(db: psycopg.Connection, agent_id: int) -> list[Inbound
                 "FROM inbound_messages ib "
                 "WHERE ib.agent_id = %s AND ib.kind = 'chat' "
                 "AND (ib.status = 'pending' OR (ib.status = 'claimed' "
-                "  AND ib.payload->>'native_claim_lease' IS NULL AND EXISTS ("
+                "  AND ib.payload->>'native_claim_lease' IS NULL "
+                "  AND NOT COALESCE(ib.payload ? %s, false) AND EXISTS ("
                 "    SELECT 1 FROM agents_meta am WHERE am.id = ib.agent_id AND am.harness <> 'meiva'"
                 "))) "
                 "ORDER BY ib.created_at ASC, ib.id ASC"
             ).format(payload=sql.SQL(business_inbound_payload("ib.payload"))),
-            (agent_id,),
+            (agent_id, EXTERNAL_DEFERRED),
         )
         return [InboundRow(*row) for row in cur.fetchall()]

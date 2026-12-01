@@ -1,6 +1,7 @@
 exports = ["harness_support.py"]
 
 [uses]
+"test_deferred_pending_strip.py" = ["harness_support.py"]
 "test_harness_delivery.py" = ["harness_support.py"]
 "test_harness_interrupt_note.py" = ["harness_support.py"]
 "test_harness_passive_delivery.py" = ["harness_support.py"]
