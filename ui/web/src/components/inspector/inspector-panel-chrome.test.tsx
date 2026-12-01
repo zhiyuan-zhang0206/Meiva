@@ -239,16 +239,17 @@ describe("InspectorPanel section layout", () => {
         background_work: {
           shells_available: true,
           tasks: [
-            { task_id: "shell:7", kind: "shell", label: "Build", status: "running", inspectable: false },
+            { task_id: "shell:7", kind: "shell", source: "platform", label: "Build", status: "running", inspectable: false },
           ],
           meiva_workers: [{
-            id: 2, label: "Docs", harness: "meiva", status: "running",
+            id: 2, source: "platform", label: "Docs", harness: "meiva", status: "running",
             last_active_at: "2026-11-30T08:58:00Z", active_workers_count: 0, active_shells_count: 0, active_schedules_count: 0,
           }],
         },
         schedules: [
           {
             id: 21,
+            source: "platform",
             name: "nightly-job",
             enabled: true,
             status: "scheduled",

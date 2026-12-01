@@ -112,17 +112,28 @@ class BackgroundTasks:
     def items(self) -> tuple[BackgroundItem, ...]:
         by_id = dict(self.labels)
         return tuple(
-            by_id.get(task_id) or BackgroundItem(BackgroundKind.COMMAND, f"task {task_id}")
+            by_id.get(task_id)
+            or BackgroundItem(BackgroundKind.COMMAND, f"task {task_id}", item_id=task_id)
             for task_id in self.open_task_ids
         )
 
     def started(
-        self, task_id: str, *, description: str = "", task_type: str = ""
+        self,
+        task_id: str,
+        *,
+        description: str = "",
+        task_type: str = "",
+        started_at: float | None = None,
     ) -> BackgroundTasks:
         if not task_id:
             return self
         kind = BackgroundKind.AGENT if "agent" in task_type else BackgroundKind.COMMAND
-        label = BackgroundItem(kind, describe(description) or f"task {task_id}")
+        label = BackgroundItem(
+            kind,
+            describe(description) or f"task {task_id}",
+            item_id=task_id,
+            started_at=started_at,
+        )
         return BackgroundTasks(
             self.task_ids | {task_id},
             (*(entry for entry in self.labels if entry[0] != task_id), (task_id, label)),
@@ -297,7 +308,16 @@ class ScheduledWork:
             if recurring or fires is None
             else fires + AFTER_DUE_MARGIN_SECONDS
         )
-        return self._with(job_id, _cron_item(tool_input, recurring=recurring, until=until))
+        return self._with(
+            job_id,
+            _cron_item(
+                tool_input,
+                recurring=recurring,
+                until=until,
+                item_id=job_id,
+                started_at=now,
+            ),
+        )
 
     def _woken(
         self,
@@ -318,12 +338,15 @@ class ScheduledWork:
             due = now + (wait or 0.0)
         prompt = tool_input.get("prompt")
         text = describe(prompt if isinstance(prompt, str) else "", limit=_PROMPT_LIMIT)
+        wakeup_id = f"wakeup:{tool_use_id}"
         item = BackgroundItem(
             BackgroundKind.WAKEUP,
             f"wakeup with the prompt: {text}" if text else "wakeup",
             until=due + AFTER_DUE_MARGIN_SECONDS,
+            item_id=wakeup_id,
+            started_at=now,
         )
-        return self._with(f"wakeup:{tool_use_id}", item)
+        return self._with(wakeup_id, item)
 
     def _listed(self, result: Mapping[str, object], now: float) -> ScheduledWork:
         listed = result.get("jobs")
@@ -339,6 +362,7 @@ class ScheduledWork:
                 entry,
                 recurring=entry.get("recurring", True) is not False,
                 until=now + CRON_EXPIRY_SECONDS,
+                item_id=job_id,
             )
             crons.append((job_id, item))
         others = tuple(job for job in self.jobs if job[1].kind is not BackgroundKind.CRON)
@@ -350,7 +374,14 @@ def _is_due(item: BackgroundItem, now: float) -> bool:
     return one_shot and item.until is not None and item.until - AFTER_DUE_MARGIN_SECONDS <= now
 
 
-def _cron_item(fields: Mapping[str, object], *, recurring: bool, until: float) -> BackgroundItem:
+def _cron_item(
+    fields: Mapping[str, object],
+    *,
+    recurring: bool,
+    until: float,
+    item_id: str | None = None,
+    started_at: float | None = None,
+) -> BackgroundItem:
     prompt = fields.get("prompt")
     text = describe(prompt if isinstance(prompt, str) else "", limit=_PROMPT_LIMIT)
     shape = "recurring" if recurring else "one-shot"
@@ -358,6 +389,8 @@ def _cron_item(fields: Mapping[str, object], *, recurring: bool, until: float) -
         BackgroundKind.CRON,
         f"{shape} cron `{fields.get('cron')}` with the prompt: {text}",
         until=until,
+        item_id=item_id,
+        started_at=started_at,
     )
 
 

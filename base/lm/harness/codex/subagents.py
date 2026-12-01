@@ -67,15 +67,17 @@ class SubagentThreads:
         added = tuple(t for t in threads if t not in known)
         if not call_id or not added:
             return self
-        label = BackgroundItem(
-            BackgroundKind.AGENT,
-            describe(as_text(item.get("prompt")) or "sub-agent", limit=_LABEL_LIMIT),
-        )
+        description = describe(as_text(item.get("prompt")) or "sub-agent", limit=_LABEL_LIMIT)
         states = as_object(item.get("agentsStates"))
         adopted = tuple(
             Child(
                 thread=thread,
-                label=label,
+                label=BackgroundItem(
+                    BackgroundKind.AGENT,
+                    description,
+                    item_id=thread,
+                    started_at=now,
+                ),
                 seen_at=now,
                 working=thread not in self.ended_early
                 and as_text(as_object(states.get(thread)).get("status")) not in _FINISHED,

@@ -2481,6 +2481,8 @@ export interface components {
         BackgroundTask: {
             task_id: string;
             kind: "shell";
+            source: "platform" | "harness";
+            harness?: components["schemas"]["Harness"] | null;
             status: "running";
             label: string | null;
             started_at?: string | null;
@@ -2919,7 +2921,10 @@ export interface components {
             shells_available: boolean;
         };
         InspectorScheduleInfo: {
-            id: number;
+            id?: number | null;
+            external_id?: string | null;
+            source: "platform" | "harness";
+            harness?: components["schemas"]["Harness"] | null;
             name: string;
             enabled: boolean;
             status: string;
@@ -3066,11 +3071,14 @@ export interface components {
             up_to_id: number;
         };
         MeivaWorker: {
-            id: number;
+            id?: number | null;
+            external_id?: string | null;
+            source: "platform" | "harness";
             label: string | null;
             status: components["schemas"]["AgentStatus"];
             harness: components["schemas"]["Harness"];
-            last_active_at: string;
+            last_active_at?: string | null;
+            started_at?: string | null;
             active_shells_count: number;
             active_schedules_count: number;
             active_workers_count: number;

@@ -103,8 +103,20 @@ def test_the_lost_note_names_every_pending_item_and_skips_the_ended_ones() -> No
 
 
 def test_items_survive_the_record_encoding_and_a_malformed_entry_is_refused() -> None:
-    items = (_item(until=NOW + 9), _item(BackgroundKind.COMMAND, "sleep 1"))
+    items = (
+        _item(until=NOW + 9),
+        BackgroundItem(
+            BackgroundKind.COMMAND,
+            "sleep 1",
+            item_id="task-7128",
+            started_at=NOW - 5,
+        ),
+    )
     assert decode_items(encode_items(items), source="test") == items
+    legacy = [{"kind": "command", "description": "legacy cmd", "until": None}]
+    assert decode_items(legacy, source="legacy") == (
+        BackgroundItem(BackgroundKind.COMMAND, "legacy cmd", None, None, None),
+    )
     with pytest.raises(TypeError, match="must be a list"):
         _ = decode_items({"kind": "cron"}, source="test")
     with pytest.raises(TypeError, match="needs a kind"):
@@ -113,6 +125,10 @@ def test_items_survive_the_record_encoding_and_a_malformed_entry_is_refused() ->
         _ = decode_items([{"kind": "nap", "description": "x"}], source="test")
     with pytest.raises(TypeError, match="until"):
         _ = decode_items([{"kind": "cron", "description": "x", "until": "soon"}], source="test")
+    with pytest.raises(TypeError, match="item_id"):
+        _ = decode_items([{"kind": "cron", "description": "x", "item_id": 123}], source="test")
+    with pytest.raises(TypeError, match="started_at"):
+        _ = decode_items([{"kind": "cron", "description": "x", "started_at": True}], source="test")
 
 
 def test_a_record_keeps_its_background(tmp_path: Path) -> None:

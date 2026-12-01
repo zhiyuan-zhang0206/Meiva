@@ -13,7 +13,7 @@ from psycopg_pool import ConnectionPool
 
 from base.agents.observation.evidence import AgentObservation, observation
 from base.agents.observation.roster import ACTIVE_SCHEDULE_PREDICATE
-from base.api_contracts.agent_contract import AgentStatus, LivenessState
+from base.api_contracts.agent_contract import AgentStatus, Harness, LivenessState
 from base.db.rows import query_all, query_one
 from base.host.boundary.json_values import is_object_dict
 from gateway.inspect.schemas import InspectorScheduleInfo
@@ -23,6 +23,7 @@ class InspectDbRows(NamedTuple):
     """Live agents_meta fields that must never ride the aggregate TTL."""
 
     machine: str
+    harness: Harness
     status: AgentStatus
     spawned_at: datetime
     config_overlay: dict[str, object]
@@ -40,6 +41,7 @@ class _AgentLiveRow:
     birth_config: Mapping[str, object] | None
     config_overlay: Mapping[str, object] | None
     machine: str
+    harness: str
     status: str
     spawned_at: datetime
     liveness_state: str
@@ -70,7 +72,7 @@ def db_rows_blocking(pool: ConnectionPool, agent_id: int) -> InspectDbRows:
         row = query_one(
             conn,
             _AgentLiveRow,
-            "SELECT birth_config, config_overlay, machine, status, "
+            "SELECT birth_config, config_overlay, machine, harness, status, "
             "       spawned_at, "
             "       liveness_state, last_probe_at, "
             "       (SELECT mp.last_probe_at FROM machine_probe mp "
@@ -103,6 +105,7 @@ def db_rows_blocking(pool: ConnectionPool, agent_id: int) -> InspectDbRows:
         overlay = _resolve_live_overlay(row)
         return InspectDbRows(
             machine=row.machine,
+            harness=Harness(row.harness),
             status=AgentStatus(row.status),
             spawned_at=row.spawned_at,
             config_overlay=overlay,

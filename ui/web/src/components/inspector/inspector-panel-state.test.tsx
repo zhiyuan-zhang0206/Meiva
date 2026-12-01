@@ -33,18 +33,18 @@ describe("InspectorPanel", () => {
       }));
       const fresh = liveFixture({
         schedules: [{
-          id: 1, name: "Daily report", enabled: true, status: "scheduled", trigger_kind: "every",
+          id: 1, source: "platform", name: "Daily report", enabled: true, status: "scheduled", trigger_kind: "every",
           cron_expr: null, interval_seconds: 3600, run_at: null, next_launch_at: null,
           owner_agent_id: 1, created_by_agent_id: 1, machine: "test-host",
         }],
         background_work: {
           ...emptyWork,
           meiva_workers: [{
-            id: 2, label: "Docs", harness: "meiva", status: "running",
+            id: 2, source: "platform", label: "Docs", harness: "meiva", status: "running",
             last_active_at: "2026-11-30T08:58:00Z", active_workers_count: 0, active_shells_count: 0, active_schedules_count: 0,
           }],
           tasks: [
-            { task_id: "shell:7", kind: "shell", label: "Build", status: "running", inspectable: false },
+            { task_id: "shell:7", kind: "shell", source: "platform", label: "Build", status: "running", inspectable: false },
           ],
         },
       });

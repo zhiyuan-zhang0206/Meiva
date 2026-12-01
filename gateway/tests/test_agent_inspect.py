@@ -103,6 +103,8 @@ def test_inspect_live_returns_only_window_independent_fields(
             "task_id": "shell:5",
             "shell_session_id": 5,
             "kind": "shell",
+            "source": "platform",
+            "harness": None,
             "label": "live-shell",
             "status": "running",
             "inspectable": True,

@@ -7,10 +7,12 @@ import { useId, useState } from "react";
 
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { Section } from "@/components/inspector/inspector-section";
+import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
 import type { AgentInspectLive, BackgroundTask } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
 import { formatUptime } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
+import { harnessLabel } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
 import { useWallNow } from "@/lib/transport/transport-context";
 
@@ -30,7 +32,14 @@ export function SubagentsSection({ inspect, onWorkerNavigate }: {
   return (
     <Section icon={<Icon className="size-3" aria-hidden />} title={t(title)} focusTarget={section} badge={String(workers.length)}>
       <ul className="space-y-1">
-        {workers.map((worker) => <MeivaWorkerRow key={worker.id} worker={worker} now={now} onNavigate={onWorkerNavigate} />)}
+        {workers.map((worker, index) => (
+          <MeivaWorkerRow
+            key={worker.source === "harness" ? `harness:${worker.external_id ?? index}` : `platform:${worker.id ?? index}`}
+            worker={worker}
+            now={now}
+            onNavigate={onWorkerNavigate}
+          />
+        ))}
       </ul>
     </Section>
   );
@@ -75,21 +84,34 @@ function BackgroundTaskRow({
   const t = useTranslations("inspector");
   const panelId = useId();
   const now = useNow(1_000, useWallNow());
+  const titleRef = useSyncedShimmer(true);
   const openedAt = task.started_at ? Date.parse(task.started_at) : NaN;
   const duration = Number.isFinite(openedAt)
     ? Math.max(0, Math.floor((now.getTime() - openedAt) / 1000))
     : task.uptime_seconds;
+  const isHarness = task.source === "harness";
   const kind = t("taskShell");
-  const shellSessionId = task.shell_session_id;
+  const shellSessionId = isHarness ? null : task.shell_session_id;
+  const harnessName = task.harness ? harnessLabel(task.harness) : t("sourceHarness");
+  const subtitle = isHarness
+    ? `${kind} · ${harnessName}`
+    : `${kind}${shellSessionId != null ? ` · #${shellSessionId}` : ""}`;
+  const tooltip = isHarness
+    ? `${task.label ?? t("unnamed")} · ${t("harnessSessionScope", { harness: harnessName })}`
+    : undefined;
   const rowStyle = cn(FLEX, MIN_W_0, "w-full items-center gap-2 rounded px-2.5 py-2 text-left");
   const content = (
     <>
       <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
       <span className={cn(MIN_W_0, FLEX_1)}>
-        <span className="block break-words text-xs font-medium">{task.label ?? t("unnamed")}</span>
+        <span
+          ref={titleRef}
+          className="block break-words text-xs font-medium agent-title-working"
+        >
+          {task.label ?? t("unnamed")}
+        </span>
         <span className="block text-[10.5px] text-muted-foreground">
-          {kind}
-          {shellSessionId != null && ` · #${shellSessionId}`}
+          {subtitle}
         </span>
       </span>
       <span className="shrink-0 text-right text-[10.5px] text-muted-foreground">
@@ -101,7 +123,7 @@ function BackgroundTaskRow({
   return (
     <li className={cn("rounded-md border border-border bg-sidebar-accent/40", open && "bg-sidebar-accent/65")}>
       <div className={cn(FLEX, "items-center")}>
-        {task.inspectable ? (
+        {!isHarness && task.inspectable ? (
           <button
             type="button"
             className={cn(rowStyle, "hover:bg-sidebar-accent focus-visible:outline-ring")}
@@ -112,7 +134,7 @@ function BackgroundTaskRow({
             {content}
             {open ? <ChevronDown className="size-3 shrink-0" aria-hidden /> : <ChevronRight className="size-3 shrink-0" aria-hidden />}
           </button>
-        ) : <div className={rowStyle}>{content}</div>}
+        ) : <div className={rowStyle} title={tooltip}>{content}</div>}
         {shellSessionId != null && (
           <Link
             prefetch={false}
@@ -125,7 +147,7 @@ function BackgroundTaskRow({
           </Link>
         )}
       </div>
-      {open && (
+      {!isHarness && open && (
         <BackgroundTaskDetails
           id={panelId}
           agentId={agentId}

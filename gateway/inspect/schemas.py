@@ -12,7 +12,7 @@ from pydantic import (
 
 from base.agents.observation.evidence import AgentObservation
 from base.agents.observation.roster import MeivaWorker
-from base.api_contracts.agent_contract import LivenessState
+from base.api_contracts.agent_contract import Harness, LivenessState
 from gateway.schemas.stats import StatsWindowHours
 
 
@@ -52,7 +52,10 @@ class AgentCost(BaseModel):
 class InspectorScheduleInfo(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    id: int
+    id: int | None = None
+    external_id: str | None = None
+    source: Literal["platform", "harness"] = "platform"
+    harness: Harness | None = None
     name: str
     enabled: bool
     status: str
@@ -69,8 +72,10 @@ class InspectorScheduleInfo(BaseModel):
 class BackgroundTask(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    task_id: str = Field(pattern=r"^shell:[A-Za-z0-9_-]{1,128}$")
+    task_id: str = Field(pattern=r"^(?:shell|harness):[A-Za-z0-9_.:-]{1,128}$")
     kind: Literal["shell"]
+    source: Literal["platform", "harness"] = "platform"
+    harness: Harness | None = None
     status: Literal["running"]
     label: str | None
     started_at: datetime | None = None

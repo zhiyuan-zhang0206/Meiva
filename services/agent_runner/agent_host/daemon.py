@@ -117,7 +117,12 @@ from .health_routes import (
     stats_route,
 )
 from .host import AgentHost
-from .host_beat import ShellActivitySync, ownership_beat_completion, report_event_loop_delay
+from .host_beat import (
+    ShellActivitySync,
+    bind_harness_background_sync,
+    ownership_beat_completion,
+    report_event_loop_delay,
+)
 from .lifecycle.configuration import (
     boot_process,
     handoff_source,
@@ -649,6 +654,9 @@ async def run(
                         machine=local_machine,
                         home=home,
                         clock=stamping.clock,
+                    ).run_forever(),
+                    "harness_background_sync": bind_harness_background_sync(
+                        host, bus=bus, machine=local_machine, clock=stamping.clock
                     ).run_forever(),
                     "timeline_heads": timeline_heads.run(),
                     **(

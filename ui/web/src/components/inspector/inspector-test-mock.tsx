@@ -233,6 +233,7 @@ export function liveFixture({
         return {
           task_id: `shell:${shell.id}`,
           kind: "shell",
+          source: "platform",
           status: "running",
           label: shell.name ?? null,
           started_at: shell.created_at,

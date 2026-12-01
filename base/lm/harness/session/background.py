@@ -34,11 +34,15 @@ _DESCRIPTION_LIMIT = 120
 # description is the only thing the agent is told when the work is lost. `until` is the wall-clock
 # second (epoch) after which the item no longer counts as pending: a one-shot timer that has come
 # due, a recurring cron past its seven-day expiry. None means the adapter knows no end.
+# `item_id` and `started_at` are optional observation metadata carried through Redis snapshots to
+# the Inspector panel without breaking older records or callers that omit them.
 @dataclass(frozen=True, slots=True)
 class BackgroundItem:
     kind: BackgroundKind
     description: str
     until: float | None = None
+    item_id: str | None = None
+    started_at: float | None = None
 
     def pending_at(self, now: float) -> bool:
         return self.until is None or self.until > now
@@ -109,29 +113,48 @@ def lost_work_note(items: Sequence[BackgroundItem], *, harness: str, now: float)
 
 
 def encode_items(items: Sequence[BackgroundItem]) -> list[dict[str, object]]:
-    return [
-        {"kind": item.kind.value, "description": item.description, "until": item.until}
-        for item in items
-    ]
+    encoded: list[dict[str, object]] = []
+    for item in items:
+        entry: dict[str, object] = {
+            "kind": item.kind.value,
+            "description": item.description,
+            "until": item.until,
+        }
+        if item.item_id is not None:
+            entry["item_id"] = item.item_id
+        if item.started_at is not None:
+            entry["started_at"] = item.started_at
+        encoded.append(entry)
+    return encoded
+
+
+def _optional_float(value: object, *, field: str, source: str) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise TypeError(f"{source}: a background entry's {field} must be a number or null")
+    return float(value)
+
+
+def _decode_item(entry: object, *, source: str) -> BackgroundItem:
+    if not is_object_dict(entry):
+        raise TypeError(f"{source}: a background entry is not an object")
+    kind, description = entry.get("kind"), entry.get("description")
+    if not isinstance(kind, str) or not isinstance(description, str):
+        raise TypeError(f"{source}: a background entry needs a kind and a description")
+    item_id = entry.get("item_id")
+    if item_id is not None and not isinstance(item_id, str):
+        raise TypeError(f"{source}: a background entry's item_id must be a string or null")
+    return BackgroundItem(
+        kind=BackgroundKind(kind),
+        description=description,
+        until=_optional_float(entry.get("until"), field="until", source=source),
+        item_id=item_id,
+        started_at=_optional_float(entry.get("started_at"), field="started_at", source=source),
+    )
 
 
 def decode_items(raw: object, *, source: str) -> tuple[BackgroundItem, ...]:
     if not is_object_list(raw):
         raise TypeError(f"{source}: background must be a list")
-    items: list[BackgroundItem] = []
-    for entry in raw:
-        if not is_object_dict(entry):
-            raise TypeError(f"{source}: a background entry is not an object")
-        kind, description, until = entry.get("kind"), entry.get("description"), entry.get("until")
-        if not isinstance(kind, str) or not isinstance(description, str):
-            raise TypeError(f"{source}: a background entry needs a kind and a description")
-        if until is not None and (isinstance(until, bool) or not isinstance(until, int | float)):
-            raise TypeError(f"{source}: a background entry's until must be a number or null")
-        items.append(
-            BackgroundItem(
-                kind=BackgroundKind(kind),
-                description=description,
-                until=None if until is None else float(until),
-            )
-        )
-    return tuple(items)
+    return tuple(_decode_item(entry, source=source) for entry in raw)

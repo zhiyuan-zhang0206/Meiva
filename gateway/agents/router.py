@@ -37,7 +37,7 @@ from gateway.http.model_catalog import (
 )
 from gateway.inspect import neighbors
 from gateway.inspect.schemas import BornChainResponse, BornChainRow
-from gateway.inspect.shell_activity import read_shell_activity
+from gateway.inspect.shell_activity import read_runtime_activity
 from gateway.schemas.models import ModelsResponse
 from ops.rpc_schemas import (
     SpawnAgentRequest,
@@ -152,7 +152,9 @@ async def get_agents(
 ) -> roster.AgentDirectoryPage:
 
     state = gateway_state(request)
-    shells = await read_shell_activity(state.db, bus=state.bus)
+    activity, _ = await read_runtime_activity(
+        state.db, bus=state.bus, now=gateway_clock(request).now().timestamp()
+    )
 
     def read() -> roster.AgentDirectoryPage:
         with state.db_pool.connection() as conn:
@@ -164,7 +166,7 @@ async def get_agents(
                 limit=limit,
                 display_to_user=display_to_user,
                 default_model=request_default_model(request),
-                shell_counts=shells,
+                activity=activity,
             )
 
     return await asyncio.to_thread(read)
@@ -177,7 +179,9 @@ async def get_agents(
 async def get_agent_roster(request: Request) -> roster.AgentRoster:
 
     state = gateway_state(request)
-    shells = await read_shell_activity(state.db, bus=state.bus)
+    activity, _ = await read_runtime_activity(
+        state.db, bus=state.bus, now=gateway_clock(request).now().timestamp()
+    )
 
     def read() -> roster.AgentRoster:
         with state.db_pool.connection() as conn:
@@ -185,7 +189,7 @@ async def get_agent_roster(request: Request) -> roster.AgentRoster:
                 conn,
                 catalog=catalog_for_observation(request_catalog(request)),
                 default_model=request_default_model(request),
-                shell_counts=shells,
+                activity=activity,
             )
 
     return await asyncio.to_thread(read)

@@ -15,6 +15,7 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import QueryCanceled
 from psycopg_pool import ConnectionPool, PoolTimeout
 
+from base.agents.observation.harness_background import AgentHarnessBackground
 from base.agents.observation.roster import MeivaWorker, read_meiva_workers
 from base.api_contracts.agent_contract import AgentNotFound, AgentStatus
 from base.clock import Clock
@@ -32,7 +33,11 @@ from gateway.http.config import (
 from gateway.inspect import _metrics, neighbors
 from gateway.inspect._cache import InspectCacheFullError, InspectQueryCache
 from gateway.inspect._live import db_rows_blocking
-from gateway.inspect.background_tasks import project_background_work, shell_task
+from gateway.inspect.background_tasks import (
+    project_background_work,
+    project_schedules,
+    shell_task,
+)
 from gateway.inspect.schemas import (
     AgentCost,
     AgentInspectLive,
@@ -42,7 +47,7 @@ from gateway.inspect.schemas import (
     NeighborsResponse,
     ShellTaskDetail,
 )
-from gateway.inspect.shell_activity import read_shell_activity
+from gateway.inspect.shell_activity import read_runtime_activity
 from gateway.schemas.stats import StatsWindowHours
 from ops.cluster import rpc as cluster_rpc
 from ops.cluster.rpc import RpcClient
@@ -219,29 +224,36 @@ async def get_background_task(
 # meiva:note
 # Cheap current-state half of the inspector panel.
 #
-# Reads the current projection from Postgres and probes shells on the owning runner. It performs no log
-# queries. Unknown agents return 404; shell probe failures report
+# Reads the current projection from Postgres, reads per-machine Redis snapshots for runtime
+# activity and external harness background work, and probes shells on the owning runner. It
+# performs no log queries. Unknown agents return 404; shell probe failures report
 # shells_available=False. No part of this response is cached.
-async def _meiva_workers(request: Request, agent_id: int) -> list[MeivaWorker]:
+async def _workers_and_harness_background(
+    request: Request, agent_id: int, *, machine: str, now: float
+) -> tuple[list[MeivaWorker], AgentHarnessBackground | None]:
     state = gateway_state(request)
-    shells = await read_shell_activity(state.db, bus=state.bus)
+    activity, harness_bg = await read_runtime_activity(
+        state.db, bus=state.bus, now=now, extra_machines=(machine,)
+    )
 
     def read() -> list[MeivaWorker]:
         with state.db_pool.connection() as conn:
-            return read_meiva_workers(conn, agent_id, shell_counts=shells)
+            return read_meiva_workers(conn, agent_id, activity=activity)
 
-    return await asyncio.to_thread(read)
+    workers = await asyncio.to_thread(read)
+    return workers, harness_bg.get(machine, {}).get(agent_id)
 
 
 @router.get("/api/agents/{agent_id}/inspect/live", response_model=AgentInspectLive)
 async def get_agent_inspect_live(agent_id: int, request: Request) -> AgentInspectLive:
     pool = gateway_state(request).db_pool
+    now = gateway_clock(request).now().timestamp()
     db = await asyncio.to_thread(db_rows_blocking, pool, agent_id)
-    shells, workers = await asyncio.gather(
+    shells, (workers, harness_bg) = await asyncio.gather(
         _probe_agent_shells(
             gateway_state(request).db, agent_id, db.machine, pool, rpc=gateway_rpc(request)
         ),
-        _meiva_workers(request, agent_id),
+        _workers_and_harness_background(request, agent_id, machine=db.machine, now=now),
     )
     return AgentInspectLive(
         agent_id=agent_id,
@@ -250,8 +262,21 @@ async def get_agent_inspect_live(agent_id: int, request: Request) -> AgentInspec
         liveness_state=db.liveness_state,
         last_probe_at=db.last_probe_at,
         spawned_at=db.spawned_at,
-        background_work=project_background_work(shells, workers),
-        schedules=db.schedules,
+        background_work=project_background_work(
+            shells,
+            workers,
+            harness_background=harness_bg,
+            agent_harness=db.harness,
+            now=now,
+        ),
+        schedules=project_schedules(
+            db.schedules,
+            harness_background=harness_bg,
+            agent_harness=db.harness,
+            agent_id=agent_id,
+            machine=db.machine,
+            now=now,
+        ),
         observation=db.observation,
         config_overlay=db.config_overlay,
     )

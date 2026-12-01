@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 
 import psycopg
 from psycopg import sql
@@ -19,7 +20,7 @@ from base.agents.incarnation.visibility import agent_visibility_sql
 from base.agents.observation.activity import (
     ACTIVE_SCHEDULE_PREDICATE as ACTIVE_SCHEDULE_PREDICATE,
 )
-from base.agents.observation.activity import ShellCounts, activity_ctes
+from base.agents.observation.activity import RuntimeActivityCounts, activity_ctes
 from base.agents.observation.evidence import (
     AgentAvailability,
     AgentObservation,
@@ -105,14 +106,17 @@ class AgentRoster(BaseModel):
 
 
 class MeivaWorker(BaseModel):
-    id: int
+    id: int | None = None
+    external_id: str | None = None
+    source: Literal["platform", "harness"] = "platform"
     label: str | None
     status: AgentStatus
     harness: Harness
-    last_active_at: datetime
-    active_shells_count: NonNegativeInt
+    last_active_at: datetime | None = None
+    started_at: datetime | None = None
+    active_shells_count: NonNegativeInt = 0
     active_schedules_count: NonNegativeInt = 0
-    active_workers_count: NonNegativeInt
+    active_workers_count: NonNegativeInt = 0
 
 
 _CARD_COLUMNS = """
@@ -278,11 +282,12 @@ def select_roster(
     *,
     catalog: ModelCatalog | None,
     default_model: str | None = None,
-    shell_counts: ShellCounts | None = None,
+    activity: RuntimeActivityCounts | None = None,
 ) -> AgentRoster:
     """Read live cards and their ancestor closure from the same database snapshot."""
     now = db_now(conn)
-    row = query_one(conn, _LiveRow, live_sql(conn), (Jsonb(shell_counts or {}),))
+    observed = activity if activity is not None else RuntimeActivityCounts()
+    row = query_one(conn, _LiveRow, live_sql(conn), (Jsonb(observed.as_jsonb_param()),))
     if row is None:
         raise RuntimeError("roster aggregate did not return a row")
     return AgentRoster(
@@ -311,14 +316,15 @@ def list_directory(
     limit: int = 100,
     display_to_user: bool | None = None,
     default_model: str | None = None,
-    shell_counts: ShellCounts | None = None,
+    activity: RuntimeActivityCounts | None = None,
 ) -> AgentDirectoryPage:
     """Read one bounded page; search matches a label substring or exact numeric ID."""
     if not 1 <= limit <= 200:
         raise ValueError("limit must be between 1 and 200")
     visibility = agent_visibility_sql()
     conditions: list[sql.SQL | sql.Composed] = []
-    params: list[int | str | bool | Jsonb | None] = [Jsonb(shell_counts or {})]
+    observed = activity if activity is not None else RuntimeActivityCounts()
+    params: list[int | str | bool | Jsonb | None] = [Jsonb(observed.as_jsonb_param())]
     if display_to_user is not None:
         conditions.append(sql.SQL("{} = %s").format(sql.SQL(visibility)))
         params.append(display_to_user)
@@ -374,8 +380,9 @@ def list_directory(
 
 
 def read_meiva_workers(
-    conn: psycopg.Connection, agent_id: int, *, shell_counts: ShellCounts
+    conn: psycopg.Connection, agent_id: int, *, activity: RuntimeActivityCounts | None = None
 ) -> list[MeivaWorker]:
+    observed = activity if activity is not None else RuntimeActivityCounts()
     statement = sql.SQL("""
         WITH RECURSIVE {activity}
         SELECT a.id, t.label, a.status, m.harness,
@@ -390,4 +397,4 @@ def read_meiva_workers(
         WHERE a.parent_id = %s
         ORDER BY last_active_at DESC, a.id DESC
     """).format(activity=activity_ctes())
-    return query_all(conn, MeivaWorker, statement, (Jsonb(shell_counts), agent_id))
+    return query_all(conn, MeivaWorker, statement, (Jsonb(observed.as_jsonb_param()), agent_id))
