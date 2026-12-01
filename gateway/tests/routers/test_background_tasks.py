@@ -84,6 +84,7 @@ def _assert_inspector_workers(
     *,
     active: set[int],
     shelled: int,
+    scheduled: int,
     relay: int,
 ) -> None:
     response = client.get(f"/api/agents/{parent}/inspect/live")
@@ -93,38 +94,57 @@ def _assert_inspector_workers(
     assert {worker.id for worker in workers} == active
     assert {worker.id: worker.active_workers_count for worker in workers}[relay] == 1
     assert {worker.id: worker.active_shells_count for worker in workers}[shelled] == 2
+    assert {worker.id: worker.active_schedules_count for worker in workers}[scheduled] == 1
 
 
 def test_directory_and_inspector_batch_workers_across_visibility(
     db_conn: psycopg.Connection, event_bus: EventBus
 ) -> None:
-    parent, running, shelled, idle, relay, leaf, visible, ended = [
-        _agent(db_conn, Harness.MEIVA) for _ in range(8)
-    ]
+    (
+        parent,
+        running,
+        shelled,
+        scheduled,
+        idle,
+        relay,
+        leaf,
+        visible,
+        visible_hidden_leaf,
+        ended,
+    ) = [_agent(db_conn, Harness.MEIVA) for _ in range(10)]
     _ = db_conn.execute(
         "UPDATE agents_meta SET spawner = %s WHERE id = ANY(%s)",
-        (f"agent:{parent}", [running, shelled, idle, relay, visible, ended]),
+        (f"agent:{parent}", [running, shelled, scheduled, idle, relay, visible, ended]),
     )
     _ = db_conn.execute(
         "UPDATE agents_meta SET spawner = %s WHERE id = %s", (f"agent:{relay}", leaf)
     )
     _ = db_conn.execute(
+        "UPDATE agents_meta SET spawner = %s WHERE id = %s",
+        (f"agent:{visible}", visible_hidden_leaf),
+    )
+    _ = db_conn.execute(
         "UPDATE agents_meta SET display_to_user = FALSE WHERE id = ANY(%s)",
-        ([running, shelled, idle, relay, leaf, ended],),
+        ([running, shelled, scheduled, idle, relay, leaf, visible_hidden_leaf, ended],),
     )
     _ = db_conn.execute(
         "UPDATE agents_meta SET status = 'running' WHERE id = ANY(%s)",
-        ([running, leaf, visible],),
+        ([running, leaf, visible, visible_hidden_leaf],),
     )
     _ = db_conn.execute(
         "INSERT INTO schedules (name, script, command, machine, owner_agent_id, "
-        "trigger_kind, interval_seconds, enabled) "
-        "VALUES ('enabled', '', 'pass', 'runner-a', %s, 'every', 60, TRUE), "
-        "('disabled', '', 'pass', 'runner-a', %s, 'every', 60, FALSE)",
-        (parent, parent),
+        "trigger_kind, interval_seconds, enabled, status) "
+        "VALUES ('enabled', '', 'pass', 'runner-a', %s, 'every', 60, TRUE, 'scheduled'), "
+        "('disabled', '', 'pass', 'runner-a', %s, 'every', 60, FALSE, 'scheduled'), "
+        "('child-active', '', 'pass', 'runner-a', %s, 'every', 60, TRUE, 'scheduled'), "
+        "('child-completed', '', 'pass', 'runner-a', %s, 'every', 60, TRUE, 'completed'), "
+        "('child-cancelled', '', 'pass', 'runner-a', %s, 'every', 60, TRUE, 'cancelled'), "
+        "('child-disabled', '', 'pass', 'runner-a', %s, 'every', 60, FALSE, 'scheduled'), "
+        "('visible-active', '', 'pass', 'runner-a', %s, 'every', 60, TRUE, 'scheduled')",
+        (parent, parent, scheduled, idle, idle, idle, visible),
     )
     db_conn.commit()
-    assert write_shell_counts_sync(event_bus, "runner-a", {parent: 1, shelled: 2})
+    assert write_shell_counts_sync(event_bus, "runner-a", {parent: 1, shelled: 2, visible: 1})
     with (
         runner_ops(
             db_conn,
@@ -144,18 +164,25 @@ def test_directory_and_inspector_batch_workers_across_visibility(
         ) == (1, 1, 4)
         roster = client.get("/api/agents/roster")
         assert roster.status_code == 200, roster.text
-        assert {row["agent_id"]: row for row in roster.json()["agents"]}[parent][
-            "active_workers_count"
-        ] == 4
+        roster_by_id = {row["agent_id"]: row for row in roster.json()["agents"]}
+        assert roster_by_id[parent]["active_workers_count"] == 4
+        assert roster_by_id[visible]["active_workers_count"] == 1
         _assert_inspector_workers(
             client,
             parent,
-            active={running, shelled, relay, visible},
+            active={running, shelled, scheduled, relay},
             shelled=shelled,
+            scheduled=scheduled,
             relay=relay,
         )
+        visible_live = AgentInspectLive.model_validate_json(
+            client.get(f"/api/agents/{visible}/inspect/live").content
+        )
+        assert [worker.id for worker in visible_live.background_work.meiva_workers] == [
+            visible_hidden_leaf
+        ]
         assert runner.calls_of("shell_counts") == []
-        assert runner.payloads("shell_probe") == [{"agent_id": parent}]
+        assert runner.payloads("shell_probe") == [{"agent_id": parent}, {"agent_id": visible}]
 
 
 def test_roster_and_directory_skip_rpc_fanout_when_runners_are_slow_or_offline(

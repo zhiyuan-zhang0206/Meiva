@@ -13145,6 +13145,12 @@
             "minimum": 0.0,
             "title": "Active Shells Count"
           },
+          "active_schedules_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Active Schedules Count",
+            "default": 0
+          },
           "active_workers_count": {
             "type": "integer",
             "minimum": 0.0,

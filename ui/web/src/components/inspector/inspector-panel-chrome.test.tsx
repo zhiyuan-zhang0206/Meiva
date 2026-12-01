@@ -243,7 +243,7 @@ describe("InspectorPanel section layout", () => {
           ],
           meiva_workers: [{
             id: 2, label: "Docs", harness: "meiva", status: "running",
-            last_active_at: "2026-11-30T08:58:00Z", active_workers_count: 0, active_shells_count: 0,
+            last_active_at: "2026-11-30T08:58:00Z", active_workers_count: 0, active_shells_count: 0, active_schedules_count: 0,
           }],
         },
         schedules: [
