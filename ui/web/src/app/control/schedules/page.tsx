@@ -1,28 +1,25 @@
 "use client";
 
 // meiva:note
-// /control/schedules — declarative schedule management: trigger timing, scope,
-// status, logs, run history, create/edit, and lifecycle controls.
+// /control/schedules — registered schedule inventory: status, scope, trigger
+// timing, natural-language drafting, enable/disable switch, run-now, logs,
+// and run history.
 //
-// Backed by /api/schedules (gateway/schedules/router.py). The gateway's
-// ScheduleManager launches one non-PTY process per declarative fire.
+// Backed by /api/schedules (gateway/schedules/router.py). Historical completed
+// and cancelled rows are hidden so the table stays focused on active and
+// manually disabled schedules.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  CalendarClock,
-  Plus,
-  Sparkles,
-} from "lucide-react";
+import { CalendarClock, Sparkles } from "lucide-react";
 import type { Route } from "next";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
 import { useCallback, useState, useSyncExternalStore } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
 import { InlineError } from "@/components/ui/inline-error";
-import { CodeHighlighterPreloader } from "@/components/content/code-highlighter-preloader";
 import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
   TableBody,
@@ -32,21 +29,20 @@ import {
 } from "@/components/ui/table";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { errMsg } from "@/lib/contracts/errors";
+import { cn } from "@/lib/format/utils";
+import { isImeComposition } from "@/lib/input/enter-to-send";
+import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
-import type { ScheduleCreate } from "@/lib/contracts/types";
+import { useApi } from "@/lib/transport/transport-context";
 
 import { useSectionVisible } from "../visibility";
-import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
-import { cn } from "@/lib/format/utils";
-import { ScheduleForm, ScheduleRow } from "./_schedule_components";
-import { useApi } from "@/lib/transport/transport-context";
-import { isImeComposition } from "@/lib/input/enter-to-send";
+import { ScheduleRow } from "./_schedule_components";
 
 const SCHEDULES_QUERY_KEY = ["schedules"] as const;
-type ScheduleFilter = "all" | "system" | "agent" | "completed";
+type ScheduleFilter = "all" | "system" | "agent";
 
 function scheduleFilter(value: string): ScheduleFilter | null {
-  if (value === "all" || value === "system" || value === "agent" || value === "completed") {
+  if (value === "all" || value === "system" || value === "agent") {
     return value;
   }
   return null;
@@ -60,17 +56,6 @@ function readScheduleQueryId(search: string): number | null {
 }
 
 const subscribeNoop = () => () => undefined;
-
-const EMPTY_FORM: ScheduleCreate = {
-  name: "",
-  trigger_kind: "every",
-  script: "",
-  interval_seconds: 3600,
-  timeout_seconds: 600,
-  command: "python schedule.py",
-  description: null,
-  enabled: true,
-};
 
 // meiva:note
 // This route is the schedules page's composition root: it reads the router and hands the shell a
@@ -121,13 +106,13 @@ export function SchedulesPageView({ navigate }: SchedulesPageViewProps) {
     onSuccess: invalidate,
     onError: onErr("Stop"),
   });
-  const restartMutation = useMutation({
+  const runNowMutation = useMutation({
     mutationFn: (id: number) => client.restartSchedule(id),
     onSuccess: () => {
       invalidate();
-      showToast(t("restarted"));
+      showToast(t("triggered"));
     },
-    onError: onErr("Restart"),
+    onError: onErr("Run now"),
   });
 
   // meiva:note
@@ -143,21 +128,6 @@ export function SchedulesPageView({ navigate }: SchedulesPageViewProps) {
       navigate("/");
     },
     onError: onErr("Draft"),
-  });
-
-  // meiva:note
-  // --- raw create form ---
-  const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState<ScheduleCreate>(EMPTY_FORM);
-  const createMutation = useMutation({
-    mutationFn: (body: ScheduleCreate) => client.createSchedule(body),
-    onSuccess: () => {
-      invalidate();
-      setShowForm(false);
-      setForm(EMPTY_FORM);
-      showToast("Schedule created");
-    },
-    onError: onErr("Create"),
   });
 
   const { navigation } = useBrowser();
@@ -193,27 +163,22 @@ export function SchedulesPageView({ navigate }: SchedulesPageViewProps) {
     );
   }
 
-  const list = schedules ?? [];
-  const shown = list.filter((schedule) => {
+  const registered = (schedules ?? []).filter(
+    (schedule) => schedule.status !== "completed" && schedule.status !== "cancelled",
+  );
+  const shown = registered.filter((schedule) => {
     if (filter === "system") return schedule.owner_agent_id == null;
     if (filter === "agent") return schedule.owner_agent_id != null;
-    if (filter === "completed") return schedule.status === "completed";
     return true;
   });
 
-  // meiva:note
-  // The body warms the syntax-highlighter chunk once idle, ahead of a script actually being
-  // expanded (see python-code.tsx), then presents three blocks: the natural-language create form,
-  // the raw create form, and the schedule table.
-  // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
   return (
     <div className="space-y-4">
-      <CodeHighlighterPreloader />
       <div className={cn("items-center justify-between", FLEX)}>
         <div className={cn("items-center gap-2", FLEX)}>
           <CalendarClock className="size-4" />
           <h3 className="text-sm font-semibold">{t("pageTitle")}</h3>
-          <span className="text-xs text-muted-foreground">({shown.length}/{list.length})</span>
+          <span className="text-xs text-muted-foreground">({shown.length}/{registered.length})</span>
           <select
             aria-label="Schedule scope"
             className="h-8 rounded-md border border-border bg-background px-2 text-xs"
@@ -223,16 +188,11 @@ export function SchedulesPageView({ navigate }: SchedulesPageViewProps) {
               if (nextFilter !== null) setFilter(nextFilter);
             }}
           >
-            <option value="all">All</option>
-            <option value="system">System</option>
-            <option value="agent">Agent-owned</option>
-            <option value="completed">Completed</option>
+            <option value="all">{t("scopeAll")}</option>
+            <option value="system">{t("scopeSystem")}</option>
+            <option value="agent">{t("scopeAgent")}</option>
           </select>
         </div>
-        <Button type="button" size="sm" variant="outline" onClick={() => setShowForm((v) => !v)}>
-          <Plus className="size-3.5 mr-1" />
-          {t("newRaw")}
-        </Button>
       </div>
 
       <div className={cn("items-center gap-2", FLEX)}>
@@ -242,7 +202,9 @@ export function SchedulesPageView({ navigate }: SchedulesPageViewProps) {
           value={nl}
           onChange={(e) => setNl(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !isImeComposition(e) && nl.trim() && !draftMutation.isPending) draftMutation.mutate(nl.trim());
+            if (e.key === "Enter" && !isImeComposition(e) && nl.trim() && !draftMutation.isPending) {
+              draftMutation.mutate(nl.trim());
+            }
           }}
         />
         <Button
@@ -260,19 +222,6 @@ export function SchedulesPageView({ navigate }: SchedulesPageViewProps) {
         </Button>
       </div>
 
-      {showForm && (
-        <ScheduleForm
-          title={t("createTitle")}
-          value={form}
-          onChange={setForm}
-          submitting={createMutation.isPending}
-          submitLabel="Create"
-          canSubmit={!!form.name && !!form.script}
-          onSubmit={() => createMutation.mutate(form)}
-          onCancel={() => setShowForm(false)}
-        />
-      )}
-
       {shown.length === 0 ? (
         <p className="text-xs text-muted-foreground py-4 text-center">{t("noSchedules")}</p>
       ) : (
@@ -281,12 +230,12 @@ export function SchedulesPageView({ navigate }: SchedulesPageViewProps) {
             <TableHeader>
               <TableRow>
                 <TableHead className="w-6" />
-                <TableHead className="w-16">{t("status")}</TableHead>
+                <TableHead className="w-16">{t("id")}</TableHead>
+                <TableHead className="w-28">{t("status")}</TableHead>
                 <TableHead>{t("name")}</TableHead>
-                <TableHead>Trigger</TableHead>
-                <TableHead>Next fire</TableHead>
+                <TableHead>{t("trigger")}</TableHead>
+                <TableHead>{t("nextRun")}</TableHead>
                 <TableHead>{t("description")}</TableHead>
-                <TableHead>{t("updated")}</TableHead>
                 <TableHead className="w-28" />
               </TableRow>
             </TableHeader>
@@ -296,7 +245,9 @@ export function SchedulesPageView({ navigate }: SchedulesPageViewProps) {
                   key={s.id}
                   schedule={s}
                   highlighted={highlightedId === s.id}
-                  pending={[startMutation, stopMutation, restartMutation, deleteMutation].some((mutation) => mutation.isPending && mutation.variables === s.id)}
+                  pending={[startMutation, stopMutation, runNowMutation, deleteMutation].some(
+                    (mutation) => mutation.isPending && mutation.variables === s.id,
+                  )}
                   expanded={expandedId === s.id}
                   onExpand={() =>
                     setUserExpandedId((prev) => {
@@ -304,18 +255,15 @@ export function SchedulesPageView({ navigate }: SchedulesPageViewProps) {
                       return current === s.id ? null : s.id;
                     })
                   }
-                  // meiva:note
-                  // Edit must ENSURE the row is expanded (toggle semantics
-                  // collapsed an already-expanded row's details — Task #1051).
-                  onEnsureExpanded={() => setUserExpandedId(s.id)}
                   onToggle={() =>
                     (s.enabled ? stopMutation : startMutation).mutate(s.id)
                   }
-                  onRestart={() => restartMutation.mutate(s.id)}
+                  onRunNow={() => runNowMutation.mutate(s.id)}
                   onDelete={() => {
-                    if (window.confirm(t("deleteConfirm", { name: s.name }))) deleteMutation.mutate(s.id);
+                    if (window.confirm(t("deleteConfirm", { name: s.name }))) {
+                      deleteMutation.mutate(s.id);
+                    }
                   }}
-                  onEdited={invalidate}
                 />
               ))}
             </TableBody>
