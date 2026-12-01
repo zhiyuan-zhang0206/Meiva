@@ -34,23 +34,16 @@ def _rng() -> random.Random:
 
 
 async def test_exec_node_preserves_state_update_on_lifecycle(*, database_gate: ProcessDbGate):
-    """Lifecycle (terminate) path: plugin's state_update written before raising still merges.
-
-    Raise the legacy runner signal directly to exercise state persistence
-    (test doesn't mock meiva.DB)——the invariant for this test is "plugin state_update in lifecycle
-    path still merges into Command", not the full terminate flow."""
-    from base.agents.incarnation.lifecycle_signals import AgentTermination
-
-    assert AgentTermination is not None  # let import not be removed by ruff
+    """Merge plugin state updates staged before an exec signals a restart."""
 
     class _State(BaseAgentState):
         plugin__last_action: str = ""
 
     code = (
         "import meiva\n"
-        "meiva.state_update['plugin__last_action'] = 'about-to-terminate'\n"
-        "from base.agents.incarnation.lifecycle_signals import AgentTermination\n"
-        "raise AgentTermination\n"
+        "meiva.state_update['plugin__last_action'] = 'about-to-restart'\n"
+        "from base.agents.incarnation.lifecycle_signals import AgentRestart\n"
+        "raise AgentRestart\n"
     )
     state = _State(messages=[ai_message_with_code(code)], halted=False)
     runtime, config = make_runtime_and_config(AsyncMock(), database_gate=database_gate)
@@ -63,7 +56,7 @@ async def test_exec_node_preserves_state_update_on_lifecycle(*, database_gate: P
     )
 
     update = command_update(cmd)
-    assert update.get("plugin__last_action") == "about-to-terminate"
+    assert update.get("plugin__last_action") == "about-to-restart"
     assert update["halted"] is True
     assert not process_context.in_exec_turn()
 

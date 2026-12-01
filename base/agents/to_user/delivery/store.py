@@ -4,6 +4,7 @@ from psycopg import Connection, sql
 from psycopg.rows import dict_row, scalar_row
 from psycopg.types.json import Jsonb
 
+from base.agents.incarnation.visibility import promote_on_human_contact
 from base.agents.messages.reply_intent import normalize_last_message_text
 from base.agents.to_user.delivery.visibility import present_sql, reference_schema
 from base.api_contracts.user_delivery import (
@@ -96,6 +97,7 @@ def record_publication(
     ):
         raise DeliveryConflictError("this publication key already identifies different content")
     if inserted and body.content is not None:
+        _ = promote_on_human_contact(conn, agent_id)
         stage_unread_delivery(
             conn, agent_id, normalize_last_message_text(body.content), had_unread=had_unread
         )

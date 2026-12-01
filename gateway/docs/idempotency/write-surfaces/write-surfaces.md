@@ -26,7 +26,7 @@ Owners:
 | `POST /api/cluster/stopping` | one-shot | control-plane op — host self-report during stop |
 | `DELETE /api/cluster/machines/{name}` | one-shot | control-plane op — deregisters a machine |
 | `POST /api/cluster/machines/{name}/staging` | natural | control-plane op — operator sets/clears the staging flag |
-| `POST /api/cluster/machines/{name}/pause` | natural | control-plane op — sets the pause latch and terminates the machine's agents (idempotent: re-pause repeats the sweep) |
+| `POST /api/cluster/machines/{name}/pause` | natural | control-plane op — sets the pause latch and interrupts active turns on the machine (idempotent: re-pause repeats the sweep) |
 | `POST /api/cluster/machines/{name}/resume` | natural | control-plane op — clears the pause latch (idempotent no-op when not paused) |
 | `PUT /api/config` | natural | full config replace — PUT is idempotent |
 | `PUT /api/config/default-model` | natural | set default model — PUT is idempotent |
@@ -37,8 +37,7 @@ Owners:
 | `PUT /grafana/{rest:path}` | one-shot | reverse proxy — semantics follow upstream |
 | `PUT /api/inventory` | natural | full inventory replace — PUT is idempotent |
 | `POST /api/agents/{agent_id}/impersonation/force-expire` | natural | observed-session CAS close — repeated or stale requests leave the lease unchanged |
-| `POST /api/agents/{agent_id}/terminate` | one-shot | termination is not bound to the observed incarnation |
-| `POST /api/agents/{agent_id}/resurrect` | one-shot | resurrection is not bound to the observed incarnation |
+| `POST /api/agents/{agent_id}/release` | one-shot | releases the target's current hosted resources |
 | `POST /api/agents/{agent_id}/restart` | one-shot | a repeat dispatches another restart; HTTP intent has no durable receipt; with `at_turn_end` (the agent's own) a repeat while one waits is refused |
 | `POST /api/agents/{agent_id}/understanding/build` | natural | jobs and the pending rebuild merge into live ones; a repeat only records a build |
 | `POST /api/memory/refresh` | natural | re-scan — repeats are harmless |
@@ -53,5 +52,5 @@ Owners:
 | `PUT /api/skills` | natural | full replace — PUT is idempotent |
 | `PUT /api/extensions/{kind}/{name}` | natural | content-addressed blob plus name-keyed upsert — a replay stores the same content |
 | `POST /api/agents/{agent_id}/messages` | keyed | enqueue chat inbound — one logical message must land exactly once; clients retry with an Idempotency-Key |
-| `POST /api/agents/{agent_id}/messages/reconcile` | natural | idempotent receipt recovery — heals the pending wake/resurrection tail for an uncertain same-key delivery |
-| `POST /api/agents/{agent_id}/system-note` | keyed | a principal-scoped identity reuses one system-note inbound; changed payload or resurrection policy conflicts |
+| `POST /api/agents/{agent_id}/messages/reconcile` | natural | idempotent receipt recovery — republishes the wake for an uncertain same-key delivery |
+| `POST /api/agents/{agent_id}/system-note` | keyed | a principal-scoped identity reuses one system-note inbound; changed payload or wake policy conflicts |

@@ -353,7 +353,7 @@ async def test_notes_and_media_follow_all_results_and_stream_ids_match(
     assert [event["item_id"] for event in events] == ["1.0", "1.0", "2.0", "2.0"]
 
 
-@pytest.mark.parametrize("outcome", ["cancel", "restart", "terminate", "compact", "timeout"])
+@pytest.mark.parametrize("outcome", ["cancel", "restart", "compact", "timeout"])
 async def test_lifecycle_pairs_skipped_calls_and_timeout_continues(outcome: str) -> None:
     from agent.graph.exec._result import ExecLifecycleKind
     from agent.graph.exec.node import ExecCancelled, ExecLifecycle, ExecTimedOut
@@ -361,7 +361,6 @@ async def test_lifecycle_pairs_skipped_calls_and_timeout_continues(outcome: str)
     outcomes = {
         "cancel": ExecCancelled(output="cancelled"),
         "restart": ExecLifecycle(output="restart", kind=ExecLifecycleKind.RESTART),
-        "terminate": ExecLifecycle(output="terminate", kind=ExecLifecycleKind.TERMINATION),
         "compact": ExecLifecycle(output="compact", kind=ExecLifecycleKind.SYSTEM_HALT),
         "timeout": ExecTimedOut(output="timeout"),
     }

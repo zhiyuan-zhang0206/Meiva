@@ -16,7 +16,12 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.db import claim_inbound_batch
 from agent.ownership.hosted import admit_hosted_runtime, settle_hosted_runtime
-from agent.ownership.tests.ownership_support import admit_owner, agent_row, insert_lifecycle_command
+from agent.ownership.tests.ownership_support import (
+    admit_owner,
+    agent_row,
+    insert,
+    insert_lifecycle_command,
+)
 from agent.turn.hosted import native_runtime_factory
 from base.agents.context import MeivaContext
 from base.clock import SYSTEM_TIMERS, Clock
@@ -91,6 +96,7 @@ async def _assert_restart_released_the_runtime(
     agent_id: int,
 ) -> None:
     assert not await settle_hosted_runtime(pool, old, bus=event_bus)
+    _ = insert(db_conn, agent_id)
     new = await admit_hosted_runtime(pool, agent_id, "claim-test", uuid4(), db=database)
     assert new is not None and new.generation != old.generation
 

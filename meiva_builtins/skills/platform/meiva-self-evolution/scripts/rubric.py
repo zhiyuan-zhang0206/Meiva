@@ -123,7 +123,7 @@ def abstain_reason(rec: RecordBody) -> str | None:
         return ABSTAIN_NO_TASK
     if not _has_process_telemetry(rec):
         return ABSTAIN_NO_TELEMETRY
-    if not rec.get("terminated", True):
+    if not rec.get("evidence", {}).get("episode_closed", False) and not rec.get("terminated", True):
         return ABSTAIN_NO_TERMINAL
     return None
 

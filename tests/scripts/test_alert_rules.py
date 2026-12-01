@@ -474,7 +474,6 @@ _PER_AGENT_RULES = {
     "meiva-ops-exec-subprocess-killed": True,
     "meiva-ops-exec-child-boot-failed": False,
     "meiva-ops-delivery-stalled": False,
-    "meiva-ops-delivery-stranded-wake": False,
 }
 _GUARDED_AGENT = "{{ with $labels.agent_id }}{{ . }}{{ else }}unknown{{ end }}"
 

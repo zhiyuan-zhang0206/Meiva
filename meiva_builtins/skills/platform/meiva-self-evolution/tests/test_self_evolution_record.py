@@ -349,7 +349,7 @@ def test_evidence_grade_partial_without_terminal_status(record: Any) -> None:
     assert rec["unknown_reason"] == "no_terminal"
 
 
-def test_evidence_grade_partial_for_live_status(record: Any) -> None:
+def test_evidence_grade_complete_for_idle_agent_with_final_output(record: Any) -> None:
     rec = _evidence_record(
         record,
         events=_usage_events(),
@@ -358,8 +358,8 @@ def test_evidence_grade_partial_for_live_status(record: Any) -> None:
     )
 
     assert rec["evidence"]["terminal_status"] == "idling"
-    assert rec["evidence_grade"] == "partial"
-    assert rec["unknown_reason"] == "no_terminal"
+    assert rec["evidence_grade"] == "complete"
+    assert rec["unknown_reason"] is None
 
 
 def test_evidence_grade_complete_when_all_evidence_present(record: Any) -> None:
@@ -475,15 +475,15 @@ def test_record_inputs_do_not_interpret_unconsumed_audit_payloads(record: Any) -
 @pytest.mark.parametrize(
     ("status", "logs", "output", "grade"),
     [
-        ("idling", ("status_change",), "Finished", "partial"),
+        ("idling", ("status_change",), "Finished", "complete"),
         ("idling", ("status_change", "agent_release"), "Finished", "complete"),
-        ("idling", ("agent_release", "status_change"), "Still working", "partial"),
+        ("idling", ("agent_release", "status_change"), "Finished", "complete"),
         ("idling", ("status_change", "agent_release"), "", "partial"),
         ("running", ("agent_release",), "Previous result", "partial"),
         ("terminated", (), "Historical result", "complete"),
     ],
 )
-def test_episode_boundary_uses_release_or_legacy_terminal_status(
+def test_episode_boundary_uses_completed_turn_and_preserves_historical_status(
     record: Any, status: str, logs: tuple[str, ...], output: str, grade: str
 ) -> None:
     rec = record.build_record(

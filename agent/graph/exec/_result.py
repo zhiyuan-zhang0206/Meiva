@@ -61,7 +61,6 @@ class StreamCap:
 # dispatcher share and no module here imports the exception classes.
 class ExecLifecycleKind(Enum):
     SYSTEM_HALT = "SystemHalt"
-    TERMINATION = "AgentTermination"
     RESTART = "AgentRestart"
 
 
@@ -93,7 +92,7 @@ class ExecTimedOut:
 
 
 # meiva:note
-# Agent actively called `meiva.self.{terminate,restart,compact}`, raising a `LifecycleExit`
+# Agent actively called `meiva.self.{restart,compact}`, raising a `LifecycleExit`
 # subclass inside the child — lifecycle takes priority over cancel/timeout. The kind is rebuilt
 # parent-side from the envelope's `lifecycle_type` name.
 @dataclass(frozen=True)

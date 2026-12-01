@@ -280,7 +280,7 @@ async def test_the_host_wakes_the_resumed_turn_without_waiting_for_a_scan(
 async def test_host_admission_preserves_attempt_after_commit_and_readback_disconnect(
     cluster: Cluster,
 ) -> None:
-    agent_id, _ = cluster.spawn(chat=None)
+    agent_id, _ = cluster.spawn(chat="Start work")
     host = await cluster.host()
     faults = AsyncLostAckPool(cluster.pool, fail_readback=True)
     host.host._admission_attempts = AdmissionAttempts(seeded_rng(), faults, home=host.host._home)
@@ -312,11 +312,11 @@ async def test_committed_restart_with_lost_ack_still_schedules_inline_resume(
     cluster: Cluster, tmp_path: pathlib.Path, fail_readback: bool
 ) -> None:
     agent_id, _ = cluster.spawn(chat=None, steps=[Step(text="resumed")])
+    _ = cluster.send(agent_id, "", kind="restart")
     incarnation = await admit_hosted_runtime(
         cluster.pool, agent_id, cluster.machine.name(), uuid4(), db=cluster.database
     )
     assert incarnation is not None
-    _ = cluster.send(agent_id, "", kind="restart")
     assert await claim_inbound_batch(cluster.pool, agent_id, incarnation=incarnation)
     host = await cluster.host()
     wake: list[int] = []

@@ -5,6 +5,7 @@ from datetime import datetime
 from psycopg import Connection, sql
 from psycopg.rows import dict_row
 
+from base.agents.incarnation.visibility import promote_on_human_contact
 from base.agents.to_user.delivery.store import COLUMNS, DeliveryConflictError, has_unseen
 from base.agents.to_user.delivery.visibility import present_sql, reference_schema
 from base.api_contracts.user_delivery import UserDeliveryMode, UserMessage
@@ -75,6 +76,7 @@ def record_reference(
     if (publication.runtime_source_key, publication.mode) != (source_key, mode):
         raise PublicationKeyConflictError(publication.id)
     if inserted:
+        _ = promote_on_human_contact(conn, agent_id)
         stage_unread_delivery(conn, agent_id, "A reply is ready to read.", had_unread=had_unread)
     return publication
 

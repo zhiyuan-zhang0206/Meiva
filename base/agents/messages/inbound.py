@@ -18,7 +18,7 @@ a dev cluster's `&<prefix>:*` redis ACL grant.
 from collections.abc import Mapping
 from datetime import datetime
 from enum import StrEnum
-from typing import Literal, LiteralString, NamedTuple
+from typing import LiteralString, NamedTuple
 
 from base.host.boundary.json_values import is_object_dict
 from base.native_process.runtime_incarnation import InterruptReason as InterruptReason
@@ -90,27 +90,6 @@ def external_continuation_ready(alias: LiteralString) -> LiteralString:
         f"AND e.ended_at IS NULL AND e.seq=({work}->>'epoch')::int "
         f"AND e.session_id IS NOT DISTINCT FROM {work}->>'session')"
     )
-
-
-# Only these pending-work kinds can trigger automatic resurrection.
-WakeTriggerKind = Literal[
-    InboundKind.CHAT, InboundKind.COMPACT_REQUEST, InboundKind.SYSTEM_NOTE, InboundKind.HEARTBEAT
-]
-
-
-def validate_wake_trigger_kind(value: str) -> WakeTriggerKind:
-    """Parse a wake trigger without admitting unrelated inbound control kinds."""
-    kind = InboundKind(value)
-    match kind:
-        case (
-            InboundKind.CHAT
-            | InboundKind.COMPACT_REQUEST
-            | InboundKind.SYSTEM_NOTE
-            | InboundKind.HEARTBEAT
-        ):
-            return kind
-        case _:
-            raise ValueError(f"inbound kind cannot trigger resurrection: {value!r}")
 
 
 # meiva:note

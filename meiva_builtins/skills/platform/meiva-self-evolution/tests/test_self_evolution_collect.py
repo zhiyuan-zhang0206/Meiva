@@ -683,9 +683,7 @@ def test_normalization_keeps_the_latest_historical_episode_complete(
             "last_message_text='Finished', last_admission_at=%s WHERE id=1",
             (admitted,),
         )
-        _ = cur.execute(
-            "UPDATE agents_meta SET status='idling', last_message_text='Finished' WHERE id=2"
-        )
+        _ = cur.execute("UPDATE agents_meta SET status='idling' WHERE id=2")
         if evidence == "command":
             _ = cur.execute(
                 "INSERT INTO inbound_messages (agent_id, content, kind, source, status, created_at) "
@@ -703,19 +701,25 @@ def test_normalization_keeps_the_latest_historical_episode_complete(
 
     def grade(agent_id: int, sample: Any = window) -> tuple[str, str]:
         meta = collect_mod._meta_by_agent(db_conn, [agent_id], sample)[agent_id]
+        events = (("llm_usage", {"in_total": 10, "out_total": 15}),)
         rec = _record(
             meta=meta,
-            events=(("llm_usage", {"in_total": 10, "out_total": 15}), ("turn_end", {})),
+            events=(*events, ("turn_end", {})) if sample.start <= admitted else events,
             transcript=({"type": "human", "content": "Finish the task"},),
         )
         return rec["evidence_grade"], rec["label"]
 
     assert grade(1) == ("complete", "ok")
-    for suffix in ("agent-display-to-user.sql", "agent-status-normalization.sql"):
+    for suffix in (
+        "agent-display-to-user.sql",
+        "retire-lifecycle-interval-trigger.sql",
+        "agent-status-normalization.sql",
+        "retire-legacy-agent-settings.sql",
+    ):
         migration = next(MIGRATIONS_DIR.rglob(f"*_{suffix}"))
         _ = db_conn.execute(cast(LiteralString, migration.read_text()))
     assert grade(1) == ("complete", "ok")
     assert grade(1, window_mod.Window(reawakened, now)) == ("partial", "unknown")
     assert grade(2) == ("partial", "unknown")
     _ = db_conn.execute("UPDATE agents_meta SET last_admission_at=%s WHERE id=1", (reawakened,))
-    assert grade(1) == ("partial", "unknown")
+    assert grade(1, window_mod.Window(reawakened, now)) == ("partial", "unknown")

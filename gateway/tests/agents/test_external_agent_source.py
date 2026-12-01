@@ -56,6 +56,11 @@ async def _admit(
         "ON CONFLICT (id) DO UPDATE SET status = 'idling', machine = 'host-test'",
         (agent_id,),
     )
+    db.execute(
+        "INSERT INTO inbound_messages (agent_id, content, kind, source, status) "
+        "VALUES (%s, 'Admission fixture', 'chat', 'user', 'claimed')",
+        (agent_id,),
+    )
     db.commit()
     incarnation = await admit_hosted_runtime(pool, agent_id, "host-test", uuid4(), db=database)
     assert incarnation is not None
@@ -64,6 +69,8 @@ async def _admit(
         incarnation,
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
     )
+    db.execute("DELETE FROM inbound_messages WHERE agent_id=%s", (agent_id,))
+    db.commit()
     return incarnation
 
 

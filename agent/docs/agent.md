@@ -9,30 +9,22 @@ Overview of the Agent subsystem.
 > DDD ubiquitous language: the same word means the same thing in code / docs / PRs / conversations. These definitions
 > are defined here as the authoritative terminology; check here before adding new terms.
 
-- **Agent** — one OS process = one LangGraph `thread_id` = one conversation / task execution unit. Has a unique
-  `agent_id` (int, `str(agent_id)` is the thread_id); runs the same graph (after_init→init_context→claim→before_llm→llm→before_exec→exec→after_exec self-loop, plus `harness_turn` for an agent whose loop runs in an external CLI).
-  Agents are **equal peers**, OS-level isolated — child agents are **not** child processes of the parent, but detached,
-  reparented to init as independent processes; one dying does not affect others.
-- **Mode (not a framework concept)** — "one-shot vs persistent" are **not** framework-level modes, just differences in
-  the **initial prompt template** used at spawn: there is no mode field in the graph. Adding a new agent type = writing a
-  new initial prompt, no framework change.
-- **Lifecycle verbs** (state enumeration / wire format see [cross-process contract](../../base/docs/agents-contract.md),
-  inbound kind see [database layer](../db/docs/db.md), implementation in `base/agents/birth/spawn.py` + `ops/agents/wake.py`) — the distinction is
-  "whether the new process needs to be told what it went through":
-  - **spawn** — create new agent, **no inbound message delivered** (from nothing, no "why was I called" issue).
-  - **resurrect** — bring a `terminated` agent back (history preserved), deliver a `kind='resurrect'` marker
-    telling the model "you are resurrected" rather than continuing the previous context. Any new message to a
-    terminated agent resurrects it the same way (there is no closed state).
-  - **fork** — new agent + inherit state of a checkpoint (including history), deliver `kind='fork'` identity marker
-    correcting "who I am".
-  - **terminate / force** — graceful exit (deliver `kind='terminate'`, graph goes to END, process exits naturally)
-    or request interruption of the active hosted turn when stuck (`force=true` on the legacy REST route);
-    `enqueued` confirms acceptance, not exit or completion of owned work. Every shell session the agent owns on
-    its home machine (watchers included) is killed silently — right
-    before a graceful termination applies, or at once for force (swept again when the host observes the force
-    quiescent) / an already-terminated agent — so none of them can wake it again; the response's
-    `shell_sessions` reports it.
-  - **heartbeat** — historical idle check-in kind. The inbox and timeline can still read stored rows.
+- **Agent** — a durable conversation and execution identity. The hosted runner admits turns under
+  its `agent_id` and drives either the Native graph or an external harness. An idle agent has no
+  active hosted turn. A fork retains its own identity and execution ownership.
+
+### Lifecycle verbs
+
+See the [cross-process contract](../../base/docs/agents-contract.md).
+
+- **spawn** creates the identity. An empty spawn stays idle until its first input arrives.
+  A spawn with a prompt commits that input before dispatching its wake.
+- **fork** creates an identity with inherited history and an inbox marker for the new lineage.
+- **restart** replaces the runtime under the same identity at a turn boundary.
+- **release** reclaims the runtime, shells, and schedules that opted into owner release.
+  A subsequent input can wake the agent.
+- **Historical inputs** — the inbox and timeline can still read stored heartbeat, terminate and
+  resurrect rows. Stored legacy terminal status projects to idle on current read surfaces.
 
 ## Sub-concepts
 

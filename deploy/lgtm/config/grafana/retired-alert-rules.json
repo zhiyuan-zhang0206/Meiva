@@ -75,6 +75,7 @@
   "meiva-ops-agent-restart-spike",
   "meiva-ops-checkpoint-blobs-error",
   "meiva-ops-checkpoint-blobs-warning",
+  "meiva-ops-delivery-stranded-wake",
   "meiva-ops-hosted-boot-recovery-deferred",
   "meiva-ops-im-feishu-owner-seed-failed",
   "meiva-ops-im-push-failed",

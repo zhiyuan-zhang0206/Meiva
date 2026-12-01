@@ -123,9 +123,24 @@ class MatrixTurn:
         async with AsyncConnectionPool[AsyncConnection](
             self.dsn, min_size=0, max_size=2, open=False
         ) as pool:
-            owner = await admit_hosted_runtime(
-                pool, self.agent, self.machine, host, db=self.database
-            )
+            async with pool.connection() as conn:
+                claimed = await (
+                    await conn.execute(
+                        "INSERT INTO inbound_messages (agent_id, content, kind, source, status, "
+                        "claimed_at, payload) VALUES (%s, 'Matrix admission', 'chat', 'user', "
+                        "'claimed', statement_timestamp(), "
+                        "jsonb_build_object('native_claim_lease', %s::text)) RETURNING id",
+                        (self.agent, str(host)),
+                    )
+                ).fetchone()
+            assert claimed is not None
+            try:
+                owner = await admit_hosted_runtime(
+                    pool, self.agent, self.machine, host, db=self.database
+                )
+            finally:
+                async with pool.connection() as conn:
+                    _ = await conn.execute("DELETE FROM inbound_messages WHERE id=%s", claimed)
             assert owner is not None and owner.write_lease is not None
             if self.session is None:
                 drafts = await self._open_native(pool, owner)

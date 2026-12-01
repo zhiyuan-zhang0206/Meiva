@@ -80,17 +80,18 @@ async def get_questions_feed(
 
 
 # meiva:note
-# Match the visible sidebar for unread agents and count all open questions.
+# Count unread agents and open questions represented in the visible sidebar.
 def attention_counts(pool: ConnectionPool) -> AttentionCounts:
     with pool.connection() as conn, conn.cursor(row_factory=class_row(AttentionCounts)) as cur:
         cur.execute(
             sql.SQL(
-                "SELECT (SELECT COUNT(*) FROM agents_meta a WHERE {} AND EXISTS ("
+                "WITH visible AS (SELECT a.id FROM agents_meta a WHERE {}) "
+                "SELECT (SELECT COUNT(*) FROM visible a WHERE EXISTS ("
                 "SELECT 1 FROM agent_publications m WHERE m.agent_id = a.id "
                 "AND {} AND m.id > COALESCE(("
                 "SELECT seen_id FROM agent_publication_seen WHERE agent_id = a.id), 0))) AS unread_agents, "
-                "(SELECT COUNT(*) FROM agent_questions "
-                "WHERE resolved_at IS NULL AND question IS NOT NULL) AS open_questions"
+                "(SELECT COUNT(*) FROM agent_questions q JOIN visible a ON a.id = q.agent_id "
+                "WHERE q.resolved_at IS NULL AND q.question IS NOT NULL) AS open_questions"
             ).format(
                 sql.SQL(agent_visibility_sql(conn)),
                 present_sql("m", expanded=reference_schema(conn)),

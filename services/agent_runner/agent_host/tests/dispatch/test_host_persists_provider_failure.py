@@ -81,6 +81,8 @@ async def test_host_persists_provider_failure_before_releasing_turn(
             authority=config_authority,
             database_gate=database_gate,
             machine=machine_identity,
+            prompt="Start the test turn",
+            prompt_source="user",
         )
         row = db_conn.execute("SELECT machine FROM agents_meta WHERE id=%s", (agent_id,)).fetchone()
         assert row is not None

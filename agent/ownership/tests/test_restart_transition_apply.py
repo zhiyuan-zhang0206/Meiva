@@ -16,6 +16,7 @@ from agent.ownership.hosted import (
     admit_hosted_runtime,
     apply_hosted_lifecycle,
 )
+from agent.ownership.tests.ownership_support import insert
 from base.agents.epochs.model import RecordExtent
 from base.agents.epochs.read import read_epochs
 from base.agents.epochs.write import birth_epoch
@@ -54,6 +55,7 @@ def _claim_restart(conn: psycopg.Connection, agent_id: int, message: str, payloa
 async def _admitted(
     conn: psycopg.Connection, pool: AsyncConnectionPool, database: Database, agent_id: int
 ) -> RuntimeIncarnation:
+    insert(conn, agent_id)
     incarnation = await admit_hosted_runtime(pool, agent_id, "host-test", uuid4(), db=database)
     assert incarnation is not None
     return incarnation

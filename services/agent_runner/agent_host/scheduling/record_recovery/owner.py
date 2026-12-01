@@ -40,18 +40,3 @@ class OwnerRecordRecovery:
                 logger.debug("record recovery will retry with a fresh source: {}", str(exc))
             except (DatabaseError, PoolTimeout) as exc:
                 logger.warning("record recovery will retry its seal: {}", type(exc).__name__)
-
-
-async def merge_wakes(
-    inbound: list[int],
-    machine: str,
-    recovery: OwnerRecordRecovery | None,
-) -> list[int]:
-    if recovery is None:
-        return inbound
-    try:
-        sources = await recovery.scanner.wake_ids(machine)
-    except (DatabaseError, PoolTimeout) as exc:
-        logger.warning("record recovery wake scan deferred: {}", type(exc).__name__)
-        return inbound
-    return list(dict.fromkeys((*inbound, *sources)))

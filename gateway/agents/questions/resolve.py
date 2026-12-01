@@ -50,7 +50,10 @@ class _OpenRow:
 # The agent's open questions are read under `FOR UPDATE` after the agent row lock the ask and close
 # routes also take, so a submission, an ask and a close of one agent serialize.
 def _settle(conn: psycopg.Connection, agent_id: int, body: AnswerQuestions) -> str:
-    if conn.execute("SELECT id FROM agents WHERE id=%s FOR UPDATE", (agent_id,)).fetchone() is None:
+    if (
+        conn.execute("SELECT id FROM agents WHERE id=%s FOR NO KEY UPDATE", (agent_id,)).fetchone()
+        is None
+    ):
         raise HTTPException(404, "agent does not exist")
     with conn.cursor(row_factory=class_row(_OpenRow)) as cur:
         cur.execute(

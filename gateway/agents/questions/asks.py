@@ -1,6 +1,7 @@
 # meiva:note
 # Persistent questions reuse the existing answer store and transaction receipts. An agent can close
-# its own unanswered question; it can never edit one.
+# its own unanswered question. The agent row lock serializes question writers and allows
+# the foreign-key locks taken by runtime publications that already hold the metadata row.
 
 import asyncio
 from typing import Annotated
@@ -10,9 +11,11 @@ from psycopg.rows import class_row, scalar_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
+from base.agents.incarnation.visibility import promote_on_human_contact
 from base.api_contracts.ask import AskBatch, AskResult
 from base.api_contracts.question import ChoiceQuestion
 from base.db.transaction import write_transaction
+from base.events.live.announce import publish_agent_updated
 from base.events.notifications.publish import open_question_count, stage_open_questions
 from gateway.agents.inbound_provenance import request_inbound_provenance
 from gateway.agents.keyed_operations import existing_receipt, operation_key, save_receipt
@@ -40,13 +43,13 @@ async def ask(
     verified_by = request_inbound_provenance(request).source_verified_by
     payload = body.model_dump(mode="json")
 
-    def write() -> tuple[AskResult, bool]:
+    def write() -> tuple[AskResult, bool, bool]:
         with write_transaction(gateway_state(request).db_pool) as conn:
             receipt = existing_receipt(conn, request.url.path, key, payload)
             if receipt is not None:
-                return AskResult.model_validate(receipt), False
+                return AskResult.model_validate(receipt), False, False
             with conn.cursor(row_factory=scalar_row) as cur:
-                cur.execute("SELECT id FROM agents WHERE id=%s FOR UPDATE", (agent_id,))
+                cur.execute("SELECT id FROM agents WHERE id=%s FOR NO KEY UPDATE", (agent_id,))
                 if cur.fetchone() is None:
                     raise HTTPException(404, "agent does not exist")
             open_before = open_question_count(conn, agent_id)
@@ -69,12 +72,15 @@ async def ask(
                     if not isinstance(question_id, int):
                         raise TypeError("question insert must return an integer id")
                     ids.append(question_id)
+            promoted = promote_on_human_contact(conn, agent_id)
             stage_open_questions(conn, agent_id, open_before=open_before)
             result = AskResult(ids=ids)
             save_receipt(conn, request.url.path, key, payload, result.model_dump(mode="json"))
-            return result, True
+            return result, True, promoted
 
-    result, created = await asyncio.to_thread(write)
+    result, created, promoted = await asyncio.to_thread(write)
+    if promoted:
+        await publish_agent_updated(gateway_state(request).bus, agent_id)
     if created:
         for question_id, item in zip(result.ids, body.questions, strict=True):
             await publish_question_asked(
@@ -102,7 +108,7 @@ async def close_ask(
         with write_transaction(gateway_state(request).db_pool) as conn:
             if existing_receipt(conn, request.url.path, key, payload) is not None:
                 return False
-            conn.execute("SELECT id FROM agents WHERE id=%s FOR UPDATE", (agent_id,))
+            conn.execute("SELECT id FROM agents WHERE id=%s FOR NO KEY UPDATE", (agent_id,))
             open_before = open_question_count(conn, agent_id)
             with conn.cursor(row_factory=class_row(_CloseTarget)) as cur:
                 cur.execute(

@@ -81,17 +81,34 @@ def insert_lifecycle_command(
 
 
 async def admit_owner(
-    pool: AsyncConnectionPool, agent_id: int, database_gate: ProcessDbGate
+    pool: AsyncConnectionPool,
+    agent_id: int,
+    database_gate: ProcessDbGate,
+    *,
+    machine: str = "claim-test",
 ) -> RuntimeIncarnation:
-    owner = await admit_hosted_runtime(
-        pool,
-        agent_id,
-        "claim-test",
-        uuid4(),
-        db=Database.from_settings(gate=database_gate),
-    )
-    assert owner is not None
-    return owner
+    async with pool.connection() as conn:
+        row = await (
+            await conn.execute(
+                "INSERT INTO inbound_messages (agent_id, content, kind, source, status) "
+                "VALUES (%s, 'Admission fixture', 'chat', 'user', 'claimed') RETURNING id",
+                (agent_id,),
+            )
+        ).fetchone()
+    assert row is not None
+    try:
+        owner = await admit_hosted_runtime(
+            pool,
+            agent_id,
+            machine,
+            uuid4(),
+            db=Database.from_settings(gate=database_gate),
+        )
+        assert owner is not None
+        return owner
+    finally:
+        async with pool.connection() as conn:
+            _ = await conn.execute("DELETE FROM inbound_messages WHERE id=%s", (row[0],))
 
 
 # meiva:note

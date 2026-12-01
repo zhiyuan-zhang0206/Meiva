@@ -64,13 +64,6 @@ EXPECTED = {
         "telemetry",
         1,
     ),
-    "meiva_obs_delivery_stranded_wake_count": (
-        "stat",
-        ["grafana"],
-        "delivery_stranded_wake",
-        "telemetry",
-        1,
-    ),
     "meiva_obs_events_rate": ("timeseries", ["grafana"], "log", "log", 1),
     "meiva_obs_frontend_interactions": (
         "timeseries",

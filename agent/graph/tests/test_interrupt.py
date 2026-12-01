@@ -116,10 +116,7 @@ class TestHasPendingInterrupt:
     async def test_ignores_self_initiated_terminate(
         self, db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool
     ):
-        # meiva.self.terminate() inserts a terminate row source='self' then raises
-        # AgentTermination in-thread; the in-flight watcher must NOT fire on it
-        # (it would inject a KeyboardInterrupt into the self-terminating thread,
-        # racing the clean lifecycle exit). claim still dispatches the row.
+        # Old self-terminate commands are consumed by the claim path, bypassing the watcher.
         tid = create_agent(db_conn)
         _insert(db_conn, tid, "terminate", source="self")
         assert await has_pending_interrupt(aops_pool, tid) is False

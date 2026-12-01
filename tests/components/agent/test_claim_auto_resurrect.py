@@ -1,11 +1,10 @@
 """A settled legacy lifecycle command leaves the next ordinary wake able to claim chat."""
 
-from collections.abc import Callable
 from dataclasses import replace
 from typing import cast
+from uuid import uuid4
 
 import psycopg
-import pytest
 from langchain_core.messages import AnyMessage, SystemMessage
 from langgraph.graph import END
 from langgraph.runtime import Runtime
@@ -13,6 +12,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.graph import claim_node
 from agent.graph.claim.tests.claim_support import insert_inbound_kind, make_runtime, thread_config
+from agent.ownership.hosted import admit_hosted_runtime, apply_hosted_lifecycle
 from agent.state import AgentState
 from base.agents.inbox.insert import insert_inbound_message
 from base.agents.tests.units import spawn_agent
@@ -23,44 +23,9 @@ from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
-from base.native_process.runtime_incarnation import RuntimeIncarnation
-
-
-@pytest.fixture
-async def running_agent(
-    redis_url: str,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-) -> Callable[[], tuple[int, RuntimeIncarnation]]:
-    """Admit a real hosted owner and bind it throughout each dispatch test."""
-    from uuid import uuid4
-
-    from agent.ownership.hosted import admit_hosted_runtime
-
-    agent_id = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    incarnation = await admit_hosted_runtime(
-        aops_pool,
-        agent_id,
-        machine_identity.name(),
-        uuid4(),
-        db=database,
-    )
-    assert incarnation is not None
-    return lambda: (agent_id, incarnation)
 
 
 async def test_a_settled_legacy_terminate_does_not_swallow_new_chat(
-    running_agent: Callable[[], tuple[int, RuntimeIncarnation]],
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
@@ -73,12 +38,15 @@ async def test_a_settled_legacy_terminate_does_not_swallow_new_chat(
 ):
     """A settled prior command, not marker recency, protects the real successor."""
 
-    from uuid import uuid4
-
-    from agent.ownership.hosted import admit_hosted_runtime, apply_hosted_lifecycle
-
-    tid, old = running_agent()
+    tid = spawn_agent(
+        catalog=model_catalog,
+        authority=config_authority,
+        database_gate=database_gate,
+        machine=machine_identity,
+    )
     stop = insert_inbound_kind(db_conn, tid, "", "terminate", source="user")
+    old = await admit_hosted_runtime(aops_pool, tid, machine_identity.name(), uuid4(), db=database)
+    assert old is not None
     assert (
         await claim_node(
             AgentState(messages=[SystemMessage(content="sys")]),

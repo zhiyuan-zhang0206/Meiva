@@ -146,8 +146,14 @@ class TestConcurrentAgentIsolation:
         else:
             pin_no_identity()
         rows = {
-            11: Row(overlay={"llm_model": FIRST_MODEL, "marker": "plug-for-11"}),
-            22: Row(overlay={"llm_model": SECOND_MODEL, "marker": "plug-for-22"}),
+            11: Row(
+                pending_chat="Start work",
+                overlay={"llm_model": FIRST_MODEL, "marker": "plug-for-11"},
+            ),
+            22: Row(
+                pending_chat="Start work",
+                overlay={"llm_model": SECOND_MODEL, "marker": "plug-for-22"},
+            ),
         }
         host, graph, _ = wired(
             rows,
@@ -186,7 +192,7 @@ class TestConcurrentAgentIsolation:
         wired: Build,
     ) -> None:
         host, _, _ = wired(
-            {11: Row(overlay={"llm_model": FIRST_MODEL})},
+            {11: Row(pending_chat="Start work", overlay={"llm_model": FIRST_MODEL})},
         )
         child_context = getattr(meiva, "context", None)
         await asyncio.wait_for(host.run_turn(11), TURN_TIMEOUT_S)
@@ -210,7 +216,7 @@ async def test_host_recovers_an_opened_session_and_then_a_late_parent_return(
         "VALUES (%s,0,'codex','birth') ON CONFLICT (agent_id,seq) DO UPDATE SET harness='codex'",
         (agent_id,),
     )
-    db_conn.commit()
+    _add_chat(db_conn, agent_id)
     provider, prefix, parent_reply = _recorded_open(tmp_path, session)
     registry = FileSessionRegistry(harness_sessions_dir(home=meiva_home()))
     stored = await read_stored_config(first._control_pool, agent_id)
@@ -218,6 +224,8 @@ async def test_host_recovers_an_opened_session_and_then_a_late_parent_return(
     incarnation = await first._claim_runtime(agent_id, stored.fingerprint)
     assert incarnation is not None
     try:
+        _ = db_conn.execute("DELETE FROM inbound_messages WHERE agent_id=%s", (agent_id,))
+        db_conn.commit()
         assert await first._record_recovery.before_turn(incarnation, Harness.CODEX)
         binding_id = _launch_intent(db_conn, agent_id)
         await _provider_generation(tmp_path, registry, agent_id, session, 1)
@@ -228,25 +236,33 @@ async def test_host_recovers_an_opened_session_and_then_a_late_parent_return(
     idle = GatedGraph()
     idle.release.set()
     resumed, _, _ = wired_with({}, idle, policy=policy)
-    assert await resumed.pending_inbound_wakes() == [agent_id]
-    await resumed.run_turn(agent_id)
+    assert await resumed.pending_inbound_wakes() == []
+    await resumed._record_recovery.recover_once()
     _assert_identified_launch(db_conn, binding_id, session)
     await _prove_other_session_is_refused(resumed, db_conn, binding_id, registry, agent_id)
     await _provider_generation(tmp_path, registry, agent_id, session, 2)
     provider.parent.mkdir(parents=True)
     _ = provider.write_bytes(prefix)
     _scan_now(db_conn, binding_id)
-    assert await resumed.pending_inbound_wakes() == [agent_id]
-    await resumed.run_turn(agent_id)
+    assert await resumed.pending_inbound_wakes() == []
+    await resumed._record_recovery.recover_once()
     offset = provider.stat().st_size
     with provider.open("ab") as file:
         _ = file.write(parent_reply)
     _scan_now(db_conn, binding_id)
 
     cold, _, _ = wired_with({}, idle, policy=policy)
-    assert await cold.pending_inbound_wakes() == [agent_id]
-    await cold.run_turn(agent_id)
+    assert await cold.pending_inbound_wakes() == []
+    await cold._record_recovery.recover_once()
     _assert_recovered_return(db_conn, binding_id, agent_id, offset, provider.stat().st_size)
+    assert resumed.stats.turns_started == cold.stats.turns_started == 0
+    assert db_conn.execute(
+        "SELECT status, runtime_owner FROM agents_meta WHERE id=%s", (agent_id,)
+    ).fetchone() == ("idling", cold.runtime_owner)
+    assert db_conn.execute(
+        "SELECT count(*) FROM audit_events WHERE agent_id=%s AND event_name='status_change'",
+        (agent_id,),
+    ).fetchone() == (2,)
 
 
 def _recorded_open(tmp_path: Path, session: str) -> tuple[Path, bytes, bytes]:
@@ -271,7 +287,8 @@ async def _prove_other_session_is_refused(
     try:
         registry.save(replace(record, session_id="different-session", generation=2))
         _scan_now(conn, binding_id)
-        assert await host.pending_inbound_wakes() == []
+        await host._record_recovery.recover_once()
+        _assert_identified_launch(conn, binding_id, record.session_id)
     finally:
         registry.save(record)
 
@@ -347,7 +364,7 @@ def _assert_recovered_return(
     conn.commit()
 
 
-async def test_a_malformed_launch_registry_does_not_hide_other_wakes(
+async def test_a_malformed_launch_registry_does_not_block_other_records(
     wired: Build,
     db_conn: psycopg.Connection,
     tmp_path: Path,
@@ -381,7 +398,13 @@ async def test_a_malformed_launch_registry_does_not_hide_other_wakes(
     _ = corrupt.write_text("[]", encoding="utf-8")
     try:
         registry.save(SessionRecord(valid, "recorded", str(tmp_path), "codex", "", "", "codex", 1))
-        assert set(await host.pending_inbound_wakes()) == {valid, inbox}
+        assert await host.pending_inbound_wakes() == [inbox]
+        await host._record_recovery.recover_once()
+        assert db_conn.execute(
+            "SELECT agent_id, session_id FROM runtime_record_bindings "
+            "WHERE agent_id=ANY(%s) ORDER BY agent_id",
+            ([damaged, valid],),
+        ).fetchall() == [(damaged, None), (valid, "recorded")]
     finally:
         corrupt.unlink(missing_ok=True)
         registry.delete_harnesses(valid, ("codex",))

@@ -11,13 +11,13 @@ from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.types import Command
 from psycopg_pool import AsyncConnectionPool
 
+from agent.ownership.tests.ownership_support import admit_owner
 from agent.state import ContextReset
 from base.agents.tests.langgraph_views import command_update
 from base.agents.tests.units import spawn_agent
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.service_read import ConfigAuthority
-from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.tests.live_capture import LiveEvents
 from base.host.boundary.fields import str_field
@@ -100,7 +100,6 @@ def set_agent_status(db: psycopg.Connection, agent_id: int, status: str) -> None
 async def running_agent(
     redis_url: str,
     aops_pool: AsyncConnectionPool,
-    database: Database,
     *,
     model_catalog: ModelCatalog,
     config_authority: ConfigAuthority,
@@ -108,24 +107,15 @@ async def running_agent(
     machine_identity: MachineIdentityReader,
 ):
     """Admit a real hosted owner and bind it throughout each dispatch test."""
-    from uuid import uuid4
-
-    from agent.ownership.hosted import admit_hosted_runtime
-
     agent_id = spawn_agent(
         catalog=model_catalog,
         authority=config_authority,
         database_gate=database_gate,
         machine=machine_identity,
     )
-    incarnation = await admit_hosted_runtime(
-        aops_pool,
-        agent_id,
-        machine_identity.name(),
-        uuid4(),
-        db=database,
+    incarnation = await admit_owner(
+        aops_pool, agent_id, database_gate=database_gate, machine=machine_identity.name()
     )
-    assert incarnation is not None
     process_context.bind_context(
         replace(process_context.current_context(), original_incarnation=incarnation)
     )

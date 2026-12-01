@@ -400,7 +400,6 @@ and trailing window carry the debounce. A condition that stops resolves itself w
 | `meiva-ops-agent-host-down` | `machine_agent_host_down` per machine (the ops server answers the probe, the agent host does not run; 2m window, so three consecutive passes) | 3m | error | nothing: the probe succeeded, so no offline rule and no `machine_probe_failed` saw it |
 | `meiva-ops-exec-child-boot-failed` | `exec_child_boot_failed` | 0s | warning | the exec child's direct post and 600s limit |
 | `meiva-ops-delivery-stalled` | `delivery_stalled` per agent | 1m | warning | the deploy-window hold and settle grace |
-| `meiva-ops-delivery-stranded-wake` | `delivery_stranded_wake` per agent (inbound id in the summary) | 0s | warning | nothing: an automatic wake that revives an owner a user had just killed had no notification path (2026-10-25 review of #7066) |
 | `meiva-ops-db-pool-acquire-slow` | `db_pool_acquire_slow` per machine (the agent host's shared pools; a borrow carries no agent) | 2m | warning | the per-host cooldown marker |
 | `meiva-ops-root-unit-restart-failed` / `-absent` / `-breaker-open` | `root_unit_failure_state` per `attributes_kind`, per machine and unit | 0m | error / error / critical | the root unit episode store and its posts; `-absent` adds the state nothing recorded a cause for (task #6345) |
 | `meiva-ops-root-unit-not-revivable` | `root_unit_not_revivable` >1 in 2m | 0m | error | `terminal_escalate_rounds` |

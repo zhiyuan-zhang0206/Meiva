@@ -489,18 +489,10 @@ repos:
         entry: .venv/bin/ruff check --select S112 --config "lint.ignore = []" --config "lint.flake8-bandit.check-typed-exception = false"
         files: \.py$
 
-      # Every UPDATE that writes agents_meta.status='terminated' must stamp
-      # termination_source in the SAME statement. A NULL source means a
-      # pre-column legacy row, so a write site that forgets leaves a corpse
-      # with no recorded cause of death — no error, no log. AST-based, so it
-      # catches the bind-parameter form (`SET status = %s` with
-      # AgentStatus.TERMINATED in the params) that a grep misses; that is exactly
-      # the form the boot-gate site slipped through in. The script self-filters to
-      # non-test dirs, so files: \.py$ is a coarse gate.
-      - id: lint-termination-source
-        name: lint termination_source stamping (every terminated-write names its source)
+      - id: lint-no-terminated-writes
+        name: reject writes of terminated agent status
         language: system
-        entry: .venv/bin/python scripts/lint/termination_source.py --only
+        entry: .venv/bin/python scripts/lint/no_terminated_writes.py --only
         files: \.py$
 
       # Hermetic database transactions: forbid external I/O (network/HTTP, LLM,

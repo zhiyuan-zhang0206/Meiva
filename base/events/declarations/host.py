@@ -1,4 +1,4 @@
-"""Hosted agent runner: dispatcher, turns, corpse reaper, crash recovery and reconcile events."""
+"""Hosted agent runner: dispatcher, turns, crash recovery and reconcile events."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ class HostDispatcherScanFailed(TypedDict):
 
 # meiva:note
 # `host_database_beat_failed` payload — agent-host `beat_forever`. One event per failed database
-# beat: the beat reaps crash corpses and renews host ownership, so a failing beat is the host's
+# beat: the beat checks database access, so a failing beat is the host's
 # first warning that the database is unreachable, long before the third failure ends the process.
 # `will_exit` marks the failure that raises, which is what the 2026-10-18 crash wave was.
 # meiva:link agent/docs/loop.md
@@ -227,24 +227,19 @@ EVENTS: dict[str, EventSpec] = {
         "checkpoint",
         tier="anomaly",
     ),
-    # Corpse reaper (task #2609): mark crashed hosted rows, then terminate them.
     "host_turn_corpse_marked": telemetry_event(
         "host_turn_corpse_marked",
-        "a hosted turn crashed and the row was stamped with the corpse marker "
-        "(last_turn_fatal_at) — the reaper terminates it once the grace window "
-        "elapses unless a completed turn clears the mark first",
+        "a hosted turn crashed and its first unresolved failure was recorded as last_turn_fatal_at",
         tier="anomaly",
     ),
     "corpse_stamp_failed": telemetry_event(
         "corpse_stamp_failed",
-        "the corpse marker stamp failed after a hosted turn crash — the row "
-        "keeps looking alive until a later stamp or a completed turn; the "
-        "reaper cannot see this death",
+        "the host could not record last_turn_fatal_at after a turn crashed",
         tier="anomaly",
     ),
     "host_database_beat_failed": telemetry_event(
         "host_database_beat_failed",
-        "the agent host's database beat failed — the reaper leg timed out or the pool "
+        "the agent host's database beat failed — the database probe timed out or the pool "
         "was unreachable; carries the consecutive failure count, the limit and whether "
         "this failure ends the host. One event per failure, and only from the beat: a "
         "log line that merely mentions the words is not this event; host-level, no agent_id: "
