@@ -6,8 +6,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.antigravity.schedules import (
+from base.lm.harness.antigravity.background import (
+    BACKGROUND_COMMAND_TTL_SECONDS,
     BACKGROUND_REPLY_SECONDS,
+    DAEMON_COMMAND_TTL_SECONDS,
+    SUBAGENT_SILENCE_SECONDS,
     UNBOUNDED_SCHEDULE_SECONDS,
 )
 
@@ -66,6 +69,9 @@ class AntigravityConfig:
     # Upper bound for extending the foreground stall-watchdog silence floor for one explicit timed
     # `schedule(DurationSeconds=...)` call; defaults to `UNBOUNDED_SCHEDULE_SECONDS` (24h).
     max_schedule_timer_seconds: float = UNBOUNDED_SCHEDULE_SECONDS
+    subagent_silence_seconds: float = SUBAGENT_SILENCE_SECONDS
+    background_command_ttl_seconds: float = BACKGROUND_COMMAND_TTL_SECONDS
+    daemon_command_ttl_seconds: float = DAEMON_COMMAND_TTL_SECONDS
     oom_score_adj: int | None = None
 
     def __post_init__(self) -> None:
@@ -85,6 +91,9 @@ class AntigravityConfig:
             ("descendant_rpc_timeout_seconds", self.descendant_rpc_timeout_seconds),
             ("background_wait_probe_interval_seconds", self.background_wait_probe_interval_seconds),
             ("max_schedule_timer_seconds", self.max_schedule_timer_seconds),
+            ("subagent_silence_seconds", self.subagent_silence_seconds),
+            ("background_command_ttl_seconds", self.background_command_ttl_seconds),
+            ("daemon_command_ttl_seconds", self.daemon_command_ttl_seconds),
         ):
             if isinstance(seconds, bool) or not math.isfinite(seconds) or seconds <= 0:
                 raise ValueError(f"{name} must be a finite positive number, got {seconds!r}")

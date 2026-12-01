@@ -2,29 +2,28 @@ exports = ["mapping.py", "reconciliation", "rpc.py", "session.py", "tests", "tim
 
 [uses]
 "acp.py" = []
+"background" = ["acp.py", "subagents.py"]
 "foreground.py" = ["acp.py", "mapping.py", "subagents.py", "transcript", "transport.py"]
 "__init__.py" = ["config.py", "handoff_rules.py", "rpc.py", "session.py", "transport.py"]
-"config.py" = ["schedules.py"]
+"config.py" = ["background"]
 "handoff_rules.py" = []
 "mapping.py" = ["acp.py", "subagents.py", "transcript"]
 "reconciliation" = ["trajectory.py", "transcript", "transport.py"]
 "transcript" = ["acp.py", "timing_store.py"]
 "rpc.py" = ["trajectory.py"]
-"schedules.py" = []
-"session.py" = ["timing_refresh.py", "foreground.py", "acp.py", "config.py", "mapping.py", "reconciliation", "schedules.py", "subagent_files.py", "transcript", "transport.py"]
-"subagent_files.py" = ["foreground.py", "mapping.py", "subagents.py", "transcript"]
+"session.py" = ["background", "timing_refresh.py", "foreground.py", "acp.py", "config.py", "mapping.py", "reconciliation", "subagent_files.py", "transcript", "transport.py"]
+"subagent_files.py" = ["background", "foreground.py", "mapping.py", "subagents.py", "transcript"]
 "subagents.py" = []
 "trajectory.py" = ["timing.py"]
 "timing.py" = []
 "timing_refresh.py" = ["transport.py"]
 "timing_store.py" = ["timing.py", "trajectory.py"]
 "transport.py" = ["config.py", "rpc.py", "trajectory.py", "timing_store.py", "transcript"]
-"tests" = ["rpc.py", "mapping.py", "foreground.py", "config.py", "schedules.py", "session.py", "subagent_files.py", "subagents.py", "timing.py", "timing_store.py", "trajectory.py", "transcript", "transport.py"]
+"tests" = ["background", "rpc.py", "mapping.py", "foreground.py", "config.py", "session.py", "subagent_files.py", "subagents.py", "timing.py", "timing_store.py", "trajectory.py", "transcript", "transport.py"]
 
 [purity]
 "acp.py" = "strict"
 "config.py" = "strict"
-"schedules.py" = "strict"
 "subagents.py" = "strict"
 "trajectory.py" = "strict"
 "timing.py" = "strict"

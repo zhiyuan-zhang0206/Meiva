@@ -400,6 +400,7 @@ class OutputProjection:
                     transcript.offsets[self.offset + step.index],
                     tuple(pending.pop(notice)),
                     incomplete_span=notice.index in unresolved,
+                    notice_row=self.offset + notice.index,
                 )
                 self._native_echoes.update(e for e in reply.echo_evidence() if e not in self.seen)
                 yield reply
@@ -674,6 +675,7 @@ class NativeReply:
     record_reply: int
     steps: Sequence[PlannerRow]
     incomplete_span: bool = False
+    notice_row: int | None = None
 
     @property
     def timer_prompt(self) -> str | None:

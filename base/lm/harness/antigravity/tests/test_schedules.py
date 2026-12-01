@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from base.lm.harness.antigravity.config import AntigravityConfig
-from base.lm.harness.antigravity.schedules import (
+from base.lm.harness.antigravity.background import (
     UNBOUNDED_SCHEDULE_SECONDS,
     Schedules,
 )
+from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.session import BackgroundKind
 
 NOW = 1_794_329_400.0

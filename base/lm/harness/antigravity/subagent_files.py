@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from base.host.boundary.untyped import object_of
 from base.host.env.harness_binaries import resolve_user_home
+from base.lm.harness.antigravity.background import parent_background_commands
 from base.lm.harness.antigravity.foreground import PromptTurn
 from base.lm.harness.antigravity.mapping import (
     BackgroundNotice,
@@ -73,12 +74,13 @@ class SubagentReader:
         emit: Callable[[BridgeEvent], None],
         *,
         limit: int,
-    ) -> int:
+        on_command: Callable[[str, Mapping[str, object], str], None] | None = None,
+    ) -> tuple[tuple[int, BackgroundNotice], ...]:
         if rows is not None:
-            self._observe_parent_rows(turn, rows[turn.transcript_offset :], emit)
+            self._observe_parent_rows(turn, rows[turn.transcript_offset :], emit, on_command)
         pending = turn.pending_parent_notices
         if session_id is None or not pending:
-            return 0
+            return ()
         children = turn.announced_spawns | {
             child.conversation_id for child in self._children(session_id)
         }
@@ -87,21 +89,22 @@ class SubagentReader:
                 call.tool_use_id for call, _ in parent_spawns(rows, turn_id=turn.ticket.turn_id)
             )
         verified = [
-            index
+            (index, notice)
             for index, notice in pending.items()
             if notice.sender in children or notice.belongs_to(session_id)
         ]
-        for index in verified:
+        for index, _ in verified:
             del pending[index]
         while pending and len(pending) > limit:
             del pending[next(iter(pending))]
-        return len(verified)
+        return tuple((turn.transcript_offset + index, notice) for index, notice in verified)
 
     def _observe_parent_rows(
         self,
         turn: PromptTurn,
         parent_rows: Sequence[dict[str, object]],
         emit: Callable[[BridgeEvent], None],
+        on_command: Callable[[str, Mapping[str, object], str], None] | None = None,
     ) -> None:
         start = turn.parent_rows_seen
         turn.parent_rows_seen = max(start, len(parent_rows))
@@ -110,6 +113,11 @@ class SubagentReader:
                 turn.announced_spawns.add(call.tool_use_id)
                 emit(call)
                 emit(result)
+        if on_command is not None:
+            for task_id, args, content in parent_background_commands(parent_rows):
+                if task_id not in turn.announced_commands:
+                    turn.announced_commands.add(task_id)
+                    on_command(task_id, args, content)
         unfinished = turn.unfinished_parent_notices
         for index in (*sorted(unfinished), *range(start, len(parent_rows))):
             if index >= len(parent_rows):
@@ -127,6 +135,14 @@ class SubagentReader:
 
     def is_child(self, conversation_id: str, child_id: str) -> bool:
         return any(child.conversation_id == child_id for child in self._children(conversation_id))
+
+    def child_label(self, conversation_id: str | None, child_id: str) -> str | None:
+        if conversation_id is None:
+            return None
+        for child in self._children(conversation_id):
+            if child.conversation_id == child_id:
+                return child.label
+        return None
 
     def _children(self, conversation_id: str) -> list[Child]:
         directory = (

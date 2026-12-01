@@ -402,6 +402,7 @@ class PromptTurn:
     unfinished_parent_notices: set[int] = field(default_factory=set)
     pending_parent_notices: dict[int, BackgroundNotice] = field(default_factory=dict)
     announced_spawns: set[str] = field(default_factory=set[str])
+    announced_commands: set[str] = field(default_factory=set[str])
     stop_reason: str | None = None
     stop_deadline: float = 0.0
     keys: list[str] = field(default_factory=list[str])

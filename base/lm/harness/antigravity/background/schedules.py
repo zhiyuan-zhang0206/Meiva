@@ -9,10 +9,6 @@ from dataclasses import dataclass, replace
 from base.lm.harness.events import ToolResult, ToolUse
 from base.lm.harness.session import BackgroundItem, BackgroundKind, describe
 
-# meiva:note
-# ACP reports timers that outlive their foreground prompt as still-running schedule calls.
-# Active timers supply the foreground watchdog's silence floor. Once their turn ends, the
-# unresolved calls keep the process alive through the delayed reply.
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 SCHEDULE_TOOL = "schedule"
 MANAGE_TASK_TOOL = "manage_task"
