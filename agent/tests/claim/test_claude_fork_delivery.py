@@ -9,21 +9,18 @@ from pathlib import Path
 
 import psycopg
 import pytest
-from langgraph.runtime import Runtime
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.claim.harness_turn import harness_turn_node
-from agent.graph.claim.tests.harness_support import (
+from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.tests.harness_support import (
     FakeEngine,
     Script,
-    config,
     in_a_turn,
     insert_row,
     row_status,
+    run_turn,
     runtime,
 )
-from agent.ownership.tests.ownership_support import agent_row
-from agent.state import AgentState
 from base.agents.context import HostedTurnResources, MeivaContext
 from base.agents.history.transcript_timeline.record.fork_floor import (
     fork_floor_path,
@@ -63,18 +60,16 @@ def _claude_context(
     resources: HostedTurnResources,
     gate: ProcessDbGate,
     live: LiveEvents,
-) -> Runtime[MeivaContext]:
+) -> MeivaContext:
     base = runtime(engine, ops_pool=pool, hosted_resources=resources, publisher=live.publisher)
-    return Runtime(
-        context=replace(
-            base.context,
-            harness=Harness.CLAUDE_CODE,
-            meiva_home=tmp_path / "home",
-            environ={"HOME": str(tmp_path)},
-            db=Database.from_settings(gate=gate),
-            bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
-            agent=AgentSlices.resolve({"user_delivery_mode": "prefix"}, default_reader=defaults()),
-        )
+    return replace(
+        base,
+        harness=Harness.CLAUDE_CODE,
+        meiva_home=tmp_path / "home",
+        environ={"HOME": str(tmp_path)},
+        db=Database.from_settings(gate=gate),
+        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
+        agent=AgentSlices.resolve({"user_delivery_mode": "prefix"}, default_reader=defaults()),
     )
 
 
@@ -185,7 +180,7 @@ def _create_claude_fork_pair(
 
 
 @pytest.mark.parametrize("sealed", [False, True])
-async def test_claude_fork_turn_publishes_only_child_replies_through_harness_turn_node(
+async def test_claude_fork_turn_publishes_only_child_replies_through_external_turn(
     tmp_path: Path,
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
@@ -254,8 +249,7 @@ async def test_claude_fork_turn_publishes_only_child_replies_through_harness_tur
 
     engine = _engine(child_session, fork_cli)
     rt = _claude_context(tmp_path, engine, aops_pool, hosted_resources, database_gate, live_events)
-    command = await harness_turn_node(AgentState(), rt, config(child_id))
-    assert command.goto == "claim"
+    _ = await run_turn(rt, child_id)
     assert row_status(db_conn, row) == "done"
     assert _publications(db_conn, child_id) == [
         ("harness:claude:66666666-6666-4666-8666-666666666666", "child own answer")

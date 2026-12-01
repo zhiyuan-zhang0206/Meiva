@@ -1,8 +1,3 @@
-# meiva:note
-# The stop button's passive note remains deliverable after confirmation. It rides in the next
-# input as text; Meiva lifecycle hints do not invent rows in the external record timeline.
-# It also holds how a harness session killed by the host's own graceful exit settles its turn,
-# which is a restart's interrupt, not a crash.
 # meiva:link agent/graph/docs/turn-interrupts.md
 
 from __future__ import annotations
@@ -18,11 +13,13 @@ from typing import override
 
 import psycopg
 import pytest
-from langgraph.runtime import Runtime
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.claim.harness_turn import harness_turn_node, run_harness_turn
-from agent.graph.claim.tests.harness_support import (
+from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
+from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.harness_interrupt import TimelineNotifications, announce_interrupt
+from agent.runtime.external.harness_read_sink import ReadTimelineSink, SessionFileLookup
+from agent.runtime.external.tests.harness_support import (
     FakeEngine,
     ProbeTimers,
     RuntimeFixture,
@@ -33,21 +30,17 @@ from agent.graph.claim.tests.harness_support import (
     publications,
     read_recorded_items,
     row_status,
+    run_turn,
+    runtime,
     silent_engine,
     wait_until,
     with_virtual_clock,
 )
-from agent.graph.claim.tests.harness_support import harness_runtime as harness_runtime
-from agent.graph.claim.tests.test_harness_turn import config, runtime
-from agent.graph.claim.tests.test_harness_turn import hosted_resources as hosted_resources
-from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
-from agent.ownership.tests.ownership_support import agent_row
-from agent.runtime.external.harness_interrupt import TimelineNotifications, announce_interrupt
-from agent.runtime.external.harness_read_sink import ReadTimelineSink, SessionFileLookup
-from agent.state import AgentState
+from agent.runtime.external.tests.harness_support import harness_runtime as harness_runtime
+from agent.runtime.external.tests.harness_support import hosted_resources as hosted_resources
 from base.agents.history.transcript_timeline.record.harness import reply_key, session_file
+from base.agents.messages.inbound import InterruptReason
 from base.agents.recovery.breaker import HALT_REASON_QUOTA_EXHAUSTED
-from base.agents.tests.langgraph_views import command_update
 from base.agents.to_user.delivery.store import publish
 from base.api_contracts.user_delivery import PublishMessage, UserDeliveryMode
 from base.clock.tests.fakes import clock_over
@@ -106,9 +99,7 @@ async def _stop_a_running_turn(
         event_bus=event_bus,
     )
     async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(
-            harness_turn_node(AgentState(), with_virtual_clock(rt, timers), config(agent_id))
-        )
+        node = tasks.create_task(run_turn(with_virtual_clock(rt, timers), agent_id))
         await wait_until(lambda: bool(engine.delivered), "delivery")
         engine.emit(
             TurnStarted("t1", TurnOrigin.INPUT, (input_key(work),), 1),
@@ -166,7 +157,7 @@ async def test_the_next_input_carries_the_note_as_text_and_adds_no_second_entry(
     )
 
     async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+        node = tasks.create_task(run_turn(rt, agent_id))
         await wait_until(lambda: bool(engine.delivered), "the follow-up is delivered")
         keys = [item.key for batch in engine.delivered for item in batch]
         engine.emit(*in_a_turn(keys, "MEIVA_DISPLAY_TO_USER\nok", turn_id="t2"))
@@ -199,7 +190,7 @@ async def test_a_pending_stop_note_is_delivered_as_text_without_a_lifecycle_reco
     )
 
     async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+        node = tasks.create_task(run_turn(rt, agent_id))
         await wait_until(lambda: bool(engine.delivered), "delivery")
         keys = [item.key for batch in engine.delivered for item in batch]
         engine.emit(*in_a_turn(keys, "MEIVA_DISPLAY_TO_USER\nok"))
@@ -250,7 +241,7 @@ async def test_announce_interrupt_emits_cancelled_and_leaves_pending_note_untouc
         event_bus=event_bus,
     )
 
-    announce_interrupt(rt.context, agent_id)
+    announce_interrupt(rt, agent_id)
 
     assert any("cancelled" in payload.lower() for payload in await live_events.payloads())
     assert row_status(db_conn, note) == "pending"
@@ -270,19 +261,16 @@ async def test_a_session_killed_during_the_hosts_graceful_exit_is_handed_to_the_
     insert_row(db_conn, agent_id, "restart", "system:restart", "")
     engine = _CliKilledEngine()
     rt = harness_runtime(engine, agent_id=agent_id)
-    exiting = Runtime(context=replace(rt.context, host_exiting=lambda: True))
+    exiting = replace(rt, host_exiting=lambda: True)
 
-    command = await harness_turn_node(
-        AgentState(harness_inputs=[{"key": "inbound-7", "prompt": "do it"}]),
+    result = await run_turn(
         exiting,
-        config(agent_id),
+        agent_id,
+        harness_inputs=({"key": "inbound-7", "prompt": "do it"},),
     )
 
-    assert command.goto == "claim"
-    update = command_update(command)
-    assert update["halted"] is True
-    assert update["interrupted_by_restart"] is True
-    assert update["harness_inputs"] == []
+    assert result.interrupted is InterruptReason.RESTART
+    assert result.pending_inputs == []
     assert "session unavailable" in engine.retired, "the dead session is retired, not reused"
     [cut] = [m for m in loguru_records.messages() if "graceful exit" in m]
     assert "exit code 143" in cut
@@ -294,10 +282,10 @@ async def test_a_session_killed_outside_a_graceful_exit_is_still_a_fatal_stream_
     agent_id = agent_row(db_conn)
 
     with pytest.raises(FatalLLMStreamError, match="exit code 143"):
-        await harness_turn_node(
-            AgentState(harness_inputs=[{"key": "inbound-7", "prompt": "do it"}]),
+        _ = await run_turn(
             harness_runtime(_CliKilledEngine(), agent_id=agent_id),
-            config(agent_id),
+            agent_id,
+            harness_inputs=({"key": "inbound-7", "prompt": "do it"},),
         )
     assert not [m for m in loguru_records.messages() if "graceful exit" in m]
 
@@ -307,13 +295,13 @@ async def test_a_session_killed_before_the_exit_wrote_its_restart_is_still_a_fat
 ) -> None:
     agent_id = agent_row(db_conn)
     rt = harness_runtime(_CliKilledEngine(), agent_id=agent_id)
-    exiting = Runtime(context=replace(rt.context, host_exiting=lambda: True))
+    exiting = replace(rt, host_exiting=lambda: True)
 
     with pytest.raises(FatalLLMStreamError, match="exit code 143"):
-        await harness_turn_node(
-            AgentState(harness_inputs=[{"key": "inbound-7", "prompt": "do it"}]),
+        _ = await run_turn(
             exiting,
-            config(agent_id),
+            agent_id,
+            harness_inputs=({"key": "inbound-7", "prompt": "do it"},),
         )
     assert not [m for m in loguru_records.messages() if "graceful exit" in m]
 
@@ -361,17 +349,9 @@ async def test_prefix_correction_is_sent_without_a_timeline(
         return in_a_turn(keys, "Unmarked reply.")
 
     engine = FakeEngine(script=script)
-    ctx = harness_runtime(engine, agent_id=agent_id).context
-    publisher = ctx.event_publisher
-    assert publisher is not None
-    command = await run_harness_turn(
-        AgentState(non_human_wake=True),
-        ctx,
-        agent_id,
-        publisher,
-        timeline=NoTimeline(),
-    )
-    assert command_update(command)["non_human_wake"] is False
+    ctx = harness_runtime(engine, agent_id=agent_id)
+    result = await run_turn(ctx, agent_id, non_human_wake=True, timeline=NoTimeline())
+    assert result.non_human_wake is False
     assert row_status(db_conn, row) == "done"
     assert [[item.key for item in batch] for batch in engine.delivered] == [
         [input_key(row)],
@@ -414,19 +394,14 @@ async def test_session_cut_uses_stream_activity_without_a_timeline(
             await super().deliver(inputs, compaction_note=compaction_note)
 
     engine = CutEngine(script=script)
-    ctx = replace(
-        harness_runtime(engine, agent_id=agent_id).context, host_exiting=lambda: host_exiting
-    )
+    ctx = replace(harness_runtime(engine, agent_id=agent_id), host_exiting=lambda: host_exiting)
     engine.record = None
-    publisher = ctx.event_publisher
-    assert publisher is not None
     if host_exiting:
-        command = await run_harness_turn(AgentState(), ctx, agent_id, publisher, timeline=timeline)
-        assert command.goto == "claim"
-        assert command_update(command)["interrupted_by_restart"] is True
+        result = await run_turn(ctx, agent_id, timeline=timeline)
+        assert result.interrupted is InterruptReason.RESTART
     else:
         with pytest.raises(FatalLLMStreamError, match="child exited with status 143"):
-            _ = await run_harness_turn(AgentState(), ctx, agent_id, publisher, timeline=timeline)
+            _ = await run_turn(ctx, agent_id, timeline=timeline)
 
     assert row_status(db_conn, row) == "done"
     assert bool(loguru_records.events("turn_fault_lost_inbound")) is not activity
@@ -440,12 +415,10 @@ async def test_quota_halt_only_hands_back_inputs_before_output_without_a_timelin
     row = insert_row(db_conn, agent_id, "chat", "user", "work")
     partial = TextDelta("t1", "Some output") if output else ReasoningDelta("t1", "Thinking")
     engine = FakeEngine(script=lambda _inputs: [partial, TurnFaulted("t1", "Rate limit exceeded")])
-    ctx = harness_runtime(engine, agent_id=agent_id).context
-    publisher = ctx.event_publisher
-    assert publisher is not None
+    ctx = harness_runtime(engine, agent_id=agent_id)
 
     with pytest.raises(HarnessTurnHaltedError) as halted:
-        _ = await run_harness_turn(AgentState(), ctx, agent_id, publisher, timeline=NoTimeline())
+        _ = await run_turn(ctx, agent_id, timeline=NoTimeline())
 
     assert halted.value.reason == HALT_REASON_QUOTA_EXHAUSTED
     assert halted.value.requeued_inbound_ids == (() if output else (row,))
@@ -458,15 +431,13 @@ async def test_a_completed_reply_without_a_record_fails_even_without_a_timeline(
     agent_id = agent_row(db_conn)
     row = insert_row(db_conn, agent_id, "chat", "user", "work")
     engine = FakeEngine()
-    ctx = harness_runtime(engine, agent_id=agent_id).context
+    ctx = harness_runtime(engine, agent_id=agent_id)
     engine.record = None
-    publisher = ctx.event_publisher
-    assert publisher is not None
 
     with pytest.raises(
         FatalLLMStreamError, match=r"record of the antigravity session .* was not found"
     ):
-        _ = await run_harness_turn(AgentState(), ctx, agent_id, publisher, timeline=NoTimeline())
+        _ = await run_turn(ctx, agent_id, timeline=NoTimeline())
     assert row_status(db_conn, row) == "done"
 
 
@@ -510,7 +481,7 @@ async def test_terminal_projection_can_wait_while_correction_and_next_input_are_
         return in_a_turn(keys, "MEIVA_DISPLAY_TO_USER\nSecond reply.", turn_id="second")
 
     engine = LateRecordEngine(script=script)
-    ctx = harness_runtime(engine, agent_id=agent_id).context
+    ctx = harness_runtime(engine, agent_id=agent_id)
     publisher = ctx.event_publisher
     session = engine.session_id
     assert publisher is not None and session is not None
@@ -543,10 +514,9 @@ async def test_terminal_projection_can_wait_while_correction_and_next_input_are_
 
     async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
         later = tasks.create_task(next_input())
-        command = await run_harness_turn(AgentState(), ctx, agent_id, publisher, timeline=timeline)
+        _ = await run_turn(ctx, agent_id, timeline=timeline)
 
     second = later.result()
-    assert command.goto == "claim"
     assert [[item.key for item in batch] for batch in engine.delivered] == [
         [first_key],
         [correction_key],
@@ -645,7 +615,7 @@ async def test_unreadable_transcript_preserves_execution_and_publication_floor(
             await super().deliver(inputs, compaction_note=compaction_note)
 
     engine = Engine()
-    ctx = harness_runtime(engine, agent_id=agent_id).context
+    ctx = harness_runtime(engine, agent_id=agent_id)
     record = engine.record
     publisher = ctx.event_publisher
     assert record is not None and publisher is not None
@@ -670,9 +640,8 @@ async def test_unreadable_transcript_preserves_execution_and_publication_floor(
             if real_timeline
             else NoTimeline()
         )
-        command = await run_harness_turn(AgentState(), ctx, agent_id, publisher, timeline=timeline)
+        _ = await run_turn(ctx, agent_id, timeline=timeline)
 
-    assert command.goto == "claim"
     assert [key for _, key in engine.submitted] == [input_key(row)]
     assert row_status(db_conn, row) == "done"
     assert bool(loguru_records.events("harness_live_timeline_failed")) == real_timeline
@@ -719,7 +688,7 @@ async def test_a_blocked_closing_row_poll_cannot_hold_turn_exit(
 
     engine = Engine(script=script)
     ctx = replace(
-        harness_runtime(engine, agent_id=agent_id).context,
+        harness_runtime(engine, agent_id=agent_id),
         host_exiting=lambda: scenario == "graceful_exit",
     )
     publisher = ctx.event_publisher
@@ -732,17 +701,14 @@ async def test_a_blocked_closing_row_poll_cannot_hold_turn_exit(
         non_human_wake=False,
         session_id=lambda: engine.session_id,
     )
-    work = run_harness_turn(AgentState(), ctx, agent_id, publisher, timeline=sink)
+    work = run_turn(ctx, agent_id, timeline=sink)
     async with asyncio.timeout(4):
         if scenario == "abort":
             with pytest.raises(FatalLLMStreamError, match="child exited 143"):
                 _ = await work
         else:
-            command = await work
-            assert command.goto == "claim"
-            assert command_update(command).get("interrupted_by_restart", False) == (
-                scenario == "graceful_exit"
-            )
+            result = await work
+            assert (result.interrupted is InterruptReason.RESTART) == (scenario == "graceful_exit")
 
     assert polling.is_set()
     assert row_status(db_conn, row) == "done"

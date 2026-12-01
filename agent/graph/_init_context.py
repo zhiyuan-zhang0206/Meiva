@@ -1,10 +1,8 @@
 # meiva:link agent/graph/docs/context-notes/context-notes.md
-# meiva:link agent/graph/docs/harness-turn.md
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import replace
 
 from langchain_core.messages import BaseMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
@@ -14,131 +12,23 @@ from langgraph.types import Command
 from agent import state as _state
 from agent.messages import NoteTag, system_note_message
 from agent.nodes import INIT_CONTEXT, NodeName
-from agent.preparation.external_context import build_grounded_handoff
-from agent.preparation.external_context import cluster_facts as cluster_facts
-from agent.preparation.prepare import synthetic_input
-from agent.preparation.prompt.context_notes import (
-    context_notes,
-    ongoing_context,
-)
+from agent.preparation.prompt.context_notes import context_notes
 from agent.preparation.prompt.live import skill_view
 from agent.preparation.prompt.skill_selection import indexed_skill_identifiers
 from agent.preparation.prompt.system_prompt import build_system_prompt
 from agent.preparation.question_context import read_agent_open_questions
 from agent.state import CapabilitiesState, ContextReset
 from base.agents.context import MeivaContext, agent_id_from_config
-from base.agents.messages.kwargs import read_meiva_kwargs
 from base.agents.questions.render import reinjection_text
-from base.api_contracts.agent_contract import Harness
-from base.lm.harness.handoff import Handoff
 from base.log import logger
 
-from .claim import route_target
-from .claim.harness_render import pending_messages, render_messages
+from ._shared import require_native_harness
 from .hooks.cwd import ValidateCwdAfterInitHook
 from .node_log import StallConfig, node_lifecycle
 
 
 def _load_context_notes(ctx: MeivaContext) -> Sequence[BaseMessage]:
     return () if ctx.ops_pool is None else context_notes(ctx.plugin_registry(), ctx)
-
-
-def _seed_harness_timeline(
-    ctx: MeivaContext,
-    *,
-    agent_id: int,
-    tail: Sequence[BaseMessage],
-    warm_session: bool,
-) -> tuple[Handoff | None, Sequence[BaseMessage]]:
-    if ctx.ops_pool is not None and warm_session and not tail:
-        return None, ()
-    handoff = build_grounded_handoff(ctx, agent_id=agent_id)
-    if tail:
-        return handoff, _load_context_notes(ctx)
-    ongoing = ongoing_context(ctx, agent_id)
-    if ongoing:
-        handoff = replace(handoff, instruction=f"{handoff.instruction}\n\n{ongoing}")
-    return handoff, ()
-
-
-# meiva:note
-# The input that carries a context reset into the harness, and the tail as the hooks see it.
-#
-# The reset has no inbox row: it is one input of its own whose key names the newest inbound it
-# carries.
-def _reset_inputs(
-    handoff: Handoff,
-    notes: Sequence[BaseMessage],
-    tail: Sequence[BaseMessage],
-    question_notes: Sequence[BaseMessage],
-) -> tuple[list[dict[str, object]], list[BaseMessage]]:
-    tail_msgs = pending_messages(tail)
-    pending: list[BaseMessage] = [
-        SystemMessage(content=handoff.render()),
-        *notes,
-        *tail_msgs,
-        *question_notes,
-    ]
-    newest = max(
-        (
-            iid
-            for m in pending
-            if isinstance(iid := read_meiva_kwargs(m).get("meiva_inbound_id"), int)
-        ),
-        default=None,
-    )
-    return [synthetic_input("context-reset", render_messages(pending), newest)], tail_msgs
-
-
-async def _establish_external_harness_context(
-    ctx: MeivaContext,
-    *,
-    state: _state.AgentState,
-    agent_id: int,
-    reset: ContextReset,
-    cwd_update: dict[str, object] | None = None,
-) -> Command[NodeName]:
-    warm_session = getattr(ctx.harness_bridge, "session_id", None) is not None
-    handoff, notes = _seed_harness_timeline(
-        ctx,
-        agent_id=agent_id,
-        tail=reset.tail,
-        warm_session=warm_session,
-    )
-    if handoff is not None:
-        set_handoff = getattr(ctx.harness_bridge, "set_handoff", None)
-        if callable(set_handoff):
-            set_handoff(handoff)
-    elif ctx.ops_pool is not None:
-        # meiva:note
-        # Keep the on-disk instructions file current across warm restarts and live
-        # config/overlay edits without mutating the running session's handoff object.
-        build_grounded_handoff(ctx, agent_id=agent_id)
-    indexed = (
-        set(state.capabilities.indexed)
-        if warm_session and not reset.tail and state.capabilities.indexed
-        else indexed_skill_identifiers(
-            skill_view(
-                ctx.require_agent().prompt,
-                home=ctx.require_meiva_home(),
-                environ=ctx.require_environ(),
-            )
-        )
-    )
-    target = route_target(ctx, reset.resume)
-    ext_update: dict[str, object] = {
-        **(cwd_update or {}),
-        "capabilities": CapabilitiesState(indexed=indexed),
-        "context_reset": ContextReset(),
-    }
-    if target in ("before_turn", "harness_turn") and reset.tail:
-        grounded = handoff or build_grounded_handoff(ctx, agent_id=agent_id)
-        inputs, view = _reset_inputs(
-            grounded, notes, reset.tail, await _open_questions_note(ctx, agent_id, reset)
-        )
-        ext_update["harness_inputs"] = inputs
-        ext_update["harness_view"] = view
-    return Command[NodeName](update=ext_update, goto=target)
 
 
 async def _open_questions_note(
@@ -169,6 +59,7 @@ async def init_context_node(
     runtime: Runtime[MeivaContext],
     config: RunnableConfig,
 ) -> Command[NodeName]:
+    require_native_harness(runtime.context.harness)
     event_publisher = runtime.context.event_publisher
     assert event_publisher is not None, "init_context requires ctx.event_publisher"  # noqa: S101
     async with node_lifecycle(
@@ -180,12 +71,12 @@ async def init_context_node(
         stall=StallConfig(runtime.context.require_agent().read("agent", "node_stall_dump_seconds")),
         timeline_inputs=runtime.context.timestamp_policy(),
         timeline_limit=runtime.context.require_agent().read("display", "timeline_default_limit"),
-        publish_timeline=runtime.context.harness is Harness.MEIVA,
+        publish_timeline=True,
         epoch_slice=runtime.context.native_epoch_slice,
     ):
         cwd_update = await ValidateCwdAfterInitHook()(state, runtime, config)
         reset = state.context_reset
-        if runtime.context.harness is Harness.MEIVA and state.messages:
+        if state.messages:
             # History intact — nothing to establish. A parked tail here would
             # mean a requester cleared the history and something re-populated it
             # before this node ran; drop it rather than splicing it into the
@@ -199,21 +90,11 @@ async def init_context_node(
                 )
                 return Command[NodeName](
                     update={**(cwd_update or {}), "context_reset": ContextReset()},
-                    goto=route_target(runtime.context, reset.resume),
+                    goto=reset.resume,
                 )
             return Command[NodeName](
                 update=cwd_update or None,
-                goto=route_target(runtime.context, reset.resume),
-            )
-
-        # meiva:link agent/graph/docs/harness-turn.md
-        if runtime.context.harness is not Harness.MEIVA:
-            return await _establish_external_harness_context(
-                runtime.context,
-                state=state,
-                agent_id=agent_id_from_config(config),
-                reset=reset,
-                cwd_update=cwd_update,
+                goto=reset.resume,
             )
 
         # Container mode (eval harness): no ops_pool, so no inbound queue, no
@@ -268,4 +149,4 @@ async def init_context_node(
             # the default so a later invocation cannot re-consume this tail.
             "context_reset": ContextReset(),
         }
-        return Command[NodeName](update=update, goto=route_target(runtime.context, reset.resume))
+        return Command[NodeName](update=update, goto=reset.resume)

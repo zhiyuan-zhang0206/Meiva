@@ -6,6 +6,8 @@ re-export) — these are node implementation details, not for external use.
 
 import asyncio
 
+from base.api_contracts.agent_contract import Harness
+
 # Exception tuples for bound except — under Python 3.14, ruff format strips
 # the parens on inline `except (A, B):` to use PEP 758 syntax, which
 # visually looks like Py2 old-style `except A, B` and misleads readers.
@@ -13,6 +15,14 @@ import asyncio
 # intuition.
 STDIN_PIPE_CLOSED = (BrokenPipeError, ConnectionResetError)
 DRAIN_SHUTDOWN_ERRORS = (TimeoutError, asyncio.CancelledError)
+
+
+def require_native_harness(harness: Harness) -> None:
+    if harness is not Harness.MEIVA:
+        raise RuntimeError(
+            f"agent.graph only executes native meiva turns, not {harness.value!r}; "
+            "external harnesses run through agent.runtime.external"
+        )
 
 
 def uncancel_current_task() -> None:

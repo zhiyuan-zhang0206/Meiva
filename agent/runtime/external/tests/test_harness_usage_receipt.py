@@ -9,26 +9,23 @@ from threading import Event
 
 import psycopg
 import pytest
-from langgraph.runtime import Runtime
 
-from agent.graph.claim.harness_turn import harness_turn_node
-from agent.graph.claim.tests.harness_support import (
+from agent.llm.errors import FatalLLMStreamError
+from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.harness_activity import stage_turn_usage
+from agent.runtime.external.tests.harness_support import (
     FakeEngine,
     FakeSubscription,
     RuntimeFixture,
     completed,
-    config,
     in_a_turn,
+    run_turn,
     runtime,
     silent_engine,
     wait_until,
 )
-from agent.graph.claim.tests.harness_support import harness_runtime as harness_runtime
-from agent.graph.claim.tests.harness_support import hosted_resources as hosted_resources
-from agent.llm.errors import FatalLLMStreamError
-from agent.ownership.tests.ownership_support import agent_row
-from agent.runtime.external.harness_activity import stage_turn_usage
-from agent.state import AgentState
+from agent.runtime.external.tests.harness_support import harness_runtime as harness_runtime
+from agent.runtime.external.tests.harness_support import hosted_resources as hosted_resources
 from base.agents.context import MeivaContext
 from base.api_contracts.usage import (
     ReceiptFallbackReporter,
@@ -69,14 +66,13 @@ def _record_admission(owner: UsageReceiptRuntime, accepted: list[str]) -> Schedu
     return ScheduledUsageReceipt(owner.submit, schedule)
 
 
-async def _assert_provider_outcome(
-    state: AgentState, ctx: MeivaContext, agent_id: int, *, faulted: bool
-) -> None:
+async def _assert_provider_outcome(ctx: MeivaContext, agent_id: int, *, faulted: bool) -> None:
+    inputs: tuple[dict[str, object], ...] = ({"key": "test-input", "prompt": "do it"},)
     if not faulted:
-        _ = await harness_turn_node(state, Runtime(context=ctx), config(agent_id))
+        _ = await run_turn(ctx, agent_id, harness_inputs=inputs)
         return
     with pytest.raises(FatalLLMStreamError, match="provider reported failure") as error:
-        _ = await harness_turn_node(state, Runtime(context=ctx), config(agent_id))
+        _ = await run_turn(ctx, agent_id, harness_inputs=inputs)
     assert isinstance(error.value.__cause__, HarnessTurnFaultedError)
     assert "provider reported failure" in str(error.value.__cause__)
 
@@ -109,7 +105,7 @@ async def test_completed_harness_turn_replays_frozen_receipts_after_postgres_tim
 
     agent_id = agent_row(db_conn)
     engine = FakeEngine(script=turn)
-    ctx = harness_runtime(engine, agent_id=agent_id, publisher=live_events.publisher).context
+    ctx = harness_runtime(engine, agent_id=agent_id, publisher=live_events.publisher)
     healthy = bind_usage_ledger(lambda: database, lambda: "test", tmp_path)
     ledger = replace(healthy, write_usage_row=usage_writer(connect))
     store = UsageReceiptStore(tmp_path, ledger.cluster)
@@ -120,13 +116,12 @@ async def test_completed_harness_turn_replays_frozen_receipts_after_postgres_tim
         catalog=replace(ctx.require_catalog(), usage_ledger=lambda: ledger),
         usage_receipts=_record_admission(owner, accepted),
     )
-    state = AgentState(harness_inputs=[{"key": "test-input", "prompt": "do it"}])
     owner.start()
     with psycopg.connect(db_url) as blocker:
         _ = blocker.execute("LOCK TABLE llm_usage_ledger IN ACCESS EXCLUSIVE MODE")
         try:
             async with asyncio.timeout(10):
-                await _assert_provider_outcome(state, ctx, agent_id, faulted=faulted)
+                await _assert_provider_outcome(ctx, agent_id, faulted=faulted)
             await wait_until(
                 lambda: bool(loguru_records.events("llm_usage_ledger_write_failed")),
                 "real Postgres ledger timeout",
@@ -180,7 +175,7 @@ async def test_turn_cancellation_preserves_all_accepted_steps(
         assert release.wait(5)
         return owner.submit(entry, report_fallback=report_fallback)
 
-    ctx = runtime(silent_engine()).context
+    ctx = runtime(silent_engine())
     ctx = replace(
         ctx,
         catalog=replace(ctx.require_catalog(), usage_ledger=lambda: ledger),
@@ -256,7 +251,7 @@ async def test_terminal_usage_survives_cancellation_in_the_reader_iteration(
         _ = loop.call_soon(turn_task.cancel)
 
     engine = _CancellingEngine(frame, on_terminal)
-    ctx = harness_runtime(engine, agent_id=aid).context
+    ctx = harness_runtime(engine, agent_id=aid)
     ledger = bind_usage_ledger(lambda: database, lambda: "test", tmp_path)
     store = UsageReceiptStore(tmp_path, ledger.cluster)
     committed = asyncio.Event()
@@ -274,9 +269,10 @@ async def test_terminal_usage_survives_cancellation_in_the_reader_iteration(
         catalog=replace(ctx.require_catalog(), usage_ledger=lambda: ledger),
         usage_receipts=_record_admission(owner, accepted),
     )
-    state = AgentState(harness_inputs=[{"key": "test-input", "prompt": "do it"}])
     owner.start()
-    turn_task = asyncio.create_task(harness_turn_node(state, Runtime(context=ctx), config(aid)))
+    turn_task = asyncio.create_task(
+        run_turn(ctx, aid, harness_inputs=({"key": "test-input", "prompt": "do it"},))
+    )
     try:
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(turn_task, timeout=10)

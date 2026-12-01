@@ -1,44 +1,14 @@
-# meiva:note
-# Reconciliation of inputs handed to an external harness and never acknowledged: what a restart, an
-# abort or a crash leaves claimed is judged against the harness's own durable record. In the context
-# settles it, absent returns it to the queue to be delivered again in order, stored-but-undelivered
-# stays claimed for the harness to deliver itself, and an unreadable record is never guessed at.
 # meiva:link agent/graph/docs/harness-foreground.md
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import replace
 
 import psycopg
 import pytest
-from langgraph.runtime import Runtime
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.claim.harness_turn import harness_turn_node
-from agent.graph.claim.node import claim_node
-from agent.graph.claim.tests.claim_support import make_runtime, scalar, scalar_int
-from agent.graph.claim.tests.harness_support import (
-    FakeEngine,
-    ProbeTimers,
-    RuntimeFixture,
-    completed,
-    in_a_turn,
-    input_key,
-    insert_row,
-    read_recorded_items,
-    row_status,
-    silent_engine,
-    turn_events,
-    wait_until,
-    with_virtual_clock,
-)
-from agent.graph.claim.tests.harness_support import (
-    harness_runtime as harness_runtime,
-)
-from agent.graph.claim.tests.test_harness_turn import config
-from agent.graph.claim.tests.test_harness_turn import hosted_resources as hosted_resources
 from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
 from agent.ownership.tests.ownership_support import agent_row
 from agent.runtime.external.harness_foreground import (
@@ -48,11 +18,30 @@ from agent.runtime.external.harness_foreground import (
     plan_reconciliation,
 )
 from agent.runtime.external.harness_inbox import claimed_deliverable, recovery_notes_first
-from agent.state import AgentState
+from agent.runtime.external.tests.harness_support import (
+    FakeEngine,
+    ProbeTimers,
+    RuntimeFixture,
+    completed,
+    in_a_turn,
+    input_key,
+    insert_row,
+    read_recorded_items,
+    row_status,
+    run_turn,
+    scalar,
+    scalar_int,
+    silent_engine,
+    turn_events,
+    wait_until,
+    with_virtual_clock,
+)
+from agent.runtime.external.tests.harness_support import (
+    harness_runtime as harness_runtime,
+)
+from agent.runtime.external.tests.harness_support import hosted_resources as hosted_resources
 from base.agents.messages.lifecycle_text import interrupt_note
 from base.agents.recovery.breaker import HALT_REASON_TURN_STALLED
-from base.api_contracts.agent_contract import Harness
-from base.db.code_version_gate import ProcessDbGate
 from base.lm.harness import (
     AssistantText,
     BridgeEvent,
@@ -68,7 +57,6 @@ from base.lm.harness import (
 )
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
-from base.native_process.turn_identity import HostedTurnResources
 
 
 def h_insert(db: psycopg.Connection, agent_id: int, content: str, *, claimed: bool = False) -> int:
@@ -130,7 +118,7 @@ async def test_a_claimed_input_the_harness_has_in_context_is_settled_and_the_age
     engine.records = {h_key(row): Reconciliation.IN_CONTEXT}
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20):
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
     [[note]] = engine.delivered
     assert note.key == f"reconciled-resume-{row}", "the input is not sent again, only a note"
     assert "restarted" in note.text and "interrupted" in note.text
@@ -147,7 +135,7 @@ async def test_a_claimed_input_the_harness_stored_is_adopted_nudged_and_asked_ab
     engine.records = {h_key(row): Reconciliation.PERSISTED_UNDELIVERED}
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20):
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
     assert engine.adopted == [h_key(row)]
     assert [i.key for batch in engine.delivered for i in batch] == [f"reconciled-resume-{row}"], (
         "a stdin input is what makes the CLI deliver its own queue; the stored input is not sent"
@@ -174,7 +162,7 @@ async def test_a_stored_input_that_appears_while_the_agent_works_is_settled_by_i
     engine.records = {h_key(row): Reconciliation.PERSISTED_UNDELIVERED}
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20):
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
     assert engine.reconciled == [[h_key(row)]], "settled by the event, nothing left to ask about"
     assert h_status(db_conn, row) == "done"
     assert [i for k, i, _ in await h_timeline(aops_pool, agent_id) if k == "inbound_chat"] == [row]
@@ -199,7 +187,7 @@ async def test_a_stored_input_the_cli_dropped_goes_back_when_the_second_question
     engine = Dropping()
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20):
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
     assert [i.key for i in engine.delivered[-1]] == [h_key(row)], "delivered again, in this run"
     assert h_status(db_conn, row) == "done"
 
@@ -214,7 +202,7 @@ async def test_a_claimed_input_the_harness_never_saw_goes_back_and_is_delivered_
     engine.records = {}
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20):
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
     [batch] = engine.delivered
     [one] = batch
     assert one.key == h_key(lost)
@@ -242,7 +230,7 @@ async def test_a_batch_of_claimed_inputs_is_judged_one_by_one_and_redelivered_in
     }
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20):
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
     [batch] = engine.delivered
     [one] = batch
     assert one.key == h_key(lost), "the resume note rides the wake's one input"
@@ -264,7 +252,7 @@ async def test_an_unreadable_record_is_never_guessed_at_or_invented_on_the_recor
     engine = h_silent()
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20):
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
     assert engine.reconciled == [[h_key(row)]]
     assert engine.delivered == []
     assert h_status(db_conn, row) == "done"
@@ -277,12 +265,13 @@ async def test_the_recovery_note_is_delivered_before_the_messages_that_queued_up
     agent_id = agent_row(db_conn)
     lost = h_insert(db_conn, agent_id, "claimed before the restart", claimed=True)
     _ = h_insert(db_conn, agent_id, "queued during the restart")
-    state = AgentState(harness_inputs=[{"key": "control-9", "prompt": "you were restarted"}])
     engine = FakeEngine()
     engine.records = {}
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20):
-        await harness_turn_node(state, rt, config(agent_id))
+        _ = await run_turn(
+            rt, agent_id, harness_inputs=({"key": "control-9", "prompt": "you were restarted"},)
+        )
     [batch] = engine.delivered
     [one] = batch
     assert one.key == h_key(lost)
@@ -299,7 +288,7 @@ async def test_a_frame_of_an_earlier_generation_does_not_settle_the_current_gene
     engine.generation = 2
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+        node = tasks.create_task(run_turn(rt, agent_id))
         await h_until(lambda: bool(engine.delivered), "delivery")
         engine.emit(
             TurnStarted("t1", TurnOrigin.INPUT, (h_key(row),), 1),
@@ -313,8 +302,6 @@ async def test_a_frame_of_an_earlier_generation_does_not_settle_the_current_gene
     assert h_status(db_conn, row) == "done"
 
 
-# meiva:note
-# A receive-port failure exercises invocation cleanup independently of transcript rendering.
 # meiva:link agent/graph/docs/harness-foreground.md
 @pytest.mark.parametrize(
     ("answer", "status", "in_timeline"),
@@ -338,7 +325,7 @@ async def test_a_failed_invocation_reconciles_what_it_had_handed_over(
     engine.record_inputs = {h_key(row): "work"}
     engine.records = {h_key(row): answer} if answer is not Reconciliation.NOT_FOUND else {}
     rt = harness_runtime(engine, agent_id=agent_id)
-    node = asyncio.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+    node = asyncio.create_task(run_turn(rt, agent_id))
     await h_until(lambda: bool(engine.delivered), "delivery")
     engine.read_error = TypeError("synthetic receive failure")
     engine.emit(TextDelta("t1", "wake"))
@@ -351,8 +338,6 @@ async def test_a_failed_invocation_reconciles_what_it_had_handed_over(
     assert not any(("could not be confirmed" in text for _, _, text in timeline))
 
 
-# meiva:note
-# A receive-port failure exercises invocation cleanup independently of transcript rendering.
 # meiva:link agent/graph/docs/harness-foreground.md
 async def test_a_session_that_cannot_be_retired_falls_back_to_the_marker(
     db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, harness_runtime: RuntimeFixture
@@ -367,7 +352,7 @@ async def test_a_session_that_cannot_be_retired_falls_back_to_the_marker(
     engine = Stuck(script=lambda _inputs: [])
     engine.records = {}
     rt = harness_runtime(engine, agent_id=agent_id)
-    node = asyncio.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+    node = asyncio.create_task(run_turn(rt, agent_id))
     await h_until(lambda: bool(engine.delivered), "delivery")
     engine.read_error = TypeError("synthetic receive failure")
     engine.emit(TextDelta("t1", "wake"))
@@ -376,31 +361,6 @@ async def test_a_session_that_cannot_be_retired_falls_back_to_the_marker(
     assert engine.reconciled == [], "an input is judged absent only once the CLI is certainly gone"
     assert h_status(db_conn, row) == "done"
     assert await h_timeline(aops_pool, agent_id) == []
-
-
-@pytest.mark.parametrize("orphaned", [True, False])
-async def test_the_claim_enters_the_turn_for_an_orphaned_claim_even_with_nothing_queued(
-    orphaned: bool,
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-    hosted_resources: HostedTurnResources,
-) -> None:
-    agent_id = agent_row(db_conn)
-    if orphaned:
-        _ = h_insert(db_conn, agent_id, "handed over before the restart", claimed=True)
-    base = make_runtime(ops_pool=aops_pool, database_gate=database_gate)
-    ctx = replace(
-        base.context,
-        harness=Harness.ANTIGRAVITY,
-        harness_bridge=h_silent(),
-        hosted_resources=hosted_resources,
-    )
-
-    entry = await claim_node(AgentState(halted=True), Runtime(context=ctx), config(agent_id))
-
-    assert (entry.goto == "before_turn") is orphaned, "no message has to arrive to reconcile it"
 
 
 def _handed(key: str, inbound: int | None = 1) -> Handed:
@@ -462,15 +422,13 @@ async def test_a_record_that_exists_but_cannot_be_read_leaves_the_rows_for_the_n
     rt = harness_runtime(Unreadable(), agent_id=agent_id)
     with pytest.raises(OSError, match="could not be read"):
         async with asyncio.timeout(20):
-            await harness_turn_node(AgentState(), rt, config(agent_id))
+            await run_turn(rt, agent_id)
     assert [h_status(db_conn, i) for i in (first, second)] == ["claimed", "claimed"]
     assert not any(
         ("could not be confirmed" in p for _, _, p in await h_timeline(aops_pool, agent_id))
     )
 
 
-# meiva:note
-# A receive-port failure exercises invocation cleanup independently of transcript rendering.
 # meiva:link agent/graph/docs/harness-foreground.md
 async def test_a_failed_run_whose_record_cannot_be_read_keeps_its_rows_and_its_own_error(
     db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
@@ -479,7 +437,7 @@ async def test_a_failed_run_whose_record_cannot_be_read_keeps_its_rows_and_its_o
     row = h_insert(db_conn, agent_id, "work")
     engine = Unreadable(script=lambda _inputs: [])
     rt = harness_runtime(engine, agent_id=agent_id)
-    node = asyncio.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+    node = asyncio.create_task(run_turn(rt, agent_id))
     await h_until(lambda: bool(engine.delivered), "delivery")
     engine.read_error = TypeError("synthetic receive failure")
     engine.emit(TextDelta("t1", "wake"))
@@ -505,7 +463,7 @@ async def test_turn_fault_lost_inbound_names_only_unconfirmed_rows(
     engine = h_silent()
     engine.records = records
     rt = harness_runtime(engine, agent_id=agent_id)
-    node = asyncio.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+    node = asyncio.create_task(run_turn(rt, agent_id))
     await h_until(lambda: bool(engine.delivered), "delivery")
     engine.emit(SessionClosed("the CLI went away"))
     with pytest.raises(FatalLLMStreamError):
@@ -531,7 +489,7 @@ async def test_a_restart_note_goes_ahead_of_the_messages_that_were_returned_to_t
     engine.records = {}
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20):
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
     [batch] = engine.delivered
     [one] = batch
     assert one.key == h_key(note)
@@ -555,12 +513,10 @@ async def test_a_row_the_harness_still_has_undelivered_is_left_to_the_next_real_
     engine = FakeEngine()
     engine.records = {h_key(row): Reconciliation.PERSISTED_UNDELIVERED}
     rt = harness_runtime(engine, agent_id=agent_id)
-    assert await claimed_deliverable(rt.context, agent_id, include_deferred=False) == []
-    assert [
-        r.id for r in await claimed_deliverable(rt.context, agent_id, include_deferred=True)
-    ] == [row]
+    assert await claimed_deliverable(rt, agent_id, include_deferred=False) == []
+    assert [r.id for r in await claimed_deliverable(rt, agent_id, include_deferred=True)] == [row]
     async with asyncio.timeout(20):
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
     assert engine.delivered == [], "no nudge and no wait: it was already asked about"
     assert engine.adopted == []
     assert h_status(db_conn, row) == "claimed"
@@ -580,7 +536,7 @@ async def test_a_deferred_row_is_settled_when_a_later_run_finds_it_in_the_contex
     engine.records = {h_key(row): Reconciliation.IN_CONTEXT}
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20):
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
     assert h_status(db_conn, row) == "done"
 
 
@@ -601,9 +557,6 @@ def test_lifecycle_notes_go_first_and_everything_else_keeps_its_order() -> None:
     assert [r.id for r in recovery_notes_first(rows)] == [3, 5, 1, 2, 4]
 
 
-# meiva:note
-# The three rows an interrupt commits reach the harness as the note then the message, and the control
-# row, last in the queue, stays pending behind them until claim takes it.
 async def test_an_interrupts_note_and_message_are_delivered_in_order_ahead_of_its_control_row(
     db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
 ) -> None:
@@ -613,7 +566,7 @@ async def test_an_interrupts_note_and_message_are_delivered_in_order_ahead_of_it
     rt = harness_runtime(engine, agent_id=agent_id)
     note_text = interrupt_note("agent:7", with_message=True)
     async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+        node = tasks.create_task(run_turn(rt, agent_id))
         await wait_until(lambda: len(engine.delivered) == 1, "first delivery")
         engine.emit(
             TurnStarted("t1", TurnOrigin.INPUT, (input_key(first),), 1),
@@ -646,10 +599,6 @@ async def test_an_interrupts_note_and_message_are_delivered_in_order_ahead_of_it
     assert row_status(db_conn, control) == "pending", "claim takes the control row next"
 
 
-# meiva:note
-# The stop button on an external harness leaves a passive note and a control row. The interrupt ends
-# the turn, and the passive note is not handed to the harness: a delivery would start a turn of the
-# harness's own for a note that asked for none. It waits for the next real input.
 async def test_the_stop_buttons_passive_note_does_not_start_a_turn(
     db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
 ) -> None:
@@ -658,7 +607,7 @@ async def test_the_stop_buttons_passive_note_does_not_start_a_turn(
     engine = silent_engine()
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+        node = tasks.create_task(run_turn(rt, agent_id))
         await wait_until(lambda: len(engine.delivered) == 1, "first delivery")
         engine.emit(
             TurnStarted("t1", TurnOrigin.INPUT, (input_key(first),), 1),
@@ -682,8 +631,6 @@ async def test_the_stop_buttons_passive_note_does_not_start_a_turn(
     assert row_status(db_conn, control) == "pending", "claim takes the control row next"
 
 
-# meiva:note
-# A passive note waits for the next real input and goes along with it, ahead of it, in queue order.
 async def test_a_passive_note_goes_along_with_the_next_real_input(
     db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
 ) -> None:
@@ -700,7 +647,7 @@ async def test_a_passive_note_goes_along_with_the_next_real_input(
     engine = silent_engine()
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+        node = tasks.create_task(run_turn(rt, agent_id))
         while not engine.delivered:
             await asyncio.sleep(0.02)
         keys = [i.key for i in engine.delivered[0]]
@@ -731,7 +678,7 @@ async def test_running_planner_stalls_at_900s_after_intermediate_text(
     if tool == "schedule":
         engine.silence_floor = lambda _: 7300.0
     rt = with_virtual_clock(harness_runtime(engine, agent_id=agent_id), timers)
-    task = asyncio.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+    task = asyncio.create_task(run_turn(rt, agent_id))
     async with asyncio.timeout(10):
         await engine.wait_deliveries(1)
         await wait_until(engine.reader_is_idle, "foreground events drained")
@@ -768,7 +715,7 @@ async def test_background_wait_resume_or_rpc_glitch_gets_fresh_900s_budget(
     )
     engine.parent_idle = check_bg
     rt = with_virtual_clock(harness_runtime(engine, agent_id=agent_id), timers)
-    task = asyncio.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+    task = asyncio.create_task(run_turn(rt, agent_id))
     async with asyncio.timeout(10):
         await engine.wait_deliveries(1)
         await wait_until(lambda: row_status(db_conn, chat_id) == "done", "input committed")

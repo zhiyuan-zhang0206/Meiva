@@ -1,5 +1,3 @@
-# meiva:note
-# A scripted turn engine: the graph's view of an external harness, without a process. `deliver()` answers with the events a script produces for that batch, the way a harness reports what became of its inputs. The default script is the common case: the batch starts a turn, every input enters its context, the reply streams, the turn ends.
 # meiva:link agent/graph/docs/harness-turn.md
 
 from __future__ import annotations
@@ -16,11 +14,11 @@ from unittest.mock import MagicMock
 
 import psycopg
 import pytest
-from langchain_core.runnables import RunnableConfig
-from langgraph.runtime import Runtime
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.claim.tests.claim_support import scalar, scalar_int
+from agent.runtime.external.harness_interrupt import HarnessTimeline
+from agent.runtime.external.session import ExternalTurnResult, run_external_turn
+from agent.runtime.external.turn_input import ForegroundInput
 from base.agents.context import HostedTurnResources, MeivaContext
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
@@ -36,6 +34,8 @@ from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
+from base.host.boundary.fields import str_field
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_sequence
 from base.host.env.agent_slices import AgentSlices
 from base.lm.harness import (
@@ -70,23 +70,59 @@ __all__ = [
     "FakeEngine",
     "FakeSubscription",
     "ProbeTimers",
+    "RuntimeFixture",
+    "Script",
     "completed",
-    "config",
+    "harness_runtime",
     "hosted_resources",
     "in_a_turn",
     "input_key",
     "insert_row",
+    "publications",
     "read_recorded_items",
+    "rejecting",
     "row_status",
+    "run_turn",
     "runtime",
+    "scalar",
+    "scalar_int",
     "silent_engine",
+    "snapshot_items",
     "timeline_inbound_ids",
+    "timeline_items",
     "turn_events",
     "wait_until",
     "with_virtual_clock",
 ]
 
 Script = Callable[[Sequence[HarnessInput]], Sequence[BridgeEvent]]
+
+
+def scalar(row: Sequence[object] | None) -> object:
+    assert row is not None
+    values = object_sequence(row)
+    return values[0]
+
+
+def scalar_int(row: Sequence[object] | None) -> int:
+    value = scalar(row)
+    assert isinstance(value, int)
+    return value
+
+
+def snapshot_items(events: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
+    found: list[Mapping[str, object]] = []
+    for event in events:
+        items = event.get("items", [])
+        assert is_object_list(items)
+        for item in items:
+            assert is_object_dict(item)
+            found.append(item)
+    return found
+
+
+def timeline_items(events: Sequence[Mapping[str, object]]) -> dict[str, Mapping[str, object]]:
+    return {str_field(item, "item_id"): item for item in snapshot_items(events)}
 
 
 def completed(
@@ -115,9 +151,6 @@ def completed(
     )
 
 
-# meiva:note
-# The events of one ordinary turn that took `keys`: it starts, each input enters the context, the
-# given activity streams, the turn ends with `reply`.
 def in_a_turn(
     keys: Sequence[str],
     reply: str,
@@ -182,9 +215,6 @@ class FakeEngine:
         self.generation = 1
         self.context_compacted = False
         self.compaction_notes: list[str] = []
-        # meiva:note
-        # The harness's durable record as `reconcile` answers it: a key it holds maps to its answer and
-        # a key it lacks is NOT_FOUND. None is a record that cannot be read at all.
         self.records: Mapping[str, Reconciliation] | None = None
         self.reconciled: list[list[str]] = []
         self.adopted: list[str] = []
@@ -197,9 +227,6 @@ class FakeEngine:
         self.background_waiting = False
         self.background_probe_started = asyncio.Event()
         self.background_probe_gate: asyncio.Event | None = None
-        # meiva:note
-        # The events of a turn the CLI began while nothing was subscribed: the next subscription is primed
-        # with them, the way the real pump primes it, and the engine reports it as not yet presented.
         self.own_turn_events: list[BridgeEvent] = []
 
         def ordinary(inputs: Sequence[HarnessInput]) -> Sequence[BridgeEvent]:
@@ -389,13 +416,13 @@ def turn_events(inputs: Sequence[HarnessInput], *tail: BridgeEvent) -> list[Brid
 
 
 def with_virtual_clock(
-    rt: Runtime[MeivaContext], timers: ProbeTimers, *, stall_seconds: float = 900.0
-) -> Runtime[MeivaContext]:
+    ctx: MeivaContext, timers: ProbeTimers, *, stall_seconds: float = 900.0
+) -> MeivaContext:
     agent = AgentSlices.resolve(
         {"harness_turn_stall_seconds": stall_seconds}, default_reader=defaults()
     )
     clock = clock_over(timers)
-    return replace(rt, context=replace(rt.context, agent=agent, clock_factory=lambda: clock))
+    return replace(ctx, agent=agent, clock_factory=lambda: clock)
 
 
 def silent_engine() -> FakeEngine:
@@ -424,27 +451,51 @@ def runtime(
     ops_pool: AsyncConnectionPool | None = None,
     hosted_resources: HostedTurnResources | None = None,
     publisher: AgentEventPublisher | None = None,
-) -> Runtime[MeivaContext]:
+) -> MeivaContext:
     if engine is not None and agent_id is not None:
         engine.record = AgyRecord(agent_id, engine.record_inputs)
         engine.session_id = engine.record.session
-    return Runtime(
-        context=MeivaContext(
-            meiva_home=meiva_home(),
-            ops_pool=ops_pool,
-            bus=event_bus,
-            db=Database.from_settings(gate=database_gate) if database_gate is not None else None,
-            hosted_resources=hosted_resources,
-            harness=Harness.ANTIGRAVITY if engine is not None else Harness.MEIVA,
-            harness_bridge=engine,
-            llm=MagicMock(),
-            event_publisher=publisher or MagicMock(),
-            agent=AgentSlices.resolve(default_reader=defaults()),
-            catalog=build_model_catalog(home=meiva_home()),
-            commands=CommandCatalog.system(skills=list, home=meiva_home()),
-            clock_factory=Clock.from_settings,
-            environ={**ENVIRON, "HOME": str(meiva_home())},
-        )
+    return MeivaContext(
+        meiva_home=meiva_home(),
+        ops_pool=ops_pool,
+        bus=event_bus,
+        db=Database.from_settings(gate=database_gate) if database_gate is not None else None,
+        hosted_resources=hosted_resources,
+        harness=Harness.ANTIGRAVITY if engine is not None else Harness.MEIVA,
+        harness_bridge=engine,
+        llm=MagicMock(),
+        event_publisher=publisher or MagicMock(),
+        agent=AgentSlices.resolve(default_reader=defaults()),
+        catalog=build_model_catalog(home=meiva_home()),
+        commands=CommandCatalog.system(skills=list, home=meiva_home()),
+        clock_factory=Clock.from_settings,
+        environ={**ENVIRON, "HOME": str(meiva_home())},
+    )
+
+
+async def run_turn(
+    ctx: MeivaContext,
+    agent_id: int,
+    *,
+    harness_inputs: Sequence[Mapping[str, object]] = (),
+    non_human_wake: bool = False,
+    user_delivery_baseline: int | None = None,
+    direct: bool = False,
+    timeline: HarnessTimeline | None = None,
+) -> ExternalTurnResult:
+    publisher = ctx.event_publisher
+    assert publisher is not None, "run_turn requires ctx.event_publisher"
+    return await run_external_turn(
+        ForegroundInput(
+            non_human_wake=non_human_wake,
+            user_delivery_baseline=user_delivery_baseline,
+            direct=direct,
+            harness_inputs=tuple(dict(item) for item in harness_inputs),
+        ),
+        ctx,
+        agent_id,
+        publisher,
+        timeline=timeline,
     )
 
 
@@ -456,10 +507,6 @@ async def hosted_resources() -> AsyncGenerator[HostedTurnResources]:
         yield await service.turn()
     finally:
         await service.aclose()
-
-
-def config(agent_id: int = 6984) -> RunnableConfig:
-    return {"configurable": {"thread_id": str(agent_id)}}
 
 
 class AgyRecord:
@@ -600,7 +647,7 @@ class RuntimeFixture:
         *,
         agent_id: int,
         publisher: AgentEventPublisher | None = None,
-    ) -> Runtime[MeivaContext]:
+    ) -> MeivaContext:
         return runtime(
             engine,
             agent_id=agent_id,

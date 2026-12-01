@@ -36,7 +36,6 @@ from agent.state import AgentState, CompactState, SkillRecallState, build_agent_
 from base import paths
 from base.agents.context import MeivaContext
 from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
-from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults
@@ -133,14 +132,11 @@ def _catalog(binding: _Scorer, *, spec: DecisionModelSpec | None = None) -> Mode
 def _runtime(
     database: Database,
     catalog: ModelCatalog,
-    *,
-    harness: Harness = Harness.MEIVA,
     **pins: object,
 ) -> Runtime[MeivaContext]:
     return Runtime(
         context=MeivaContext(
             meiva_home=meiva_home(),
-            harness=harness,
             agent=AgentSlices.resolve(
                 {
                     "skills_to_inject_into_system_prompt": ["*"],
@@ -202,11 +198,10 @@ async def _run(
     scorer: _Scorer,
     *,
     spec: DecisionModelSpec | None = None,
-    harness: Harness = Harness.MEIVA,
     **pins: object,
 ) -> dict[str, object] | None:
     return await SkillRecallHook()(
-        state, _runtime(database, _catalog(scorer, spec=spec), harness=harness, **pins), _CONFIG
+        state, _runtime(database, _catalog(scorer, spec=spec), **pins), _CONFIG
     )
 
 
@@ -290,15 +285,6 @@ async def test_defers_when_auto_compact_will_fire(three_skills: Path, database: 
 
     assert await _run(database, _state(_tail("user")), scorer, auto_compact_fraction=1e-6) is None
     assert scorer.calls == []
-
-    ext = await _run(
-        database,
-        _state(_tail("user")),
-        scorer,
-        harness=Harness.ANTIGRAVITY,
-        auto_compact_fraction=1e-6,
-    )
-    assert _offered(ext) == ["beta"]
 
 
 # ── what the model is asked ──

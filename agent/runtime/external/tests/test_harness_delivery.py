@@ -1,5 +1,3 @@
-# meiva:note
-# Delivery of the inbox to an external harness: one path, settled by the harness's own facts.
 # meiva:link agent/graph/docs/harness-turn.md
 
 from __future__ import annotations
@@ -10,20 +8,17 @@ import json
 import traceback
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import replace
 from pathlib import Path
 
 import psycopg
 import pytest
-from langgraph.runtime import Runtime
 from psycopg import sql
 from psycopg.rows import TupleRow
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
-from agent.graph.claim.harness_turn import harness_turn_node
-from agent.graph.claim.node import claim_node
-from agent.graph.claim.tests.claim_support import make_runtime, scalar_int
-from agent.graph.claim.tests.harness_support import (
+from agent.llm.errors import FatalLLMStreamError
+from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.tests.harness_support import (
     FakeEngine,
     FakeSubscription,
     RuntimeFixture,
@@ -34,21 +29,18 @@ from agent.graph.claim.tests.harness_support import (
     read_recorded_items,
     rejecting,
     row_status,
+    run_turn,
+    runtime,
+    scalar_int,
     silent_engine,
     timeline_inbound_ids,
     wait_until,
 )
-from agent.graph.claim.tests.harness_support import (
+from agent.runtime.external.tests.harness_support import (
     harness_runtime as harness_runtime,
 )
-from agent.graph.claim.tests.test_harness_turn import config, runtime
-from agent.graph.claim.tests.test_harness_turn import hosted_resources as hosted_resources
-from agent.llm.errors import FatalLLMStreamError
-from agent.ownership.tests.ownership_support import agent_row
-from agent.state import AgentState
-from base.agents.context import MeivaContext
+from agent.runtime.external.tests.harness_support import hosted_resources as hosted_resources
 from base.agents.inbox.rows import list_pending_inbounds
-from base.api_contracts.agent_contract import Harness
 from base.db import PG_KEEPALIVE_KWARGS
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
@@ -77,8 +69,7 @@ async def test_an_idle_harness_gets_the_head_of_the_inbox_and_a_turn_begins(
     )
     engine = FakeEngine()
     rt = harness_runtime(engine, agent_id=agent_id)
-    command = await harness_turn_node(AgentState(), rt, config(agent_id))
-    assert command.goto == "claim"
+    _ = await run_turn(rt, agent_id)
     [batch] = engine.delivered
     assert [(item.key, item.text) for item in batch] == [(input_key(first), batch[0].text)], (
         "one wake, one input named by its first row"
@@ -98,7 +89,7 @@ async def test_a_message_is_pending_until_it_is_in_the_context_and_then_in_the_t
     engine = silent_engine()
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+        node = tasks.create_task(run_turn(rt, agent_id))
         await wait_until(lambda: bool(engine.delivered), "delivery")
         assert row_status(db_conn, row) == "claimed"
         assert [r.id for r in list_pending_inbounds(db_conn, agent_id)] == [row], "still queued"
@@ -118,7 +109,7 @@ async def test_a_message_that_arrives_mid_turn_is_delivered_on_the_wake_and_abso
     engine = silent_engine()
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+        node = tasks.create_task(run_turn(rt, agent_id))
         await wait_until(lambda: len(engine.delivered) == 1, "first delivery")
         engine.emit(
             TurnStarted("t1", TurnOrigin.INPUT, (input_key(first),), 1),
@@ -145,7 +136,7 @@ async def test_an_input_deferred_to_a_new_turn_settles_at_ack_two_and_the_call_s
     engine = silent_engine()
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+        node = tasks.create_task(run_turn(rt, agent_id))
         await wait_until(lambda: len(engine.delivered) == 1, "first delivery")
         engine.emit(
             TurnStarted("t1", TurnOrigin.INPUT, (input_key(first),), 1),
@@ -186,9 +177,9 @@ async def test_a_refused_batch_goes_back_in_order_and_is_delivered_again_after_t
     engine = FakeEngine(script=script)
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20):
-        _ = await harness_turn_node(AgentState(), rt, config(agent_id))
+        _ = await run_turn(rt, agent_id)
         assert [row_status(db_conn, i) for i in rows] == ["pending"] * 3
-        _ = await harness_turn_node(AgentState(), rt, config(agent_id))
+        _ = await run_turn(rt, agent_id)
     keys = [[item.key for item in batch] for batch in engine.delivered]
     assert keys == [[input_key(rows[0])]] * 2, "one attempt in each run"
     assert [row_status(db_conn, i) for i in rows] == ["done"] * 3
@@ -213,9 +204,9 @@ async def test_a_wakes_rows_are_one_input_that_settles_and_is_lost_together(
     engine = FakeEngine(script=script)
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20):
-        _ = await harness_turn_node(AgentState(), rt, config(agent_id))
+        _ = await run_turn(rt, agent_id)
         assert [row_status(db_conn, i) for i in (first, second)] == ["pending", "pending"]
-        _ = await harness_turn_node(AgentState(), rt, config(agent_id))
+        _ = await run_turn(rt, agent_id)
     assert [[i.key for i in batch] for batch in engine.delivered] == [[input_key(first)]] * 2
     assert all("kept" in batch[0].text and "lost" in batch[0].text for batch in engine.delivered), (
         "both rows ride every delivery"
@@ -233,7 +224,7 @@ async def test_a_control_row_is_a_barrier_that_delivery_does_not_cross(
     behind = insert_row(db_conn, agent_id, "chat", "user", "behind")
     engine = FakeEngine()
     rt = harness_runtime(engine, agent_id=agent_id)
-    await harness_turn_node(AgentState(), rt, config(agent_id))
+    await run_turn(rt, agent_id)
     assert [i.key for batch in engine.delivered for i in batch] == [input_key(before)]
     assert [row_status(db_conn, i) for i in (before, barrier, behind)] == [
         "done",
@@ -246,11 +237,12 @@ async def test_synthetic_inputs_are_accepted_without_inventing_record_markers(
     db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, harness_runtime: RuntimeFixture
 ) -> None:
     agent_id = agent_row(db_conn)
-    state = AgentState(harness_inputs=[{"key": "control-9", "prompt": "continue"}])
     engine = silent_engine()
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(harness_turn_node(state, rt, config(agent_id)))
+        node = tasks.create_task(
+            run_turn(rt, agent_id, harness_inputs=({"key": "control-9", "prompt": "continue"},))
+        )
         await wait_until(lambda: bool(engine.delivered), "delivery")
         assert [(i.key, i.text) for i in engine.delivered[0]] == [("control-9", "continue")]
         async with aops_pool.connection() as conn:
@@ -271,7 +263,7 @@ async def test_an_interrupt_stops_the_foreground_and_the_call_ends_only_when_the
     engine = silent_engine()
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+        node = tasks.create_task(run_turn(rt, agent_id))
         await wait_until(lambda: bool(engine.delivered), "delivery")
         engine.emit(
             TurnStarted("t1", TurnOrigin.INPUT, (input_key(row),), 1),
@@ -282,9 +274,8 @@ async def test_an_interrupt_stops_the_foreground_and_the_call_ends_only_when_the
         await asyncio.sleep(0.2)
         assert not node.done(), "only the harness's terminal event ends the turn"
         engine.emit(completed("t1", "", interrupted=True))
-        command = await node
-    assert command.goto == "claim"
-    assert row_status(db_conn, cancel) == "pending", "claim dispatches the cancel next"
+        _ = await node
+    assert row_status(db_conn, cancel) == "pending", "driver dispatches the cancel next"
     assert not engine.closed
 
 
@@ -296,7 +287,7 @@ async def test_a_message_not_in_context_when_the_turn_is_interrupted_is_still_de
     engine = silent_engine()
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+        node = tasks.create_task(run_turn(rt, agent_id))
         await wait_until(lambda: len(engine.delivered) == 1, "first delivery")
         engine.emit(
             TurnStarted("t1", TurnOrigin.INPUT, (input_key(first),), 1),
@@ -359,7 +350,7 @@ async def test_a_pool_timeout_while_reserving_is_retried_and_the_message_is_deli
     )
 
     async with asyncio.timeout(20):
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
 
     assert pool.failed.is_set() and pool.attempts >= 3
     assert [i.key for batch in engine.delivered for i in batch] == [input_key(row)], (
@@ -368,9 +359,6 @@ async def test_a_pool_timeout_while_reserving_is_retried_and_the_message_is_deli
     assert row_status(db_conn, row) == "done"
 
 
-# meiva:note
-# The delta carries a number where text belongs, which no harness sends: it is how a test makes the
-# projector fail, so the failure path of an invocation can be observed.
 # meiva:link agent/graph/docs/harness-foreground.md
 async def test_a_failure_in_the_foreground_gives_the_handed_inputs_an_explicit_outcome(
     db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, harness_runtime: RuntimeFixture
@@ -391,7 +379,7 @@ async def test_a_failure_in_the_foreground_gives_the_handed_inputs_an_explicit_o
 
     engine = BrokenEngine(script=lambda _inputs: [])
     rt = harness_runtime(engine, agent_id=agent_id)
-    node = asyncio.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+    node = asyncio.create_task(run_turn(rt, agent_id))
     await wait_until(lambda: bool(engine.delivered), "delivery")
     engine.emit(TextDelta("t1", "wake the failing reader"))
     with pytest.raises(TypeError):
@@ -421,9 +409,7 @@ async def test_an_input_that_cannot_reach_the_session_goes_back_to_the_queue(
 
     engine = Unstartable()
     with pytest.raises(FatalLLMStreamError):
-        await harness_turn_node(
-            AgentState(), harness_runtime(engine, agent_id=agent_id), config(agent_id)
-        )
+        _ = await run_turn(harness_runtime(engine, agent_id=agent_id), agent_id)
     assert row_status(db_conn, row) == "pending"
     assert not engine.reconciled
 
@@ -444,91 +430,11 @@ async def test_a_settlement_that_arrives_after_its_turn_ended_is_still_written(
 
     rt = harness_runtime(FakeEngine(script=script), agent_id=agent_id)
     async with asyncio.timeout(20):
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        _ = await run_turn(rt, agent_id)
     assert row_status(db_conn, row) == "done"
     assert await timeline_inbound_ids(aops_pool, agent_id) == [row]
 
 
-def _external_ctx(
-    agent_id: int,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-    engine: FakeEngine,
-    resources: HostedTurnResources,
-) -> MeivaContext:
-    base = make_runtime(ops_pool=aops_pool, database_gate=database_gate)
-    recorded = runtime(
-        engine,
-        agent_id=agent_id,
-        database_gate=database_gate,
-        ops_pool=aops_pool,
-        hosted_resources=resources,
-    )
-    return replace(
-        base.context,
-        harness=Harness.ANTIGRAVITY,
-        harness_bridge=engine,
-        hosted_resources=resources,
-        environ=recorded.context.environ,
-    )
-
-
-# meiva:note
-# A stop that arrives during delivery is taken once the message is out of the way; one already pending
-# when the invocation starts aimed at a turn that has ended, so it is settled and applied to nothing.
-@pytest.mark.parametrize("refused_first", [False, True])
-async def test_a_message_followed_by_a_stop_is_delivered_and_then_the_stop_is_taken(
-    refused_first: bool,
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-    hosted_resources: HostedTurnResources,
-) -> None:
-    agent_id = agent_row(db_conn)
-    message = insert_row(db_conn, agent_id, "chat", "user", "work")
-    attempts = 0
-    stops: list[int] = []
-
-    def script(inputs: Sequence[HarnessInput]) -> Sequence[BridgeEvent]:
-        nonlocal attempts
-        attempts += 1
-        if refused_first and attempts == 1:
-            stops.append(insert_row(db_conn, agent_id, "interrupt", "user", ""))
-            return rejecting()(inputs)
-        return in_a_turn([i.key for i in inputs], "MEIVA_DISPLAY_TO_USER\nok")
-
-    engine = FakeEngine(script=script)
-    ctx = _external_ctx(agent_id, aops_pool, database_gate, engine, hosted_resources)
-    if not refused_first:
-        stops.append(insert_row(db_conn, agent_id, "interrupt", "user", ""))
-    rt = Runtime(context=ctx)
-    state = AgentState(halted=True)
-
-    async with asyncio.timeout(30):
-        entry = await claim_node(state, rt, config(agent_id))
-        assert entry.goto == "before_turn", "the message in front of the stop is delivery's"
-        node_state = state.model_copy(update=entry.update or {})
-        await harness_turn_node(node_state, rt, config(agent_id))
-        if refused_first:
-            retry = await claim_node(state, rt, config(agent_id))
-            assert retry.goto == "before_turn", "the next run takes the refused message"
-            retry_state = state.model_copy(update=retry.update or {})
-            await harness_turn_node(retry_state, rt, config(agent_id))
-        stop = await claim_node(state, rt, config(agent_id))
-
-    assert row_status(db_conn, message) == "done"
-    if refused_first:
-        assert row_status(db_conn, stops[0]) == "done", "the handoff run takes the queued stop"
-        assert stop.goto == "__end__"
-    else:
-        assert row_status(db_conn, stops[0]) == "done"
-
-
-# meiva:note
-# A turn the CLI begins on its own (a fired timer, a finished background task) is presented by the same
-# run that presents any other turn: its text lands on the timeline exactly once, with no marker naming
-# the cause, whether it began while the agent was idle or while a run was delivering.
 # meiva:link agent/graph/docs/harness-foreground.md
 _REPLY = "MEIVA_DISPLAY_TO_USER\nthe timer fired"
 
@@ -555,35 +461,6 @@ def _markers(timeline: list[tuple[str, str]]) -> list[str]:
     return [payload for kind, payload in timeline if kind == "system_marker"]
 
 
-async def test_a_timer_turn_while_the_agent_is_idle_is_entered_and_shown(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-    hosted_resources: HostedTurnResources,
-) -> None:
-    agent_id = agent_row(db_conn)
-    engine = FakeEngine()
-    engine.own_turn_events = _own_turn("w1", HarnessCause.SCHEDULED_WAKE)
-    rt = Runtime(
-        context=_external_ctx(agent_id, aops_pool, database_gate, engine, hosted_resources)
-    )
-    state = AgentState(halted=True)
-
-    async with asyncio.timeout(30):
-        entry = await claim_node(state, rt, config(agent_id))
-        assert entry.goto == "before_turn", "an unpresented turn of the CLI is the claim's work"
-        await harness_turn_node(state.model_copy(update=entry.update or {}), rt, config(agent_id))
-        after = await claim_node(state, rt, config(agent_id))
-
-    timeline = await _timeline(aops_pool, agent_id)
-    assert engine.delivered == [], "nothing was handed to the CLI: the turn is its own"
-    assert _markers(timeline) == ["status:Synthetic background wake"]
-    assert [text for text in _chats(timeline) if "the timer fired" in text] != []
-    assert len(_chats(timeline)) == 1
-    assert after.goto != "before_turn", "presented once: the next claim finds nothing"
-
-
 async def test_a_background_task_turn_shows_the_cli_notice_once(
     db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, harness_runtime: RuntimeFixture
 ) -> None:
@@ -592,7 +469,7 @@ async def test_a_background_task_turn_shows_the_cli_notice_once(
     engine.own_turn_events = _own_turn("b1", HarnessCause.BACKGROUND_TASK)
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20):
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
     timeline = await _timeline(aops_pool, agent_id)
     assert _markers(timeline) == ["status:Synthetic background wake"]
     assert len(_chats(timeline)) == 1
@@ -606,7 +483,7 @@ async def test_a_turn_the_cli_begins_while_a_run_is_delivering_is_shown_once(
     engine = silent_engine()
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+        node = tasks.create_task(run_turn(rt, agent_id))
         await wait_until(lambda: bool(engine.delivered), "delivery")
         engine.emit(*in_a_turn([f"inbound-{first}"], "MEIVA_DISPLAY_TO_USER\nanswer"))
         engine.emit(*_own_turn("w1", HarnessCause.SCHEDULED_WAKE))
@@ -623,7 +500,7 @@ async def test_a_turn_of_our_own_input_carries_no_cause_marker(
     _ = insert_row(db_conn, agent_id, "chat", "user", "hello")
     rt = harness_runtime(FakeEngine(), agent_id=agent_id)
     async with asyncio.timeout(20):
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
     assert _markers(await _timeline(aops_pool, agent_id)) == []
 
 
@@ -635,7 +512,7 @@ async def test_a_revived_queued_input_is_not_announced_as_a_turn_of_the_cli(
     engine.own_turn_events = _own_turn("q1", HarnessCause.QUEUED_INPUT_REVIVED)
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20):
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
     timeline = await _timeline(aops_pool, agent_id)
     assert _markers(timeline) == []
     assert len(_chats(timeline)) == 1
@@ -667,7 +544,7 @@ async def test_a_message_with_an_image_hands_the_harness_the_image_itself(
     engine = FakeEngine()
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20):
-        await harness_turn_node(AgentState(), rt, config(agent_id))
+        await run_turn(rt, agent_id)
     [[sent]] = engine.delivered
     assert [image.mime_type for image in sent.images] == ["image/png"]
     assert base64.b64decode(sent.images[0].data_base64) == png
@@ -676,8 +553,6 @@ async def test_a_message_with_an_image_hands_the_harness_the_image_itself(
     assert row_status(db_conn, row) == "done"
 
 
-# meiva:note
-# The migration file is plain SQL read at run time, so its type is a runtime string, not a literal.
 # meiva:link agent/db/docs/db.md
 def test_the_migration_moves_only_old_reservations_of_external_agents(
     db_conn: psycopg.Connection,
@@ -705,10 +580,6 @@ def test_the_migration_moves_only_old_reservations_of_external_agents(
     assert [row_status(db_conn, i) for i in untouched] == ["pending", "pending"]
 
 
-# meiva:note
-# An interrupt whose turn ended on its own first: the next invocation finds the note, the message and
-# the control row all pending. The message is answered, not interrupted: the control row aimed at a
-# turn that no longer exists.
 async def test_an_interrupt_after_its_turn_ended_does_not_cut_the_answer_short(
     db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
 ) -> None:
@@ -726,7 +597,7 @@ async def test_an_interrupt_after_its_turn_ended_does_not_cut_the_answer_short(
     engine = silent_engine()
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+        node = tasks.create_task(run_turn(rt, agent_id))
         await wait_until(lambda: bool(engine.delivered), "the note and message are delivered")
         engine.emit(
             TurnStarted("t2", TurnOrigin.INPUT, (input_key(note), input_key(message)), 1),
@@ -736,61 +607,4 @@ async def test_an_interrupt_after_its_turn_ended_does_not_cut_the_answer_short(
         await asyncio.sleep(0.5)
         assert engine.interrupts == 0, "the answer to the message was interrupted"
         engine.emit(completed("t2", "MEIVA_DISPLAY_TO_USER\nhandled"))
-        await node
-
-
-@pytest.mark.parametrize("with_chat", [False, True])
-async def test_resurrect_behind_passive_note_enters_and_settles_the_harness(
-    with_chat: bool,
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-    hosted_resources: HostedTurnResources,
-) -> None:
-    agent_id = agent_row(db_conn)
-    note = insert_row(
-        db_conn,
-        agent_id,
-        "system_note",
-        "system",
-        "passive recovery note",
-        payload='{"passive": true, "note_tag": "lifecycle_restart"}',
-    )
-    control = insert_row(db_conn, agent_id, "resurrect", "system", "")
-    chat = insert_row(db_conn, agent_id, "chat", "user", "continue work") if with_chat else None
-    engine = silent_engine()
-    rt = Runtime(
-        context=_external_ctx(agent_id, aops_pool, database_gate, engine, hosted_resources)
-    )
-    state = AgentState(halted=True)
-    async with asyncio.timeout(30), asyncio.TaskGroup() as tasks:
-        entry = await claim_node(state, rt, config(agent_id))
-        assert entry.goto == "before_turn"
-        assert row_status(db_conn, control) == "done"
-        assert row_status(db_conn, note) == "pending"
-        turn_state = state.model_copy(update=entry.update or {})
-        assert [item["key"] for item in turn_state.harness_inputs] == [f"control-{control}"]
-        node = tasks.create_task(harness_turn_node(turn_state, rt, config(agent_id)))
-        await wait_until(lambda: bool(engine.delivered), "resurrect delivery")
-        [[sent]] = engine.delivered
-        assert str(turn_state.harness_inputs[0]["prompt"]) in sent.text
-        _assert_resurrect_input(db_conn, note, control, chat, sent)
-        engine.emit(*in_a_turn([sent.key], "MEIVA_DISPLAY_TO_USER\ncontinued"))
-        await node
-    assert len(engine.delivered) == 1
-    assert row_status(db_conn, note) == ("done" if with_chat else "pending")
-    if chat is not None:
-        assert row_status(db_conn, chat) == "done"
-
-
-def _assert_resurrect_input(
-    db_conn: psycopg.Connection, note: int, control: int, chat: int | None, sent: HarnessInput
-) -> None:
-    if chat is not None:
-        assert sent.key == input_key(chat)
-        assert sent.text.index("passive recovery note") < sent.text.index("continue work")
-        assert [row_status(db_conn, i) for i in (note, chat)] == ["claimed", "claimed"]
-    else:
-        assert sent.key == f"control-{control}"
-        assert row_status(db_conn, note) == "pending"
+        _ = await node

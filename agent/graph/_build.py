@@ -40,7 +40,6 @@ from agent.nodes import (
     CLAIM,
     END,
     EXEC,
-    HARNESS_TURN,
     INIT_CONTEXT,
     LLM,
     NodeName,
@@ -50,7 +49,6 @@ from base.agents.context import MeivaContext
 from base.packages.plugins.extensions import ExtensionRegistry
 
 from ._init_context import init_context_node
-from .claim.harness_turn import harness_turn_node
 from .claim.node import claim_node
 from .claim.turn_end import record_stop_evidence, with_native_checkpoint
 from .exec.node import ExecGoto, exec_node
@@ -67,13 +65,13 @@ def build_graph(
     rng: random.Random,
 ) -> CompiledStateGraph[BaseAgentState, MeivaContext, BaseAgentState, BaseAgentState]:
     # meiva:note
-    # Build the self-cycling graph — deps injected via ainvoke(context=MeivaContext);
+    # Build the self-cycling native graph — deps injected via ainvoke(context=MeivaContext);
     #     this function takes the checkpointer and the plugin registry, plus what the process
     #     root read for it: the parent facts every exec child is launched from, and the
     #     generator the llm node's retry jitter and the exec envelope identities are drawn from.
     #
-    #     6-Node topology:
-    #         START → init_context → claim → before_turn → (llm ↔ exec | harness_turn) → claim
+    #     5-Node topology:
+    #         START → init_context → claim → before_turn → llm ↔ exec → claim
     #
     #     Frontend timeline sync: each node **enter** renders a timeline snapshot
     #     from the in-memory `state.messages` and publishes it via
@@ -130,7 +128,7 @@ def build_graph(
         INIT_CONTEXT,
         init_context,  # pyright: ignore[reportArgumentType]
         input_schema=state_cls,
-        destinations=(CLAIM, BEFORE_TURN, HARNESS_TURN),
+        destinations=(CLAIM, BEFORE_TURN),
     )
     g.add_node(CLAIM, claim_node, input_schema=state_cls)  # type: ignore[arg-type]
     g.add_node(  # type: ignore[arg-type]
@@ -139,11 +137,10 @@ def build_graph(
             "before_turn", default_next=LLM, hooks=hooks_at("before_turn", extensions)
         ),
         input_schema=state_cls,
-        destinations=(LLM, HARNESS_TURN, CLAIM),
+        destinations=(LLM, CLAIM),
     )
     g.add_node(LLM, llm, input_schema=state_cls)  # type: ignore[arg-type]
     g.add_node(EXEC, execute, input_schema=state_cls)  # type: ignore[arg-type]
-    g.add_node(HARNESS_TURN, harness_turn_node, input_schema=state_cls)  # pyright: ignore[reportArgumentType, reportCallIssue, reportUnknownMemberType]
     g.add_edge(START, INIT_CONTEXT)
     if checkpointer is None:
         checkpointer = MemorySaver()

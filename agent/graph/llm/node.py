@@ -21,6 +21,7 @@ from langgraph.types import Command
 
 from agent import state as _state
 from agent.graph._callbacks import RedisStreamHandler
+from agent.graph._shared import require_native_harness
 from agent.graph.hooks.compact import auto_compact_for_llm
 from agent.graph.llm_stream.chunk import assemble_final_message
 from agent.graph.llm_stream.chunk import validate_stop_reason as validate_stop_reason
@@ -156,6 +157,7 @@ async def llm_node(
     *,
     rng: random.Random,
 ) -> Command[LlmGoto]:
+    require_native_harness(runtime.context.harness)
     agent_id = agent_id_from_config(config)
     policy = retry_policy(
         runtime.context.require_agent(), runtime.context.require_catalog(), agent_id

@@ -17,7 +17,6 @@ from agent.preparation.prompt.live import skill_view
 from agent.preparation.recall.skills import peer_gate_needed, retained_candidates
 from agent.state import SkillRecallState
 from base.agents.context import MeivaContext, agent_id_from_config
-from base.api_contracts.agent_contract import Harness
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
 
@@ -89,9 +88,7 @@ class SkillRecallHook(Hook):
         if not candidates:
             return []
         catalog = runtime.context.require_catalog()
-        if runtime.context.harness is Harness.MEIVA and auto_compact_will_fire(
-            state, agent, catalog=catalog
-        ):
+        if auto_compact_will_fire(state, agent, catalog=catalog):
             logger.info(
                 "[{label}] {body}",
                 label=_LABEL,

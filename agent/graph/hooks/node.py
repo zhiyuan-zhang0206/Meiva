@@ -6,50 +6,17 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
 
-from langchain_core.messages import BaseMessage, RemoveMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 
 from agent import state as _state
+from agent.graph._shared import require_native_harness
 from agent.graph.node_log import StallConfig, node_lifecycle
 from agent.hooks import HookName, make_hook_runner
 from agent.nodes import NodeName
-from agent.preparation.prepare import HOOK_NOTES_KEY as HOOK_NOTES_KEY
-from agent.preparation.prepare import hook_notes
 from base.agents.context import MeivaContext, agent_id_from_config
-from base.api_contracts.agent_contract import Harness
-from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.packages.plugins.extensions import GraphHook
-
-
-def _hook_input_state(state: _state.AgentState, *, is_external: bool) -> _state.AgentState:
-    if not is_external or state.messages or not state.harness_view:
-        return state
-    return state.model_copy(update={"messages": list(state.harness_view)})
-
-
-# meiva:note
-# What the pre-turn hooks emit for an external harness is one synthetic input with no inbox row and no
-# timeline entry (hook notes were never shown there). Delivery folds its text into the first row's
-# input, after the message, the way a native turn's request carries the same note after the message
-# (see `agent/graph/claim/harness_turn.py`); it is sent alone only when the wake has no row to join.
-def _fold_external_hook_messages(
-    state: _state.AgentState,
-    cmd_update: dict[str, object],
-) -> None:
-    emitted = cmd_update.pop("messages", None)
-    pre_messages = (
-        [m for m in emitted if isinstance(m, BaseMessage) and not isinstance(m, RemoveMessage)]
-        if is_object_list(emitted)
-        else []
-    )
-    note = hook_notes(
-        (m.content for m in pre_messages),
-        (m.additional_kwargs.get("meiva_inbound_id") for m in state.harness_view),
-    )
-    if note is not None:
-        cmd_update["harness_inputs"] = [note, *state.harness_inputs]
 
 
 def hook_node(
@@ -67,15 +34,14 @@ def hook_node(
         runtime: Runtime[MeivaContext],
         config: RunnableConfig,
     ) -> Command[NodeName]:
+        require_native_harness(runtime.context.harness)
         event_publisher = runtime.context.event_publisher
         assert event_publisher is not None, (  # noqa: S101
             f"hook runner ({hook_name}) requires ctx.event_publisher"
         )
-        is_external = runtime.context.harness is not Harness.MEIVA
-        hook_state = _hook_input_state(state, is_external=is_external)
         async with node_lifecycle(
             hook_name,
-            messages=hook_state.messages,
+            messages=state.messages,
             event_publisher=event_publisher,
             agent_id=agent_id_from_config(config),
             turn_progress=runtime.context.turn_progress,
@@ -86,13 +52,9 @@ def hook_node(
             timeline_limit=runtime.context.require_agent().read(
                 "display", "timeline_default_limit"
             ),
-            publish_timeline=not is_external,
+            publish_timeline=True,
             epoch_slice=runtime.context.native_epoch_slice,
         ):
-            cmd = await runner(hook_state, runtime, config)
-            cmd_update: object = cmd.update
-            if is_external and is_object_dict(cmd_update):
-                _fold_external_hook_messages(state, cmd_update)
-            return cmd
+            return await runner(state, runtime, config)
 
     return run

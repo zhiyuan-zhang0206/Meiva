@@ -5,28 +5,24 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal
 
 import psycopg
 import pytest
-from langgraph.runtime import Runtime
-from langgraph.types import Command
 
-from agent.graph.claim.harness_turn import harness_turn_node
-from agent.graph.claim.tests.harness_support import (
+from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
+from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.session import ExternalTurnResult
+from agent.runtime.external.tests.harness_support import (
     ProbeTimers,
     RuntimeFixture,
-    config,
     input_key,
     insert_row,
     row_status,
+    run_turn,
     wait_until,
 )
-from agent.graph.claim.tests.harness_support import harness_runtime as harness_runtime
-from agent.graph.claim.tests.harness_support import hosted_resources as hosted_resources
-from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
-from agent.ownership.tests.ownership_support import agent_row
-from agent.state import AgentState
+from agent.runtime.external.tests.harness_support import harness_runtime as harness_runtime
+from agent.runtime.external.tests.harness_support import hosted_resources as hosted_resources
 from agent.turn.runloop import handle_fatal_llm_error
 from base.agents.context import MeivaContext
 from base.api_contracts.agent_contract import Harness
@@ -66,7 +62,7 @@ async def _reactive_turn(
     *flags: str,
     rpc_address: str | None = None,
 ) -> AsyncGenerator[
-    tuple[AgySession, HarnessBridge, MeivaContext, asyncio.Task[Command[Literal["claim"]]]]
+    tuple[AgySession, HarnessBridge, MeivaContext, asyncio.Task[ExternalTurnResult]]
 ]:
     clock = clock_over(timers)
     roots = bridge_root_values()
@@ -89,16 +85,15 @@ async def _reactive_turn(
         default_reader=defaults(general__message_timestamps=False),
     )
     ctx = replace(
-        base.context,
+        base,
         harness=Harness.ANTIGRAVITY,
         harness_bridge=bridge,
         agent=agent,
         clock_factory=lambda: clock,
     )
-    rt = Runtime(context=ctx)
-    turn = asyncio.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+    turn = asyncio.create_task(run_turn(ctx, agent_id))
     try:
-        yield session, bridge, rt.context, turn
+        yield session, bridge, ctx, turn
     finally:
         _ = turn.cancel()
         with suppress(asyncio.CancelledError, FatalLLMStreamError):
@@ -160,7 +155,7 @@ async def test_open_antigravity_turn_exit_uses_current_evidence_and_exit_reason(
         if mode == "delayed_eof":
             await _expire_evidence_after_eof(session, tmp_path, timers)
         if mode in {"clean", "delayed_eof"}:
-            assert (await turn).goto == "claim"
+            assert (await turn).clean_eof
             assert bridge.exit_code == 0
             assert loguru_records.events("llm_turn_aborted") == []
             return
@@ -180,7 +175,7 @@ async def _expire_evidence_after_eof(session: AgySession, cwd: Path, timers: Tur
 
 
 async def _assert_aborted_exit(
-    turn: asyncio.Task[Command[Literal["claim"]]],
+    turn: asyncio.Task[ExternalTurnResult],
     ctx: MeivaContext,
     agent_id: int,
     reason: StreamEndReason,
