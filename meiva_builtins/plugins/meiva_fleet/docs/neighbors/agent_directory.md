@@ -2,7 +2,7 @@
 
 ## Responsibility
 
-List agents and machines in the fleet — not based on the relationship graph (that's the [Agent Graph](agent_graph.md)'s job), but a global directory. Used to discover available peer agents and machine resources.
+Find peer agents by role label or exact ID. Use the CLI to find agent runners.
 
 ## `list_agents`
 
@@ -24,7 +24,7 @@ class AgentRow:
     label: str | None              # role label
     status: AgentStatus            # stored status
     display_to_user: bool          # sidebar visibility
-    spawner: str                   # creator (agent ID or "user")
+    spawner: str                   # recorded spawner (e.g. "agent:42" or "user")
     machine: str                   # machine name where it lives
     spawned_at: datetime           # creation time
     last_active_at: datetime       # last activity time
@@ -57,6 +57,5 @@ if page.next_cursor is not None:
 
 ## Relationship to Other Subsystems
 
-- [Agent Graph](agent_graph.md) — based on relationship strength, not global directory
 - [Agent Messaging](agent_messaging.md) — communicate with discovered peers
 - [Neighbors](neighbors.md) — overview index

@@ -48,10 +48,8 @@ _SPEAKING = frozenset({"send_message"})
 _READS = frozenset(
     {
         "get_agent",
-        "get_ancestors",
         "get_born_chain",
         "get_last_message",
-        "get_neighbors",
         "get_status",
         "list_agents",
         "list_open_pages",

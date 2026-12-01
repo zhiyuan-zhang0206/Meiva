@@ -48,10 +48,8 @@ Agent-to-agent and external-to-agent communication:
 
 - **Inside a Meiva agent (SDK):** `meiva.agents.send_message(agent_id, content)` —
   accept a message and wake the target if idle, without waiting for a reply. Use
-  `get_neighbors` to see which agents are most closely tied to you (ties form on
-  spawn/fork/send_message and decay over time), and `get_ancestors`
-  to see the spawn chain above an agent (who spawned whom, nearest first —
-  the responsibility-attribution read).
+  `list_agents(query=...)` to find agents by label or exact ID. Each row's
+  `spawner` names its recorded spawner.
 - **From a shell (human operator or external coding agent):** use the host's
   `meiva` CLI (`meiva agents ls`, `meiva agents timeline <agent_id> [--limit N]`,
   and `meiva agents send <agent_id> "<content>" --source <provenance>`).
@@ -70,8 +68,7 @@ human-readable role/name that persists once set; it is also stated in the
 agent's own agent-ID context note at each window establishment.
 
 SDK reference: `meiva.agents` (`spawn` / `send_message` / `interrupt` /
-`get_status` / `get_last_message` / `list_agents` / `get_neighbors` /
-`get_ancestors`). Run `meiva cluster machines` to find agent runners.
+`get_status` / `get_last_message` / `list_agents`). Run `meiva cluster machines` to find agent runners.
 
 ## Switching Harnesses & Handoff Process
 

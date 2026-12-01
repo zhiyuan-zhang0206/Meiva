@@ -1,2 +1,2 @@
 [uses]
-"test_neighbors_coldstart.py" = ["neighbors_coldstart_probe.py"]
+"test_sdk_coldstart.py" = ["coldstart_probe.py"]

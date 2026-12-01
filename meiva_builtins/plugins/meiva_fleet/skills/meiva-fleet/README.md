@@ -47,4 +47,4 @@ The Autonomy axis of the Two Dials (who consumes evidence to make decisions) con
 ## Key Dependencies
 
 - [interruption discipline skill](../reduce-context-switch-for-human/README.md) — the same bisection on the notification queue side
-- [Ask](../../docs/ask.md) / [Spawn](../../docs/spawn.md) / [Neighbors](../../docs/neighbors/neighbors.md) — the SDK primitives orchestrated by the skill
+- [Ask](../../docs/ask.md) / [Spawn](../../docs/spawn.md) / [Agent Directory](../../docs/neighbors/agent_directory.md) — the SDK primitives orchestrated by the skill

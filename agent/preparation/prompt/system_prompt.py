@@ -144,19 +144,6 @@ def ui_delivery_section(inputs: SectionInputs) -> str:
     )
 
 
-def _outcome_reporting_section(inputs: SectionInputs) -> str:
-
-    if not _resolved("prompt_outcome_reporting_enabled", inputs):
-        return ""
-    return (
-        "# Reporting honestly\n\n"
-        "State outcomes as they are. If a test failed, a step didn't run, or you "
-        "couldn't verify something, say so plainly — don't round a partial result "
-        'up to success. "Changed X but couldn\'t run the tests" is more useful '
-        "than a confident claim you never checked."
-    )
-
-
 def _action_caution_section(inputs: SectionInputs) -> str:
 
     if not _resolved("prompt_action_caution_enabled", inputs):
@@ -172,28 +159,13 @@ def _action_caution_section(inputs: SectionInputs) -> str:
     )
 
 
-def align_before_action_section(inputs: SectionInputs) -> str:
-
-    if not _resolved("prompt_align_before_action_enabled", inputs):
-        return ""
-    return (
-        "# Aligning before you commit to a direction\n\n"
-        "Resolve unsettled choices that materially change the outcome, cost, "
-        "autonomy, or authority before dependent work. Recommend an approach "
-        "and explain the concrete trade-off; choose routine methods within "
-        "the authorized scope yourself. Respect the user's preferred working "
-        "style and existing consent. Exploration, planning, or loading a skill "
-        "does not require another approval of settled instructions."
-    )
-
-
 _STEP_SKILL_INDEX = (
     "Check `# Capabilities` for relevant skills and use `meiva-workflow` to choose an approach "
     "for substantial work."
 )
 
-_STEP_NEIGHBORS = (
-    "Is someone else already responsible? Look at the agents around you "
+_STEP_RESPONSIBILITY = (
+    "Is someone else already responsible? Search with `meiva.agents.list_agents(query=...)` "
     "and check existing responsibility before taking over shared work. "
     "Coordinate with the existing owner to avoid duplicate work. If you were assigned a specific "
     "task, finish it without expanding into adjacent domains."
@@ -221,7 +193,7 @@ def delegation_check_section(inputs: SectionInputs) -> str:
     steps: list[str] = []
     if not capability_index_is_empty(inputs.live.view, inputs.live.mcp_servers):
         steps.append(_STEP_SKILL_INDEX)
-    steps.append(_STEP_NEIGHBORS)
+    steps.append(_STEP_RESPONSIBILITY)
     steps.append(_STEP_TOOLS)
     steps.append(_STEP_PARALLEL)
     body = "\n".join(f"{n}. {step}" for n, step in enumerate(steps, start=1))
@@ -342,9 +314,7 @@ FRAMEWORK_SECTIONS: tuple[Callable[[SectionInputs], str], ...] = (
     user_tone_section,
     _output_conciseness_section,
     ui_delivery_section,
-    _outcome_reporting_section,
     _action_caution_section,
-    align_before_action_section,
     delegation_check_section,
     _long_running_operation_section,
     temporal_awareness_section,
@@ -484,9 +454,7 @@ HARNESS_FRAMEWORK_SECTIONS: tuple[Callable[[SectionInputs], str], ...] = (
     user_tone_section,
     _output_conciseness_section,
     ui_delivery_section,
-    _outcome_reporting_section,
     _action_caution_section,
-    align_before_action_section,
     delegation_check_section,
     _long_running_operation_section,
     temporal_awareness_section,

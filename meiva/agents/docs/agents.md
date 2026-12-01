@@ -26,18 +26,16 @@ Agents move between working and idle. Report results and end the turn when work 
 ### Discovery
 - `list_agents(*, display_to_user=None, query="", before_id=None, limit=100) → AgentDirectoryPage` — read one newest-first page, at most 200 rows; search by label substring or exact ID. `display_to_user=True` returns visible agents, `False` returns hidden agents, and `None` returns both. Continue with `next_cursor` and the same filters; no implicit traversal.
 - `get_status(agent_id) → AgentStatus` — current status read directly by ID, independent of directory pages.
-- `get_neighbors(agent_id, depth=1, limit=20) → list[Neighbor]` — related agents ranked by connection strength. Connections are established on spawn, fork and messaging and decay over time.
-- `get_ancestors(agent_id) → list[Neighbor]` — the spawn/fork chain ABOVE an agent (who spawned whom), nearest ancestor first; `depth` = hops up. Message ties never form ancestors; a user-spawned agent returns [].
+Use `AgentRow.spawner` for the recorded spawner (`agent:<id>` for agent spawns).
+The [gateway relationship endpoint](../../../gateway/inspect/docs/inspect.md)
+provides the birth chain and ranked ties.
 
 ### Data Types
 - `AgentDirectoryPage`: agents (`list[AgentRow]`), next_cursor (exclusive ID cursor, or None at the end)
 - `AgentRow`: agent_id, label, status, spawner, fork_source_agent_id, machine, spawned_at, last_active_at, last_inbound_at, display_to_user
   Relative-age display: [Agent and open-task relative ages](relative-age.md).
 - `AgentStatus`: RUNNING / IDLING / TERMINATED — the stored Gateway status includes the legacy terminal value.
-- `Neighbor`: agent_id, label, status, depth (hops from the queried agent — out for neighbors, up for ancestors), score (connection strength)
-- `Machine`: name, description, live (detected at call time, not cached)
 - `Harness`: MEIVA / CLAUDE_CODE / CODEX / ANTIGRAVITY — the runtime loop an agent runs on, selectable at birth and switchable on restart.
-- `HarnessAvailability`: one row per harness — see [Harness](harness.md) for the five fields
 
 ## Key Dependencies
 - [Agent State](../../../agent/docs/state.md) — agent state storage
