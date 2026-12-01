@@ -331,9 +331,15 @@ describe("composerMode derivation", () => {
   it.each(["meiva", "claude_code", "codex", "antigravity"] as const)(
     "offers the same first-message composer for an empty %s conversation",
     (harness) => {
-      hooksState.activeId = 5;
-      hooksState.agents = [makeAgent({ agent_id: 5, harness, status: "idling" })];
-      wrap(<HomePageView {...homePageProps()} Composer={Composer} />);
+      const activeAgent = makeAgent({ agent_id: 5, harness, status: "idling" });
+      const props = homePageProps();
+      wrap(
+        <HomePageView
+          {...props}
+          agents={{ ...props.agents, agents: [activeAgent], activeAgent, activeId: 5 }}
+          Composer={Composer}
+        />,
+      );
       expect(screen.getByPlaceholderText("Send the first message")).toBeTruthy();
     },
   );

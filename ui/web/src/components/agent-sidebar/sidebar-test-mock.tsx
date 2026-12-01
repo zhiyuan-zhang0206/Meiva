@@ -130,8 +130,8 @@ export const navigation = fakeNavigation();
 
 const NO_ALERTS: FiringAlerts = { state: "ok", firing: 0, critical: 0, error: 0, warning: 0 };
 
-export function wrap(ui: ReactElement) {
-  const settings = scenarioSettings();
+export function wrap(ui: ReactElement, settingOverrides: Record<string, unknown> = {}) {
+  const settings = { ...scenarioSettings(), ...settingOverrides };
   // meiva:note
   // The gateway is a small settings store: it answers what the cache was seeded with, and a
   // write (`putSetting`) is remembered, so the refetch that follows a write re-reads the value

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useStore } from "@/lib/state/store";
@@ -48,21 +48,20 @@ describe("Hidden agents", () => {
 
   it("loads hidden cards and marks them even when one is selected", async () => {
     state.showHidden = true;
-    useStore.setState({ activeId: 5 });
     wrap(<AgentSidebar {...handlers} />);
+    act(() => useStore.setState({ activeId: 5 }));
     await screen.findByText("#5");
     expect(rowOrder()).toEqual(["5", "1", "2", "3", "4"]);
     expect(treeGuideDepths(4)).toEqual([0, 1, 2]);
-    expect(rowItem(5).querySelector('[aria-label="Hidden"]')).toBeTruthy();
+    expect(rowItem(5).querySelector(".agent-row-pill-active [aria-label=Hidden]")).toBeTruthy();
     expect(transport.listAgents).toHaveBeenCalledWith(expect.objectContaining({
       displayToUser: false, limit: 50,
     }));
   });
 
   it("offers Unhide in the context menu of a hidden row", async () => {
-    state.showHidden = true;
     const onVisibility = vi.fn();
-    wrap(<AgentSidebar {...handlers} onVisibility={onVisibility} />);
+    wrap(<AgentSidebar {...handlers} onVisibility={onVisibility} />, { "display.show_hidden_agents": true });
     await screen.findByText("#3 · Hidden reviewer");
     openRowMenu(3);
     fireEvent.click(await screen.findByRole("menuitem", { name: "Unhide" }));
@@ -77,17 +76,15 @@ describe("Hidden agents", () => {
   });
 
   it("offers the setting when the visible roster is empty and renders a separate confirmed-empty state", async () => {
-    state.agents = [makeAgent({ agent_id: 5, display_to_user: false })];
-    const view = wrap(<AgentSidebar {...handlers} />);
+    const view = wrap(<AgentSidebar {...handlers} agents={[]} />);
     expect(screen.getByRole("link", { name: "Show hidden agents in Settings" })).toBeTruthy();
     fireEvent.click(screen.getByLabelText("Search agents"));
     expect(screen.getByText("No visible agents. Search by label or ID.")).toBeTruthy();
     expect(transport.listAgents).not.toHaveBeenCalled();
     view.unmount();
 
-    state.agents = [];
-    state.showHidden = true;
-    wrap(<AgentSidebar {...handlers} />);
+    transport.listAgents.mockResolvedValueOnce({ agents: [], next_cursor: null });
+    wrap(<AgentSidebar {...handlers} agents={[]} />, { "display.show_hidden_agents": true });
     expect(await screen.findByText("No agents yet.")).toBeTruthy();
   });
 
