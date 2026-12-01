@@ -163,6 +163,7 @@ CREATE TABLE agents_meta (
     harness_exit_code INTEGER,  -- exit status of the external harness CLI child for this agent's most recent session: NULL = still running or never recorded (the built-in meiva loop has no child and records nothing), 0 = the child exited normally, non-zero = it exited abnormally. Written by the host's session retirement after the child was reaped (task #5616)
     harness_exit_at TIMESTAMPTZ,  -- when harness_exit_code was written: the moment the session was retired, after the child was reaped; NULL whenever harness_exit_code is NULL
     harness_configured_at TIMESTAMPTZ,  -- when a harness transition last wrote the runtime configuration
+    display_to_user BOOLEAN NOT NULL DEFAULT TRUE,  -- whether the agent appears in the user's visible sidebar roster; independent of lifecycle status
     CONSTRAINT agents_meta_launch_failure_pair_check
         CHECK ((last_launch_failure_reason IS NULL) = (last_launch_failure_at IS NULL)),
     CONSTRAINT agents_meta_fork_source_check CHECK (
@@ -2071,6 +2072,7 @@ INSERT INTO schema_migrations (name) VALUES ('00000000T000000_baseline');
 -- Current reset anchor: the previous 8 migration names are folded into this schema.
 INSERT INTO schema_migrations (name) VALUES ('20261101T170000_schema-baseline');
 INSERT INTO schema_migrations (name) VALUES ('20261130T042900_harness-auth-retirement');
+INSERT INTO schema_migrations (name) VALUES ('20261130T043400_agent-display-to-user');
 INSERT INTO schema_migrations (name) VALUES ('20261129T221343_runtime-write-lease');
 INSERT INTO schema_migrations (name) VALUES ('20261128T155000_external-fork-birth');
 

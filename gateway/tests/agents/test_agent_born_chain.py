@@ -39,7 +39,7 @@ def _born_chain(client: TestClient, agent_id: int) -> list[dict[str, Any]]:
 def test_born_chain_walks_nearest_first_with_machine_label_status(
     db_conn: psycopg.Connection,
 ) -> None:
-    grandparent = _seed_agent(db_conn, machine="host-a", label="Grandparent", status="terminated")
+    grandparent = _seed_agent(db_conn, machine="host-a", label="Grandparent", status="idling")
     parent = _seed_agent(
         db_conn, born_spawner=f"agent:{grandparent}", machine="host-b", label="Parent"
     )

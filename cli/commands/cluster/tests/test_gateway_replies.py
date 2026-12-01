@@ -35,7 +35,7 @@ def test_a_pause_names_what_the_machine_is_hidden_from_and_no_rollout() -> None:
         PauseReply(
             paused_at="2026-09-27T00:00:00+00:00",
             pause_reason="",
-            terminated_agents=2,
+            interrupted_agents=2,
             force_marked_agents=1,
         ),
     )

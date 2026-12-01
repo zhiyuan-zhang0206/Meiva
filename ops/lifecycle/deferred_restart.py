@@ -10,7 +10,6 @@ from psycopg_pool import ConnectionPool
 from base.agents.epochs.write import merge_overlay
 from base.agents.inbox.insert import insert_inbound_message
 from base.agents.incarnation.restart_transition import RestartTransition
-from base.agents.incarnation.visibility import normalize_legacy_status
 from base.agents.model.model_config import validate_restart_model_config
 from base.agents.model.overlay_columns import split_overlay_columns
 from base.api_contracts.agent_contract import AgentNotFound, AgentStatus, InvalidModelConfig
@@ -150,7 +149,6 @@ def defer_restart_blocking(
             if immediate_native
             else RestartTransition(target, overlay).payload()
         )
-        normalize_legacy_status(conn, agent_id)
         return insert_inbound_message(
             conn,
             agent_id,

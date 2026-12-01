@@ -167,16 +167,18 @@ def test_depth_limits_reach_and_gamma_decays_deeper_hops(db_conn: psycopg.Connec
     assert _score(by_id[c]) < _score(by_id[b])
 
 
-def test_terminated_neighbor_included_with_status(db_conn: psycopg.Connection) -> None:
+def test_hidden_neighbor_included_with_status(db_conn: psycopg.Connection) -> None:
     a = _seed_agent(db_conn)
-    dead = _seed_agent(db_conn, status="terminated")
-    _event(db_conn, event_type="send_message", agent_id=dead, target=a)
+    hidden = _seed_agent(db_conn, status="idling")
+    db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = %s", (hidden,))
+    db_conn.commit()
+    _event(db_conn, event_type="send_message", agent_id=hidden, target=a)
 
     with gateway_test_client() as client:
         rows = _neighbors(client, a, depth=1)
 
     assert len(rows) == 1
-    assert rows[0]["agent_id"] == dead
+    assert rows[0]["agent_id"] == hidden
     assert rows[0]["status"] == "idling"
 
 
@@ -297,10 +299,12 @@ def test_ancestors_no_spawner_returns_empty(db_conn: psycopg.Connection) -> None
         assert _ancestors(client, a) == []
 
 
-def test_ancestors_terminated_ancestor_included_with_status(db_conn: psycopg.Connection) -> None:
-    """A terminated parent stays in the chain (same inclusion rule as
+def test_ancestors_hidden_ancestor_included_with_status(db_conn: psycopg.Connection) -> None:
+    """A hidden parent stays in the chain (same inclusion rule as
     neighbors) and carries its status."""
-    a = _seed_agent(db_conn, status="terminated")
+    a = _seed_agent(db_conn, status="idling")
+    db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = %s", (a,))
+    db_conn.commit()
     b = _seed_agent(db_conn, born_spawner=f"agent:{a}")
 
     with gateway_test_client() as client:

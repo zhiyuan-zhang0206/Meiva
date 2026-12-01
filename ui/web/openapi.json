@@ -389,7 +389,7 @@
     "/api/agents/{agent_id}/visibility": {
       "patch": {
         "summary": "Patch Agent Visibility",
-        "description": "Set agent visibility. Older databases report their effective visible default.",
+        "description": "Set agent visibility.",
         "operationId": "patch_agent_visibility_api_agents__agent_id__visibility_patch",
         "parameters": [
           {
@@ -12817,9 +12817,9 @@
             "type": "boolean",
             "title": "Paused"
           },
-          "terminated_agents": {
+          "interrupted_agents": {
             "type": "integer",
-            "title": "Terminated Agents"
+            "title": "Interrupted Agents"
           },
           "force_marked_agents": {
             "type": "integer",
@@ -12853,11 +12853,11 @@
         "required": [
           "name",
           "paused",
-          "terminated_agents",
+          "interrupted_agents",
           "force_marked_agents"
         ],
         "title": "MachinePauseResponse",
-        "description": "POST /api/cluster/machines/{name}/pause response — what the pause did.\n\nThe pause closes the machine's admission latch and stops running turns.\nThe legacy counter field names are retained for older clients. An\nunreachable runner's turn is fenced by clearing its stored owner."
+        "description": "POST /api/cluster/machines/{name}/pause response — what the pause did.\n\nThe pause closes the machine's admission latch and stops running turns.\nAn unreachable runner's turn is fenced by clearing its stored owner."
       },
       "MachineResumeResponse": {
         "properties": {

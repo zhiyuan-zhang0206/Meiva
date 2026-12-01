@@ -60,9 +60,7 @@ def _agent_updated_event(agent_id: int) -> dict[str, Any]:
     return json.loads(event.model_dump_json())
 
 
-@pytest.mark.parametrize(
-    ("status", "idle"), [("idling", True), ("running", False), ("terminated", True)]
-)
+@pytest.mark.parametrize(("status", "idle"), [("idling", True), ("running", False)])
 def test_target_hint_reads_current_status(
     watcher_wire: GatewayStub,
     status: str,

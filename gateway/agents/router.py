@@ -8,11 +8,7 @@ from psycopg_pool import ConnectionPool
 
 from base import telemetry
 from base.agents.birth.creation_identity import CreationConflictError
-from base.agents.incarnation.visibility import (
-    has_visibility_column,
-    normalize_legacy_status,
-    set_visibility,
-)
+from base.agents.incarnation.visibility import set_visibility
 from base.agents.labels import publish_label_updated
 from base.agents.observation import roster
 from base.agents.observation import snapshot as snapshot_module
@@ -66,23 +62,17 @@ async def patch_agent(agent_id: int, body: LabelPatchRequest, request: Request) 
     return Response(status_code=204)
 
 
-def _patch_visibility_blocking(
-    pool: ConnectionPool, agent_id: int, *, visible: bool
-) -> bool | None:
+def _patch_visibility_blocking(pool: ConnectionPool, agent_id: int, *, visible: bool) -> bool:
     with write_transaction(pool) as conn:
         row = query_one(conn, IdRow, "SELECT id FROM agents_meta WHERE id = %s", (agent_id,))
         if row is None:
             raise AgentNotFound(f"agent {agent_id} does not exist")
-        if not has_visibility_column(conn):
-            return None
-        normalized = normalize_legacy_status(conn, agent_id)
-        changed = set_visibility(conn, agent_id, visible=visible)
-        return normalized or changed is True
+        return set_visibility(conn, agent_id, visible=visible)
 
 
 @router.patch(
     "/api/agents/{agent_id}/visibility",
-    description="Set agent visibility. Older databases report their effective visible default.",
+    description="Set agent visibility.",
 )
 async def patch_agent_visibility(
     agent_id: int, body: AgentVisibilityPatch, request: Request
@@ -94,8 +84,8 @@ async def patch_agent_visibility(
     if changed:
         await publish_agent_updated(state.bus, agent_id)
     return AgentVisibilityResult(
-        display_to_user=True if changed is None else body.display_to_user,
-        supported=changed is not None,
+        display_to_user=body.display_to_user,
+        supported=True,
     )
 
 

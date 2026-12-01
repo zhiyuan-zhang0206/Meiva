@@ -358,7 +358,7 @@ def test_external_gateway_lifecycle_runs_without_checkpoint_storage(
         )
         assert restart.status_code == 200, restart.text
         assert restart.json()["status"] == "enqueued"
-        _set_status(db_conn, agent_id, "terminated")
+        _set_status(db_conn, agent_id, "idling")
         resumed = gateway.post(
             f"{base}/messages", json={"content": "continue with the same agent", "source": "user"}
         )

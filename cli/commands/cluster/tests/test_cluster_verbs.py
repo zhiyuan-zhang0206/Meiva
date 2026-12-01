@@ -157,7 +157,7 @@ def test_pausing_posts_the_reason_and_prints_what_the_gateway_did(
     reply = {
         "paused_at": datetime(2026, 9, 27, tzinfo=UTC).isoformat(),
         "pause_reason": "disk swap",
-        "terminated_agents": 3,
+        "interrupted_agents": 3,
         "force_marked_agents": 1,
     }
     with serving({("POST", "/api/cluster/machines/runner-a/pause"): Reply(body=reply)}) as gateway:
@@ -178,7 +178,7 @@ def test_pausing_without_a_reason_sends_an_empty_one(capsys: pytest.CaptureFixtu
     reply = {
         "paused_at": "2026-09-27T00:00:00+00:00",
         "pause_reason": "",
-        "terminated_agents": 0,
+        "interrupted_agents": 0,
         "force_marked_agents": 0,
     }
     with serving({("POST", "/api/cluster/machines/runner-a/pause"): Reply(body=reply)}) as gateway:

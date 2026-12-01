@@ -106,20 +106,20 @@ async def test_admission_and_settlement_record_the_status_they_moved_from_and_to
     ).fetchall() == [("idling", "running"), ("running", "running"), ("running", "idling")]
 
 
-async def test_admission_accepts_legacy_terminated_and_refuses_other_machine_rows(
+async def test_admission_accepts_hidden_idling_and_refuses_other_machine_rows(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
 ) -> None:
-    terminated, elsewhere = _agent(db_conn), _agent(db_conn)
-    db_conn.execute("UPDATE agents_meta SET status='terminated' WHERE id=%s", (terminated,))
+    hidden, elsewhere = _agent(db_conn), _agent(db_conn)
+    db_conn.execute("UPDATE agents_meta SET display_to_user=FALSE WHERE id=%s", (hidden,))
     db_conn.execute("UPDATE agents_meta SET machine='other-host' WHERE id=%s", (elsewhere,))
     db_conn.commit()
-    admitted = await admit_hosted_runtime(aops_pool, terminated, "host-test", uuid4(), db=database)
+    admitted = await admit_hosted_runtime(aops_pool, hidden, "host-test", uuid4(), db=database)
     assert admitted is not None
-    assert db_conn.execute(
-        "SELECT status FROM agents_meta WHERE id=%s", (terminated,)
-    ).fetchone() == ("running",)
+    assert db_conn.execute("SELECT status FROM agents_meta WHERE id=%s", (hidden,)).fetchone() == (
+        "running",
+    )
     assert (
         await admit_hosted_runtime(aops_pool, elsewhere, "host-test", uuid4(), db=database) is None
     )
@@ -137,7 +137,7 @@ async def test_stale_wake_respects_completed_external_terminate(
     can_admit: bool,
 ) -> None:
     agent = _agent(db_conn, pending=False)
-    _ = db_conn.execute("UPDATE agents_meta SET status='terminated' WHERE id=%s", (agent,))
+    _ = db_conn.execute("UPDATE agents_meta SET display_to_user=FALSE WHERE id=%s", (agent,))
     _ = db_conn.execute(
         "INSERT INTO inbound_messages (agent_id, content, kind, source, status) VALUES "
         "(%s, 'old chat', 'chat', 'user', 'pending'), (%s, '', 'terminate', %s, 'done')",
@@ -303,8 +303,6 @@ async def test_admission_refusal_classifies_the_row_it_reads(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
 ) -> None:
-    terminated = _agent(db_conn)
-    db_conn.execute("UPDATE agents_meta SET status = 'terminated' WHERE id = %s", (terminated,))
     elsewhere = _agent(db_conn)
     db_conn.execute("UPDATE agents_meta SET machine = 'another-host' WHERE id = %s", (elsewhere,))
     halted = _agent(db_conn)
@@ -317,9 +315,6 @@ async def test_admission_refusal_classifies_the_row_it_reads(
     healthy = _agent(db_conn)
     db_conn.commit()
 
-    assert (
-        await explain_admission_refusal(aops_pool, terminated, "host-test")
-    ).reason is AdmissionRefusal.OTHER
     assert (
         await explain_admission_refusal(aops_pool, elsewhere, "host-test")
     ).reason is AdmissionRefusal.PLACED_ELSEWHERE

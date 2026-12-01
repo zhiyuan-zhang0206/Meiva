@@ -77,7 +77,7 @@ def inbound_rows(db: psycopg.Connection, agent_id: int) -> list[tuple[str, str, 
 
 def terminate_hosted(db: psycopg.Connection, agent_id: int) -> None:
     db.execute(
-        "UPDATE agents_meta SET status = 'terminated', "
+        "UPDATE agents_meta SET status = 'idling', display_to_user = FALSE, "
         "runtime_generation = gen_random_uuid(), runtime_owner = gen_random_uuid() WHERE id = %s",
         (agent_id,),
     )

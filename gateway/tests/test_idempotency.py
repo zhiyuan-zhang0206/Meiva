@@ -125,7 +125,10 @@ def test_postcommit_error_response_preserves_receipt_and_same_key_recovery(
 ) -> None:
     """Unknown tail failures fail this request, preserve its row and permit keyed healing."""
     with db_conn.cursor() as cur:
-        cur.execute("UPDATE agents_meta SET status='terminated' WHERE id=%s", (agent_id,))
+        cur.execute(
+            "UPDATE agents_meta SET status='idling', display_to_user=FALSE WHERE id=%s",
+            (agent_id,),
+        )
     db_conn.commit()
 
     path = f"/api/agents/{agent_id}/messages"

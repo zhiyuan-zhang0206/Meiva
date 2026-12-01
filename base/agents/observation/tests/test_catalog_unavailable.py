@@ -19,8 +19,8 @@ DEFAULT_MODEL = "deepseek-v4-flash"
 def existing_agents(db_conn: psycopg.Connection) -> psycopg.Connection:
     db_conn.execute("INSERT INTO agents (id) VALUES (1), (2), (3)")
     db_conn.execute(
-        "INSERT INTO agents_meta (id,spawner,status) VALUES "
-        "(1,'user','terminated'), (2,'agent:1','running'), (3,'user','idling')"
+        "INSERT INTO agents_meta (id,spawner,status,display_to_user) VALUES "
+        "(1,'user','idling',FALSE), (2,'agent:1','running',TRUE), (3,'user','idling',TRUE)"
     )
     db_conn.commit()
     return db_conn

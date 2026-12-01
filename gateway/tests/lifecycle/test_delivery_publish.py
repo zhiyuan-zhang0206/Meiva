@@ -153,7 +153,7 @@ async def test_deliver_to_a_legacy_agent_enqueues_chat(
     event_bus: EventBus,
     local_home: MachineIdentityReader,
 ) -> None:
-    tid = _seed_agent(db_conn, "terminated", machine=local_home.name())
+    tid = _seed_agent(db_conn, "idling", machine=local_home.name())
 
     with _sync_pool() as pool:
         result = await deliver_chat_inbound(
@@ -182,7 +182,7 @@ async def test_retried_client_message_uses_one_receipt_for_a_legacy_agent(
     event_bus: EventBus,
     local_home: MachineIdentityReader,
 ) -> None:
-    tid = _seed_agent(db_conn, "terminated", machine=local_home.name())
+    tid = _seed_agent(db_conn, "idling", machine=local_home.name())
 
     with _sync_pool() as pool:
         deliveries = [
@@ -208,7 +208,7 @@ async def test_peer_message_to_a_remote_legacy_agent_records_audit(
     database_gate: ProcessDbGate,
     event_bus: EventBus,
 ) -> None:
-    tid = _seed_agent(db_conn, "terminated", machine="peer-home")
+    tid = _seed_agent(db_conn, "idling", machine="peer-home")
 
     with _sync_pool() as pool:
         result = await deliver_chat_inbound(
@@ -246,7 +246,7 @@ async def test_concurrent_same_key_delivery_has_one_chat_for_a_legacy_agent(
     event_bus: EventBus,
     local_home: MachineIdentityReader,
 ) -> None:
-    tid = _seed_agent(db_conn, "terminated", machine=local_home.name())
+    tid = _seed_agent(db_conn, "idling", machine=local_home.name())
 
     with _sync_pool() as pool:
         first, second = await asyncio.gather(
@@ -316,7 +316,7 @@ async def test_cancelled_caller_can_reconcile_the_committed_chat(
     database_gate: ProcessDbGate,
     event_bus: EventBus,
 ) -> None:
-    tid = _seed_agent(db_conn, "terminated", machine="runner")
+    tid = _seed_agent(db_conn, "idling", machine="runner")
     publishing = asyncio.Event()
 
     class BlockingRedis:

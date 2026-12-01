@@ -402,7 +402,7 @@ def select_one(
 ) -> AgentSnapshot | None:
     """Look up a single agent's snapshot; returns None when the row does not exist."""
     now = db_now(conn)
-    visibility = agent_visibility_sql(conn)
+    visibility = agent_visibility_sql()
     row = query_one(
         conn,
         _SnapshotRow,

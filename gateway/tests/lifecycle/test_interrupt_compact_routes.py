@@ -205,14 +205,16 @@ def test_compact_queues_one_request_for_the_agents_next_turn(
     ).fetchone() == (agent_id, "compact_request", "pending")
 
 
-def test_compact_queues_a_request_for_a_legacy_terminated_agent(
+def test_compact_queues_a_request_for_a_hidden_idling_agent(
     _local_machine: MachineIdentityReader,
     gateway_local_runner: RunnerOps,
     db_conn: psycopg.Connection,
 ) -> None:
     with gateway_test_client(machine=_local_machine) as client:
         agent_id = spawn_via_http(client, {}).json()["id"]
-        _set_agent(db_conn, agent_id, machine=gateway_local_runner.name, status="terminated")
+        _set_agent(db_conn, agent_id, machine=gateway_local_runner.name, status="idling")
+        db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = %s", (agent_id,))
+        db_conn.commit()
         response = client.post(f"/api/agents/{agent_id}/compact")
     assert response.status_code == 200
     assert db_conn.execute(

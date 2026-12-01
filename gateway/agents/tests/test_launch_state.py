@@ -30,12 +30,6 @@ def test_an_admitted_agent_won_the_race_and_is_not_retried() -> None:
     assert (state.admitted, state.retry_legal) == (True, False)
 
 
-def test_legacy_status_keeps_historical_admission_evidence() -> None:
-    state = launch_state("terminated", NOW, uuid4(), None)
-    assert (state.admitted, state.retry_legal) == (True, False)
-    assert state.view == {"status": "idling", "availability": None}
-
-
 def test_an_agent_without_an_attempt_cannot_be_retried() -> None:
     assert launch_state("idling", None, None, None).retry_legal is False
 
@@ -63,7 +57,7 @@ def test_the_failure_names_the_agent_the_target_and_the_retry_path() -> None:
 
 def test_a_failure_that_cannot_be_retried_advertises_no_path() -> None:
     error = launch_failed_error(
-        7, "runner-a", "runner offline", launch_state("terminated", None, 1, None)
+        7, "runner-a", "runner offline", launch_state("idling", NOW, 1, None)
     )
     assert error.retry_launch_path is None
 

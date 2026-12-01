@@ -73,7 +73,7 @@ class TransferPrecheckFacts:
 
 
 def _parse_settled_status(status: str) -> Literal["idling"]:
-    if status in {"idling", "terminated"}:
+    if status == "idling":
         return "idling"
     raise ValueError(f"unsupported status {status!r} for transfer")
 
@@ -200,10 +200,10 @@ def verify_cutover_cas(
             f"agent {snapshot.agent_id} moved from {snapshot.from_machine!r} "
             f"to {current.machine!r} during transfer"
         )
-    if current.status not in {"idling", "terminated"}:
+    if current.status != "idling":
         return (
             f"agent {snapshot.agent_id} status changed to {current.status!r} "
-            "during transfer; expected 'terminated'"
+            "during transfer; expected 'idling'"
         )
     return None
 

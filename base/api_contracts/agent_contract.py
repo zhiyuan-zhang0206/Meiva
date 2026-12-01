@@ -36,13 +36,6 @@ class AgentStatus(StrEnum):
     RUNNING = "running"
     IDLING = "idling"
 
-    @classmethod
-    def _missing_(cls, value: object) -> AgentStatus | None:
-        # Existing databases and mixed-version runners can still report this value.
-        if value == "terminated":
-            return cls.IDLING
-        return None
-
 
 class DefaultModelSource(StrEnum):
     CLUSTER = "cluster"

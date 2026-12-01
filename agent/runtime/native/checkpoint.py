@@ -334,13 +334,7 @@ def _check_row_ownership(
     *,
     expected_owner: UUID,
     expected_machine: str | None,
-    for_delete: bool,
 ) -> None:
-    if db_status == "terminated":
-        if for_delete:
-            return
-        raise StaleIncarnationError(f"cannot write checkpoint for terminated agent {agent_id}")
-
     if db_owner is not None:
         if db_owner != expected_owner:
             raise StaleIncarnationError(
@@ -565,7 +559,6 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
         conn: AsyncConnection[DictRow],
         thread_id: str,
         *,
-        for_delete: bool = False,
         incarnation: RuntimeIncarnation | None = None,
     ) -> None:
         if incarnation is not None:
@@ -585,7 +578,7 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
             return
         if row.status == "held":
             raise StaleIncarnationError(f"cannot write checkpoint for held agent {agent_id}")
-        if row.requires_lease and not (for_delete and row.status == "terminated"):
+        if row.requires_lease:
             raise StaleIncarnationError(f"agent {agent_id} requires its original write lease")
         if self._expected_owner is None:
             return
@@ -597,7 +590,6 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
             row.status,
             expected_owner=self._expected_owner,
             expected_machine=self._machine,
-            for_delete=for_delete,
         )
 
     async def verify_incarnation(self, incarnation: RuntimeIncarnation) -> None:
@@ -706,7 +698,7 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
     async def adelete_thread(self, thread_id: str) -> None:
         self._blob_cache.drop_thread(thread_id)
         async with self._pool.connection() as conn, conn.transaction():
-            await self._verify_owner(conn, thread_id, for_delete=True)
+            await self._verify_owner(conn, thread_id)
             lease = AsyncPostgresSaver(conn=conn, serde=self.serde)
             await lease.adelete_thread(thread_id)
         self._blob_cache.drop_thread(thread_id)

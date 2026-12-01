@@ -106,9 +106,6 @@ def cmd_agents_visibility(access: GatewayAccess, agent_id: int, *, visible: bool
     )
     response.raise_for_status()
     answer = _VisibilityAnswer.model_validate_json(response.content)
-    if not answer.supported:
-        print("meiva: gateway did not apply the visibility change", file=sys.stderr)
-        return 1
     print(f"agent {agent_id} display_to_user: {str(answer.display_to_user).lower()}")
     return 0
 
@@ -134,8 +131,6 @@ def cmd_agents_release(
         f"closed {len(answer.killed_shell_ids)} shells, "
         f"cancelled {len(answer.cancelled_schedule_ids)} schedules"
     )
-    if answer.visibility_supported is False:
-        print("meiva: hide skipped (agent visibility migration not applied)", file=sys.stderr)
     return 0
 
 

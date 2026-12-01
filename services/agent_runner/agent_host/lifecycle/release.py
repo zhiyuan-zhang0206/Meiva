@@ -67,15 +67,10 @@ async def release_resources(
                 (agent_id,),
             )
             cancelled = sorted(row.id for row in await cur.fetchall())
-        visibility_supported = None
-        if target.status == "terminated":
-            _ = await conn.execute(
-                "UPDATE agents_meta SET status = 'idling' WHERE id = %s", (agent_id,)
-            )
-            _ = await set_visibility_async(conn, agent_id, visible=False)
+        visibility_supported: bool | None = None
         if body.hide:
-            changed = await set_visibility_async(conn, agent_id, visible=False)
-            visibility_supported = changed is not None
+            _ = await set_visibility_async(conn, agent_id, visible=False)
+            visibility_supported = True
         _ = await conn.execute(
             "UPDATE inbound_messages SET status = 'done', "
             "payload = COALESCE(payload, '{}'::jsonb) "

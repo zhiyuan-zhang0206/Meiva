@@ -412,7 +412,7 @@ def test_agents_transfer_no_message_and_error_body(
             "agent_id": 2697,
             "from_machine": "macmini",
             "to_machine": "company-mini",
-            "agent_status": "terminated",
+            "agent_status": "idling",
             "files_transferred": 0,
             "bytes_transferred": 0,
             "killed_shell_sessions": [],
@@ -606,25 +606,6 @@ def test_release_command_sends_flags_and_provenance(wire: PublicGateway) -> None
     )
     assert seen["url"] == f"{wire.url}/api/agents/42/release"
     assert seen["json"] == {"hide": True, "message": "Clean up", "source": "agent:9"}
-
-
-def test_release_hide_warns_but_succeeds_before_visibility_migration(
-    wire: PublicGateway, capsys: pytest.CaptureFixture[str]
-) -> None:
-    wire.respond(
-        "post",
-        {
-            "status": "idling",
-            "visibility_supported": False,
-            "killed_shell_ids": [0, 2],
-            "cancelled_schedule_ids": [1],
-        },
-    )
-
-    assert wire.run("agents", "release", "42", "--hide") == 0
-    captured = capsys.readouterr()
-    assert "closed 2 shells, cancelled 1 schedules" in captured.out
-    assert "visibility migration not applied" in captured.err
 
 
 @pytest.mark.parametrize(

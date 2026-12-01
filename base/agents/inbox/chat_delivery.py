@@ -19,7 +19,7 @@ from psycopg.pq import TransactionStatus
 from psycopg.types.json import Jsonb
 
 from base import telemetry
-from base.agents.incarnation.visibility import normalize_legacy_status, promote_on_human_contact
+from base.agents.incarnation.visibility import promote_on_human_contact
 from base.agents.messages.inbound import business_inbound_payload
 from base.agents.messages.inbound_provenance import (
     InboundProvenance,
@@ -120,7 +120,6 @@ def reconcile_chat_inbound(
     payload: dict[str, object] | None,
 ) -> ChatInboundReceipt | None:
     """Return the matching durable inbound, absent, or fail on key misuse."""
-    normalize_legacy_status(db, agent_id)
     payload = caller_payload(source, payload)
     with db.cursor() as cur:
         cur.execute(
@@ -196,7 +195,6 @@ def insert_chat_inbound_in_transaction(
     """
     if db.info.transaction_status != TransactionStatus.INTRANS:
         raise RuntimeError("chat inbound writer requires an active caller-owned transaction")
-    normalize_legacy_status(db, agent_id)
     payload = caller_payload(source, payload)
     encoded_payload = json.dumps(payload) if payload else None
     source_verified_by = provenance.source_verified_by if provenance is not None else None

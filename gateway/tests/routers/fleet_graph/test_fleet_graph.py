@@ -33,6 +33,7 @@ def _seed_agent(
     status: str = "running",
     spawner: str = "test",
     born_spawner: str | None = None,
+    display_to_user: bool = True,
 ) -> int:
     with db_conn.cursor() as cur:
         cur.execute("INSERT INTO agents DEFAULT VALUES RETURNING id")
@@ -40,8 +41,15 @@ def _seed_agent(
         assert row is not None
         new_id = row[0]
         cur.execute(
-            "INSERT INTO agents_meta (id, spawner, born_spawner, status) VALUES (%s, %s, %s, %s)",
-            (new_id, spawner, spawner if born_spawner is None else born_spawner, status),
+            "INSERT INTO agents_meta (id, spawner, born_spawner, status, display_to_user) "
+            "VALUES (%s, %s, %s, %s, %s)",
+            (
+                new_id,
+                spawner,
+                spawner if born_spawner is None else born_spawner,
+                status,
+                display_to_user,
+            ),
         )
     db_conn.commit()
     return new_id
@@ -458,14 +466,14 @@ def test_decay_lambda_above_maximum_is_rejected() -> None:
 # ── terminated endpoint filtering (merge layer) ────────────────────────
 
 
-def test_edges_touching_terminated_agent_excluded_by_default(db_conn: psycopg.Connection) -> None:
-    """The default graph excludes terminated agents; an edge that touches one
+def test_edges_touching_hidden_agent_excluded_by_default(db_conn: psycopg.Connection) -> None:
+    """The default graph excludes hidden agents; an edge that touches one
     can never be drawn (its endpoint is not in the node set). The shared merge
     loop drops it for both archive and Loki rows."""
     live = _seed_agent(db_conn)
-    dead = _seed_agent(db_conn, status="terminated")
-    _event(db_conn, source_agent=live, target_agent=dead, event_type="spawn")
-    _event(db_conn, source_agent=dead, target_agent=live, event_type="send_message")
+    hidden = _seed_agent(db_conn, status="idling", display_to_user=False)
+    _event(db_conn, source_agent=live, target_agent=hidden, event_type="spawn")
+    _event(db_conn, source_agent=hidden, target_agent=live, event_type="send_message")
 
     with gateway_test_client() as client:
         resp = client.get("/api/fleet/graph")
@@ -475,15 +483,12 @@ def test_edges_touching_terminated_agent_excluded_by_default(db_conn: psycopg.Co
     assert body["edges"] == []
 
 
-def test_live_node_with_terminated_spawner_shows_isolated(db_conn: psycopg.Connection) -> None:
-    """Task #1089/#1104 regression — the #2753 shape: a live agent whose
-    spawner has since terminated. The live node renders on its
-    own; the terminated partner is NOT a node and the spawn edge is NOT
-    returned (user ruling 2026-08-09: terminated agents never appear in the
-    graph; a live node with no live parent simply shows without the edge)."""
+def test_live_node_with_hidden_spawner_shows_isolated(db_conn: psycopg.Connection) -> None:
+    """A visible node whose spawner is hidden renders on its own without an
+    edge to the hidden parent in the default graph."""
     live = _seed_agent(db_conn, status="idling")
-    dead = _seed_agent(db_conn, status="terminated")
-    _event(db_conn, source_agent=dead, target_agent=live, event_type="spawn")
+    hidden = _seed_agent(db_conn, status="idling", display_to_user=False)
+    _event(db_conn, source_agent=hidden, target_agent=live, event_type="spawn")
 
     with gateway_test_client() as client:
         resp = client.get("/api/fleet/graph")
@@ -493,34 +498,17 @@ def test_live_node_with_terminated_spawner_shows_isolated(db_conn: psycopg.Conne
     assert body["edges"] == []
 
 
-def test_edge_between_two_terminated_agents_excluded_by_default(
+def test_edge_between_two_hidden_agents_excluded_by_default(
     db_conn: psycopg.Connection,
 ) -> None:
-    d1 = _seed_agent(db_conn, status="terminated")
-    d2 = _seed_agent(db_conn, status="terminated")
-    _event(db_conn, source_agent=d1, target_agent=d2, event_type="spawn")
+    h1 = _seed_agent(db_conn, status="idling", display_to_user=False)
+    h2 = _seed_agent(db_conn, status="idling", display_to_user=False)
+    _event(db_conn, source_agent=h1, target_agent=h2, event_type="spawn")
 
     with gateway_test_client() as client:
         resp = client.get("/api/fleet/graph")
     assert resp.status_code == 200
     assert resp.json()["edges"] == []
-
-
-def test_full_graph_projects_legacy_rows_as_idling(db_conn: psycopg.Connection) -> None:
-    live = _seed_agent(db_conn)
-    dead = _seed_agent(db_conn, status="terminated")
-    _event(db_conn, source_agent=live, target_agent=dead, event_type="spawn")
-
-    with gateway_test_client() as client:
-        resp = client.get("/api/fleet/graph?include_terminated=true")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert {n["agent_id"]: n["status"] for n in body["nodes"]} == {
-        live: "running",
-        dead: "idling",
-    }
-    assert len(body["edges"]) == 1
-    assert body["edges"][0]["event_type"] == "spawn"
 
 
 def test_default_graph_applies_display_to_user_on_expanded_schema(
@@ -529,23 +517,16 @@ def test_default_graph_applies_display_to_user_on_expanded_schema(
     visible = _seed_agent(db_conn)
     hidden = _seed_agent(db_conn, status="idling")
     _event(db_conn, source_agent=visible, target_agent=hidden, event_type="spawn")
-    _ = db_conn.execute(
-        "ALTER TABLE agents_meta ADD COLUMN display_to_user BOOLEAN NOT NULL DEFAULT TRUE"
-    )
     _ = db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = %s", (hidden,))
     db_conn.commit()
-    try:
-        with gateway_test_client() as client:
-            default = client.get("/api/fleet/graph")
-            complete = client.get("/api/fleet/graph", params={"include_terminated": "true"})
-        assert default.status_code == complete.status_code == 200
-        assert [node["agent_id"] for node in default.json()["nodes"]] == [visible]
-        assert default.json()["edges"] == []
-        assert {node["agent_id"] for node in complete.json()["nodes"]} == {visible, hidden}
-        assert len(complete.json()["edges"]) == 1
-    finally:
-        _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN display_to_user")
-        db_conn.commit()
+    with gateway_test_client() as client:
+        default = client.get("/api/fleet/graph")
+        complete = client.get("/api/fleet/graph", params={"include_terminated": "true"})
+    assert default.status_code == complete.status_code == 200
+    assert [node["agent_id"] for node in default.json()["nodes"]] == [visible]
+    assert default.json()["edges"] == []
+    assert {node["agent_id"] for node in complete.json()["nodes"]} == {visible, hidden}
+    assert len(complete.json()["edges"]) == 1
 
 
 def test_live_live_edge_still_returned_after_filter(db_conn: psycopg.Connection) -> None:
