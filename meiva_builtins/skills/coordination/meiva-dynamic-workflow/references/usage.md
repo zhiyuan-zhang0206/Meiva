@@ -46,7 +46,7 @@ python <skill-dir>/scripts/agent_usage.py \
   --usd-limit 1 --notify-agent 123 --notify-agent 456 --poll-seconds 30
 ```
 
-Run polling via `meiva.shell.run_background` with an explicit TTL. Each poll
+Run polling via `meiva.shell.run_background` with an explicit timeout. Each poll
 re-discovers descendants. The script sends one reminder per recipient when
 recorded usage reaches a threshold, then exits. A failed send fails visibly.
 A partial delivery may need a retry for the remaining recipients.

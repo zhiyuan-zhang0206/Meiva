@@ -2,7 +2,7 @@
 # Reclaim TTL-expired persistent shell sessions on their home machines.
 #
 # The 2026-08-27 ruling makes a TTL mandatory for every persistent shell session
-# created via ``meiva.shell.sessions.new(ttl=)`` / ``run_background(ttl=)``; the TTL
+# created via ``meiva.shell.sessions.new(ttl=)`` / ``run_background(timeout=)``; the TTL
 # is the only reclamation mechanism. Every shell session carries one
 # ``agent_shell_ttls`` row, and every expired row is reclaimed the same way: a
 # ``shell_kill`` op to the owning agent's machine, then the row is deleted.

@@ -56,13 +56,6 @@ _FAST_ACK_OFF = (
     "or decision that requires the user."
 )
 
-_LANGUAGE = (
-    "Follow the language of the current human request first, then preferences from memory "
-    "or project instructions, then the latest human message. English prompts, code, logs "
-    "and peer messages do not reset that choice. Preserve the original language of code, "
-    "identifiers, quotations and requested artifacts."
-)
-
 
 def user_reply_section(inputs: SectionInputs) -> str:
     return _reply_section(inputs)
@@ -82,6 +75,5 @@ def _reply_section(inputs: SectionInputs, *, claude_code: bool = False) -> str:
     return (
         "# Responding to the user\n\n"
         f"## Visibility syntax\n\n{syntax}\n\n"
-        f"## When to surface to the user\n\n{_USER_ATTENTION}\n\n{acknowledgement}\n\n"
-        f"## Language\n\n{_LANGUAGE}"
+        f"## When to surface to the user\n\n{_USER_ATTENTION}\n\n{acknowledgement}"
     )

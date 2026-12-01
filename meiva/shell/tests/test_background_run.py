@@ -42,7 +42,6 @@ def _start(
     cli: Path,
     log_dir: Path | None = None,
     name: str = "test-bg",
-    keep: bool = False,
     notify: NotifyPolicy | None = None,
 ) -> tuple[int, str]:
     site = BackgroundSite(
@@ -51,7 +50,7 @@ def _start(
         log_dir=log_dir if log_dir is not None else cwd / ".shell_logs",
         host=host,
     )
-    run = BackgroundRun(cmd=cmd, name=name, cwd=cwd, keep=keep, ttl=120.0, notify=notify)
+    run = BackgroundRun(cmd=cmd, name=name, cwd=cwd, timeout=120.0, notify=notify)
     return background.start(shell, run, site)
 
 
@@ -180,25 +179,6 @@ def test_a_failed_notice_still_closes_the_session(
     assert _closed(live_shell, session_id)
 
 
-@pytest.mark.flaky
-def test_a_kept_session_survives_its_command(
-    live_shell: ShellSessions, live_host: SessionHost, tmp_path: Path
-) -> None:
-    argv_file = tmp_path / "argv.txt"
-    cli = _recording_cli(tmp_path, argv_file)
-
-    session_id, _ = _start(
-        live_shell, live_host, "echo done", cwd=tmp_path, cli=cli, name="test-keep", keep=True
-    )
-    try:
-        _poll_until(argv_file.exists, 15)
-        assert argv_file.exists(), "completion notice never fired"
-        time.sleep(0.5)
-        assert session_id in live_shell.list()
-    finally:
-        live_shell.kill(session_id)
-
-
 def test_long_paths_survive_shell_startup(
     live_shell: ShellSessions, live_host: SessionHost, tmp_path: Path, unit_home: Path
 ) -> None:
@@ -264,11 +244,9 @@ def test_a_second_run_gets_the_next_session_id(
 ) -> None:
     cli = _failing_cli(tmp_path)
 
-    first_id, _ = _start(
-        live_shell, live_host, "sleep 30", cwd=tmp_path, cli=cli, name="first", keep=True
-    )
+    first_id, _ = _start(live_shell, live_host, "sleep 30", cwd=tmp_path, cli=cli, name="first")
     second_id, second_path = _start(
-        live_shell, live_host, "sleep 30", cwd=tmp_path, cli=cli, name="second", keep=True
+        live_shell, live_host, "sleep 30", cwd=tmp_path, cli=cli, name="second"
     )
 
     assert (first_id, second_id) == (0, 1)
@@ -292,7 +270,6 @@ def test_closing_run_waits_for_its_log_to_catch_up(tmp_path: Path) -> None:
         "echo long-bg; exit 3",
         Notice(agent_id=5, label="Background command 'long-bg'", source="shell:1", cli=fake_cli),
         output_path=log,
-        keep=False,
     )
     # meiva:note
     # The interpreter is fixed and the line is the one the plan generated, so the subprocess call runs nothing a caller supplied.

@@ -15,7 +15,7 @@ external harness is recorded at `0.0` in the conversation timeline.
 ### build_system_prompt (`agent/preparation/prompt/system_prompt.py:build_system_prompt`)
 - The base is the `_BASE_SYSTEM_PROMPT` constant in `agent/preparation/prompt/_base_prompt.py` (the `{_MEIVA_OVERVIEW}` placeholder injects the SDK overview; `{_SEQUENTIAL_TOOL_CALLS}` takes the sequential tool-call sentence when `MEIVA_SYSTEM_PROMPT_SEQUENTIAL_TOOL_CALLS` is on, default off)—**it never reads `AGENTS.md` at runtime**
 - Appends SDK documentation (the output of `meiva.help(meiva)`)
-- Runs `FRAMEWORK_SECTIONS` in fixed order, then the registry's plugin sections
+- Assembles `FRAMEWORK_SECTIONS`, `# Workspace`, and the registry's plugin sections stably sorted by rank: core behavior (with `meiva_memory.memory_discipline_section` right after `# Keep It Simple`) → remaining framework & plugin behavior sections → `# Capabilities` at the tail (just before optional model identity / knowledge cutoff)
 - Injects the skill and MCP server index — **once**. `# Capabilities` is the sole index; the expanded SDK reference's `*` skips `meiva.skills` / `meiva.mcps` (`CAPABILITY_SURFACES`) so it renders call contracts only, never a second capability listing
 
 ### What the prompt reads, and where

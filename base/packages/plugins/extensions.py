@@ -53,6 +53,13 @@ SDK_WRITTEN_BASE_FIELDS: frozenset[str] = frozenset(
 )
 
 DEFAULT_NOTE_RANK = 100
+DEFAULT_SECTION_RANK = 100
+
+
+@dataclass(frozen=True)
+class PromptSection:
+    build: SectionFn
+    rank: int = DEFAULT_SECTION_RANK
 
 
 @dataclass(frozen=True)
@@ -78,7 +85,7 @@ class SdkWrap:
 # meiva:link base/packages/plugins/docs/runtime-contributions.md
 @dataclass(frozen=True)
 class PluginContributions:
-    system_prompt_sections: tuple[SectionFn, ...] = ()
+    system_prompt_sections: tuple[PromptSection, ...] = ()
     compact_reminder_sections: tuple[SectionFn, ...] = ()
     context_notes: tuple[ContextNote, ...] = ()
     before_turn: tuple[GraphHook, ...] = ()
@@ -132,8 +139,8 @@ class PluginContributions:
 
     def _runtime_records(self, plugin: str) -> tuple[Contribution, ...]:
         sections = (
-            Contribution("systemPromptSections", fn.__name__, plugin, fn.__module__)
-            for fn in self.system_prompt_sections
+            Contribution("systemPromptSections", s.build.__name__, plugin, s.build.__module__)
+            for s in self.system_prompt_sections
         )
         notes = (
             Contribution(
@@ -220,10 +227,10 @@ class PluginContributions:
 class ExtensionRegistry:
     plugins: tuple[tuple[str, PluginContributions], ...] = ()
 
-    def system_prompt_sections(self) -> Iterator[tuple[str, SectionFn]]:
+    def system_prompt_sections(self) -> Iterator[tuple[str, PromptSection]]:
         for plugin, contributions in self.plugins:
-            for fn in contributions.system_prompt_sections:
-                yield plugin, fn
+            for section in contributions.system_prompt_sections:
+                yield plugin, section
 
     def context_notes(self) -> Iterator[tuple[str, ContextNote]]:
         for plugin, contributions in self.plugins:

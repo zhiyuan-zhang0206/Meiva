@@ -64,26 +64,24 @@ def run_background(
     *,
     name: str,
     cwd: str | None = None,
-    keep: bool = False,
-    ttl: float,
+    timeout: float,
     notify: str | None = None,
 ) -> tuple[int, str]:
     """Start a command and return `(session_id, output_path)` immediately.
 
     `cmd` is a single line (join steps with `;` / `&&`, or run a script file); `name` is a
-    lowercase slug like `"build"`; `cwd` defaults to
-    your workspace. It runs in a fresh persistent session; output streams to `output_path`
-    (`.shell_logs/<session_id>_<name>.log` in your workspace) and the capture. The completion
-    message carries the log path and the last 3 output lines, then the session closes unless
-    `keep=True`. `ttl` is a required hard lifetime in seconds (max 86400 per call, no idle
-    renewal, not extended by `keep`); extend it with `sessions.renew()`. `notify="always"`
-    overrides your completion-notice policy. Interactive programs: `sessions.new`.
+    lowercase slug like `"build"`; `cwd` defaults to your workspace. It runs in a fresh
+    persistent session; output streams to `output_path` (`.shell_logs/<session_id>_<name>.log`
+    in your workspace) and the capture. On exit, the completion message carries the log path
+    and the last 3 output lines, then the session closes automatically. `timeout` is a required
+    hard limit in seconds (max 86400 per call, no idle renewal) after which the session is
+    force-killed; extend it with `sessions.renew()`. `notify="always"` overrides your
+    completion-notice policy. Interactive programs: `sessions.new`.
     """
     cmd = coerce_str(cmd, "cmd")
     name = coerce_str(name, "name")
     cwd = coerce_str(cwd, "cwd", allow_none=True, allow_types=(os.PathLike,))
-    keep = coerce_typed(keep, "keep", bool)
-    ttl = coerce_typed(ttl, "ttl", (int, float))
+    timeout = coerce_typed(timeout, "timeout", (int, float))
     policy = background_plan.notify_policy(coerce_str(notify, "notify", allow_none=True))
     if not cmd.strip():
         raise ValueError("cmd cannot be empty")
@@ -95,8 +93,7 @@ def run_background(
             cmd=cmd,
             name=name,
             cwd=workspace if cwd is None else Path(cwd),
-            keep=keep,
-            ttl=ttl,
+            timeout=timeout,
             notify=policy,
         ),
         background.BackgroundSite(

@@ -1,4 +1,4 @@
-from base.packages.plugins.extensions import PluginContributions
+from base.packages.plugins.extensions import PluginContributions, PromptSection
 
 from .preparation import (
     FLEET_HANDOFF,
@@ -13,7 +13,7 @@ from .preparation import (
 
 def contribute() -> PluginContributions:
     return PluginContributions(
-        system_prompt_sections=(fleet_self_section,),
+        system_prompt_sections=(PromptSection(fleet_self_section),),
         compact_reminder_sections=(fleet_compact_reminder,),
         harness_contributions=(FLEET_HANDOFF,),
     )

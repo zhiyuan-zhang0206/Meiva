@@ -216,6 +216,15 @@ def test_discipline_describes_shared_personal_and_inherited_memory(memory_plugin
     assert "meiva:inheritable" not in section
 
 
+def test_memory_discipline_rank_places_it_after_keep_it_simple(memory_plugin: Any) -> None:
+    from agent.preparation.prompt.system_prompt import RANK_KEEP_IT_SIMPLE, RANK_MEMORY_DISCIPLINE
+
+    (section,) = memory_plugin.contribute().system_prompt_sections
+    assert section.build is memory_plugin.memory_discipline_section
+    assert section.rank == RANK_MEMORY_DISCIPLINE
+    assert section.rank > RANK_KEEP_IT_SIMPLE
+
+
 def test_memory_index_is_injected_as_it_is(
     memory_plugin: Any,
     unit_home: Path,

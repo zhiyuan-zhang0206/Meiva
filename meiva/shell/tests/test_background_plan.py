@@ -19,7 +19,7 @@ def _notice(
 
 def test_notified_line_structure(tmp_path: Path) -> None:
     log = tmp_path / "x.log"
-    line = notified_line("make build", _notice(), output_path=log, keep=False)
+    line = notified_line("make build", _notice(), output_path=log)
     # meiva:note
     # Subshell so the pipeline covers a compound cmd; command exit code pinned
     # before anything else runs; the shell waits for the exit marker to land in
@@ -41,16 +41,6 @@ def test_notified_line_structure(tmp_path: Path) -> None:
     assert line.endswith("; exit $_ec")
 
 
-def test_a_retained_session_is_not_closed_and_does_not_wait_for_the_log(tmp_path: Path) -> None:
-    line = notified_line("sleep 1", _notice(), output_path=tmp_path / "x.log", keep=True)
-    assert not line.endswith("; exit $_ec")
-    assert "agents send 5" in line
-    # meiva:note
-    # A retained session is not closing, so the tee cannot be killed under the
-    # notice: the notice still fires at command exit, as documented.
-    assert "_polls" not in line
-
-
 @pytest.mark.parametrize(
     ("notify", "expected_fragment"),
     [(None, "--completion"), (NotifyPolicy.ALWAYS, "agents send 5")],
@@ -58,9 +48,7 @@ def test_a_retained_session_is_not_closed_and_does_not_wait_for_the_log(tmp_path
 def test_the_notice_follows_the_notify_policy(
     tmp_path: Path, notify: NotifyPolicy | None, expected_fragment: str
 ) -> None:
-    line = notified_line(
-        "make build", _notice(), output_path=tmp_path / "x.log", keep=False, notify=notify
-    )
+    line = notified_line("make build", _notice(), output_path=tmp_path / "x.log", notify=notify)
     assert expected_fragment in line
     assert ("--completion" in line) is (notify is None)
     assert 'if [ "$_ec"' not in line
@@ -68,7 +56,7 @@ def test_the_notice_follows_the_notify_policy(
 
 def test_the_cli_path_is_quoted_into_the_line(tmp_path: Path) -> None:
     line = notified_line(
-        "true", _notice(cli=Path("/opt/my tools/meiva")), output_path=tmp_path / "x.log", keep=True
+        "true", _notice(cli=Path("/opt/my tools/meiva")), output_path=tmp_path / "x.log"
     )
     assert "'/opt/my tools/meiva' agents send 5" in line
 
@@ -87,7 +75,7 @@ def test_an_unknown_notify_text_is_refused(text: str) -> None:
 
 def test_a_line_refuses_a_multiline_command(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="single line"):
-        notified_line("a\nb", _notice(), output_path=tmp_path / "x.log", keep=False)
+        notified_line("a\nb", _notice(), output_path=tmp_path / "x.log")
 
 
 def test_a_label_cannot_reopen_shell_expansion(tmp_path: Path) -> None:
@@ -98,7 +86,6 @@ def test_a_label_cannot_reopen_shell_expansion(tmp_path: Path) -> None:
             "echo hi",
             _notice(label='x"; rm -rf ~; echo "'),
             output_path=tmp_path / "x.log",
-            keep=False,
         )
 
 

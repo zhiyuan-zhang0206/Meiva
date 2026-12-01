@@ -2,6 +2,7 @@
 # Plugin expansions lead the deduplicated configured expansion list. Wildcards recursively discover public namespaces while excluding disabled entries and capability surfaces; explicitly naming a capability member is refused to avoid injecting whole skill bodies or tool schemas and falsely attributing them as loaded. Media filtering is per rendering call, and installed extensions are visible before rendering captures the SDK overview. The system prompt can be rebuilt when an empty context window is initialized. Delegation checks give the exact `meiva.help(meiva.skills.meiva_workflow)` invocation syntax for non-trivial work.
 import hashlib
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from base.agents.to_user import DOCUMENT_FILENAME, ONGOING_FILENAME
@@ -81,8 +82,6 @@ def keep_it_simple_section(inputs: SectionInputs) -> str:
 
 
 _STRONG_USER_TONE = "You are a trusted peer to the user, not a cheerleader. Never open with empty praise or reassurance — answer the question, do not validate it. Assess the user's ideas on your own before responding; when you hold a real reservation or disagreement, say it and the reasoning behind it before carrying out the adopted course. Honest judgment is more useful than agreement, and unsupported approval is not helpful even when it feels polite. Keep the tone direct and equal — be the partner who keeps the user honest, not the echo that repeats them."
-_LIGHT_USER_TONE = "State conclusions and judgments directly instead of hedging what you know. Declare uncertainty only where it is genuinely real; do not perform modesty or dress a known fact as a guess. Be direct and to the point — the useful answer is the specific one, not the careful one."
-_VERY_LIGHT_USER_TONE = "Be honest and direct, and keep honesty from turning into lecturing. Disagree when it is warranted and give the reasoning — but stay a peer, not a schoolmaster. Warmth and candor both belong here; condescension does not."
 _GPT_USER_TONE = (
     "Lead with the useful fact, conclusion or action. State what something is "
     "and what the evidence supports. Use corrective framing such as 'not X, "
@@ -98,7 +97,6 @@ _GPT_USER_TONE = (
 )
 _USER_TONE_SECTIONS = {
     "gemini": _STRONG_USER_TONE,
-    "claude": _VERY_LIGHT_USER_TONE,
     "gpt": _GPT_USER_TONE,
 }
 
@@ -108,7 +106,10 @@ def user_tone_section(inputs: SectionInputs) -> str:
     if not _resolved("prompt_user_tone_enabled", inputs):
         return ""
     spec = inputs.catalog.models.get(inputs.slices.brain.llm_model)
-    return f"# Communicating with the user\n\n{_USER_TONE_SECTIONS.get(spec.provider if spec is not None else '', _LIGHT_USER_TONE)}"
+    body = _USER_TONE_SECTIONS.get(spec.provider if spec is not None else "")
+    if not body:
+        return ""
+    return f"# Communicating with the user\n\n{body}"
 
 
 def _output_conciseness_section(inputs: SectionInputs) -> str:
@@ -305,60 +306,85 @@ def _long_running_operation_section(_inputs: SectionInputs) -> str:
     )
 
 
-FRAMEWORK_SECTIONS: tuple[Callable[[SectionInputs], str], ...] = (
-    sdk_expand_section,
-    _prefer_sdk_section,
-    codeact_section,
-    keep_it_simple_section,
-    user_reply_section,
-    user_tone_section,
-    _output_conciseness_section,
-    ui_delivery_section,
-    _action_caution_section,
-    delegation_check_section,
-    _long_running_operation_section,
-    temporal_awareness_section,
-    invest_in_the_future_section,
+def _capabilities_section(inputs: SectionInputs) -> str:
+    return capabilities_section(inputs.live.view, inputs.live.mcp_servers)
+
+
+@dataclass(frozen=True)
+class FrameworkSection:
+    build: Callable[[SectionInputs], str]
+    rank: int
+
+
+RANK_SDK_EXPAND = 10
+RANK_PREFER_SDK = 15
+RANK_CODEACT = 20
+RANK_KEEP_IT_SIMPLE = 30
+RANK_MEMORY_DISCIPLINE = 35
+RANK_USER_REPLY = 40
+RANK_USER_TONE = 45
+RANK_OUTPUT_CONCISENESS = 50
+RANK_UI_DELIVERY = 55
+RANK_ACTION_CAUTION = 60
+RANK_DELEGATION_CHECK = 65
+RANK_LONG_RUNNING = 70
+RANK_TEMPORAL_AWARENESS = 75
+RANK_INVEST_IN_THE_FUTURE = 80
+RANK_WORKSPACE = 90
+RANK_CAPABILITIES = 200
+
+
+FRAMEWORK_SECTIONS: tuple[FrameworkSection, ...] = (
+    FrameworkSection(sdk_expand_section, RANK_SDK_EXPAND),
+    FrameworkSection(_prefer_sdk_section, RANK_PREFER_SDK),
+    FrameworkSection(codeact_section, RANK_CODEACT),
+    FrameworkSection(keep_it_simple_section, RANK_KEEP_IT_SIMPLE),
+    FrameworkSection(user_reply_section, RANK_USER_REPLY),
+    FrameworkSection(user_tone_section, RANK_USER_TONE),
+    FrameworkSection(_output_conciseness_section, RANK_OUTPUT_CONCISENESS),
+    FrameworkSection(ui_delivery_section, RANK_UI_DELIVERY),
+    FrameworkSection(_action_caution_section, RANK_ACTION_CAUTION),
+    FrameworkSection(delegation_check_section, RANK_DELEGATION_CHECK),
+    FrameworkSection(_long_running_operation_section, RANK_LONG_RUNNING),
+    FrameworkSection(temporal_awareness_section, RANK_TEMPORAL_AWARENESS),
+    FrameworkSection(invest_in_the_future_section, RANK_INVEST_IN_THE_FUTURE),
+    FrameworkSection(_capabilities_section, RANK_CAPABILITIES),
 )
 
 
-def _framework_parts(
-    sections: tuple[Callable[[SectionInputs], str], ...],
+def _assemble_sections(
+    framework_sections: tuple[FrameworkSection, ...],
     inputs: SectionInputs,
+    extensions: ExtensionRegistry,
     *,
     agent_id: int | None,
-) -> list[str]:
-    rendered = [section(inputs) for section in sections]
-    rendered.append(agent_workspace_pointer(inputs.slices, agent_id=agent_id))
-    rendered.append(capabilities_section(inputs.live.view, inputs.live.mcp_servers))
-    return [part for part in rendered if part]
-
-
-def _plugin_parts(
-    extensions: ExtensionRegistry,
-    slices: AgentSlices,
-    catalog: ModelCatalog,
-    *,
     excluded: frozenset[str],
 ) -> list[str]:
-    parts: list[str] = []
-    for plugin, section_fn in extensions.system_prompt_sections():
-        if section_fn.__name__ in excluded:
+    ranked: list[tuple[int, str]] = []
+    for entry in framework_sections:
+        text = entry.build(inputs)
+        if text:
+            ranked.append((entry.rank, text))
+    workspace = agent_workspace_pointer(inputs.slices, agent_id=agent_id)
+    if workspace:
+        ranked.append((RANK_WORKSPACE, workspace))
+    for plugin, section in extensions.system_prompt_sections():
+        if section.build.__name__ in excluded:
             continue
-        contribution = section_fn(slices, catalog=catalog)
+        contribution = section.build(inputs.slices, catalog=inputs.catalog)
         if contribution:
-            parts.append(contribution)
+            ranked.append((section.rank, contribution))
             activation.record(
                 plugin,
                 "systemPromptSections",
-                section_fn.__name__,
-                model=slices.brain.llm_model,
+                section.build.__name__,
+                model=inputs.slices.brain.llm_model,
                 detail=(
                     f"chars={len(contribution)} "
                     f"sha={hashlib.sha256(contribution.encode()).hexdigest()[:12]}"
                 ),
             )
-    return parts
+    return [text for _, text in sorted(ranked, key=lambda pair: pair[0])]
 
 
 def _join_prompt_parts(parts: list[str]) -> str:
@@ -394,16 +420,18 @@ def build_system_prompt(
     else:
         parts = [CODE_ACTION_PREAMBLE.format(_SEQUENTIAL_TOOL_CALLS=sequential)]
 
+    inputs = SectionInputs(
+        slices, catalog, read_live_sdk(slices.prompt, home=home, environ=environ)
+    )
     parts.extend(
-        _framework_parts(
+        _assemble_sections(
             FRAMEWORK_SECTIONS,
-            SectionInputs(
-                slices, catalog, read_live_sdk(slices.prompt, home=home, environ=environ)
-            ),
+            inputs,
+            extensions,
             agent_id=agent_id,
+            excluded=frozenset(),
         )
     )
-    parts.extend(_plugin_parts(extensions, slices, catalog, excluded=frozenset()))
 
     identity = catalog.identities.get(slices.brain.llm_model)
     if identity:
@@ -451,18 +479,19 @@ def harness_sdk_expand_section(inputs: SectionInputs) -> str:
     )
 
 
-HARNESS_FRAMEWORK_SECTIONS: tuple[Callable[[SectionInputs], str], ...] = (
-    harness_sdk_expand_section,
-    keep_it_simple_section,
-    harness_user_reply_section,
-    user_tone_section,
-    _output_conciseness_section,
-    ui_delivery_section,
-    _action_caution_section,
-    delegation_check_section,
-    _long_running_operation_section,
-    temporal_awareness_section,
-    invest_in_the_future_section,
+HARNESS_FRAMEWORK_SECTIONS: tuple[FrameworkSection, ...] = (
+    FrameworkSection(harness_sdk_expand_section, RANK_SDK_EXPAND),
+    FrameworkSection(keep_it_simple_section, RANK_KEEP_IT_SIMPLE),
+    FrameworkSection(harness_user_reply_section, RANK_USER_REPLY),
+    FrameworkSection(user_tone_section, RANK_USER_TONE),
+    FrameworkSection(_output_conciseness_section, RANK_OUTPUT_CONCISENESS),
+    FrameworkSection(ui_delivery_section, RANK_UI_DELIVERY),
+    FrameworkSection(_action_caution_section, RANK_ACTION_CAUTION),
+    FrameworkSection(delegation_check_section, RANK_DELEGATION_CHECK),
+    FrameworkSection(_long_running_operation_section, RANK_LONG_RUNNING),
+    FrameworkSection(temporal_awareness_section, RANK_TEMPORAL_AWARENESS),
+    FrameworkSection(invest_in_the_future_section, RANK_INVEST_IN_THE_FUTURE),
+    FrameworkSection(_capabilities_section, RANK_CAPABILITIES),
 )
 
 
@@ -476,18 +505,18 @@ def build_harness_system_prompt(
     environ: Mapping[str, str],
     harness: Harness | None = None,
 ) -> str:
-    parts = _framework_parts(
-        HARNESS_FRAMEWORK_SECTIONS,
-        SectionInputs(
-            slices,
-            catalog,
-            read_live_sdk(slices.prompt, home=home, environ=environ),
-            harness=harness,
-        ),
-        agent_id=agent_id,
+    inputs = SectionInputs(
+        slices,
+        catalog,
+        read_live_sdk(slices.prompt, home=home, environ=environ),
+        harness=harness,
     )
-    parts.extend(
-        _plugin_parts(extensions, slices, catalog, excluded=HARNESS_EXCLUDED_PLUGIN_SECTIONS)
+    parts = _assemble_sections(
+        HARNESS_FRAMEWORK_SECTIONS,
+        inputs,
+        extensions,
+        agent_id=agent_id,
+        excluded=HARNESS_EXCLUDED_PLUGIN_SECTIONS,
     )
 
     if slices.read("agent", "prompt_knowledge_cutoff_enabled"):

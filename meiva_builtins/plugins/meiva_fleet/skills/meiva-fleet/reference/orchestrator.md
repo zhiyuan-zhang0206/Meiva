@@ -144,7 +144,7 @@ path = Path("goal-watcher.py").resolve()
 path.write_text(watcher)
 meiva.shell.run_background(
     f'"$MEIVA_PYTHON" {shlex.quote(str(path))}',
-    ttl=6 * 3600, name="goal-watcher",
+    timeout=6 * 3600, name="goal-watcher",
 )
 ```
 

@@ -129,7 +129,7 @@ def launch_checkpoint(
     script = Path(f"gather-{wave_name}.py").resolve()
     meiva.files.write(str(script), code)
     meiva.shell.run_background(
-        '"$MEIVA_PYTHON" ' + shlex.quote(str(script)), ttl=timeout, name=f"gather-{wave_name}"
+        '"$MEIVA_PYTHON" ' + shlex.quote(str(script)), timeout=timeout, name=f"gather-{wave_name}"
     )
 
 

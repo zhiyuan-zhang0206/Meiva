@@ -53,14 +53,13 @@ def write_launch_file(line: str, path: Path) -> str:
 
 
 # meiva:note
-# One validated background run: the command, the session's label and starting directory, whether the session outlives the command, its hard lifetime and an explicit notice policy.
+# One validated background run: the command, the session's label and starting directory, its hard timeout and an explicit notice policy.
 @dataclass(frozen=True)
 class BackgroundRun:
     cmd: str
     name: str
     cwd: Path
-    keep: bool
-    ttl: float
+    timeout: float
     notify: background_plan.NotifyPolicy | None
 
 
@@ -77,7 +76,7 @@ class BackgroundSite:
 # meiva:note
 # Runs the command in a fresh persistent session and returns its handle. A run that fails to start leaves nothing behind: the launch file is removed and the session is killed, whatever step failed.
 def start(shell: ShellSessions, run: BackgroundRun, site: BackgroundSite) -> tuple[int, str]:
-    session_id, _full = shell.create(run.name, cwd=run.cwd, ttl=run.ttl, host=site.host)
+    session_id, _full = shell.create(run.name, cwd=run.cwd, ttl=run.timeout, host=site.host)
     launch_path: Path | None = None
     try:
         output_path = allocate_output_path(
@@ -90,7 +89,7 @@ def start(shell: ShellSessions, run: BackgroundRun, site: BackgroundSite) -> tup
             cli=site.cli,
         )
         line = background_plan.notified_line(
-            run.cmd, notice, output_path=output_path, keep=run.keep, notify=run.notify
+            run.cmd, notice, output_path=output_path, notify=run.notify
         )
         launch_path = output_path.with_suffix(".sh")
         shell.send(session_id, write_launch_file(line, launch_path))
