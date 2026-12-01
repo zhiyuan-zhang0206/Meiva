@@ -14,6 +14,7 @@ import psycopg
 import pytest
 
 from base.db import Database
+from base.events.live.bus import EventBus
 from base.host.runtime_interpreter import runtime_venv
 from base.paths import meiva_home, workspace_dir
 from base.sessions.pty import client
@@ -504,3 +505,45 @@ def test_ttl_store_retries_transient_connection_failures_and_wraps_abandoned_res
         ttl_store.read_expiry(abandoned_db, live_shell.agent_id, session_id)
     with pytest.raises(RuntimeError, match="failed to renew session 0"):
         ttl_store.apply_renewal(abandoned_db, live_shell.agent_id, session_id, 180.0, new_expires)
+
+
+async def test_shell_sessions_sync_redis_counts_and_announce_agent_updated(
+    live_shell: ShellSessions,
+    live_host: SessionHost,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    from base.agents.observation.shell_counts import (
+        count_agent_shell_names,
+        read_shell_counts,
+        write_shell_counts_sync,
+    )
+    from base.cluster import session_name
+    from base.events.live.announce import publish_agent_updated_sync
+    from base.events.live.tests.live_capture import recorded_events
+
+    def publish_activity() -> None:
+        prefix = session_name("")
+        counts = count_agent_shell_names(live_shell.backend.list_sessions(prefix), prefix=prefix)
+        _ = write_shell_counts_sync(event_bus, "runner-sdk", counts)
+        publish_agent_updated_sync(event_bus, live_shell.agent_id)
+
+    synced = ShellSessions(
+        backend=live_shell.backend,
+        database=database,
+        agent_id=live_shell.agent_id,
+        on_activity_change=publish_activity,
+    )
+    with recorded_events(event_bus) as received:
+        sid, _full = synced.create("sync-check", cwd=tmp_path, ttl=120.0, host=live_host)
+        assert await read_shell_counts(event_bus, ["runner-sdk"]) == {
+            "runner-sdk": {live_shell.agent_id: 1}
+        }
+        synced.kill(sid)
+        assert await read_shell_counts(event_bus, ["runner-sdk"]) == {"runner-sdk": {}}
+
+    assert [event["agent_id"] for event in received if event["role"] == "agent_updated"] == [
+        live_shell.agent_id,
+        live_shell.agent_id,
+    ]

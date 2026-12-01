@@ -17,6 +17,8 @@ import contextlib
 import json
 import logging
 from collections.abc import Callable, Collection
+from functools import partial
+from pathlib import Path
 
 import psycopg
 from psycopg_pool import PoolTimeout
@@ -24,12 +26,22 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import NoPermissionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
+from base.agents.observation.shell_counts import (
+    SHELL_COUNTS_TTL_S,
+    SHELL_COUNTS_WRITE_TIMEOUT_S,
+    changed_agent_ids,
+    write_shell_counts,
+)
 from base.agents.observation.turn_progress import TurnProgress
 from base.clock import Clock
 from base.daemon.health import Liveness
 from base.deploy.progress_timeout import AGENT_HOST_BEAT_INTERVAL_S
+from base.events.live.announce import publish_agent_updated
 from base.events.live.bus import EventBus
 from base.log import logger
+from base.paths import run_dir
+from base.sessions.pty.paths import ledger_path
+from ops.cluster_status import agent_shell_counts
 
 from .dispatcher import TurnScheduler
 from .host import AgentHost
@@ -233,3 +245,103 @@ async def close_ownership_beat(
     finally:
         if tasks is not None:
             await tasks.__aexit__(None, None, None)
+
+
+SHELL_ACTIVITY_POLL_INTERVAL_S = 0.5
+SHELL_ACTIVITY_REFRESH_INTERVAL_S = AGENT_HOST_BEAT_INTERVAL_S
+SHELL_ACTIVITY_RETRY_BACKOFF_S = 5.0
+
+type _LedgerMarker = tuple[int, int, int] | None
+
+
+def _ledger_marker(path: Path) -> _LedgerMarker:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+# meiva:link gateway/inspect/docs/inspect.md
+class ShellActivitySync:
+    def __init__(
+        self,
+        *,
+        bus: EventBus,
+        machine: str,
+        home: Path,
+        clock: Clock,
+        read_counts: Callable[[], dict[int, int]] | None = None,
+        poll_interval_s: float = SHELL_ACTIVITY_POLL_INTERVAL_S,
+        refresh_interval_s: float = SHELL_ACTIVITY_REFRESH_INTERVAL_S,
+        retry_backoff_s: float = SHELL_ACTIVITY_RETRY_BACKOFF_S,
+        ttl_s: int = SHELL_COUNTS_TTL_S,
+        write_timeout_s: float = SHELL_COUNTS_WRITE_TIMEOUT_S,
+    ) -> None:
+        self._bus = bus
+        self._machine = machine
+        self._ledger_path = ledger_path(run_dir(home))
+        self._clock = clock
+        self._read_counts = (
+            read_counts if read_counts is not None else partial(agent_shell_counts, home=home)
+        )
+        self._poll_interval_s = poll_interval_s
+        self._refresh_interval_s = refresh_interval_s
+        self._retry_backoff_s = retry_backoff_s
+        self._ttl_s = ttl_s
+        self._write_timeout_s = write_timeout_s
+        self._last_marker: _LedgerMarker = None
+        self._last_counts: dict[int, int] | None = None
+        self._last_write_monotonic: float | None = None
+        self._last_failure_monotonic: float | None = None
+
+    async def sync_once(self) -> bool:
+        marker = _ledger_marker(self._ledger_path)
+        now = self._clock.monotonic()
+        is_initial = self._last_counts is None
+        marker_changed = marker != self._last_marker
+        refresh_due = (
+            self._last_write_monotonic is None
+            or (now - self._last_write_monotonic) >= self._refresh_interval_s
+        )
+        if not (is_initial or marker_changed or refresh_due):
+            return False
+        if (
+            self._last_failure_monotonic is not None
+            and (now - self._last_failure_monotonic) < self._retry_backoff_s
+        ):
+            return False
+        try:
+            counts = await asyncio.to_thread(self._read_counts)
+        except Exception:
+            host_log.warning(
+                "[agent-host] shell activity count read failed for %s",
+                self._machine,
+                exc_info=True,
+            )
+            self._last_failure_monotonic = now
+            return False
+        wrote = await write_shell_counts(
+            self._bus,
+            self._machine,
+            counts,
+            ttl_s=self._ttl_s,
+            timeout_s=self._write_timeout_s,
+        )
+        if not wrote:
+            self._last_failure_monotonic = now
+            return False
+        self._last_failure_monotonic = None
+        previous = self._last_counts
+        self._last_counts = dict(counts)
+        self._last_marker = marker
+        self._last_write_monotonic = now
+        if previous is not None:
+            for agent_id in changed_agent_ids(previous, counts):
+                await publish_agent_updated(self._bus, agent_id)
+        return True
+
+    async def run_forever(self) -> None:
+        while True:
+            _ = await self.sync_once()
+            await self._clock.asleep(self._poll_interval_s)
