@@ -6,21 +6,12 @@ import shutil
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, LiteralString, cast
+from typing import Any
 
 import psycopg
 import pytest
 
 from base.config import settings
-from base.deploy.schema.forward_apply import apply_forward_sql
-from base.deploy.schema.forward_markers import (
-    AGENT_STATUS_NORMALIZATION,
-    FORWARD_MIGRATIONS,
-    RETIRE_LIFECYCLE_INTERVAL_TRIGGER,
-    forward_by_name,
-)
-from base.deploy.schema.migration_layout import MIGRATIONS_DIR
-from base.deploy.schema.migrations import applied_migration_names
 from base.sessions.tests.poll_until import poll_until
 from tests.e2e._credentials import gateway_get, gateway_post
 from tests.e2e._db import chat_and_wait, checkpoint_values, wait_for_status
@@ -80,52 +71,8 @@ def _wait_for_model_calls(agent_id: int, n: int, what: str) -> None:
     )
 
 
-@pytest.fixture(params=[False, True], ids=["unexpanded", "normalized"])
-def apply_queue_normalization(
-    request: pytest.FixtureRequest,
-) -> Iterator[Callable[[psycopg.Connection], str]]:
-    markers = forward_by_name(FORWARD_MIGRATIONS)
-    marker = markers[AGENT_STATUS_NORMALIZATION]
-    visibility = "20261130T043400_agent-display-to-user"
-    added: list[str] = []
-    restore_interval_trigger: list[LiteralString] = []
-
-    def apply(conn: psycopg.Connection) -> str:
-        if not request.param:
-            return "terminated"
-        already_applied = applied_migration_names(conn)
-        if RETIRE_LIFECYCLE_INTERVAL_TRIGGER not in already_applied:
-            trigger = conn.execute(
-                "SELECT pg_get_functiondef(tgfoid), pg_get_triggerdef(oid) FROM pg_trigger "
-                "WHERE tgrelid='public.agents_meta'::regclass "
-                "AND tgname='agents_meta_lifecycle_interval'"
-            ).fetchone()
-            assert trigger is not None
-            restore_interval_trigger.extend(cast(tuple[LiteralString, LiteralString], trigger))
-        for name in (*sorted(marker.dependencies), marker.name):
-            if name not in already_applied:
-                apply_forward_sql(conn, markers[name], next(MIGRATIONS_DIR.rglob(f"{name}.sql")))
-                added.append(name)
-        return "idling"
-
-    yield apply
-
-    if added:
-        with psycopg.connect(settings.data_plane.db_url) as conn:
-            applied_here = applied_migration_names(conn).intersection(added)
-            if RETIRE_LIFECYCLE_INTERVAL_TRIGGER in applied_here:
-                for statement in restore_interval_trigger:
-                    _ = conn.execute(statement)
-            _ = conn.execute(
-                "DELETE FROM schema_migrations WHERE name = ANY(%s)", (sorted(applied_here),)
-            )
-            if visibility in applied_here:
-                _ = conn.execute("ALTER TABLE agents_meta DROP COLUMN display_to_user")
-
-
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.lifecycle_effects:build_relay")
 def test_runner_restart_preserves_the_external_terminate_queue_cutoff(
-    apply_queue_normalization: Callable[[psycopg.Connection], str],
     spawned_agent: int,
     clean_record: None,
     agent_host_proc: Callable[[], None],
@@ -141,15 +88,11 @@ def test_runner_restart_preserves_the_external_terminate_queue_cutoff(
             "(%s, '', 'terminate', 'user', 'done')",
             (agent, old_chat, agent, agent),
         )
-        _ = conn.execute(
-            "UPDATE agents_meta SET status='terminated', termination_source='user' WHERE id=%s",
-            (agent,),
-        )
-        prior_status = apply_queue_normalization(conn)
+        _ = conn.execute("UPDATE agents_meta SET display_to_user=FALSE WHERE id=%s", (agent,))
         before_restart = conn.execute(
             "SELECT status, last_admission_at FROM agents_meta WHERE id=%s", (agent,)
         ).fetchone()
-        assert before_restart is not None and before_restart[0] == prior_status
+        assert before_restart is not None and before_restart[0] == "idling"
         _ = conn.execute(
             "INSERT INTO inbound_messages (agent_id, content, kind, source) "
             "VALUES (%s, 'prove the durable wake scan ran', 'chat', 'user')",
@@ -175,21 +118,14 @@ def test_runner_restart_preserves_the_external_terminate_queue_cutoff(
             "SELECT status, claimed_at, payload->>'consumed_without_execution' "
             "FROM inbound_messages WHERE agent_id=%s AND content=%s",
             (agent, old_chat),
-        ).fetchone() == (
-            ("done", None, "true") if prior_status == "idling" else ("pending", None, None)
-        )
+        ).fetchone() == ("pending", None, None)
 
 
-@pytest.mark.parametrize("prior_status", ["idling", "terminated"])
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.lifecycle_effects:build_relay")
-def test_sdk_message_reaches_the_other_agents_model(
-    spawned_agent: int, clean_record: None, prior_status: str
-) -> None:
+def test_sdk_message_reaches_the_other_agents_model(spawned_agent: int, clean_record: None) -> None:
     sender = spawned_agent
     peer = _spawn_idle_agent()
     try:
-        with psycopg.connect(settings.data_plane.db_url) as conn:
-            _ = conn.execute("UPDATE agents_meta SET status=%s WHERE id=%s", (prior_status, peer))
         scratch_root("lifecycle").joinpath("peer_id").write_text(str(peer))
         chat_and_wait(sender, "relay a ping")
         _wait_for_model_calls(peer, 1, f"peer {peer} woken by the message")

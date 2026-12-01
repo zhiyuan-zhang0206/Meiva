@@ -15,7 +15,6 @@ PING = "PING-FROM-A: please confirm you got this."
 PEER_REPLY = "PEER-GOT-IT"
 CHILD_PROMPT = "CHILD-TASK-MARK: report that you started."
 CHILD_REPLY = "CHILD-STARTED"
-TERMINATE_NOTE = "WRAPUP-NOTE: finish the report when you wake."
 COMPACT_SUMMARY = "COMPACT-SUMMARY-MARK: I was asked to compact."
 FINAL = "scenario finished."
 LONG_SLEEP_SECONDS = 10
@@ -59,23 +58,6 @@ def build_spawn(model: str, *, agent_id: int | None) -> RecordingModel:
         "print('child-id', child)"
     )
     return RecordingModel(agent_id=agent_id, script=(exec_call(1, code), say(FINAL)))
-
-
-def build_terminate(model: str, *, agent_id: int | None) -> RecordingModel:
-    return RecordingModel(agent_id=agent_id, script=(say("first reply"), say(FINAL)))
-
-
-def build_cancel(model: str, *, agent_id: int | None) -> RecordingModel:
-    code = (
-        "import time\n"
-        "print('exec-started')\n"
-        f"time.sleep({LONG_SLEEP_SECONDS})\n"
-        f"open({exec_finished_marker()!r}, 'w').write('done')\n"
-        "print('exec-finished')"
-    )
-    return RecordingModel(
-        agent_id=agent_id, script=(exec_call(1, code), say("after cancel"), say(FINAL))
-    )
 
 
 # meiva:note
