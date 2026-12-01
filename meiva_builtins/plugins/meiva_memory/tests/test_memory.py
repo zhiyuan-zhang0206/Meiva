@@ -85,17 +85,17 @@ def test_there_is_no_memory_writer() -> None:
 
 
 @pytest.mark.parametrize("name", ["SHARED_PATH", "PERSONAL_PATH"])
-def test_path_docs_carry_the_note_format(name: str) -> None:
+def test_path_docs_explain_file_access_without_a_note_template(name: str) -> None:
     from meiva.tests.fixtures.pin_agent import pin_agent
 
     pin_agent(17)
     doc = {"SHARED_PATH": meiva.memory.SHARED_PATH, "PERSONAL_PATH": meiva.memory.PERSONAL_PATH}[
         name
     ].__doc__
-    assert "pure Markdown" in doc
-    assert "# <Title>" in doc
-    assert "8000 characters" in doc
-    assert "meiva.files.write" in doc
+    assert f"meiva.files.write(meiva.memory.{name}" in doc
+    assert "MEMORY.md" in doc
+    for template_detail in ("# <Title>", "How to apply", "frontmatter", "8000"):
+        assert template_detail not in doc
 
 
 # ── search SDK layer (HTTP wire) ─────────────────────────────────────────
@@ -340,7 +340,9 @@ def test_an_external_harness_is_told_where_both_memories_live(tmp_path: Path) ->
         personal / "INHERIT.md",
     ):
         assert f"`{path}`" in text
-    assert "meiva.help(meiva.memory)" in text
+    assert "semantic `search` over shared memory" in text
+    assert "note format" not in "\n".join(section.lines)
+    assert "How to apply" not in "\n".join(section.lines)
     assert "meiva.files" not in text
     boundaries = text.index("## Tool & Environment Boundaries")
     reporting = text.index("## Collaboration & Reporting")

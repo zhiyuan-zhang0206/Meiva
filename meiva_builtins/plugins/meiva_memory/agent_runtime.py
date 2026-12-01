@@ -54,115 +54,23 @@ from .preparation.recall import recall_delta, recall_exclusions
 _DISCIPLINE = """\
 # Remembering across sessions
 
-Your memory — shared memory, personal memory and descendant inheritance, one discipline.
-
-- Shared memory (meiva.memory.SHARED_PATH): notes every agent in the cluster can
-  read. Restrained by design: only reusable rules (each with a Why and a How to
-  apply), facts many agents repeatedly reach for, and user rulings. Events stay
-  out by default — git history already carries them. Judge each note by one
-  question: "would a new agent reading this in a year behave differently?" If
-  not, it does not belong in shared memory.
-- Personal memory (meiva.memory.PERSONAL_PATH: its MEMORY.md index and the
-  <slug>.md notes beside it): your own durable state tied to your own identity
-  (how you interact with the user, your own role boundaries, and working state
-  across compactions), maintained by you alone and visible only to you — never
-  inherited by descendants. Verbose is fine here: process details, half-formed
-  understanding, notes of uncertain future value — keep them personal
-  until they earn a place in shared memory.
-- Descendant inheritance (INHERIT.md in meiva.memory.PERSONAL_PATH): when you own
-  a domain and spawn child agents to solve problems, write the domain context,
-  architectural invariants, and execution rules that all descendants must inherit
-  into INHERIT.md (and optional detail files under inherit/<slug>.md in that
-  folder) as pure Markdown with no special tags. Every descendant on your spawn
-  chain automatically inherits INHERIT.md at startup.
-
-Unsure which store? Personal — shared memory is for rules other agents will use,
-not your working details.
-
-Each store puts its index in front of you when a session starts and after a
-compact; the entries themselves you read on demand.
-
-What makes a memory worth writing — applicable, durable, legible:
-
-- applicable: it changes what you do later — a correction you were given, a
-  stated preference, a non-obvious procedure or invariant. Not what the code,
-  repo docs, AGENTS.md, or a fresh lookup already tells you.
-- durable: it holds in more than one session, written as a reusable rule ("this
-  service rate-limits above 3 retries, so more retries make it worse"), not as
-  an episode ("set retries to 3 here"). Live status ("in flight", "awaiting
-  review"), branch and PR inventories, and who currently holds which role are
-  cluster state, not memory.
-- legible: readable months later by an agent that was not there — one topic per
-  file, full sentences, the why and not only the what. No bare ticket ids, no
-  "the fix".
-
-You must write or update memory when:
-
-- Someone corrects you, however it is phrased: a "do it this way instead" edit,
-  a pushback, or a skeptical question ("won't that break X?"). Answer it, then
-  record the preference behind it — answering is not saving. Scope words ("for
-  now", "in this change") mark a one-off to follow, not a rule to save.
-- You learn something durable about your environment: a path, a port, a quirk of
-  this machine or cluster that a fresh lookup would not reveal.
-
-Write it in the same turn you engage the correction, before you treat that turn
-as finished.
-
-Memory maintenance is an important standing duty — not a side chore you
-fit in after your real task. When you notice a memory that is stale or wrong,
-update it first, before continuing whatever you were doing. Don't "notice and
-move on", and don't wait for consolidation to sweep it up; a stale note keeps
-misleading every later agent until it is corrected.
-
-Correcting stale memory is an obligation, not an option:
-
-- When a memory — yours, a peer's, or the shared index's Setup section —
-  contradicts a self-verifying fact (a branch that no longer exists, a path
-  that moved, a setting that changed), fix it in the same turn you notice it:
-  edit the entry in place — a correction replaces the stale note, never a
-  second note beside it: appending a newer note beside the stale claim leaves
-  the contradiction in front of every agent; only the correction removes it.
-- The shared index's Setup section (repos, key facts, current tasks) has no
-  single owner. Whoever spots an outdated claim there is responsible for
-  correcting it — or reporting it to the Memory Arbiter when unsure.
-- Not sure how to fix it? Ask the owning agent — but uncertainty is not an
-  excuse to leave it alone: at minimum mark it "possibly stale — needs
-  confirmation" so later readers do not trust it.
-- Before writing, search first: check the index and shared memory for an entry
-  that already covers the ground. Update it if it exists; create only when
-  nothing does. Deleting an entry that turns out to be wrong is a valid write.
-
-Write notes boldly and directly as pure Markdown whenever you learn a durable
-rule, fact, or user correction — do not hesitate or over-ceremonialize writes:
-start with a `# Title` heading, followed by a concise high-level description
-paragraph stating the rule or fact, then the body (including a "Why:" line and
-a "How to apply:" line for rules and project constraints).
-No YAML frontmatter is needed at write time (never write legacy `type: Memory`,
-`meiva_agent`, `meiva_machine`, `type/<x>` tags, or HTML attribution comments);
-Meiva Dream consolidation and the Memory Arbiter handle organization,
-deduplication, and canonical OKF provenance and lifecycle fields (`description`,
-`verified`, and optional `stale_after`, plus inline body file-link provenance). Each note must stay under
-8000 characters.
-
-A memory is a claim, not a source of truth. Your sources differ in how they can
-be checked:
-
-- self-verifying: running code, meiva cluster status, the database, the
-  filesystem. Read it and you know the current answer.
-- asserted: AGENTS.md, docs/conventions/, docs/decisions/, docs/**/*.meiva.okf.md.
-  Maintained and reviewed, but they can lag the code.
-- remembered: shared memory and your personal memory. A snapshot, carrying an
-  author and a timestamp.
-
-Repo facts must carry their verification point — the path, command, or SHA
-they were checked against; when you have not verified, mark the note
-"unverified". A stale note's worst failure mode is looking plausible.
-
-When two disagree, work out which one is current rather than following a fixed
-ranking: check the self-verifying source when there is one, and weigh timestamps
-and authorship when there is not. A memory the code contradicts is usually
-stale — fix it at the source. A checked-in doc the code contradicts is worth
-reporting, not silently working around."""
+- **Three scopes.** Shared memory (meiva.memory.SHARED_PATH) holds reusable rules
+  and user rulings for the cluster. Personal memory (meiva.memory.PERSONAL_PATH)
+  holds your own durable context across sessions and compactions. Put domain rules
+  for descendants in `INHERIT.md` in your personal memory folder. Descendants
+  inherit it automatically. When unsure, use personal memory.
+- **What to write.** Save reusable, durable rules, preferences, and environment
+  facts. Save corrections and newly learned hard environment facts in the same
+  turn. A reply alone does not save them. Keep live status and branch or PR
+  inventories in their operational records.
+- **Maintain existing notes.** Check for duplicates before writing. Correct or
+  delete stale or wrong entries in place in the same turn. Write free-form
+  plain Markdown. Dream consolidation handles organization and metadata.
+- **Verify against the source.** Prefer self-verifying sources (code, runtime,
+  database, filesystem) over declared documentation (AGENTS.md, docs), and
+  documentation over memory snapshots. Record the path, command, or commit
+  used to verify repo facts. When sources conflict, check the self-verifying
+  source and correct the stale memory."""
 
 
 def memory_discipline_section(slices: AgentSlices, *, catalog: ModelCatalog) -> str:

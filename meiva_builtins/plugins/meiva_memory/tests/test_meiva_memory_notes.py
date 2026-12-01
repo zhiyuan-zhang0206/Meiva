@@ -95,58 +95,20 @@ def test_only_the_shared_index_is_grafted_onto_a_fork(memory_plugin: Any) -> Non
     assert "timezone_note" not in on_fork
 
 
-def test_discipline_describes_pure_markdown_note_format(memory_plugin: Any) -> None:
+def test_discipline_keeps_four_rules_and_defers_format_to_dream(memory_plugin: Any) -> None:
     section = memory_plugin.memory_discipline_section(
         _slices(), catalog=build_model_catalog(home=meiva_home())
     )
-    assert "pure Markdown" in section
-    assert "# Title" in section
-    assert "No YAML frontmatter is needed" in section
-    assert "`sources`" not in section
-    assert "inline body file-link provenance" in section
-    assert "verified" in section
-    assert "stale_after" in section
-
-
-def test_discipline_carries_the_criteria_triggers_and_source_ranking(memory_plugin: Any) -> None:
-    section = memory_plugin.memory_discipline_section(
-        _slices(), catalog=build_model_catalog(home=meiva_home())
-    )
-    assert "applicable, durable, legible" in section
-    assert "answering is not saving" in section
-    assert "not a source of truth" in section
-    assert "self-verifying" in section
-    assert "verification point" in section
-    assert "unverified" in section
-
-
-def test_discipline_prioritizes_memory_maintenance_over_current_work(memory_plugin: Any) -> None:
-    section = memory_plugin.memory_discipline_section(
-        _slices(), catalog=build_model_catalog(home=meiva_home())
-    )
-    assert "important standing duty" in section
-    assert "update it first, before continuing" in section
-    assert "Don't \"notice and" in section
-    assert "wait for consolidation" in section
-    assert "possibly stale" in section
-    assert "replaces the stale note" in section
-    assert "second note beside it" in section
-
-
-def test_discipline_keeps_the_shared_pool_restrained_and_personal_verbose(
-    memory_plugin: Any,
-) -> None:
-    section = memory_plugin.memory_discipline_section(
-        _slices(), catalog=build_model_catalog(home=meiva_home())
-    )
-    assert "Restrained by" in section
-    assert "How to apply" in section
-    assert "user rulings" in section
-    assert "git history already carries them" in section
-    assert "behave differently" in section
-    assert "Verbose is fine here" in section
-    assert "until they earn a place" in section
-    assert "Unsure which store" in section
+    assert section.count("\n- **") == 4
+    assert "free-form" in section
+    assert "Dream consolidation handles organization and metadata" in section
+    assert "Save corrections and newly learned hard environment facts in the same" in section
+    assert "delete stale or wrong entries in place in the same turn" in section
+    assert "Check for duplicates" in section
+    assert "self-verifying sources" in section
+    assert "used to verify repo facts" in section
+    for template_detail in ("# Title", "Why:", "How to apply:", "frontmatter", "8000"):
+        assert template_detail not in section
 
 
 @pytest.mark.parametrize(
@@ -196,28 +158,25 @@ def test_indexer_is_declared_by_the_plugin_not_the_core_roster() -> None:
     assert "memory-indexer" not in literals
 
 
-def test_per_agent_framing_names_absolute_paths_for_both_memories(tmp_path: Path) -> None:
+def test_per_agent_framing_names_its_index_and_inheritance_file(tmp_path: Path) -> None:
     from meiva_builtins.plugins.meiva_memory.notes import personal_index_framing
 
-    shared, personal = tmp_path / "vault" / "memory", tmp_path / "workspaces" / "17" / "memory"
-    text = personal_index_framing(personal, shared)
-    assert "resolve" not in text
-    assert f"`{personal}/INHERIT.md`" in text
-    assert f"{personal} (meiva.memory.PERSONAL_PATH)" in text
-    assert f"({shared})" in text
-    assert "meiva:inheritable" not in text
-    assert "memory/" not in text.replace(str(personal), "").replace(str(shared), "")
-    assert "meiva.files" not in text
+    personal = tmp_path / "workspaces" / "17" / "memory"
+    assert personal_index_framing(personal) == (
+        f"Personal memory index (MEMORY.md) in {personal} (meiva.memory.PERSONAL_PATH). "
+        "Maintain the index with one line per note: `- [Title](<slug>.md) - description`. "
+        f"Inheritance file: `{personal}/INHERIT.md`."
+    )
 
 
-def test_shared_framing_names_the_absolute_folder(tmp_path: Path) -> None:
+def test_shared_framing_names_its_index_and_search(tmp_path: Path) -> None:
     from meiva_builtins.plugins.meiva_memory.notes import shared_index_framing
 
     shared = tmp_path / "vault" / "memory"
-    text = shared_index_framing(shared)
-    assert f"{shared} (meiva.memory.SHARED_PATH)" in text
-    assert "meiva.files" not in text
-    assert "memory/" not in text.replace(str(shared), "")
+    assert shared_index_framing(shared) == (
+        f"Shared memory index (MEMORY.md) in {shared} (meiva.memory.SHARED_PATH). "
+        "Use meiva.memory.search for semantic lookup."
+    )
 
 
 def test_discipline_describes_shared_personal_and_inherited_memory(memory_plugin: Any) -> None:
@@ -226,7 +185,8 @@ def test_discipline_describes_shared_personal_and_inherited_memory(memory_plugin
     )
     assert "Shared memory (meiva.memory.SHARED_PATH)" in section
     assert "Personal memory (meiva.memory.PERSONAL_PATH" in section
-    assert "Descendant inheritance (INHERIT.md in meiva.memory.PERSONAL_PATH)" in section
+    assert "for descendants in `INHERIT.md`" in section
+    assert "When unsure, use personal memory" in section
     assert "memory/" not in section
     assert "meiva:inheritable" not in section
 

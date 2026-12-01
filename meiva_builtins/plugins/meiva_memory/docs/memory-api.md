@@ -23,7 +23,7 @@ An agent hands standing guidance to the descendants it spawns by writing pure Ma
 
 ## Core API
 
-- `SHARED_PATH: PosixPath` — shared memory root directory `~/.meiva/vault/memory`; its `help()` text is the note format an agent follows
+- `SHARED_PATH: PosixPath` — shared memory root directory `~/.meiva/vault/memory`
 - `PERSONAL_PATH: PosixPath` — the agent's own memory folder, `<workspace>/memory`, resolved from the current SDK identity (an attached external lease first, then the process identity) when read; raises when no identity is bound
 - `search(query, k=5, *, timeout=None) → list[MemoryMatch]` — semantic search; returns up to `k` `MemoryMatch(path, description, tags, score, chunk)` named tuples, most relevant first. `path` is absolute, `score` is a decision model's probability (0..1) that the matched `chunk` (the note's highest-scoring passage among its retrieved chunks, or its description line) is relevant to the query, and every match is returned whatever its score — the caller decides what a weak match deserves. `timeout` bounds one attempt (default = the gateway's own search deadline + 3s, 18s); when given it also travels in the request as the search's deadline, so the gateway stops ranking when it passes, and the HTTP timeout is `timeout` + 3s. A congested index answers 503 (`IndexerUnavailable`) in ~1s instead of queueing the call. A search returns at most the candidate budget one search ranks (`memory_rerank_candidates`, 50), deduplicated to one entry per file, whatever `k` is
 - `MemoryMatch` — the result tuple above, exported in `__all_for_meiva__` so `help(meiva.memory)` renders its fields
@@ -44,7 +44,10 @@ it is not a plugin state journal entry and does not wait for any handoff.
 
 ## Writing a note
 
-There is no writer function: the agent writes the whole note directly in pure Markdown (YAML frontmatter is optional) with `meiva.files.write` / `append` / `edit` under `SHARED_PATH` (shared notes) or `PERSONAL_PATH` (personal notes), following the format in `help(meiva.memory.SHARED_PATH)`. `meiva.files` stores the content as given and nothing is checked at write time: the pool validator (`template/validate.py`) enforces the format at commit and Dream time ([Memory Pool Scaffold and Validator](memory-pool-scaffold.md)). A note is a `# Title`, a short description paragraph and a body, at most 8000 characters; YAML `sources` is forbidden, and provenance uses inline body file links.
+Write free-form Markdown notes with `meiva.files.write`, `meiva.files.append` or
+`meiva.files.edit` under `SHARED_PATH` or `PERSONAL_PATH`. Dream consolidation
+handles shared-note organization and metadata. See [Memory Pool Scaffold and
+Validator](memory-pool-scaffold.md) for the consolidated pool's checks.
 
 ## Key Dependencies
 

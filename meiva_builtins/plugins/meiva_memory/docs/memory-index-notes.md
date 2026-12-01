@@ -38,12 +38,11 @@ the tracked cwd (audit #577); that statement belongs to the SDK core.
 
 ## Wording of the two notes
 
-Both framings are built from absolute folders (`shared_index_framing`,
-`personal_index_framing`) and also name the SDK constant that holds each one,
-`meiva.memory.SHARED_PATH` and `meiva.memory.PERSONAL_PATH`. They never write a relative
-`memory/...` path and never name a file tool ("write a Markdown file under <folder>"), because an
-external harness receives the same two notes (`_seed_harness_timeline`) and writes files with
-its CLI's own tools, not `meiva.files`. The words shared and personal always appear as a pair.
+Each framing names its index, absolute folder and corresponding SDK constant.
+The shared framing points to semantic search. The personal framing gives the
+index pointer syntax and the location of `INHERIT.md`. The memory discipline
+in `agent_runtime.py` supplies the writing guidance for both native and
+external harnesses.
 
 ## The per-agent soft cap
 

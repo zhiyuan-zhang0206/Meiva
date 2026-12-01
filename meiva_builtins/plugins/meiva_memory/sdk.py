@@ -1,9 +1,8 @@
-"""Long-term notes as markdown files, with semantic search to find them.
+"""Long-term notes with semantic search over shared memory.
 
-A note is a markdown file (pure Markdown by default; YAML frontmatter is optional). There is no
-writer function: create and update notes with `meiva.files.write` and `meiva.files.edit` under
-`SHARED_PATH` (shared notes that every agent can read) or `PERSONAL_PATH` (your personal notes,
-which only you maintain), following the format described on those two paths.
+Write free-form Markdown files with `meiva.files.write` or `meiva.files.edit`
+under `SHARED_PATH` or `PERSONAL_PATH`. Dream consolidation handles organization
+and metadata for shared notes.
 """
 
 from __future__ import annotations
@@ -22,48 +21,18 @@ from meiva.sdk_surface.validation import coerce_str, coerce_typed
 __all_for_meiva__ = ["SHARED_PATH", "PERSONAL_PATH", "MemoryMatch", "search"]
 
 
-_NOTE_FORMAT = """A note is a .md file written directly in pure Markdown (YAML frontmatter is optional):
+_SHARED_PATH_DOC = """Root folder of shared notes. Its index is `MEMORY.md`.
 
-    # <Title>
-
-    <A short high-level description paragraph stating the rule or fact.>
-
-    <The note body, including Why and How to apply for rules.>
-
-Keep a note under 8000 characters and on one topic. If you include optional YAML frontmatter,
-wrap any value containing ": " or " #" in double quotes so YAML does not truncate it. Search for
-an existing note before writing a new one and update it in place when it already covers the ground.
-
-Nothing checks a note when you write it, so follow this format yourself; a note that breaks it is
-fixed or removed later when the notes are consolidated."""
-
-_SHARED_PATH_DOC = (
-    """Root folder of the shared notes that every agent in the cluster can read. When the pool
-spans machines, notes sync within about a day, so a path `search` returns may not have arrived
-here yet; retry later.
-
-The shared index is `MEMORY.md` in this folder. Write a shared note with
-`meiva.files.write(meiva.memory.SHARED_PATH / "topic/name.md", text)`; use the absolute path so a
-changed `meiva.cwd` cannot misplace it. A topic subfolder is fine. Your personal notes live under
-`meiva.memory.PERSONAL_PATH`.
+Write a note with `meiva.files.write(meiva.memory.SHARED_PATH / "topic/name.md", text)`.
+A result from `search` may refer to a note that is still syncing to this machine.
 """
-    + "\n"
-    + _NOTE_FORMAT
-)
 
-_PERSONAL_PATH_DOC = (
-    """Root folder of your personal notes: the memory folder of your workspace. Only you maintain it,
-and the shared notes every agent reads live under `meiva.memory.SHARED_PATH`.
-Keep one line per personal note in MEMORY.md in this folder, `- [Title](file.md) - description`;
-the personal notes (`<slug>.md`) stay beside it and are visible only to you.
-To pass domain context and execution rules to descendants you spawn, write pure Markdown in
-`INHERIT.md` (and optional detail files under `inherit/<slug>.md`) in this folder.
+_PERSONAL_PATH_DOC = """Root folder of your personal notes within your workspace.
 
-Write a personal note with `meiva.files.write(meiva.memory.PERSONAL_PATH / "name.md", text)`.
+Write a note with `meiva.files.write(meiva.memory.PERSONAL_PATH / "name.md", text)`.
+Maintain `MEMORY.md` with one line per note: `- [Title](<slug>.md) - description`.
+The inheritance file is `INHERIT.md` in this folder.
 """
-    + "\n"
-    + _NOTE_FORMAT
-)
 
 
 @functools.cache
