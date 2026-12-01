@@ -108,6 +108,7 @@ class PromptUsage:
     cached_read: int
     cached_write: int
     thought: int
+    thought_is_additional: bool = False
 
     @classmethod
     def from_result(cls, usage: object) -> PromptUsage | None:
@@ -115,18 +116,31 @@ class PromptUsage:
             type(usage.get(name)) is int for name in ("inputTokens", "outputTokens")
         ):
             return None
-        return cls(
+        report = cls(
             _tokens(usage.get("inputTokens")),
             _tokens(usage.get("outputTokens")),
             _tokens(usage.get("cachedReadTokens")),
             _tokens(usage.get("cachedWriteTokens")),
             _tokens(usage.get("thoughtTokens")),
         )
+        total = usage.get("totalTokens")
+        input_total = report.input + report.cached_read + report.cached_write
+        if (
+            report.thought
+            and type(total) is int
+            and total == input_total + report.output + report.thought
+        ):
+            return replace(report, thought_is_additional=True)
+        return report
+
+    @property
+    def additional_thought(self) -> int:
+        return self.thought if self.thought_is_additional else 0
 
     def billed(self) -> Usage:
         return Usage(
             self.input + self.cached_read + self.cached_write,
-            self.output + self.thought,
+            self.output + self.additional_thought,
             self.cached_write,
             self.cached_read,
         )
@@ -224,7 +238,7 @@ def _matched_extras(reports: Sequence[PromptUsage], steps: Sequence[Usage]) -> U
         match = _match_usage(_visible(report), steps, cursor)
         if match is not None:
             cursor = match
-            extras += Usage(report.cached_write, report.thought, report.cached_write)
+            extras += Usage(report.cached_write, report.additional_thought, report.cached_write)
     return extras
 
 

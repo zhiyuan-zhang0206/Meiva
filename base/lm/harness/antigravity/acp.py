@@ -83,9 +83,10 @@ class UnrecognisedError(Exception):
 
 
 _RESTART_MARKER = "have been stopped due to server restart"
-_REMINDER_BLOCK = re.compile(
+_HIDDEN_SYSTEM_BLOCK = re.compile(
     r"\A(?:The following is a <SYSTEM_MESSAGE>[^\n]*\n)?"
-    r"\s*<SYSTEM_MESSAGE>\s*Reminder:[ \t]*(?!\s*</?SYSTEM_MESSAGE>)\S"
+    r"\s*<SYSTEM_MESSAGE>\s*(?:Reminder:|Plan mode is off:|\[plan review\] Plan mode is on:)"
+    r"[ \t]*(?!\s*</?SYSTEM_MESSAGE>)\S"
     r"(?:(?!</?SYSTEM_MESSAGE>).)*</SYSTEM_MESSAGE>\s*\Z",
     re.DOTALL,
 )
@@ -113,7 +114,7 @@ def classify_system_message(content: str) -> SystemNotice | None:
     envelope = wrapped.group(1) if wrapped is not None else content
     found = _ENVELOPE.match(envelope)
     if found is None:
-        if wrapped is None and _REMINDER_BLOCK.match(content) is not None:
+        if wrapped is None and _HIDDEN_SYSTEM_BLOCK.match(content) is not None:
             return None
         raise UnrecognisedError(f"system_message:{envelope.split(maxsplit=1)[0]}")
     sender, text = found.group(2), found.group(4).strip()

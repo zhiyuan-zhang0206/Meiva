@@ -173,7 +173,7 @@ async def test_a_turn_reports_its_spawn_and_real_callback_without_opening_child_
                 assert not any(isinstance(event, TurnCompleted) for event in harness.events)
                 harness.release("finish-delegate")
             completed = await harness.wait_for_type(TurnCompleted)
-            assert completed.usage == Usage(40, 5, cache_read_input_tokens=30)
+            assert completed.usage == Usage(40, 3, cache_read_input_tokens=30)
             assert completed.text == "OK"
             harness.release("return-to-parent")
             callbacks = [await _parent_callback(harness, sender) for sender in senders]

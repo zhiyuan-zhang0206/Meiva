@@ -54,7 +54,9 @@ def _transport(
 
 
 def test_argv_selects_acp_and_preserves_permission_policy(tmp_path: Path) -> None:
-    assert AntigravityConfig(cwd=tmp_path).command() == ("agy", "acp")
+    default = AntigravityConfig(cwd=tmp_path)
+    assert default.model == "gemini-4-neon-high"
+    assert default.command() == ("agy", "acp")
     config = AntigravityConfig(
         cwd=tmp_path,
         executable=("fake",),
@@ -274,11 +276,11 @@ async def test_load_discards_replay_and_sets_model_and_effort_before_prompt(tmp_
 @pytest.mark.parametrize(
     ("command", "usage"),
     [
-        ("child-overlap", Usage(40, 5, 0, 30)),
+        ("child-overlap", Usage(40, 3, 0, 30)),
         ("child-no-usage", Usage(40, 3, 0, 30)),
         ("child-no-usage-incomplete", Usage(40, 0, 0, 30)),
-        ("child-late", Usage(40, 5, 0, 30)),
-        ("child-deferred", Usage(40, 5, 0, 30)),
+        ("child-late", Usage(40, 3, 0, 30)),
+        ("child-deferred", Usage(40, 3, 0, 30)),
     ],
 )
 async def test_subagent_completion_overlaps_a_prompt_without_using_its_usage(

@@ -601,7 +601,7 @@ async def test_superseded_result_leaves_same_turn_and_tool_running(tmp_path: Pat
         ack = await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "steer")
         assert done.turn_id == tool.turn_id == ack.turn_id
         assert done.text == "ORIGINAL_DONE\nSTEER_DONE"
-        assert done.usage == Usage(80, 10, 0, 60)
+        assert done.usage == Usage(80, 6, 0, 60)
         assert ToolResult(tool.turn_id, tool.tool_use_id, False, "WORK_DONE") in harness.events
         assert harness.session.active_turn_id is None
     finally:
