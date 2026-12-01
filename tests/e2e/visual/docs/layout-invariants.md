@@ -55,7 +55,10 @@ message does — verifies that hovering empty row space beside or below a human
 bubble keeps its chrome band hidden while entering the bubble reveals it and moving
 straight down onto Copy keeps it open, and checks that a work block's clickable
 toggle button (`turn-toggle`) stays narrow around its title text so clicking empty
-space on `[data-turn-header]` does not toggle the block. Both tests
+space on `[data-turn-header]` does not toggle the block, and verifies that expanded
+work-block agent messages (`user_facing: false` and peer `inbound_chat`) render the
+exact same borderless timestamp + Copy hover footer as primary messages without
+overlapping body text or clipping under the collapse wrapper. Both tests
 stub `/api/**` and the event stream even when `MEIVA_MOBILE_TEST_BASE_URL` points
 the suite at a deployed bundle: they measure that fixture, not the deployment's own
 data.

@@ -240,3 +240,126 @@ def test_human_message_hover_scope_is_bubble_only(
         expect(turn_toggle).to_have_attribute("aria-expanded", "false")
     finally:
         ctx.close()
+
+
+def test_work_block_agent_message_matches_primary_hover_chrome(
+    playwright_browser: Browser, frontend_target: str
+) -> None:
+    # meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
+    items = [
+        {
+            "item_id": "1.0",
+            "kind": "agent_reasoning",
+            "payload": "checking status",
+            "show_timestamp": True,
+            "source": None,
+            "created_at": "2026-08-07T00:00:00Z",
+            "inbound_id": None,
+        },
+        {
+            "item_id": "1.1",
+            "kind": "agent_chat",
+            "payload": "Internal work-block agent message body.",
+            "user_facing": False,
+            "show_timestamp": True,
+            "source": None,
+            "created_at": "2026-08-07T00:01:00Z",
+            "inbound_id": None,
+        },
+        {
+            "item_id": "1.2",
+            "kind": "inbound_chat",
+            "payload": "Peer agent message body.",
+            "show_timestamp": True,
+            "source": "agent:42",
+            "created_at": "2026-08-07T00:02:00Z",
+            "inbound_id": 2,
+        },
+        {
+            "item_id": "2.0",
+            "kind": "agent_chat",
+            "payload": "Primary timeline agent reply.",
+            "user_facing": True,
+            "show_timestamp": True,
+            "source": None,
+            "created_at": "2026-08-07T00:03:00Z",
+            "inbound_id": None,
+        },
+    ]
+    ctx = new_context(playwright_browser, 1280)
+    try:
+        page = open_page(
+            ctx,
+            frontend_target,
+            "/",
+            stub_api=True,
+            timeline_items=items,
+            settings=EXPANDED_SETTINGS,
+        )
+        page.wait_for_selector("[data-turn-id]", timeout=15_000)
+        page.locator('[data-testid="turn-toggle"]').click()
+        peer_row = page.locator('.timeline-item[data-item-id="1.2"]')
+        peer_row.locator('[data-testid="card-toggle"]').click()
+
+        primary_band = page.locator(
+            '.timeline-item[data-item-id="2.0"] [data-testid="card-chrome"]'
+        )
+        primary_style = primary_band.evaluate(
+            """el => {
+              const s = getComputedStyle(el);
+              return { borderTopWidth: s.borderTopWidth, bg: s.backgroundColor, height: el.getBoundingClientRect().height };
+            }"""
+        )
+
+        for item_id in ("1.1", "1.2"):
+            row = page.locator(f'.timeline-item[data-item-id="{item_id}"]')
+            body = row.locator("[data-quote-body] > *").first
+            band = row.locator('[data-testid="card-chrome"]')
+            stamp = band.locator("span")
+            copy_btn = band.locator('button[aria-label="Copy message"]')
+
+            expect(band).to_have_css("opacity", "0")
+            expect(band).to_have_css("pointer-events", "none")
+            assert stamp.inner_text().strip() != ""
+            assert copy_btn.count() == 1
+            assert band.evaluate("el => el.closest('[data-quote-body]') === null")
+
+            band_style = band.evaluate(
+                """el => {
+                  const s = getComputedStyle(el);
+                  return { borderTopWidth: s.borderTopWidth, bg: s.backgroundColor, height: el.getBoundingClientRect().height };
+                }"""
+            )
+            assert band_style["borderTopWidth"] == primary_style["borderTopWidth"] == "0px"
+            assert band_style["bg"] == primary_style["bg"]
+            assert abs(band_style["height"] - primary_style["height"]) <= TOLERANCE_PX
+
+            body_box = body.bounding_box()
+            stamp_box = stamp.bounding_box()
+            assert body_box is not None and stamp_box is not None
+            assert body_box["y"] + body_box["height"] <= stamp_box["y"] + TOLERANCE_PX
+
+            row.hover()
+            expect(band).to_have_css("opacity", "1")
+            expect(band).to_have_css("pointer-events", "auto")
+
+            clips = stamp.evaluate(
+                """el => {
+                  const s = el.getBoundingClientRect();
+                  const out = [];
+                  for (let n = el.parentElement; n; n = n.parentElement) {
+                    const st = getComputedStyle(n);
+                    if ([st.overflow, st.overflowX, st.overflowY].some(v => v !== 'visible') || st.contentVisibility !== 'visible') {
+                      const r = n.getBoundingClientRect();
+                      out.push({ top: r.top, bottom: r.bottom, stampTop: s.top, stampBottom: s.bottom });
+                    }
+                  }
+                  return out;
+                }"""
+            )
+            assert clips
+            for clip in clips:
+                assert clip["top"] <= clip["stampTop"] + TOLERANCE_PX, clip
+                assert clip["stampBottom"] <= clip["bottom"] + TOLERANCE_PX, clip
+    finally:
+        ctx.close()

@@ -21,10 +21,10 @@ survives defaults that flip on their own — including the final turn settling o
 the historical/trailing default. Per-item overrides also pin the state the reader picked, including when the
 live turn settles. Pinned state is scoped per thread — item ids are
 message indexes local to each thread, so an unscoped map would resurrect another
-conversation's choices. Copy joins a primary message's timestamp in the hover
-band under it for settled human bubbles and agent replies (and renders
-right-aligned below the expanded body on copyable secondary messages — see
-[card chrome](card-chrome.md)); thinking, tool calls and notes carry none.
+conversation's choices. Copy joins the timestamp in the same borderless hover band (`CARD_FOOTER_CLS`)
+under settled human bubbles, primary agent replies, and expanded copyable
+secondary messages inside work blocks (see [card chrome](card-chrome.md));
+thinking, tool calls and notes carry none.
 
 ## Turn timer and single-line collapsed strip
 
