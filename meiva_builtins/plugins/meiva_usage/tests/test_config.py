@@ -3,16 +3,12 @@ from __future__ import annotations
 from typing import Any, cast
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
-from base.packages.plugins.surface.schedules import StatCardSpec
 from meiva_builtins.plugins.meiva_usage import ui_stats
 from meiva_builtins.plugins.meiva_usage.default_config import (
-    ANTIGRAVITY_CLAUDE_GPT_SUFFIX,
-    ANTIGRAVITY_GEMINI_SUFFIX,
     CollectorConfig,
     UsageConfig,
-    antigravity_card_ids,
 )
 from meiva_builtins.plugins.meiva_usage.default_config import (
     contribute as contribute_default_config,
@@ -63,25 +59,8 @@ def test_valid_multi_account_config() -> None:
         machine="host-c",
         account_email="team@example.com",
     )
-    c7 = CollectorConfig(
-        id="antigravity-static",
-        label="Antigravity Static",
-        provider="antigravity",
-        machine="host-d",
-        account_email="dev@example.com",
-    )
-    ag_sec_env = "ANTIGRAVITY_CLIENT_SECRET"
-    c8 = CollectorConfig(
-        id="antigravity-refreshed",
-        label="Antigravity Refreshed",
-        provider="antigravity",
-        machine="host-d",
-        oauth_client_id_env="ANTIGRAVITY_CLIENT_ID",
-        oauth_client_secret_env=ag_sec_env,
-    )
-
-    config = UsageConfig(collectors=(c1, c2, c3, c4, c5, c6, c7, c8))
-    assert len(config.collectors) == 8
+    config = UsageConfig(collectors=(c1, c2, c3, c4, c5, c6))
+    assert len(config.collectors) == 6
 
 
 def test_duplicate_collector_id_rejected() -> None:
@@ -139,27 +118,6 @@ def test_invalid_env_name_format_rejected() -> None:
             )
 
 
-def test_unpaired_oauth_client_env_rejected() -> None:
-    with pytest.raises(ValueError, match="configured together"):
-        CollectorConfig(
-            id="ag-unpaired-id",
-            label="AG Unpaired ID",
-            provider="antigravity",
-            machine="host-a",
-            oauth_client_id_env="MY_CLIENT_ID",
-        )
-
-    unpaired_sec = "MY_CLIENT_SECRET"
-    with pytest.raises(ValueError, match="configured together"):
-        CollectorConfig(
-            id="ag-unpaired-sec",
-            label="AG Unpaired Secret",
-            provider="antigravity",
-            machine="host-a",
-            oauth_client_secret_env=unpaired_sec,
-        )
-
-
 def test_deepseek_requires_key_env() -> None:
     with pytest.raises(ValueError, match="DeepSeek collector requires key_env"):
         CollectorConfig(
@@ -198,17 +156,6 @@ def test_provider_mismatched_selectors_rejected() -> None:
             account_email="user@example.com",
         )
 
-    codex_sec = "SEC_ENV"
-    with pytest.raises(ValueError, match="Codex collector does not accept OAuth client env vars"):
-        CollectorConfig(
-            id="codex-bad-oauth",
-            label="Codex",
-            provider="codex",
-            machine="host-a",
-            oauth_client_id_env="ID_ENV",
-            oauth_client_secret_env=codex_sec,
-        )
-
     with pytest.raises(ValueError, match="DeepSeek collector does not accept credentials_path"):
         CollectorConfig(
             id="deepseek-bad-path",
@@ -218,28 +165,6 @@ def test_provider_mismatched_selectors_rejected() -> None:
             key_env="DEEPSEEK_KEY",
             credentials_path="~/.deepseek/creds.json",
         )
-
-
-def test_secret_env_vars_deduplication() -> None:
-    same_var = "SAME_VAR"
-    c1 = CollectorConfig(
-        id="c1",
-        label="C1",
-        provider="antigravity",
-        machine="host-a",
-        oauth_client_id_env=same_var,
-        oauth_client_secret_env=same_var,
-    )
-    assert c1.secret_env_vars() == ("SAME_VAR",)
-
-    c2 = CollectorConfig(
-        id="c2",
-        label="C2",
-        provider="deepseek",
-        machine="host-a",
-        key_env="MY_KEY",
-    )
-    assert c2.secret_env_vars() == ("MY_KEY",)
 
 
 def test_contribute_returns_contributions() -> None:
@@ -299,8 +224,6 @@ def test_openai_and_anthropic_disallow_other_selectors() -> None:
         ("credentials_path", "~/.creds.json"),
         ("keychain_account", "user@example.com"),
         ("account_email", "admin@company.com"),
-        ("oauth_client_id_env", "OAUTH_ID"),
-        ("oauth_client_secret_env", "OAUTH_SECRET"),
     )
     for provider in ("openai", "anthropic"):
         for field, value in disallowed_cases:
@@ -370,7 +293,6 @@ def test_known_balance_disallowed_on_other_providers() -> None:
         ("deepseek", {"key_env": "KEY"}),
         ("claude", {"credentials_path": "~/c.json"}),
         ("codex", {"credentials_path": "~/c"}),
-        ("antigravity", {"account_email": "a@b.com"}),
     ):
         kwargs1: dict[str, object] = {
             "id": f"{provider}-bal",
@@ -430,121 +352,34 @@ def test_known_balance_int_and_float_accepted_under_strict() -> None:
         )
 
 
-def test_antigravity_stat_cards_generation() -> None:
-    assert ANTIGRAVITY_GEMINI_SUFFIX == "-gemini"
-    assert ANTIGRAVITY_CLAUDE_GPT_SUFFIX == "-claude-gpt"
-    assert antigravity_card_ids("my-ag") == ("my-ag-gemini", "my-ag-claude-gpt")
-
-    ag = CollectorConfig(
-        id="ag-main",
-        label="AG Main",
-        provider="antigravity",
-        machine="host-a",
-    )
-    cards = ag.stat_cards()
-    assert len(cards) == 2
-    assert cards[0] == StatCardSpec(id="ag-main-gemini", label="AG Main · Gemini")
-    assert cards[1] == StatCardSpec(id="ag-main-claude-gpt", label="AG Main · Claude & GPT")
-
-    ds = CollectorConfig(
-        id="ds-main",
-        label="DeepSeek",
-        provider="deepseek",
-        machine="host-a",
-        key_env="DS_KEY",
-    )
-    assert ds.stat_cards() == (StatCardSpec(id="ds-main", label="DeepSeek"),)
-
-
-def test_ui_stats_contribute_emits_cards_for_providers() -> None:
+def test_ui_stats_contribute_emits_a_card_per_enabled_collector() -> None:
     cfg = UsageConfig(
         collectors=(
+            CollectorConfig(id="claude", label="Claude", provider="claude", machine="box"),
             CollectorConfig(
-                id="ag",
-                label="Antigravity",
-                provider="antigravity",
+                id="deepseek",
+                label="DeepSeek",
+                provider="deepseek",
                 machine="box",
+                key_env="DS_KEY",
             ),
             CollectorConfig(
-                id="claude",
-                label="Claude",
-                provider="claude",
-                machine="box",
-            ),
-            CollectorConfig(
-                id="disabled-ag",
-                label="Disabled AG",
-                provider="antigravity",
-                machine="box",
-                enabled=False,
+                id="disabled", label="Disabled", provider="codex", machine="box", enabled=False
             ),
         )
     )
-    cards = ui_stats.contribute(cfg)
-    assert len(cards) == 3
-    assert [c.id for c in cards] == ["ag-gemini", "ag-claude-gpt", "claude"]
-    assert [c.label for c in cards] == [
-        "Antigravity · Gemini",
-        "Antigravity · Claude & GPT",
-        "Claude",
+    assert [(c.id, c.label) for c in ui_stats.contribute(cfg)] == [
+        ("claude", "Claude"),
+        ("deepseek", "DeepSeek"),
     ]
 
 
-def test_antigravity_overlong_id_fails_fast() -> None:
-    valid_id = "a" * 53
-    ag_valid = CollectorConfig(
-        id=valid_id,
-        label="AG",
-        provider="antigravity",
-        machine="box",
-    )
-    assert len(ag_valid.stat_cards()[1].id) == 64
-
-    overlong_id = "a" * 54
-    with pytest.raises(ValueError, match=r"StatCardSpec\.id"):
-        CollectorConfig(
-            id=overlong_id,
-            label="AG",
-            provider="antigravity",
-            machine="box",
-        )
-
-
-def test_antigravity_overlong_label_fails_fast() -> None:
-    valid_label = "x" * 65
-    ag_valid = CollectorConfig(
-        id="ag-valid",
-        label=valid_label,
-        provider="antigravity",
-        machine="box",
-    )
-    assert len(ag_valid.stat_cards()[1].label) == 80
-
-    overlong_label = "x" * 66
-    with pytest.raises(ValueError, match=r"StatCardSpec\.label"):
-        CollectorConfig(
-            id="ag-valid",
-            label=overlong_label,
-            provider="antigravity",
-            machine="box",
-        )
-
-
-def test_duplicate_stat_card_id_cross_collector_collision() -> None:
-    with pytest.raises(ValueError, match="Duplicate stat card id: 'ag-gemini'"):
-        UsageConfig(
-            collectors=(
-                CollectorConfig(
-                    id="ag",
-                    label="Antigravity",
-                    provider="antigravity",
-                    machine="box",
-                ),
-                CollectorConfig(
-                    id="ag-gemini",
-                    label="Claude Collision",
-                    provider="claude",
-                    machine="box",
-                ),
-            )
+def test_retired_provider_is_rejected_at_configuration_boundary() -> None:
+    with pytest.raises(ValidationError, match=r"collectors\.0\.provider"):
+        UsageConfig.model_validate(
+            {
+                "collectors": [
+                    {"id": "old", "label": "Old", "provider": "antigravity", "machine": "box"}
+                ]
+            }
         )

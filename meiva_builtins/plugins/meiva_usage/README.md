@@ -3,7 +3,7 @@
 ## What is it
 
 `meiva_usage` is a built-in plugin that periodically queries account balances, credit limits,
-and usage metrics from LLM providers (`claude`, `codex`, `antigravity`, `deepseek`, `openai`, `anthropic`) across
+and usage metrics from LLM providers (`claude`, `codex`, `deepseek`, `openai`, `anthropic`) across
 multiple accounts and target machines, and publishes current readings into `plugin_stats`.
 
 Each collector is declared in the cluster-pinned configuration (`configs/meiva_usage/config.json`)
@@ -17,26 +17,27 @@ via `CollectorConfig`. Through declarative contribution faces, the plugin provis
 ### 1. Multi-account collector configuration (`default_config.py`)
 
 `UsageConfig` carries a tuple of `CollectorConfig` items scoped as `cluster-pinned`:
-- `provider`: One of `claude`, `codex`, `antigravity`, `deepseek`, `openai`, `anthropic`.
+- `provider`: One of `claude`, `codex`, `deepseek`, `openai`, `anthropic`.
 - `machine`: Target cluster machine where the probe runs (e.g. `gateway`, `company-air`).
 - `interval_minutes`: Polling cadence in minutes.
 - `key_env`: Environment variable name supplying the provider API key (e.g. `DEEPSEEK_API_KEY`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY`).
 - `credentials_path`: Explicit credentials JSON path (for Claude session tokens or OAuth tokens).
 - `keychain_account`: macOS Keychain account identifier (for reading Claude CLI OAuth credentials).
-- `account_email`: Account identifier (for Antigravity or Codex RPC multi-account selectors).
-- `oauth_client_id_env` / `oauth_client_secret_env`: Process environment variable names for OAuth flows.
+- `account_email`: Account identifier (for Codex RPC multi-account selectors).
 - `known_balance_usd`: Optional prepaid dollar baseline for `openai` and `anthropic` cost collectors.
 - `balance_as_of`: Optional UTC ISO date (`YYYY-MM-DD`) anchoring the prepaid baseline; spend on or after this date is subtracted from `known_balance_usd`.
+
+Before upgrading a cluster that used the retired Antigravity quota collector,
+remove its entries from `configs/meiva_usage/config.json`. This lets the plugin
+load the remaining collectors. Schedule reconciliation removes the retired
+schedules, and the dashboard omits rows without a card declaration.
 
 ### 2. Declarative faces
 
 - **UI stats face (`ui_stats.py`)**:
   Contributes `tuple[StatCardSpec, ...]` for all collectors with `enabled=True`. Evaluated
   dynamically against the current `UsageConfig`, generating status cards rendered by the gateway
-  in `/api/ui/contributions`. For `antigravity` collectors, each enabled collector contributes two
-  distinct cards (`<id>-gemini` labeled `<label> · Gemini` and `<id>-claude-gpt` labeled
-  `<label> · Claude & GPT`), populated from a single `retrieveUserQuotaSummary` poll per cycle.
-  Other providers contribute a single card (`<id>`).
+  in `/api/ui/contributions`. Each enabled collector contributes one card with the collector's ID.
 
 - **Schedules face (`schedules.py`)**:
   Contributes `tuple[ScheduleSpec, ...]` for active collectors (`enabled=True`). Each schedule
@@ -62,7 +63,7 @@ The schedule script executes `run_from_schedule(MEIVA_SCHEDULE_INPUTS, collector
   freshness window do not flap cards to error immediately, preserving previous good readings.
 - **Rate limits (`UsageRateLimitedError`)**: A probe that sees HTTP 429 raises `UsageRateLimitedError` (a
   `UsageProbeError` subclass chosen from the status code, never from message text); the claude,
-  deepseek, openai, anthropic and antigravity probes do. `refresh_collector_once` turns it into
+  deepseek, openai and anthropic probes do. `refresh_collector_once` turns it into
   `rate_limited` readings instead of `error` ones, and the writer keeps the card's previous value:
   the card goes to `warn`, the detail says it is rate limited and names the as-of instant, and
   `updated_at` is left alone (`stats.upsert(refresh_stamp=False)`) so the panel's age is the age of
@@ -117,19 +118,3 @@ For providers without a direct balance endpoint, `meiva_usage` polls their offic
 Card formatting operates in two modes:
 1. **30-day trailing spend (default)**: When `known_balance_usd` is not configured, the card displays 30-day cumulative spend (e.g. `$42.50 (30d)`) and today's spend in the detail line.
 2. **Prepaid baseline subtraction**: When `known_balance_usd` and `balance_as_of` (`YYYY-MM-DD`) are both configured, the probe computes remaining prepaid credit by subtracting spend since `balance_as_of` from `known_balance_usd` (e.g. `$85.20 left`), entering `"warn"` status when remaining balance drops to $\le 10\%$ of baseline or $\le \$5.00$.
-
-### 6. Antigravity dual-pool quota architecture
-
-Antigravity operates two distinct rate-limit quota pools:
-1. **Gemini Models** (`gemini-weekly`, `gemini-5h` windows).
-2. **Claude and GPT models** (`3p-weekly`, `3p-5h` windows).
-
-The upstream `POST https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary`
-endpoint requires a 3-segment subclient `User-Agent` (`antigravity/hub/2.36.0 <os>/<arch>`) to include
-Gemini Models alongside 3P models in the response.
-
-Each scheduled `antigravity` collector executes one poll per cycle and populates two declared status cards:
-- `<id>-gemini` (`<label> · Gemini`): displays remaining weekly and session percentages for Gemini models.
-- `<id>-claude-gpt` (`<label> · Claude & GPT`): displays remaining weekly and session percentages for Claude & GPT models.
-
-Readings are written to `plugin_stats` independently, ensuring individual pool warnings (`"warn"`) or missing pool errors (`"error"`) do not degrade the other pool's healthy status. Error hysteresis (`should_write_failure`) applies independently per card ID.

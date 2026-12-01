@@ -19,18 +19,7 @@ CARD_ID_RE = r"^[a-z0-9][a-z0-9_-]*$"
 _COMPILED_ENV_NAME_RE = re.compile(ENV_NAME_RE)
 _COMPILED_CARD_ID_RE = re.compile(CARD_ID_RE)
 
-ProviderKind = Literal["claude", "codex", "antigravity", "deepseek", "openai", "anthropic"]
-
-ANTIGRAVITY_GEMINI_SUFFIX = "-gemini"
-ANTIGRAVITY_CLAUDE_GPT_SUFFIX = "-claude-gpt"
-
-
-def antigravity_card_ids(collector_id: str) -> tuple[str, str]:
-    return (
-        f"{collector_id}{ANTIGRAVITY_GEMINI_SUFFIX}",
-        f"{collector_id}{ANTIGRAVITY_CLAUDE_GPT_SUFFIX}",
-    )
-
+ProviderKind = Literal["claude", "codex", "deepseek", "openai", "anthropic"]
 
 _COMPILED_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -68,8 +57,6 @@ def _selector_fields(collector: CollectorConfig) -> dict[str, object]:
         "credentials_path": collector.credentials_path,
         "keychain_account": collector.keychain_account,
         "account_email": collector.account_email,
-        "oauth_client_id_env": collector.oauth_client_id_env,
-        "oauth_client_secret_env": collector.oauth_client_secret_env,
         "known_balance_usd": collector.known_balance_usd,
         "balance_as_of": collector.balance_as_of,
     }
@@ -81,8 +68,6 @@ def _check_disallowed_fields(
     selected = _selector_fields(collector)
     for field in disallowed:
         if selected[field] is not None:
-            if field.startswith("oauth_"):
-                raise ValueError(f"{name} collector does not accept OAuth client env vars")
             raise ValueError(f"{name} collector does not accept {field}")
 
 
@@ -95,8 +80,6 @@ def _validate_deepseek_selectors(collector: CollectorConfig) -> None:
             "credentials_path",
             "keychain_account",
             "account_email",
-            "oauth_client_id_env",
-            "oauth_client_secret_env",
             "known_balance_usd",
             "balance_as_of",
         ),
@@ -110,8 +93,6 @@ def _validate_claude_selectors(collector: CollectorConfig) -> None:
         (
             "key_env",
             "account_email",
-            "oauth_client_id_env",
-            "oauth_client_secret_env",
             "known_balance_usd",
             "balance_as_of",
         ),
@@ -125,27 +106,11 @@ def _validate_codex_selectors(collector: CollectorConfig) -> None:
         (
             "key_env",
             "keychain_account",
-            "oauth_client_id_env",
-            "oauth_client_secret_env",
             "known_balance_usd",
             "balance_as_of",
         ),
         "Codex",
     )
-
-
-def _validate_antigravity_selectors(collector: CollectorConfig) -> None:
-    _check_disallowed_fields(
-        collector,
-        ("key_env", "keychain_account", "known_balance_usd", "balance_as_of"),
-        "Antigravity",
-    )
-    has_id = collector.oauth_client_id_env is not None
-    has_secret = collector.oauth_client_secret_env is not None
-    if has_id != has_secret:
-        raise ValueError(
-            "oauth_client_id_env and oauth_client_secret_env must be configured together"
-        )
 
 
 def _validate_openai_selectors(collector: CollectorConfig) -> None:
@@ -157,8 +122,6 @@ def _validate_openai_selectors(collector: CollectorConfig) -> None:
             "credentials_path",
             "keychain_account",
             "account_email",
-            "oauth_client_id_env",
-            "oauth_client_secret_env",
         ),
         "OpenAI",
     )
@@ -174,8 +137,6 @@ def _validate_anthropic_selectors(collector: CollectorConfig) -> None:
             "credentials_path",
             "keychain_account",
             "account_email",
-            "oauth_client_id_env",
-            "oauth_client_secret_env",
         ),
         "Anthropic",
     )
@@ -186,7 +147,6 @@ _PROVIDER_VALIDATORS = {
     "deepseek": _validate_deepseek_selectors,
     "claude": _validate_claude_selectors,
     "codex": _validate_codex_selectors,
-    "antigravity": _validate_antigravity_selectors,
     "openai": _validate_openai_selectors,
     "anthropic": _validate_anthropic_selectors,
 }
@@ -236,25 +196,13 @@ class CollectorConfig(BaseModel):
     credentials_path: str | None = None
     keychain_account: str | None = None
     account_email: str | None = None
-    oauth_client_id_env: str | None = None
-    oauth_client_secret_env: str | None = None
     known_balance_usd: float | None = Field(default=None, ge=0.0)
     balance_as_of: str | None = None
 
     def secret_env_vars(self) -> tuple[str, ...]:
-        ordered: list[str] = []
-        for name in (self.key_env, self.oauth_client_id_env, self.oauth_client_secret_env):
-            if name is not None and name not in ordered:
-                ordered.append(name)
-        return tuple(ordered)
+        return (self.key_env,) if self.key_env is not None else ()
 
     def stat_cards(self) -> tuple[StatCardSpec, ...]:
-        if self.provider == "antigravity":
-            gemini_id, claude_gpt_id = antigravity_card_ids(self.id)
-            return (
-                StatCardSpec(id=gemini_id, label=f"{self.label} · Gemini"),
-                StatCardSpec(id=claude_gpt_id, label=f"{self.label} · Claude & GPT"),
-            )
         return (StatCardSpec(id=self.id, label=self.label),)
 
     @model_validator(mode="after")
@@ -262,8 +210,6 @@ class CollectorConfig(BaseModel):
         _validate_collector_strings(self)
         self.stat_cards()
         _validate_env_var_name(self.key_env, "key_env")
-        _validate_env_var_name(self.oauth_client_id_env, "oauth_client_id_env")
-        _validate_env_var_name(self.oauth_client_secret_env, "oauth_client_secret_env")
         _validate_collector_optional_strings(self)
         _validate_provider_selectors(self)
         return self
@@ -281,15 +227,10 @@ class UsageConfig(BaseModel):
     @model_validator(mode="after")
     def validate_collectors(self) -> Self:
         seen_collector_ids: set[str] = set()
-        seen_card_ids: set[str] = set()
         for collector in self.collectors:
             if collector.id in seen_collector_ids:
                 raise ValueError(f"Duplicate collector id: '{collector.id}'")
             seen_collector_ids.add(collector.id)
-            for card in collector.stat_cards():
-                if card.id in seen_card_ids:
-                    raise ValueError(f"Duplicate stat card id: '{card.id}'")
-                seen_card_ids.add(card.id)
         return self
 
 

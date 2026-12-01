@@ -10,7 +10,6 @@ from pathlib import Path
 
 from meiva_builtins.plugins.meiva_usage.default_config import CollectorConfig
 from meiva_builtins.plugins.meiva_usage.probes.anthropic_costs import probe_anthropic
-from meiva_builtins.plugins.meiva_usage.probes.antigravity import probe_antigravity
 from meiva_builtins.plugins.meiva_usage.probes.claude import (
     probe_claude,
     read_macos_keychain_claude_credentials,
@@ -39,7 +38,6 @@ __all__ = (
     "default_codex_rpc_runner",
     "find_codex_binary",
     "probe_anthropic",
-    "probe_antigravity",
     "probe_claude",
     "probe_codex",
     "probe_collector",
@@ -64,17 +62,6 @@ def probe_collector(
     timeout_s: float = 10.0,
 ) -> dict[str, CardReading]:
     fetcher = http_fetch if http_fetch is not None else urllib_json_fetcher
-
-    if collector.provider == "antigravity":
-        return probe_antigravity(
-            collector,
-            user_home=user_home,
-            environ=environ,
-            now=now,
-            platform=platform,
-            http_fetch=fetcher,
-            display_tz=display_tz,
-        )
 
     reading: CardReading
     if collector.provider == "claude":
