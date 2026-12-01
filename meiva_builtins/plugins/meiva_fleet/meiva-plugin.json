@@ -7,15 +7,11 @@
   },
   "contributions": {
     "systemPromptSections": [
-      "fleet_self_section",
-      "reduce_context_switch_section"
+      "fleet_self_section"
     ],
     "compactReminderSections": [
       "fleet_compact_reminder"
-    ],
-    "config": {
-      "schema": "default_config.py"
-    }
+    ]
   },
   "category": "builtin"
 }

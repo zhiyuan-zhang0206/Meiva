@@ -78,7 +78,7 @@ def resume_lines(name: str, *, resumed: bool) -> tuple[str, ...]:
         "(its own service selection in place of "
         "--all-services) — its start leg rewrites pg_hba.conf and reloads the retained Postgres.\n"
         "    3. Send work to the agents on the resumed machine; "
-        "`meiva cluster status` / `meiva.agents.list_machines()` shows it again.",
+        "`meiva cluster status` shows it again.",
     )
 
 

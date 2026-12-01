@@ -904,9 +904,6 @@ root = "meiva_builtins/plugins/meiva_to_user/tests"
 root = "meiva_builtins/plugins/meiva_usage/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/skills/coordination/meiva-being-a-long-running-agent/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "meiva_builtins/skills/coordination/meiva-chatroom/tests"
 
 [[tool.pyright.executionEnvironments]]

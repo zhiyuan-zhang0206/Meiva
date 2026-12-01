@@ -21,7 +21,6 @@ from agent.preparation.prompt.system_prompt import (
     align_before_action_section,
     build_system_prompt,
     codeact_section,
-    cross_machine_delegation_section,
     invest_in_the_future_section,
     keep_it_simple_section,
     temporal_awareness_section,
@@ -61,7 +60,7 @@ def test_every_registered_section_renders_from_the_same_inputs(
     rendered = [section(inputs) for section in sections]
 
     assert all(isinstance(text, str) for text in rendered)
-    assert len(rendered) == len(sections) >= 15
+    assert len(rendered) == len(sections)
     assert any(text for text in rendered)
 
 
@@ -510,94 +509,6 @@ def test_supported_models_all_have_cutoff():
             )
 
 
-# --- Cross-machine delegation hint ---
-
-# User-finalized wording, shipped verbatim — do not "improve" it.
-_CROSS_MACHINE_DELEGATION_SENTENCE = (
-    "When working across different machines, consider spawning an agent on "
-    "the target machine and let it do the work for you, as it can access the "
-    "machine's resources directly."
-)
-
-
-@pytest.mark.parametrize(
-    ("enabled", "expect_section"),
-    [
-        (True, True),
-        (False, False),
-    ],
-)
-def test_cross_machine_delegation_section_gating(enabled: bool, expect_section: bool):
-
-    rendered = cross_machine_delegation_section(
-        _inputs(agent__prompt_cross_machine_delegation_enabled=enabled)
-    )
-
-    if expect_section:
-        assert rendered == _CROSS_MACHINE_DELEGATION_SENTENCE
-    else:
-        assert rendered == ""
-
-
-def test_cross_machine_delegation_section_is_verbatim():
-    """The section renders the user-finalized sentence exactly — a wording
-    change anywhere in the sentence fails this test on purpose."""
-
-    rendered = cross_machine_delegation_section(
-        _inputs(agent__prompt_cross_machine_delegation_enabled=True)
-    )
-
-    assert rendered == _CROSS_MACHINE_DELEGATION_SENTENCE
-    assert rendered.count("machine") == 3
-
-
-def test_cross_machine_delegation_section_names_no_api_detail():
-    """Semantic steer only: no SDK function signatures (no `spawn(...)`),
-    no concrete mechanism (no SSH) — the stable part is the rule, not the
-    API, so the section must stay mechanism-free (user preference: system
-    prompt sections describe semantics, not call syntax)."""
-
-    rendered = cross_machine_delegation_section(
-        _inputs(agent__prompt_cross_machine_delegation_enabled=True)
-    )
-
-    assert "spawn(" not in rendered
-    assert "ssh" not in rendered.lower()
-
-
-def test_cross_machine_delegation_hint_in_full_prompt_when_on():
-    """End-to-end: with the toggle on (the default), the sentence is part of
-    the assembled system prompt, rendered after the delegation check."""
-
-    prompt = build_system_prompt(
-        EMPTY,
-        _slices(agent__prompt_cross_machine_delegation_enabled=True),
-        agent_id=1,
-        catalog=build_model_catalog(home=meiva_home()),
-        home=meiva_home(),
-        environ=ENVIRON,
-    )
-
-    assert _CROSS_MACHINE_DELEGATION_SENTENCE in prompt
-    assert prompt.index(_CROSS_MACHINE_DELEGATION_SENTENCE) > prompt.index("# Before you act")
-
-
-def test_cross_machine_delegation_hint_absent_from_full_prompt_when_off():
-    """End-to-end: with the toggle off, the sentence is gone from the
-    assembled prompt entirely."""
-
-    prompt = build_system_prompt(
-        EMPTY,
-        _slices(agent__prompt_cross_machine_delegation_enabled=False),
-        agent_id=1,
-        catalog=build_model_catalog(home=meiva_home()),
-        home=meiva_home(),
-        environ=ENVIRON,
-    )
-
-    assert _CROSS_MACHINE_DELEGATION_SENTENCE not in prompt
-
-
 # ── workspace section: pre-compact history dump pointer ─────────────────────
 
 
@@ -610,10 +521,9 @@ def test_workspace_section_names_the_history_dump() -> None:
     off = _slices(agent__workspace_in_system_prompt=True, agent__history_dump_enabled=False)
 
     rendered = agent_workspace_pointer(on, agent_id=1)
-    assert "[label](path-or-url)" in rendered
-    assert "conversation messages and `to_user.md`" in rendered
-    assert "Only Markdown, images, and videos are rendered" in rendered
-    assert "do not use HTML files" in rendered
+    assert "Markdown links are clickable in your conversation and this document" in rendered
+    assert "linked images and videos render directly" in rendered
+    assert "to_user.html" not in rendered
     assert "message-history/" in rendered
     assert "grep -rn 'keyword' message-history/" in rendered
     assert "message-history" not in agent_workspace_pointer(off, agent_id=1)
@@ -680,13 +590,12 @@ def test_long_running_operation_without_fleet():
     )
     assert prompt.count("# Efficient long-running operation") == 1
     assert "## Agent-to-agent communication" not in prompt
-    assert "end the turn idle" in prompt
-    assert "deliver the result and end the turn" in prompt
-    assert "required response time" in prompt
-    assert "preserving required verification" in prompt
-    assert "meiva agents restart <id> --source agent:<id> --at-turn-end" in prompt
-    assert "meiva agents hide <id>" in prompt
-    assert "meiva agents unhide <id>" in prompt
+    assert "Sidebar visibility is independent" in prompt
+    assert "End the turn when awaiting a peer" in prompt
+    assert "Deliver the result and end the turn when done" in prompt
+    assert "Python `script` in `meiva.schedules`" in prompt
+    assert "`meiva.shell.run_background` or `meiva.shell.sessions`" in prompt
+    assert "waiting conditions in `ongoing.md` or personal memory" in prompt
 
 
 def test_harness_sdk_expand_section_exposes_identity() -> None:

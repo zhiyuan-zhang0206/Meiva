@@ -61,7 +61,7 @@ class LivenessState(StrEnum):
 # The runtime loop an agent runs on, fixed for the agent's whole life: `meiva` is
 # the built-in runtime, the others run the loop on an external CLI. The model is a
 # separate choice, `spawn(harness=...)` picks it, a fork keeps its source's, and
-# `harness_availability()` reports what this machine can run.
+# `meiva harness status` reports what this machine can run.
 # meiva:link base/agents/docs/harness/harness.md
 class Harness(StrEnum):
     MEIVA = "meiva"
@@ -439,7 +439,7 @@ class SpawnTargetNotAgentRunner(MeivaAgentError):  # noqa: N818 — state descri
     agent-runner capability, so it cannot run agents (e.g. a gateway-only
     host).
 
-    Pass a machine that runs agents — see `meiva.agents.list_machines()`.
+    Pass a machine that runs agents — see `meiva cluster machines`.
     """
 
     reason = ErrorReason.SPAWN_TARGET_NOT_AGENT_RUNNER

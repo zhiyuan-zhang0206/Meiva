@@ -256,3 +256,32 @@ def test_the_cluster_status_fetch_without_a_credential_raises_instead_of_dialing
 def test_the_cluster_status_fetch_of_a_host_with_no_gateway_url_raises_the_named_error() -> None:
     with pytest.raises(GatewayApiBaseMissing):
         fetch_gateway_cluster_status(access_to(""))
+
+
+def test_machines_lists_agent_runners_with_cached_liveness(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from cli.commands.cluster.control import cmd_cluster_machines
+
+    route = ("GET", "/api/cluster/machines")
+    rows = [
+        {"name": "browser", "description": "Headed browser", "live": True},
+        {"name": "spare", "description": None, "live": False, "is_staging": True},
+    ]
+    with serving({route: Reply(body=rows)}) as gateway:
+        assert cmd_cluster_machines(access=access_to(gateway.url)) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "browser  [live]  Headed browser",
+        "spare (staging)  [offline]",
+    ]
+
+
+def test_machines_reports_invalid_liveness(capsys: pytest.CaptureFixture[str]) -> None:
+    from cli.commands.cluster.control import cmd_cluster_machines
+
+    route = ("GET", "/api/cluster/machines")
+    with serving({route: Reply(body=[{"name": "runner", "live": "yes"}])}) as gateway:
+        assert cmd_cluster_machines(access=access_to(gateway.url)) == 1
+    captured = capsys.readouterr()
+    assert "live" in captured.err
+    assert not captured.out

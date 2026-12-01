@@ -1,10 +1,30 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import TextIO
+
+from base.agents.birth.harness import HarnessProbe
+from base.api_contracts.agent_contract import Harness
+
+
+def cmd_harness_status(rows: Sequence[HarnessProbe]) -> int:
+    for row in rows:
+        location = "built in" if row.harness is Harness.MEIVA else row.binary or "-"
+        path_note = " (off PATH)" if row.binary and not row.on_path else ""
+        print(f"{row.harness.value}  [{row.status}]  {location}{path_note}  {row.reason}")
+        for model in row.models:
+            efforts = ", ".join(model.reasoning_effort_options)
+            default = (
+                f" (default: {model.reasoning_effort_default})"
+                if model.reasoning_effort_default
+                else ""
+            )
+            print(f"  {model.id}{f'  {efforts}{default}' if efforts else ''}")
+    return 0
+
 
 # meiva:note
 # A harness child reaches the cluster through an attachment, and the bridge wants one

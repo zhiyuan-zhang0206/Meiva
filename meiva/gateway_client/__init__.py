@@ -341,8 +341,3 @@ def get_agent(agent_id: int) -> dict[str, object]:
 def interrupt(agent_id: int, *, message: str, source: str | None = None) -> str:
     plan = agent_plans.interrupt_request(agent_id, _actor_or(source), message=message)
     return _StatusAnswer.model_validate(_transport.json_object(_run(plan, _ctx(None)))).status
-
-
-def list_machines() -> list[dict[str, object]]:
-    """GET /api/cluster/machines → list of {name, description, live} dicts."""
-    return _transport.json_rows(_run(Request("GET", "/api/cluster/machines"), _ctx(None)))

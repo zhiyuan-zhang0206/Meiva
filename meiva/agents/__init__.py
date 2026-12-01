@@ -25,19 +25,13 @@ from base.api_contracts.agent_contract import ForkHarnessMismatch as ForkHarness
 from base.api_contracts.agent_contract import ForkSourceEmpty as ForkSourceEmpty
 from base.api_contracts.agent_contract import GatewayUnavailable as GatewayUnavailable
 from base.api_contracts.agent_contract import HarnessNotLaunchable as HarnessNotLaunchable
-from base.api_contracts.agent_contract import HarnessStatus as HarnessStatus
 from base.api_contracts.agent_contract import InvalidModelConfig as InvalidModelConfig
 from base.api_contracts.agent_contract import MachineNotRegistered as MachineNotRegistered
-from base.api_contracts.agent_contract import ProbedHarnessModel as ProbedHarnessModel
 from base.api_contracts.agent_contract import SpawnTargetNotAgentRunner as SpawnTargetNotAgentRunner
 from base.host.boundary.json_values import is_object_dict
 from meiva import gateway_client
 from meiva.agents import peers, schedule_capability
-from meiva.agents.contracts import (
-    HarnessAvailability,
-    Machine,
-    Neighbor,
-)
+from meiva.agents.contracts import Neighbor
 from meiva.agents.gateway_rows import (
     AgentDirectoryPage as AgentDirectoryPage,
 )
@@ -45,7 +39,6 @@ from meiva.agents.gateway_rows import (
     AgentRow as AgentRow,
 )
 from meiva.agents.gateway_rows import (
-    machines_from_rows,
     neighbor_from_row,
     object_rows,
     optional_integer,
@@ -59,21 +52,14 @@ __all_for_meiva__ = [
     "AgentRow",
     "AgentStatus",
     "Harness",
-    "HarnessAvailability",
     "InterruptResult",
-    "Machine",
     "Neighbor",
-    "ProbedHarnessModel",
-    "commands",
-    "compact",
     "get_ancestors",
     "get_last_message",
     "get_neighbors",
     "get_status",
-    "harness_availability",
     "interrupt",
     "list_agents",
-    "list_machines",
     "send_message",
     "spawn",
 ]
@@ -158,40 +144,6 @@ def list_agents(
     )
 
 
-def list_machines() -> list[Machine]:
-    return machines_from_rows(gateway_client.list_machines())
-
-
-def harness_availability() -> list[HarnessAvailability]:
-    """Report which harnesses this machine can run, one row per harness.
-
-    Each row says whether the harness's command is installed and whether it is signed
-    in, with a readable reason. A sign-in state that cannot be read here reports
-    `unknown` instead of being guessed, and an unproven sign-in is never reported as a
-    proven one. The check asks that harness's own CLI for its login state under a
-    bounded timeout; it starts no session, spends no quota and reads this machine only.
-    """
-    from base.agents.birth.harness import probe_local_harnesses
-    from meiva.sdk_surface import process_context
-    from meiva.sdk_surface import settings as sdk_settings
-
-    environ = process_context.current_context().require_environ()
-    return [
-        HarnessAvailability(
-            harness=row.harness,
-            status=row.status,
-            reason=row.reason,
-            binary=row.binary,
-            on_path=row.on_path,
-            models=row.models,
-        )
-        for row in probe_local_harnesses(
-            now=sdk_settings.clock().now(),
-            environ=environ,
-        )
-    ]
-
-
 def spawn(
     prompt: str | None = None,
     fork_from: int | None = None,
@@ -221,8 +173,8 @@ def spawn(
     effort options; none for a model that has no effort levels), or it is refused. Naming
     neither inherits your own model and effort. Its `harness` key selects the initial runtime
     loop, the way `meiva agents restart` switches it later: "meiva" (the default), "claude_code", "codex" or
-    "antigravity". An unknown name is refused. `harness_availability()` reports which ones this
-    machine can run. A harness no launcher can start yet is refused with `HarnessNotLaunchable`
+    "antigravity". An unknown name is refused. `meiva harness status` checks what the local machine can run.
+    A harness no launcher can start yet is refused with `HarnessNotLaunchable`
     before any row is written, and so is a fork of an agent born on one.
     `fork_from` copies another agent's conversation and keeps its config: the overlay may then
     only add entries to `skills_to_inject_into_system_prompt` / `skills_to_expand_at_start`

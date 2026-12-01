@@ -508,7 +508,7 @@ async def _execute(env: RosterEnv, step: RosterStep) -> MachineStatus:
 # liveness is agent-runner data a pure gateway does not have).
 #
 # Public because `gateway/cluster/router.py:get_cluster_machines` reuses the same fan-out to
-# back meiva.agents.list_machines(). The rows come back sorted by machine name.
+# back meiva cluster machines. The rows come back sorted by machine name.
 async def gather_cluster_status(
     env: RosterEnv, rows: Sequence[RosterRowSpec], snapshots: Mapping[str, Snapshot] | None
 ) -> list[MachineStatus]:

@@ -1,10 +1,9 @@
-exports = ["default_config.py", "tests"]
+exports = ["tests"]
 
 [uses]
-"preparation.py" = ["default_config.py"]
 "external_preparation.py" = ["preparation.py"]
 "agent_runtime.py" = ["preparation.py"]
-"tests" = ["agent_runtime.py", "default_config.py"]
+"tests" = ["agent_runtime.py"]
 
 [purity]
 "__init__.py" = "strict"

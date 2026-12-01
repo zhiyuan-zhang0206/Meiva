@@ -47,6 +47,24 @@ class SchemaMismatchStatus(BaseModel):
     detail: str
 
 
+class AgentMachineRow(BaseModel):
+    """One machine as exposed to agents via meiva.agents.list_machines().
+
+    Intentionally minimal: name + free-text description + determinate liveness.
+    A paused host is still live, but a reached host whose status operation
+    failed has no liveness verdict, so `live=False` until a probe returns a
+    concrete paused value. role / gateway_url stay internal to ops and are not
+    surfaced to agents.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    description: str | None = None
+    live: bool
+    is_staging: bool = False
+
+
 class MachineStatus(BaseModel):
     """A machines-table row state — augmented with live probe results.
 
@@ -124,7 +142,6 @@ class MachineStatus(BaseModel):
     shell_count: int = 0
     agent_host_online: bool | None = None
     supervisor_online: bool | None = None
-    # Agent-runner detail surfaced on the Status Page.
     agent_count: int = 0
     session_count: int = 0
     # Sessions grouped by agent for hierarchical display.

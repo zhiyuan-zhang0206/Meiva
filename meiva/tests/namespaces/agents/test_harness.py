@@ -130,15 +130,6 @@ def test_spawn_accepts_uncatalogued_model_on_external_harness(
     }
 
 
-def test_harness_availability_reports_every_harness() -> None:
-    rows = agents.harness_availability()
-    assert [row.harness for row in rows] == list(agents.Harness)
-    assert all(row.reason for row in rows)
-    assert rows[0].status == "available"
-    assert rows[0].harness is agents.Harness.MEIVA
-    assert rows[0].models == ()
-
-
 def test_fork_without_a_machine_names_none_and_leaves_the_default_to_the_gateway(
     gateway_requests: list[httpx.Request],
 ) -> None:

@@ -234,7 +234,7 @@ class GeneralSettings(EnvSettings):
         title="Machine description",
         default="",
         alias="MEIVA_MACHINE_DESCRIPTION",
-        description="Free-text note of what this host is for, surfaced to agents via meiva.self.MACHINE_SPEC and meiva.agents.list_machines(). Empty is legal.",
+        description="Free-text note of what this host is for, surfaced to agents via meiva.self.MACHINE_SPEC and meiva cluster machines. Empty is legal.",
         json_schema_extra={
             "restart_required": "all",
             "writable": True,

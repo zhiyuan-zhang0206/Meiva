@@ -138,7 +138,6 @@ def test_bootstrap_program_authenticates_and_leaves_the_payload_out_of_logs(
         "MEIVA_PLUGIN_CLUSTER_CONFIG": json.dumps(
             {
                 "lm_typesafe": {"local_endpoint": "", "local_models": {}},
-                "meiva_fleet": {"reduce_context_switch": True},
                 "meiva_usage": {"collectors": []},
             }
         ),

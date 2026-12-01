@@ -73,6 +73,11 @@ def test_entry_plan_lite_config_and_transport_key() -> None:
     assert not needs_transport_key(["status"])
 
 
+def test_harness_status_runs_with_lite_config() -> None:
+    assert uses_lite_config(["harness", "status"], unit_stopped=False)
+    assert not uses_lite_config(["harness", "exec"], unit_stopped=False)
+
+
 def test_entry_plan_profile_and_token_selection() -> None:
     env = {"MEIVA_PROCESS_PROFILE": "agent"}
     normalize_profile_env(env)

@@ -62,7 +62,7 @@ def spawn_target_refusal(
         return SpawnTargetNotAgentRunner(
             f"spawn target {target!r} has no agent-runner capability; agents run on "
             "agent-runner machines. Pass body.machine = <an agent-runner name> "
-            "(see meiva.agents.list_machines())."
+            "(see meiva cluster machines)."
         )
     if paused:
         return MachinePaused(

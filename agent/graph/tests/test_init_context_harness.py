@@ -204,9 +204,8 @@ async def test_external_harness_cold_start_establishes_handoff_and_standing_note
     assert len(handoffs) == 2
     on_disk = instructions_path(paths.workspace_dir(tid, home=meiva_home())).read_text()
     assert ongoing not in on_disk
-    assert "immediately call `meiva.ui.publish(...)` with one concise sentence" in on_disk or (
-        "emit one brief `MEIVA_DISPLAY_TO_USER`" in on_disk
-    )
+    assert "one brief visible confirmation" in on_disk
+    assert "Skip low-information opening acknowledgements" not in on_disk
 
 
 @pytest.mark.parametrize("harness", [Harness.CLAUDE_CODE, Harness.CODEX])
@@ -575,19 +574,18 @@ async def test_claude_code_wake_and_instructions_file_include_visibility_why_whi
     claude_saved = _instructions_file(4245).read_text(encoding="utf-8")
 
     for doc in (claude_prompt, claude_saved):
-        visibility = doc.split("## Output visibility\n\n", 1)[1].split("\n\n## User attention", 1)[
-            0
-        ]
-        assert "Unlike standalone Claude Code" in visibility
-        assert "worker reports to its delegator" in visibility
+        visibility = doc.split("## Visibility syntax\n\n", 1)[1].split(
+            "\n\n## When to surface to the user", 1
+        )[0]
+        assert "terminal-style final summary" in visibility
         assert "via `meiva.agents.send_message`" in doc
         assert "MEIVA_HIDE_FROM_USER" in visibility
 
     for other_id, other in ((4246, Harness.CODEX), (4247, Harness.ANTIGRAVITY)):
         other_prompt = await _wake_prompt(other, database_gate, agent_id=other_id)
         other_saved = _instructions_file(other_id).read_text(encoding="utf-8")
-        assert "Unlike standalone Claude Code" not in other_prompt
-        assert "Unlike standalone Claude Code" not in other_saved
+        assert "terminal-style final summary" not in other_prompt
+        assert "terminal-style final summary" not in other_saved
 
 
 @pytest.mark.parametrize("harness", [Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY])

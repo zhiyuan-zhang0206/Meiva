@@ -203,12 +203,8 @@ def test_delegation_check_makes_consulting_the_index_mandatory(tmp_path: Path) -
     text = _delegation_check(tmp_path, inject=["*"])
 
     assert "# Capabilities" in text
-    assert "SKILL.md" in text
-    assert "meiva.help(meiva.skills.<name>)" in text
-    assert text.index("Does a skill already cover this?") < text.index(
-        "Is someone else already responsible?"
-    )
-    assert "1. Does a skill already cover this?" in text
+    assert text.index("Check `# Capabilities`") < text.index("Is someone else already responsible?")
+    assert "1. Check `# Capabilities`" in text
     assert "4. Proactively parallelize independent work." in text
 
 
@@ -217,11 +213,9 @@ def test_delegation_check_routes_nontrivial_work_without_forcing_methods(tmp_pat
 
     text = _delegation_check(tmp_path, inject=["*"])
 
-    assert "read meiva-workflow when available" in text
-    assert "meiva.help(meiva.skills.meiva_workflow)" in text
-    assert "non-trivial, ambiguous, consequential, sustained, or parallel" in text
-    assert "does not mandate an interview" in text
-    assert "goal supervision, or a plan document" in text
+    assert "use `meiva-workflow` to choose an approach for substantial work" in text
+    assert "3. Check each peer's capabilities and authority" in text
+    assert "`meiva.agents.spawn(machine=...)`" in text
     assert "1% chance" not in text
     assert "Keep it yourself only" not in text
     assert "Proactively parallelize independent work." in text
@@ -242,7 +236,7 @@ def test_delegation_check_drops_the_index_step_when_there_is_no_index(tmp_path: 
 def test_delegation_check_keeps_the_index_step_for_servers_alone(tmp_path: Path) -> None:
     text = _delegation_check(tmp_path, inject=[], servers=(CHROME,))
 
-    assert "1. Does a skill already cover this?" in text
+    assert "1. Check `# Capabilities`" in text
 
 
 def test_flagged_description_withheld_from_index(tmp_path: Path) -> None:

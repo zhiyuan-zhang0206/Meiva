@@ -129,7 +129,7 @@ def test_exec_child_closure_stays_lite_with_real_pin_map(
             default_home=_isolated_boot_home,
         )
         assert updated.returncode == 0, updated.stderr
-        assert (_isolated_boot_home / "configs" / "meiva_fleet" / "config.json").is_file()
+        assert (_isolated_boot_home / "configs" / "lm_typesafe" / "config.json").is_file()
     request = tmp_path / "req.json"
     result = tmp_path / "res.json"
     code = (

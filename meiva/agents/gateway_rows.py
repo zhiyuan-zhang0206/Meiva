@@ -8,19 +8,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
 from base.api_contracts.agent_contract import AgentStatus
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from meiva.agents import row_text
-from meiva.agents.contracts import Machine, Neighbor
+from meiva.agents.contracts import Neighbor
 
 __all_for_meiva__ = [
     "AgentDirectoryPage",
     "AgentRow",
-    "machines_from_rows",
     "neighbor_from_row",
     "object_rows",
     "row_from_dict",
@@ -81,18 +80,6 @@ def _relative_time(dt: datetime) -> str:
     zone = current_clock.zone()
     now = current_clock.now().astimezone(zone)
     return row_text.relative_age(dt.astimezone(zone), now=now)
-
-
-def machines_from_rows(rows: Sequence[object]) -> list[Machine]:
-    """Machine rows -> Machine dataclasses."""
-    return [
-        Machine(
-            name=text(row["name"], "name"),
-            description=optional_text(row.get("description"), "description"),
-            live=boolean(row["live"], "live"),
-        )
-        for row in object_rows(rows, "machines")
-    ]
 
 
 # meiva:note

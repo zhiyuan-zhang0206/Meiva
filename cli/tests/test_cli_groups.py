@@ -79,7 +79,7 @@ def test_update_binds_window_inputs_without_touching_local_home(tmp_path: Path) 
 
 
 def test_cluster_group_has_status_and_destroy() -> None:
-    assert {"status", "destroy"} <= _cluster_choices()
+    assert {"status", "machines", "destroy"} <= _cluster_choices()
 
 
 def test_cluster_destroy_acts_on_this_home_and_takes_no_path(tmp_path: Path) -> None:
