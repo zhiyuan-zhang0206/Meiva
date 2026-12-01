@@ -1,31 +1,12 @@
 # Sending and the bottom edge
 
-An active send places the new human bubble in the timeline before the first
-visible frame. Its bottom leaves one third of the readable height below it.
-That height excludes the header and dock overlap. The scrollport follows the
-visual viewport through the existing mobile shell, including while the
-keyboard is open. The target stops at the natural top for short conversations.
-For a tall bubble, the last part of its content remains visible. The same
-placement opens a conversation if its first history read or image layout is
-still pending. When history arrives, it is laid out around the sent bubble.
+A send moves nothing (user ruling 2026-11-20: keep it simple). The reader's own
+message arrives in the timeline like any other row. A reader who follows the
+tail keeps following it, and a reader in history keeps their place. No space
+opens below the conversation for the sent message.
 
-The local submission token is consumed once. The same row anchor holds the
-bubble on confirmation and streaming updates, using its stable local identity
-through replacement by the committed row. The writer adds only the space
-needed under the log to reach the target. Working and reply content use up
-that space as they grow, so the bubble and the beginning of the reply stay in
-place. A short reply keeps its reading position when it finishes. Later
-measurements preserve the bubble bottom through changes above it, such as
-images loading in earlier messages. A shrinking readable area can move it up
-to keep the start of the reply in view.
-
-Wheel, touch, scrolling keys, and the scrollbar return position control to the
-reader. An explicit quote jump, work-block toggle or the down arrow uses the
-ordinary placement path. Any reserve still needed to hold the reader's
-position recedes as the reader moves up or the log grows. The centered down
-arrow appears when reply content continues below the readable area and the
-natural end lies farther down. It rides to the natural end and resumes tail
-following. It steps aside while the question panel is open.
+The centered down arrow rides to the tail and follows it from there. It is
+hidden at the scrollable end, and while the question panel is open.
 
 The ride is timed by the timeline, not by the browser's smooth scroll, whose
 duration grows with the distance without bound (user ruling 2026-11-20):

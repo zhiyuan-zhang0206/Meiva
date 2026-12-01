@@ -149,13 +149,10 @@ disclosure chevron, and expanded summary remain unshimmered.
 
 ### Work around a browser send
 
-The work slot is keyed to the submitted human row from its first paint and sits
-after the latest human row of its stretch, so a message sent while the agent is
-busy lands above the Working row. Before details arrive the slot displays one
-noninteractive Working row whose live clock reads elapsed time since Send. An
-unclaimed busy follow-up stays at the tail after any earlier reply rather than
-splicing above it, and once the first turn's reply lands, the follow-up owns a
-continuous Working slot until its own reply swaps into that slot.
+Once a browser-sent human message lands in the authoritative timeline, its work
+slot is keyed to that human row and sits after the latest human row of its
+stretch. Before details arrive the slot displays one noninteractive Working row
+anchored on the prompt's server timestamp.
 
 A reply mounts once its repaired Markdown holds a character that draws as text.
 An empty start, whitespace, a pending visibility prefix, or bare syntax such as

@@ -2,16 +2,16 @@
 
 // Persistent user settings — loaded from the server-side user_settings
 // DB table, with local defaults for every known key. Values are cached in
-// React Query and mutated through optimistic updates + server PUT.
+// React Query and updated from authoritative server PUT responses + refetch.
 //
 // Usage:
-//   const { settings, setSetting, isLoading } = useUserSettings();
+//   const { settings, setSetting, isLoading, isPending } = useUserSettings();
 //   const showHidden = settings["display.show_hidden_agents"] === true;
 //
-// The hook returns the merged settings map (defaults + server values) and
-// a setSetting(key, value) that optimistically updates the cache while
-// PUTting to the server. Falls back to defaults when the server is
-// unreachable.
+// The hook returns the merged settings map (defaults + server values),
+// a setSetting(key, value) that writes to the server and updates the cache
+// once the server confirms, and isPending for in-flight write feedback.
+// Falls back to defaults when the server is unreachable.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -24,7 +24,7 @@ import {
   SETTINGS_QUERY_KEY,
   defaultUserSettings,
   mergeUserSettings,
-  withOptimisticSetting,
+  withConfirmedSetting,
 } from "./user-settings-plan";
 
 export { SETTINGS_QUERY_KEY } from "./user-settings-plan";
@@ -33,6 +33,7 @@ export function useUserSettings(): {
   settings: Record<string, unknown>;
   setSetting: (key: string, value: unknown) => void;
   isLoading: boolean;
+  isPending: boolean;
 } {
   const client = useApi();
   const queryClient = useQueryClient();
@@ -58,33 +59,14 @@ export function useUserSettings(): {
   const mutation = useMutation({
     mutationFn: ({ key, value }: { key: string; value: unknown }) =>
       client.putSetting(key, value),
-    onMutate: async ({ key, value }) => {
-      // Cancel in-flight queries so they don't overwrite our optimistic update
-      await queryClient.cancelQueries({ queryKey: SETTINGS_QUERY_KEY });
-      // Snapshot previous value for rollback. Before the initial GET has
-      // populated the cache (e.g. the sidebar quick toggle clicked right
-      // after load), fall back to the defaults so onError still restores
-      // a sane state instead of skipping the rollback.
-      const prev =
-        queryClient.getQueryData<Record<string, unknown>>(SETTINGS_QUERY_KEY) ??
-        defaultUserSettings();
-      // Optimistically update
+    onSuccess: (saved) => {
       queryClient.setQueryData<Record<string, unknown>>(SETTINGS_QUERY_KEY, (old) =>
-        withOptimisticSetting(old, key, value),
+        withConfirmedSetting(old, saved.key, saved.value),
       );
-      return { prev };
-    },
-    onError: (err, _vars, context) => {
-      // Roll back on failure — and say so: a silently reverted preference
-      // looks like the app ignored the user (Task #1051).
-      if (context?.prev) {
-        queryClient.setQueryData(SETTINGS_QUERY_KEY, context.prev);
-      }
-      useStore.getState().showToast(`Failed to save setting: ${errMsg(err)}`);
-    },
-    onSettled: () => {
-      // Refetch to reconcile with server truth (rare, but belt-and-suspenders)
       void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
+    },
+    onError: (err) => {
+      useStore.getState().showToast(`Failed to save setting: ${errMsg(err)}`);
     },
   });
 
@@ -103,6 +85,7 @@ export function useUserSettings(): {
     settings: data ?? defaultUserSettings(),
     setSetting,
     isLoading,
+    isPending: mutation.isPending,
   };
 }
 

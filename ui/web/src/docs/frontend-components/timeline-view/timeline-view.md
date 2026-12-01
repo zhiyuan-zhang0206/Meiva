@@ -15,8 +15,7 @@ by page entry plus agent. A reader who left in history returns to their exact
 row and offset. A reader who left at the tail returns to the dock-safe end
 bounded by any unread content. A first visit with unread content uses the same
 placement. Work and detail expansion choices are retained under the same
-identity. Active sends set the reading position through the single timeline
-anchor. See [sending and the bottom edge](send-anchor.md).
+identity. A send moves nothing: see [sending and the bottom edge](send-anchor.md).
 
 The centered down arrow takes the reader to the current tail ([sending and the
 bottom edge](send-anchor.md)). Older paging

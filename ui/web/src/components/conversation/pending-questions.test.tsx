@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 
 import type { QuestionItem } from "@/lib/contracts/types";
 import { QUESTION_REGION_MAX_HEIGHT_CLASS } from "@/lib/layout/layout";
-import { QUESTIONS_QUERY_KEY, dropTombstonesResetForTest } from "@/lib/notifications/use-questions";
+import { QUESTIONS_QUERY_KEY } from "@/lib/notifications/use-questions";
 import { useStore } from "@/lib/state/store";
 import { resetTransport, transport } from "@/test-support/fake-api";
 import { renderWithProviders } from "@/test-support/render";
@@ -25,7 +25,7 @@ beforeEach(() => {
   resetTransport();
   transport.getSettings.mockResolvedValue({ settings: [] });
 });
-afterEach(() => { cleanup(); dropTombstonesResetForTest(); });
+afterEach(() => { cleanup(); });
 
 it("opens expanded by default above the composer and retains independent drafts through collapse", () => {
   renderQuestions(<PendingQuestions agentId={7} questions={questions} failed={false} maxWidthCss="768px" />);
@@ -76,7 +76,7 @@ it("opens expanded by default above the composer and retains independent drafts 
   expect(screen.getAllByRole("textbox")).toHaveLength(1);
 });
 
-it("settles every open question in one submission and drops them all from the shared queue", async () => {
+it("settles every open question in one submission and invalidates the questions query without mutating cache optimistically", async () => {
   transport.answerQuestions.mockResolvedValue({ kind: "settled" });
   const { queryClient } = renderQuestions(<PendingQuestions agentId={7} questions={questions} failed={false} />);
   queryClient.setQueryData(QUESTIONS_QUERY_KEY, { awaiting: questions });
@@ -91,7 +91,8 @@ it("settles every open question in one submission and drops them all from the sh
     expected_ids: [1, 2],
     results: [{ id: 1, answer: { text: "First answer" } }, { id: 2 }],
   }, expect.any(String)));
-  await waitFor(() => expect(queryClient.getQueryData<{ awaiting: QuestionItem[] }>(QUESTIONS_QUERY_KEY)?.awaiting).toEqual([]));
+  await waitFor(() => expect(queryClient.getQueryState(QUESTIONS_QUERY_KEY)?.isInvalidated).toBe(true));
+  expect(queryClient.getQueryData<{ awaiting: QuestionItem[] }>(QUESTIONS_QUERY_KEY)?.awaiting).toEqual(questions);
 });
 
 it("retains drafts on a failed submission and retries it under the same operation key", async () => {

@@ -2,6 +2,7 @@
 
 import type { Quote } from "@/lib/contracts/types";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useSeenPosition } from "@/lib/context/use-seen-position";
 import { useUserMessages, withUserMessages } from "@/lib/context/use-user-messages";
 import { useTranslations } from "next-intl";
@@ -11,7 +12,7 @@ import type { ComponentProps, ComponentType } from "react";
 import type { AgentSidebar as AgentSidebarComponent } from "@/components/agent-sidebar";
 import { ErrorBoundary } from "@/components/connection/error-boundary";
 import { CodeHighlighterPreloader } from "@/components/content/code-highlighter-preloader";
-import { clearPersistedSend, type Composer as ComposerComponent, type StageQueueBatch } from "@/components/conversation/composer";
+import type { Composer as ComposerComponent, StageQueueBatch } from "@/components/conversation/composer";
 import { PendingQuestions } from "@/components/conversation/pending-questions";
 import { PendingStrip } from "@/components/conversation/pending-strip";
 import type { UploadButton as UploadButtonComponent } from "@/components/conversation/upload-button";
@@ -22,7 +23,7 @@ import { HomeLayout } from "@/components/shell/home-layout";
 import { hasSavedTimelinePlace, hasTailDeparture, type ReloadRestoreConfig, type TimelineView as TimelineViewComponent } from "@/components/timeline";
 import { InlineError } from "@/components/ui/inline-error";
 import { useBrowser } from "@/lib/browser/browser-provider";
-import { usePendingMessagesState, withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
+import { usePendingMessages, withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
 import { useAgentVisibility } from "@/lib/agents/use-agent-visibility";
 import type { useAgents } from "@/lib/agents/use-agents";
 import type { useSidebarCollapsed } from "@/lib/agents/sidebar";
@@ -33,7 +34,6 @@ import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import type { AgentRow, DeliveredUploadStatus, UserMessage } from "@/lib/contracts/types";
 import { errMsg } from "@/lib/contracts/errors";
 import { cn } from "@/lib/format/utils";
-import { clearMessageSent, markMessageSent } from "@/lib/format/interaction-timing";
 import type { Harness } from "@/lib/harness/harness";
 import type { AlertsSignal } from "@/lib/notifications/use-firing-alerts";
 import { useMobileAttention } from "@/lib/notifications/use-mobile-attention";
@@ -45,9 +45,8 @@ import type { Store } from "@/lib/state/store";
 import type { useUserSettings } from "@/lib/state/use-user-settings";
 import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import type { UseTimelineResult } from "@/lib/timeline/use-timeline";
-import { ApiError, MessageDeliveryUnknownError } from "@/lib/transport/api";
+import { MessageDeliveryUnknownError } from "@/lib/transport/api";
 import { useApi, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
-import { LocalSendActions, projectLocalSends, reconcileLocalSends, useLocalSends, type LocalSendRequest } from "@/lib/composer/use-local-sends";
 
 // meiva:note
 // The home route splits in two: `page.tsx` is the composition root that reads every hook and
@@ -111,7 +110,7 @@ type TimelineViewState = Pick<
   | "error"
   | "isFetching"
   | "retryTimeline"
-> & Partial<Pick<UseTimelineResult, "liveCompact" | "cancelBackgroundOlderLoad" | "settlingIdle" | "snapshotRevision" | "readSnapshotRevision">>;
+> & Partial<Pick<UseTimelineResult, "liveCompact" | "cancelBackgroundOlderLoad">>;
 
 // meiva:note
 // Every field is one source's value, read once by the route: a hook's result narrowed to what the
@@ -370,6 +369,7 @@ function HomeContent({
 }: HomeContentProps) {
   const browser = useBrowser();
   const client = useApi();
+  const queryClient = useQueryClient();
   const wallNow = useWallNow();
   const diagnostics = useStreamHub().transport.diagnostics;
   const t = useTranslations("common");
@@ -414,9 +414,6 @@ function HomeContent({
     streamingCode,
     turnActive,
     awaitingPickup,
-    settlingIdle = false,
-    snapshotRevision = 0,
-    readSnapshotRevision,
     hasMoreOlder,
     loadingOlder,
     readerLoadingOlder,
@@ -429,203 +426,38 @@ function HomeContent({
     isFetching,
     retryTimeline,
   } = timeline;
-  const pendingState = usePendingMessagesState(activeId, showError);
-  const pendingMessages = pendingState.items;
-  const local = useLocalSends(activeId, browser.objectUrls);
-  const { update: updateSend, start: startSend, retire: retireSends, dismiss: dismissLocalSend, markClockSettled, stopClock } = local;
-  const readTimelineRev = useCallback(
-    (id: number) => readSnapshotRevision?.(id) ?? (id === activeId ? snapshotRevision : 0),
-    [readSnapshotRevision, activeId, snapshotRevision],
-  );
-  const readPendingRev = pendingState.readUpdateCount;
-  const retrying = useRef(new Set<string>());
-  const uploadWatches = useRef(new Set<AbortController>());
-  useEffect(() => {
-    const watches = uploadWatches.current;
-    return () => {
-      for (const watch of watches) watch.abort();
-      watches.clear();
-    };
-  }, []);
-  const agentBusy = turnActive || activeAgent?.status === "running";
-  const sendText = useCallback(async (
-    agentId: number,
-    content: string,
-    clientMessageId: string,
-    quote?: Quote,
-    reconcileFirst?: boolean,
-  ): Promise<boolean> => {
-    try {
-      const receipt = await (reconcileFirst
-        ? client.sendMessage(agentId, content, clientMessageId, quote, { reconcileFirst })
-        : client.sendMessage(agentId, content, clientMessageId, quote));
-      updateSend(clientMessageId, {
-        state: "accepted",
-        inboundId: receipt.inbound_id,
-        timelineRev: readTimelineRev(agentId),
-        pendingRev: readPendingRev(agentId),
-      });
-      return true;
-    } catch (e: unknown) {
-      if (e instanceof MessageDeliveryUnknownError) {
-        updateSend(clientMessageId, { state: "unknown" });
-        showError(t("deliveryUnconfirmedToast"));
-      } else {
-        updateSend(clientMessageId, { state: "failed" });
-        showError(`Send failed: ${errMsg(e)}`);
-      }
-      return false;
-    }
-  }, [client, readPendingRev, readTimelineRev, showError, t, updateSend]);
-
-  const handleSend = useCallback((content: string, _fileIds: string[], id: string, quote?: Quote) =>
-    activeId === null ? Promise.resolve(false) : sendText(activeId, content, id, quote),
-  [activeId, sendText]);
-
-  const sendUpload = useCallback(async (request: LocalSendRequest, key: string) => {
-    const { agentId, content, fileIds, quote, clientMessageId: id } = request;
-    const controller = new AbortController();
-    const stopped = () => controller.signal.aborted;
-    uploadWatches.current.add(controller);
-    try {
-      const receipt = await client.submitUploadedFiles(agentId, fileIds, content, key, quote);
-      if (stopped()) return false;
-      updateSend(id, { state: "accepted" });
-      void watchUpload(agentId, receipt.batch_id, id);
-      return true;
-    } catch (error) {
-      uploadWatches.current.delete(controller);
-      if (stopped()) return false;
-      const permanentFailure = error instanceof ApiError && !error.retryable;
-      updateSend(id, { state: permanentFailure ? "failed" : "unknown" });
-      showError(`Upload failed: ${errMsg(error)}`);
-      return false;
-    }
-
-    async function watchUpload(agentId: number, batchId: string, id: string) {
-      try {
-        while (!stopped()) {
-          const status = await client.getUploadDeliveryStatus(agentId, batchId, controller.signal);
-          if (stopped()) return;
-          if (status.state !== "pending") {
-            updateSend(id, status.state === "accepted"
-              ? {
-                  state: "accepted",
-                  inboundId: status.inbound_id,
-                  timelineRev: readTimelineRev(agentId),
-                  pendingRev: readPendingRev(agentId),
-                }
-              : { state: "held" });
-            return;
-          }
-          await new Promise<void>((resolve) => setTimeout(resolve, 350));
-        }
-      } catch {
-        if (!stopped()) updateSend(id, { state: "unknown" });
-      } finally {
-        uploadWatches.current.delete(controller);
-      }
-    }
-  }, [client, readPendingRev, readTimelineRev, showError, updateSend]);
-
-  const handleLocalSend = useCallback((request: LocalSendRequest) => {
-    const startsWork = !agentBusy && local.clock === undefined;
-    startSend(request, startsWork);
-    if (startsWork) markMessageSent(request.agentId, request.sentAt);
-    const delivery = request.fileIds.length > 0
-      ? sendUpload(request, request.clientMessageId)
-      : sendText(request.agentId, request.content, request.clientMessageId, request.quote);
-    return delivery.then((ok) => {
-      if (!ok && startsWork) clearMessageSent(request.agentId, request.sentAt);
-      return ok;
-    });
-  }, [startSend, agentBusy, local.clock, sendUpload, sendText]);
-
-  const retrySend = useCallback((id: string) => {
-    const send = local.sends.find((entry) => entry.request.clientMessageId === id);
-    if (!send || retrying.current.has(id)) return;
-    retrying.current.add(id);
-    const { agentId, content, fileIds, quote } = send.request;
-    const operationKey = send.delivery.state === "held" ? `${id}:${client.newOperationKey()}` : send.operationKey;
-    const retriedAt = wallNow();
-    const startsWork = !agentBusy && local.clock === undefined;
-    updateSend(
-      id,
-      { state: "sending" },
-      operationKey,
-      retriedAt,
-      startsWork ? { agentId, startedAt: retriedAt } : undefined,
-    );
-    if (startsWork) markMessageSent(agentId, retriedAt);
-    const delivery = fileIds.length === 0
-      ? sendText(agentId, content, id, quote, send.delivery.state === "unknown")
-      : sendUpload({ ...send.request, sentAt: retriedAt }, operationKey);
-    void delivery.then((ok) => {
-      if (ok) {
-        clearPersistedSend(browser.session, agentId, id, content, quote);
-      } else if (startsWork) {
-        clearMessageSent(agentId, retriedAt);
-      }
-    }).finally(() => retrying.current.delete(id));
-  }, [agentBusy, browser.session, client, local.clock, local.sends, sendText, sendUpload, updateSend, wallNow]);
-  const dismissSend = useCallback((id: string) => {
-    const send = local.sends.find((entry) => entry.request.clientMessageId === id);
-    if (send) {
-      clearPersistedSend(browser.session, send.request.agentId, id, send.request.content, send.request.quote);
-    }
-    dismissLocalSend(id);
-  }, [browser.session, dismissLocalSend, local.sends]);
-  const localSendActions = useMemo(
-    () => ({ retry: retrySend, dismiss: dismissSend }),
-    [retrySend, dismissSend],
-  );
-
-  const clockId = local.clock?.id;
-  const agentSends = useMemo(
-    () => local.sends.filter((send) => send.request.agentId === activeId),
-    [local.sends, activeId],
-  );
-  const idleAuthoritative =
-    sourceReady && !isFetching && !pendingState.isFetching && !agentBusy && !awaitingPickup && !settlingIdle;
-  const { staleAcceptedIds, clockSettled: localClockSettled } = useMemo(
-    () => reconcileLocalSends({
-      agentSends,
-      clock: local.clock,
-      items,
-      pendingMessages,
-      idleAuthoritative,
-      snapshotRevision,
-      pendingUpdateCount: pendingState.updateCount,
-    }),
-    [agentSends, local.clock, items, pendingMessages, idleAuthoritative, snapshotRevision, pendingState.updateCount],
-  );
-  const activeAgentSends = useMemo(
-    () => (staleAcceptedIds.size === 0 ? agentSends : agentSends.filter((s) => !staleAcceptedIds.has(s.request.clientMessageId))),
-    [agentSends, staleAcceptedIds],
-  );
-  const localClockDone = localClockSettled && !agentBusy && !awaitingPickup && !settlingIdle;
-  const activeClockId = localClockDone ? undefined : clockId;
-  const projection = useMemo(() => projectLocalSends(
-    items, pendingMessages, activeAgentSends, activeClockId,
-  ), [items, pendingMessages, activeAgentSends, activeClockId]);
+  const pendingMessages = usePendingMessages(activeId, showError);
   const visiblePendingMessages = useMemo(
-    () => withoutTimelineDuplicates(projection.pending, items),
-    [projection.pending, items],
+    () => withoutTimelineDuplicates(pendingMessages, items),
+    [pendingMessages, items],
   );
-  const workingStartedAt = localClockDone ? undefined : local.clock?.startedAt;
-  useEffect(() => {
-    if (projection.canonical.size === 0 && staleAcceptedIds.size === 0) return;
-    const toRetire = new Set([...projection.canonical, ...staleAcceptedIds]);
-    retireSends(toRetire);
-  }, [projection.canonical, staleAcceptedIds, retireSends]);
-  useEffect(() => {
-    if (clockId !== undefined && localClockSettled && !local.clock?.settled) {
-      markClockSettled(clockId);
-    }
-  }, [clockId, localClockSettled, local.clock?.settled, markClockSettled]);
-  useEffect(() => {
-    if (localClockDone && clockId !== undefined) stopClock(clockId);
-  }, [localClockDone, clockId, stopClock]);
+  const agentBusy = turnActive || activeAgent?.status === "running";
+
+  const handleSend = useCallback(
+    async (
+      content: string,
+      _fileIds: string[],
+      clientMessageId: string,
+      quote?: Quote,
+    ): Promise<boolean> => {
+      if (activeId == null) return false;
+      try {
+        await client.sendMessage(activeId, content, clientMessageId, quote);
+        void queryClient.invalidateQueries({ queryKey: ["pending", activeId] });
+        if (timeline.runtimeCoordinates) retryTimeline();
+        else void queryClient.invalidateQueries({ queryKey: ["timeline", activeId] });
+        return true;
+      } catch (e: unknown) {
+        if (e instanceof MessageDeliveryUnknownError) {
+          showError(t("deliveryUnconfirmedToast"));
+          throw e;
+        }
+        showError(`Send failed: ${errMsg(e)}`);
+        return false;
+      }
+    },
+    [activeId, client, queryClient, retryTimeline, showError, t, timeline.runtimeCoordinates],
+  );
 
   const handleUploadError = useCallback(
     (msg: string) => {
@@ -653,13 +485,9 @@ function HomeContent({
   const activeLabel = activeAgent
     ? `Agent #${activeAgent.agent_id}${activeAgent.label ? ` \u00b7 ${activeAgent.label}` : ""}`
     : "\u2026";
-  const hasInFlightSend = activeAgentSends.some(
-    (send) => !projection.canonical.has(send.request.clientMessageId) &&
-      (send.delivery.state === "sending" || send.delivery.state === "accepted"),
-  );
   const timelineWorking = timeline.runtimeCoordinates
     ? turnActive
-    : workingStartedAt !== undefined || hasInFlightSend || (agentBusy && !awaitingPickup);
+    : agentBusy && !awaitingPickup;
   const composerMode: "disabled" | "idle" | "busy" =
     activeId == null ? "disabled" : agentBusy ? "busy" : "idle";
   const publications = useUserMessages(activeId);
@@ -667,8 +495,6 @@ function HomeContent({
   const pendingQuestions = questions.awaiting;
   const mobileAttention = useMobileAttention(breakpoint.isNarrow);
   const displayedItems = useMemo(() => withUserMessages(items, publications.data?.items ?? []), [items, publications.data]);
-  const renderedItems = projection.items === items
-    ? displayedItems : withUserMessages(projection.items, publications.data?.items ?? []);
   const loadOlderForReveal = useCallback(() => loadOlder("background"), [loadOlder]);
   // meiva:note
   // A tail return waits for the entry feed even if the roster still shows the previous look's
@@ -755,12 +581,9 @@ function HomeContent({
               </InlineError>
             </div>
           )}
-          <LocalSendActions.Provider value={localSendActions}>
           <TimelineView
             key={activeId ?? "unselected"}
-            items={renderedItems}
-            localSendTarget={local.target?.agentId === activeId ? local.target : undefined}
-            workingStartedAt={workingStartedAt}
+            items={displayedItems}
             compactBuffer={compactBuffer}
             liveCompact={timeline.liveCompact}
             threadKey={activeId != null ? String(activeId) : undefined}
@@ -783,9 +606,7 @@ function HomeContent({
             reveal={opened.agentId === activeId && opened.quiet ? NO_UNREAD_REVEAL : seenReveal}
             onQuote={acceptQuote}
             bottomOverlayHeight={bottomOverlayHeight}
-            measureBottomOverlayHeight={measureBottomOverlayHeight}
           />
-          </LocalSendActions.Provider>
           <HeaderBar
             label={activeLabel}
             onUnhide={onUnhide}
@@ -840,10 +661,9 @@ function HomeContent({
                   maxWidthCss={composerMaxWidth}
                   mode={composerMode}
                   emptyConversation={activeId !== null && sourceReady && !timelineError &&
-                    !timelineWorking && !hasMoreOlder && renderedItems.length === 0 &&
+                    !timelineWorking && !hasMoreOlder && displayedItems.length === 0 &&
                     visiblePendingMessages.length === 0 && pendingQuestions.length === 0}
                   onSend={handleSend}
-                  onLocalSend={handleLocalSend}
                   onStop={handleStop}
                   stageQueue={stageQueue}
                   onDeliveringBatchChange={setDeliveringBatch}

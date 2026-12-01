@@ -62,9 +62,8 @@ export interface Placement {
   // A row the window must mount for a placement in flight.
   pin: RowRef | null;
   // meiva:note
-  // Place the reader at a row once it is mounted (quote, send, the arrow).
+  // Place the reader at a row once it is mounted (quote, the arrow).
   request: (anchor: ViewAnchor, options?: { smooth?: boolean }) => void;
-  settleLocalSend: () => void;
   onAnchorChange: (anchor: ViewAnchor, cause: AnchorChangeCause) => void;
   onUnresolved: (row: RowRef) => void;
   onFree: () => void;
@@ -157,8 +156,7 @@ export function usePlacement({
   const isTailLikeAnchor = useCallback(
     (now: ViewAnchor | null) =>
       now?.kind === "tail"
-      || (now?.kind === "bounded-tail" && anchor.atTail())
-      || (now?.kind === "row" && Boolean(now.send)),
+      || (now?.kind === "bounded-tail" && anchor.atTail()),
     [anchor],
   );
 
@@ -222,8 +220,6 @@ export function usePlacement({
     machine.request(target, current(), options);
   }, [current, machine]);
 
-  const settleLocalSend = useCallback(() => machine.settleLocalSend(current()), [current, machine]);
-
   return {
     visible: snapshot.visible,
     canColdFill: () => machine.snapshot().fillAllowed,
@@ -232,7 +228,6 @@ export function usePlacement({
     // Before the first pass the machine has published nothing: the opening row is pinned from the start.
     pin: snapshot.pin ?? (snapshot.visible ? null : machine.goalRow(inputs)),
     request,
-    settleLocalSend,
     onAnchorChange,
     onUnresolved,
     onFree,

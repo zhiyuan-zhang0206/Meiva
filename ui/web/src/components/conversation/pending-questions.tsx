@@ -9,7 +9,7 @@ import { QuestionsForm } from "@/components/notifications/questions-form";
 import type { QuestionItem } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
-import { dropOpenQuestions, replaceAgentQuestions } from "@/lib/notifications/use-questions";
+import { invalidateOpenQuestions, replaceAgentQuestions } from "@/lib/notifications/use-questions";
 import { useStore } from "@/lib/state/store";
 
 // meiva:note
@@ -49,7 +49,7 @@ export function PendingQuestions({ agentId, questions, failed, maxWidthCss }: {
                 agentId={agentId}
                 questions={questions}
                 expanded={expanded}
-                onSettled={(ids) => dropOpenQuestions(cache, ids)}
+                onSettled={() => invalidateOpenQuestions(cache)}
                 onChanged={(open) => replaceAgentQuestions(cache, agentId, open)}
               />
             </div>

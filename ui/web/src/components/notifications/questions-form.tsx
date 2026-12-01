@@ -39,7 +39,7 @@ export function QuestionsForm({
   agentId: number;
   questions: readonly QuestionItem[];
   expanded?: boolean;
-  onSettled: (ids: number[]) => void;
+  onSettled: (ids: number[]) => void | Promise<void>;
   onChanged: (open: QuestionItem[]) => void;
   className?: string;
 }) {
@@ -105,8 +105,11 @@ export function QuestionsForm({
         return;
       }
       clearQuestionDrafts(agentId, body.expected_ids);
-      onSettled(body.expected_ids);
-      setPending(false);
+      try {
+        await onSettled(body.expected_ids);
+      } finally {
+        setPending(false);
+      }
     } catch (e: unknown) {
       setError(t("failed", { verb: t("submit"), msg: errMsg(e) }));
       setPending(false);
