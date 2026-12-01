@@ -541,7 +541,7 @@ def test_plugin_prompt_section_records_an_activation(loguru_records: LogRecords)
     first_model = sorted(catalog.models)[0]
 
     def loud_section(_slices: object, *, catalog: ModelCatalog) -> str:
-        return f"## Loud\n\nsomething for {sorted(catalog.models)[0]}."
+        return f"\n## Loud\n\nsomething for {sorted(catalog.models)[0]}.\n"
 
     def silent_section(_slices: object, *, catalog: ModelCatalog) -> str:
         return ""
@@ -556,6 +556,7 @@ def test_plugin_prompt_section_records_an_activation(loguru_records: LogRecords)
 
     contribution = f"## Loud\n\nsomething for {first_model}."
     assert contribution in prompt
+    assert "\n\n\n" not in prompt
     (event,) = loguru_records.extras(event="plugin_activation")
     assert (event["plugin"], event["surface"], event["identifier"]) == (
         "myplugin",
@@ -564,7 +565,7 @@ def test_plugin_prompt_section_records_an_activation(loguru_records: LogRecords)
     )
     assert event["model"] == slices.brain.llm_model
     detail = event["detail"]
-    assert isinstance(detail, str) and detail.startswith(f"chars={len(contribution)} sha=")
+    assert isinstance(detail, str) and detail.startswith(f"chars={len(contribution) + 2} sha=")
 
 
 def test_long_running_operation_without_fleet():

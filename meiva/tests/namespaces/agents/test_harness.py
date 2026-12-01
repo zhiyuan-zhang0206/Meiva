@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from base.agents.context import MeivaContext
+from base.api_contracts.agent_contract import Harness
 from base.packages.plugins.plugin_errors import InvalidConfigOverlay
 from meiva import agents
 from meiva.gateway_client import use_client
@@ -75,14 +76,14 @@ def test_fork_omits_an_unspecified_harness_so_the_source_decides(
 
 
 def test_spawn_accepts_every_harness_name(gateway_requests: list[httpx.Request]) -> None:
-    for harness in agents.Harness:
+    for harness in Harness:
         agents.spawn(config_overlay={"harness": harness.value}, machine="test-machine")
     assert [_body(request)["config"] for request in gateway_requests] == [
-        {"harness": harness.value} for harness in agents.Harness
+        {"harness": harness.value} for harness in Harness
     ]
 
 
-@pytest.mark.parametrize("bad", ["claude-code", "", None, 7, agents.Harness])
+@pytest.mark.parametrize("bad", ["claude-code", "", None, 7, Harness])
 def test_spawn_refuses_an_unknown_harness_before_the_request(
     no_gateway_http: None, bad: object
 ) -> None:

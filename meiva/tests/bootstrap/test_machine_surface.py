@@ -10,7 +10,6 @@ import pytest
 import meiva
 import meiva.agents
 import meiva.self
-from base.api_contracts.agent_contract import AgentStatus
 from meiva.agents import AgentRow
 from meiva.sdk_surface import process_context
 
@@ -57,13 +56,10 @@ def test_agent_row_str_includes_machine() -> None:
     row = AgentRow(
         agent_id=1,
         label=None,
-        status=AgentStatus.RUNNING,
+        status="running",
         spawner="user",
-        fork_source_agent_id=None,
         machine="m1",
-        spawned_at=now,
         last_active_at=now,
-        last_inbound_at=now,
     )
     assert row.machine == "m1"
     assert "machine=m1" in str(row)
