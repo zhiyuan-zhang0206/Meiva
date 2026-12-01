@@ -19,6 +19,7 @@ from contextlib import suppress
 from typing import LiteralString
 
 import psycopg
+from psycopg import sql
 from psycopg.rows import tuple_row
 
 from base.db.code_version_gate import MINIMUM_CODE_VERSION_SQL, ProcessDbGate
@@ -85,6 +86,12 @@ PG_POOLED_BASELINE_RESTORE_SQL: tuple[LiteralString, LiteralString] = (
     "RESET ALL",
     f"SELECT {_PG_POOLED_SESSION_SQL}",
 )
+_PG_POOLED_SESSION_SELECT_PREFIX: LiteralString = (
+    f"SELECT set_config('statement_timeout', '{_STATEMENT_TIMEOUT_MS}', false), "
+    "set_config('application_name', "
+)
+_PG_POOLED_SESSION_SELECT_SUFFIX: LiteralString = ", false)"
+_PG_POOLED_MINIMUM_SUFFIX: LiteralString = f", false), {MINIMUM_CODE_VERSION_SQL}"
 
 
 # meiva:note
@@ -214,7 +221,7 @@ _CUT_BACKSTOP_S = 5.0
 # meiva:note
 # The connection's socket, or None when it has none to cut: a connection that is already
 # closed, or one a unit test built without a wire at all.
-def _socket_fd(conn: psycopg.Connection | psycopg.AsyncConnection) -> int | None:
+def _socket_fd(conn: psycopg.Connection[object] | psycopg.AsyncConnection[object]) -> int | None:
     fd = getattr(getattr(conn, "pgconn", None), "socket", None)
     return fd if isinstance(fd, int) and fd >= 0 else None
 
@@ -268,8 +275,36 @@ def _restored_minimum(row: tuple[object, ...]) -> int:
     return minimum
 
 
+def _restore_query(
+    budget_statement: LiteralString,
+    *,
+    application_name: str,
+    check_minimum: bool,
+    wrap_transaction: bool,
+) -> sql.Composed:
+    suffix = _PG_POOLED_MINIMUM_SUFFIX if check_minimum else _PG_POOLED_SESSION_SELECT_SUFFIX
+    select = sql.SQL("{}{}{}").format(
+        sql.SQL(_PG_POOLED_SESSION_SELECT_PREFIX),
+        sql.Literal(application_name),
+        sql.SQL(suffix),
+    )
+    if wrap_transaction:
+        return sql.SQL("BEGIN; {}; {}; COMMIT;").format(sql.SQL(budget_statement), select)
+    return sql.SQL("{}; {}").format(sql.SQL(budget_statement), select)
+
+
+def _advance_to_result(
+    cur: psycopg.Cursor[tuple[object, ...]] | psycopg.AsyncCursor[tuple[object, ...]],
+) -> None:
+    nextset = getattr(cur, "nextset", None)
+    if nextset is None:
+        return
+    while getattr(cur, "description", None) is None and nextset():
+        pass
+
+
 def restore_pooled_session(
-    conn: psycopg.Connection,
+    conn: psycopg.Connection[object],
     *,
     gate: ProcessDbGate,
     budget_seconds: float | None = None,
@@ -321,19 +356,24 @@ def restore_pooled_session(
         timer.daemon = True
         timer.start()
     try:
-        conn.execute(statement, prepare=False)
-        name = (gate.application_name(),)
+        query = _restore_query(
+            statement,
+            application_name=gate.application_name(),
+            check_minimum=gate.checks_minimum(),
+            wrap_transaction=bool(getattr(conn, "autocommit", True)),
+        )
         if gate.checks_minimum():
             # meiva:note
             # tuple_row: a pool built with a dict row_factory must not change the shape read.
             with conn.cursor(row_factory=tuple_row) as cur:
-                cur.execute(PG_POOLED_RESTORE_WITH_MIN_SQL, name)
+                cur.execute(query, prepare=False)
+                _advance_to_result(cur)
                 row = cur.fetchone()
             if row is None:
                 raise RuntimeError("the restore statement returned no row")
             gate.observe_minimum(_restored_minimum(row))
         else:
-            conn.execute(PG_POOLED_BASELINE_RESTORE_SQL[1], name)
+            conn.execute(query, prepare=False)
         conn.commit()
     except psycopg.errors.QueryCanceled:
         _log_restore_timeout(started, budget_ms=budget_ms, gate=gate, ended_by="statement_timeout")
@@ -388,7 +428,7 @@ def _log_restore_timeout(
 # the socket at the deadline (see `_DeadlineCut`). The coroutine timeout above the cut is
 # only a backstop, and a restore that raises a TimeoutError of its own keeps its meaning.
 async def restore_pooled_session_async(
-    conn: psycopg.AsyncConnection,
+    conn: psycopg.AsyncConnection[object],
     *,
     gate: ProcessDbGate,
     budget_seconds: float | None = None,
@@ -415,17 +455,22 @@ async def restore_pooled_session_async(
     guard = asyncio.timeout(deadline if cut is None else deadline + _CUT_BACKSTOP_S)
     try:
         async with guard:
-            await conn.execute(statement, prepare=False)
-            name = (gate.application_name(),)
+            query = _restore_query(
+                statement,
+                application_name=gate.application_name(),
+                check_minimum=gate.checks_minimum(),
+                wrap_transaction=bool(getattr(conn, "autocommit", True)),
+            )
             if gate.checks_minimum():
                 async with conn.cursor(row_factory=tuple_row) as cur:
-                    await cur.execute(PG_POOLED_RESTORE_WITH_MIN_SQL, name)
+                    await cur.execute(query, prepare=False)
+                    _advance_to_result(cur)
                     row = await cur.fetchone()
                 if row is None:
                     raise RuntimeError("the restore statement returned no row")
                 gate.observe_minimum(_restored_minimum(row))
             else:
-                await conn.execute(PG_POOLED_BASELINE_RESTORE_SQL[1], name)
+                await conn.execute(query, prepare=False)
             await conn.commit()
     # meiva:note
     # Only this guard's own deadline is ours: a TimeoutError the restore raised for

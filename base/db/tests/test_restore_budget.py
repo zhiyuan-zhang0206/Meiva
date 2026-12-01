@@ -40,13 +40,15 @@ class _Gate:
 # A connection that records what the restore sends and can fail on the first
 # execute.
 class _RecordingConnection:
-    def __init__(self, *, failure: BaseException | None = None) -> None:
+    def __init__(self, *, failure: BaseException | None = None, autocommit: bool = True) -> None:
+        self.autocommit = autocommit
         self.executed: list[tuple[str, dict[str, Any]]] = []
         self.committed = False
         self._failure = failure
 
-    def execute(self, statement: str, params: Any = None, **kwargs: Any) -> _RecordingConnection:
-        self.executed.append((statement, kwargs))
+    def execute(self, statement: Any, params: Any = None, **kwargs: Any) -> _RecordingConnection:
+        rendered = statement.as_string(None) if isinstance(statement, sql.Composable) else statement
+        self.executed.append((rendered, kwargs))
         if self._failure is not None:
             raise self._failure
         return self
@@ -73,14 +75,17 @@ def test_the_restore_carries_its_own_statement_budget() -> None:
 
     restore(conn, gate=_Gate())
 
+    assert len(conn.executed) == 1
     statement, kwargs = conn.executed[0]
     budget_ms = int(settings.data_plane.db_pool_restore_timeout_seconds * 1000)
     assert statement == (
-        f"RESET ALL; SET statement_timeout = {budget_ms}; "
-        f"SET LOCAL transaction_timeout = {budget_ms}"
+        f"BEGIN; RESET ALL; SET statement_timeout = {budget_ms}; "
+        f"SET LOCAL transaction_timeout = {budget_ms}; "
+        "SELECT set_config('statement_timeout', '60000', false), "
+        "set_config('application_name', 'tests:restore', false); COMMIT;"
     )
     assert kwargs == {"prepare": False}, (
-        "the two statements must stay one simple-protocol round trip"
+        "the scrub and restore must stay one simple-protocol round trip"
     )
     assert conn.committed
 
@@ -93,9 +98,12 @@ def test_one_restore_can_take_a_different_budget() -> None:
 
     restore(conn, gate=_Gate(), budget_seconds=2.5)
 
+    assert len(conn.executed) == 1
     statement, _kwargs = conn.executed[0]
     assert statement == (
-        "RESET ALL; SET statement_timeout = 2500; SET LOCAL transaction_timeout = 2500"
+        "BEGIN; RESET ALL; SET statement_timeout = 2500; SET LOCAL transaction_timeout = 2500; "
+        "SELECT set_config('statement_timeout', '60000', false), "
+        "set_config('application_name', 'tests:restore', false); COMMIT;"
     )
 
 
