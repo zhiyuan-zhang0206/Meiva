@@ -33,6 +33,7 @@ from meiva.sdk_surface.extensions import load_extensions
 from meiva.sdk_surface.installation import Installation
 from services.agent_runner.agent_host.pools import PoolBounds
 from services.agent_runner.agent_host.runtime import (
+    HarnessOomPolicy,
     HostCachePolicy,
     HostPolicy,
     PersonalDreamPolicy,
@@ -77,6 +78,10 @@ def host_policy(
     observability = config.view.observability
     return HostPolicy(
         user_delivery_mode=config.view.agent.user_delivery_mode,
+        harness_oom=HarnessOomPolicy(
+            visible_score_adj=config.view.agent.harness_oom_score_adj,
+            hidden_score_adj=config.view.agent.harness_hidden_oom_score_adj,
+        ),
         harness_otlp=(
             HarnessOtlp(
                 f"http://127.0.0.1:{observability.harness_otlp_port}/meiva-harness",

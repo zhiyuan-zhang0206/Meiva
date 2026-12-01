@@ -202,6 +202,59 @@ class AgentRuntimeSettings(EnvSettings):
         },
     )
 
+    harness_oom_score_adj: int = Field(
+        title="Visible external harness out-of-memory priority",
+        default=500,
+        alias="MEIVA_HARNESS_OOM_SCORE_ADJ",
+        description=(
+            "Linux oom_score_adj applied to user-visible external harness process trees"
+            " (display_to_user=True; Antigravity, Codex and Claude Code CLIs plus all"
+            " descendants they fork): 0 leaves the inherited score, 1000 makes the tree a"
+            " first-choice victim. Default 500 keeps agent_host.daemon at 0 protected by a"
+            " +500 margin (50% of memcg, 9 GiB under an 18 GiB cap), stays above systemd"
+            " user desktop units (+300, preventing browser/editor kills), and sits +300 below"
+            " hidden background harness workers and native execute_code children (+800) so"
+            " runaway background jobs are reclaimed before resident visible agents."
+        ),
+        ge=0,
+        le=1000,
+        json_schema_extra={
+            "help_text": "Set 0 to retain the inherited priority; 1000 makes the process tree a first-choice victim.",
+            "capability": "agent-runner",
+            "restart_required": "all",
+            "writable": True,
+            "sensitive": False,
+            "scope": "host",
+            "remote_writable": False,
+        },
+    )
+
+    harness_hidden_oom_score_adj: int = Field(
+        title="Hidden external harness out-of-memory priority",
+        default=800,
+        alias="MEIVA_HARNESS_HIDDEN_OOM_SCORE_ADJ",
+        description=(
+            "Linux oom_score_adj applied to hidden/background external harness process trees"
+            " (display_to_user=False) and all descendants they fork: 0 leaves the inherited"
+            " score, 1000 makes the tree a first-choice victim. Default 800 matches native"
+            " MEIVA_EXEC_OOM_SCORE_ADJ (800) and gives resident visible agents (+500) a +300"
+            " buffer (30% of memcg, 5.4 GiB under an 18 GiB cap) so a multi-process test or"
+            " build worker that exhausts the host memcg loses its own children first rather"
+            " than taking out an innocent resident agent or agent_host.daemon."
+        ),
+        ge=0,
+        le=1000,
+        json_schema_extra={
+            "help_text": "Set 0 to retain the inherited priority; 1000 makes the process tree a first-choice victim.",
+            "capability": "agent-runner",
+            "restart_required": "all",
+            "writable": True,
+            "sensitive": False,
+            "scope": "host",
+            "remote_writable": False,
+        },
+    )
+
     checkpoint_interval: int = Field(
         title="Checkpoint interval (super-steps)",
         default=4,

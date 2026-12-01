@@ -190,6 +190,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             trace_requests=config.otlp_endpoint is not None and config.trace_enabled,
             request_timeout=config.startup_timeout_seconds,
             agent_id=binding.agent_id,
+            oom_score_adj=config.oom_score_adj,
         )
         self._home_environ = dict(environ)
         self._starting = False

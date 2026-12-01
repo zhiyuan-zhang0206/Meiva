@@ -49,6 +49,7 @@ class StoredConfig:
     fork_source_locator: str | None = None
     fork_source_machine: str | None = None
     fork_source_checkpoint_id: str | None = None
+    display_to_user: bool = True
 
     @property
     def pinned_fork(self) -> PinnedFork | None:

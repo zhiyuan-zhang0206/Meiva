@@ -66,8 +66,15 @@ class AntigravityConfig:
     # Upper bound for extending the foreground stall-watchdog silence floor for one explicit timed
     # `schedule(DurationSeconds=...)` call; defaults to `UNBOUNDED_SCHEDULE_SECONDS` (24h).
     max_schedule_timer_seconds: float = UNBOUNDED_SCHEDULE_SECONDS
+    oom_score_adj: int | None = None
 
     def __post_init__(self) -> None:
+        if self.oom_score_adj is not None and (
+            type(self.oom_score_adj) is not int or not (0 <= self.oom_score_adj <= 1000)
+        ):
+            raise ValueError(
+                f"oom_score_adj must be an integer between 0 and 1000, got {self.oom_score_adj!r}"
+            )
         for name, count in (
             ("descendant_rpc_concurrency", self.descendant_rpc_concurrency),
             ("max_idle_descendant_probes", self.max_idle_descendant_probes),

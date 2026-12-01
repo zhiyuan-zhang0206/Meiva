@@ -36,8 +36,15 @@ class BridgeConfig:
     otlp_endpoint: str | None = None
     agent_id: int | None = None
     trace_enabled: bool = False
+    oom_score_adj: int | None = None
 
     def __post_init__(self) -> None:
+        if self.oom_score_adj is not None and (
+            type(self.oom_score_adj) is not int or not (0 <= self.oom_score_adj <= 1000)
+        ):
+            raise ValueError(
+                f"oom_score_adj must be an integer between 0 and 1000, got {self.oom_score_adj!r}"
+            )
         if (
             isinstance(self.max_buffer_size, bool)
             or not isinstance(self.max_buffer_size, int)
