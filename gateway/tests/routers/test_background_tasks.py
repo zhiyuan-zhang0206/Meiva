@@ -1,8 +1,10 @@
+import time
 from typing import cast
 
 import psycopg
 import pytest
 
+from base.agents.observation.shell_counts import write_shell_counts_sync
 from base.api_contracts.agent_contract import Harness
 from base.events.live.bus import EventBus
 from base.events.live.tests.live_capture import recorded_events
@@ -16,7 +18,13 @@ from gateway.tests.auth.gateway_config import (
     anonymous_gateway_client,
     gateway_test_client,
 )
-from gateway.tests.support.runner_ops.ops_stub import completed, runner_ops
+from gateway.tests.support.runner_ops.ops_stub import (
+    OpsCall,
+    OpsReply,
+    Responder,
+    completed,
+    runner_ops,
+)
 
 
 def _agent(db: psycopg.Connection, harness: Harness) -> int:
@@ -88,7 +96,7 @@ def _assert_inspector_workers(
 
 
 def test_directory_and_inspector_batch_workers_across_visibility(
-    db_conn: psycopg.Connection,
+    db_conn: psycopg.Connection, event_bus: EventBus
 ) -> None:
     parent, running, shelled, idle, relay, leaf, visible, ended = [
         _agent(db_conn, Harness.MEIVA) for _ in range(8)
@@ -121,20 +129,18 @@ def test_directory_and_inspector_batch_workers_across_visibility(
             (parent, parent),
         )
         db_conn.commit()
-        shell_counts = completed(
-            {"machine": "runner-a", "counts": {str(parent): 1, str(shelled): 2}}
-        )
+        assert write_shell_counts_sync(event_bus, "runner-a", {parent: 1, shelled: 2})
         with (
             runner_ops(
                 db_conn,
                 "runner-a",
-                {"shell_counts": shell_counts, "shell_probe": completed({"shells": []})},
+                {"shell_probe": completed({"shells": []})},
             ) as runner,
             gateway_test_client() as client,
         ):
             page = client.get("/api/agents", params={"limit": 1, "query": f"#{parent}"})
             assert page.status_code == 200, page.text
-            assert len(runner.calls_of("shell_counts")) == 1
+            assert runner.calls_of("shell_counts") == []
             (card,) = page.json()["agents"]
             assert (
                 card["active_schedules_count"],
@@ -153,7 +159,7 @@ def test_directory_and_inspector_batch_workers_across_visibility(
                 shelled=shelled,
                 relay=relay,
             )
-            assert len(runner.calls_of("shell_counts")) == 3
+            assert runner.calls_of("shell_counts") == []
             assert runner.payloads("shell_probe") == [{"agent_id": parent}]
 
             _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN display_to_user")
@@ -172,6 +178,55 @@ def test_directory_and_inspector_batch_workers_across_visibility(
         db_conn.rollback()
         _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN IF EXISTS display_to_user")
         db_conn.commit()
+
+
+def test_roster_and_directory_skip_rpc_fanout_when_runners_are_slow_or_offline(
+    db_conn: psycopg.Connection, event_bus: EventBus
+) -> None:
+    online_agent = _agent(db_conn, Harness.MEIVA)
+    slow_agent = _agent(db_conn, Harness.MEIVA)
+    _ = db_conn.execute(
+        "UPDATE agents_meta SET machine = 'runner-slow' WHERE id = %s",
+        (slow_agent,),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO machines (name, role, gateway_url) "
+        "VALUES ('runner-offline', ARRAY['agent-runner'], 'http://192.0.2.1:9') "
+        "ON CONFLICT (name) DO UPDATE SET role = EXCLUDED.role, gateway_url = EXCLUDED.gateway_url"
+    )
+    db_conn.commit()
+    assert write_shell_counts_sync(event_bus, "runner-a", {online_agent: 3})
+
+    def slow_counts(machine: str) -> Responder:
+        def _reply(_call: OpsCall) -> OpsReply:
+            time.sleep(5.0)
+            return completed({"machine": machine, "counts": {}})
+
+        return _reply
+
+    with (
+        runner_ops(
+            db_conn,
+            "runner-a",
+            {"shell_counts": slow_counts("runner-a")},
+        ) as online_runner,
+        runner_ops(
+            db_conn,
+            "runner-slow",
+            {"shell_counts": slow_counts("runner-slow")},
+        ) as slow_runner,
+        gateway_test_client() as client,
+    ):
+        roster = client.get("/api/agents/roster")
+        directory = client.get("/api/agents")
+
+    assert roster.status_code == 200, roster.text
+    assert directory.status_code == 200, directory.text
+    assert online_runner.calls == []
+    assert slow_runner.calls == []
+    roster_by_id = {row["agent_id"]: row for row in roster.json()["agents"]}
+    assert roster_by_id[online_agent]["active_shells_count"] == 3
+    assert roster_by_id[slow_agent]["active_shells_count"] == 0
 
 
 def test_visibility_patch_broadcasts_changes_and_rejects_coercion(

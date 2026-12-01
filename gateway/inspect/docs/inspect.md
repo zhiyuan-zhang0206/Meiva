@@ -44,6 +44,14 @@ active descendant. Worker visibility and activity are independent.
 
 The Inspector lists enabled schedules owned by the agent, excluding completed
 and cancelled schedules. The directory and live roster use the same predicate
-for `active_schedules_count`. Their shell counts use one compact listing per
-registered runner, independent of agent count and pagination. An unavailable
-runner contributes zero observed shells.
+for `active_schedules_count`, and declarative schedule settlement publishes
+`AgentUpdated` whenever an owned one-shot `at` schedule finishes.
+
+Roster, directory, and `/inspect/live` worker shell counts read per-machine Redis
+snapshots (`meiva:shell_counts:<machine>`, 60s TTL) with a single `MGET` instead
+of fanning out synchronous cross-machine `shell_counts` RPCs. Each runner keeps
+its snapshot current and emits `AgentUpdated` on shell creation, exit, kill,
+TTL reap, and release (via `ShellActivitySync` watching the PTY ledger on a 15s
+TTL refresh cadence, plus immediate writes on SDK shell mutations, `agent_ops`
+`shell_kill`, and `release_resources`). Missing or expired keys for unreachable
+or stopped runners contribute zero observed shells without blocking reads.

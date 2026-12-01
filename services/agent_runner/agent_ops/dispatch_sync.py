@@ -11,12 +11,15 @@ from typing import Literal
 from psycopg_pool import ConnectionPool
 
 from base.agents.history.runtime_locators import RECORD_BODY_CAPABILITY, RECORD_BODY_WIRE_VERSION
+from base.agents.observation.shell_counts import write_shell_counts_sync
 from base.agents.to_user import ToUserLimits, ToUserReadRequest, read_ongoing
 from base.agents.to_user.limits import to_user_limits_from_read_model
+from base.api_contracts.agent_contract import ShellKillMode
 from base.cluster.machine import MachineIdentityReader
 from base.config.service_read import ConfigAuthority
 from base.daemon.endpoints import ServiceEndpoint
 from base.db import Database
+from base.events.live.announce import publish_agent_updated_sync
 from base.events.live.bus import EventBus
 from base.host.system.hostport import Host
 from base.lm.harness.registry import FileSessionRegistry
@@ -169,6 +172,7 @@ def dispatch_sync(
                 kind,
                 payload,
                 pool,
+                bus=bus,
                 home=home,
                 now=now,
                 environ=host.environ,
@@ -261,6 +265,7 @@ def _agent_arm(
     payload: dict[str, object],
     pool: ConnectionPool | None,
     *,
+    bus: EventBus,
     home: Path,
     now: datetime,
     environ: Mapping[str, str],
@@ -278,9 +283,13 @@ def _agent_arm(
             return cluster.shell_probe_op(sp.agent_id, home=home, now=now).model_dump(mode="json")
         case "shell_kill":
             sk = ShellKillPayload.model_validate(payload)
-            return cluster.shell_kill_op(sk.agent_id, sk.session_id, home=home).model_dump(
-                mode="json"
-            )
+            result = cluster.shell_kill_op(sk.agent_id, sk.session_id, home=home)
+            if result.mode is ShellKillMode.KILLED:
+                machine = local_machine.name()
+                counts = cluster.shell_counts_op(home=home, machine=machine).counts
+                _ = write_shell_counts_sync(bus, machine, counts)
+                publish_agent_updated_sync(bus, sk.agent_id)
+            return result.model_dump(mode="json")
         case "agent_skill_view":
             asv = AgentSkillViewPayload.model_validate(payload)
             if pool is None:

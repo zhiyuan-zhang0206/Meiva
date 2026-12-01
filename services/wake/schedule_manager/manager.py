@@ -8,6 +8,7 @@ from pathlib import Path
 from psycopg_pool import ConnectionPool
 
 from base.clock import Clock
+from base.events.live.bus import EventBus
 from base.native_process.process_control import ProcessControl
 from services.wake.schedule_manager import revisions
 from services.wake.schedule_manager.declarative import DeclarativeScheduleEngine
@@ -29,6 +30,7 @@ class ScheduleManager:
         process_control: ProcessControl,
         secret_env_resolver: Callable[[int, tuple[str, ...]], Mapping[str, str]] | None = None,
         clock: Clock,
+        bus: EventBus | None = None,
     ) -> None:
         self._pool = db_pool
         self._home = home
@@ -44,6 +46,7 @@ class ScheduleManager:
             process_control=process_control,
             identity_control=SYSTEM_PROCESS_IDENTITY_CONTROL,
             secret_env_resolver=secret_env_resolver,
+            bus=bus,
         )
 
     @property

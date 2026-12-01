@@ -34,11 +34,24 @@ class ShellSessions:
         database: DatabaseHandle,
         agent_id: int,
         producer: Callable[[], EventPipeline] | None = None,
+        on_activity_change: Callable[[], None] | None = None,
     ) -> None:
         self._backend = backend
         self._database = database
         self._agent_id = agent_id
         self._producer = producer
+        self._on_activity_change = on_activity_change
+
+    def _notify_activity_change(self) -> None:
+        if self._on_activity_change is None:
+            return
+        try:
+            self._on_activity_change()
+        except Exception:
+            logger.opt(exception=True).warning(
+                "shell activity sync failed for agent {}; roster updates on next host sync",
+                self._agent_id,
+            )
 
     @property
     def agent_id(self) -> int:
@@ -98,9 +111,11 @@ class ShellSessions:
                     full,
                 )
 
-        return ttl_store.create_ttl_fenced(
+        created = ttl_store.create_ttl_fenced(
             self._database, self._agent_id, ttl, start=start, dispose=dispose
         )
+        self._notify_activity_change()
+        return created
 
     # meiva:note
     # Text and Enter go in separate writes: a combined write races TUI programs (Claude Code, Codex) that are still processing the typed text when Enter arrives.
@@ -121,12 +136,15 @@ class ShellSessions:
         ok, _mode = self._backend.kill_session(self.resolve(session_id), graceful=False)
         if not ok:
             raise RuntimeError(f"failed to kill session {session_id}")
+        self._notify_activity_change()
 
     def kill_all(self) -> int:
         names = session_plan.own_names(self._names(), self.shell_prefix())
         for name in names:
             with contextlib.suppress(RuntimeError):
                 self._backend.kill_session(name, graceful=False)
+        if names:
+            self._notify_activity_change()
         return len(names)
 
     # meiva:note
@@ -199,11 +217,30 @@ def open_sessions(agent_id: int) -> ShellSessions:
     backend = get_shell_backend(home=ctx.require_meiva_home())
     if not isinstance(backend, PtySessionBackend):
         raise TypeError(f"shell sessions require PtySessionBackend, got {type(backend).__name__}")
+    on_activity_change: Callable[[], None] | None = None
+    if ctx.machine is not None and (ctx.bus is not None or ctx.bus_factory is not None):
+        machine = ctx.machine
+
+        def _publish_activity() -> None:
+            from base.agents.observation.shell_counts import (
+                count_agent_shell_names,
+                write_shell_counts_sync,
+            )
+            from base.events.live.announce import publish_agent_updated_sync
+
+            prefix = session_name("")
+            counts = count_agent_shell_names(backend.list_sessions(prefix), prefix=prefix)
+            bus = ctx.require_bus()
+            _ = write_shell_counts_sync(bus, machine.name(), counts)
+            publish_agent_updated_sync(bus, agent_id)
+
+        on_activity_change = _publish_activity
     return ShellSessions(
         backend=backend,
         database=database(),
         agent_id=agent_id,
         producer=ctx.clients.event_producer(),
+        on_activity_change=on_activity_change,
     )
 
 
