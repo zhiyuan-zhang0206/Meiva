@@ -39,7 +39,8 @@ def load_meiva_code_plugin(model_installation: Installation) -> Iterator[None]:
 
 def test_shell_run_wrapper_renders_trimmed_docstring(load_meiva_code_plugin: None) -> None:
     out = _render_help(meiva.shell.run)
-    assert "Run a shell command and return its stdout." not in out
+    assert "-> tuple[str, str, int]" in out
+    assert "return `(stdout, stderr, returncode)`." in out
     assert "Non-zero exit does not" in out
 
 

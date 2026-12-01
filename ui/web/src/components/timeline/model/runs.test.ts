@@ -596,7 +596,7 @@ describe("summarizeTurn — SDK call aggregation", () => {
         sdk_calls: [{ method: "files.read", count: 1 }],
       }),
       item("agent_code", null, undefined, {
-        payload: "meiva.files.read('b')\nmeiva.shell.run('ls')",
+        payload: "meiva.files.read('b')\nstdout, stderr, rc = meiva.shell.run('ls')",
         sdk_calls: [
           { method: "files.read", count: 1 },
           { method: "shell.run", count: 3 },

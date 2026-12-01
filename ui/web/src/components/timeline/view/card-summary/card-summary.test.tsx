@@ -211,7 +211,7 @@ describe("CardHeader rich summaries", () => {
 
   it("agent_code without sdk_calls never scans the payload for call names", () => {
     const cItem = item("agent_code", {
-      payload: "meiva.files.read('x')\nmeiva.shell.run('ls')",
+      payload: "meiva.files.read('x')\nstdout, stderr, rc = meiva.shell.run('ls')",
     });
     const cfg = messageCardConfig(cItem)!;
     const { container } = renderWithQuery(

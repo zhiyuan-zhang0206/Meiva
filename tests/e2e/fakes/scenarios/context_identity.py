@@ -17,7 +17,7 @@ with meiva.context.sql.cursor() as cur:
     row = cur.fetchone()
 status = meiva.agents.get_status(who.agent_id)
 reply = meiva.context.gateway.get(f"/api/agents/{who.agent_id}")
-print(f"CTX agent_id={who.agent_id} owns_loop={who.owns_loop} actor={who.actor} db_row={row[0]} status={status.value} gateway={reply.status_code}")
+print(f"CTX agent_id={who.agent_id} owns_loop={who.owns_loop} actor={who.actor} db_row={row[0]} status={status} gateway={reply.status_code}")
 """
 
 SCRIPT: tuple[AIMessage, ...] = (

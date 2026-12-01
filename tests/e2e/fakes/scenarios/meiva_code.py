@@ -158,7 +158,9 @@ meiva.files.edit('out.txt', 'alpha', 'ALPHA')
 print('glob', sorted(p.name for p in meiva.files.glob('*.txt')))
 meiva.files.write('gone.txt', 'x')
 meiva.files.delete('gone.txt')
-print('shell-pwd', meiva.shell.run('pwd').strip())
+stdout, stderr, rc = meiva.shell.run('pwd')
+assert rc == 0, stderr
+print('shell-pwd', stdout.strip())
 """
     return RecordingModel(agent_id=agent_id, script=(exec_call(1, code), say(FINAL)))
 

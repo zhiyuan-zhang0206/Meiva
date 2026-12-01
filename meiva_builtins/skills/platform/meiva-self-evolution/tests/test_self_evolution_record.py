@@ -45,7 +45,7 @@ def test_count_tool_calls_ignores_syntax_warnings(
     codes = [
         "import meiva\nmeiva.files.write('x', 'y')",
         "re.compile('a\\|b')",
-        "meiva.shell.run('ls')",
+        "stdout, stderr, rc = meiva.shell.run('ls')",
     ]
     counts = record.count_tool_calls(codes)
     assert counts == {"meiva.files.write": 1, "meiva.shell.run": 1}

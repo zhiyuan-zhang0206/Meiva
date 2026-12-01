@@ -36,8 +36,8 @@ def restart_script(agent_id: int) -> tuple[AIMessage, ...]:
                     "name": "execute_code",
                     "args": {
                         "code": (
-                            f"import meiva\nresult = meiva.shell.run({command!r})\n"
-                            "assert result.returncode == 0, result.stderr\nprint(result)"
+                            f"import meiva\nstdout, stderr, rc = meiva.shell.run({command!r})\n"
+                            "assert rc == 0, stderr\nprint(stdout)"
                         )
                     },
                 }

@@ -140,12 +140,12 @@ def test_a_work_lines_output_part_is_the_start_of_the_output_whatever_its_status
 
 
 def test_a_work_lines_call_part_skips_import_lines_and_keeps_all_import_code_whole() -> None:
-    code = "import meiva, os\nfrom pathlib import Path\n\n# check the queue\nprint(meiva.shell.run('gh pr list'))"
+    code = "import meiva, os\nfrom pathlib import Path\n\n# check the queue\nprint(meiva.shell.run('gh pr list')[0])"
     chunk = [_inbound("go"), *_turn(code, 1), *_turn("import os\nimport sys", 2)]
     lines = build_catalog(chunk, divide_units(chunk, timeline_inputs=_TIMELINE_INPUTS)).splitlines()
     assert (
         lines[1]
-        == "[2] work: call\u300c# check the queue print(meiva.shell.run('gh pr list'))\u300d | output\u300cok\u300d"
+        == "[2] work: call\u300c# check the queue print(meiva.shell.run('gh pr list')[0])\u300d | output\u300cok\u300d"
     )
     assert lines[2] == "[3] work: call\u300cimport os import sys\u300d | output\u300cok\u300d"
 
