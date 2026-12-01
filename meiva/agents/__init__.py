@@ -306,8 +306,8 @@ def interrupt(agent_id: int, message: str) -> InterruptResult:
     thing it reads afterwards is your reason. The message is queued before the
     interruption and is delivered even if no turn was running.
     `interrupted` means a turn was running and its interruption was requested;
-    `not_running` means there was none. Background work, shell sessions and
-    watchers continue independently."""
+    `not_running` means there was none. Background work and shell sessions
+    continue independently."""
     agent_id = coerce_typed(agent_id, "agent_id", int)
     schedule_capability.assert_schedule_capability("agents.interrupt", target_agent_id=agent_id)
     message = coerce_str(message, "message")

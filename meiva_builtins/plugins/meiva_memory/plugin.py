@@ -47,8 +47,8 @@ Firing gates:
 - Feature gate: no-op unless `passive_memory_recall_enabled`.
 - Trigger gate: fire when the message tail carries fresh inbound from a real
   source — user chat, a peer agent (`agent:`), a scheduled turn (`schedule:`),
-  or a system notice — and skip machine-originated wake-ups (`watcher:` /
-  `shell:` prefixes; `tail_has_recallable_inbound`). A lifecycle marker carries
+  or a system notice — and skip shell wake-ups and historical watcher messages (`shell:` / `watcher:`
+  prefixes; `tail_has_recallable_inbound`). A lifecycle marker carries
   no inbound at all and is skipped too. Historical continuation notes likewise
   provide no fresh inbound.
 
