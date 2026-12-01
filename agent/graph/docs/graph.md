@@ -2,16 +2,14 @@
 
 ## What it is
 
-Meiva agent's core execution engine—a **6-Node self-looping directed graph** based on LangGraph, entirely routed via `Command(goto=)` for explicit routing. The graph compiles into a `CompiledStateGraph`; **one invocation = one turn**: the runloop (`agent/turn/runloop.py`) invokes the graph once per turn, and claim ends the invocation at the turn boundary (goto END with `exit_requested=False` — nothing left to do but wait) so the per-turn root span/trace closes; the runloop re-invokes on the same checkpointer thread and the fresh invocation's claim does the long wait. `exit_requested=True` (terminate/restart winner, lost lifecycle CAS) is what makes the runloop return and the process exit.
+Meiva agent's native execution engine—a **5-Node self-looping directed graph** based on LangGraph, entirely routed via `Command(goto=)` for explicit routing (external harnesses run outside LangGraph via `AgentHost → drive_external → run_external_turn`, see [Harness turn](harness-turn.md)). The graph compiles into a `CompiledStateGraph`; **one invocation = one turn**: the runloop (`agent/turn/runloop.py`) invokes the graph once per turn, and claim ends the invocation at the turn boundary (goto END with `exit_requested=False` — nothing left to do but wait) so the per-turn root span/trace closes; the runloop re-invokes on the same checkpointer thread and the fresh invocation's claim does the long wait. `exit_requested=True` (terminate/restart winner, lost lifecycle CAS) is what makes the runloop return and the process exit.
 
 ```
-init_context → claim → before_turn ──(native)───→ llm ↔ exec
-      ↑          │          └────────(harness)──→ harness_turn
-      │          │                                  │      │
-      │          └──────────────────────────────────┴──────┘
-      │            (exec and harness_turn return to claim; claim decides
-      │             end-turn or continue based on halted + pending +
-      │             turn_active)
+init_context → claim → before_turn → llm ↔ exec
+      ↑          │                          │
+      │          └──────────────────────────┘
+      │            (exec returns to claim; claim decides end-turn or
+      │             continue based on halted + pending + turn_active)
       └── compaction routes claim or llm → init_context to re-establish the
           standing message head (post-compact tail parked in context_reset)
 ```
@@ -20,10 +18,9 @@ For multiple tool calls, `exec` loops to itself until each original ID has a res
 
 ## Core Responsibilities
 
-- **init_context** (`_init_context.py`): Sole owner of the agent's standing message head (`SystemMessage` + the ordered context notes), plus workspace cwd validation (`ValidateCwdAfterInitHook`). Native Meiva agents receive the native `execute_code` system prompt; external harnesses receive the rendered handoff document (`handoff.render()`) as `SystemMessage` followed by the standing context notes (`timezone`, `memory`, `agent_id`, `agent_memory`, `inherited_memory`, `preloaded_skills`, and plugin notes). Lays it down whenever `messages` is empty — an agent's first wake, and the turn after any compaction, which routes back here with the post-compact tail parked in `state.context_reset`. A pass-through otherwise.
-- **claim** (`claim/node.py` + `_attach_drain.py` / `claim/_batch.py` / `claim/_routing.py` / `claim/_dispatch.py` / `claim/_decide.py`): At idle turn boundaries, drains pending attachments into one tail HumanMessage before end-turn or wait; otherwise long-waits on Redis pub/sub and dispatches inbound messages (new message / resume / terminate / restart). A non-overflow circuit-breaker heartbeat parks only a heartbeat-only batch; a co-batched chat still routes to `before_turn`. Both native and external harnesses route through `before_turn`. Claiming and settling are separate: `claim_node_impl` claims the batch, and `settle_claimed_batch(ctx, state, agent_id, batch)` takes the claimed rows as a value and runs routing, dispatch, the terminate veto and the decision, so those rules are tested with claimed rows of any kind against the real database. Tests: `agent/graph/claim/tests/`.
-- **before_turn** (hook container): Shared pre-turn hook container for both native and external harnesses. Runs tool-pairing repair, plugin `before_turn` hooks, then remaining framework hooks (`compact_reminder`, `SkillRecallHook`, `newly_installed_skills`), routing to `llm` on native agents and `harness_turn` on external harnesses. On external harnesses, `before_turn` reads the head of the inbox as a read-only view (`harness_view`) and turns any hook-emitted messages into a synthetic input in `harness_inputs`, while keeping `state.messages` empty (`[]`).
-- **harness_turn** (`claim/harness_turn.py`): The whole turn for an agent born on an external harness — the delivery of the inbox to its CLI session, the settlement of every input by the harness's own events, and the same `llm_usage` row the built-in loop writes for each turn. Reachable after `before_turn` via `route_target`, so `llm`/`exec` never run on such an agent. The session, its resume and its shutdown live in `base/lm/harness/bridge.py` ([Harness turn (external turn engines)](harness-turn.md)).
+- **init_context** (`_init_context.py`): Sole owner of the native agent's standing message head (`SystemMessage` + the ordered context notes), plus workspace cwd validation (`ValidateCwdAfterInitHook`). Lays it down whenever `messages` is empty — an agent's first wake, and the turn after any compaction, which routes back here with the post-compact tail parked in `state.context_reset`. A pass-through otherwise.
+- **claim** (`claim/node.py` + `_attach_drain.py` / `claim/_batch.py` / `claim/_routing.py` / `claim/_dispatch.py` / `claim/_decide.py`): At idle turn boundaries, drains pending attachments into one tail HumanMessage before end-turn or wait; otherwise long-waits on Redis pub/sub and dispatches inbound messages (new message / resume / terminate / restart). A non-overflow circuit-breaker heartbeat parks only a heartbeat-only batch; a co-batched chat still routes to `before_turn`. Claiming and settling are separate: `claim_node_impl` claims the batch, and `settle_claimed_batch(ctx, state, agent_id, batch)` takes the claimed rows as a value and runs routing, dispatch, the terminate veto and the decision, so those rules are tested with claimed rows of any kind against the real database. Tests: `agent/graph/claim/tests/`.
+- **before_turn** (hook container): Pre-turn hook container for native agents. Runs tool-pairing repair, plugin `before_turn` hooks, then remaining framework hooks (`compact_reminder`, `SkillRecallHook`, `newly_installed_skills`), routing to `llm`.
 - **llm** (`llm/node.py`): Owns automatic compaction and normal streaming inference. Both model operations race the durable interrupt. Interrupted compaction discards results without replacing history or advancing the compact version; completed compaction routes `init_context → claim`. A tagged summary with no later AIMessage gets one ordinary generation before the threshold re-arms; this survives cancellation, new input, and checkpoint recovery. Provider overflow ends the turn and waits for explicit compaction. Streaming cancellation discards partial generations. One streaming request per try; fatal provider errors fail-fast to idle.
 - **exec** (`exec/node.py`): Executes one pending tool call per graph step in one disposable fault-isolation subprocess (returning to `claim` when the batch is done). Its state delta commits through LangGraph before `exec -> exec` runs the next call. Progress comes from existing tool-call/result IDs, with no separate execution cursor or state accumulator; cancel/timeout crosses an owned-tree stop → direct-child reap → bounded output EOF barrier.
 
@@ -42,8 +39,8 @@ discard semantics are owned by [Turn interrupts (cancel, terminate and restart)]
 
 ## Entry Points
 
-- `agent/graph/_build.py:build_graph()` — Assembles the 6-node topology, compiles `CompiledStateGraph`
-- `agent/nodes.py` — Node name constants (`CLAIM`, `BEFORE_TURN`, `LLM`, `EXEC`, `INIT_CONTEXT`, `HARNESS_TURN`; located in `agent/` top-level, not under `agent/graph/`; `agent/graph/_nodes.py` is a compatibility re-export—see `agent/nodes.py` docstring for the hooks⇄graph circular dependency explanation)
+- `agent/graph/_build.py:build_graph()` — Assembles the 5-node native topology, compiles `CompiledStateGraph`
+- `agent/nodes.py` — Node name constants (`CLAIM`, `BEFORE_TURN`, `LLM`, `EXEC`, `INIT_CONTEXT`; located in `agent/` top-level, not under `agent/graph/`; see `agent/nodes.py` docstring for the hooks⇄graph circular dependency explanation)
 - `agent/graph/__init__.py` — Public API re-exports
 
 ## Notes

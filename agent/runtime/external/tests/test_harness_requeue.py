@@ -1,6 +1,3 @@
-# meiva:note
-# A refusal at the old turn's terminal boundary ends that delivery run. The inbox owns the retry,
-# so the next run consumes the same row once without losing or duplicating its timeline entry.
 # meiva:link agent/graph/docs/harness-foreground.md
 
 from __future__ import annotations
@@ -17,8 +14,10 @@ import psycopg
 import pytest
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.claim.harness_turn import harness_turn_node
-from agent.graph.claim.tests.harness_support import (
+from agent.llm.errors import HarnessTurnHaltedError
+from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.harness_read_sink import ReadTimelineSink
+from agent.runtime.external.tests.harness_support import (
     FakeEngine,
     ProbeTimers,
     RuntimeFixture,
@@ -28,19 +27,15 @@ from agent.graph.claim.tests.harness_support import (
     insert_row,
     publications,
     row_status,
+    run_turn,
     runtime,
     timeline_inbound_ids,
     turn_events,
     wait_until,
     with_virtual_clock,
 )
-from agent.graph.claim.tests.harness_support import harness_runtime as harness_runtime
-from agent.graph.claim.tests.test_harness_turn import config
-from agent.graph.claim.tests.test_harness_turn import hosted_resources as hosted_resources
-from agent.llm.errors import HarnessTurnHaltedError
-from agent.ownership.tests.ownership_support import agent_row
-from agent.runtime.external.harness_read_sink import ReadTimelineSink
-from agent.state import AgentState
+from agent.runtime.external.tests.harness_support import harness_runtime as harness_runtime
+from agent.runtime.external.tests.harness_support import hosted_resources as hosted_resources
 from base.agents.context import MeivaContext
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
 from base.agents.history.transcript_timeline.record.read import read_window
@@ -105,7 +100,7 @@ async def test_a_turn_boundary_rejection_hands_the_input_to_the_next_run_once(
     engine = FakeEngine(script=at_the_boundary)
     rt = harness_runtime(engine, agent_id=agent_id)
     async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
-        first_run = tasks.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+        first_run = tasks.create_task(run_turn(rt, agent_id))
         await wait_until(lambda: len(engine.delivered) == 1, "first delivery")
         engine.emit(
             TurnStarted("t1", TurnOrigin.INPUT, (input_key(first),), 1),
@@ -122,7 +117,7 @@ async def test_a_turn_boundary_rejection_hands_the_input_to_the_next_run_once(
     assert second_deliveries == [input_key(second)], "the finishing run makes one attempt"
 
     async with asyncio.timeout(5):
-        _ = await harness_turn_node(AgentState(), rt, config(agent_id))
+        _ = await run_turn(rt, agent_id)
 
     assert row_status(db_conn, second) == "done"
     second_deliveries = [
@@ -325,7 +320,7 @@ def _fork_sink_ctx(tmp_path: Path, database_gate: ProcessDbGate) -> MeivaContext
         None,
         database_gate=database_gate,
         event_bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
-    ).context
+    )
     return replace(
         base,
         agent=AgentSlices.resolve({"user_delivery_mode": "prefix"}, default_reader=defaults()),
@@ -734,7 +729,7 @@ async def test_steer_after_long_background_silence_resets_stall_clock(
     engine.parent_idle = True
     engine.background_probe_gate = asyncio.Event()
     rt = with_virtual_clock(harness_runtime(engine, agent_id=agent_id), timers)
-    task = asyncio.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+    task = asyncio.create_task(run_turn(rt, agent_id))
     async with asyncio.timeout(10):
         await engine.wait_deliveries(1)
         await wait_until(lambda: row_status(db_conn, chat1) == "done", "first chat committed")
@@ -782,7 +777,7 @@ async def test_answered_background_turn_exits_cleanly_on_process_eof_without_abo
     engine.parent_idle = True
     engine.background_waiting = True
     rt = with_virtual_clock(harness_runtime(engine, agent_id=agent_id), timers)
-    task = asyncio.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+    task = asyncio.create_task(run_turn(rt, agent_id))
     async with asyncio.timeout(10):
         await engine.wait_deliveries(1)
         await wait_until(lambda: row_status(db_conn, chat_id) == "done", "chat committed")
@@ -791,8 +786,8 @@ async def test_answered_background_turn_exits_cleanly_on_process_eof_without_abo
         engine.exit_code = 0
         end = StreamEnd(StreamEndReason.CLEAN_EOF, "t1", generation=1, exit_code=0)
         engine.emit(SessionFailed("agy stream ended", end))
-        command = await task
-    assert command.goto == "claim" and row_status(db_conn, chat_id) == "done"
+        result = await task
+    assert result.clean_eof is True and row_status(db_conn, chat_id) == "done"
     assert "session unavailable" in engine.retired
     assert not loguru_records.extras(event="harness_turn_stalled")
     assert not loguru_records.extras(event="llm_turn_aborted")

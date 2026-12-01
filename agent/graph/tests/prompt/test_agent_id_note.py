@@ -409,7 +409,7 @@ def test_cluster_facts_retries_after_a_half_open_sql_connection(
     aops_pool: AsyncConnectionPool,
     database_gate: ProcessDbGate,
 ) -> None:
-    from agent.graph._init_context import cluster_facts
+    from agent.preparation.external_context import cluster_facts
 
     db_conn.execute(
         "INSERT INTO machines (name, role, description) "

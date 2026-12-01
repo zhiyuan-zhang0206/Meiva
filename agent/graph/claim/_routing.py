@@ -35,13 +35,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, overload
+from typing import Literal
 
 from agent.db import ClaimedInbound, has_pending_inbound_after
-from agent.nodes import HARNESS_TURN, LLM, NodeName
 from base.agents.context import MeivaContext
 from base.agents.messages.inbound import InboundKind
-from base.api_contracts.agent_contract import Harness
 
 # meiva:note
 # The four targets claim itself routes to: BEFORE_TURN (has work), END
@@ -53,7 +51,7 @@ from base.api_contracts.agent_contract import Harness
 # compaction emptied the history; that node re-establishes the standing head,
 # then resumes where this batch was headed). Narrower than
 # `NodeName` on purpose, so pyright catches a goto claim has no business making.
-# meiva:link agent/graph/docs/harness-turn.md
+# meiva:link agent/graph/docs/graph.md
 ClaimGoto = Literal["before_turn", "claim", "__end__", "init_context"]
 
 # Kinds whose dispatch is gated on the routing winner.
@@ -65,25 +63,6 @@ ROUTING_KINDS: frozenset[InboundKind] = frozenset(
         InboundKind.RESURRECT,
     }
 )
-
-
-# meiva:note
-# Where a turn-execution target actually goes. Both the built-in loop and external
-# harnesses share `before_turn`; after `before_turn`, `llm` maps to `harness_turn`
-# on an external harness.
-# meiva:link agent/graph/docs/harness-turn.md
-@overload
-def route_target(ctx: MeivaContext, goto: ClaimGoto) -> ClaimGoto: ...
-
-
-@overload
-def route_target(ctx: MeivaContext, goto: NodeName) -> NodeName: ...
-
-
-def route_target(ctx: MeivaContext, goto: NodeName) -> NodeName:
-    if goto == LLM and ctx.harness is not Harness.MEIVA:
-        return HARNESS_TURN
-    return goto
 
 
 @dataclass(frozen=True)

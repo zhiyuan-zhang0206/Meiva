@@ -42,7 +42,6 @@ file split by axis under Task #1006. cc 70 → ~8-10 per module.
 
 from __future__ import annotations
 
-from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 from langgraph.types import Command
@@ -50,16 +49,14 @@ from langgraph.types import Command
 from agent import state as _state
 from agent.db import ClaimedInbound, claim_inbound_batch
 from agent.graph._attach_drain import build_attach_drain
+from agent.graph._shared import require_native_harness
 from agent.graph.node_log import StallConfig, flush_node_exit_aggregate, node_lifecycle
 from agent.llm.user_delivery import delivery_baseline
 from agent.messages import has_conversation
 from agent.nodes import BEFORE_TURN, CLAIM, END
 from agent.ownership.inbound import RuntimeOwnershipLostError
-from agent.preparation.prepare import synthetic_input
-from agent.runtime.external.harness_inbox import claimed_deliverable, peek_head_batch
 from base.agents.context import MeivaContext, agent_id_from_config
 from base.agents.messages.inbound import InboundKind
-from base.api_contracts.agent_contract import Harness
 from base.native_process.runtime_incarnation import ClaimAttempt, RowDisposition
 from base.telemetry.tracing import link_inbox_input
 
@@ -67,8 +64,6 @@ from ._decide import decide
 from ._dispatch import (
     BatchState,
     dispatch_batch,
-    is_human_wake_item,
-    prepare_steered_inbound,
     resolve_non_human_wake,
 )
 
@@ -82,12 +77,11 @@ from ._present import (
     publish_end_timeline_snapshot,
     publish_inbound_committed,
 )
-from ._routing import ClaimGoto, resolve_routing, route_target
-from .harness_render import render_messages
+from ._routing import ClaimGoto, resolve_routing
 from .turn_end import settle_turn_end, with_native_checkpoint
 
 
-def claim_will_idle(state: _state.AgentState, *, harness: Harness = Harness.MEIVA) -> bool:
+def claim_will_idle(state: _state.AgentState) -> bool:
     """The claim's single idle predicate — impl branch and wrapper snapshot share it.
 
     Idle when the turn already ended (`halted`), when the window carries no
@@ -98,8 +92,6 @@ def claim_will_idle(state: _state.AgentState, *, harness: Harness = Harness.MEIV
     full-window snapshot calls this same function, so the two decisions
     cannot drift.
     """
-    if harness is not Harness.MEIVA:
-        return not (state.harness_inputs or state.harness_view)
     return state.halted or not has_conversation(state.messages) or state.circuit.parks_idle
 
 
@@ -114,12 +106,13 @@ async def claim_node_impl(
     of extracted stages, each independently testable.
     """
     ctx = runtime.context
+    require_native_harness(ctx.harness)
 
     # ── Container mode ──
     if ctx.ops_pool is None:
         if state.halted:
             return Command[ClaimGoto](goto=END)
-        return Command[ClaimGoto](update={"halted": False}, goto=route_target(ctx, BEFORE_TURN))
+        return Command[ClaimGoto](update={"halted": False}, goto=BEFORE_TURN)
 
     agent_id = agent_id_from_config(config)
 
@@ -131,7 +124,6 @@ async def claim_node_impl(
             else await claim_inbound_batch(
                 ctx.ops_pool,
                 agent_id,
-                deliverable_by_harness=ctx.harness is not Harness.MEIVA,
                 incarnation=ctx.original_incarnation,
             )
         )
@@ -140,11 +132,7 @@ async def claim_node_impl(
     if not batch:
         # Every permanent rejection parks without fresh input. A healthy new
         # chat can try again after the cause is corrected.
-        if claim_will_idle(state, harness=ctx.harness):
-            if ctx.harness is not Harness.MEIVA and (
-                entry := await _harness_delivery_entry(ctx, state, agent_id)
-            ):
-                return entry
+        if claim_will_idle(state):
             drain = build_attach_drain(state, ctx)
             if drain is not None:
                 return Command[ClaimGoto](update=drain, goto=CLAIM)
@@ -166,69 +154,10 @@ async def claim_node_impl(
             )
         return Command[ClaimGoto](
             update={"halted": False, "turn_active": True},
-            goto=route_target(ctx, BEFORE_TURN),
+            goto=BEFORE_TURN,
         )
 
     return await settle_claimed_batch(ctx, state, agent_id, batch)
-
-
-# meiva:note
-# An external harness owns delivery of chat, system notes and heartbeats: the claim leaves them in the
-# inbox and only notices that the head of the queue holds some. The pre-turn hooks get the head as a
-# read-only view, and the turn that follows reserves and delivers it. The wake polarity follows the
-# same rule as a claimed batch: a human message makes the run human-facing, otherwise a run already in
-# flight keeps its polarity and a fresh wake from automation is non-human.
-#
-# Rows an earlier process handed to the harness and left claimed also enter the turn: the turn
-# reconciles them against the harness's record before it delivers anything, so a message is never
-# stranded between a crash and the next message.
-#
-# A turn the CLI began on its own while the agent was idle enters the same way: the host's wake found
-# nothing in the inbox, but the engine holds a turn nobody has presented, and the run's subscription is
-# primed with it.
-# meiva:link agent/graph/docs/harness-foreground.md
-async def _harness_delivery_entry(
-    ctx: MeivaContext, state: _state.AgentState, agent_id: int
-) -> Command[ClaimGoto] | None:
-    head = await peek_head_batch(ctx, agent_id)
-    claimed = await claimed_deliverable(ctx, agent_id, include_deferred=False)
-    if not head and not claimed and not ctx.require_harness_bridge().has_unpresented_turn:
-        return None
-    view = [msg for item in head for msg in prepare_steered_inbound(ctx, item)]
-    if any(is_human_wake_item(item) for item in (*claimed, *head)):
-        non_human = False
-    else:
-        non_human = state.non_human_wake if (state.turn_active and not state.halted) else True
-    return Command[ClaimGoto](
-        update={
-            "halted": False,
-            "turn_active": True,
-            "non_human_wake": non_human,
-            "harness_view": view,
-        },
-        goto=route_target(ctx, BEFORE_TURN),
-    )
-
-
-# meiva:note
-# What the control rows of a batch hand to an external harness (a restart or resurrect note, a fork
-# marker) has no inbox row of its own: it becomes one synthetic input with a stable key, delivered like
-# any row.
-def _settle_external_harness_batch(
-    st: BatchState,
-    batch: list[ClaimedInbound],
-    *,
-    enters_harness_turn: bool,
-    update: dict[str, object],
-) -> None:
-    update.pop("messages", None)
-    pending = [m for m in st.new_msgs if not isinstance(m, (AIMessage, ToolMessage))]
-    prompt = render_messages(pending)
-    if enters_harness_turn and prompt.strip():
-        update["harness_inputs"] = [
-            synthetic_input("control", prompt, max(item.id for item in batch))
-        ]
-        update["harness_view"] = pending
 
 
 def _record_native_reservations(ctx: MeivaContext, batch: list[ClaimedInbound]) -> None:
@@ -256,21 +185,21 @@ async def settle_claimed_batch(
     agent_id: int,
     batch: list[ClaimedInbound],
 ) -> Command[ClaimGoto]:
+    require_native_harness(ctx.harness)
     _record_native_reservations(ctx, batch)
     for item in batch:
         link_inbox_input(item.trace_context)
     routing = await resolve_routing(ctx, agent_id, batch)
     st = BatchState()
     await dispatch_batch(ctx, state, agent_id, batch, routing, st)
-    if ctx.harness is Harness.MEIVA:
-        publish_claimed_timeline_snapshot(ctx, state, agent_id, st.new_msgs)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
-        await publish_inbound_committed(ctx, agent_id, st.committed_chat_ids)
+    publish_claimed_timeline_snapshot(ctx, state, agent_id, st.new_msgs)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
+    await publish_inbound_committed(ctx, agent_id, st.committed_chat_ids)
     outcome = await decide(ctx, state, agent_id, st, routing)
     turn = ctx.native_turn
     if turn is not None:
         for attempt in turn.unsettled_attempts(st.committed_chat_ids):
             turn.record(attempt, RowDisposition.CONSUME)
-    if outcome.publish_end_snapshot and ctx.harness is Harness.MEIVA:
+    if outcome.publish_end_snapshot:
         publish_end_timeline_snapshot(ctx, state, agent_id, st.new_msgs)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
     # meiva:note
     # A dispatched batch means this invocation is mid-turn: stamp turn_active so a later claim
@@ -294,15 +223,7 @@ async def settle_claimed_batch(
         # The claim that takes the restart has read the mark; it describes one interrupt.
         update["interrupted_by_restart"] = False
 
-    if ctx.harness is not Harness.MEIVA:
-        _settle_external_harness_batch(
-            st,
-            batch,
-            enters_harness_turn=outcome.command.goto == BEFORE_TURN,  # pyright: ignore[reportUnknownMemberType]
-            update=update,
-        )
-
-    return Command[ClaimGoto](update=update, goto=route_target(ctx, outcome.command.goto))  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType, reportArgumentType, reportCallIssue]
+    return Command[ClaimGoto](update=update, goto=outcome.command.goto)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType, reportArgumentType, reportCallIssue]
 
 
 async def claim_node(
@@ -315,6 +236,7 @@ async def claim_node(
     This is the node registered in the LangGraph state graph.  Its signature
     and return type are part of the public graph contract and MUST NOT change.
     """
+    require_native_harness(runtime.context.harness)
     agent_id = agent_id_from_config(config)
     flush_node_exit_aggregate(agent_id)
     event_publisher = runtime.context.event_publisher
@@ -330,7 +252,7 @@ async def claim_node(
     # If a batch wakes the
     # claim right after, the snapshot is still a legal view of the committed
     # state — the next node's incremental snapshot covers the new messages.
-    will_idle = claim_will_idle(state, harness=runtime.context.harness)
+    will_idle = claim_will_idle(state)
     async with node_lifecycle(
         CLAIM,
         messages=state.messages,
@@ -341,7 +263,7 @@ async def claim_node(
         full_window=will_idle,
         timeline_inputs=runtime.context.timestamp_policy(),
         timeline_limit=runtime.context.require_agent().read("display", "timeline_default_limit"),
-        publish_timeline=runtime.context.harness is Harness.MEIVA,
+        publish_timeline=True,
         epoch_slice=runtime.context.native_epoch_slice,
     ):
         command = await claim_node_impl(state, runtime, config)

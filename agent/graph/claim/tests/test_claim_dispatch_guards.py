@@ -161,7 +161,9 @@ async def test_claim_same_batch_newer_chat_vetoes_the_terminate(
     assert cmd.goto != END
 
 
-async def test_claim_drops_compact_but_takes_a_restart_for_external_harness(
+@pytest.mark.parametrize("harness_name", ["claude_code", "codex", "antigravity"])
+async def test_claim_rejects_external_harness(
+    harness_name: str,
     redis_url: str,
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
@@ -173,45 +175,24 @@ async def test_claim_drops_compact_but_takes_a_restart_for_external_harness(
 ):
     from dataclasses import replace
 
-    from langchain_core.messages import HumanMessage
+    from langgraph.runtime import Runtime
 
     from base.api_contracts.agent_contract import Harness
 
     tid = spawn_agent(
-        harness="claude_code",
-        config={"llm_model": "claude-sonnet-5-5", "reasoning_effort": "high"},
         catalog=model_catalog,
         authority=config_authority,
         database_gate=database_gate,
         machine=machine_identity,
     )
     runtime = make_runtime(ops_pool=aops_pool, database_gate=database_gate)
-    ext_ctx = replace(runtime.context, harness=Harness.CLAUDE_CODE)
-    initial_state = AgentState(
-        messages=[SystemMessage(content="handoff"), HumanMessage(content="hi")],
-    )
+    ext_ctx = replace(runtime.context, harness=Harness(harness_name))
+    initial_state = AgentState(messages=[SystemMessage(content="sys")])
 
-    compact_batch = [
-        ClaimedInbound(id=101, agent_id=tid, content="", kind="compact_request", source="user"),
-        ClaimedInbound(id=102, agent_id=tid, content="sum", kind="compact_summary", source="self"),
-    ]
-    cmd_compact = await settle_claimed_batch(ext_ctx, initial_state, tid, compact_batch)
-    assert "harness_cursor" not in (cmd_compact.update or {})
-
-    # meiva:note
-    # A restart is taken on every harness: the agent's own (`self`, queued by
-    # `meiva.self.restart` and claimed only once the harness turn returned) and the host's end
-    # the invocation for the host to apply; the turn they find is unfinished, so no idle marker.
-    for source in ("self", "system:restart"):
-        restart_batch = [
-            ClaimedInbound(id=103, agent_id=tid, content="", kind="restart", source=source),
-        ]
-        cmd_restart = await settle_claimed_batch(ext_ctx, initial_state, tid, restart_batch)
-        assert cmd_restart.goto == END
-        update = command_update(cmd_restart)
-        assert update.get("restart_requested") is True
-        assert update.get("exit_requested") is False
-        assert update.get("halted") is False
+    with pytest.raises(RuntimeError, match="native meiva"):
+        _ = await settle_claimed_batch(ext_ctx, initial_state, tid, [])
+    with pytest.raises(RuntimeError, match="native meiva"):
+        _ = await claim_node(initial_state, Runtime(context=ext_ctx), thread_config(tid))
 
 
 # meiva:note

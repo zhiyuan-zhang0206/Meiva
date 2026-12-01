@@ -10,12 +10,12 @@ from types import SimpleNamespace
 
 import psycopg
 import pytest
-from langgraph.runtime import Runtime
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.claim.harness_turn import harness_turn_node
-from agent.graph.claim.tests.claim_support import snapshot_items, timeline_items
-from agent.graph.claim.tests.harness_support import (
+from agent.llm.errors import FatalLLMStreamError
+from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.harness_read_sink import ReadTimelineSink
+from agent.runtime.external.tests.harness_support import (
     FakeEngine,
     RuntimeFixture,
     Script,
@@ -25,19 +25,17 @@ from agent.graph.claim.tests.harness_support import (
     publications,
     read_recorded_items,
     row_status,
+    run_turn,
+    runtime,
+    snapshot_items,
+    timeline_items,
     wait_until,
 )
-from agent.graph.claim.tests.harness_support import (
+from agent.runtime.external.tests.harness_support import (
     harness_runtime as harness_runtime,
 )
-from agent.graph.claim.tests.test_harness_turn import config, runtime
-from agent.llm.errors import FatalLLMStreamError
-from agent.ownership.tests.ownership_support import agent_row
-from agent.runtime.external.harness_read_sink import ReadTimelineSink
-from agent.state import AgentState
 from base.agents.context import HostedTurnResources, MeivaContext
 from base.agents.history.transcript_timeline.items import ReplyPolicy
-from base.agents.tests.langgraph_views import command_update
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
@@ -90,19 +88,18 @@ async def test_sdk_harness_corrects_only_at_natural_end_and_keeps_raw_final_in_d
         agent_id=aid,
         database_gate=database_gate,
     )
-    sdk = Runtime(
-        context=replace(
-            base.context,
-            db=Database.from_settings(gate=database_gate),
-            agent=AgentSlices.resolve({"user_delivery_mode": "sdk"}, default_reader=defaults()),
-        )
-    )
-    state = AgentState(
-        harness_inputs=[{"key": "human-request", "prompt": "Do the work"}],
-        user_delivery_baseline=0,
+    sdk = replace(
+        base,
+        db=Database.from_settings(gate=database_gate),
+        agent=AgentSlices.resolve({"user_delivery_mode": "sdk"}, default_reader=defaults()),
     )
     with pytest.raises(FatalLLMStreamError, match="SDK delivery contract violated"):
-        await harness_turn_node(state, sdk, config(aid))
+        _ = await run_turn(
+            sdk,
+            aid,
+            harness_inputs=({"key": "human-request", "prompt": "Do the work"},),
+            user_delivery_baseline=0,
+        )
     [first, second] = engine.delivered
     assert [item.key for item in first] == ["human-request"]
     assert [item.key for item in second] == ["human-request:visibility-correction"]
@@ -119,12 +116,11 @@ async def test_harness_turn_does_not_inject_visibility_rule_and_corrects_once_on
 ) -> None:
     agent_id = agent_row(db_conn)
     engine_valid = FakeEngine(reply="MEIVA_DISPLAY_TO_USER\nhello")
-    state = AgentState(harness_inputs=[{"key": "inbound-10", "prompt": "hello from user"}])
-    cmd_valid = await harness_turn_node(
-        state, harness_runtime(engine_valid, agent_id=agent_id), config(agent_id)
+    inputs: tuple[dict[str, object], ...] = ({"key": "inbound-10", "prompt": "hello from user"},)
+    res_valid = await run_turn(
+        harness_runtime(engine_valid, agent_id=agent_id), agent_id, harness_inputs=inputs
     )
-    assert cmd_valid.goto == "claim"
-    assert command_update(cmd_valid)["harness_inputs"] == []
+    assert res_valid.pending_inputs == []
     [(prompt, _)] = engine_valid.submitted
     assert prompt == "hello from user"
 
@@ -134,26 +130,21 @@ async def test_harness_turn_does_not_inject_visibility_rule_and_corrects_once_on
         "MEIVA_HIDE_FROM_USER",
     ):
         engine_relaxed = FakeEngine(reply=relaxed_reply)
-        cmd_relaxed = await harness_turn_node(
-            state, harness_runtime(engine_relaxed, agent_id=agent_id), config(agent_id)
+        _ = await run_turn(
+            harness_runtime(engine_relaxed, agent_id=agent_id), agent_id, harness_inputs=inputs
         )
-        assert cmd_relaxed.goto == "claim"
         assert len(engine_relaxed.submitted) == 1
 
     engine_invalid = FakeEngine(reply="unprefixed reply")
-    cmd_invalid = await harness_turn_node(
-        state, harness_runtime(engine_invalid, agent_id=agent_id), config(agent_id)
+    _ = await run_turn(
+        harness_runtime(engine_invalid, agent_id=agent_id), agent_id, harness_inputs=inputs
     )
-    assert cmd_invalid.goto == "claim"
     [(original, _), (correction, correction_key)] = engine_invalid.submitted
     assert original == "hello from user"
     assert correction_key == "inbound-10:visibility-correction"
     assert "visibility prefix" in correction
 
 
-# meiva:note
-# A turn cut off mid-reply (interrupt) still leaves the text the reader was shown: it is sealed
-# as it stood and published once, under the key of its timeline item, like a completed reply.
 # meiva:link agent/graph/docs/harness-turn.md
 @pytest.mark.parametrize("interrupted", [True, False])
 async def test_harness_reply_is_published_once_whether_or_not_the_turn_was_cut_off(
@@ -187,16 +178,13 @@ async def test_harness_reply_is_published_once_whether_or_not_the_turn_was_cut_o
         agent_id=aid,
         database_gate=database_gate,
     )
-    naive = Runtime(
-        context=replace(
-            base.context,
-            db=Database.from_settings(gate=database_gate),
-            bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
-            agent=AgentSlices.resolve({"user_delivery_mode": "naive"}, default_reader=defaults()),
-        )
+    naive = replace(
+        base,
+        db=Database.from_settings(gate=database_gate),
+        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
+        agent=AgentSlices.resolve({"user_delivery_mode": "naive"}, default_reader=defaults()),
     )
-    state = AgentState(harness_inputs=[{"key": "human-request", "prompt": "Work"}])
-    await harness_turn_node(state, naive, config(aid))
+    _ = await run_turn(naive, aid, harness_inputs=({"key": "human-request", "prompt": "Work"},))
 
     async with aops_pool.connection() as conn:
         items = await read_recorded_items(conn, aid, policy=ReplyPolicy(False, "naive"))
@@ -219,8 +207,6 @@ SESSION = "5914ebdf-bbec-47c8-bcd6-5a6da081f08a"
 BASIC_USER = "3c3d2de5-c479-52b7-91a6-fce4e4d26db9"
 
 
-# meiva:note
-# The text of the last assistant reply in the recorded turn: the reply the page and the user are to get.
 def _recorded_reply() -> str:
     texts: list[str] = []
     for line in FIXTURE.read_text().splitlines():
@@ -236,8 +222,6 @@ def _recorded_reply() -> str:
 REPLY_TEXT = _recorded_reply()
 
 
-# meiva:note
-# The CLI as far as the record goes: the input it takes is written as the rows the CLI writes for it.
 class RecordingCli:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -272,18 +256,16 @@ def _record_wired(
     gate: ProcessDbGate,
     live: LiveEvents,
     agent_id: int,
-) -> Runtime[MeivaContext]:
+) -> MeivaContext:
     base = runtime(engine, ops_pool=pool, hosted_resources=resources, publisher=live.publisher)
-    return Runtime(
-        context=replace(
-            base.context,
-            harness=Harness.CLAUDE_CODE,
-            meiva_home=tmp_path / "home",
-            environ={"HOME": str(tmp_path)},
-            db=Database.from_settings(gate=gate),
-            bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
-            agent=AgentSlices.resolve({"user_delivery_mode": "naive"}, default_reader=defaults()),
-        )
+    return replace(
+        base,
+        harness=Harness.CLAUDE_CODE,
+        meiva_home=tmp_path / "home",
+        environ={"HOME": str(tmp_path)},
+        db=Database.from_settings(gate=gate),
+        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
+        agent=AgentSlices.resolve({"user_delivery_mode": "naive"}, default_reader=defaults()),
     )
 
 
@@ -309,9 +291,8 @@ async def test_a_claude_turn_reaches_the_page_the_user_and_the_inbox_through_the
         tmp_path, engine, aops_pool, hosted_resources, database_gate, live_events, agent_id
     )
 
-    command = await harness_turn_node(AgentState(), rt, config(agent_id))
+    _ = await run_turn(rt, agent_id)
 
-    assert command.goto == "claim"
     assert row_status(db_conn, row) == "done", "the input is settled without a timeline write"
     _assert_page_saw_the_message(await live_events.object_events(), row)
     published = publications(db_conn, agent_id)
@@ -322,7 +303,7 @@ async def test_a_claude_turn_reaches_the_page_the_user_and_the_inbox_through_the
     again = _record_wired(
         tmp_path, restarted, aops_pool, hosted_resources, database_gate, live_events, agent_id
     )
-    _ = await harness_turn_node(AgentState(), again, config(agent_id))
+    _ = await run_turn(again, agent_id)
     assert publications(db_conn, agent_id) == published
 
 
@@ -377,7 +358,7 @@ async def test_the_switch_from_the_old_keys_does_not_resend_and_what_follows_is_
         rt = _record_wired(
             tmp_path, engine, aops_pool, hosted_resources, database_gate, live_events, agent_id
         )
-        return harness_turn_node(AgentState(), rt, config(agent_id))
+        return run_turn(rt, agent_id)
 
     _ = await run(_engine())
     assert publications(db_conn, agent_id) == old, (
@@ -418,7 +399,7 @@ async def test_a_turn_with_no_record_file_to_show_for_it_fails_the_way_a_setup_f
     )
 
     with pytest.raises(FatalLLMStreamError) as failed:
-        _ = await harness_turn_node(AgentState(), rt, config(agent_id))
+        _ = await run_turn(rt, agent_id)
 
     message = str(failed.value)
     assert SESSION in message and str(tmp_path / ".claude/projects") in message
@@ -594,7 +575,7 @@ async def test_external_harness_publishes_pre_tool_display_before_tool_completes
         database_gate=database_gate,
     )
     ctx = replace(
-        base.context,
+        base,
         harness=harness,
         harness_bridge=SimpleNamespace(session_id=sid),
         db=Database.from_settings(gate=database_gate),

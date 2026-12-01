@@ -1,6 +1,3 @@
-# meiva:note
-# One wake's rows and the pre-turn hook note reach an external harness as one input, so the model's
-# first request holds all of them and a passive note never opens a turn the person's message misses.
 # meiva:link agent/graph/docs/harness-turn.md
 
 from __future__ import annotations
@@ -13,27 +10,26 @@ from typing import cast
 
 import psycopg
 import pytest
-from langgraph.runtime import Runtime
 from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.claim.harness_turn import harness_turn_node
-from agent.graph.claim.tests.claim_support import scalar, scalar_int
-from agent.graph.claim.tests.harness_support import (
+from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
+from agent.ownership.tests.ownership_support import agent_row
+from agent.runtime.external.harness_foreground import Foreground, Handed
+from agent.runtime.external.tests.harness_support import (
     FakeEngine,
     in_a_turn,
     input_key,
     insert_row,
     rejecting,
     row_status,
+    run_turn,
+    runtime,
+    scalar,
+    scalar_int,
     timeline_inbound_ids,
     wait_until,
 )
-from agent.graph.claim.tests.test_harness_turn import config, runtime
-from agent.graph.claim.tests.test_harness_turn import hosted_resources as hosted_resources
-from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
-from agent.ownership.tests.ownership_support import agent_row
-from agent.runtime.external.harness_foreground import Foreground, Handed
-from agent.state import AgentState
+from agent.runtime.external.tests.harness_support import hosted_resources as hosted_resources
 from base.agents.context import MeivaContext
 from base.config.tests.configuration import defaults
 from base.db.code_version_gate import ProcessDbGate
@@ -67,7 +63,7 @@ def _without_timestamps(
     agent_id: int,
     database_gate: ProcessDbGate,
     event_bus: EventBus,
-) -> Runtime[MeivaContext]:
+) -> MeivaContext:
     context = runtime(
         engine,
         ops_pool=aops_pool,
@@ -75,9 +71,9 @@ def _without_timestamps(
         agent_id=agent_id,
         database_gate=database_gate,
         event_bus=event_bus,
-    ).context
+    )
     slices = AgentSlices.resolve(default_reader=defaults(general__message_timestamps=False))
-    return Runtime(context=replace(context, agent=slices))
+    return replace(context, agent=slices)
 
 
 _PASSIVE = '{"note_tag": "lifecycle_interrupt", "passive": true}'
@@ -110,7 +106,7 @@ async def test_a_passive_note_a_message_and_a_hook_note_open_one_turn_that_holds
         event_bus=event_bus,
     )
 
-    _ = await harness_turn_node(AgentState(harness_inputs=[note]), rt, config(agent_id))
+    _ = await run_turn(rt, agent_id, harness_inputs=(note,))
 
     [[one]] = engine.delivered
     assert one.key == input_key(chat), "named by the first row that is not passive"
@@ -156,7 +152,7 @@ async def test_a_crash_settles_a_wakes_rows_by_the_one_key_they_were_handed_over
         event_bus=event_bus,
     )
 
-    _ = await harness_turn_node(AgentState(), rt, config(agent_id))
+    _ = await run_turn(rt, agent_id)
 
     assert [row_status(db_conn, i) for i in seen] == ["done", "done"], "one answer, both rows"
     assert sorted(engine.reconciled[0]) == ["inbound-1000", "inbound-2000"], "asked per input"
@@ -174,12 +170,10 @@ def _payload_keys(db: psycopg.Connection, rows: Sequence[int]) -> list[object]:
     return [scalar(row) for row in found]
 
 
-def _hint_and_note(chat: int) -> AgentState:
-    return AgentState(
-        harness_inputs=[
-            {"key": f"hook-notes-{chat}", "prompt": _HOOK_NOTE},
-            {"key": "reconciled-resume-1", "prompt": "You were restarted."},
-        ]
+def _hint_and_note(chat: int) -> tuple[dict[str, object], ...]:
+    return (
+        {"key": f"hook-notes-{chat}", "prompt": _HOOK_NOTE},
+        {"key": "reconciled-resume-1", "prompt": "You were restarted."},
     )
 
 
@@ -213,13 +207,13 @@ async def test_the_rows_are_marked_before_the_harness_is_handed_the_input_and_a_
     )
 
     async with asyncio.timeout(20):
-        _ = await harness_turn_node(AgentState(), rt, config(agent_id))
+        _ = await run_turn(rt, agent_id)
         await wait_until(
             lambda: [row_status(db_conn, i) for i in rows] == ["pending"] * 2, "the requeue"
         )
         assert _payload_keys(db_conn, rows) == [None, None], "a requeue clears the mark"
         assert len(seen) == 1, "the refusing run makes one delivery attempt"
-        _ = await harness_turn_node(AgentState(), rt, config(agent_id))
+        _ = await run_turn(rt, agent_id)
 
     assert seen[0] == [input_key(rows[0])] * 2, "marked before the harness had the input"
     assert [i.key for batch in engine.delivered for i in batch] == [input_key(rows[0])] * 2
@@ -256,10 +250,8 @@ async def test_a_refused_wake_is_handed_over_again_with_its_hint_and_hook_note(
     )
 
     async with asyncio.timeout(20):
-        first_run = await harness_turn_node(_hint_and_note(chat), rt, config(agent_id))
-        assert first_run.update is not None
-        pending = cast(list[dict[str, object]], first_run.update["harness_inputs"])
-        _ = await harness_turn_node(AgentState(harness_inputs=pending), rt, config(agent_id))
+        first_run = await run_turn(rt, agent_id, harness_inputs=_hint_and_note(chat))
+        _ = await run_turn(rt, agent_id, harness_inputs=first_run.pending_inputs)
 
     first, second = [batch[0].text for batch in engine.delivered]
     assert first == second, "the same one input, hint and hook note included"
@@ -284,8 +276,7 @@ async def test_a_wake_the_session_could_not_take_is_delivered_with_its_hint_and_
             raise HarnessNotDeliveredError("session could not start")
 
     with pytest.raises(FatalLLMStreamError):
-        _ = await harness_turn_node(
-            state,
+        _ = await run_turn(
             runtime(
                 Unstartable(),
                 ops_pool=aops_pool,
@@ -294,11 +285,11 @@ async def test_a_wake_the_session_could_not_take_is_delivered_with_its_hint_and_
                 database_gate=database_gate,
                 event_bus=event_bus,
             ),
-            config(agent_id),
+            agent_id,
+            harness_inputs=state,
         )
     engine = FakeEngine()
-    _ = await harness_turn_node(
-        state,
+    _ = await run_turn(
         runtime(
             engine,
             ops_pool=aops_pool,
@@ -307,7 +298,8 @@ async def test_a_wake_the_session_could_not_take_is_delivered_with_its_hint_and_
             database_gate=database_gate,
             event_bus=event_bus,
         ),
-        config(agent_id),
+        agent_id,
+        harness_inputs=state,
     )
 
     [[one]] = engine.delivered
@@ -339,20 +331,18 @@ async def test_a_wakes_rows_reconcile_as_one_input_the_harness_stored_or_cannot_
         event_bus=event_bus,
     )
 
-    _ = await harness_turn_node(AgentState(), rt, config(agent_id))
+    _ = await run_turn(rt, agent_id)
 
     assert engine.adopted == ["inbound-3000"], "the group is adopted once, under its one key"
     assert [row_status(db_conn, i) for i in stored] == ["claimed", "claimed"]
     assert [row_status(db_conn, i) for i in unknown] == ["done", "done"], "both marked, none sent"
 
 
-def _hints_only() -> AgentState:
-    return AgentState(
-        harness_inputs=[
-            {"key": "hook-notes-9", "prompt": _HOOK_NOTE},
-            {"key": "reconciled-resume-1", "prompt": "You were restarted."},
-            {"key": "context-reset-2", "prompt": "Context was reset."},
-        ]
+def _hints_only() -> tuple[dict[str, object], ...]:
+    return (
+        {"key": "hook-notes-9", "prompt": _HOOK_NOTE},
+        {"key": "reconciled-resume-1", "prompt": "You were restarted."},
+        {"key": "context-reset-2", "prompt": "Context was reset."},
     )
 
 
@@ -375,7 +365,7 @@ async def test_a_wake_with_no_row_text_hands_its_synthetic_inputs_over_as_one_in
         event_bus=event_bus,
     )
 
-    _ = await harness_turn_node(_hints_only(), rt, config(agent_id))
+    _ = await run_turn(rt, agent_id, harness_inputs=_hints_only())
 
     [[one]] = engine.delivered
     assert one.key == "reconciled-resume-1", "named by the first hint; the hook note comes last"
@@ -416,10 +406,8 @@ async def test_a_refused_synthetic_only_wake_is_handed_over_again_as_the_same_on
     )
 
     async with asyncio.timeout(20):
-        first_run = await harness_turn_node(_hints_only(), rt, config(agent_id))
-        assert first_run.update is not None
-        pending = cast(list[dict[str, object]], first_run.update["harness_inputs"])
-        _ = await harness_turn_node(AgentState(harness_inputs=pending), rt, config(agent_id))
+        first_run = await run_turn(rt, agent_id, harness_inputs=_hints_only())
+        _ = await run_turn(rt, agent_id, harness_inputs=first_run.pending_inputs)
 
     first, second = engine.delivered
     assert len(first) == len(second) == 1, "one input each time, never one per synthetic input"
@@ -446,8 +434,8 @@ def test_plan_wake_merges_synthetic_inputs_and_keeps_a_single_one_as_it_was() ->
 def test_plan_wake_bounds_the_images_of_the_merged_input_not_of_each_row() -> None:
     import base64
 
-    from agent.graph.claim.harness_render import MAX_IMAGE_BYTES
     from agent.runtime.external.harness_foreground import Handed, plan_wake
+    from agent.runtime.external.harness_render import MAX_IMAGE_BYTES
     from base.lm.harness import ImageBlock
 
     data = base64.b64encode(b"x" * MAX_IMAGE_BYTES).decode("ascii")
@@ -522,7 +510,7 @@ async def test_each_message_of_a_wake_keeps_its_own_timeline_entry(
         event_bus=event_bus,
     )
 
-    _ = await harness_turn_node(AgentState(), rt, config(agent_id))
+    _ = await run_turn(rt, agent_id)
 
     [[one]] = engine.delivered
     texts = [b.text for b in one.blocks if isinstance(b, TextBlock)]
@@ -564,10 +552,8 @@ async def test_passive_rows_are_not_handed_over_when_the_only_row_that_is_not_pa
     )
 
     async with asyncio.timeout(20):
-        first_run = await harness_turn_node(_hints_only(), rt, config(agent_id))
-        assert first_run.update is not None
-        pending = cast(list[dict[str, object]], first_run.update["harness_inputs"])
-        _ = await harness_turn_node(AgentState(harness_inputs=pending), rt, config(agent_id))
+        first_run = await run_turn(rt, agent_id, harness_inputs=_hints_only())
+        _ = await run_turn(rt, agent_id, harness_inputs=first_run.pending_inputs)
 
     first, second = engine.delivered
     assert first[0].text == second[0].text, "the refused input is handed over again, once"
@@ -582,8 +568,8 @@ async def test_passive_rows_are_not_handed_over_when_the_only_row_that_is_not_pa
 def test_the_note_about_left_out_images_follows_the_last_message_before_the_hook_note() -> None:
     import base64
 
-    from agent.graph.claim.harness_render import MAX_IMAGE_BYTES, skipped_images_note
     from agent.runtime.external.harness_foreground import Handed, plan_wake
+    from agent.runtime.external.harness_render import MAX_IMAGE_BYTES, skipped_images_note
     from base.lm.harness import ImageBlock, TextBlock
 
     data = base64.b64encode(b"x" * MAX_IMAGE_BYTES).decode("ascii")
@@ -632,7 +618,6 @@ async def test_a_synthetic_input_with_no_text_fails_before_any_row_is_reserved(
 ) -> None:
     agent_id = agent_row(db_conn)
     chat = insert_row(db_conn, agent_id, "chat", "user", "carry on")
-    state = AgentState(harness_inputs=[{"key": "hook-notes-1", "prompt": "  \n"}])
     engine = FakeEngine()
     rt = runtime(
         engine,
@@ -644,7 +629,9 @@ async def test_a_synthetic_input_with_no_text_fails_before_any_row_is_reserved(
     )
 
     with pytest.raises(ValueError, match="hook-notes-1"):
-        _ = await harness_turn_node(state, rt, config(agent_id))
+        _ = await run_turn(
+            rt, agent_id, harness_inputs=({"key": "hook-notes-1", "prompt": "  \n"},)
+        )
 
     assert engine.delivered == [] and row_status(db_conn, chat) == "pending"
 
@@ -660,8 +647,7 @@ async def test_a_crash_rebuilds_the_blocks_of_a_wake_as_the_first_delivery_made_
     for text in ("first of the wake", "second of the wake"):
         _ = insert_row(db_conn, fresh_agent, "chat", "user", text)
     fresh = FakeEngine()
-    _ = await harness_turn_node(
-        AgentState(),
+    _ = await run_turn(
         _without_timestamps(
             fresh,
             aops_pool,
@@ -670,7 +656,7 @@ async def test_a_crash_rebuilds_the_blocks_of_a_wake_as_the_first_delivery_made_
             database_gate=database_gate,
             event_bus=event_bus,
         ),
-        config(fresh_agent),
+        fresh_agent,
     )
     crashed_agent = agent_row(db_conn)
     _ = _claimed_group(db_conn, crashed_agent, "inbound-6000")
@@ -678,8 +664,7 @@ async def test_a_crash_rebuilds_the_blocks_of_a_wake_as_the_first_delivery_made_
     rebuilt = FakeEngine()
     rebuilt.records = {"inbound-6000": Reconciliation.IN_CONTEXT}
 
-    _ = await harness_turn_node(
-        AgentState(),
+    _ = await run_turn(
         _without_timestamps(
             rebuilt,
             aops_pool,
@@ -688,7 +673,7 @@ async def test_a_crash_rebuilds_the_blocks_of_a_wake_as_the_first_delivery_made_
             database_gate=database_gate,
             event_bus=event_bus,
         ),
-        config(crashed_agent),
+        crashed_agent,
     )
 
     [[first]] = fresh.delivered
@@ -778,7 +763,7 @@ async def test_concurrent_steer_during_assistant_text_persist_resets_delivery_wa
         ops_pool=cast(AsyncConnectionPool, _SlowPool()),
         hosted_resources=hosted_resources,
     )
-    task = asyncio.create_task(harness_turn_node(AgentState(), rt, config(agent_id)))
+    task = asyncio.create_task(run_turn(rt, agent_id))
     async with asyncio.timeout(10):
         await engine.wait_deliveries(1)
         await wait_until(lambda: row_status(db_conn, chat1) == "done", "first chat committed")

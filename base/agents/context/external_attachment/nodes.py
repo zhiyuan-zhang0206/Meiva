@@ -10,12 +10,6 @@ BEFORE_TURN: Literal["before_turn"] = "before_turn"
 LLM: Literal["llm"] = "llm"
 EXEC: Literal["exec"] = "exec"
 INIT_CONTEXT: Literal["init_context"] = "init_context"
-# meiva:note
-# The whole turn of a non-native harness: before_turn routes here instead of llm when
-# the agent runs on an external CLI, because that CLI owns the model call, the tool
-# calls and the transcript in one loop. The native nodes never run under it.
-# meiva:link agent/graph/docs/harness-turn.md
-HARNESS_TURN: Literal["harness_turn"] = "harness_turn"
 
 # meiva:note
 # Spelled out rather than imported from langgraph: `langgraph.graph.END` is inferred
@@ -32,7 +26,6 @@ NodeName = Literal[
     "before_turn",
     "llm",
     "exec",
-    "harness_turn",
     "__end__",
 ]
 
@@ -41,7 +34,6 @@ __all__ = [
     "CLAIM",
     "END",
     "EXEC",
-    "HARNESS_TURN",
     "INIT_CONTEXT",
     "LLM",
     "NodeName",

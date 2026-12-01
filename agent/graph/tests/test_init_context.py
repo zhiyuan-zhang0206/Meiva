@@ -37,6 +37,7 @@ from agent.state import AgentState, CapabilitiesState, ContextReset
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.kwargs import read_meiva_kwargs
+from base.agents.tests.langgraph_views import command_update
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
@@ -60,7 +61,7 @@ from base.packages.plugins.extensions import (
     ExtensionRegistry,
     PluginContributions,
 )
-from base.paths import meiva_home, resolve_meiva_home, skills_dir
+from base.paths import meiva_home, resolve_meiva_home, skills_dir, workspace_dir
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva.tests.fixtures.pin_agent import snapshot_clients
@@ -776,3 +777,16 @@ async def test_a_database_failure_leaves_the_list_out_and_reports_it(
     )
     assert await read_agent_open_questions(context, 7) == []
     assert loguru_records.events("open_questions_unavailable")
+
+
+async def test_the_built_in_loop_writes_only_messages_and_no_instructions_file(
+    database_gate: ProcessDbGate,
+) -> None:
+    command = await init_context_node(
+        AgentState(), _runtime(None, database_gate=database_gate), _config(4244)
+    )
+
+    update = command_update(command)
+    assert "messages" in update
+    assert "harness_inputs" not in update
+    assert not (workspace_dir(4244, home=meiva_home()) / "meiva_instructions.md").exists()

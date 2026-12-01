@@ -42,7 +42,6 @@ from agent.preparation.prompt.live import skill_view
 from agent.preparation.prompt.skill_selection import index_drift, skill_identifiers
 from agent.state import CapabilitiesState
 from base.agents.context import MeivaContext
-from base.api_contracts.agent_contract import Harness
 from base.log import logger
 
 
@@ -69,7 +68,7 @@ class _NewlyInstalledSkillsHook(Hook):
             # the host filesystem gained mid-run is exactly what that excludes.
             return None
 
-        if runtime.context.harness is Harness.MEIVA and auto_compact_will_fire(
+        if auto_compact_will_fire(
             state, runtime.context.require_agent(), catalog=runtime.context.require_catalog()
         ):
             # Not politeness — the only safe move. Compaction writes

@@ -3,7 +3,6 @@ from base.agents.context.external_attachment.nodes import (
     CLAIM,
     END,
     EXEC,
-    HARNESS_TURN,
     INIT_CONTEXT,
     LLM,
     NodeName,
@@ -14,7 +13,6 @@ __all__ = [
     "CLAIM",
     "END",
     "EXEC",
-    "HARNESS_TURN",
     "INIT_CONTEXT",
     "LLM",
     "NodeName",
@@ -33,7 +31,6 @@ _NODE_BY_NAME: dict[str, NodeName] = {
     LLM: LLM,
     EXEC: EXEC,
     INIT_CONTEXT: INIT_CONTEXT,
-    HARNESS_TURN: HARNESS_TURN,
     END: END,
 }
 

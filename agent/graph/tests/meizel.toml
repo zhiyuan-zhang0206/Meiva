@@ -5,7 +5,6 @@ exports = ["cancel_fixture.py", "test_llm_helpers.py"]
 "test_callbacks.py" = ["node_output.py"]
 "test_graph_stream.py" = ["node_output.py"]
 "test_init_context.py" = ["node_output.py"]
-"test_init_context_harness.py" = ["node_output.py"]
 "test_llm_helpers.py" = ["node_output.py"]
 
 [external]
