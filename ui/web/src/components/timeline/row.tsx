@@ -130,26 +130,32 @@ export const TimelineRow = memo(function TimelineRow({
 
   // meiva:note
   // Top-level primary messages (human inbound_chat bubble + user-facing agent_chat
-  // canvas prose) mount the right-aligned hover chrome band below the message
-  // carrying the timestamp and Copy. Secondary work items inside TurnBlocks omit
-  // below-card timestamps and float a hover-revealed Copy pill inside the
-  // expanded body's bottom-right corner when `config.copy` is true (inter-agent
-  // messages and non-user-facing agent_chat) so inter-card spacing stays uniform.
+  // canvas prose) and expanded copyable secondary message cards inside TurnBlocks
+  // (inter-agent / external-agent inbound_chat and non-user-facing agent_chat)
+  // share the same borderless right-aligned CARD_FOOTER_CLS hover chrome band
+  // carrying the timestamp and Copy. Non-message secondary work items omit it.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
   const isHumanBubble =
     item.kind === "inbound_chat" && inboundKind(item.source) === "human";
   const isAgentProse =
     item.kind === "agent_chat" && item.user_facing !== false;
   const isPrimaryMessage = isHumanBubble || isAgentProse;
+  const showExpandedBody =
+    expanded && !(item.kind === "agent_reasoning" && item.payload === "" && !item.interrupted);
+  const isSecondaryMessage = !isPrimaryMessage && config.copy;
 
   const stamp =
-    isPrimaryMessage && config.showTimestamp && item.created_at ? (
+    (isPrimaryMessage || (isSecondaryMessage && showExpandedBody)) &&
+    config.showTimestamp &&
+    item.created_at ? (
       <ItemTimestamp iso={item.created_at} />
     ) : null;
   const canCopy = (isPrimaryMessage ? !item.partial : copyable) && config.copy;
   const quote = "quote" in item && isQuote(item.quote) ? item.quote : null;
   const copy = canCopy ? <CopyButton text={copyPayloadFor(item)} compact /> : null;
   const primaryFooter = isPrimaryMessage && (stamp ?? copy) ? <>{stamp}{copy}</> : null;
+  const secondaryFooter =
+    isSecondaryMessage && showExpandedBody && (stamp ?? copy) ? <>{stamp}{copy}</> : null;
 
   if (isHumanBubble) {
     return (
@@ -250,10 +256,6 @@ export const TimelineRow = memo(function TimelineRow({
     );
   }
 
-  const showExpandedBody =
-    expanded && !(item.kind === "agent_reasoning" && item.payload === "" && !item.interrupted);
-  const secondaryCopy = showExpandedBody ? copy : null;
-
   return (
     <div
       ref={rowRef}
@@ -263,9 +265,9 @@ export const TimelineRow = memo(function TimelineRow({
       aria-live="off"
       className={cn(
         "timeline-item",
-        secondaryCopy ? "group/msgcard" : null,
+        secondaryFooter ? "group/msgcard" : null,
       )}
-      onPointerDown={secondaryCopy ? revealForTouch : undefined}
+      onPointerDown={secondaryFooter ? revealForTouch : undefined}
     >
       <ItemErrorBoundary resetKey={item.payload}>
         <MessageCard config={config}>
@@ -276,24 +278,22 @@ export const TimelineRow = memo(function TimelineRow({
             onToggle={handleToggle}
           />
           {showExpandedBody ? (
-            <div data-quote-body={!config.ownQuoteBody && !item.partial && !streaming ? "" : undefined} className="relative px-1 pt-0.5 pb-1.5">
-              <ItemView item={item} streaming={streaming} />
-              {secondaryCopy ? (
+            <>
+              <div
+                data-quote-body={!config.ownQuoteBody && !item.partial && !streaming ? "" : undefined}
+                className={cn("px-1 pt-0.5", secondaryFooter ? "pb-4" : "pb-1.5")}
+              >
+                <ItemView item={item} streaming={streaming} />
+              </div>
+              {secondaryFooter ? (
                 <div
                   data-testid="card-chrome"
-                  className={cn(
-                    "absolute bottom-1 right-1 z-10 items-center justify-end rounded border border-border/60 bg-background/90 px-1.5 py-1 shadow-2xs backdrop-blur-xs",
-                    "pointer-events-none opacity-0 transition-opacity duration-150 motion-reduce:transition-none",
-                    "group-hover/msgcard:pointer-events-auto group-hover/msgcard:opacity-100",
-                    "group-focus-within/msgcard:pointer-events-auto group-focus-within/msgcard:opacity-100",
-                    touchRevealed && "pointer-events-auto opacity-100",
-                    FLEX,
-                  )}
+                  className={cn(CARD_FOOTER_CLS, touchRevealed && "pointer-events-auto opacity-100")}
                 >
-                  {secondaryCopy}
+                  {secondaryFooter}
                 </div>
               ) : null}
-            </div>
+            </>
           ) : null}
         </MessageCard>
       </ItemErrorBoundary>
