@@ -90,36 +90,6 @@ def _probed(*session_ids: int) -> dict[str, Any]:
     ).model_dump(mode="json")
 
 
-# meiva:note
-# A TTL row can remain unexpired after a home-host failure or a direct durable terminal write.
-# The regular remote round must dispatch the home-machine close immediately and delete only after
-# the remote verdict, rather than wait for expiry or a stale sweep.
-async def test_remote_round_closes_an_unexpired_cross_machine_terminal_owner_shell(
-    db_conn: psycopg.Connection,
-    reaper_pool: ConnectionPool,
-    event_bus: EventBus,
-    *,
-    database_gate: ProcessDbGate,
-) -> None:
-    agent_id = _agent(db_conn, status="terminated")
-    _shell(db_conn, agent_id, 9, expires_at=datetime.now(UTC) + timedelta(days=365))
-
-    with runner(db_conn, "macmini", lambda _call: completed(_killed(interrupted=True))) as wire:
-        await remote_round(
-            reaper_pool,
-            Database.from_settings(gate=database_gate),
-            event_bus,
-            _progress(),
-            reaper_config(),
-            rpc_client()[0],
-        )
-
-    assert [(call["kind"], call["payload"]) for call in wire.calls] == [
-        ("shell_kill", {"agent_id": agent_id, "session_id": 9})
-    ]
-    assert _rows(db_conn, agent_id) == []
-
-
 async def test_remote_round_kills_the_expired_row_and_sweeps_the_dead_sessions_row(
     db_conn: psycopg.Connection,
     reaper_pool: ConnectionPool,

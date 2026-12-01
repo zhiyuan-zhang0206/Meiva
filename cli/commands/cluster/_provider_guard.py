@@ -18,11 +18,12 @@ from dataclasses import dataclass, field
 
 import httpx
 import psycopg
+from psycopg import sql
 from psycopg.rows import class_row
 
 from base.agents.context.clients import DatabaseFactory
 from base.agents.recovery.breaker import (
-    HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS,
+    ACTIVE_RECOVERY_HALT,
     HALT_REASON_QUOTA_EXHAUSTED,
     HALT_REASON_TURN_STALLED,
     HARNESS_HALT_REASONS,
@@ -130,20 +131,15 @@ class _Counts:
 
 
 # meiva:note
-# Count live (non-terminated) agents halted inside the window, permanent rejections and each
-# harness halt reason apart.
+# Count active recovery-halted agents inside the window, permanent rejections and each harness
+# halt reason apart.
 #
-# `permanent_reject_streak >= HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS` is the recovery
-# breaker's durable "halted" flag and the single source of truth for the state (task #3617);
-# `last_permanent_reject_reason` tells a harness halt (an exhausted quota, a stalled turn) from a
-# rejection. Terminated agents are excluded (matching `observe_recovery_halts`): once an agent
-# is terminated its stale streak must not keep `provider_blocked_agents` firing. A rejection is a
-# fatal turn, so `last_turn_fatal_at` bounds it to the active wave. A harness halt leaves the
-# agent idling without a fatal stamp (the reaper must not take it), so the moment it went idle,
-# `status_changed_at`, bounds it instead; the agent stays in that status until a new message
-# admits a turn. A completed turn clears the streak and the reason in one statement, so the
-# readings stay coherent. None when the query cannot run: the check reports "cannot judge" and
-# passes, never a guessed healthy verdict.
+# Shares `ACTIVE_RECOVERY_HALT` with `observe_recovery_halts` so pre-cutoff legacy rows
+# (`recovery_halted_at IS NULL`, including rows whose `status_changed_at` was touched by B6
+# normalization) and rows retired by a completed `terminate` after the halt are excluded. Every
+# halt records `recovery_halted_at`, so one timestamp bounds all three classes to the active wave.
+# A completed turn clears the streak, reason, and `recovery_halted_at` together. None when the
+# query cannot run: the check reports "cannot judge" and passes, never a guessed healthy verdict.
 def halted_agents(window_hours: float, *, database_factory: DatabaseFactory) -> HaltedAgents | None:
     window_s = window_hours * 3600.0
     try:
@@ -152,23 +148,20 @@ def halted_agents(window_hours: float, *, database_factory: DatabaseFactory) -> 
             conn.cursor(row_factory=class_row(_Counts)) as cur,
         ):
             cur.execute(
-                "SELECT count(*) FILTER (WHERE NOT (COALESCE(last_permanent_reject_reason, '')"
-                "   = ANY(%s)) AND last_turn_fatal_at > now() - make_interval(secs => %s))"
-                "   AS rejected,"
-                " count(*) FILTER (WHERE last_permanent_reject_reason = %s"
-                "   AND status_changed_at > now() - make_interval(secs => %s)) AS quota,"
-                " count(*) FILTER (WHERE last_permanent_reject_reason = %s"
-                "   AND status_changed_at > now() - make_interval(secs => %s)) AS stalled"
-                " FROM agents_meta"
-                " WHERE permanent_reject_streak >= %s",
+                sql.SQL(
+                    "SELECT count(*) FILTER (WHERE NOT (COALESCE(last_permanent_reject_reason, '')"
+                    "   = ANY(%s))) AS rejected,"
+                    " count(*) FILTER (WHERE last_permanent_reject_reason = %s) AS quota,"
+                    " count(*) FILTER (WHERE last_permanent_reject_reason = %s) AS stalled"
+                    " FROM agents_meta"
+                    " WHERE {active_halt}"
+                    "   AND recovery_halted_at > now() - make_interval(secs => %s)"
+                ).format(active_halt=sql.SQL(ACTIVE_RECOVERY_HALT)),
                 (
                     list(HARNESS_HALT_REASONS),
-                    window_s,
                     HALT_REASON_QUOTA_EXHAUSTED,
-                    window_s,
                     HALT_REASON_TURN_STALLED,
                     window_s,
-                    HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS,
                 ),
             )
             row = cur.fetchone()

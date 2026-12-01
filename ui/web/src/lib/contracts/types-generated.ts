@@ -3022,7 +3022,7 @@ export interface components {
         MachinePauseResponse: {
             name: string;
             paused: boolean;
-            terminated_agents: number;
+            interrupted_agents: number;
             force_marked_agents: number;
             paused_at?: string | null;
             pause_reason?: string | null;

@@ -102,9 +102,8 @@ an optional `display_to_user=true|false` filter before paging, with both values
 included by default. `meiva agents get` and `meiva agents ls` show the flag.
 
 `PATCH /api/agents/{id}/visibility` accepts a JSON Boolean `display_to_user`.
-It returns the effective visibility and `supported`. A pre-visibility database
-returns visible with `supported: false`. A changed value publishes
-`agent_updated` after commit.
+It returns the effective visibility and `supported: true`. A changed value
+publishes `agent_updated` after commit.
 
 `POST /api/agents/{id}/release` forwards to the agent's home runner. Its agent
 host drains the turn, closes the resident runtime, fences existing PTY sessions
@@ -113,7 +112,4 @@ settles pending and claimed inbound rows as `done` with
 `consumed_without_execution: true` and `released: true` in their audit payloads.
 The agent stays idling with its checkpoint, workspace and inbox history. New
 inbound can wake it. `hide` applies the visibility change in the same transaction.
-On a database awaiting the visibility migration, resource release still succeeds
-and the receipt reports `visibility_supported: false`. The CLI prints a warning
-and exits successfully.
 An optional message is passive and reaches the agent on a later wake. Historical idle rows are eligible.

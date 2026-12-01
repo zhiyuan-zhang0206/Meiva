@@ -132,7 +132,7 @@ def test_same_key_recovers_after_stage_worker_disconnect(
     *,
     durable_bundle: bool,
 ) -> None:
-    agent_id = seed_transfer_agent(db_conn, status="terminated")
+    agent_id = seed_transfer_agent(db_conn, status="idling")
     source = paths.workspace_path(two_runners.home_a, agent_id)
     source.mkdir(parents=True)
     source_file = source / "proof.txt"

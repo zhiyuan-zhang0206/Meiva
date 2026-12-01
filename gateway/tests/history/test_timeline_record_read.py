@@ -313,7 +313,7 @@ def test_quote_post_requires_the_exact_record_offset(
 
 
 @pytest.mark.parametrize("harness", ["claude_code", "codex", "antigravity"])
-@pytest.mark.parametrize("status", ["running", "idling", "terminated"])
+@pytest.mark.parametrize("status", ["running", "idling"])
 def test_pending_record_activity_requires_a_running_agent(
     client: GatewayTestClient,
     db_conn: psycopg.Connection,
@@ -485,7 +485,7 @@ def test_quote_anchor_echo_does_not_replace_stable_source_identity(
     assert row is not None and row[0] == 0
 
 
-@pytest.mark.parametrize("status", ["running", "idling", "terminated"])
+@pytest.mark.parametrize("status", ["running", "idling"])
 @pytest.mark.parametrize("harness", ["claude_code", "codex", "antigravity"])
 @pytest.mark.parametrize("initial", ["running", "idling"])
 def test_inclusive_quote_uses_canonical_activity_status(

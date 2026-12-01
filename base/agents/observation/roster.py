@@ -198,7 +198,7 @@ _LIVE_SQL = sql.SQL("""
 
 
 def live_sql(conn: psycopg.Connection) -> sql.Composed:
-    visibility = agent_visibility_sql(conn)
+    visibility = agent_visibility_sql()
     return _LIVE_SQL.format(
         columns=sql.SQL(_CARD_COLUMNS),
         source=sql.SQL(_CARD_FROM).format(
@@ -326,7 +326,7 @@ def list_directory(
     """Read one bounded page; search matches a label substring or exact numeric ID."""
     if not 1 <= limit <= 200:
         raise ValueError("limit must be between 1 and 200")
-    visibility = agent_visibility_sql(conn)
+    visibility = agent_visibility_sql()
     conditions: list[sql.SQL | sql.Composed] = []
     params: list[int | str | bool | Jsonb | None] = [Jsonb(shell_counts or {})]
     if display_to_user is not None:

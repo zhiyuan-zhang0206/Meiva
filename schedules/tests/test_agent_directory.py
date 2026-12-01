@@ -181,7 +181,7 @@ def test_a_missing_agent_is_spawned_once_every_page_is_exhausted(
 def test_the_report_recipient_can_sit_beyond_the_first_page(sdk_environment: MeivaContext) -> None:
     pages = (
         DirectoryPage("lead", None, (AgentRowSpec(31, "another", "running"),), next_cursor=31),
-        DirectoryPage("lead", 31, (AgentRowSpec(17, "lead", "terminated"),), next_cursor=None),
+        DirectoryPage("lead", 31, (AgentRowSpec(17, "lead", "idling"),), next_cursor=None),
     )
     with serve_gateway(pages) as gateway, gateway.client() as client, use_client(client):
         assert report_agent_id(_LEAD) == 17

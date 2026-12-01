@@ -51,25 +51,24 @@ def _machine(
     )
 
 
-def test_precheck_accepts_idling_and_terminated_native_and_external_agents() -> None:
+def test_precheck_accepts_idling_native_and_external_agents() -> None:
     src = _machine("macmini", roles=("gateway", "agent-runner"))
     dst = _machine("company-mini")
 
-    for status in ("idling", "terminated"):
-        for harness in ("meiva", "codex", "claude_code", "antigravity"):
-            decision = evaluate_precheck(
-                TransferPrecheckFacts(
-                    agent=_agent(status=status, harness=harness),
-                    agent_id=2697,
-                    to_machine="company-mini",
-                    source_machine=src,
-                    target_machine=dst,
-                )
+    for harness in ("meiva", "codex", "claude_code", "antigravity"):
+        decision = evaluate_precheck(
+            TransferPrecheckFacts(
+                agent=_agent(status="idling", harness=harness),
+                agent_id=2697,
+                to_machine="company-mini",
+                source_machine=src,
+                target_machine=dst,
             )
-            assert isinstance(decision, TransferPlan)
-            assert decision.snapshot.status == "idling"
-            assert decision.snapshot.harness == harness
-            assert decision.to_machine == "company-mini"
+        )
+        assert isinstance(decision, TransferPlan)
+        assert decision.snapshot.status == "idling"
+        assert decision.snapshot.harness == harness
+        assert decision.to_machine == "company-mini"
 
 
 def test_precheck_refuses_running_and_invalid_targets() -> None:
@@ -158,12 +157,11 @@ def test_verify_cutover_cas_detects_concurrent_mutations() -> None:
     assert isinstance(plan, TransferPlan)
     snap = plan.snapshot
 
-    assert verify_cutover_cas(snap, _agent(status="terminated")) is None
     assert verify_cutover_cas(snap, None) is not None
     assert verify_cutover_cas(snap, _agent(status="running")) is not None
     assert verify_cutover_cas(snap, _agent(status="idling")) is None
-    assert verify_cutover_cas(snap, _agent(status="terminated", machine="other")) is not None
-    assert verify_cutover_cas(snap, _agent(status="terminated", harness="codex")) is not None
+    assert verify_cutover_cas(snap, _agent(status="idling", machine="other")) is not None
+    assert verify_cutover_cas(snap, _agent(status="idling", harness="codex")) is not None
 
     codex_plan = evaluate_precheck(
         TransferPrecheckFacts(
@@ -176,8 +174,8 @@ def test_verify_cutover_cas_detects_concurrent_mutations() -> None:
     )
     assert isinstance(codex_plan, TransferPlan)
     codex_snap = codex_plan.snapshot
-    assert verify_cutover_cas(codex_snap, _agent(status="terminated", harness="codex")) is None
-    assert verify_cutover_cas(codex_snap, _agent(status="terminated", harness="meiva")) is not None
+    assert verify_cutover_cas(codex_snap, _agent(status="idling", harness="codex")) is None
+    assert verify_cutover_cas(codex_snap, _agent(status="idling", harness="meiva")) is not None
 
 
 def test_compose_transfer_wake_message_and_bundle_store_cleanup() -> None:

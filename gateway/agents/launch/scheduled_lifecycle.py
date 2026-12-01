@@ -166,7 +166,7 @@ async def single_attempt(
         else None
     )
     try:
-        if status is not None and status not in ("idling", "terminated"):
+        if status is not None and status != "idling":
             raise HTTPException(409, f"Scheduled {action} refused: agent {agent_id} is {status}")  # noqa: TRY301
         result = await execute()
     except Exception as exc:

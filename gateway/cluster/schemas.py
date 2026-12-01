@@ -107,15 +107,14 @@ class MachinePauseResponse(BaseModel):
     """POST /api/cluster/machines/{name}/pause response — what the pause did.
 
     The pause closes the machine's admission latch and stops running turns.
-    The legacy counter field names are retained for older clients. An
-    unreachable runner's turn is fenced by clearing its stored owner.
+    An unreachable runner's turn is fenced by clearing its stored owner.
     """
 
     model_config = ConfigDict(frozen=True)
 
     name: str
     paused: bool  # True = the machine now carries the pause latch
-    terminated_agents: int  # running turns interrupted through the ops server
+    interrupted_agents: int  # running turns interrupted through the ops server
     force_marked_agents: int  # running turns fenced in the database
     paused_at: datetime | None = None
     pause_reason: str | None = None

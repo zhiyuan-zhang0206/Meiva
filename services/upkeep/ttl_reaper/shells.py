@@ -111,23 +111,6 @@ def expired_shell_rows_blocking(pool: ConnectionPool) -> list[ShellRow]:
         )
 
 
-# meiva:note
-# Rows owned by a terminal agent, including unexpired rows. A status transition
-# makes every shell below its captured cutoff ineligible to survive; this periodic
-# path catches direct DB transitions and home-machine cleanup failures.
-def terminated_shell_rows_blocking(pool: ConnectionPool) -> list[ShellRow]:
-    with pool.connection() as conn:
-        return query_all(
-            conn,
-            ShellRow,
-            "SELECT t.agent_id, t.session_id, t.expires_at, t.created_at, m.machine "
-            "FROM agent_shell_ttls t JOIN agents_meta m ON m.id = t.agent_id "
-            "WHERE m.status = 'terminated' "
-            "ORDER BY t.agent_id, t.session_id LIMIT %s",
-            (PASS_BATCH,),
-        )
-
-
 def claim_still_expired(cur: psycopg.Cursor, agent_id: int, session_id: int) -> bool:
     """The claim UPDATE; True only while the row is STILL expired.
 
@@ -339,67 +322,6 @@ async def reap_expired_shells(
     async def reclaim_machine(batch: shell_plan.MachineBatch) -> None:
         for shell in batch.shells:
             settled = await reclaim_row(pool, db, bus, batch.machine, shell, config, rpc)
-            if settled is not None:
-                reaped.append(settled)
-            progress.beat()
-
-    await round_loop.fan_out(
-        [functools.partial(reclaim_machine, batch) for batch in plan.batches],
-        concurrency=_MACHINE_CONCURRENCY,
-        progress=progress,
-    )
-    return reaped
-
-
-# meiva:note
-# A terminal owner uses the same definitive kill verdict as expiry reclamation,
-# but is eligible immediately regardless of its recorded deadline.
-async def reclaim_terminated_row(
-    pool: ConnectionPool,
-    db: Database,
-    machine: str,
-    shell: ShellRow,
-    config: TtlReaperConfig,
-    rpc: cluster_rpc.RpcClient,
-) -> tuple[int, int] | None:
-    settlement = await dispatch_shell_kill(
-        rpc,
-        db,
-        machine,
-        shell.agent_id,
-        shell.session_id,
-        deadline_s=config.shell_kill_deadline_s,
-    )
-    if settlement is None:
-        return None
-    if not await asyncio.to_thread(delete_stale_row, pool, shell):
-        return None
-    emit_stale_dropped(shell, machine=machine, evidence="owner_terminated")
-    return shell.agent_id, shell.session_id
-
-
-# meiva:note
-# Group terminal-owner work by home machine so an unavailable host defers just
-# its rows and a healthy host's shell closes remain ordered.
-async def reap_terminated_shells(
-    pool: ConnectionPool,
-    db: Database,
-    progress: LoopProgress,
-    config: TtlReaperConfig,
-    rpc: cluster_rpc.RpcClient,
-) -> list[tuple[int, int]]:
-    plan = shell_plan.plan_round(await asyncio.to_thread(terminated_shell_rows_blocking, pool))
-    for shell in plan.unplaced:
-        _log.warning(
-            "[ttl-reaper] terminated agent %s shell %s has unknown machine — deferring",
-            shell.agent_id,
-            shell.session_id,
-        )
-    reaped: list[tuple[int, int]] = []
-
-    async def reclaim_machine(batch: shell_plan.MachineBatch) -> None:
-        for shell in batch.shells:
-            settled = await reclaim_terminated_row(pool, db, batch.machine, shell, config, rpc)
             if settled is not None:
                 reaped.append(settled)
             progress.beat()

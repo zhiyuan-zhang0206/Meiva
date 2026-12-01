@@ -21,9 +21,6 @@ from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.service_read import ConfigAuthority
 from base.db.code_version_gate import ProcessDbGate
-from base.deploy.schema.forward_apply import apply_forward_sql
-from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS
-from base.deploy.schema.migration_layout import MIGRATIONS_DIR, list_migration_files
 from base.deploy.schema.migrations import assert_schema_current
 from gateway.tests.agents.sdk_support import (
     agent_machine,
@@ -341,19 +338,14 @@ class TestSendMessage:
             ("you got mail", "chat", f"agent:{self_agent}"),
         ]
 
-    def test_send_message_to_terminated_is_fine(
+    def test_send_message_to_hidden_idling_is_fine(
         self, db_conn: psycopg.Connection, self_agent: int
     ) -> None:
-        """send_message to terminated agent also INSERT inbound.
-        SDK doesn't care about target state — purely send message, auto-resurrect is gateway-side detail."""
+        """send_message to a hidden idling agent inserts inbound without altering visibility."""
         peer_id = meiva.agents.spawn()
-        with db_conn.cursor() as cur:
-            cur.execute("UPDATE agents_meta SET status = 'terminated' WHERE id = %s", (peer_id,))
-        db_conn.commit()
 
         result = meiva.agents.send_message(peer_id, "still works")
         assert result is None
-        # Chat inbound was inserted — that's all the SDK cares about.
         rows = inbound_rows(db_conn, peer_id)
         assert ("still works", "chat", f"agent:{self_agent}") in rows
 
@@ -464,19 +456,9 @@ class TestSendMessage:
 
 
 @pytest.fixture
-def expanded_visibility(db_conn: psycopg.Connection, db_url: str) -> Iterator[None]:
-    marker = next(m for m in FORWARD_MIGRATIONS if m.name.endswith("_agent-display-to-user"))
-    files = dict(list_migration_files(migrations_dir=MIGRATIONS_DIR))
-    db_conn.commit()
-    apply_forward_sql(db_conn, marker, files[marker.name])
-    try:
-        assert_schema_current(db_url)
-        yield
-    finally:
-        db_conn.rollback()
-        with db_conn.transaction():
-            _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN display_to_user")
-            _ = db_conn.execute("DELETE FROM schema_migrations WHERE name = %s", (marker.name,))
+def expanded_visibility(db_url: str) -> Iterator[None]:
+    assert_schema_current(db_url)
+    yield
 
 
 def _visible(client: TestClient, agent_id: int) -> bool:
@@ -498,19 +480,6 @@ def _send_user_chat(client: TestClient, agent_id: int, key: str) -> None:
         json={"source": "user", "content": "Hello"},
     )
     assert response.status_code == 201, response.text
-
-
-def test_unexpanded_database_accepts_spawn_and_contact(
-    db_url: str, sdk_via_gateway: TestClient, self_agent: int
-) -> None:
-    assert_schema_current(db_url)
-    assert _visible(sdk_via_gateway, self_agent)
-    child = meiva.agents.spawn(prompt="Work")
-    assert _visible(sdk_via_gateway, child)
-    _send_user_chat(sdk_via_gateway, child, "old-db-message")
-    assert _visible(sdk_via_gateway, child)
-    assert child in _filtered_ids(sdk_via_gateway, True)
-    assert _filtered_ids(sdk_via_gateway, False) == set()
 
 
 def test_birth_and_fork_defaults(
@@ -661,18 +630,14 @@ def test_server_provenance_and_transaction_rollback(
     )
 
 
-def test_human_chat_promotes_a_legacy_agent(
+def test_human_chat_promotes_a_hidden_idling_agent(
     expanded_visibility: None,
     db_conn: psycopg.Connection,
     sdk_via_gateway: TestClient,
     self_agent: int,
 ) -> None:
     child = meiva.agents.spawn()
-    _ = db_conn.execute(
-        "UPDATE agents_meta SET status = 'terminated', termination_source = 'user' WHERE id = %s",
-        (child,),
-    )
-    db_conn.commit()
+    assert not _visible(sdk_via_gateway, child)
     response = sdk_via_gateway.post(
         f"/api/agents/{child}/messages", json={"content": "Read after resuming", "source": "user"}
     )

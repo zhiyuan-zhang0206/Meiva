@@ -308,7 +308,6 @@ def test_record_quote_with_a_runner_that_cannot_confirm_identity(
     "initial, final",
     [
         ("idling", "idling"),
-        ("terminated", "terminated"),
         ("running", "running"),
         ("idling", "running"),
         ("running", "idling"),
@@ -493,7 +492,7 @@ def test_antigravity_quote_reports_a_clipped_reconciliation_as_unavailable(
         assert proven.status_code == 201, proven.text
 
 
-@pytest.mark.parametrize("agent_status", ["idling", "terminated"])
+@pytest.mark.parametrize("agent_status", ["idling"])
 @pytest.mark.parametrize("step_status", ["GENERATING", "RUNNING", "DONE"])
 def test_quote_rejects_incomplete_antigravity_planner_text(
     client: GatewayTestClient,

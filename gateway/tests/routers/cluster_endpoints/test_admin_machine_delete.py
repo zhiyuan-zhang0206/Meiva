@@ -297,7 +297,7 @@ class TestMachinePauseResume:
         assert r.status_code == 200
         body = r.json()
         assert body["paused"] is True
-        assert body["terminated_agents"] == 0
+        assert body["interrupted_agents"] == 0
         assert body["force_marked_agents"] == 0
         assert body["pause_reason"] == "\u4f11\u5047\u4e00\u5468"
         assert body["paused_at"] is not None
@@ -339,7 +339,7 @@ class TestMachinePauseResume:
         assert first.status_code == 200 and second.status_code == 200
         assert first.json()["paused_at"] == second.json()["paused_at"]
         assert second.json()["pause_reason"] == "once"  # first reason preserved
-        assert second.json()["terminated_agents"] == 0
+        assert second.json()["interrupted_agents"] == 0
 
     def test_pause_force_marks_when_ops_unreachable(
         self,
@@ -383,7 +383,7 @@ class TestMachinePauseResume:
             r = client.post("/api/cluster/machines/away/pause", json={})
         assert r.status_code == 200
         body = r.json()
-        assert body["terminated_agents"] == 0
+        assert body["interrupted_agents"] == 0
         assert body["force_marked_agents"] == 1
         with db_conn.cursor() as cur:
             cur.execute(

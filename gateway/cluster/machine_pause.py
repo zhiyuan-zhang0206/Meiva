@@ -95,7 +95,7 @@ async def pause_cluster_machine(
 
     agent_ids = await asyncio.to_thread(_running_agents, pool, name)
 
-    terminated = force_marked = 0
+    interrupted = force_marked = 0
     for agent_id in agent_ids:
         try:
             await forward.enqueue_lifecycle(
@@ -106,7 +106,7 @@ async def pause_cluster_machine(
                 config=gateway_state(request).gateway_config,
                 rpc=gateway_rpc(request),
             )
-            terminated += 1
+            interrupted += 1
         except Exception:
             logger.opt(exception=True).warning(
                 "machine {} pause: stopping agent {} failed; fencing its active turn",
@@ -124,7 +124,7 @@ async def pause_cluster_machine(
     return MachinePauseResponse(
         name=name,
         paused=True,
-        terminated_agents=terminated,
+        interrupted_agents=interrupted,
         force_marked_agents=force_marked,
         paused_at=paused_at,
         pause_reason=pause_reason if pause_reason is not None else req.reason,

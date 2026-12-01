@@ -19,11 +19,7 @@ export function useAgentVisibility() {
     pendingVisibility.current.add(id);
     const showToast = useStore.getState().showToast;
     try {
-      const result = await client.patchAgentVisibility(id, visible);
-      if (!result.supported) {
-        showToast(rowText("visibilityUnsupported"));
-        return;
-      }
+      await client.patchAgentVisibility(id, visible);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: AGENT_DIRECTORY_QUERY_KEY }),
