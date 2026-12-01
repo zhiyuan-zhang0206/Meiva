@@ -611,9 +611,10 @@ class AgentHost:
         )
 
     async def _close_runtimes(self) -> None:
-        runtimes = list(self._runtimes.items())
-        self._runtimes.clear()
-        await close_resident_runtimes(self._sessions, self._bus, self._machine, runtimes)
+        force_clear = self._bg_sync is not None
+        await close_resident_runtimes(
+            self._sessions, self._bus, self._machine, self._runtimes, force_clear=force_clear
+        )
 
     async def _timeline_drafts(
         self, incarnation: RuntimeIncarnation, resources: HostedTurnResources | None

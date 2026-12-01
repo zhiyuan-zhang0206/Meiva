@@ -181,9 +181,15 @@ async def retire_resident_runtime(
 
 
 async def clear_closed_background(
-    bus: EventBus, machine: str, closed: Sequence[tuple[int, AgentRuntime]]
+    bus: EventBus,
+    machine: str,
+    closed: Sequence[tuple[int, AgentRuntime]],
+    *,
+    force_clear: bool = False,
 ) -> None:
     had_bg_ids = [agent_id for agent_id, runtime in closed if holds_background_work(runtime)]
+    if not had_bg_ids and not force_clear:
+        return
     _ = await write_harness_background(bus, machine, {})
     for agent_id in had_bg_ids:
         await publish_agent_updated(bus, agent_id)
@@ -193,9 +199,13 @@ async def close_resident_runtimes(
     sessions: HarnessSessions,
     bus: EventBus,
     machine: str,
-    runtimes: Sequence[tuple[int, AgentRuntime]],
+    runtimes: dict[int, AgentRuntime],
+    *,
+    force_clear: bool = False,
 ) -> None:
-    for agent_id, runtime in runtimes:
+    closing = list(runtimes.items())
+    runtimes.clear()
+    for agent_id, runtime in closing:
         error = await sessions.close_resident(agent_id, runtime)
         if error is not None:
             logger.opt(exception=error).warning(
@@ -204,4 +214,4 @@ async def close_resident_runtimes(
                 agent_id=agent_id,
             )
     await sessions.aclose()
-    await clear_closed_background(bus, machine, runtimes)
+    await clear_closed_background(bus, machine, closing, force_clear=force_clear)
