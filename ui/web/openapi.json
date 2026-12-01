@@ -8077,6 +8077,9 @@
           "harness": {
             "$ref": "#/components/schemas/Harness"
           },
+          "capabilities": {
+            "$ref": "#/components/schemas/HarnessCapabilities"
+          },
           "spawned_at": {
             "type": "string",
             "format": "date-time",
@@ -8196,6 +8199,7 @@
           "fork_source_agent_id",
           "status",
           "harness",
+          "capabilities",
           "spawned_at",
           "last_active_at",
           "last_inbound_at",
@@ -8359,6 +8363,9 @@
           "harness": {
             "$ref": "#/components/schemas/Harness"
           },
+          "capabilities": {
+            "$ref": "#/components/schemas/HarnessCapabilities"
+          },
           "spawned_at": {
             "type": "string",
             "format": "date-time",
@@ -8494,6 +8501,7 @@
           "fork_source_agent_id",
           "status",
           "harness",
+          "capabilities",
           "spawned_at",
           "last_active_at",
           "last_inbound_at",
@@ -9066,6 +9074,9 @@
           "harness": {
             "$ref": "#/components/schemas/Harness"
           },
+          "capabilities": {
+            "$ref": "#/components/schemas/HarnessCapabilities"
+          },
           "spawned_at": {
             "type": "string",
             "format": "date-time",
@@ -9270,6 +9281,7 @@
           "fork_source_checkpoint_id",
           "status",
           "harness",
+          "capabilities",
           "spawned_at",
           "last_active_at",
           "last_inbound_at",
@@ -11927,6 +11939,44 @@
           "subscription"
         ],
         "title": "HarnessBilling"
+      },
+      "HarnessCapabilities": {
+        "properties": {
+          "can_fork": {
+            "type": "boolean",
+            "title": "Can Fork"
+          },
+          "can_compact": {
+            "type": "boolean",
+            "title": "Can Compact"
+          },
+          "can_attach": {
+            "type": "boolean",
+            "title": "Can Attach"
+          },
+          "can_restart_while_running": {
+            "type": "boolean",
+            "title": "Can Restart While Running"
+          },
+          "has_context_meter": {
+            "type": "boolean",
+            "title": "Has Context Meter"
+          },
+          "has_run_timeline": {
+            "type": "boolean",
+            "title": "Has Run Timeline"
+          }
+        },
+        "type": "object",
+        "required": [
+          "can_fork",
+          "can_compact",
+          "can_attach",
+          "can_restart_while_running",
+          "has_context_meter",
+          "has_run_timeline"
+        ],
+        "title": "HarnessCapabilities"
       },
       "HarnessModelOption": {
         "properties": {

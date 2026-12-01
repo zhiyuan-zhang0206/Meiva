@@ -6,6 +6,7 @@ import type { AgentRow as AgentRowType } from "@/lib/contracts/types";
 
 import { AgentRow } from "./agent-row";
 import { NonceProvider } from "@/lib/auth/nonce-context";
+import { capabilitiesForHarness } from "@/test-support/harness-capabilities";
 import { renderWithBrowser as rtlRender } from "@/test-support/render";
 import { WallClockProvider } from "@/lib/transport/transport-context";
 import { resetTransport, transport } from "@/test-support/fake-api";
@@ -43,10 +44,12 @@ function render(ui: React.ReactElement, settings: Record<string, unknown> = {}) 
 }
 
 function ag(agent_id: number, overrides: Partial<AgentRowType> = {}): AgentRowType {
+  const harness = overrides.harness ?? "meiva";
   return {
     agent_id,
     spawner: "user",
-    harness: "meiva",
+    harness,
+    capabilities: capabilitiesForHarness(harness),
     fork_source_agent_id: null,
     status: "running",
     spawned_at: "2026-05-07T00:00:00.000000Z",
@@ -157,17 +160,20 @@ describe("AgentRow right-click context menu", () => {
     });
   });
 
-  it.each(["meiva", "claude_code", "codex"] as const)("offers native compaction, restart, and fork only on Meiva (%s)", (harness) => {
-    const { container } = render(
-      <AgentRow {...baseProps} agent={ag(1, { harness })} depth={0} ancestorsIsLast={[]} />,
-    );
-    openMenu(container.querySelector("li")!);
-    const isNative = harness === "meiva";
-    expect(screen.queryByText("Compact") !== null).toBe(isNative);
-    expect(screen.queryByText("Restart") !== null).toBe(isNative);
-    expect(screen.queryByText("Fork") !== null).toBe(isNative);
-    expect(screen.queryByText("Fork with prompt…") !== null).toBe(isNative);
-  });
+  it.each(["meiva", "claude_code", "codex", "antigravity"] as const)(
+    "drives Compact, Restart, and Fork menu items from agent.capabilities (%s)",
+    (harness) => {
+      const capabilities = capabilitiesForHarness(harness);
+      const { container } = render(
+        <AgentRow {...baseProps} agent={ag(1, { harness, capabilities })} depth={0} ancestorsIsLast={[]} />,
+      );
+      openMenu(container.querySelector("li")!);
+      expect(screen.queryByText("Compact") !== null).toBe(capabilities.can_compact);
+      expect(screen.queryByText("Restart") !== null).toBe(capabilities.can_restart_while_running);
+      expect(screen.queryByText("Fork") !== null).toBe(capabilities.can_fork);
+      expect(screen.queryByText("Fork with prompt…") !== null).toBe(capabilities.can_fork);
+    },
+  );
 
   it("restarts an external harness only while idle, the gateway's rule for a restart that acts at once", () => {
     const idle = render(
@@ -190,16 +196,19 @@ describe("AgentRow right-click context menu", () => {
     },
   );
 
-  it.each(["meiva", "claude_code", "codex", "antigravity"] as const)(
+  it.each([
+    ["meiva", ["Rename", "Restart", "Compact", "Fork", "Fork with prompt…"]],
+    ["claude_code", ["Rename", "Restart", "Fork", "Fork with prompt…"]],
+    ["codex", ["Rename", "Restart", "Fork", "Fork with prompt…"]],
+    ["antigravity", ["Rename", "Restart"]],
+  ] as const)(
     "offers only supported actions for a hidden %s row",
-    (harness) => {
+    (harness, expected) => {
       const { container } = render(
         <AgentRow {...baseProps} agent={ag(2, { harness, status: "idling", display_to_user: false })} depth={0} ancestorsIsLast={[]} />,
       );
       openMenu(container.querySelector("li")!);
-      expect(screen.getAllByRole("menuitem").map((item) => item.textContent.trim())).toEqual(
-        harness === "meiva" ? ["Rename", "Restart", "Compact", "Fork", "Fork with prompt…"] : ["Rename", "Restart"],
-      );
+      expect(screen.getAllByRole("menuitem").map((item) => item.textContent.trim())).toEqual(expected);
     },
   );
 

@@ -49,7 +49,9 @@ export function InspectorPanel({ agentId, onWorkerNavigate }: {
 }) {
   const client = useApi();
   const t = useTranslations("inspector");
-  const harness = useAgent(agentId).data?.harness;
+  const agent = useAgent(agentId).data;
+  const harness = agent?.harness;
+  const capabilities = agent?.capabilities;
   const { open } = useInspectorOpen();
   const { inspectorHours: hours, setInspectorHours: setHours } = useInspectorHours();
   const queryClient = useQueryClient();
@@ -136,7 +138,7 @@ export function InspectorPanel({ agentId, onWorkerNavigate }: {
       <ScrollArea ref={scrollRef} className={cn("text-[11.5px]", MIN_H_0, FLEX_1)}>
         <div className="px-4 py-3">
           <div className="space-y-3.5">
-            {harness === "meiva" && (
+            {capabilities?.has_run_timeline && (
               <div className={cn("items-center gap-2", FLEX)}>
                 <Link
                   href={`/insights/run/${agentId}`}
@@ -168,7 +170,7 @@ export function InspectorPanel({ agentId, onWorkerNavigate }: {
               onRetry={() => void liveQuery.refetch()}
             />
             {liveData && <ConfigOverlaySection inspect={liveData} />}
-            <ContextSection agentId={agentId} harness={harness} />
+            <ContextSection agentId={agentId} hasContextMeter={capabilities?.has_context_meter} />
             <CostActivitySection
               inspect={windowedData}
               failed={windowedQuery.error != null}

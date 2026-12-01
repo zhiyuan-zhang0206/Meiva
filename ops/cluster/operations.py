@@ -23,7 +23,7 @@ from psycopg_pool import ConnectionPool
 
 from base.agents.birth.harness import probe_local_harnesses
 from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
-from base.api_contracts.agent_contract import ShellKillMode
+from base.api_contracts.agent_contract import ShellKillMode, harness_capabilities
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machines import mark_stopping
 from base.config.agent_pins import resolve_agent_config_pins
@@ -311,7 +311,7 @@ def agent_skill_view_op(
     commands = _narrow_commands(
         CommandCatalog.system(skills=lambda: loaded, home=home).discover(), wanted, loaded
     )
-    if harness != "meiva":
+    if not harness_capabilities(harness).can_compact:
         commands = [c for c in commands if c["name"] != "compact"]
     merged_mcp = load_mcp_config(include_disabled=True, home=home)
     mcp_overlay = read_enabled(home=home)

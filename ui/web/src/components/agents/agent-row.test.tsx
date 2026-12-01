@@ -13,6 +13,7 @@ import {
 } from "./agent-row";
 import { fakeBrowser } from "@/lib/browser/testing";
 import type { AgentRow as AgentRowType } from "@/lib/contracts/types";
+import { capabilitiesForHarness } from "@/test-support/harness-capabilities";
 import { renderWithBrowser as rtlRender } from "@/test-support/render";
 import { WallClockProvider } from "@/lib/transport/transport-context";
 import { resetTransport, transport } from "@/test-support/fake-api";
@@ -79,10 +80,12 @@ function renderWithSettings(ui: React.ReactElement, settings: Record<string, unk
 }
 
 function ag(agent_id: number, overrides: Partial<AgentRowType> = {}): AgentRowType {
+  const harness = overrides.harness ?? "meiva";
   return {
     agent_id,
     spawner: "user",
-    harness: "meiva",
+    harness,
+    capabilities: capabilitiesForHarness(harness),
     fork_source_agent_id: null,
     status: "running",
     spawned_at: "2026-05-07T00:00:00.000000Z",

@@ -29,7 +29,13 @@ from base.agents.observation.snapshot import (
     db_now,
 )
 from base.agents.to_user.delivery.visibility import present_sql, reference_schema
-from base.api_contracts.agent_contract import AgentStatus, Harness, LivenessState
+from base.api_contracts.agent_contract import (
+    AgentStatus,
+    Harness,
+    HarnessCapabilities,
+    LivenessState,
+    harness_capabilities,
+)
 from base.db.rows import query_all, query_one
 from base.lm.catalog import ModelCatalog
 
@@ -51,6 +57,7 @@ class AgentCard(AgentLineage):
     active_workers_count: NonNegativeInt = 0
     status: AgentStatus
     harness: Harness
+    capabilities: HarnessCapabilities
     spawned_at: datetime
     last_active_at: datetime
     last_inbound_at: datetime
@@ -249,6 +256,10 @@ def _card[CardT: AgentCard](
 ) -> CardT:
     facts = _CardFacts.model_validate(data)
     card_data = {key: value for key, value in data.items() if key not in _FACT_COLUMNS}
+    raw_harness = card_data.get("harness")
+    card_data["capabilities"] = harness_capabilities(
+        raw_harness if isinstance(raw_harness, (Harness, str)) else None
+    )
     card_data["supports_vision"] = agent_supports_vision(
         facts.config_overlay,
         facts.birth_config,

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 
 import psycopg
 import pytest
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import Harness, harness_capabilities
 from gateway.tests.auth.gateway_config import gateway_test_client, spawn_via_http
 from gateway.tests.support.openapi_document.document import openapi_document
 
@@ -20,6 +21,7 @@ _DIRECTORY_CARD_KEYS = frozenset(
         "fork_source_agent_id",
         "status",
         "harness",
+        "capabilities",
         "spawned_at",
         "last_active_at",
         "last_inbound_at",
@@ -137,6 +139,31 @@ class TestList:
         assert detail.json()["harness"] == harness.value
         assert "fork_source_checkpoint_id" in detail.json()
         assert "last_probe_at" in detail.json()
+
+    @pytest.mark.parametrize(
+        "harness",
+        [Harness.MEIVA, Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY],
+    )
+    def test_directory_and_detail_expose_harness_capabilities(
+        self, db_conn: psycopg.Connection, harness: Harness
+    ) -> None:
+        from base.db import create_agent
+
+        agent_id = create_agent(db_conn)
+        with db_conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO agents_meta (id, spawner, status, harness) "
+                "VALUES (%s, 'user', 'idling', %s)",
+                (agent_id, harness.value),
+            )
+        db_conn.commit()
+        with gateway_test_client() as client:
+            row = client.get("/api/agents").json()["agents"][0]
+            detail = client.get(f"/api/agents/{agent_id}").json()
+
+        expected = asdict(harness_capabilities(harness))
+        assert row["capabilities"] == expected
+        assert detail["capabilities"] == expected
 
     @pytest.mark.usefixtures("gateway_local_runner")
     def test_directory_page_search_and_cursor(self, db_conn: psycopg.Connection) -> None:
