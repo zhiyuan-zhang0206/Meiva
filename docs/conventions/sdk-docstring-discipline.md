@@ -211,7 +211,8 @@ Rules for a variant:
 
 8. **Record-shaped returns are a type, not prose** — when a function returns a
    record, return a `NamedTuple` that is listed in `__all_for_meiva__` and describe
-   the fields in its class docstring; `Returns:` then only names the type. See
+   the fields in its class docstring; `Returns:` then only names the type. For the
+   plain shell tuples, document the element order in the function docstring. See
    [SDK return shapes](python-conventions.md#sdk-return-shapes).
 
 Every other `meiva/` module — framework code such as `meiva/sdk_surface/wraps.py` or `base/packages/plugins/loading/plugin_loader.py`, whatever its name — is out of scope (audience is the framework or plugin authors, not the agent) and may keep the dev perspective.

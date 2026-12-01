@@ -201,7 +201,7 @@ describe("toggle chip: summary on expanded items", () => {
         items={[
           makeItem({
             kind: "agent_code",
-            payload: "meiva.files.read('a')\nmeiva.files.read('b')\nmeiva.shell.run()",
+            payload: "meiva.files.read('a')\nmeiva.files.read('b')\nstdout, stderr, rc = meiva.shell.run('ls')",
             sdk_calls: [
               { method: "files.read", count: 2 },
               { method: "shell.run", count: 1 },

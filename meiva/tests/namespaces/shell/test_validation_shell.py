@@ -13,8 +13,8 @@ pytestmark = pytest.mark.usefixtures("sdk_model_owner", "pty_service", "_isolate
 
 class TestShellEntries:
     def test_run_cmd_unwraps(self) -> None:
-        result = _shell.run(("echo sdk-validation-smoke",))  # pyright: ignore[reportArgumentType]
-        assert "sdk-validation-smoke" in str(result)
+        stdout, _, _ = _shell.run(("echo sdk-validation-smoke",))  # pyright: ignore[reportArgumentType]
+        assert "sdk-validation-smoke" in stdout
 
     def test_run_multi_element_cmd_type_errors(self) -> None:
         with pytest.raises(TypeError, match="cmd must be a string"):

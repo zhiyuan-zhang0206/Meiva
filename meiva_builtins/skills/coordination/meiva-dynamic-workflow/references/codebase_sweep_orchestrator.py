@@ -154,7 +154,7 @@ Scan {directory} ({desc}) for the following legacy code patterns:
 4. **Dead code**: functions/classes that are defined but never called
 
 Method:
-1. Use meiva.shell.run("cd {REPO_ROOT} && grep -rn 'TODO\\|FIXME\\|HACK' {desc}") to find TODOs
+1. Run `stdout, stderr, rc = meiva.shell.run("cd {REPO_ROOT} && grep -rn 'TODO\\|FIXME\\|HACK' {desc}")` and inspect stdout for TODOs
 2. Use meiva.files.read to verify key files
 3. Allow false positives — Wave 2 will cross-verify
 

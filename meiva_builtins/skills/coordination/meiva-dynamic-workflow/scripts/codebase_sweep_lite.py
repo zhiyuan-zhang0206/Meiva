@@ -166,7 +166,7 @@ Scan {REPO}/{directory} ({desc}) for:
 4. **Dead code**: functions/classes suspected of being unused
 
 Method:
-1. First use meiva.shell.run("cd {REPO} && grep -rn 'TODO' {directory} | head -30") to check for TODOs
+1. Run `stdout, stderr, rc = meiva.shell.run("cd {REPO} && grep -rn 'TODO' {directory} | head -30")` and inspect stdout for TODOs
 2. Use meiva.files.read to verify suspicious files
 3. Allow false positives
 
