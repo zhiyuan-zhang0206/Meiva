@@ -8,6 +8,9 @@ from typing import cast
 
 import pytest
 
+from base.agents.observation.shell_counts import read_shell_counts
+from base.events.live.bus import EventBus
+from base.events.live.tests.live_capture import recorded_events
 from base.sessions.pty import client
 from base.sessions.pty.tests.pty_service import service_socket
 from base.sessions.pty.tests.pty_shells import new, output_until, type_line, wait_for
@@ -43,7 +46,7 @@ async def test_capturing_a_shell_that_died_is_a_plain_failed_result(
 
 @pytest.mark.usefixtures("pty_service")
 async def test_a_live_shell_is_probed_captured_and_killed(
-    ops: Ops, agent_id: int, tmp_path: Path
+    ops: Ops, agent_id: int, tmp_path: Path, event_bus: EventBus
 ) -> None:
     name = f"meiva-agent-{agent_id}-shell-3-build"
     assert new(name, tmp_path)
@@ -57,9 +60,10 @@ async def test_a_live_shell_is_probed_captured_and_killed(
     captured_status, captured = await ops.dispatch(
         "shell_capture", {"agent_id": agent_id, "session_id": 3, "lines": 50}
     )
-    killed_status, killed = await ops.dispatch(
-        "shell_kill", {"agent_id": agent_id, "session_id": 3}
-    )
+    with recorded_events(event_bus) as received:
+        killed_status, killed = await ops.dispatch(
+            "shell_kill", {"agent_id": agent_id, "session_id": 3}
+        )
 
     assert probed_status == captured_status == killed_status == "completed"
     shells = cast("list[dict[str, object]]", probed["shells"])
@@ -68,6 +72,10 @@ async def test_a_live_shell_is_probed_captured_and_killed(
     assert "shell-output-marker" in "\n".join(cast("list[str]", captured["lines"]))
     assert killed["mode"] == "killed"
     assert wait_for(lambda: not client.has_session(name, socket_path=service_socket()))
+    assert await read_shell_counts(event_bus, [ops.machine.name()]) == {ops.machine.name(): {}}
+    assert [event["agent_id"] for event in received if event["role"] == "agent_updated"] == [
+        agent_id
+    ]
 
 
 async def test_shell_capture_defaults_to_two_hundred_lines(ops: Ops, agent_id: int) -> None:

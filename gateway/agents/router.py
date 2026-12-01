@@ -162,11 +162,7 @@ async def get_agents(
 ) -> roster.AgentDirectoryPage:
 
     state = gateway_state(request)
-    shells = await read_shell_activity(
-        state.db,
-        rpc=gateway_rpc(request),
-        timeout_s=state.gateway_config.status_probe_timeout_seconds,
-    )
+    shells = await read_shell_activity(state.db, bus=state.bus)
 
     def read() -> roster.AgentDirectoryPage:
         with state.db_pool.connection() as conn:
@@ -191,11 +187,7 @@ async def get_agents(
 async def get_agent_roster(request: Request) -> roster.AgentRoster:
 
     state = gateway_state(request)
-    shells = await read_shell_activity(
-        state.db,
-        rpc=gateway_rpc(request),
-        timeout_s=state.gateway_config.status_probe_timeout_seconds,
-    )
+    shells = await read_shell_activity(state.db, bus=state.bus)
 
     def read() -> roster.AgentRoster:
         with state.db_pool.connection() as conn:

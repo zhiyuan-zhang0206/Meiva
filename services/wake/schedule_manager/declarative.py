@@ -25,6 +25,8 @@ from base.deploy.schedule_timing import (
     SCHEDULE_LAUNCH_GRACE_S,
     SCHEDULE_STALL_ALERT_AFTER_S,
 )
+from base.events.live.announce import publish_agent_updated_sync
+from base.events.live.bus import EventBus
 from base.host.atomic_io import write_text_atomic
 from base.host.boundary.untyped import object_of
 from base.native_process.process_control import ProcessControl
@@ -156,6 +158,7 @@ class DeclarativeScheduleEngine:
         process_control: ProcessControl,
         identity_control: ProcessIdentityControl,
         secret_env_resolver: Callable[[int, tuple[str, ...]], Mapping[str, str]] | None,
+        bus: EventBus | None = None,
     ) -> None:
         self._pool = pool
         self._home = home
@@ -166,6 +169,7 @@ class DeclarativeScheduleEngine:
         self._process_control = process_control
         self._identity_control = identity_control
         self._secret_env_resolver = secret_env_resolver
+        self._bus = bus
         self._children: list[subprocess.Popen[bytes]] = []
         self._last_emitted_state: tuple[int, int, int] | None = None
         self._last_state_emitted_at: float | None = None
@@ -525,6 +529,7 @@ class DeclarativeScheduleEngine:
         note = outcome.note
         if note is None and not outcome.ok:
             note = f"process exited {outcome.returncode}"
+        terminated = False
         with write_transaction(self._pool) as conn:
             updated = conn.execute(
                 "UPDATE schedule_runs SET ok = %s, note = %s WHERE id = %s AND ok IS NULL",
@@ -532,7 +537,9 @@ class DeclarativeScheduleEngine:
             ).rowcount
             if not updated:
                 return
-            self._advance_schedule(conn, run, outcome, finished_at)
+            terminated = self._advance_schedule(conn, run, outcome, finished_at)
+        if terminated and run.owner_agent_id is not None and self._bus is not None:
+            publish_agent_updated_sync(self._bus, run.owner_agent_id)
 
     def _advance_schedule(
         self,
@@ -540,15 +547,15 @@ class DeclarativeScheduleEngine:
         run: _OpenRunRow,
         outcome: _Outcome,
         finished_at: datetime,
-    ) -> None:
+    ) -> bool:
         if run.trigger_kind == "at":
             status = "completed" if outcome.ok else "error"
-            conn.execute(
+            updated = conn.execute(
                 "UPDATE schedules SET enabled = false, status = %s, next_launch_at = NULL, "
                 "last_error = %s, updated_at = %s WHERE id = %s AND status <> 'cancelled'",
                 (status, None if outcome.ok else outcome.note, finished_at, run.schedule_id),
-            )
-            return
+            ).rowcount
+            return updated > 0
         next_launch = self._next_recurring_launch(run, finished_at)
         conn.execute(
             "UPDATE schedules SET status = %s, next_launch_at = %s, last_error = %s, "
@@ -561,6 +568,7 @@ class DeclarativeScheduleEngine:
                 run.schedule_id,
             ),
         )
+        return False
 
     @staticmethod
     def _next_recurring_launch(run: _OpenRunRow, finished_at: datetime) -> datetime:

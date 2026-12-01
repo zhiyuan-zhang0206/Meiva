@@ -40,6 +40,7 @@ from base.daemon.shutdown import cancel_and_drain, install_graceful_shutdown
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.db.config import db_config_from_boot
+from base.events.live.bus import EventBus, event_bus_config_from_config
 from base.host.boundary.untyped import object_of
 from base.host.env.dotenv_file import read_env_aliases
 from base.host.exit_codes import hard_exit
@@ -234,6 +235,11 @@ async def run(
     pool = database().pool(max_size=_POOL_MAX_SIZE)
     try:
         machine = ConfiguredMachineIdentity(process_config)
+        bus = EventBus(
+            event_bus_config_from_config(process_config),
+            rng=_new_rng(),
+            timers=SYSTEM_TIMERS,
+        )
         manager = ScheduleManager(
             pool,
             repo_root=REPO_ROOT,
@@ -243,6 +249,7 @@ async def run(
             process_control=SYSTEM_PROCESS_CONTROL,
             secret_env_resolver=_build_secret_env_resolver(process_config, runtime),
             clock=Clock(clock_config_from_boot(process_config), timers=SYSTEM_TIMERS),
+            bus=bus,
         )
         await run_loops(pool, manager, liveness)
     finally:

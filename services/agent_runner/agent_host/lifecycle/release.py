@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 from base.agents.incarnation.visibility import set_visibility_async
 from base.agents.messages.inbound import PASSIVE_INBOUND_KEY
 from base.agents.messages.kwargs import NoteTag
+from base.agents.observation.shell_counts import write_shell_counts
 from base.api_contracts.agent_contract import AgentNotFound, AgentStatus
 from base.db.protocols import AsyncPool
 from base.db.rows import IdRow
@@ -18,7 +19,7 @@ from base.events.live.announce import publish_agent_updated
 from base.events.live.bus import EventBus
 from base.telemetry import emit_prepared
 from base.telemetry.audit_events import prepare_event_log, record_audit_async
-from ops.cluster_status import kill_agent_shells
+from ops.cluster_status import agent_shell_counts, kill_agent_shells
 from ops.rpc_schemas import ReleaseAgentRequest, ReleaseAgentResponse
 
 
@@ -98,6 +99,9 @@ async def release_resources(
             prepare_event_log(event_type="agent_release", agent_id=agent_id, source=body.source),
         )
     emit_prepared(released)
+    if shells.killed:
+        counts = await asyncio.to_thread(agent_shell_counts, home=home)
+        _ = await write_shell_counts(bus, machine, counts)
     await publish_agent_updated(bus, agent_id)
     return ReleaseAgentResponse(
         status="idling",

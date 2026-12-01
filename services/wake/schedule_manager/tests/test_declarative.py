@@ -17,6 +17,8 @@ from psycopg_pool import ConnectionPool
 from base.clock.tests.fakes import clock_at
 from base.config import settings
 from base.db import create_agent
+from base.events.live.bus import EventBus
+from base.events.live.tests.live_capture import recorded_events
 from base.host.boundary.untyped import object_of
 from base.native_process.ownership import LiveReading, OwnedProcess
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessControl
@@ -107,6 +109,7 @@ def _engine(
     *,
     process_control: ProcessControl = SYSTEM_PROCESS_CONTROL,
     identity_control: ProcessIdentityControl = SYSTEM_PROCESS_IDENTITY_CONTROL,
+    bus: EventBus | None = None,
 ) -> DeclarativeScheduleEngine:
     launch_env = dict(os.environ)
     launch_env["PYTHONPATH"] = str(REPO_ROOT)
@@ -120,6 +123,7 @@ def _engine(
         process_control=process_control,
         identity_control=identity_control,
         secret_env_resolver=None,
+        bus=bus,
     )
 
 
@@ -664,3 +668,67 @@ def test_reconcile_publishes_schedule_state_gauges_and_clears_on_recovery(
         "process_lost": 0,
         "convergence_abandoned": 0,
     }
+
+
+def test_at_schedule_completion_and_error_announce_agent_updated_for_owned_schedules(
+    db_conn: psycopg.Connection,
+    pool: ConnectionPool[psycopg.Connection],
+    unit_home: Path,
+    event_bus: EventBus,
+) -> None:
+    now = datetime.now(UTC)
+    owner = _agent(db_conn)
+    ok_at = _schedule(
+        db_conn,
+        name="owned-at-ok",
+        now=now,
+        trigger_kind="at",
+        owner_agent_id=owner,
+        script="pass\n",
+    )
+    err_at = _schedule(
+        db_conn,
+        name="owned-at-err",
+        now=now,
+        trigger_kind="at",
+        owner_agent_id=owner,
+        script="raise SystemExit(2)\n",
+    )
+    sys_at = _schedule(
+        db_conn,
+        name="system-at-ok",
+        now=now,
+        trigger_kind="at",
+        owner_agent_id=None,
+        script="pass\n",
+    )
+    recurring = _schedule(
+        db_conn,
+        name="owned-every-ok",
+        now=now,
+        trigger_kind="every",
+        owner_agent_id=owner,
+        script="pass\n",
+    )
+
+    engine = _engine(pool, unit_home, now, bus=event_bus)
+    with recorded_events(event_bus) as received:
+        _wait_for_status(engine, db_conn, ok_at, "completed")
+        _wait_for_status(engine, db_conn, err_at, "error")
+        _wait_for_status(engine, db_conn, sys_at, "completed")
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            engine.reconcile()
+            done = db_conn.execute(
+                "SELECT ok FROM schedule_runs WHERE schedule_id = %s", (recurring,)
+            ).fetchone()
+            if done == (True,):
+                break
+            time.sleep(0.02)
+        else:
+            raise AssertionError("recurring schedule did not complete its run")
+
+    assert [event["agent_id"] for event in received if event["role"] == "agent_updated"] == [
+        owner,
+        owner,
+    ]

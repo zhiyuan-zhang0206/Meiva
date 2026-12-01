@@ -224,11 +224,7 @@ async def get_background_task(
 # shells_available=False. No part of this response is cached.
 async def _meiva_workers(request: Request, agent_id: int) -> list[MeivaWorker]:
     state = gateway_state(request)
-    shells = await read_shell_activity(
-        state.db,
-        rpc=gateway_rpc(request),
-        timeout_s=state.gateway_config.status_probe_timeout_seconds,
-    )
+    shells = await read_shell_activity(state.db, bus=state.bus)
 
     def read() -> list[MeivaWorker]:
         with state.db_pool.connection() as conn:
