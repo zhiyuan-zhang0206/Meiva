@@ -223,7 +223,7 @@ def test_an_aborted_batch_interrupts_only_working_workers(
     }
 
 
-def test_the_leftover_sweep_searches_only_live_worker_labels_and_follows_cursors(
+def test_the_leftover_sweep_searches_worker_labels_and_follows_cursors(
     sdk_environment: MeivaContext,
 ) -> None:
     pages = (
@@ -241,7 +241,7 @@ def test_the_leftover_sweep_searches_only_live_worker_labels_and_follows_cursors
         sweep_leftover_workers(frozenset({100}))
 
     listings = [request for request in gateway.requests if request.path == "/api/agents"]
-    assert [request.query["scope"] for request in listings] == ["live"] * 3
+    assert all("scope" not in request.query for request in listings)
     assert [request.query["query"] for request in listings] == [
         PROBE_LABEL,
         PROBE_LABEL,

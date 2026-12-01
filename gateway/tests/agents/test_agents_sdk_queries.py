@@ -357,9 +357,7 @@ class TestSpawnConfig:
 
 
 class TestLifecycleResultEnums:
-    """TerminateResult/RestartResult must stay in lockstep with the gateway's
-    shared enum ownership and schema values — divergent wire values would make
-    the SDK ValueError on a successful response."""
+    """The gateway response schema uses the shared restart status enum."""
 
     def test_restart_result_matches_gateway_schema(self) -> None:
         from typing import get_type_hints

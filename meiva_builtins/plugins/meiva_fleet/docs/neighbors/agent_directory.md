@@ -9,7 +9,7 @@ List agents and machines in the fleet — not based on the relationship graph (t
 `list_agents` returns an `AgentDirectoryPage` with `agents` and `next_cursor`.
 Set `display_to_user=True` for visible agents, `False` for hidden agents, and omit it to include both. `query` searches the directory on the server.
 Rows are newest first. Pass the returned cursor as `before_id` to read the
-next page, keeping the same scope and query; `next_cursor=None` ends the
+next page, keeping the same visibility filter and query; `next_cursor=None` ends the
 result. `limit` defaults to 100 and cannot exceed 200.
 
 A page is not the complete directory. Consumers that genuinely need every

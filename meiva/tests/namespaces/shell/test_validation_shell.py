@@ -22,10 +22,10 @@ class TestShellEntries:
 
     def test_run_background_normalizes_and_starts(self, _agent_row: int) -> None:
         session_id, output_path = _shell.run_background(
-            ("echo hi",),
-            name=("bg",),
+            ("echo hi",),  # pyright: ignore[reportArgumentType]
+            name=("bg",),  # pyright: ignore[reportArgumentType]
             keep=True,
-            ttl=60,  # pyright: ignore[reportArgumentType]
+            ttl=60,
         )
         try:
             assert Path(output_path).name == f"{session_id}_bg.log"
