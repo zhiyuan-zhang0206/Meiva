@@ -52,8 +52,6 @@ def coding_tools_section(slices: AgentSlices, *, catalog: ModelCatalog) -> str:
         "- For any change to a repo, work in an isolated `git worktree` — never edit, "
         "switch the branch of, or push the shared checkout directly; every change goes "
         "through a PR.\n"
-        "- Every commit appends a `Co-authored-by: Meiva #<your agent id>` trailer; PR "
-        "titles carry no `[Meiva-<your agent id>]` prefix.\n"
         "- Before calling a change done, run the narrowest check that proves it (the "
         "failing test, the exact command), then widen to nearby cases — don't claim "
         "success from reading the diff alone.\n"

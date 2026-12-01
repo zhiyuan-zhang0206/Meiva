@@ -301,10 +301,9 @@ class Handoff:
             "the live session with an explicit TTL. Meiva launches a managed shell with your "
             "agent identity. A process orphaned by your native command tool can keep the "
             "harness handle in its environment while losing the process ancestry required to "
-            "use it. To switch your own harness, save a handoff and call `meiva.self.restart` "
-            "with a compatible model overlay, then end your turn after its receipt. For a "
-            "scheduled switch, use `meiva agents restart <id> --at +60s --source agent:<id>` "
-            "with a reason and overlay, then finish your turn before the scheduled attempt.",
+            "use it. To switch your harness, save a handoff and run "
+            "`meiva agents restart <id> --source agent:<id> --at-turn-end --message <handoff> "
+            "--config <json>` with a compatible model and effort. End your turn after the receipt.",
             "",
             "## Tool & Environment Boundaries",
             *_bullets(list(self.overlaps)),

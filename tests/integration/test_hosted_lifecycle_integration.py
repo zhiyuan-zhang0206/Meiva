@@ -17,11 +17,10 @@ from agent.ownership.tests.ownership_support import admit_owner, agent_row, inse
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.native_process.runtime_incarnation import (
-    InterruptReason,
     NativeInterruptTarget,
-    StopRequest,
 )
-from services.agent_runner.agent_host.tests.lifecycle.restart_cluster import Cluster, Host, Inbound
+from gateway.tests.auth.gateway_tests import gateway_local_runner as gateway_local_runner
+from services.agent_runner.agent_host.tests.lifecycle.restart_cluster import Cluster
 from services.agent_runner.agent_host.tests.lifecycle.restart_cluster import cluster as cluster
 from services.agent_runner.agent_host.tests.lifecycle.scripted_model import Step
 
@@ -95,139 +94,46 @@ async def test_native_release_marks_only_stops_for_the_departing_admission(
     ).fetchall() == [("done", "target_gone" if release == "idle" else "fenced"), ("pending", None)]
 
 
-def _stop_receipt(cluster: Cluster, agent_id: int, command_id: int) -> StopRequest:
-    cluster.conn.commit()
-    result = cluster.conn.execute(
-        "SELECT metadata->'native_checkpoint'->'first_stop' FROM checkpoints "
-        "WHERE thread_id=%s AND metadata->'native_checkpoint'->>'final'='true' AND "
-        "metadata->'native_checkpoint'->'first_stop'->>'command_id'=%s "
-        "ORDER BY checkpoint_id DESC LIMIT 1",
-        (str(agent_id), str(command_id)),
-    ).fetchone()
-    assert result is not None
-    return StopRequest.model_validate(result[0])
-
-
-def _assert_user_stop(cluster: Cluster, agent_id: int) -> None:
-    [user] = cluster.inbound(agent_id, "interrupt")
-    assert user.status == "done"
-    stop = _stop_receipt(cluster, agent_id, user.id)
-    assert (stop.command_id, stop.kind, stop.source, stop.reason) == (
-        user.id,
-        "interrupt",
-        "user",
-        InterruptReason.USER,
-    )
-    row = cluster.conn.execute(
-        "SELECT payload->>'native_stop_result', payload->'native_stop_target', "
-        "payload->'native_stop_request' FROM inbound_messages WHERE id=%s",
-        (user.id,),
-    ).fetchone()
-    assert row is not None
-    assert row[0] == "stopped"
-    assert StopRequest.model_validate(row[2]) == stop
-    assert NativeInterruptTarget.model_validate(row[1]) == NativeInterruptTarget(
-        generation=stop.generation, lease_id=stop.lease_id, admission_at=stop.admission_at
-    )
-
-
-def _continuation(cluster: Cluster, agent_id: int) -> Inbound:
-    [note] = [
-        note
-        for note in cluster.inbound(agent_id, "system_note")
-        if note.source == "self" and "while your turn was unfinished" in note.content
-    ]
-    return note
-
-
-@pytest.mark.usefixtures("exec_data_plane")
-async def test_gateway_user_stop_wins_while_sdk_self_restart_is_still_unwinding(
+@pytest.mark.usefixtures("exec_data_plane", "gateway_local_runner")
+async def test_gateway_self_restart_waits_for_the_native_turn_to_end(
     cluster: Cluster, tmp_path: Path, gateway_client: httpx.Client
 ) -> None:
-    queued, release = tmp_path / "restart-queued", tmp_path / "release-restart"
-    hold = _hold(queued, release).splitlines(keepends=True)
-    tool = (
-        "import meiva, pathlib, time\n"
-        "try:\n"
-        "    meiva.self.restart('review resumption')\n"
-        "finally:\n" + "".join(f"    {line}" for line in hold)
+    entered, release = tmp_path / "turn-entered", tmp_path / "release-turn"
+    agent_id, model = cluster.spawn(
+        chat="Run",
+        steps=[
+            Step(code="import pathlib, time\n" + _hold(entered, release)),
+            Step(text="Finished"),
+        ],
     )
-    agent_id, model = cluster.spawn(chat="Run", steps=[Step(code=tool), Step(text="resumed")])
     host = await cluster.host()
     turn = host.start_turn(agent_id)
     try:
-        await _wait_for(queued)
+        await _wait_for(entered)
+        response = await asyncio.to_thread(
+            gateway_client.post,
+            f"/api/agents/{agent_id}/restart",
+            json={
+                "source": f"agent:{agent_id}",
+                "message": "turn boundary",
+                "at_turn_end": True,
+                "config_overlay": {"exec_timeout_seconds": 42},
+            },
+        )
+        assert response.json() == {"status": "enqueued"}
         [restart] = cluster.inbound(agent_id, "restart")
-        assert restart.source == "self" and restart.status == "pending"
-        await _user_interrupt(gateway_client, agent_id)
+        assert (restart.source, restart.status) == ("self", "pending")
+        assert not turn.done()
+        release.touch()
         await asyncio.wait_for(turn, 20)
-
-        _assert_user_stop(cluster, agent_id)
-        assert cluster.inbound(agent_id, "restart")[0].status == "done"
-        continuation = _continuation(cluster, agent_id)
-        assert continuation.status == "pending"
         assert model.calls == 1
-
-        await asyncio.wait_for(host.start_turn(agent_id), 20)
-        consumed = _continuation(cluster, agent_id)
-        assert consumed.id == continuation.id and consumed.status == "done"
-        assert model.calls == 2
+        [restart] = cluster.inbound(agent_id, "restart")
+        assert restart.status == "done"
+        assert cluster.conn.execute(
+            "SELECT config_overlay->>'exec_timeout_seconds' FROM agents_meta WHERE id=%s",
+            (agent_id,),
+        ).fetchone() == ("42",)
     finally:
         release.touch()
         _ = await asyncio.wait_for(asyncio.gather(turn, return_exceptions=True), 20)
         await host.close()
-
-
-@pytest.mark.usefixtures("exec_data_plane")
-async def test_sdk_self_restart_stays_attributed_when_gateway_interrupts_its_continuation(
-    cluster: Cluster, tmp_path: Path, gateway_client: httpx.Client
-) -> None:
-    entered, release = tmp_path / "continuation-started", tmp_path / "release-continuation"
-    agent_id, model = cluster.spawn(
-        chat="Run",
-        steps=[
-            Step(code="import meiva\nmeiva.self.restart('self stops first')"),
-            Step(code="import pathlib, time\n" + _hold(entered, release)),
-        ],
-    )
-    host = await cluster.host()
-    try:
-        await asyncio.wait_for(host.start_turn(agent_id), 20)
-        [restart] = cluster.inbound(agent_id, "restart")
-        assert restart.status == "done" and restart.source == "self"
-        first = _stop_receipt(cluster, agent_id, restart.id)
-        assert (first.command_id, first.kind, first.source, first.reason) == (
-            restart.id,
-            "self_restart",
-            "self",
-            InterruptReason.RESTART,
-        )
-        continuation = _continuation(cluster, agent_id)
-        assert continuation.status == "pending"
-
-        await _interrupt_resumed_turn(cluster, host, gateway_client, agent_id, entered, release)
-        consumed = _continuation(cluster, agent_id)
-        assert consumed.id == continuation.id and consumed.status == "done"
-        assert model.calls == 2
-        assert _stop_receipt(cluster, agent_id, restart.id) == first
-    finally:
-        await host.close()
-
-
-async def _interrupt_resumed_turn(
-    cluster: Cluster,
-    host: Host,
-    client: httpx.Client,
-    agent_id: int,
-    entered: Path,
-    release: Path,
-) -> None:
-    resumed = host.start_turn(agent_id)
-    try:
-        await _wait_for(entered)
-        await _user_interrupt(client, agent_id)
-        await asyncio.wait_for(resumed, 20)
-        _assert_user_stop(cluster, agent_id)
-    finally:
-        release.touch()
-        _ = await asyncio.wait_for(asyncio.gather(resumed, return_exceptions=True), 20)

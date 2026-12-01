@@ -39,7 +39,7 @@ def test_consumed_restart_selects_successor_script_without_claiming_completion(
         authority=config_authority,
     )
     initial = lifecycle_restart.build("diagnostic", agent_id=agent_id)
-    assert initial.script == lifecycle_restart.RESTART_SCRIPT
+    assert initial.script == lifecycle_restart.restart_script(agent_id)
     row = db_conn.execute(
         "INSERT INTO inbound_messages(agent_id,content,kind,source,status) "
         "VALUES(%s,'','restart','self',%s) RETURNING id",
@@ -86,7 +86,6 @@ def test_pending_request_does_not_select_post_request_script(
         (agent_id,),
     )
     db_conn.commit()
-    assert (
-        lifecycle_restart.build("diagnostic", agent_id=agent_id).script
-        == lifecycle_restart.RESTART_SCRIPT
-    )
+    assert lifecycle_restart.build(
+        "diagnostic", agent_id=agent_id
+    ).script == lifecycle_restart.restart_script(agent_id)

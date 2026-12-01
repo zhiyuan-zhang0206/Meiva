@@ -21,12 +21,17 @@ class TestShellEntries:
             _shell.run(("echo a", "echo b"))  # pyright: ignore[reportArgumentType]
 
     def test_run_background_normalizes_and_starts(self, _agent_row: int) -> None:
-        run = _shell.run_background(("echo hi",), name=("bg",), keep=True, ttl=60)  # pyright: ignore[reportArgumentType]
+        session_id, output_path = _shell.run_background(
+            ("echo hi",),  # pyright: ignore[reportArgumentType]
+            name=("bg",),  # pyright: ignore[reportArgumentType]
+            keep=True,
+            ttl=60,
+        )
         try:
-            assert Path(run.output_path).name == f"{run.session_id}_bg.log"
-            assert _shell.sessions.list()[run.session_id] == "bg"
+            assert Path(output_path).name == f"{session_id}_bg.log"
+            assert _shell.sessions.list()[session_id] == "bg"
         finally:
-            _shell.sessions.kill(run)
+            _shell.sessions.kill(session_id)
 
     def test_run_background_multi_element_name_type_errors(self) -> None:
         with pytest.raises(TypeError, match="name must be a string"):

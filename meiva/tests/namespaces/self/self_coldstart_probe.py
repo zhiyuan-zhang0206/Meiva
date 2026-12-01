@@ -41,13 +41,6 @@ def _invoke(mode: str) -> object:
     import meiva
     from meiva.sdk_surface import agent_identity, settings
 
-    if mode == "restart":
-        return meiva.self.restart("cold restart")
-    if mode == "restart_switch":
-        return meiva.self.restart(
-            "cold switch",
-            config_overlay={"harness": "antigravity", "llm_model": "gemini-4-neon"},
-        )
     if mode == "set_label":
         meiva.self.set_label("cold-label")
         return "ok"
@@ -59,7 +52,7 @@ def _invoke(mode: str) -> object:
     if mode == "process_harness_name":
         return agent_identity.process_harness_name()
     if mode == "assert_self_action":
-        agent_identity.assert_self_action("restart")
+        agent_identity.assert_self_action("compact")
         return "ok"
     if mode == "config_authority":
         _ = settings.config_authority()

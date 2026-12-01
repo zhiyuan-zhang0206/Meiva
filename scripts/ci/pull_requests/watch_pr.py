@@ -50,11 +50,11 @@
 #        from pathlib import Path
 #        script = Path("ci-watch.py").resolve()
 #        meiva.files.write(str(script), code)
-#        handle = meiva.shell.run_background(
+#        session_id, output_path = meiva.shell.run_background(
 #            shlex.join([sys.executable, str(script)]), ttl=10800, name="ci-watch-<pr>"
 #        )
 #
-#    Retain handle.session_id and handle.output_path for cancellation and recovery.
+#    Retain session_id and output_path for cancellation and recovery.
 #    This bounded helper polls until a verdict or TIMEOUT_S, then exits; it is
 #    independent of the declarative schedules runner.
 # 4. When no wake arrives, read `ci-verdict-<PR>.txt` in your workspace — it

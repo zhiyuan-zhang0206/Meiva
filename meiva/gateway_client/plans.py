@@ -139,8 +139,12 @@ def system_note_request(agent_id: int, note: NoteIntent, idempotency_key: str) -
     )
 
 
-def list_agents_request(*, scope: str, query: str, before_id: int | None, limit: int) -> Request:
-    params: dict[str, str | int] = {"scope": scope, "query": query, "limit": limit}
+def list_agents_request(
+    *, display_to_user: bool | None, query: str, before_id: int | None, limit: int
+) -> Request:
+    params: dict[str, str | int] = {"query": query, "limit": limit}
+    if display_to_user is not None:
+        params["display_to_user"] = str(display_to_user).lower()
     if before_id is not None:
         params["before_id"] = before_id
     return Request("GET", "/api/agents", params=params)

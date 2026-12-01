@@ -5,9 +5,6 @@ from typing import cast
 
 import pytest
 
-from meiva.gateway_client.agent_plans import (
-    restart_request,
-)
 from meiva.gateway_client.plans import (
     SEND_TIMEOUT_SECONDS,
     NoteIntent,
@@ -109,32 +106,13 @@ def test_a_system_note_refuses_an_invalid_key() -> None:
 
 
 def test_a_directory_page_names_its_cursor_only_when_given() -> None:
-    first = list_agents_request(scope="live", query="q", before_id=None, limit=50)
-    assert first == Request(
-        "GET", "/api/agents", params={"scope": "live", "query": "q", "limit": 50}
-    )
-    later = list_agents_request(scope="all", query="", before_id=90, limit=10)
-    assert later.params == {"scope": "all", "query": "", "limit": 10, "before_id": 90}
+    first = list_agents_request(display_to_user=None, query="q", before_id=None, limit=50)
+    assert first == Request("GET", "/api/agents", params={"query": "q", "limit": 50})
+    later = list_agents_request(display_to_user=False, query="", before_id=90, limit=10)
+    assert later.params == {"display_to_user": "false", "query": "", "limit": 10, "before_id": 90}
 
 
 def test_a_label_change_says_who_set_it() -> None:
     assert patch_label_request(42, "lead", "self") == Request(
         "PATCH", "/api/agents/42", body={"label": "lead", "source": "self"}
-    )
-
-
-def test_restart_carries_its_provenance() -> None:
-    assert restart_request(7, "agent:1", message="reload skill") == Request(
-        "POST", "/api/agents/7/restart", body={"source": "agent:1", "message": "reload skill"}
-    )
-    assert restart_request(
-        7, "agent:1", message="switch harness", config_overlay={"harness": "codex"}
-    ) == Request(
-        "POST",
-        "/api/agents/7/restart",
-        body={
-            "source": "agent:1",
-            "message": "switch harness",
-            "config_overlay": {"harness": "codex"},
-        },
     )

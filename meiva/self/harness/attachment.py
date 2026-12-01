@@ -14,10 +14,7 @@
 # that document, and a provider sandbox would refuse the write anyway.
 #
 # A native-loop self-call (compact, attach) is refused by the SDK for an external
-# harness. `meiva.self.restart` operates on the attached identity so a harness agent
-# can have the host restart it or switch its harness once its turn ends. Everything else that a
-# caller might forbid — spawning agents, scheduling, spending on `understand` — is a
-# review convention, not a runtime rule.
+# harness.
 # meiva:link meiva/self/harness/docs/harness-attach.md
 
 from __future__ import annotations

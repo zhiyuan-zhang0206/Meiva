@@ -3,7 +3,7 @@
 #
 # A schedule-launched process carries its owner as `agent_id` and `schedule:<id>` as its actor, so
 # every SDK entry is reachable from an unattended script. What it must never aim at that owner is a
-# lifecycle or visibility change that would let a timer seize the agent whose identity it
+# lifecycle change that would let a timer seize the agent whose identity it
 # borrowed. Scheduled batches can still send messages, spawn workers and read the cluster.
 #
 # The refusal runs before the gateway call, so a refused target never reaches the network, and the
@@ -26,21 +26,14 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _AGENTS = _REPO_ROOT / "meiva/agents/__init__.py"
 _OWNER = 405
 _SCHEDULE_ACTOR = "schedule:55"
-_STEERING_ACTIONS = (
-    "agents.hide",
-    "agents.interrupt",
-    "agents.restart",
-    "agents.unhide",
-)
+_STEERING_ACTIONS = ("agents.interrupt",)
+
 
 # meiva:note
 # The entries that steer a loop, and the one argument each is aimed with. Written out here rather
 # than imported so a renamed entry or a dropped guard fails this test instead of shrinking the rule.
 _STEERING: tuple[tuple[str, Callable[[int], object]], ...] = (
-    ("agents.hide", meiva.agents.hide),
     ("agents.interrupt", partial(meiva.agents.interrupt, message="why")),
-    ("agents.restart", partial(meiva.agents.restart, message="why")),
-    ("agents.unhide", meiva.agents.unhide),
 )
 
 # meiva:note
@@ -110,8 +103,7 @@ def test_a_schedule_process_is_refused_at_the_entry(
 
 
 # meiva:note
-# The expectation set the rule needs. Naming today's six entries would only protect today's six, so
-# the scan asks the question that survives a new entry: does each public `meiva.agents` function
+# The expectation set the rule needs. The source scan asks the question that survives a new entry: does each public `meiva.agents` function
 # that names a target `agent_id` and mutates that agent through the gateway carry the guard? An
 # entry that speaks (`send_message`) is exempt by design; anything else that mutates without the
 # guard fails here, which is the "a new lifecycle entry cannot ship unguarded" half of the rule.
@@ -178,7 +170,7 @@ def test_every_entry_that_mutates_a_named_agent_carries_the_guard() -> None:
     )
 
 
-def test_the_six_steering_entries_are_the_ones_that_carry_the_guard() -> None:
+def test_the_steering_entries_are_the_ones_that_carry_the_guard() -> None:
     guarded = {
         f"agents.{name}"
         for name, node in _surface_entries().items()

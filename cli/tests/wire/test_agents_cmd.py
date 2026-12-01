@@ -568,7 +568,7 @@ def test_scheduled_lifecycle_wire(
             "--at",
             "+60s",
             "--source",
-            "agent:42",
+            "agent:41",
             "--message",
             "wrap up",
             *extra,
@@ -576,7 +576,7 @@ def test_scheduled_lifecycle_wire(
         == 0
     )
     assert seen["params"] == {"at": "+60s"}
-    assert seen["json"]["source"] == "agent:42"
+    assert seen["json"]["source"] == "agent:41"
     if action == "transfer":
         assert seen["json"]["operation_key"] == "move-later"
     assert "schedule_id=123" in capsys.readouterr().out
@@ -627,3 +627,83 @@ def test_release_hide_warns_but_succeeds_before_visibility_migration(
     captured = capsys.readouterr()
     assert "closed 2 shells, cancelled 1 schedules" in captured.out
     assert "visibility migration not applied" in captured.err
+
+
+@pytest.mark.parametrize(
+    ("source", "flags", "caller", "expected_source", "deferred"),
+    [
+        (None, [], 9, "agent:9", True),
+        ("agent:9", [], None, "agent:9", True),
+        ("agent:9", ["--at-turn-end"], None, "agent:9", True),
+        ("user", [], 9, "user", False),
+        (None, [], 42, None, False),
+    ],
+)
+def test_agents_restart_defers_self_requests(
+    wire: PublicGateway,
+    source: str | None,
+    flags: list[str],
+    caller: int | None,
+    expected_source: str | None,
+    deferred: bool,
+) -> None:
+    seen = wire.respond("post", {"status": "enqueued"})
+    source_args = ["--source", source] if source is not None else []
+    assert (
+        wire.run(
+            "agents",
+            "restart",
+            "9",
+            "-m",
+            "restarting",
+            *source_args,
+            *flags,
+            caller_agent_id=caller,
+        )
+        == 0
+    )
+    expected: dict[str, object] = {"message": "restarting"}
+    if expected_source is not None:
+        expected["source"] = expected_source
+    if deferred:
+        expected["at_turn_end"] = True
+    assert seen["json"] == expected
+
+
+@pytest.mark.parametrize(
+    ("caller", "flags", "message"),
+    [
+        (None, ["--source", "agent:9", "--at", "+60s"], "cannot be combined"),
+        (9, ["--at", "+60s"], "cannot be combined"),
+        (None, ["--source", "user", "--at-turn-end"], "requires --source agent:9"),
+    ],
+)
+def test_agents_restart_rejects_incompatible_turn_end_options(
+    wire: PublicGateway,
+    capsys: pytest.CaptureFixture[str],
+    caller: int | None,
+    flags: list[str],
+    message: str,
+) -> None:
+    assert (
+        wire.run("agents", "restart", "9", "-m", "restarting", *flags, caller_agent_id=caller) == 2
+    )
+    assert message in capsys.readouterr().err
+    assert wire.requests == []
+
+
+def test_schedule_owner_id_does_not_imply_a_self_restart(wire: PublicGateway) -> None:
+    seen = wire.respond("post", {"status": "enqueued"})
+    assert (
+        wire.run(
+            "agents",
+            "restart",
+            "9",
+            "-m",
+            "restarting",
+            caller_agent_id=9,
+            schedule_id=5,
+        )
+        == 0
+    )
+    assert seen["json"] == {"message": "restarting"}

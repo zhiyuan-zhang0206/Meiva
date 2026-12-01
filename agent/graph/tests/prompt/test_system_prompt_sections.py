@@ -684,9 +684,12 @@ def test_long_running_operation_without_fleet():
     assert "deliver the result and end the turn" in prompt
     assert "required response time" in prompt
     assert "preserving required verification" in prompt
+    assert "meiva agents restart <id> --source agent:<id> --at-turn-end" in prompt
+    assert "meiva agents hide <id>" in prompt
+    assert "meiva agents unhide <id>" in prompt
 
 
-def test_harness_sdk_expand_section_exposes_restart_and_identity() -> None:
+def test_harness_sdk_expand_section_exposes_identity() -> None:
     from agent.preparation.prompt.system_prompt import harness_sdk_expand_section
 
     rendered = harness_sdk_expand_section(_inputs(agent__sdk_expand_in_system_prompt=[]))
@@ -695,5 +698,5 @@ def test_harness_sdk_expand_section_exposes_restart_and_identity() -> None:
     assert "AGENT_ID: int" in rendered
     assert "MACHINE_SPEC: MachineSpec" in rendered
     assert "def compact(summary: str)" not in rendered
-    assert "def restart(message: str" in rendered
+    assert "def restart(" not in rendered
     assert "def attach(" not in rendered

@@ -41,7 +41,7 @@ def module_hides_from_parent() -> None:
 
 def attribute_keeps_module() -> None:
     assert hasattr(meiva, "self"), "meiva.self module should remain"
-    assert hasattr(meiva.self, "restart"), "restart should remain"
+    assert hasattr(meiva.self, "compact"), "compact should remain"
     assert not hasattr(meiva.self, "set_label"), "set_label should be gone"
     try:
         _ = meiva.self.set_label
@@ -120,10 +120,10 @@ def apply_dotted_cumulative() -> None:
 
     # The env baseline disabled self.set_label at install time.
     assert not hasattr(meiva.self, "set_label")
-    assert hasattr(meiva.self, "restart"), "restart should remain"
-    apply_sdk_disable(["self.restart"])
+    assert hasattr(meiva.self, "compact"), "compact should remain"
+    apply_sdk_disable(["self.compact"])
     assert not hasattr(meiva.self, "set_label"), "set_label still gone"
-    assert not hasattr(meiva.self, "restart"), "restart now gone too"
+    assert not hasattr(meiva.self, "compact"), "compact now gone too"
     print("ok")
 
 

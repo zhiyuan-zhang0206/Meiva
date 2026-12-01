@@ -9,7 +9,6 @@ from pathlib import Path
 
 from base.log import logger
 from meiva.shell import background_plan, log_ring
-from meiva.shell.handle import SessionHandle
 from meiva.shell.session_env import SessionHost
 from meiva.shell.sessions import ShellSessions
 
@@ -77,7 +76,7 @@ class BackgroundSite:
 
 # meiva:note
 # Runs the command in a fresh persistent session and returns its handle. A run that fails to start leaves nothing behind: the launch file is removed and the session is killed, whatever step failed.
-def start(shell: ShellSessions, run: BackgroundRun, site: BackgroundSite) -> SessionHandle:
+def start(shell: ShellSessions, run: BackgroundRun, site: BackgroundSite) -> tuple[int, str]:
     session_id, _full = shell.create(run.name, cwd=run.cwd, ttl=run.ttl, host=site.host)
     launch_path: Path | None = None
     try:
@@ -108,4 +107,4 @@ def start(shell: ShellSessions, run: BackgroundRun, site: BackgroundSite) -> Ses
                 session_id,
             )
         raise
-    return SessionHandle(session_id=session_id, output_path=str(output_path))
+    return session_id, str(output_path)

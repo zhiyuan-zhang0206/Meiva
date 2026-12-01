@@ -348,9 +348,8 @@ def test_class_child_expands_namedtuple_fields_under_future_annotations() -> Non
 
 def test_shell_help_renders_background_run_fields() -> None:
     out = _render(meiva.shell)
-    assert "class SessionHandle" in out
-    assert "    session_id: int" in out
-    assert "    output_path: str" in out
+    assert "-> tuple[int, str]" in out
+    assert "`(session_id, output_path)`" in out
 
 
 def test_class_child_expands_methods_with_signature() -> None:
@@ -684,3 +683,8 @@ def test_class_stub_suppresses_dataclass_auto_doc_and_mro_doc() -> None:
         out.count("Base doc that must not leak") == 0
     )  # Base not in __all_for_meiva__; Child must not inherit it
     assert "class Child(Base): ..." in out
+
+
+def test_file_operations_render_the_same_path_type() -> None:
+    assert format_signature(meiva.files.append) == "(path: str | Path, content: str) -> None"
+    assert format_signature(meiva.files.delete) == "(path: str | Path) -> None"

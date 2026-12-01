@@ -115,7 +115,7 @@ def test_fresh_entry_calls_gateway_sdk_with_its_configured_client(tmp_path: Path
         assert client.is_closed
         (request,) = gateway.requests
         assert request.path == "/api/agents"
-        assert request.query == {"scope": "live", "query": "schedule-probe", "limit": "1"}
+        assert request.query == {"query": "schedule-probe", "limit": "1"}
         assert request.headers["authorization"] == f"Bearer {secret}"
 
 

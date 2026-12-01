@@ -73,7 +73,7 @@ class _Render:
 
 _DEFAULT_RENDER = _Render()
 
-_HARNESS_SELF_SUMMARY = "Your own runtime: AGENT_ID, MACHINE_SPEC, restart."
+_HARNESS_SELF_SUMMARY = "Your own runtime: AGENT_ID, MACHINE_SPEC."
 
 # meiva:note
 # What a model reads of the SDK — which members and in which words — is declared on its
@@ -216,7 +216,7 @@ def _not_a_target(target: object) -> NotHelpTargetError:
     return NotHelpTargetError(
         f"meiva.help() documents SDK targets and {type(target).__name__} is not one. Pass a "
         "meiva module or namespace (meiva.shell), a routine or class it exposes "
-        "(meiva.shell.run, meiva.shell.SessionHandle), or a documented constant "
+        "(meiva.shell.run, meiva.self.MachineSpec), or a documented constant "
         "(meiva.memory.SHARED_PATH). An instance or a plain value has no documentation to print, and "
         "printing it would show every value it holds."
     )

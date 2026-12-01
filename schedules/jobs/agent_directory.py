@@ -45,7 +45,7 @@ class AgentDispatch:
 def find_agent(label: str) -> Found | None:
     cursor: int | None = None
     while True:
-        page = meiva.agents.list_agents(scope="all", query=label, before_id=cursor)
+        page = meiva.agents.list_agents(query=label, before_id=cursor)
         listed = tuple(ListedAgent(row.agent_id, row.label) for row in page.agents)
         verdict = plan_directory_page(listed, page.next_cursor, label)
         match verdict:
@@ -89,14 +89,16 @@ def notify_report_agent(recipient: ReportRecipient, message: str) -> None:
 
 
 # meiva:note
-# Every agent of the scope and query in directory order, following the cursor. Callers that
+# Every agent matching the visibility filter and query in directory order, following the cursor. Callers that
 # decide per agent (not per label) read rows from here; `limit` is the page size.
 def iter_agents(
-    *, scope: Literal["live", "terminated", "all"], query: str = "", limit: int = 100
+    *, display_to_user: bool | None = None, query: str = "", limit: int = 100
 ) -> Iterator[AgentRow]:
     cursor: int | None = None
     while True:
-        page = meiva.agents.list_agents(scope=scope, query=query, before_id=cursor, limit=limit)
+        page = meiva.agents.list_agents(
+            display_to_user=display_to_user, query=query, before_id=cursor, limit=limit
+        )
         yield from page.agents
         if page.next_cursor is None:
             return

@@ -1,41 +1,4 @@
-from __future__ import annotations
-
-import json
-
-import pytest
-
-from meiva.self.plans import (
-    compact_statement,
-    restart_statements,
-)
-
-
-@pytest.mark.parametrize("overlay", [None, {}])
-def test_a_restart_without_an_overlay_writes_only_the_restart_inbound(
-    overlay: dict[str, object] | None,
-) -> None:
-    (insert,) = restart_statements(41, "restarting", overlay)
-    assert "'restart', 'self'" in insert.sql
-    assert insert.params == (41, "restarting", None)
-
-
-def test_a_restart_with_an_overlay_merges_it_then_queues_the_restart() -> None:
-    overlay: dict[str, object] = {"llm_model": "model-a", "effort": "high"}
-    merge, insert = restart_statements(41, "restarting", overlay)
-    assert merge.sql.startswith("UPDATE agents_meta SET config_overlay")
-    assert merge.params == (json.dumps(overlay), 41)
-    assert "'restart', 'self'" in insert.sql
-    assert insert.params == (
-        41,
-        "restarting",
-        '{"config_overlay": {"effort": "high", "llm_model": "model-a"}}',
-    )
-
-
-def test_restart_statements_leave_the_overlay_untouched() -> None:
-    overlay: dict[str, object] = {"llm_model": "model-a"}
-    restart_statements(41, "restarting", overlay)
-    assert overlay == {"llm_model": "model-a"}
+from meiva.self.plans import compact_statement
 
 
 def test_a_compact_writes_the_summary_inbound_for_the_agent() -> None:

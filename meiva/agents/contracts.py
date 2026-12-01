@@ -63,7 +63,7 @@ class Machine:
 class Neighbor:
     """`depth`: hops from the queried agent (1 = direct) — out along ties for
     neighbors, up the spawn chain for ancestors; `score`: tie strength.
-    Terminated agents are included."""
+    """
 
     agent_id: int
     label: str | None

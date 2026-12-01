@@ -125,6 +125,7 @@ class _RestartOptions:
     source: str | None
     message: str | None
     at: str | None
+    at_turn_end: bool
     scheduled_attempt: bool
 
 
@@ -277,18 +278,23 @@ def _h_agents_compact(args: argparse.Namespace) -> int:
 
 def _h_agents_restart(args: argparse.Namespace) -> int:
     from base.cluster.machine.boot import gateway_access_from_boot
+    from base.host.env.agent_env import AGENT_ID_ENV
     from cli.commands.agents.control import ProvenanceError, cmd_agents_restart
     from cli.database.runtime import runtime_of
 
+    runtime = runtime_of(args)
     opts = options(args, _RestartOptions)
+    env = runtime.host.environ
     try:
         return cmd_agents_restart(
-            gateway_access_from_boot(runtime_of(args).config),
+            gateway_access_from_boot(runtime.config),
             opts.agent_id,
             opts.config,
             source=opts.source,
             message=opts.message,
             at=opts.at,
+            at_turn_end=opts.at_turn_end,
+            caller_agent_id=None if env.get("MEIVA_SCHEDULE_ID") else env.get(AGENT_ID_ENV),
             scheduled_attempt=opts.scheduled_attempt,
         )
     except ProvenanceError as exc:
@@ -606,8 +612,12 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
             "the handoff here or point to a file"
         ),
     )
-    agents_restart_p.add_argument(
-        "--at", help="one-shot future attempt: +60s, +10m or ISO timestamp"
+    restart_timing = agents_restart_p.add_mutually_exclusive_group()
+    restart_timing.add_argument("--at", help="one-shot future attempt: +60s, +10m or ISO timestamp")
+    restart_timing.add_argument(
+        "--at-turn-end",
+        action="store_true",
+        help="apply after the current turn ends (automatic for a self restart)",
     )
     agents_restart_p.add_argument(
         "--scheduled-attempt", action="store_true", help=argparse.SUPPRESS

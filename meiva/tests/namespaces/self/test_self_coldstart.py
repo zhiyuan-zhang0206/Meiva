@@ -1,7 +1,7 @@
 # meiva:note
 # Cold-start subprocess regression tests for `meiva.self.*` and `agent_identity` / `settings`:
 # 1. A fresh external-harness process that has never touched `meiva.self.AGENT_ID` attaches lazily
-#    on its first `meiva.self.restart(...)` (and sibling `meiva.self.*` calls), routing restart to
+#    on its first `meiva.self.*` call, routing label changes to
 #    the deferred turn-end gateway path instead of falling back to the native harness.
 # 2. When external-harness attachment fails (e.g. missing/expired registration or transient DB
 #    error), `process_harness_name()`, `assert_self_action()`, `meiva.self.*`, and `settings`
@@ -256,46 +256,18 @@ def test_cold_external_harness_self_family_attaches_lazily_without_prior_agent_i
         reports = {
             mode: _run_probe(mode, home=home, handle=handle, extra_env=extra_env)
             for mode in (
-                "restart",
-                "restart_switch",
                 "set_label",
                 "compact",
                 "attach",
             )
         }
 
-    for mode in ("restart", "restart_switch", "set_label"):
-        _assert_cold_attached(reports[mode])
-        assert "error" not in reports[mode], reports[mode]
-
-    assert "applied after the current turn ends, not now" in reports["restart"]["result"]
-    assert "your harness becomes 'antigravity'" in reports["restart_switch"]["result"]
+    _assert_cold_attached(reports["set_label"])
     assert reports["set_label"]["result"] == "ok"
     _assert_native_only_refused(reports["compact"], "claude_code")
     _assert_native_only_refused(reports["attach"], "claude_code")
 
-    assert seen == [
-        (
-            "POST",
-            f"/api/agents/{agent_id}/restart",
-            {"source": f"agent:{agent_id}", "message": "cold restart", "at_turn_end": True},
-        ),
-        (
-            "POST",
-            f"/api/agents/{agent_id}/restart",
-            {
-                "source": f"agent:{agent_id}",
-                "message": "cold switch",
-                "config_overlay": {"harness": "antigravity", "llm_model": "gemini-4-neon"},
-                "at_turn_end": True,
-            },
-        ),
-        (
-            "PATCH",
-            f"/api/agents/{agent_id}",
-            {"label": "cold-label", "source": "self"},
-        ),
-    ]
+    assert seen == [("PATCH", f"/api/agents/{agent_id}", {"label": "cold-label", "source": "self"})]
 
 
 def test_cold_live_registration_with_db_failure_surfaces_harness_attach_error_not_agent_id_unset(
@@ -333,7 +305,7 @@ def test_cold_live_registration_with_db_failure_surfaces_harness_attach_error_no
         "MEIVA_CLUSTER_SECRET": "fixture-coldstart-secret",
         "MEIVA_MACHINE_NAME": machine_name,
     }
-    report = _run_probe("restart", home=home, handle=handle, extra_env=extra_env)
+    report = _run_probe("set_label", home=home, handle=handle, extra_env=extra_env)
     assert report["bound_before"] is False
     assert report["error"] == "HarnessAttachError", report
     assert "agent id is unset" not in report["message"]
@@ -343,8 +315,6 @@ def test_cold_live_registration_with_db_failure_surfaces_harness_attach_error_no
 @pytest.mark.parametrize(
     "mode",
     [
-        "restart",
-        "restart_switch",
         "set_label",
         "compact",
         "attach",
@@ -367,7 +337,7 @@ def test_cold_failed_harness_attach_surfaces_harness_attach_error_never_agent_id
     assert "ConfigAuthority" not in report["message"]
 
 
-@pytest.mark.parametrize("mode", ["restart", "restart_switch", "compact"])
+@pytest.mark.parametrize("mode", ["compact"])
 def test_unbound_non_agent_process_still_refuses_self_lifecycle_actions(
     tmp_path: Path, mode: str
 ) -> None:
