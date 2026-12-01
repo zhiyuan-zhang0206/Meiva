@@ -141,6 +141,7 @@ def _assert_source_rehydrates(
         assert placeholder.source_key == reply.source_key
         expected = "revision_pending" if source.harness == "meiva" else "offline"
         assert placeholder.body_state == expected
+    _ = page.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=15_000)
     with page.expect_request(
         lambda request: request.url.startswith(history) and "through_seq=" in request.url,
         timeout=10_000,
