@@ -347,6 +347,20 @@ export class ProfileSseTransport {
       return;
     }
     this.closeSource("system");
+    if (!this.config.merged.has("system")) {
+      const initialUnion = detailUnion(this.interests.values());
+      this.detailUnion = initialUnion;
+      if (this.unionTimer !== null) {
+        this.timers.clearTimeout(this.unionTimer);
+        this.unionTimer = null;
+      }
+      if (initialUnion !== "") {
+        this.openSource("merged", this.mergedUrl(initialUnion));
+      } else {
+        this.publishSlotState("merged", "closed");
+      }
+      return;
+    }
     this.openSource("merged", this.mergedUrl(this.detailUnion));
   }
 
@@ -387,6 +401,11 @@ export class ProfileSseTransport {
 
   private applyUnion(union: string): void {
     if (this.config.merged.has("systemAll")) {
+      if (!this.config.merged.has("system") && union === "") {
+        this.closeSource("merged");
+        this.publishSlotState("merged", "closed");
+        return;
+      }
       this.openSource("merged", this.mergedUrl(union));
       return;
     }

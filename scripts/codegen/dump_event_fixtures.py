@@ -52,6 +52,7 @@ def _samples() -> dict[str, dict[str, object]]:
             "context_id": "context",
             "turn_id": "turn",
             "block_id": "block",
+            "kind": "reply",
             "delta_seq": "1",
             "op": "append",
             "text": "draft",

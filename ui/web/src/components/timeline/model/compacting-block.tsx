@@ -44,8 +44,9 @@ function useDeadlinePassed(deadline: number | null): boolean {
   return deadline !== null && now > deadline;
 }
 
-export function CompactingBlock() {
-  const live = useTimelineStore((s) => s.liveCompact);
+export function CompactingBlock({ compact }: { compact?: LiveCompact | null } = {}) {
+  const storeLive = useTimelineStore((s) => s.liveCompact);
+  const live = compact === undefined ? storeLive : compact;
   if (live === null) return null;
   return <CompactingBlockBody compact={live} />;
 }

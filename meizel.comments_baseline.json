@@ -4443,7 +4443,7 @@
   "ui/web/src/lib/timeline/tests/use-timeline-streaming.ts": 1,
   "ui/web/src/lib/timeline/timeline-plan.ts": 1,
   "ui/web/src/lib/timeline/timeline-scenarios.test.ts": 30,
-  "ui/web/src/lib/timeline/timeline-store-events.ts": 16,
+  "ui/web/src/lib/timeline/timeline-store-events.ts": 13,
   "ui/web/src/lib/timeline/timeline-store.test.ts": 31,
   "ui/web/src/lib/timeline/timeline-store.ts": 13,
   "ui/web/src/lib/timeline/timeline-width.ts": 1,
