@@ -171,27 +171,84 @@ describe("block-level copy actions (hover band)", () => {
     const band = screen.getByLabelText("Copy message").parentElement;
     expect(band?.querySelectorAll("button")).toHaveLength(1);
   });
-  it("floats Copy inside expanded non-user-facing agent_chat without inflating bottom spacing", () => {
-    render(
+  it("renders expanded work-block agent messages with the same borderless timestamp + Copy footer as primary messages", () => {
+    const internal = makeItem({
+      item_id: "1.1",
+      kind: "agent_chat",
+      payload: "internal reply",
+      user_facing: false,
+      created_at: "2026-05-15T12:00:00Z",
+    });
+    const peer = makeItem({
+      item_id: "1.2",
+      kind: "inbound_chat",
+      source: "agent:42",
+      payload: "peer ping",
+      created_at: "2026-05-15T12:01:00Z",
+    });
+    const primary = makeItem({
+      item_id: "2.0",
+      kind: "agent_chat",
+      payload: "final reply",
+      user_facing: true,
+      created_at: "2026-05-15T12:02:00Z",
+    });
+    const { container } = render(
       <TimelineView
         items={[
           makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "thought" }),
-          makeItem({ item_id: "1.1", kind: "agent_chat", payload: "internal reply", user_facing: false }),
-          makeItem({ item_id: "2.0", kind: "agent_chat", payload: "final reply", user_facing: true }),
+          internal,
+          peer,
+          primary,
         ]}
       />,
     );
     fireEvent.click(screen.getByTestId("turn-toggle"));
-    const copyButtons = screen.getAllByLabelText("Copy message");
-    const band = copyButtons[0].parentElement;
-    expect(band?.getAttribute("data-testid")).toBe("card-chrome");
-    expect(band?.parentElement?.className).toContain("relative");
-    expect(band?.parentElement?.className).toContain("pb-1.5");
-    expect(band?.parentElement?.className).not.toContain("pb-5");
-    expect(band?.className).toContain("bottom-1");
-    expect(band?.className).toContain("right-1");
-    expect(band?.className).toContain("justify-end");
-    expect(band?.className).not.toContain("top-1");
+
+    const peerRow = container.querySelector<HTMLElement>('.timeline-item[data-item-id="1.2"]')!;
+    expect(peerRow.classList).not.toContain("group/msgcard");
+    expect(peerRow.querySelector('[data-testid="card-chrome"]')).toBeNull();
+
+    fireEvent.click(peerRow.querySelector<HTMLElement>('[data-testid="card-toggle"]')!);
+    expect(peerRow.classList).toContain("group/msgcard");
+
+    const primaryBand = container.querySelector<HTMLElement>(
+      '.timeline-item[data-item-id="2.0"] [data-testid="card-chrome"]',
+    )!;
+    for (const [itemId, expectedTime] of [
+      ["1.1", formatItemTime(internal.created_at!, { showWeekday: true })],
+      ["1.2", formatItemTime(peer.created_at!, { showWeekday: true })],
+    ] as const) {
+      const band = container.querySelector<HTMLElement>(
+        `.timeline-item[data-item-id="${itemId}"] [data-testid="card-chrome"]`,
+      )!;
+      expect(band).not.toBeNull();
+      expect(band.className).toBe(primaryBand.className);
+      expect(band.className).not.toContain("border");
+      expect(band.className).not.toContain("backdrop-blur");
+      expect(band.previousElementSibling?.classList).toContain("pb-4");
+      expect(band.closest("[data-quote-body]")).toBeNull();
+      expect(band.textContent).toContain(expectedTime);
+      expect(band.querySelector('button[aria-label="Copy message"]')).not.toBeNull();
+    }
+  });
+  it("keeps the timestamp and drops only Copy on a streaming work-block agent_chat", () => {
+    const streaming = makeItem({
+      item_id: "1.0",
+      kind: "agent_chat",
+      payload: "streaming internal",
+      user_facing: false,
+      partial: true,
+      created_at: "2026-05-15T12:03:00Z",
+    });
+    const { container } = render(<TimelineView turnActive items={[streaming]} />);
+    fireEvent.click(screen.getByTestId("turn-toggle"));
+    const band = container.querySelector<HTMLElement>(
+      '.timeline-item[data-item-id="1.0"] [data-testid="card-chrome"]',
+    )!;
+    expect(band).not.toBeNull();
+    expect(band.textContent).toContain(formatItemTime(streaming.created_at!, { showWeekday: true }));
+    expect(band.querySelectorAll("button")).toHaveLength(0);
   });
   it("copy button carries no title tooltip (aria-label only)", () => {
     render(
