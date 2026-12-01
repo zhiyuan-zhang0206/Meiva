@@ -26,12 +26,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _AGENTS = _REPO_ROOT / "meiva/agents/__init__.py"
 _OWNER = 405
 _SCHEDULE_ACTOR = "schedule:55"
-_STEERING_ACTIONS = (
-    "agents.hide",
-    "agents.interrupt",
-    "agents.restart",
-    "agents.unhide",
-)
+_STEERING_ACTIONS = ("agents.interrupt",)
+
 
 # meiva:note
 # The entries that steer a loop, and the one argument each is aimed with. Written out here rather
@@ -107,8 +103,7 @@ def test_a_schedule_process_is_refused_at_the_entry(
 
 
 # meiva:note
-# The expectation set the rule needs. Naming today's six entries would only protect today's six, so
-# the scan asks the question that survives a new entry: does each public `meiva.agents` function
+# The expectation set the rule needs. The source scan asks the question that survives a new entry: does each public `meiva.agents` function
 # that names a target `agent_id` and mutates that agent through the gateway carry the guard? An
 # entry that speaks (`send_message`) is exempt by design; anything else that mutates without the
 # guard fails here, which is the "a new lifecycle entry cannot ship unguarded" half of the rule.
@@ -175,7 +170,7 @@ def test_every_entry_that_mutates_a_named_agent_carries_the_guard() -> None:
     )
 
 
-def test_the_six_steering_entries_are_the_ones_that_carry_the_guard() -> None:
+def test_the_steering_entries_are_the_ones_that_carry_the_guard() -> None:
     guarded = {
         f"agents.{name}"
         for name, node in _surface_entries().items()

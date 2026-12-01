@@ -272,9 +272,10 @@ def test_child_spawners_come_from_the_complete_directory(sdk_environment: MeivaC
 
     assert spawners == ("agent:42",)
     listings = [request for request in gateway.requests if request.path == "/api/agents"]
-    assert [(r.query["scope"], r.query["limit"], r.query.get("before_id")) for r in listings] == [
-        ("all", "200", None),
-        ("all", "200", "300"),
+    assert all("scope" not in request.query for request in listings)
+    assert [(r.query["limit"], r.query.get("before_id")) for r in listings] == [
+        ("200", None),
+        ("200", "300"),
     ]
 
 

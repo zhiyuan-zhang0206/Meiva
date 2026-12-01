@@ -126,13 +126,6 @@ EVENTS: dict[str, EventSpec] = {
         "compose the map outside the gateway preflight",
         tier="anomaly",
     ),
-    "restart_config_normalized": telemetry_event(
-        "restart_config_normalized",
-        "a restart config_overlay carried a withdrawn llm_model — it was "
-        "settled to the registered fallback before the overlay update and the "
-        "restart payload",
-        tier="anomaly",
-    ),
     "host_turn_crashed": telemetry_event(
         "host_turn_crashed",
         "a hosted turn task raised — the task is dropped and the next wake retries "

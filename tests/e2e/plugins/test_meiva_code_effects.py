@@ -229,7 +229,7 @@ def test_system_prompt_carries_the_coding_conventions(
     prompt = system["text"]
     assert "# Coding tools" in prompt
     assert "git worktree" in prompt
-    assert "titles carry no `[Meiva-<your agent id>]` prefix" in prompt
+    assert "Every commit appends a `Co-authored-by:" not in prompt
     assert "Read `AGENTS.md` first" in prompt
     assert "meiva.cwd" in prompt
     assert "Resolving issues and debugging" not in prompt
