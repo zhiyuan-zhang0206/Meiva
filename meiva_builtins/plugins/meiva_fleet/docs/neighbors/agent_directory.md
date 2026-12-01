@@ -22,21 +22,21 @@ start with a server-side search. Select an agent by ID to read its detail.
 class AgentRow:
     agent_id: int
     label: str | None              # role label
-    status: AgentStatus            # stored status
+    status: Literal["running", "idling"]
     display_to_user: bool          # sidebar visibility
     spawner: str                   # recorded spawner (e.g. "agent:42" or "user")
     machine: str                   # machine name where it lives
-    spawned_at: datetime           # creation time
     last_active_at: datetime       # last activity time
 ```
 
-### `AgentStatus` Enum
+### Status
 
 | Value | Meaning |
 |----|------|
-| `RUNNING` | Executing |
-| `IDLING` | Idle, waiting for wake-up |
-| `TERMINATED` | Legacy stored status |
+| `"running"` | Executing |
+| `"idling"` | Idle, waiting for wake-up |
+
+Legacy `"terminated"` rows read as `"idling"`.
 
 ## Find a target machine
 

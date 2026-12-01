@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import fields
 from typing import Any
 
 import httpx
@@ -13,6 +14,7 @@ from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.service_read import ConfigAuthority
 from base.db.code_version_gate import ProcessDbGate
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from gateway.tests.agents.sdk_support import (
     gateway_wire,
     spawn_agent,
@@ -20,7 +22,7 @@ from gateway.tests.agents.sdk_support import (
 from gateway.tests.agents.sdk_support import sdk_via_gateway as sdk_via_gateway
 from gateway.tests.agents.sdk_support import self_agent as self_agent
 from meiva import gateway_client
-from meiva.agents import AgentNotFound, AgentStatus
+from meiva.agents import AgentNotFound
 from meiva.gateway_client import use_client
 
 
@@ -76,9 +78,9 @@ class TestListAgents:
         assert isinstance(page, meiva.agents.AgentDirectoryPage)
         assert [row.agent_id for row in page.agents] == list(reversed(ids))
         assert [row.status for row in page.agents] == [
-            AgentStatus.IDLING,
-            AgentStatus.IDLING,
-            AgentStatus.RUNNING,
+            "idling",
+            "idling",
+            "running",
         ]
         assert page.next_cursor is None
 
@@ -112,7 +114,9 @@ class TestListAgents:
             httpx.Client(base_url="http://gateway", transport=httpx.MockTransport(answer)) as http,
             use_client(http),
         ):
-            assert meiva.agents.get_status(1) == AgentStatus.IDLING
+            status = meiva.agents.get_status(1)
+            assert status == "idling"
+            assert type(status) is str
         [request] = calls
         assert (request.method, request.url.path) == ("GET", "/api/agents/1")
 
@@ -121,7 +125,7 @@ class TestListAgents:
             meiva.agents.get_status(999999)
 
     @pytest.mark.parametrize("forked", [False, True])
-    def test_directory_row_preserves_fork_source(
+    def test_gateway_directory_row_preserves_fork_source(
         self, db_conn: psycopg.Connection, self_agent: int, forked: bool
     ) -> None:
         agent_id = meiva.agents.spawn()
@@ -132,12 +136,13 @@ class TestListAgents:
         )
         db_conn.commit()
 
-        page = meiva.agents.list_agents(query=str(agent_id))
-
-        [row] = page.agents
-        assert row.agent_id == agent_id
-        assert row.fork_source_agent_id == (self_agent if forked else None)
-        assert row.spawner == f"agent:{self_agent}"
+        page = gateway_client.list_agents(query=str(agent_id))
+        rows = page["agents"]
+        assert is_object_list(rows)
+        [row] = rows
+        assert is_object_dict(row)
+        assert row["agent_id"] == agent_id
+        assert row["fork_source_agent_id"] == (self_agent if forked else None)
 
     def test_agent_row_keeps_domain_fields(
         self, db_conn: psycopg.Connection, self_agent: int
@@ -151,11 +156,20 @@ class TestListAgents:
         assert len(page.agents) == 1
         row = page.agents[0]
         assert row.agent_id == agent_id
-        assert row.status is AgentStatus.RUNNING
+        assert row.status == "running"
         assert row.spawner == f"agent:{self_agent}"
-        assert row.fork_source_agent_id is None
         assert row.label == "test-agent"
-        assert row.spawned_at is not None and row.last_active_at is not None
+        assert row.last_active_at is not None
+        assert type(row.status) is str
+        assert {field.name for field in fields(row)} == {
+            "agent_id",
+            "label",
+            "status",
+            "machine",
+            "spawner",
+            "last_active_at",
+            "display_to_user",
+        }
         assert row.machine
         assert f"#{agent_id}" in str(row)
         assert "test-agent" in str(row) and "machine=" in str(row)
@@ -201,8 +215,14 @@ class TestSpawnConfig:
         assert requests == []
 
 
-class TestLifecycleResultEnums:
-    """The gateway response schema uses the shared restart status enum."""
+class TestLifecycleResults:
+    @pytest.mark.parametrize("wire_status", ["interrupted", "not_running"])
+    def test_interrupt_returns_a_plain_string(self, self_agent: int, wire_status: str) -> None:
+        with gateway_wire(httpx.Response(200, json={"status": wire_status})):
+            result = meiva.agents.interrupt(self_agent + 1, "Read the update.")
+
+        assert result == wire_status
+        assert type(result) is str
 
     def test_restart_result_matches_gateway_schema(self) -> None:
         from typing import get_type_hints

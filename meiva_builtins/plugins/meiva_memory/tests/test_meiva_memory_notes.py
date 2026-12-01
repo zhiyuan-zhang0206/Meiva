@@ -3,8 +3,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from markdown_it import MarkdownIt
 
 from agent.preparation.prompt.context_notes import FRAMEWORK_NOTES
+from agent.preparation.prompt.system_prompt import build_system_prompt
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.clock import Clock
@@ -109,6 +111,29 @@ def test_discipline_keeps_four_rules_and_defers_format_to_dream(memory_plugin: A
     assert "used to verify repo facts" in section
     for template_detail in ("# Title", "Why:", "How to apply:", "frontmatter", "8000"):
         assert template_detail not in section
+
+
+def test_full_prompt_has_clean_markdown_spacing(memory_plugin: Any) -> None:
+    home = meiva_home()
+    rendered = build_system_prompt(
+        _registry(memory_plugin),
+        _slices(prompt_sequential_tool_calls_enabled=True),
+        agent_id=1,
+        catalog=build_model_catalog(home=home),
+        home=home,
+        environ={},
+    )
+
+    assert "# Remembering across sessions" in rendered
+    assert "Several tool calls in one response" in rendered
+    breaks = [
+        token.content
+        for token in MarkdownIt().parse(rendered)
+        if token.type == "inline"
+        and any(child.type in {"softbreak", "hardbreak"} for child in token.children or ())
+    ]
+    assert breaks == []
+    assert "\n\n\n" not in rendered
 
 
 @pytest.mark.parametrize(

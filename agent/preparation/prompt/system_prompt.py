@@ -361,6 +361,10 @@ def _plugin_parts(
     return parts
 
 
+def _join_prompt_parts(parts: list[str]) -> str:
+    return "\n\n".join(stripped for part in parts if (stripped := part.strip()))
+
+
 def build_system_prompt(
     extensions: ExtensionRegistry,
     slices: AgentSlices,
@@ -410,7 +414,7 @@ def build_system_prompt(
         if cutoff:
             parts.append(f"Knowledge cutoff: {cutoff}")
 
-    return "\n\n".join(parts).rstrip("\n") + "\n"
+    return _join_prompt_parts(parts) + "\n"
 
 
 HARNESS_NATIVE_OVERLAP_NAMESPACES: frozenset[str] = frozenset({"cwd", "files", "shell", "web"})
@@ -491,4 +495,4 @@ def build_harness_system_prompt(
         if cutoff:
             parts.append(f"Knowledge cutoff: {cutoff}")
 
-    return "\n\n".join(parts).strip()
+    return _join_prompt_parts(parts)

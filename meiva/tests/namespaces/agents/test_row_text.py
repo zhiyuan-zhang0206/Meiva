@@ -6,7 +6,6 @@ from functools import partial
 import pytest
 
 from base.agents.context import MeivaContext
-from base.api_contracts.agent_contract import AgentStatus
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from meiva.agents import AgentRow
 from meiva.sdk_surface import process_context
@@ -33,28 +32,24 @@ def row_context(sdk_environment: MeivaContext) -> Iterator[MeivaContext]:
             process_context.bind_context(prior)
 
 
-def _agent_row(spawned_at: datetime, last_active_at: datetime, label: str | None) -> AgentRow:
+def _agent_row(last_active_at: datetime, label: str | None) -> AgentRow:
     return AgentRow(
         agent_id=17,
         label=label,
-        status=AgentStatus.RUNNING,
+        status="running",
         spawner="user",
-        fork_source_agent_id=None,
         machine="m1",
-        spawned_at=spawned_at,
         last_active_at=last_active_at,
-        last_inbound_at=last_active_at,
     )
 
 
-def test_actual_rows_keep_their_fields_and_optional_activity(row_context: MeivaContext) -> None:
+def test_actual_rows_show_last_active_age(row_context: MeivaContext) -> None:
     now = datetime.now(UTC)
-    spawned = now - timedelta(days=1000, hours=12)
     active = now - timedelta(days=1, hours=12)
-    assert str(_agent_row(spawned, active, "worker")) == (
-        "#17 worker  running  machine=m1  spawned=1000d ago  last_active=1d ago"
+    assert str(_agent_row(active, "worker")) == (
+        "#17 worker  running  machine=m1  last_active=1d ago"
     )
-    assert str(_agent_row(spawned, spawned, None)) == "#17  running  machine=m1  spawned=1000d ago"
+    assert str(_agent_row(active, None)) == "#17  running  machine=m1  last_active=1d ago"
 
 
 # meiva:note
@@ -77,7 +72,7 @@ def test_actual_dto_wiring_uses_elapsed_days_across_a_zone_change(
     else:
         raise AssertionError("Los Angeles must have an offset change within the past year")
     expected = f"{(now - moment).days}d ago"
-    row = _agent_row(moment, moment, None)
+    row = _agent_row(moment, None)
     assert str(row).endswith(expected)
 
 
@@ -86,13 +81,13 @@ def test_dto_naive_input_keeps_the_facade_conversion(row_context: MeivaContext) 
     moment = (now - timedelta(days=10, hours=12, minutes=7)).replace(tzinfo=None)
     converted = moment.astimezone(row_context.require_clock().zone())
     days = (now - converted.astimezone(UTC)).days
-    assert str(_agent_row(moment, moment, None)).endswith(f"spawned={days}d ago")
+    assert str(_agent_row(moment, None)).endswith(f"last_active={days}d ago")
 
 
 def test_actual_rows_still_require_the_bound_context_clock(row_context: MeivaContext) -> None:
     process_context.bind_context(replace(row_context, clock_factory=None))
     try:
         with pytest.raises(RuntimeError, match="clock"):
-            str(_agent_row(_NOW, _NOW, None))
+            str(_agent_row(_NOW, None))
     finally:
         process_context.bind_context(row_context)

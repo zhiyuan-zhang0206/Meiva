@@ -1,6 +1,6 @@
 # Agent and open-task relative ages
 
-`AgentRow.__str__` shows the spawn age and, when different, the last-active age.
+`AgentRow.__str__` shows how long ago the agent was last active.
 `OpenTaskRow.__str__` shows the age of its last update. Labels, status, machine,
 field order and separators remain part of those existing representations.
 

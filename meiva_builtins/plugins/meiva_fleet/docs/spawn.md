@@ -28,7 +28,7 @@ Creates a new agent, returns its agent_id.
 
 Restart the agent under the same ID. For a self restart, add `--source agent:<id> --at-turn-end` and end the current turn after acceptance.
 
-### `meiva.agents.interrupt(agent_id: int, message: str) -> InterruptResult`
+### `meiva.agents.interrupt(agent_id: int, message: str) -> Literal["interrupted", "not_running"]`
 
 Interrupt the agent's running turn and tell it why. `message` is required. The agent is first told its turn was
 interrupted by you and then receives `message` as a chat from you, so it reads your reason before anything else.

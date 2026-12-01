@@ -17,9 +17,6 @@ _SURFACE: dict[str, list[str]] = {
     "agents": [
         "AgentDirectoryPage",
         "AgentRow",
-        "AgentStatus",
-        "Harness",
-        "InterruptResult",
         "get_last_message",
         "get_status",
         "interrupt",
