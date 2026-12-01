@@ -27,7 +27,6 @@ from base import paths
 from base.agents.birth.fork_source import LEGACY_PROVIDER_FORK_PREFIX
 from base.agents.inbox.insert import emit_prepared_event, insert_inbound_message_in_transaction
 from base.agents.inbox.wake import publish_inbound_wake
-from base.agents.incarnation.visibility import normalize_legacy_status
 from base.agents.lifecycle import release_browser_pages
 from base.api_contracts.agent_contract import AgentStatus
 from base.cluster.machine import GatewayAccess, gateway_api_base, gateway_auth_headers
@@ -485,7 +484,6 @@ def launch_transfer_op(
                 "UPDATE runtime_transfer_results SET launched = true WHERE transfer_id = %s",
                 (ticket.transfer_id,),
             )
-            normalize_legacy_status(conn, payload.agent_id)
             inbound_id, event = insert_inbound_message_in_transaction(
                 cur,
                 payload.agent_id,

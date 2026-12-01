@@ -70,8 +70,13 @@ class TestListAgents:
             )
             for _ in range(3)
         ]
-        for agent_id, status in zip(ids, ("running", "idling", "terminated"), strict=True):
-            db_conn.execute("UPDATE agents_meta SET status = %s WHERE id = %s", (status, agent_id))
+        for agent_id, (status, visible) in zip(
+            ids, (("running", True), ("idling", True), ("idling", False)), strict=True
+        ):
+            db_conn.execute(
+                "UPDATE agents_meta SET status = %s, display_to_user = %s WHERE id = %s",
+                (status, visible, agent_id),
+            )
         db_conn.commit()
 
         page = meiva.agents.list_agents()
@@ -108,7 +113,7 @@ class TestListAgents:
 
         def answer(request: httpx.Request) -> httpx.Response:
             calls.append(request)
-            return httpx.Response(200, json={"status": "terminated"})
+            return httpx.Response(200, json={"status": "idling"})
 
         with (
             httpx.Client(base_url="http://gateway", transport=httpx.MockTransport(answer)) as http,

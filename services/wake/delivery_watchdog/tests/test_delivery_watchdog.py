@@ -303,7 +303,7 @@ class TestSelectStalePending:
         )
         assert select_stale_pending(pool, _THRESHOLD_S) == []
 
-    def test_terminated_owner_agent_chat_is_still_a_stall(
+    def test_hidden_idling_owner_agent_chat_is_still_a_stall(
         self,
         redis_url: str,
         db_conn: psycopg.Connection,
@@ -315,14 +315,16 @@ class TestSelectStalePending:
         machine_identity: MachineIdentityReader,
     ) -> None:
         # meiva:note
-        # The legacy owner is idle and its unclaimed chat is a delivery stall.
-        aid = terminated_agent(
+        # A hidden idling owner's unclaimed chat is still a delivery stall.
+        aid = idling_agent(
             db_conn,
             model_catalog=model_catalog,
             config_authority=config_authority,
             database_gate=database_gate,
             local_machine=machine_identity,
         )
+        _ = db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = %s", (aid,))
+        db_conn.commit()
         iid = _insert_old_inbound(
             db_conn,
             aid,
@@ -492,7 +494,7 @@ class TestScanOnce:
 
 @pytest.mark.parametrize(
     ("agent_status", "claimed_status"),
-    [("idling", "done"), ("terminated", "done"), ("running", "claimed")],
+    [("idling", "done"), ("running", "claimed")],
 )
 def test_dead_letter_applies_one_idle_claim_timeout_and_preserves_pending_work(
     db_conn: psycopg.Connection,
@@ -596,14 +598,11 @@ def test_delivery_stall_legacy_halt_without_stamp_keeps_timestamp_cutoff(
     assert [stall[0] for stall in select_stale_pending(pool, _THRESHOLD_S)] == [fresh[0]]
 
 
-def test_recovery_halt_sample_excludes_legacy_and_terminated_rows_across_phase1_and_phase2(
+def test_recovery_halt_sample_excludes_legacy_and_terminated_rows_in_phase2(
     db_conn: psycopg.Connection,
     pool: ConnectionPool,
     emitted_events: EmittedEvents,
 ) -> None:
-    _ = db_conn.execute(
-        "ALTER TABLE agents_meta ADD COLUMN IF NOT EXISTS display_to_user BOOLEAN NOT NULL DEFAULT TRUE"
-    )
     _ = db_conn.execute(
         "INSERT INTO agents(id) VALUES(1),(2),(3),(4),(5),(6),(7),(8),(9),(10),(11),(12)"
     )
@@ -614,12 +613,12 @@ def test_recovery_halt_sample_excludes_legacy_and_terminated_rows_across_phase1_
         "(1,'idling',TRUE,NULL,1,now() - interval '5 minutes'),"
         "(2,'running',TRUE,NULL,1,now() - interval '5 minutes'),"
         "(3,'idling',FALSE,NULL,1,now() - interval '5 minutes'),"
-        "(4,'terminated',FALSE,'user',1,NULL),"
-        "(5,'terminated',FALSE,'reaper',1,NULL),"
-        "(6,'terminated',FALSE,'exit',1,NULL),"
-        "(7,'terminated',FALSE,'launch-confirm',1,NULL),"
-        "(8,'terminated',FALSE,'integrity',1,now() - interval '10 minutes'),"
-        "(9,'terminated',FALSE,NULL,1,NULL),"
+        "(4,'idling',FALSE,'user',1,NULL),"
+        "(5,'idling',FALSE,'reaper',1,NULL),"
+        "(6,'idling',FALSE,'exit',1,NULL),"
+        "(7,'idling',FALSE,'launch-confirm',1,NULL),"
+        "(8,'idling',FALSE,'integrity',1,now() - interval '10 minutes'),"
+        "(9,'idling',FALSE,NULL,1,NULL),"
         "(10,'idling',FALSE,'user',1,NULL),"
         "(11,'idling',FALSE,'user',1,now() - interval '20 minutes'),"
         "(12,'idling',FALSE,NULL,1,now() - interval '2 minutes')"
@@ -627,6 +626,7 @@ def test_recovery_halt_sample_excludes_legacy_and_terminated_rows_across_phase1_
     _ = db_conn.execute(
         "INSERT INTO inbound_messages(agent_id,content,kind,source,status,created_at,claimed_at) "
         "VALUES "
+        "(8,'reaped','terminate','system','done',now() - interval '5 minutes',now() - interval '5 minutes'),"
         "(11,'bye','terminate','user','done',now() - interval '15 minutes',now() - interval '15 minutes'),"
         "(12,'old bye','terminate','user','done',now() - interval '30 minutes',now() - interval '30 minutes')"
     )
@@ -636,21 +636,6 @@ def test_recovery_halt_sample_excludes_legacy_and_terminated_rows_across_phase1_
     events = emitted_events.named("recovery_breaker_active")
     assert [event.attributes for event in events] == [{"count": 4}, {"count": 4}]
     assert all(event.agent_id is None for event in events)
-
-    _ = db_conn.execute(
-        "UPDATE agents_meta SET status='idling', display_to_user=FALSE WHERE status='terminated'"
-    )
-    _ = db_conn.execute(
-        "INSERT INTO inbound_messages(agent_id,content,kind,source,status,created_at,claimed_at) "
-        "VALUES (8,'reaped','terminate','system','done',now() - interval '5 minutes',now() - interval '5 minutes')"
-    )
-    db_conn.commit()
-    observe_recovery_halts(pool)
-    assert [event.attributes for event in emitted_events.named("recovery_breaker_active")] == [
-        {"count": 4},
-        {"count": 4},
-        {"count": 4},
-    ]
 
     _ = db_conn.execute(
         "UPDATE agents_meta SET permanent_reject_streak=0, recovery_halted_at=NULL "

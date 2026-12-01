@@ -260,37 +260,6 @@ async def test_daemon_rejects_idle_agent_on_different_machine(
         await saver.aput(config, _checkpoint("1"), {"source": "input", "step": -1}, {"value": "1"})
 
 
-async def test_terminated_agent_write_rejected_but_delete_allowed(
-    aops_pool: AsyncConnectionPool[Any],
-    adb_conn: AsyncConnection,
-) -> None:
-    agent_id = 9108
-    owner = uuid4()
-    machine = "test-box"
-
-    await _setup_agent(aops_pool, agent_id, status="running", machine=machine, owner=owner)
-    saver = _saver(aops_pool, expected_owner=owner, machine=machine)
-
-    config = _config(str(agent_id))
-    await saver.aput(config, _checkpoint("1"), {"source": "input", "step": -1}, {"value": "1"})
-
-    async with aops_pool.connection() as conn, conn.transaction():
-        await conn.execute(
-            "UPDATE agents_meta SET status = 'terminated' WHERE id = %s", (agent_id,)
-        )
-
-    with pytest.raises(StaleIncarnationError, match="terminated agent"):
-        await saver.aput(config, _checkpoint("2"), {"source": "loop", "step": 0}, {"value": "2"})
-
-    await saver.adelete_thread(str(agent_id))
-
-    async with aops_pool.connection() as conn:
-        cur = await conn.execute(
-            "SELECT count(*) FROM checkpoints WHERE thread_id = %s", (str(agent_id),)
-        )
-        assert (await cur.fetchone()) == (0,)
-
-
 async def test_unbound_control_plane_saver_passes_through(
     aops_pool: AsyncConnectionPool[Any],
     adb_conn: AsyncConnection,

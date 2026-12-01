@@ -53,9 +53,6 @@ def test_runner_promotes_hidden_agent_and_stages_notification_with_delivery(runn
         assert agent is not None
         agent_id = int(agent[0])
         conn.execute(
-            "ALTER TABLE agents_meta ADD COLUMN display_to_user BOOLEAN NOT NULL DEFAULT TRUE"
-        )
-        conn.execute(
             "INSERT INTO agents_meta (id,status,display_to_user) VALUES (%s,'idling',FALSE)",
             (agent_id,),
         )

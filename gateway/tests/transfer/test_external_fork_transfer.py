@@ -36,7 +36,7 @@ def test_transfer_refuses_an_unsealed_external_fork(
         ],
     )
     parent = seed_transfer_agent(db_conn, machine="runner-a", harness="codex")
-    child = seed_transfer_agent(db_conn, machine="runner-a", status="terminated", harness="codex")
+    child = seed_transfer_agent(db_conn, machine="runner-a", status="idling", harness="codex")
     _ = db_conn.execute(
         "UPDATE agents_meta SET fork_source_kind='external', fork_source_harness='codex', "
         "fork_source_machine='runner-a', fork_source_agent_id=%s, fork_source_locator=%s, "

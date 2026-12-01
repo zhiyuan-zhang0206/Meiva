@@ -29,7 +29,7 @@ async def test_generic_dead_letter_leaves_a_claimed_command_claimed(
         db_conn, agent_id, "old chat", "cli", bus=event_bus, database=database
     )
     db_conn.execute(
-        "UPDATE agents_meta SET status='terminated',termination_source='exit' WHERE id=%s",
+        "UPDATE agents_meta SET status='idling', display_to_user=FALSE WHERE id=%s",
         (agent_id,),
     )
     db_conn.execute(

@@ -12,7 +12,6 @@ from psycopg_pool import ConnectionPool
 
 from base.agents.birth.harness import coerce_harness
 from base.agents.inbox.compact import insert_compact_request_inbound
-from base.agents.incarnation.visibility import normalize_legacy_status
 from base.agents.model.overlay_columns import split_overlay_columns
 from base.api_contracts.agent_contract import (
     AgentNotFound,
@@ -25,7 +24,6 @@ from base.api_contracts.agent_contract import (
 )
 from base.db import Database
 from base.db.rows import query_one
-from base.db.transaction import write_transaction
 from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
 from gateway.agents.inbound_provenance import request_inbound_provenance
@@ -62,7 +60,6 @@ async def post_agent_release(
     body: ReleaseAgentRequest = Body(default_factory=ReleaseAgentRequest),  # noqa: B008
 ) -> ReleaseAgentResponse:
     state = gateway_state(request)
-    await asyncio.to_thread(_normalize_lifecycle_target, state.db_pool, agent_id)
     forwarded = await forward_to_home_machine(
         agent_id,
         f"/api/agents/{agent_id}/release",
@@ -73,11 +70,6 @@ async def post_agent_release(
         rpc=gateway_rpc(request),
     )
     return ReleaseAgentResponse.model_validate(forwarded)
-
-
-def _normalize_lifecycle_target(pool: ConnectionPool, agent_id: int) -> None:
-    with write_transaction(pool) as conn:
-        normalize_legacy_status(conn, agent_id)
 
 
 # meiva:note
@@ -367,7 +359,6 @@ async def _restart_request(
         )
         return JSONResponse(receipt)
 
-    await asyncio.to_thread(_normalize_lifecycle_target, state.db_pool, agent_id)
     forwarded = await forward_to_home_machine(
         agent_id,
         f"/api/agents/{agent_id}/" + ("restart-scheduled" if scheduled else "restart"),
@@ -459,7 +450,6 @@ def _request_compaction_blocking(
                     f"the external CLI owns its own context window."
                 ),
             )
-        normalize_legacy_status(conn, agent_id)
         inbound_id = insert_compact_request_inbound(conn, agent_id, database=db, bus=bus)
     return CompactAgentResponse(inbound_id=inbound_id)
 

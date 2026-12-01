@@ -162,7 +162,7 @@ def _fetch_pg_graph(
         # route worker for the pool's normal 60-second limit.
         cur.execute("SET LOCAL statement_timeout = '8000'")
         not_terminated: LiteralString = (
-            "" if include_terminated else "WHERE " + agent_visibility_sql(conn)
+            "" if include_terminated else "WHERE " + agent_visibility_sql()
         )
         cur.execute(
             # meiva:note

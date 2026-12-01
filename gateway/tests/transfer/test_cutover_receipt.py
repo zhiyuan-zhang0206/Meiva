@@ -36,7 +36,7 @@ def _prepared(
     *,
     key: str,
 ) -> tuple[TransferAgentRequest, TransferResult]:
-    agent_id = seed_transfer_agent(conn, status="terminated")
+    agent_id = seed_transfer_agent(conn, status="idling")
     request = TransferAgentRequest(to_machine="runner-b", operation_key=key)
     ticket = reserve_operation(
         pool,
@@ -80,7 +80,7 @@ async def test_real_commit_loses_its_ack_and_completes_forward_once(
     two_runners: TwoRunnerCluster,
     db_conn: psycopg.Connection,
 ) -> None:
-    agent_id = seed_transfer_agent(db_conn, status="terminated")
+    agent_id = seed_transfer_agent(db_conn, status="idling")
     source = paths.workspace_path(two_runners.home_a, agent_id)
     source.mkdir(parents=True)
     (source / "proof.txt").write_text("sealed T1 data", encoding="utf-8")
@@ -136,7 +136,7 @@ async def test_real_disconnect_before_commit_cleans_only_its_staging(
     two_runners: TwoRunnerCluster,
     db_conn: psycopg.Connection,
 ) -> None:
-    agent_id = seed_transfer_agent(db_conn, status="terminated")
+    agent_id = seed_transfer_agent(db_conn, status="idling")
     source = paths.workspace_path(two_runners.home_a, agent_id)
     target = paths.workspace_path(two_runners.home_b, agent_id)
     for workspace, content in ((source, "source"), (target, "pre-existing target")):

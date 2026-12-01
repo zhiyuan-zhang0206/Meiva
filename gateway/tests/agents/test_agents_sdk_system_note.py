@@ -79,7 +79,7 @@ class TestSendSystemNote:
         )
         peer_id = meiva.agents.spawn()
         with db_conn.cursor() as cur:
-            cur.execute("UPDATE agents_meta SET status = 'terminated' WHERE id = %s", (peer_id,))
+            cur.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = %s", (peer_id,))
         db_conn.commit()
 
         inbound_id = meiva.agents.send_system_note(

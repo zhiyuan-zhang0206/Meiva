@@ -16,11 +16,14 @@ from psycopg_pool import ConnectionPool
 
 from base import telemetry
 from base.agents.incarnation.lifecycle_commands import (
-    COMPLETED_TERMINATE,
     SYSTEM_NOTICE_SOURCE,
     after_external_terminate,
 )
-from base.agents.recovery.breaker import FRESH_RECOVERY_CHAT, RECOVERY_BREAKER_CLEAR
+from base.agents.recovery.breaker import (
+    ACTIVE_RECOVERY_HALT,
+    FRESH_RECOVERY_CHAT,
+    RECOVERY_BREAKER_CLEAR,
+)
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.configuration import clock_config_from_boot
 from base.cluster.dataplane.direct_url import ClusterDirectUrl
@@ -108,7 +111,7 @@ def select_stale_pending(
             "LEFT JOIN agents a ON a.id = m.agent_id "
             "JOIN agents_meta ON agents_meta.id = m.agent_id "
             "WHERE m.status = 'pending' AND m.kind = 'chat' "
-            "  AND agents_meta.status IN ('idling', 'terminated') "
+            "  AND agents_meta.status = 'idling' "
             "  AND m.created_at < now() - make_interval(secs => %s) "
             f"  AND NOT {SYSTEM_NOTICE_SOURCE} AND {after_external_terminate('m')} "
             f"  AND ({RECOVERY_BREAKER_CLEAR} OR ({FRESH_RECOVERY_CHAT})) "
@@ -119,24 +122,12 @@ def select_stale_pending(
 
 
 def observe_recovery_halts(pool: ConnectionPool) -> None:
-    """Emit one fleet sample while live agents remain halted by the recovery breaker."""
+    """Emit one fleet sample while agents remain halted by the recovery breaker."""
     with pool.connection() as conn:
         halted = count_one(
             conn,
-            sql.SQL(
-                "SELECT count(*) AS n FROM agents_meta "
-                "WHERE status <> 'terminated' "
-                "  AND NOT ({breaker_clear}) "
-                "  AND recovery_halted_at IS NOT NULL "
-                "  AND NOT EXISTS ("
-                "      SELECT 1 FROM inbound_messages t "
-                "      WHERE t.agent_id = agents_meta.id "
-                "        AND {completed_terminate} "
-                "        AND COALESCE(t.claimed_at, t.created_at) >= agents_meta.recovery_halted_at"
-                "  )"
-            ).format(
-                breaker_clear=sql.SQL(RECOVERY_BREAKER_CLEAR),
-                completed_terminate=sql.SQL(COMPLETED_TERMINATE),
+            sql.SQL("SELECT count(*) AS n FROM agents_meta WHERE {active_halt}").format(
+                active_halt=sql.SQL(ACTIVE_RECOVERY_HALT),
             ),
         )
     if halted:

@@ -127,15 +127,15 @@ def test_consumed_original_reply_does_not_resurrect(
     else:
         db_conn.execute("UPDATE inbound_messages SET status='done' WHERE id=%s", (inbound_id,))
     db_conn.execute(
-        "UPDATE agents_meta SET status='terminated',termination_source='user' WHERE id=%s", (agent,)
+        "UPDATE agents_meta SET status='idling', display_to_user=FALSE WHERE id=%s", (agent,)
     )
     db_conn.commit()
     replay = client.post(path, json=body, headers=HEADERS)
     assert replay.status_code == 201 and replay.json()["inbound_id"] == inbound_id
     assert replay.json()["status"] == "idling"
-    assert db_conn.execute("SELECT status FROM agents_meta WHERE id=%s", (agent,)).fetchone() == (
-        "terminated",
-    )
+    assert db_conn.execute(
+        "SELECT status, display_to_user FROM agents_meta WHERE id=%s", (agent,)
+    ).fetchone() == ("idling", False)
     assert db_conn.execute(
         "SELECT count(*) FROM inbound_messages WHERE agent_id=%s", (agent,)
     ).fetchone() == (0 if remove else 1,)

@@ -67,11 +67,6 @@ def _terminal_transition(
             )
             row = cur.fetchone()
             assert row is not None
-            cur.execute(
-                "UPDATE agents_meta SET status = 'terminated', termination_source = 'user' "
-                "WHERE id = %s",
-                (agent_id,),
-            )
             conn.commit()
             return int(row[0])
     finally:
@@ -223,19 +218,18 @@ def test_a_system_session_may_outlive_the_user_cap_but_not_the_absolute_cap(
         live_shell.renew(session_id, 24 * 3600.0 + 1)
 
 
-def test_a_terminated_agent_cannot_create_a_late_shell(
+def test_a_missing_agent_cannot_create_a_shell(
     live_shell: ShellSessions, live_host: SessionHost, database: Database, tmp_path: Path
 ) -> None:
-    with database.connect() as conn, conn.cursor() as cur:
-        cur.execute(
-            "UPDATE agents_meta SET status = 'terminated' WHERE id = %s", (live_shell.agent_id,)
-        )
-        conn.commit()
+    missing = ShellSessions(
+        backend=live_shell.backend,
+        database=database,
+        agent_id=999_999_999,
+    )
+    with pytest.raises(RuntimeError, match="is missing"):
+        missing.create("late", cwd=tmp_path, ttl=120.0, host=live_host)
 
-    with pytest.raises(RuntimeError, match="missing or terminated"):
-        live_shell.create("late", cwd=tmp_path, ttl=120.0, host=live_host)
-
-    assert live_shell.list() == {}
+    assert missing.list() == {}
 
 
 # meiva:note

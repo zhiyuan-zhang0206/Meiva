@@ -356,7 +356,7 @@ class TestTurnLoop:
         teardown and the host exited). A non-runnable wake skips admission but
         is still a fresh task and must reset the clock.
         """
-        host, _, _ = wired({11: Row(status="terminated")})
+        host, _, _ = wired({11: Row(machine="some-other-box")})
         host.turn_progress._marks[11] = [time.monotonic() - 99999.0]
         await asyncio.wait_for(host.run_turn(11), TURN_TIMEOUT_S)
         age = host.turn_progress.age_s(11)
@@ -507,8 +507,8 @@ class TestRunnability:
         assert host.stats.wakes_skipped == 1
         assert host.stats.turns_started == 0
 
-    async def test_a_legacy_terminated_agents_wake_is_admitted(self, wired: Build) -> None:
-        host, graph, stored = wired({1: Row(status="terminated", pending_chat="Start work")})
+    async def test_an_idling_agents_wake_is_admitted(self, wired: Build) -> None:
+        host, graph, stored = wired({1: Row(status="idling", pending_chat="Start work")})
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
         assert len(graph.observations) == 1
         assert stored.status(1) == "idling"

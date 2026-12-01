@@ -186,12 +186,12 @@ def test_post_message_404_when_agent_missing(db_conn: psycopg.Connection) -> Non
     assert _pending_rows(db_conn, 9999) == []
 
 
-def test_post_message_terminated_agent_allows_insert(
+def test_post_message_hidden_idling_agent_allows_insert(
     db_conn: psycopg.Connection, *, machine_identity: MachineIdentityReader
 ) -> None:
-    tid = _seed_agent(db_conn, status="terminated", local_machine=machine_identity)
+    tid = _seed_agent(db_conn, status="idling", local_machine=machine_identity)
     db_conn.execute(
-        "UPDATE agents_meta SET runtime_generation = gen_random_uuid(), "
+        "UPDATE agents_meta SET display_to_user = FALSE, runtime_generation = gen_random_uuid(), "
         "runtime_owner = gen_random_uuid() WHERE id = %s",
         (tid,),
     )

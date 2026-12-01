@@ -183,45 +183,6 @@ class TestSpawnStamping:
             )
 
 
-class TestReplayOnWake:
-    """Legacy normalization preserves the immutable birth configuration."""
-
-    def test_a_legacy_agent_replays_the_same_stamp(
-        self,
-        redis_url: str,
-        db_conn: psycopg.Connection,
-        *,
-        config_authority: ConfigAuthority,
-        model_catalog: ModelCatalog,
-        database_gate: ProcessDbGate,
-        machine_identity: MachineIdentityReader,
-    ) -> None:
-        from base.agents.incarnation.visibility import normalize_legacy_status
-
-        agent_id = _spawn_agent(
-            spawner="test",
-            config_authority=config_authority,
-            model_catalog=model_catalog,
-            database_gate=database_gate,
-            local_machine=machine_identity,
-        )
-        stamp = _birth_config(db_conn, agent_id)
-        with db_conn.cursor() as cur:
-            cur.execute(
-                "UPDATE agents_meta SET status = 'terminated', termination_source = 'exit', "
-                "runtime_generation=gen_random_uuid(), "
-                "runtime_owner=gen_random_uuid() "
-                "WHERE id = %s",
-                (agent_id,),
-            )
-        db_conn.commit()
-        normalize_legacy_status(db_conn, agent_id)
-        assert db_conn.execute(
-            "SELECT status FROM agents_meta WHERE id = %s", (agent_id,)
-        ).fetchone() == ("idling",)
-        assert _birth_config(db_conn, agent_id) == stamp
-
-
 class TestForkInheritance:
     def test_a_fork_inherits_the_parents_stamp(
         self,

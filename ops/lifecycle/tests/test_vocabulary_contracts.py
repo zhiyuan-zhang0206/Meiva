@@ -13,8 +13,9 @@ def test_restart_result_reuses_the_operation_enum() -> None:
         RestartAgentResponse.model_validate({"status": "unrecognized"})
 
 
-def test_legacy_status_decodes_as_idling() -> None:
+def test_agent_status_accepts_only_running_and_idling() -> None:
     assert {status.value for status in AgentStatus} == {"running", "idling"}
-    assert AgentStatus("terminated") is AgentStatus.IDLING
+    with pytest.raises(ValueError):
+        AgentStatus("terminated")
     with pytest.raises(ValueError):
         AgentStatus("unrecognized")

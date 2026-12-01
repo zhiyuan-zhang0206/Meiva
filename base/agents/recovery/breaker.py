@@ -16,7 +16,10 @@ from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
-from base.agents.incarnation.lifecycle_commands import after_external_terminate
+from base.agents.incarnation.lifecycle_commands import (
+    COMPLETED_TERMINATE,
+    after_external_terminate,
+)
 from base.agents.incarnation.write_lease import runtime_write_is_current
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.harness_input_key import HANDBACK_COUNT_FIELD
@@ -70,6 +73,17 @@ _HOLD_PRE_HALT_INBOUNDS: LiteralString = (
 # in sync with HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS (asserted by
 # tests/components/base/test_recovery_breaker.py).
 RECOVERY_BREAKER_CLEAR: LiteralString = "permanent_reject_streak < 1"
+
+ACTIVE_RECOVERY_HALT: LiteralString = (
+    f"NOT ({RECOVERY_BREAKER_CLEAR}) "  # noqa: S608
+    "AND agents_meta.recovery_halted_at IS NOT NULL "
+    "AND NOT EXISTS ("
+    "SELECT 1 FROM inbound_messages t "
+    "WHERE t.agent_id = agents_meta.id "
+    f"AND {COMPLETED_TERMINATE} "
+    "AND COALESCE(t.claimed_at, t.created_at) >= agents_meta.recovery_halted_at"
+    ")"
+)
 
 
 @dataclass(frozen=True)

@@ -104,7 +104,7 @@ def cmd_cluster_mark_staging(name: str, *, is_staging: bool, access: GatewayAcce
 class _PauseAnswer(BaseModel):
     paused_at: str
     pause_reason: str | None = None
-    terminated_agents: int
+    interrupted_agents: int
     force_marked_agents: int
 
 
@@ -137,7 +137,7 @@ def cmd_cluster_pause(name: str, *, reason: str | None, access: GatewayAccess) -
     reply = PauseReply(
         paused_at=body.paused_at,
         pause_reason=body.pause_reason or "",
-        terminated_agents=body.terminated_agents,
+        interrupted_agents=body.interrupted_agents,
         force_marked_agents=body.force_marked_agents,
     )
     for line in pause_lines(name, reply):

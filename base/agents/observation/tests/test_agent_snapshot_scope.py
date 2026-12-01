@@ -16,13 +16,21 @@ from base.host.env.agent_slices import ModelOverrides
 from base.lm.catalog import ModelCatalog
 
 
-def seed(conn: psycopg.Connection, rows: list[tuple[int, str, str]]) -> None:
+def seed(
+    conn: psycopg.Connection,
+    rows: list[tuple[int, str, str] | tuple[int, str, str, bool]],
+) -> None:
+    normalized = [(r[0], r[1], r[2], r[3] if len(r) == 4 else True) for r in rows]
     with conn.cursor() as cur:
         cur.executemany(
             "INSERT INTO agents (id, label) VALUES (%s, %s)",
-            [(r[0], f"Agent {r[0]}") for r in rows],
+            [(r[0], f"Agent {r[0]}") for r in normalized],
         )
-        cur.executemany("INSERT INTO agents_meta (id, spawner, status) VALUES (%s, %s, %s)", rows)
+        cur.executemany(
+            "INSERT INTO agents_meta (id, spawner, status, display_to_user) "
+            "VALUES (%s, %s, %s, %s)",
+            normalized,
+        )
     conn.commit()
 
 
@@ -33,10 +41,10 @@ def test_live_roster_preserves_ancestor_closure_without_history_growth(
     seed(
         db_conn,
         [
-            (1, "user", "idling"),
-            (2, "agent:1", "terminated"),
-            (3, "agent:2", "running"),
-            (4, "agent:2", "idling"),
+            (1, "user", "idling", True),
+            (2, "agent:1", "idling", False),
+            (3, "agent:2", "running", True),
+            (4, "agent:2", "idling", True),
         ],
     )
     before = select_roster(db_conn, catalog=model_catalog, default_model=settings.lm.llm_model)
@@ -44,7 +52,7 @@ def test_live_roster_preserves_ancestor_closure_without_history_growth(
     assert [a.model_dump() for a in before.ancestors] == [
         {"agent_id": 2, "spawner": "agent:1", "fork_source_agent_id": None}
     ]
-    seed(db_conn, [(i, "user", "terminated") for i in range(100, 10_100)])
+    seed(db_conn, [(i, "user", "idling", False) for i in range(100, 10_100)])
     after = select_roster(db_conn, catalog=model_catalog, default_model=settings.lm.llm_model)
     before_payload = before.model_dump(mode="json")
     after_payload = after.model_dump(mode="json")
@@ -61,10 +69,10 @@ def test_ancestor_closure_follows_fork_source_and_deduplicates_cycles(
     seed(
         db_conn,
         [
-            (1, "agent:2", "terminated"),
-            (2, "agent:1", "terminated"),
-            (3, "user", "running"),
-            (4, "user", "idling"),
+            (1, "agent:2", "idling", False),
+            (2, "agent:1", "idling", False),
+            (3, "user", "running", True),
+            (4, "user", "idling", True),
         ],
     )
     with db_conn.cursor() as cur:
@@ -76,17 +84,17 @@ def test_ancestor_closure_follows_fork_source_and_deduplicates_cycles(
     assert all(a.fork_source_agent_id == 1 for a in roster.agents)
 
 
-def test_expanded_visibility_keeps_legacy_and_hidden_rows_addressable(
+def test_expanded_visibility_keeps_hidden_rows_addressable(
     model_catalog: ModelCatalog, db_conn: psycopg.Connection
 ) -> None:
     seed(
         db_conn,
-        [(1, "user", "terminated"), (2, "agent:1", "running"), (3, "user", "idling")],
+        [
+            (1, "user", "idling", False),
+            (2, "agent:1", "running", True),
+            (3, "user", "idling", False),
+        ],
     )
-    _ = db_conn.execute(
-        "ALTER TABLE agents_meta ADD COLUMN display_to_user BOOLEAN NOT NULL DEFAULT TRUE"
-    )
-    _ = db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = 3")
 
     roster = select_roster(db_conn, catalog=model_catalog, default_model=settings.lm.llm_model)
     assert [card.agent_id for card in roster.agents] == [2]
@@ -111,7 +119,7 @@ def test_expanded_visibility_keeps_legacy_and_hidden_rows_addressable(
 def test_directory_is_bounded_searchable_and_cursor_ordered(
     model_catalog: ModelCatalog, db_conn: psycopg.Connection
 ) -> None:
-    seed(db_conn, [(i, "user", "terminated") for i in range(1, 8)])
+    seed(db_conn, [(i, "user", "idling", False) for i in range(1, 8)])
     first = list_directory(
         db_conn,
         display_to_user=False,
@@ -258,8 +266,8 @@ def test_directory_rejects_invalid_cursor(
 def test_roster_attention_skips_resolved_and_unrelated_questions(
     db_conn: psycopg.Connection,
 ) -> None:
-    seed(db_conn, [(90001, "user", "idling")])
-    seed(db_conn, [(i, "user", "terminated") for i in range(90002, 90102)])
+    seed(db_conn, [(90001, "user", "idling", True)])
+    seed(db_conn, [(i, "user", "idling", False) for i in range(90002, 90102)])
     with db_conn.cursor() as cur:
         cur.execute("""
             INSERT INTO agent_questions (agent_id,title,question,resolved_at,resolution)

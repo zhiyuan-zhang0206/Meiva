@@ -220,7 +220,7 @@ def seed_codex_agent(cluster: TwoRunnerCluster, conn: psycopg.Connection) -> int
                 )
             ],
         )
-    agent_id = seed_transfer_agent(conn, status="terminated", harness="codex")
+    agent_id = seed_transfer_agent(conn, status="idling", harness="codex")
     _ = conn.execute(
         "UPDATE agents_meta SET birth_config = jsonb_build_object('llm_model', %s::text, "
         "%s::text, %s::integer) WHERE id = %s",
@@ -530,7 +530,7 @@ def test_claim_blocks_move_until_the_authorized_local_action_releases(
     two_runners: TwoRunnerCluster, db_conn: psycopg.Connection
 ) -> None:
     cluster = two_runners
-    agent_id = seed_transfer_agent(db_conn, status="terminated")
+    agent_id = seed_transfer_agent(db_conn, status="idling")
     first = request_transfer(cluster, agent_id, target=cluster.runner_b.name, key="transfer-one")
     assert first.transfer_id is not None
     pool = cluster.client.app.state.db_pool
@@ -630,7 +630,7 @@ def test_aborted_cutover_retires_only_its_staging_on_repeated_abort(
     config_authority: ConfigAuthority,
 ) -> None:
     cluster = two_runners
-    agent_id = seed_transfer_agent(db_conn, status="terminated", with_settled_incarnation=False)
+    agent_id = seed_transfer_agent(db_conn, status="idling", with_settled_incarnation=False)
     transfer_id = "99" * 16
     pool = cluster.client.app.state.db_pool
     source = paths.workspace_path(cluster.home_a, agent_id) / "source.txt"
@@ -685,7 +685,7 @@ def test_compatible_gateway_leaves_transfer_disabled_on_the_baseline_schema(
     db_conn: psycopg.Connection,
 ) -> None:
     assert db_conn.execute("SELECT to_regclass('runtime_transfer_results')").fetchone() == (None,)
-    agent_id = seed_transfer_agent(db_conn, status="terminated")
+    agent_id = seed_transfer_agent(db_conn, status="idling")
     with gateway_test_client(config=gateway_test_config(upload_recovery_enabled=False)) as client:
         response = client.post(
             f"/api/agents/{agent_id}/transfer",
@@ -695,14 +695,14 @@ def test_compatible_gateway_leaves_transfer_disabled_on_the_baseline_schema(
     assert "runtime-transfer-fence schema marker" in response.json()["detail"]
     assert db_conn.execute(
         "SELECT machine, status FROM agents_meta WHERE id = %s", (agent_id,)
-    ).fetchone() == ("runner-a", "terminated")
+    ).fetchone() == ("runner-a", "idling")
 
 
 def test_scheduled_transfer_replay_reads_receipt_before_running_precheck(
     two_runners: TwoRunnerCluster, db_conn: psycopg.Connection
 ) -> None:
     cluster = two_runners
-    agent_id = seed_transfer_agent(db_conn, status="terminated")
+    agent_id = seed_transfer_agent(db_conn, status="idling")
     url = f"/api/agents/{agent_id}/transfer/scheduled-attempt"
     body = {"source": "user", "to_machine": cluster.runner_b.name, "operation_key": "scheduled"}
     first = cluster.client.post(url, json=body)

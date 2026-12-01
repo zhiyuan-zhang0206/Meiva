@@ -17,9 +17,7 @@ _TTL_QUERY_ATTEMPTS = 3
 
 def _allocated_session_id(row: tuple[int, ...] | None, agent_id: int) -> int:
     if row is None:
-        raise RuntimeError(
-            f"agent {agent_id} is missing or terminated — cannot allocate session_index"
-        )
+        raise RuntimeError(f"agent {agent_id} is missing — cannot allocate session_index")
     return int(row[0]) - 1
 
 
@@ -46,7 +44,7 @@ def next_session_index(database: DatabaseHandle, agent_id: int) -> int:
             cur.execute("SET TRANSACTION READ WRITE")
             cur.execute(
                 "UPDATE agents_meta SET session_index = session_index + 1 "
-                "WHERE id = %s AND status <> 'terminated' RETURNING session_index",
+                "WHERE id = %s RETURNING session_index",
                 (agent_id,),
             )
             row = cur.fetchone()
@@ -82,7 +80,7 @@ def create_ttl_fenced[T](
                 cur.execute("SET TRANSACTION READ WRITE")
                 cur.execute(
                     "UPDATE agents_meta SET session_index = session_index + 1 "
-                    "WHERE id = %s AND status <> 'terminated' RETURNING session_index",
+                    "WHERE id = %s RETURNING session_index",
                     (agent_id,),
                 )
                 row = cur.fetchone()

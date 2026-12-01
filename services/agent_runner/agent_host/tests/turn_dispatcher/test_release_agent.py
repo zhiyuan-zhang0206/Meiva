@@ -26,9 +26,6 @@ def _seed(db_conn: psycopg.Connection) -> tuple[int, int]:
     existing_chat = insert(db_conn, target)
     _ = db_conn.execute("UPDATE agents_meta SET session_index = 1 WHERE id = %s", (target,))
     _ = db_conn.execute(
-        "ALTER TABLE agents_meta ADD COLUMN display_to_user BOOLEAN NOT NULL DEFAULT TRUE"
-    )
-    _ = db_conn.execute(
         "INSERT INTO schedules (name, script, command, machine, owner_agent_id, "
         "trigger_kind, interval_seconds, on_owner_terminate) "
         "VALUES ('cancel', '', 'pass', 'claim-test', %s, 'every', 60, 'cancel'), "
@@ -144,23 +141,17 @@ async def test_release_drains_turn_and_reclaims_resources_without_terminating(
     finally:
         await stop_health_server(server)
         await scheduler.aclose()
-        db_conn.rollback()
-        _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN display_to_user")
-        db_conn.commit()
 
 
 @pytest.mark.usefixtures("pty_service")
-@pytest.mark.parametrize("status", ["idling", "terminated"])
-async def test_release_settles_claimed_inbox_before_visibility_expansion(
+async def test_release_settles_claimed_inbox_and_hides_idling_agent(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     event_bus: EventBus,
     unit_home: Path,
-    status: str,
 ) -> None:
     target = agent_row(db_conn)
     existing_chat = insert(db_conn, target)
-    _ = db_conn.execute("UPDATE agents_meta SET status = %s WHERE id = %s", (status, target))
     _ = db_conn.execute(
         "UPDATE inbound_messages SET status = 'claimed', claimed_at = now(), "
         "payload = jsonb_build_object('retained', 'original'::text) WHERE id = %s",
@@ -178,10 +169,10 @@ async def test_release_settles_claimed_inbox_before_visibility_expansion(
     )
 
     assert answer.status == "idling"
-    assert answer.visibility_supported is False
+    assert answer.visibility_supported is True
     assert db_conn.execute(
-        "SELECT status FROM agents_meta WHERE id = %s", (target,)
-    ).fetchone() == ("idling",)
+        "SELECT status, display_to_user FROM agents_meta WHERE id = %s", (target,)
+    ).fetchone() == ("idling", False)
     assert db_conn.execute(
         "SELECT content, status, claimed_at IS NOT NULL, payload FROM inbound_messages WHERE id = %s",
         (existing_chat,),

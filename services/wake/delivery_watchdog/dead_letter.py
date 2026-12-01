@@ -19,7 +19,7 @@ def dead_letter_stale_claimed(
             "FROM agents_meta am "
             "WHERE m.agent_id = am.id "
             "  AND m.status = 'claimed' AND m.kind IN ('chat', 'system_note', 'heartbeat') "
-            "  AND am.status IN ('idling', 'terminated') "
+            "  AND am.status = 'idling' "
             "  AND m.claimed_at < now() - make_interval(secs => %s)",
             (threshold_s,),
         )

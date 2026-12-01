@@ -81,11 +81,11 @@ class TestList:
     ) -> None:
         with gateway_test_client() as client:
             live_id = spawn_via_http(client, {}).json()["id"]
-            terminated_id = spawn_via_http(client, {}).json()["id"]
+            hidden_id = spawn_via_http(client, {}).json()["id"]
             with db_conn.cursor() as cur:
                 cur.execute(
-                    "UPDATE agents_meta SET status = 'terminated' WHERE id = %s",
-                    (terminated_id,),
+                    "UPDATE agents_meta SET display_to_user = FALSE WHERE id = %s",
+                    (hidden_id,),
                 )
             db_conn.commit()
 
@@ -96,10 +96,10 @@ class TestList:
             hidden_rows = client.get("/api/agents", params={"display_to_user": "false"}).json()[
                 "agents"
             ]
-        assert {row["agent_id"] for row in rows} == {live_id, terminated_id}
+        assert {row["agent_id"] for row in rows} == {live_id, hidden_id}
         assert {row["status"] for row in rows} == {"idling"}
         assert [row["agent_id"] for row in visible_rows] == [live_id]
-        assert [row["agent_id"] for row in hidden_rows] == [terminated_id]
+        assert [row["agent_id"] for row in hidden_rows] == [hidden_id]
         assert hidden_rows[0]["status"] == "idling"
 
     def test_get_agents_rejects_invalid_visibility(self) -> None:

@@ -154,28 +154,3 @@ async def test_a_second_request_while_one_waits_is_refused_and_names_the_first(
         )
 
     assert len(_commands(db_conn, lifecycle_agent_id)) == 1
-
-
-async def test_a_legacy_terminated_agent_can_queue_a_restart(
-    lifecycle_agent_id: int,
-    db_conn: psycopg.Connection,
-    db_pool: ConnectionPool,
-    database: Database,
-    event_bus: EventBus,
-    model_catalog: ModelCatalog,
-) -> None:
-    _set(db_conn, lifecycle_agent_id, status="terminated", harness="codex")
-
-    result = await _restart(
-        lifecycle_agent_id,
-        {"message": "resume"},
-        database=database,
-        event_bus=event_bus,
-        db_pool=db_pool,
-        model_catalog=model_catalog,
-    )
-
-    assert result == "enqueued"
-    assert _meta(db_conn, lifecycle_agent_id)[:2] == ("idling", "codex")
-    [(kind, source, content, state, _payload)] = _commands(db_conn, lifecycle_agent_id)
-    assert (kind, source, content, state) == ("restart", "self", "resume", "pending")

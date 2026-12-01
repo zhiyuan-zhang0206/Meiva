@@ -101,83 +101,61 @@ def test_directory_and_inspector_batch_workers_across_visibility(
     parent, running, shelled, idle, relay, leaf, visible, ended = [
         _agent(db_conn, Harness.MEIVA) for _ in range(8)
     ]
-    try:
-        _ = db_conn.execute(
-            "ALTER TABLE agents_meta ADD COLUMN display_to_user BOOLEAN NOT NULL DEFAULT TRUE"
+    _ = db_conn.execute(
+        "UPDATE agents_meta SET spawner = %s WHERE id = ANY(%s)",
+        (f"agent:{parent}", [running, shelled, idle, relay, visible, ended]),
+    )
+    _ = db_conn.execute(
+        "UPDATE agents_meta SET spawner = %s WHERE id = %s", (f"agent:{relay}", leaf)
+    )
+    _ = db_conn.execute(
+        "UPDATE agents_meta SET display_to_user = FALSE WHERE id = ANY(%s)",
+        ([running, shelled, idle, relay, leaf, ended],),
+    )
+    _ = db_conn.execute(
+        "UPDATE agents_meta SET status = 'running' WHERE id = ANY(%s)",
+        ([running, leaf, visible],),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO schedules (name, script, command, machine, owner_agent_id, "
+        "trigger_kind, interval_seconds, enabled) "
+        "VALUES ('enabled', '', 'pass', 'runner-a', %s, 'every', 60, TRUE), "
+        "('disabled', '', 'pass', 'runner-a', %s, 'every', 60, FALSE)",
+        (parent, parent),
+    )
+    db_conn.commit()
+    assert write_shell_counts_sync(event_bus, "runner-a", {parent: 1, shelled: 2})
+    with (
+        runner_ops(
+            db_conn,
+            "runner-a",
+            {"shell_probe": completed({"shells": []})},
+        ) as runner,
+        gateway_test_client() as client,
+    ):
+        page = client.get("/api/agents", params={"limit": 1, "query": f"#{parent}"})
+        assert page.status_code == 200, page.text
+        assert runner.calls_of("shell_counts") == []
+        (card,) = page.json()["agents"]
+        assert (
+            card["active_schedules_count"],
+            card["active_shells_count"],
+            card["active_workers_count"],
+        ) == (1, 1, 4)
+        roster = client.get("/api/agents/roster")
+        assert roster.status_code == 200, roster.text
+        assert {row["agent_id"]: row for row in roster.json()["agents"]}[parent][
+            "active_workers_count"
+        ] == 4
+        _assert_inspector_workers(
+            client,
+            parent,
+            active={running, shelled, relay, visible},
+            shelled=shelled,
+            relay=relay,
         )
-        _ = db_conn.execute(
-            "UPDATE agents_meta SET spawner = %s WHERE id = ANY(%s)",
-            (f"agent:{parent}", [running, shelled, idle, relay, visible, ended]),
-        )
-        _ = db_conn.execute(
-            "UPDATE agents_meta SET spawner = %s WHERE id = %s", (f"agent:{relay}", leaf)
-        )
-        _ = db_conn.execute(
-            "UPDATE agents_meta SET display_to_user = FALSE WHERE id = ANY(%s)",
-            ([running, shelled, idle, relay, leaf, ended],),
-        )
-        _ = db_conn.execute(
-            "UPDATE agents_meta SET status = 'running' WHERE id = ANY(%s)",
-            ([running, leaf, visible],),
-        )
-        _ = db_conn.execute("UPDATE agents_meta SET status = 'terminated' WHERE id = %s", (ended,))
-        _ = db_conn.execute(
-            "INSERT INTO schedules (name, script, command, machine, owner_agent_id, "
-            "trigger_kind, interval_seconds, enabled) "
-            "VALUES ('enabled', '', 'pass', 'runner-a', %s, 'every', 60, TRUE), "
-            "('disabled', '', 'pass', 'runner-a', %s, 'every', 60, FALSE)",
-            (parent, parent),
-        )
-        db_conn.commit()
-        assert write_shell_counts_sync(event_bus, "runner-a", {parent: 1, shelled: 2})
-        with (
-            runner_ops(
-                db_conn,
-                "runner-a",
-                {"shell_probe": completed({"shells": []})},
-            ) as runner,
-            gateway_test_client() as client,
-        ):
-            page = client.get("/api/agents", params={"limit": 1, "query": f"#{parent}"})
-            assert page.status_code == 200, page.text
-            assert runner.calls_of("shell_counts") == []
-            (card,) = page.json()["agents"]
-            assert (
-                card["active_schedules_count"],
-                card["active_shells_count"],
-                card["active_workers_count"],
-            ) == (1, 1, 4)
-            roster = client.get("/api/agents/roster")
-            assert roster.status_code == 200, roster.text
-            assert {row["agent_id"]: row for row in roster.json()["agents"]}[parent][
-                "active_workers_count"
-            ] == 4
-            _assert_inspector_workers(
-                client,
-                parent,
-                active={running, shelled, relay, visible},
-                shelled=shelled,
-                relay=relay,
-            )
-            assert runner.calls_of("shell_counts") == []
-            assert runner.payloads("shell_probe") == [{"agent_id": parent}]
-
-            _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN display_to_user")
-            db_conn.commit()
-            old = client.get("/api/agents", params={"query": f"#{parent}"}).json()["agents"][0]
-            assert old["active_workers_count"] == 4
-            assert old["active_schedules_count"] == old["active_shells_count"] == 1
-            _assert_inspector_workers(
-                client,
-                parent,
-                active={running, shelled, relay, visible},
-                shelled=shelled,
-                relay=relay,
-            )
-    finally:
-        db_conn.rollback()
-        _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN IF EXISTS display_to_user")
-        db_conn.commit()
+        assert runner.calls_of("shell_counts") == []
+        assert runner.payloads("shell_probe") == [{"agent_id": parent}]
 
 
 def test_roster_and_directory_skip_rpc_fanout_when_runners_are_slow_or_offline(
@@ -235,8 +213,6 @@ def test_visibility_patch_broadcasts_changes_and_rejects_coercion(
     target = _agent(db_conn, Harness.MEIVA)
     path = f"/api/agents/{target}/visibility"
     with gateway_test_client() as client:
-        old = client.patch(path, json={"display_to_user": False})
-        assert old.json() == {"display_to_user": True, "supported": False}
         assert client.patch(path, json={"display_to_user": "false"}).status_code == 422
         assert client.patch(path, json={"display_to_user": 1}).status_code == 422
         assert (
@@ -245,26 +221,17 @@ def test_visibility_patch_broadcasts_changes_and_rejects_coercion(
             ).status_code
             == 404
         )
-
-        try:
-            _ = db_conn.execute(
-                "ALTER TABLE agents_meta ADD COLUMN display_to_user BOOLEAN NOT NULL DEFAULT TRUE"
-            )
-            db_conn.commit()
-            with recorded_events(event_bus) as received:
-                for visible in (False, False, True):
-                    response = client.patch(path, json={"display_to_user": visible})
-                    assert response.json() == {"display_to_user": visible, "supported": True}
-                    assert db_conn.execute(
-                        "SELECT display_to_user FROM agents_meta WHERE id = %s", (target,)
-                    ).fetchone() == (visible,)
-            assert [
-                event["agent_id"] for event in received if event["role"] == "agent_updated"
-            ] == [target, target]
-        finally:
-            db_conn.rollback()
-            _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN IF EXISTS display_to_user")
-            db_conn.commit()
+        with recorded_events(event_bus) as received:
+            for visible in (False, False, True):
+                response = client.patch(path, json={"display_to_user": visible})
+                assert response.json() == {"display_to_user": visible, "supported": True}
+                assert db_conn.execute(
+                    "SELECT display_to_user FROM agents_meta WHERE id = %s", (target,)
+                ).fetchone() == (visible,)
+        assert [event["agent_id"] for event in received if event["role"] == "agent_updated"] == [
+            target,
+            target,
+        ]
 
 
 def test_release_routes_to_the_home_runner(db_conn: psycopg.Connection) -> None:

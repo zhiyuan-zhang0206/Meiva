@@ -40,7 +40,7 @@ def staging_line(name: str, *, is_staging: bool) -> str:
 class PauseReply:
     paused_at: str
     pause_reason: str
-    terminated_agents: int
+    interrupted_agents: int
     force_marked_agents: int
 
 
@@ -48,7 +48,7 @@ def pause_lines(name: str, reply: PauseReply) -> tuple[str, ...]:
     reason = f" — {reply.pause_reason}" if reply.pause_reason else ""
     return (
         f"{name}: PAUSED (since {reply.paused_at[:19]}){reason}",
-        f"  turns interrupted on the paused runner: {reply.terminated_agents}; "
+        f"  turns interrupted on the paused runner: {reply.interrupted_agents}; "
         f"turns fenced in the database (runner unreachable): {reply.force_marked_agents}",
         "  hidden from roster/probe/fan-out/spawn until resumed: "
         f"`meiva cluster resume {name}` (run on the gateway host)",

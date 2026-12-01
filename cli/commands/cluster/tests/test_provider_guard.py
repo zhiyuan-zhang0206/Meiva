@@ -75,14 +75,10 @@ def _quota_halt(
 ) -> int:
     agent_id = live_agent(conn, status=status)
     conn.execute(
-        "UPDATE agents_meta SET permanent_reject_streak = %s, last_permanent_reject_reason = %s "
+        "UPDATE agents_meta SET permanent_reject_streak = %s, last_permanent_reject_reason = %s, "
+        "recovery_halted_at = now() - make_interval(secs => %s) "
         "WHERE id = %s",
-        (streak, reason, agent_id),
-    )
-    conn.execute(
-        "UPDATE agents_meta SET status_changed_at = now() - make_interval(secs => %s) "
-        "WHERE id = %s",
-        (hours_ago * 3600.0, agent_id),
+        (streak, reason, hours_ago * 3600.0, agent_id),
     )
     conn.commit()
     return agent_id
@@ -94,8 +90,9 @@ def _halt(
     agent_id = live_agent(conn, status=status)
     conn.execute(
         "UPDATE agents_meta SET permanent_reject_streak = %s, "
-        "last_turn_fatal_at = now() - make_interval(secs => %s) WHERE id = %s",
-        (streak, hours_ago * 3600.0, agent_id),
+        "last_turn_fatal_at = now() - make_interval(secs => %s), "
+        "recovery_halted_at = now() - make_interval(secs => %s) WHERE id = %s",
+        (streak, hours_ago * 3600.0, hours_ago * 3600.0, agent_id),
     )
     conn.commit()
     return agent_id
@@ -194,24 +191,36 @@ def test_agents_halted_by_a_stalled_harness_turn_are_counted_apart(
     assert halted_agents(48.0, database_factory=operator_database) == HaltedAgents(1, 1, 2)
 
 
-def test_legacy_idling_and_running_agents_are_counted(
+def test_idling_and_running_halts_exclude_legacy_b6_and_post_halt_terminates(
     db_conn: psycopg.Connection, operator_database: Callable[[], Database]
 ) -> None:
     streak = HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS
-    _halt(db_conn, streak=streak, hours_ago=1, status="terminated")
-    _quota_halt(db_conn, streak=streak, hours_ago=1, status="terminated")
-    _quota_halt(
-        db_conn,
-        streak=streak,
-        hours_ago=1,
-        reason=HALT_REASON_TURN_STALLED,
-        status="terminated",
+    legacy_quota = live_agent(db_conn, status="idling")
+    legacy_stalled = live_agent(db_conn, status="idling")
+    db_conn.execute(
+        "UPDATE agents_meta SET permanent_reject_streak = %s, last_permanent_reject_reason = %s, "
+        "display_to_user = FALSE, recovery_halted_at = NULL, status_changed_at = now() WHERE id = %s",
+        (streak, HALT_REASON_QUOTA_EXHAUSTED, legacy_quota),
     )
-    assert halted_agents(24.0, database_factory=operator_database) == HaltedAgents(1, 1, 1)
+    db_conn.execute(
+        "UPDATE agents_meta SET permanent_reject_streak = %s, last_permanent_reject_reason = %s, "
+        "display_to_user = FALSE, recovery_halted_at = NULL, status_changed_at = now() WHERE id = %s",
+        (streak, HALT_REASON_TURN_STALLED, legacy_stalled),
+    )
+    retired = _quota_halt(db_conn, streak=streak, hours_ago=2)
+    fresh = _quota_halt(db_conn, streak=streak, hours_ago=1)
+    db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id, content, kind, source, status, created_at, claimed_at) "
+        "VALUES "
+        "(%s, 'bye', 'terminate', 'user', 'done', now() - interval '90 minutes', now() - interval '90 minutes'), "
+        "(%s, 'old bye', 'terminate', 'user', 'done', now() - interval '3 hours', now() - interval '3 hours')",
+        (retired, fresh),
+    )
+    db_conn.commit()
+    assert halted_agents(24.0, database_factory=operator_database) == HaltedAgents(0, 1, 0)
 
     _halt(db_conn, streak=streak, hours_ago=1, status="idling")
     _halt(db_conn, streak=streak, hours_ago=1, status="running")
-    _quota_halt(db_conn, streak=streak, hours_ago=1, status="idling")
     _quota_halt(
         db_conn,
         streak=streak,
@@ -220,7 +229,7 @@ def test_legacy_idling_and_running_agents_are_counted(
         status="running",
     )
 
-    assert halted_agents(24.0, database_factory=operator_database) == HaltedAgents(3, 2, 2)
+    assert halted_agents(24.0, database_factory=operator_database) == HaltedAgents(2, 1, 1)
 
 
 def test_a_database_that_cannot_be_queried_is_none_never_a_healthy_zero(

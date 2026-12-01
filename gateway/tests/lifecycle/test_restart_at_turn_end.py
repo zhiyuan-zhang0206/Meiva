@@ -282,7 +282,7 @@ def test_a_legacy_agent_can_queue_a_restart(
                 }
             },
         ).json()["id"]
-        _set_status(db_conn, agent_id, "terminated")
+        _set_status(db_conn, agent_id, "idling")
 
         accepted = client.post(f"/api/agents/{agent_id}/restart", json=_own(agent_id))
 
@@ -295,7 +295,7 @@ def test_a_legacy_agent_can_queue_a_restart(
     ).fetchone() == ("idling",)
 
 
-@pytest.mark.parametrize("status", ["running", "idling", "terminated"])
+@pytest.mark.parametrize("status", ["running", "idling"])
 def test_self_appointment_never_wakes_at_submission(
     _local_machine: MachineIdentityReader,
     gateway_local_runner: RunnerOps,
@@ -365,7 +365,7 @@ def test_appointment_requires_source_and_valid_config(
             assert answer.status_code == 422, answer.text
 
 
-@pytest.mark.parametrize("status", ["running", "idling", "terminated"])
+@pytest.mark.parametrize("status", ["running", "idling"])
 def test_peer_appointment_warns_only_a_running_target(
     _local_machine: MachineIdentityReader,
     gateway_local_runner: RunnerOps,

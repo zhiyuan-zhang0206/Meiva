@@ -93,7 +93,7 @@ def attention_counts(pool: ConnectionPool) -> AttentionCounts:
                 "(SELECT COUNT(*) FROM agent_questions q JOIN visible a ON a.id = q.agent_id "
                 "WHERE q.resolved_at IS NULL AND q.question IS NOT NULL) AS open_questions"
             ).format(
-                sql.SQL(agent_visibility_sql(conn)),
+                sql.SQL(agent_visibility_sql()),
                 present_sql("m", expanded=reference_schema(conn)),
             )
         )

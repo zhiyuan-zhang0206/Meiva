@@ -309,6 +309,8 @@ DROP TRIGGER agents_meta_clear_invalid_runtime_write_lease ON agents_meta;
 DROP FUNCTION clear_invalid_runtime_write_lease();
 ALTER TABLE agents_meta DROP COLUMN write_lease_id, DROP COLUMN runtime_activation_version;
 DELETE FROM schema_migrations WHERE name = '20261129T221343_runtime-write-lease';
+ALTER TABLE agents_meta DROP COLUMN display_to_user;
+DELETE FROM schema_migrations WHERE name = '20261130T043400_agent-display-to-user';
 SQL
 "${MEIVA_MIGRATION_SMOKE_PYTHON:-python}" scripts/ci/migration_smoke.py --compatible "$FULL_DB"
 echo "-> explicit forward apply on the compatible schema"

@@ -54,7 +54,6 @@ from base.agents.incarnation.restart_transition import (
     RestartTransition,
     restart_transition_of,
 )
-from base.agents.incarnation.visibility import set_visibility_async
 from base.agents.incarnation.write_lease import (
     LockedOwner,
     lease_schema_applied,
@@ -472,13 +471,11 @@ async def _admit_locked(
         conn, agent_id
     ):
         return None
-    if row.status == "terminated":
-        _ = await set_visibility_async(conn, agent_id, visible=False)
     claimed = await (
         await conn.execute(
             "UPDATE agents_meta m SET status='running', runtime_owner=%s, "
             "runtime_generation = CASE WHEN m.runtime_owner = %s "
-            "AND m.runtime_generation IS NOT NULL AND m.status <> 'terminated' "
+            "AND m.runtime_generation IS NOT NULL "
             "THEN m.runtime_generation ELSE gen_random_uuid() END, "
             "last_admission_at = clock_timestamp(), "
             "last_launch_failure_reason = NULL, last_launch_failure_at = NULL, "

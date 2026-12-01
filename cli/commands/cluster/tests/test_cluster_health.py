@@ -372,8 +372,8 @@ def test_a_low_provider_balance_and_halted_agents_both_report_in_the_same_run(
 ) -> None:
     halted = live_agent(cluster.conn)
     cluster.conn.execute(
-        "UPDATE agents_meta SET permanent_reject_streak = 2, last_turn_fatal_at = now() "
-        "WHERE id = %s",
+        "UPDATE agents_meta SET permanent_reject_streak = 2, last_turn_fatal_at = now(), "
+        "recovery_halted_at = now() WHERE id = %s",
         (halted,),
     )
     cluster.conn.commit()

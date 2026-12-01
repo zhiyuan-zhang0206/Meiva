@@ -333,7 +333,7 @@ def test_transfer_legacy_agent_without_workspace_queues_chat_on_target(
     two_runners: TwoRunnerCluster,
     db_conn: psycopg.Connection,
 ) -> None:
-    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="terminated")
+    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="idling")
 
     resp = two_runners.client.post(
         f"/api/agents/{agent_id}/transfer",
@@ -531,7 +531,7 @@ def test_transfer_refuses_an_over_budget_workspace_and_reports_both_axes(
     config_authority: ConfigAuthority,
 ) -> None:
     limits = workspace_transfer_limits_from_read_model(config_authority)
-    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="terminated")
+    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="idling")
     ws_a = paths.workspace_path(two_runners.home_a, agent_id)
     ws_a.mkdir(parents=True)
     for index in range(limits.max_files + 1):
@@ -563,7 +563,7 @@ def test_transfer_refuses_an_over_budget_workspace_and_reports_both_axes(
     assert meta_row == ("runner-a", "idling")
 
 
-@pytest.mark.parametrize("status", ["running", "idling", "terminated"])
+@pytest.mark.parametrize("status", ["running", "idling"])
 def test_self_transfer_appointment_has_no_submission_wake(
     two_runners: TwoRunnerCluster,
     db_conn: psycopg.Connection,
@@ -604,7 +604,7 @@ def test_self_transfer_appointment_has_no_submission_wake(
 def test_transfer_appointment_replays_original_schedule(
     two_runners: TwoRunnerCluster, db_conn: psycopg.Connection, relative: bool
 ) -> None:
-    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="terminated")
+    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="idling")
     at = "+60s" if relative else (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
     url = f"/api/agents/{agent_id}/transfer"
     body = {
@@ -640,7 +640,7 @@ def test_transfer_appointment_replays_original_schedule(
 def test_transfer_requires_a_caller_operation_key(
     two_runners: TwoRunnerCluster, db_conn: psycopg.Connection, at: str | None
 ) -> None:
-    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="terminated")
+    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="idling")
     response = two_runners.client.post(
         f"/api/agents/{agent_id}/transfer",
         params={"at": at} if at is not None else None,
@@ -650,7 +650,7 @@ def test_transfer_requires_a_caller_operation_key(
     assert "operation_key" in response.text
 
 
-@pytest.mark.parametrize("status", ["idling", "terminated"])
+@pytest.mark.parametrize("status", ["idling"])
 def test_scheduled_restart_fire_queues_target_restart(
     two_runners: TwoRunnerCluster,
     db_conn: psycopg.Connection,
@@ -731,7 +731,7 @@ def test_scheduled_native_restart_claim_during_validation_notifies_both_actors(
 def test_legacy_export_refuses_cutover_before_a_delayed_allocation(
     two_runners: TwoRunnerCluster, db_conn: psycopg.Connection
 ) -> None:
-    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="terminated")
+    agent_id = seed_transfer_agent(db_conn, machine="runner-a", status="idling")
     workspace = paths.workspace_path(two_runners.home_a, agent_id)
     workspace.mkdir(parents=True)
     counter, pidfile = workspace / "live-writes", workspace / "writer.pid"

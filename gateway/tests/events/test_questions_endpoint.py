@@ -328,7 +328,9 @@ def test_attention_counts_deduplicate_publications_and_follow_seen_and_answers(
     db_conn: psycopg.Connection,
 ) -> None:
     a = seed_agent(db_conn)
-    b = seed_agent(db_conn, "terminated")
+    b = seed_agent(db_conn, "idling")
+    db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = %s", (b,))
+    db_conn.commit()
     with gateway_test_client() as client:
         assert client.get("/api/attention/counts").json() == {
             "unread_agents": 0,
@@ -367,11 +369,11 @@ def test_attention_counts_deduplicate_publications_and_follow_seen_and_answers(
             "open_questions": 0,
         }
         # meiva:note
-        # Revival restores the archived unread publication without changing its cursor.
-        db_conn.execute("UPDATE agents_meta SET status='idling' WHERE id=%s", (b,))
+        # Unhiding restores the hidden unread publication without changing its cursor.
+        db_conn.execute("UPDATE agents_meta SET display_to_user = TRUE WHERE id = %s", (b,))
         db_conn.commit()
         assert client.get("/api/attention/counts").json()["unread_agents"] == 1
-        db_conn.execute("UPDATE agents_meta SET status='terminated' WHERE id=%s", (b,))
+        db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = %s", (b,))
         db_conn.commit()
         assert client.get("/api/attention/counts").json()["unread_agents"] == 0
 
@@ -418,45 +420,36 @@ def test_agent_contact_promotes_hidden_workers_and_counts_attention(
     db_conn: psycopg.Connection,
 ) -> None:
     asking, publishing = seed_agent(db_conn), seed_agent(db_conn)
-    db_conn.execute(
-        "ALTER TABLE agents_meta ADD COLUMN display_to_user BOOLEAN NOT NULL DEFAULT FALSE"
-    )
+    db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE")
     db_conn.commit()
-    try:
-        with gateway_test_client(fields={"user_delivery_mode": UserDeliveryMode.SDK}) as client:
-            assert client.get("/api/agents/roster").json()["agents"] == []
-            headers = {"Idempotency-Key": str(uuid4()), "Idempotency-Scope": "principal-v1"}
-            ask = client.post(
-                f"/api/agents/{asking}/asks",
-                json={"questions": [{"title": "Decision", "question": {"type": "text"}}]},
-                headers=headers,
-            )
-            assert ask.status_code == 201, ask.text
-            publication = client.post(
-                f"/api/agents/{publishing}/user-messages",
-                json={"content": "Result"},
-                headers=headers,
-            )
-            assert publication.status_code == 201, publication.text
+    with gateway_test_client(fields={"user_delivery_mode": UserDeliveryMode.SDK}) as client:
+        assert client.get("/api/agents/roster").json()["agents"] == []
+        headers = {"Idempotency-Key": str(uuid4()), "Idempotency-Scope": "principal-v1"}
+        ask = client.post(
+            f"/api/agents/{asking}/asks",
+            json={"questions": [{"title": "Decision", "question": {"type": "text"}}]},
+            headers=headers,
+        )
+        assert ask.status_code == 201, ask.text
+        publication = client.post(
+            f"/api/agents/{publishing}/user-messages",
+            json={"content": "Result"},
+            headers=headers,
+        )
+        assert publication.status_code == 201, publication.text
 
-            roster = {
-                row["agent_id"]: row for row in client.get("/api/agents/roster").json()["agents"]
-            }
-            assert set(roster) == {asking, publishing}
-            assert roster[asking]["has_pending_question"]
-            assert roster[publishing]["has_unread_user_messages"]
-            assert client.get("/api/attention/counts").json() == {
-                "unread_agents": 1,
-                "open_questions": 1,
-            }
+        roster = {row["agent_id"]: row for row in client.get("/api/agents/roster").json()["agents"]}
+        assert set(roster) == {asking, publishing}
+        assert roster[asking]["has_pending_question"]
+        assert roster[publishing]["has_unread_user_messages"]
+        assert client.get("/api/attention/counts").json() == {
+            "unread_agents": 1,
+            "open_questions": 1,
+        }
 
-            db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE")
-            db_conn.commit()
-            assert client.get("/api/attention/counts").json() == {
-                "unread_agents": 0,
-                "open_questions": 0,
-            }
-    finally:
-        db_conn.rollback()
-        db_conn.execute("ALTER TABLE agents_meta DROP COLUMN display_to_user")
+        db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE")
         db_conn.commit()
+        assert client.get("/api/attention/counts").json() == {
+            "unread_agents": 0,
+            "open_questions": 0,
+        }

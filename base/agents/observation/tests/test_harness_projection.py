@@ -42,9 +42,9 @@ def test_snapshot_reports_harness_exit_and_last_turn_fatal_reason(
         cur.execute("INSERT INTO agents (id) VALUES (42)")
         cur.execute(
             "INSERT INTO agents_meta "
-            "(id, status, harness, harness_exit_code, harness_exit_at, "
+            "(id, status, display_to_user, harness, harness_exit_code, harness_exit_at, "
             "last_turn_fatal_at, last_turn_fatal_reason) "
-            "VALUES (42, 'terminated', 'claude_code', 1, now(), now(), "
+            "VALUES (42, 'idling', FALSE, 'claude_code', 1, now(), now(), "
             "'FatalLLMStreamError: proxy connect refused')"
         )
     detail = select_one(db_conn, 42, catalog=None, default_model="deepseek-v4-flash")
