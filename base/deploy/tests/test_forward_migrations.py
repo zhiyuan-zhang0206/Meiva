@@ -40,6 +40,7 @@ from base.deploy.schema.tests.migration_support import (
 from base.deploy.tests.containers import free_port, native_test_system
 from base.deploy.tests.pgbouncer import SECRET, pgbouncer_in_front
 from base.host.exit_codes import CODE_BEHIND_MINIMUM_EXIT_CODE
+from base.host.net.resilience import retry_sleep
 
 _NAME = "20261130T120000_forward-test"
 _BODY = "CREATE TABLE public.forward_fixture (id integer);"
@@ -128,6 +129,9 @@ def _apply(
     authority: OwnerAuthority,
     *,
     pooler_clients: Callable[[], Iterable[tuple[str, str]]] = list,
+    max_unnamed_attempts: int = 5,
+    unnamed_retry_delay_s: float = 0.2,
+    sleep: Callable[[float], None] = retry_sleep,
 ) -> None:
     def prove_fleet(entry: ForwardMigration) -> tuple[int, int]:
         checked.append(entry)
@@ -143,6 +147,9 @@ def _apply(
         authority=authority,
         require_fleet=prove_fleet,
         pooler_clients=pooler_clients,
+        max_unnamed_attempts=max_unnamed_attempts,
+        unnamed_retry_delay_s=unnamed_retry_delay_s,
+        sleep=sleep,
     )
 
 
@@ -417,3 +424,89 @@ def test_forward_apply_refuses_unresolved_prepared_transactions(
         finally:
             _ = conn.execute("ROLLBACK PREPARED 'forward_fixture_prepared'")
         _apply(conn, tmp_path, _MARKER, [], authority)
+        _ = conn.execute("DROP TABLE IF EXISTS public.forward_fixture")
+
+
+def test_forward_apply_retries_transient_unnamed_writer_and_succeeds(
+    authority: OwnerAuthority, tmp_path: Path
+) -> None:
+    (tmp_path / f"{_NAME}.sql").write_text(_BODY)
+    init_repo(tmp_path)
+    samples = iter(
+        [
+            [("", "127.0.0.1:41001 db=forward_db user=meiva state=active")],
+            [("", "127.0.0.1:41001 db=forward_db user=meiva state=active")],
+            [("meiva:writer:v11", "127.0.0.1:41001 db=forward_db user=meiva state=active")],
+        ]
+    )
+    sleeps: list[float] = []
+    with authority.session(autocommit=True) as conn:
+        try:
+            _apply(
+                conn,
+                tmp_path,
+                _MARKER,
+                [],
+                authority,
+                pooler_clients=lambda: next(samples),
+                max_unnamed_attempts=4,
+                unnamed_retry_delay_s=0.2,
+                sleep=sleeps.append,
+            )
+            assert applied_migration_names(conn) == {BASELINE_NAME, _NAME}
+            assert sleeps == [0.2, 0.2]
+        finally:
+            _ = conn.execute("DROP TABLE IF EXISTS public.forward_fixture")
+
+
+def test_forward_apply_refuses_persistent_unnamed_writer_after_max_attempts(
+    authority: OwnerAuthority, tmp_path: Path
+) -> None:
+    (tmp_path / f"{_NAME}.sql").write_text(_BODY)
+    init_repo(tmp_path)
+    sleeps: list[float] = []
+    with authority.session(autocommit=True) as conn:
+        with pytest.raises(MigrationError, match=r"app=''"):
+            _apply(
+                conn,
+                tmp_path,
+                _MARKER,
+                [],
+                authority,
+                pooler_clients=lambda: [
+                    ("", "127.0.0.1:41002 db=forward_db user=meiva state=active")
+                ],
+                max_unnamed_attempts=3,
+                unnamed_retry_delay_s=0.2,
+                sleep=sleeps.append,
+            )
+        assert sleeps == [0.2, 0.2]
+        assert applied_migration_names(conn) == {BASELINE_NAME}
+        assert conn.execute("SELECT to_regclass('public.forward_fixture')").fetchone() == (None,)
+
+
+def test_forward_apply_fails_immediately_on_non_empty_stale_app(
+    authority: OwnerAuthority, tmp_path: Path
+) -> None:
+    (tmp_path / f"{_NAME}.sql").write_text(_BODY)
+    init_repo(tmp_path)
+    sleeps: list[float] = []
+    with authority.session(autocommit=True) as conn:
+        with pytest.raises(MigrationError, match=r"meiva:writer:v10"):
+            _apply(
+                conn,
+                tmp_path,
+                _MARKER,
+                [],
+                authority,
+                pooler_clients=lambda: [
+                    ("", "127.0.0.1:41003 db=forward_db user=meiva state=active"),
+                    ("meiva:writer:v10", "127.0.0.1:41004 db=forward_db user=meiva state=active"),
+                ],
+                max_unnamed_attempts=5,
+                unnamed_retry_delay_s=0.2,
+                sleep=sleeps.append,
+            )
+        assert sleeps == []
+        assert applied_migration_names(conn) == {BASELINE_NAME}
+        assert conn.execute("SELECT to_regclass('public.forward_fixture')").fetchone() == (None,)
