@@ -96,6 +96,7 @@ from services.agent_runner.agent_host.scheduling.wake_screening import (
 )
 from services.agent_runner.agent_host.settlement import (
     close_hosted_turn,
+    crash_halt_reason,
     wait_shielded_task,
 )
 from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts, NativeDrafts
@@ -261,6 +262,7 @@ class AgentHost:
                 return
             self.stats.turns_started += 1
             outcome = TurnOutcome(exited=False, crashed=False)
+            halt_reason: str | None = None
             harness = Harness(stored.harness)
             try:
                 await publish_agent_updated(self._bus, agent_id)
@@ -298,6 +300,7 @@ class AgentHost:
                     crashed=True,
                     fatal_reason=format_fatal_reason(exc),
                 )
+                halt_reason = crash_halt_reason(exc)
                 raise
             finally:
                 if outcome.crashed:
@@ -321,6 +324,7 @@ class AgentHost:
                     self._bus,
                     incarnation,
                     outcome,
+                    halt_reason=halt_reason,
                 )
             await self._run_post_turn_checks(agent_id, outcome)
 

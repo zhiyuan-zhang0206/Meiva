@@ -509,7 +509,7 @@ async def has_pending_inbound_after(
         await cur.execute(
             "SELECT 1 FROM inbound_messages m "  # noqa: S608
             "WHERE status = 'pending' AND agent_id = %s AND id > %s "
-            f"AND {after_external_terminate('m')} LIMIT 1",
+            f"AND m.kind <> 'heartbeat' AND {after_external_terminate('m')} LIMIT 1",
             (agent_id, after_id),
         )
         return await cur.fetchone() is not None

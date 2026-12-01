@@ -21,7 +21,7 @@ from langchain_core.exceptions import ModelConnectionError
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
-from psycopg_pool import AsyncConnectionPool
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from agent.graph import build_graph
 from agent.graph.exec.tests.process_inputs import live_parent_facts
@@ -29,6 +29,7 @@ from agent.runtime.native_faults import TurnStallTimeoutError
 from agent.state import CircuitState
 from base.agents.history.delta_read_compat import wrap_saver_reads_with_delta_reconstruction
 from base.agents.inbox.insert import insert_inbound_message
+from base.agents.recovery.breaker import HALT_REASON_TURN_CRASHED
 from base.db import Database
 from base.events.live.bus import EventBus
 from base.log.tests.log_records import LogRecords
@@ -38,6 +39,7 @@ from services.agent_runner.agent_host.host import AgentHost
 from services.agent_runner.agent_host.runtime import StallTiming
 from services.agent_runner.agent_host.tests.host_policy import configured_policy
 from services.agent_runner.agent_host.tests.runtime.host_support import (
+    Build,
     BuildWith,
     EventTap,
     GatedGraph,
@@ -330,3 +332,137 @@ async def test_hosted_turn_stall_timeout_propagates_without_polluting_service_fa
     finally:
         await host.aclose()
     assert host.resources_joined
+
+
+async def test_corrupted_checkpoint_crash_halts_recovery_breaker_and_stops_rewake_loop(
+    db_conn: psycopg.Connection[Any],
+    aops_pool: AsyncConnectionPool[Any],
+    database: Database,
+    event_bus: EventBus,
+    loguru_records: LogRecords,
+    rig: Rig,
+) -> None:
+    agent_id = 720
+    PLANS[agent_id] = [
+        [
+            AIMessageChunk(
+                content="MEIVA_DISPLAY_TO_USER\nfirst reply",
+                response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
+                usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+            )
+        ],
+        [
+            AIMessageChunk(
+                content="MEIVA_DISPLAY_TO_USER\nrecovered reply",
+                response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
+                usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+            )
+        ],
+    ]
+    ATTEMPT_COUNTS[agent_id] = 0
+    checkpointer = await build_checkpointer(aops_pool, checkpoint_interval=1)
+    graph = build_graph(checkpointer, ExtensionRegistry(), parent=live_parent_facts(), rng=_rng())
+    host = rig.host(
+        {agent_id: Row(status="idling")},
+        graph,
+        catalog=None,
+        policy=configured_policy(llm_override=OVERRIDE),
+        checkpointer=checkpointer,
+        workload_pool=aops_pool,
+        control_pool=aops_pool,
+        bus=event_bus,
+    )
+    try:
+        insert_inbound_message(
+            db_conn, agent_id, "seed checkpoint chain", "user", bus=event_bus, database=database
+        )
+        await asyncio.wait_for(host.run_turn(agent_id), 15)
+        assert ATTEMPT_COUNTS[agent_id] == 1
+
+        head = db_conn.execute(
+            "SELECT checkpoint_id, parent_checkpoint_id FROM checkpoints "
+            "WHERE thread_id = %s AND checkpoint_ns = '' AND parent_checkpoint_id IS NOT NULL "
+            "ORDER BY checkpoint_id DESC LIMIT 1",
+            (str(agent_id),),
+        ).fetchone()
+        assert head is not None
+        head_id, missing_parent_id = head
+        _ = db_conn.execute(
+            "DELETE FROM checkpoints WHERE thread_id = %s AND checkpoint_id = %s",
+            (str(agent_id), missing_parent_id),
+        )
+        pending_id = insert_inbound_message(
+            db_conn, agent_id, "queued before crash", "user", bus=event_bus, database=database
+        )
+        host.drop_agent(agent_id)
+        assert await host.pending_inbound_wakes() == [agent_id]
+
+        with pytest.raises(RuntimeError, match="delta messages ancestry is incomplete"):
+            await asyncio.wait_for(host.run_turn(agent_id), 15)
+
+        meta = db_conn.execute(
+            "SELECT status, permanent_reject_streak, last_permanent_reject_reason, "
+            "recovery_halted_at IS NOT NULL, last_turn_fatal_at IS NOT NULL "
+            "FROM agents_meta WHERE id = %s",
+            (agent_id,),
+        ).fetchone()
+        assert meta == ("idling", 1, HALT_REASON_TURN_CRASHED, True, True)
+        held = db_conn.execute(
+            "SELECT status, recovery_held_at IS NOT NULL FROM inbound_messages WHERE id = %s",
+            (pending_id,),
+        ).fetchone()
+        assert held == ("pending", True)
+        assert len(loguru_records.events("recovery_breaker_halt")) == 1
+
+        assert await host.pending_inbound_wakes() == []
+        turns_before = host.stats.turns_started
+        await asyncio.wait_for(host.run_turn(agent_id), 15)
+        assert host.stats.turns_started == turns_before
+
+        _ = db_conn.execute(
+            "DELETE FROM checkpoints WHERE thread_id = %s AND checkpoint_id = %s",
+            (str(agent_id), head_id),
+        )
+        db_conn.commit()
+        insert_inbound_message(
+            db_conn, agent_id, "checkpoint fixed, retry", "user", bus=event_bus, database=database
+        )
+        assert await host.pending_inbound_wakes() == [agent_id]
+        await asyncio.wait_for(host.run_turn(agent_id), 15)
+        assert ATTEMPT_COUNTS[agent_id] == 2
+        recovered = db_conn.execute(
+            "SELECT status, permanent_reject_streak, last_permanent_reject_reason, "
+            "recovery_halted_at FROM agents_meta WHERE id = %s",
+            (agent_id,),
+        ).fetchone()
+        assert recovered == ("idling", 0, None, None)
+    finally:
+        with pytest.raises(RuntimeError, match="delta messages ancestry is incomplete"):
+            await host.aclose()
+
+
+@pytest.mark.parametrize(
+    "transient_exc",
+    [
+        psycopg.OperationalError("connection lost"),
+        PoolTimeout("pool acquire timed out"),
+    ],
+)
+async def test_transient_database_crash_does_not_trip_recovery_breaker(
+    wired: Build,
+    db_conn: psycopg.Connection[Any],
+    transient_exc: Exception,
+) -> None:
+    host, _, _ = wired(
+        {1: Row(status="idling", pending_chat="Start work")},
+        {1: [transient_exc]},
+    )
+    with pytest.raises(type(transient_exc)):
+        await asyncio.wait_for(host.run_turn(1), 10)
+
+    meta = db_conn.execute(
+        "SELECT status, permanent_reject_streak, last_permanent_reject_reason, "
+        "recovery_halted_at FROM agents_meta WHERE id = 1"
+    ).fetchone()
+    assert meta == ("idling", 0, None, None)
+    assert await host.pending_inbound_wakes() == [1]
