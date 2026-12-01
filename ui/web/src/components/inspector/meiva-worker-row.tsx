@@ -1,6 +1,8 @@
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 
+import { RowActivity } from "@/components/agents/row-activity";
+import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
 import { type MeivaWorker } from "@/lib/contracts/types";
 import { formatRelative } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
@@ -15,8 +17,12 @@ export function MeivaWorkerRow({ worker, now, onNavigate }: {
 }) {
   const t = useTranslations("agentRow");
   const working = worker.status === "running";
-  const status = t(working ? "statusWorking" : "statusIdling");
+  const titleRef = useSyncedShimmer(working);
   const label = worker.label ? `#${worker.id} · ${worker.label}` : `#${worker.id}`;
+  const hasActivity =
+    worker.active_schedules_count > 0 ||
+    worker.active_shells_count > 0 ||
+    worker.active_workers_count > 0;
   return (
     <li>
       <Link
@@ -30,17 +36,23 @@ export function MeivaWorkerRow({ worker, now, onNavigate }: {
         className={cn(FLEX, MIN_W_0, "items-center gap-2 rounded-md border border-border bg-sidebar-accent/40 px-2.5 py-2 hover:bg-sidebar-accent focus-visible:outline-ring")}
         title={label}
       >
-        <span
-          role="img"
-          aria-label={status}
-          title={status}
-          className={cn("size-1.5 shrink-0 rounded-full",
-            working ? "bg-sky-500" : "bg-muted-foreground/50")}
-        />
         <span className={cn(MIN_W_0, FLEX_1)}>
-          <span className="block truncate text-xs font-medium">{label}</span>
-          <span className="block text-[10.5px] text-muted-foreground">{harnessLabel(worker.harness)}</span>
+          <span
+            ref={titleRef}
+            className={cn("block truncate text-xs font-medium", working && "agent-title-working")}
+          >
+            {label}
+          </span>
+          {working ? <span className="sr-only">{t("statusWorking")}</span> : null}
+          <span className="block truncate text-[10.5px] text-muted-foreground">
+            {harnessLabel(worker.harness)}
+          </span>
         </span>
+        {hasActivity ? (
+          <span className={cn(FLEX, "shrink-0 items-center")}>
+            <RowActivity agent={worker} />
+          </span>
+        ) : null}
         <time
           dateTime={worker.last_active_at}
           title={worker.last_active_at}

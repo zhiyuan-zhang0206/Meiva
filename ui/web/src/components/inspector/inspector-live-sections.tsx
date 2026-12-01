@@ -11,6 +11,7 @@ import Link from "next/link";
 
 import { Metric, Section } from "@/components/inspector/inspector-section";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
+import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
 import type { Harness } from "@/lib/harness/harness";
 import {
   type AgentInspectLive,
@@ -35,13 +36,6 @@ const SCHEDULE_STATUS_KEY: Readonly<Record<string, InspectorKey | undefined>> = 
   completed: "scheduleStatusCompleted",
   cancelled: "scheduleStatusCancelled",
 };
-
-function scheduleDotClass(status: string): string {
-  if (status === "running") return "bg-sky-500 animate-pulse";
-  if (status === "scheduled") return "bg-emerald-500";
-  if (status === "error") return "bg-destructive";
-  return "bg-muted-foreground/50";
-}
 
 function scheduleTriggerLabel(schedule: InspectorScheduleInfo): string {
   if (schedule.trigger_kind === "cron" && schedule.cron_expr) {
@@ -90,6 +84,8 @@ function ScheduleItemRow({
   const { formatFuture } = useTimeFormat();
   const validId = Number.isFinite(schedule.id) && schedule.id > 0;
   const isCluster = schedule.owner_agent_id == null;
+  const running = schedule.status === "running";
+  const titleRef = useSyncedShimmer(running);
   const statusKey = SCHEDULE_STATUS_KEY[schedule.status];
   const statusLabel = statusKey ? t(statusKey) : schedule.status;
   const rightLabel =
@@ -110,11 +106,14 @@ function ScheduleItemRow({
   const content = (
     <>
       <span
-        aria-hidden
-        data-testid={`schedule-dot-${schedule.status}`}
-        className={cn("size-1.5 shrink-0 rounded-full", scheduleDotClass(schedule.status))}
-      />
-      <span className="truncate text-foreground dark:text-[#f0ede7]">{schedule.name}</span>
+        ref={titleRef}
+        className={cn(
+          "truncate text-foreground dark:text-[#f0ede7]",
+          running && "agent-title-working",
+        )}
+      >
+        {schedule.name}
+      </span>
       {isCluster ? (
         <span
           data-testid="schedule-scope-cluster"
@@ -123,7 +122,14 @@ function ScheduleItemRow({
           {t("scheduleScopeCluster")}
         </span>
       ) : null}
-      <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">{rightLabel}</span>
+      <span
+        className={cn(
+          "ml-auto shrink-0 tabular-nums",
+          schedule.status === "error" ? "text-destructive" : "text-muted-foreground",
+        )}
+      >
+        {rightLabel}
+      </span>
     </>
   );
 

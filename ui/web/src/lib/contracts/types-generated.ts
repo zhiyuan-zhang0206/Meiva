@@ -3072,6 +3072,7 @@ export interface components {
             harness: components["schemas"]["Harness"];
             last_active_at: string;
             active_shells_count: number;
+            active_schedules_count: number;
             active_workers_count: number;
         };
         MemoryNoteResponse: {

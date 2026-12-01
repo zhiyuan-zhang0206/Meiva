@@ -41,7 +41,7 @@ describe("InspectorPanel", () => {
           ...emptyWork,
           meiva_workers: [{
             id: 2, label: "Docs", harness: "meiva", status: "running",
-            last_active_at: "2026-11-30T08:58:00Z", active_workers_count: 0, active_shells_count: 0,
+            last_active_at: "2026-11-30T08:58:00Z", active_workers_count: 0, active_shells_count: 0, active_schedules_count: 0,
           }],
           tasks: [
             { task_id: "shell:7", kind: "shell", label: "Build", status: "running", inspectable: false },

@@ -16,6 +16,9 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, NonNegativeInt, TypeAdapter
 
 from base.agents.incarnation.visibility import agent_visibility_sql
+from base.agents.observation.activity import (
+    ACTIVE_SCHEDULE_PREDICATE as ACTIVE_SCHEDULE_PREDICATE,
+)
 from base.agents.observation.activity import ShellCounts, activity_ctes
 from base.agents.observation.evidence import (
     AgentAvailability,
@@ -108,6 +111,7 @@ class MeivaWorker(BaseModel):
     harness: Harness
     last_active_at: datetime
     active_shells_count: NonNegativeInt
+    active_schedules_count: NonNegativeInt = 0
     active_workers_count: NonNegativeInt
 
 
@@ -154,26 +158,13 @@ _CARD_FROM = """
         ) AS has_unread_user_messages
     ) deliveries ON true
 """
-ACTIVE_SCHEDULE_PREDICATE = sql.SQL(
-    "schedules.enabled AND schedules.status NOT IN ('completed', 'cancelled')"
-)
-
-_SCHEDULE_COUNTS = sql.SQL("""
-    schedule_counts AS (
-        SELECT owner_agent_id, count(*) AS count
-        FROM schedules JOIN selected ON selected.id = schedules.owner_agent_id
-        WHERE {active}
-        GROUP BY owner_agent_id
-    )
-""").format(active=ACTIVE_SCHEDULE_PREDICATE)
-
 # UNION (not UNION ALL) deduplicates ancestors shared by many live agents and
 # terminates even on corrupt cyclic links. Fork-source existence takes priority;
 # an absent source falls back to the triggering agent, matching the tree model.
 _LIVE_SQL = sql.SQL("""
     WITH RECURSIVE {activity}, selected AS MATERIALIZED (
         SELECT a.id FROM agents_meta a WHERE {visibility}
-    ), {schedules}, lineage AS (
+    ), lineage AS (
         SELECT a.id, a.spawner, a.fork_source_agent_id
         FROM agents_meta a JOIN selected s ON s.id = a.id
         UNION
@@ -206,7 +197,6 @@ def live_sql(conn: psycopg.Connection) -> sql.Composed:
         ),
         visibility=sql.SQL(visibility),
         activity=activity_ctes(),
-        schedules=_SCHEDULE_COUNTS,
     )
 
 
@@ -350,14 +340,13 @@ def list_directory(
         WITH RECURSIVE {activity}, selected AS MATERIALIZED (
             SELECT a.id FROM agents_meta a JOIN agents t ON t.id = a.id
             WHERE {where} ORDER BY a.id DESC LIMIT %s
-        ), {schedules}
+        )
         SELECT row_to_json(cards) AS card FROM (
             SELECT {columns}, {visibility} AS display_to_user {source} ORDER BY a.id DESC
         ) cards
     """).format(
         where=sql.SQL(" AND ").join(conditions) if conditions else sql.SQL("true"),
         activity=activity_ctes(),
-        schedules=_SCHEDULE_COUNTS,
         columns=sql.SQL(
             _CARD_COLUMNS + ", a.permanent_reject_streak, a.last_permanent_reject_reason"
         ),
@@ -391,7 +380,8 @@ def read_meiva_workers(
         WITH RECURSIVE {activity}
         SELECT a.id, t.label, a.status, m.harness,
             COALESCE(m.last_active_at, m.spawned_at) AS last_active_at,
-            a.active_shells_count, COALESCE(counts.count, 0) AS active_workers_count
+            a.active_shells_count, a.active_schedules_count,
+            COALESCE(counts.count, 0) AS active_workers_count
         FROM workers a
         JOIN active_workers active ON active.id = a.id
         JOIN agents t ON t.id = a.id
