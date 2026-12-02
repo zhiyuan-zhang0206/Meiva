@@ -18,10 +18,18 @@ from base.agents.runtime_events import reader
 from base.agents.to_user.delivery.store import delivery_mode
 from base.api_contracts.runtime_event import (
     OpaqueId,
+    RuntimeAttachmentBody,
     RuntimeBodyState,
+    RuntimeCompactBody,
+    RuntimeEventBody,
     RuntimeEventKind,
     RuntimeEventV2,
+    RuntimeInputBody,
+    RuntimeReasoningBody,
+    RuntimeReplyBody,
     RuntimeTextBody,
+    RuntimeToolCallBody,
+    RuntimeToolResultBody,
     Seq,
 )
 from base.api_contracts.user_delivery import UserDeliveryMode
@@ -29,6 +37,7 @@ from gateway.agents.eval_guard import deny_isolated_result_read
 from gateway.agents.history.configuration import request_timeline_read
 from gateway.agents.history.record_timeline import fetch_record_body_batch
 from gateway.http.config import gateway_config, gateway_state
+from gateway.record_activity import agent_is_running
 from ops.cluster.rpc import ClusterOpFailed
 
 router = APIRouter()
@@ -53,7 +62,6 @@ class TimelinePage(BaseModel):
     fence_after_seq: Seq | None
     reset_window: bool = False
     quote_eligible: list[Seq]
-    rendered: dict[Seq, TimelineItem]
     items: list[RuntimeEventV2]
 
 
@@ -262,50 +270,109 @@ def _window(
         fence_after_seq=str(fence[MAX_BODY_BATCH - 1][0]) if len(fence) > MAX_BODY_BATCH else None,
         reset_window=reset,
         quote_eligible=[str(row.seq) for row in rows if row.quote_eligible],
-        rendered={},
         items=[],
     )
 
 
-_V2_TEXT_ITEM_KINDS: dict[RuntimeEventKind, str] = {
-    RuntimeEventKind.PROMPT: "system_prompt",
-    RuntimeEventKind.REPLY: "agent_chat",
-    RuntimeEventKind.REASONING: "agent_reasoning",
-    RuntimeEventKind.TOOL_CALL: "agent_code",
-    RuntimeEventKind.TOOL_RESULT: "code_output",
-    RuntimeEventKind.COMPACT: "inbound_compact_summary",
-}
+def _reply_publication_key(item: TimelineItem) -> str | None:
+    if item.publication_key is not None:
+        return item.publication_key
+    if item.source_message_id is not None and item.source_block_idx is not None:
+        return f"assistant:{item.source_message_id}:0.{item.source_block_idx}"
+    return None
 
 
-def needs_rendered_overlay(event: RuntimeEventV2, item: TimelineItem) -> bool:
-    if not isinstance(event.body, RuntimeTextBody):
-        return True
-    if _V2_TEXT_ITEM_KINDS.get(event.kind) != item.kind:
-        return True
-    extra_fields = (
-        item.source,
-        item.inbound_id,
-        item.browser_send_id,
-        item.publication_key,
-        item.quote,
-        item.activity_pending,
-        item.compact_id,
-        item.reasoning_ms,
-        item.reasoning_tokens,
-        item.exec_ms,
-        item.code_elapsed_ms,
-        item.model_call_ms,
-        item.images,
-        item.image_dimensions,
-        item.files,
-        item.image_captions,
-        item.sdk_calls,
+def event_body(kind: RuntimeEventKind, item: TimelineItem) -> RuntimeEventBody:
+    match kind:
+        case RuntimeEventKind.INPUT:
+            return RuntimeInputBody(
+                text=item.payload,
+                created_at=item.created_at,
+                source=item.source,
+                inbound_id=item.inbound_id,
+                quote=item.quote,
+                images=item.images,
+                image_dimensions=item.image_dimensions,
+                files=item.files,
+            )
+        case RuntimeEventKind.REPLY:
+            return RuntimeReplyBody(
+                text=item.payload,
+                created_at=item.created_at,
+                user_facing=item.user_facing,
+                publication_key=_reply_publication_key(item),
+                model_call_ms=item.model_call_ms,
+                activity_pending=item.activity_pending,
+            )
+        case RuntimeEventKind.REASONING:
+            return RuntimeReasoningBody(
+                text=item.payload,
+                created_at=item.created_at,
+                reasoning_ms=item.reasoning_ms,
+                reasoning_tokens=item.reasoning_tokens,
+                model_call_ms=item.model_call_ms,
+            )
+        case RuntimeEventKind.TOOL_CALL:
+            return RuntimeToolCallBody(
+                text=item.payload,
+                created_at=item.created_at,
+                source=item.source,
+                code_elapsed_ms=item.code_elapsed_ms,
+                model_call_ms=item.model_call_ms,
+                activity_pending=item.activity_pending,
+                sdk_calls=item.sdk_calls,
+            )
+        case RuntimeEventKind.TOOL_RESULT:
+            return RuntimeToolResultBody(
+                text=item.payload,
+                created_at=item.created_at,
+                exec_ms=item.exec_ms,
+            )
+        case RuntimeEventKind.ATTACHMENT:
+            return RuntimeAttachmentBody(
+                text=item.payload,
+                created_at=item.created_at,
+                images=item.images,
+                image_dimensions=item.image_dimensions,
+                image_captions=item.image_captions,
+                files=item.files,
+            )
+        case RuntimeEventKind.COMPACT:
+            return RuntimeCompactBody(
+                text=item.payload,
+                created_at=item.created_at,
+                compact_id=item.compact_id,
+                compact_kind="request" if item.kind == "inbound_compact_request" else "summary",
+            )
+        case _:
+            return RuntimeTextBody(
+                text=item.payload,
+                created_at=item.created_at,
+                source=item.source,
+                show_timestamp=item.show_timestamp,
+            )
+
+
+def _has_external_pending(
+    rows: list[reader.EventRow], resolved: dict[int, ResolvedTimelineBody]
+) -> bool:
+    return any(
+        row.binding_id is not None
+        and (entry := resolved.get(row.seq)) is not None
+        and entry.item is not None
+        and bool(entry.item.activity_pending)
+        for row in rows
     )
-    if any(value is not None for value in extra_fields):
-        return True
-    if item.kind == "agent_chat" and not item.user_facing:
-        return True
-    return event.kind is not RuntimeEventKind.PROMPT and not item.show_timestamp
+
+
+def _settled_event(
+    row: reader.EventRow, entry: ResolvedTimelineBody | None, *, clear_pending: bool
+) -> RuntimeEventV2:
+    item = entry.item if entry is not None else None
+    if item is not None and clear_pending and row.binding_id is not None and item.activity_pending:
+        item = item.model_copy(update={"activity_pending": None})
+    body = event_body(RuntimeEventKind(row.kind), item) if item is not None else None
+    return row.event(body, state=entry.body_state if entry is not None else None)
 
 
 @router.get("/api/agents/{agent_id}/timeline/v2", dependencies=[Depends(deny_isolated_result_read)])
@@ -336,23 +403,10 @@ async def get_runtime_timeline(
         return LegacyTimelineRoute(legacy_route=f"/api/agents/{agent_id}/timeline")
     window, rows, bindings, mode = snapshot
     resolved = await resolve_rows(request, rows, bindings, mode)
-    for row in rows:
-        item = resolved.get(row.seq)
-        body = (
-            RuntimeTextBody(text=item.item.payload, created_at=item.item.created_at)
-            if item is not None and item.item is not None
-            else None
-        )
-        event = row.event(body, state=item.body_state if item is not None else None)
-        if item is not None and item.item is not None and needs_rendered_overlay(event, item.item):
-            window.rendered[str(row.seq)] = item.item.model_copy(
-                update={
-                    "item_id": event.source_key,
-                    "reading_locator": None,
-                    "source_message_id": None,
-                    "source_inbound_id": None,
-                    "source_block_idx": None,
-                }
-            )
-        window.items.append(event)
+    clear_pending = _has_external_pending(rows, resolved) and not await agent_is_running(
+        request, agent_id
+    )
+    window.items.extend(
+        _settled_event(row, resolved.get(row.seq), clear_pending=clear_pending) for row in rows
+    )
     return window

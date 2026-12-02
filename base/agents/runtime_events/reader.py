@@ -292,12 +292,16 @@ def page(
                    e.fact_ref, e.fact_code, e.related_key, e.member_from, e.member_to
             FROM agent_runtime_events e
             WHERE e.agent_id=%s AND e.seq BETWEEN %s AND %s AND e.visible
-              AND (e.context_id=%s OR EXISTS (
-                  SELECT FROM agent_runtime_events m
-                  WHERE m.agent_id=e.agent_id AND m.context_id=%s
-                    AND m.kind='context_membership' AND m.seq<=%s
-                    AND e.seq BETWEEN m.member_from AND m.member_to
-              ))
+              AND (
+                  e.kind NOT IN ('prompt', 'standing_note')
+                  OR e.context_id=%s
+                  OR EXISTS (
+                      SELECT FROM agent_runtime_events m
+                      WHERE m.agent_id=e.agent_id AND m.context_id=%s
+                        AND m.kind='context_membership' AND m.seq<=%s
+                        AND e.seq BETWEEN m.member_from AND m.member_to
+                  )
+              )
             ORDER BY e.seq
             """,
             (agent_id, first, last, stream.context_id, stream.context_id, stream.last_seq),

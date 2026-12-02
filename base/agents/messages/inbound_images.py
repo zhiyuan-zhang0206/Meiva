@@ -8,6 +8,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from base.agents.messages.image_dimensions import ImageDimensions
+from base.api_contracts.runtime_event import TimelineUploadFile as TimelineUploadFile
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
 # meiva:note
@@ -21,21 +22,6 @@ IMAGE_MIME: dict[str, str] = {
     ".webp": "image/webp",
     ".gif": "image/gif",
 }
-
-
-def _missing_dimension(value: object) -> bool:
-    return value is None
-
-
-class TimelineUploadFile(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    name: str = Field(min_length=1)
-    size: int = Field(ge=0)
-    content_type: str = Field(min_length=1)
-    url: str = Field(min_length=1)
-    width: int | None = Field(default=None, gt=0, exclude_if=_missing_dimension)
-    height: int | None = Field(default=None, gt=0, exclude_if=_missing_dimension)
 
 
 def parse_upload_url(url: str) -> tuple[int, str] | None:

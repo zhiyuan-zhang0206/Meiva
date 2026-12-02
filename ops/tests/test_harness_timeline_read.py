@@ -680,8 +680,9 @@ def test_record_body_batch_reads_the_same_anchor_or_keeps_its_identity(
     assert (hydrated.seq, hydrated.source_key) == (seq, key)
     if mismatch is None:
         assert hydrated.body_state is RuntimeBodyState.AVAILABLE
-        assert hydrated.item is not None
+        assert hydrated.item is not None and hydrated.item.publication_key is not None
         assert (hydrated.item.item_id, hydrated.item.payload) == (item.item_id, item.payload)
+        assert hydrated.item.publication_key == item.publication_key
     else:
         assert hydrated.body_state is RuntimeBodyState.REVISION_PENDING
         assert hydrated.item is None

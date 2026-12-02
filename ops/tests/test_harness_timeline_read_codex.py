@@ -25,6 +25,7 @@ from base.agents.history.runtime_locators import (
     source_key,
 )
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
+from base.agents.history.transcript_timeline.record.harness import reply_key
 from base.agents.history.transcript_timeline.record.read import (
     read_sealed_record_bodies,
     read_window,
@@ -231,7 +232,11 @@ def test_compressed_batch_reads_multiple_cold_anchors_in_one_pass(tmp_path: Path
         load_sent=lambda _until, _wanted: {},
         unread=unread,
     )
-    expected = [item for item in legacy.timeline_items if item.kind == "agent_chat"][:2]
+    expected = [
+        entry.item.model_copy(update={"publication_key": reply_key("codex", entry.key, THREAD)})
+        for entry in legacy.items
+        if entry.item.kind == "agent_chat"
+    ][:2]
     assert len(expected) == 2
     locators: list[RecordBodyLocator] = []
     for i, item in enumerate(expected, 1):

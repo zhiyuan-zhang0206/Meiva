@@ -35,6 +35,7 @@ type SealTimeline = Callable[
 _ITEM_KINDS: dict[str, RuntimeEventKind] = {
     "inbound_chat": RuntimeEventKind.INPUT,
     "inbound_compact_summary": RuntimeEventKind.COMPACT,
+    "inbound_compact_request": RuntimeEventKind.COMPACT,
     "attach": RuntimeEventKind.ATTACHMENT,
     "agent_chat": RuntimeEventKind.REPLY,
     "agent_code": RuntimeEventKind.TOOL_CALL,

@@ -8,31 +8,7 @@ from dataclasses import dataclass
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from base.api_contracts.runtime_event import ConfirmedSeq, RuntimeBodyState, SourceKey
-
-
-def _absent(value: object) -> bool:
-    return value is None
-
-
-class Quote(BaseModel):
-    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
-
-    source_agent_id: int = Field(gt=0)
-    source_item_id: str = Field(min_length=1, max_length=512)
-    source_message_id: str | None = Field(default=None, max_length=512)
-    source_inbound_id: int | None = Field(default=None, gt=0)
-    source_block_idx: int | None = Field(default=None, ge=0)
-    author: str = Field(min_length=1, max_length=128)
-    created_at: str | None = Field(default=None, max_length=64)
-    text: str = Field(min_length=1, max_length=4000)
-    source_seq: ConfirmedSeq | None = Field(default=None, exclude_if=_absent)
-
-    @field_validator("text")
-    @classmethod
-    def nonempty_selection(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("quote requires a nonempty text selection")
-        return value
+from base.api_contracts.runtime_event import Quote as Quote
 
 
 class QuoteV2(BaseModel):

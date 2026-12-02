@@ -3,7 +3,15 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated, Literal, Self
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 MAX_SEQ = 2**63 - 1
 AgentId = Annotated[int, Field(strict=True, gt=0, le=MAX_SEQ)]
@@ -74,23 +82,149 @@ class RuntimeBodyState(StrEnum):
     EXPIRED = "expired"
 
 
+def _omitted_when_none(value: object) -> bool:
+    return value is None
+
+
+class ImageDimensions(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    width: int = Field(gt=0)
+    height: int = Field(gt=0)
+
+
+class TimelineUploadFile(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(min_length=1)
+    size: int = Field(ge=0)
+    content_type: str = Field(min_length=1)
+    url: str = Field(min_length=1)
+    width: int | None = Field(default=None, gt=0, exclude_if=_omitted_when_none)
+    height: int | None = Field(default=None, gt=0, exclude_if=_omitted_when_none)
+
+
+class Quote(BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    source_agent_id: int = Field(gt=0)
+    source_item_id: str = Field(min_length=1, max_length=512)
+    source_message_id: str | None = Field(default=None, max_length=512)
+    source_inbound_id: int | None = Field(default=None, gt=0)
+    source_block_idx: int | None = Field(default=None, ge=0)
+    author: str = Field(min_length=1, max_length=128)
+    created_at: str | None = Field(default=None, max_length=64)
+    text: str = Field(min_length=1, max_length=4000)
+    source_seq: ConfirmedSeq | None = Field(default=None, exclude_if=_omitted_when_none)
+
+    @field_validator("text")
+    @classmethod
+    def nonempty_selection(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("quote requires a nonempty text selection")
+        return value
+
+
+class SdkCall(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    method: str
+    count: int
+
+
 class RuntimeTextBody(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     type: Literal["text"] = "text"
     text: str
-    created_at: str | None = None
+    created_at: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    source: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    show_timestamp: bool = True
+
+
+class RuntimeInputBody(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    type: Literal["input"] = "input"
+    text: str
+    created_at: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    source: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    inbound_id: int | None = Field(default=None, exclude_if=_omitted_when_none)
+    quote: Quote | None = Field(default=None, exclude_if=_omitted_when_none)
+    images: list[str] | None = Field(default=None, exclude_if=_omitted_when_none)
+    image_dimensions: list[ImageDimensions | None] | None = Field(
+        default=None, exclude_if=_omitted_when_none
+    )
+    files: list[TimelineUploadFile] | None = Field(default=None, exclude_if=_omitted_when_none)
+
+
+class RuntimeReplyBody(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    type: Literal["reply"] = "reply"
+    text: str
+    created_at: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    user_facing: bool = True
+    publication_key: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    model_call_ms: int | None = Field(default=None, exclude_if=_omitted_when_none)
+    activity_pending: bool | None = Field(default=None, exclude_if=_omitted_when_none)
+
+
+class RuntimeReasoningBody(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    type: Literal["reasoning"] = "reasoning"
+    text: str
+    created_at: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    reasoning_ms: int | None = Field(default=None, exclude_if=_omitted_when_none)
+    reasoning_tokens: int | None = Field(default=None, exclude_if=_omitted_when_none)
+    model_call_ms: int | None = Field(default=None, exclude_if=_omitted_when_none)
+
+
+class RuntimeToolCallBody(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    type: Literal["tool_call"] = "tool_call"
+    text: str
+    created_at: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    source: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    code_elapsed_ms: int | None = Field(default=None, exclude_if=_omitted_when_none)
+    model_call_ms: int | None = Field(default=None, exclude_if=_omitted_when_none)
+    activity_pending: bool | None = Field(default=None, exclude_if=_omitted_when_none)
+    sdk_calls: list[SdkCall] | None = Field(default=None, exclude_if=_omitted_when_none)
+
+
+class RuntimeToolResultBody(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    type: Literal["tool_result"] = "tool_result"
+    text: str
+    created_at: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    exec_ms: int | None = Field(default=None, exclude_if=_omitted_when_none)
 
 
 class RuntimeAttachmentBody(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     type: Literal["attachment"] = "attachment"
-    url: str
-    mime: str
-    caption: str | None = None
-    width: int | None = Field(default=None, gt=0)
-    height: int | None = Field(default=None, gt=0)
+    text: str = ""
+    created_at: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    images: list[str] | None = Field(default=None, exclude_if=_omitted_when_none)
+    image_dimensions: list[ImageDimensions | None] | None = Field(
+        default=None, exclude_if=_omitted_when_none
+    )
+    image_captions: list[str] | None = Field(default=None, exclude_if=_omitted_when_none)
+    files: list[TimelineUploadFile] | None = Field(default=None, exclude_if=_omitted_when_none)
+
+
+class RuntimeCompactBody(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    type: Literal["compact"] = "compact"
+    text: str
+    created_at: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    compact_id: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    compact_kind: Literal["summary", "request"] = "summary"
 
 
 class RuntimeInputAckBody(BaseModel):
@@ -145,7 +279,13 @@ class RuntimeGapBody(BaseModel):
 
 RuntimeEventBody = Annotated[
     RuntimeTextBody
+    | RuntimeInputBody
+    | RuntimeReplyBody
+    | RuntimeReasoningBody
+    | RuntimeToolCallBody
+    | RuntimeToolResultBody
     | RuntimeAttachmentBody
+    | RuntimeCompactBody
     | RuntimeInputAckBody
     | RuntimePhaseBody
     | RuntimeMembershipBody

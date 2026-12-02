@@ -6,7 +6,7 @@ import pytest
 from playwright.sync_api import Page, expect
 from pydantic import BaseModel
 
-from base.api_contracts.runtime_event import RuntimeEventV2, RuntimeTextBody
+from base.api_contracts.runtime_event import RuntimeEventV2, RuntimeReplyBody
 from base.config import settings
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
@@ -113,7 +113,7 @@ def _reply(page: Page, history: str, text: str) -> RuntimeEventV2:
         item
         for item in _read_page(history).items
         if item.kind == "reply"
-        and isinstance(item.body, RuntimeTextBody)
+        and isinstance(item.body, RuntimeReplyBody)
         and item.body.text == text
     ]
     return reply
