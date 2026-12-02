@@ -158,7 +158,7 @@ def read_timings(
     if probe(sidecar) is None:
         return FileBatch(ZERO_CUT, (), more=False, stamp=None)
     cap = min(budget.sidecar_bytes, MAX_SIDECAR_BYTES)
-    max_growth = max(budget.max_prefix_bytes, budget.single_row_bytes)
+    max_growth = max(budget.max_prefix_bytes or 0, budget.single_row_bytes)
     try:
         with file_snapshot(sidecar) as (handle, stamp), file_snapshot(main_path) as (record, _):
             raw = handle.read(cap + 1)

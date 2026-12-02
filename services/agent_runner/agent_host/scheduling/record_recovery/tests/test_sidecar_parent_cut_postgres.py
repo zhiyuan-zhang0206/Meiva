@@ -236,6 +236,7 @@ async def test_owner_recovery_converges_parent_and_sidecars_across_prefix_passes
         duration="1.5s",
         prior_steps=steps,
     )
+    assert budget.max_prefix_bytes is not None
     assert record.stat().st_size > budget.max_prefix_bytes
 
     with _capture_warnings() as warnings:
@@ -253,6 +254,7 @@ async def test_owner_recovery_converges_parent_and_sidecars_across_prefix_passes
         duration="2.25s",
         prior_steps=steps,
     )
+    assert budget.max_prefix_bytes is not None
     assert record.stat().st_size > 2 * budget.max_prefix_bytes
 
     with _capture_warnings() as warnings:
@@ -589,6 +591,7 @@ async def test_legacy_activated_parent_without_prefix_checkpoint_self_heals_with
         max_row_bytes=8192,
         max_sidecar_bytes=65536,
     )
+    assert budget.max_prefix_bytes is not None
     assert record.stat().st_size > 2 * budget.max_prefix_bytes
     end_cut = pin_cut(record, record.stat().st_size, budget)
     end_stamp = probe(record)
