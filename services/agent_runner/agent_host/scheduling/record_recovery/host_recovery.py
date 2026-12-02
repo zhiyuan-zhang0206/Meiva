@@ -44,7 +44,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.timeline import
 _SOURCE_READ = ReadBudget(
     max_bytes=BLOCK_BYTES,
     max_rows=256,
-    max_prefix_bytes=BLOCK_BYTES,
+    max_prefix_bytes=None,
     max_row_bytes=MAX_BLOCK_BYTES,
     max_sidecar_bytes=MAX_SIDECAR_BYTES,
 )

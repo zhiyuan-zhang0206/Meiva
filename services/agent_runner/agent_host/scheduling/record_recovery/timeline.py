@@ -14,6 +14,7 @@ from base.agents.history.transcript_timeline.record.harness import (
 )
 from base.agents.history.transcript_timeline.record.read import project_confirmed_rows
 from base.agents.history.transcript_timeline.sent import load_sealed_sent_rows, sent_inputs
+from base.agents.messages.inbound import EXTERNAL_TIMELINE_PENDING
 from base.agents.runtime_events.model import EffectIntent, IndexedEvent
 from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance
 from base.api_contracts.user_delivery import UserDeliveryMode
@@ -77,7 +78,9 @@ class RecordTimeline:
             rows,
             projected,
         )
-        return await append_batches(conn, incarnation, binding.epoch, context, events, effects)
+        head = await append_batches(conn, incarnation, binding.epoch, context, events, effects)
+        await clear_external_timeline_pending(conn, binding.agent_id, projected)
+        return head
 
     async def _project(
         self,
@@ -133,6 +136,25 @@ async def project_record_rows(
         render_tool=format_tool_use,
         unread=unread,
         load_sent=lambda _until, _wanted: inputs,
+    )
+
+
+async def clear_external_timeline_pending(
+    conn: AsyncConnection, agent_id: int, projected: Projected
+) -> None:
+    inbound_ids = list(
+        dict.fromkeys(
+            entry.item.inbound_id
+            for entry in projected.items
+            if entry.item.kind == "inbound_chat" and entry.item.inbound_id is not None
+        )
+    )
+    if not inbound_ids:
+        return
+    _ = await conn.execute(
+        "UPDATE inbound_messages SET payload = payload - %s "
+        "WHERE agent_id = %s AND id = ANY(%s) AND (payload ? %s)",
+        (EXTERNAL_TIMELINE_PENDING, agent_id, inbound_ids, EXTERNAL_TIMELINE_PENDING),
     )
 
 

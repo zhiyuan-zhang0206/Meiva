@@ -938,6 +938,13 @@ CREATE INDEX inbound_messages_agent_id_created_at_idx
 CREATE INDEX idx_inbound_per_agent_active ON inbound_messages (agent_id, created_at, id)
     WHERE status IN ('pending', 'claimed');
 
+-- Cover Timeline V2 external-harness chats that have been accepted by the
+-- provider (`status = 'done'`) and await `RecordTimeline` sealing into
+-- `agent_runtime_events`, so `list_pending_inbounds` never scans historical
+-- `done` rows.
+CREATE INDEX idx_inbound_per_agent_timeline_pending ON inbound_messages (agent_id, created_at, id)
+    WHERE status = 'done' AND (payload ? 'external_timeline_pending');
+
 -- Watchdog scan: order pending inbounds across all agents by created_at.
 CREATE INDEX idx_inbound_pending_created_at ON inbound_messages (created_at)
     WHERE status = 'pending';

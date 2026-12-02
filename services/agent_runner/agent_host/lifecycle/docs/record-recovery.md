@@ -44,19 +44,24 @@ for claimable input separately. An admitted turn recovers its record before and
 after provider work. The scanner observes file metadata as a hint, and a failed
 scan or a restart leaves the previous cut eligible for another scan.
 JSONL recovery advances only through complete lines. A chained digest covers
-the ordered prefix. Prefix verification and tail reads have separate budgets
-(`BLOCK_BYTES = 256 KiB` and 256 rows per online pass), while a single complete
-row exceeding the regular chunk size may still advance up to the single-row
-ceiling (`MAX_BLOCK_BYTES = 16 MiB`, aligned with `RecordFile.sealed_rows` and
-`row_at`) and atomic timing snapshots may read up to `MAX_SIDECAR_BYTES = 8 MiB`
-and drain in bounded chunks so oversized tool outputs or long sessions do not
-stall recovery. Offline activation (`activate_runtime_timeline`) verifies large
-historical prefixes across up to 1024 `MAX_BLOCK_BYTES` passes (16 GiB upper
-bound against non-advancing loops) rather than failing after one pass budget.
-Prefix checkpoints resume under an exact revision stamp. If the file changes
-while a prefix check is pending, the reader verifies the required prefix again
-in bounded chunks during one file observation. This fallback reads through the
-required anchor once outside the owner transaction. It needs a stable file
+the ordered prefix. Tail reads stay bounded (`BLOCK_BYTES = 256 KiB` and 256
+rows per online pass), while a single complete row exceeding the regular chunk
+size may still advance up to the single-row ceiling (`MAX_BLOCK_BYTES = 16 MiB`,
+aligned with `RecordFile.sealed_rows` and `row_at`) and atomic timing snapshots
+may read up to `MAX_SIDECAR_BYTES = 8 MiB` and drain in bounded chunks so
+oversized tool outputs or long sessions do not stall recovery. Online recovery
+(`HostRecordRecovery` and `OwnerRecordRecovery`) verifies the required prefix
+locally in one file observation outside the write transaction (`max_prefix_bytes
+= None`, streaming in 512 KiB memory chunks) before reading the bounded tail,
+so appending to a large transcript never persists intermediate prefix checkpoints
+across remote database commits. Callers that pass an explicit finite
+`max_prefix_bytes` (such as offline activation `activate_runtime_timeline`,
+which loops up to 1024 `MAX_BLOCK_BYTES` passes for a 16 GiB safety bound, or
+checkpoint-resumption tests) still checkpoint and resume prefix verification
+across passes under an exact revision stamp. If the file changes while a
+bounded prefix check is pending, the reader verifies the required prefix again
+in streaming chunks during one file observation. That fallback reads through
+the required anchor once outside the owner transaction and needs a stable file
 during that read, including the bounded tail read that follows. Appends between
 rounds can therefore make progress without treating inode growth as proof.
 Verification-only writes leave the cursor and effects untouched. A replacement

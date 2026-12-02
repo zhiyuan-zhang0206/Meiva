@@ -34,6 +34,7 @@ from base.agents.messages.inbound import (
     EXTERNAL_DEFERRED,
     EXTERNAL_INBOUND_KINDS,
     EXTERNAL_LATE_RECORD_CHECK,
+    EXTERNAL_TIMELINE_PENDING,
     PASSIVE_INBOUND_KEY,
     InboundKind,
     external_continuation_ready,
@@ -44,6 +45,7 @@ from base.agents.recovery.breaker import record_harness_halt
 from base.db.protocols import AsyncConnectionLike
 from base.db.rows import IdRow, aquery_all
 from base.db.transaction import async_write_transaction
+from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
 from base.lm.harness import ReconciliationUnavailableError
 from base.lm.harness.engine import TurnEngine
 from base.log import logger
@@ -232,6 +234,24 @@ async def reserve_head_batch(
     return claimed
 
 
+async def _runtime_timeline_active(conn: AsyncConnectionLike, agent_id: int) -> bool:
+    ready = await (
+        await conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE name=%s",
+            (RUNTIME_TIMELINE_INDEX,),
+        )
+    ).fetchone()
+    if ready is None:
+        return False
+    row = await (
+        await conn.execute(
+            "SELECT active FROM agent_runtime_streams WHERE agent_id=%s",
+            (agent_id,),
+        )
+    ).fetchone()
+    return row is not None and row[0] is True
+
+
 # meiva:note
 # ACK 2: the rows become done once the harness reports the input in its context.
 async def commit_handed(
@@ -243,15 +263,25 @@ async def commit_handed(
         return
     async with async_write_transaction(pool) as conn:
         await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
+        mark_timeline_pending = direct and await _runtime_timeline_active(conn, agent_id)
         rows = await aquery_all(
             conn,
             IdRow,
-            "UPDATE inbound_messages SET status='done', payload=payload-%s-%s "
+            "UPDATE inbound_messages SET status='done', "
+            "payload = CASE WHEN %s AND kind=%s THEN "
+            "(COALESCE(payload, '{}'::jsonb) - %s - %s) || jsonb_build_object(%s::text, true) "
+            "ELSE payload - %s - %s - %s END "
             "WHERE agent_id=%s AND id=ANY(%s) AND kind=ANY(%s) AND status='claimed' "
             "RETURNING id",
             (
+                mark_timeline_pending,
+                InboundKind.CHAT.value,
                 EXTERNAL_LATE_RECORD_CHECK,
                 EXTERNAL_DEFERRED,
+                EXTERNAL_TIMELINE_PENDING,
+                EXTERNAL_LATE_RECORD_CHECK,
+                EXTERNAL_DEFERRED,
+                EXTERNAL_TIMELINE_PENDING,
                 agent_id,
                 ids,
                 list(EXTERNAL_INBOUND_KINDS),
@@ -295,14 +325,24 @@ async def _commit_reconciled(
     *,
     direct: bool,
 ) -> None:
+    mark_timeline_pending = direct and await _runtime_timeline_active(conn, agent_id)
     for entry in handed:
         rows = await conn.execute(
-            "UPDATE inbound_messages SET status='done', payload=payload-%s-%s "
+            "UPDATE inbound_messages SET status='done', "
+            "payload = CASE WHEN %s AND kind=%s THEN "
+            "(COALESCE(payload, '{}'::jsonb) - %s - %s) || jsonb_build_object(%s::text, true) "
+            "ELSE payload - %s - %s - %s END "
             "WHERE agent_id=%s AND id=ANY(%s) AND kind=ANY(%s) AND status='claimed' "
             "AND (NOT %s OR payload->>%s=%s) RETURNING id",
             (
+                mark_timeline_pending,
+                InboundKind.CHAT.value,
                 EXTERNAL_LATE_RECORD_CHECK,
                 EXTERNAL_DEFERRED,
+                EXTERNAL_TIMELINE_PENDING,
+                EXTERNAL_LATE_RECORD_CHECK,
+                EXTERNAL_DEFERRED,
+                EXTERNAL_TIMELINE_PENDING,
                 agent_id,
                 list(entry.row_ids),
                 list(EXTERNAL_INBOUND_KINDS),
@@ -327,13 +367,14 @@ async def requeue_handed(ctx: MeivaContext, agent_id: int, handed: Sequence[Hand
         await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
         _ = await conn.execute(
             "UPDATE inbound_messages SET status='pending', claimed_at=NULL, "
-            "payload = payload - %s - %s - %s - %s "
+            "payload = payload - %s - %s - %s - %s - %s "
             "WHERE agent_id=%s AND id=ANY(%s) AND kind=ANY(%s) AND status='claimed'",
             (
                 INPUT_KEY_FIELD,
                 RESERVATION_FIELD,
                 EXTERNAL_DEFERRED,
                 EXTERNAL_LATE_RECORD_CHECK,
+                EXTERNAL_TIMELINE_PENDING,
                 agent_id,
                 ids,
                 list(EXTERNAL_INBOUND_KINDS),
@@ -369,7 +410,7 @@ async def settle_halted_turn(
                 conn,
                 IdRow,
                 "UPDATE inbound_messages m SET status='pending', claimed_at=NULL, "
-                "payload = (COALESCE(m.payload, '{}'::jsonb) - %s - %s - %s) || jsonb_build_object("
+                "payload = (COALESCE(m.payload, '{}'::jsonb) - %s - %s - %s - %s) || jsonb_build_object("
                 "  %s::text, "
                 "  CASE WHEN COALESCE(m.payload->>%s, '') ~ '^[0-9]+$' "
                 "  THEN (m.payload->>%s)::int + 1 ELSE 1 END, "
@@ -385,6 +426,7 @@ async def settle_halted_turn(
                     INPUT_KEY_FIELD,
                     EXTERNAL_DEFERRED,
                     EXTERNAL_LATE_RECORD_CHECK,
+                    EXTERNAL_TIMELINE_PENDING,
                     HANDBACK_COUNT_FIELD,
                     HANDBACK_COUNT_FIELD,
                     HANDBACK_COUNT_FIELD,
@@ -492,12 +534,13 @@ async def _retire_unconfirmed_rows(
         return await aquery_all(
             conn,
             _RetiredRow,
-            "UPDATE inbound_messages SET status='done', payload=payload-%s-%s "
+            "UPDATE inbound_messages SET status='done', payload=payload-%s-%s-%s "
             "WHERE agent_id=%s AND id=ANY(%s) AND kind=ANY(%s) AND status='claimed' "
             "RETURNING id, kind",
             (
                 EXTERNAL_LATE_RECORD_CHECK,
                 EXTERNAL_DEFERRED,
+                EXTERNAL_TIMELINE_PENDING,
                 agent_id,
                 ids,
                 list(EXTERNAL_INBOUND_KINDS),
@@ -634,11 +677,18 @@ async def defer_reconciliation(
             ") "
             "UPDATE inbound_messages m "
             "SET payload = COALESCE(m.payload, '{}'::jsonb) "
-            "- %s || jsonb_build_object(%s::text, true) "
+            "- %s - %s || jsonb_build_object(%s::text, true) "
             "FROM prior "
             "WHERE m.id = prior.id "
             "RETURNING m.id, prior.kind, prior.was_deferred",
-            (EXTERNAL_DEFERRED, agent_id, ids, EXTERNAL_LATE_RECORD_CHECK, EXTERNAL_DEFERRED),
+            (
+                EXTERNAL_DEFERRED,
+                agent_id,
+                ids,
+                EXTERNAL_LATE_RECORD_CHECK,
+                EXTERNAL_TIMELINE_PENDING,
+                EXTERNAL_DEFERRED,
+            ),
         )
     cleared = newly_deferred_chat_ids(rows)
     if cleared and on_commit is not None:

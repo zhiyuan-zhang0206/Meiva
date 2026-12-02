@@ -18,6 +18,7 @@ from agent.runtime.external.harness_inbox import (
 )
 from agent.runtime.external.tests.harness_support import (
     FakeEngine,
+    in_a_turn,
     input_key,
     insert_row,
     row_status,
@@ -28,7 +29,11 @@ from agent.runtime.external.tests.harness_support import (
 from agent.runtime.external.tests.harness_support import hosted_resources as hosted_resources
 from base.agents.context import MeivaContext
 from base.agents.inbox.rows import list_pending_inbounds
-from base.agents.messages.inbound import EXTERNAL_DEFERRED, EXTERNAL_LATE_RECORD_CHECK
+from base.agents.messages.inbound import (
+    EXTERNAL_DEFERRED,
+    EXTERNAL_LATE_RECORD_CHECK,
+    EXTERNAL_TIMELINE_PENDING,
+)
 from base.agents.model.birth_config import (
     EXTERNAL_PREPARATION_BIRTH_VERSION,
     EXTERNAL_PREPARATION_BIRTH_VERSION_KEY,
@@ -298,3 +303,105 @@ async def test_requeue_handed_clears_deferred_and_late_check_flags(
     assert EXTERNAL_DEFERRED not in payload
     assert EXTERNAL_LATE_RECORD_CHECK not in payload
     assert [item.id for item in list_pending_inbounds(db_conn, agent_id)] == [row]
+
+
+async def test_timeline_v2_external_chat_marks_timeline_pending_and_stays_in_pending_strip(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    hosted_resources: HostedTurnResources,
+    database_gate: ProcessDbGate,
+    event_bus: EventBus,
+    live_events: LiveEvents,
+) -> None:
+    from base.agents.messages.kwargs import NoteTag
+    from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
+
+    agent_id = _seed_external_agent(db_conn)
+    _ = db_conn.execute(
+        "INSERT INTO schema_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING",
+        (RUNTIME_TIMELINE_INDEX,),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO agent_runtime_streams (agent_id, epoch, context_id, active) "
+        "VALUES (%s, 0, gen_random_uuid(), TRUE)",
+        (agent_id,),
+    )
+    db_conn.commit()
+
+    chat_row = insert_row(db_conn, agent_id, "chat", "user", "hello timeline v2")
+    note_row = insert_row(
+        db_conn,
+        agent_id,
+        "system_note",
+        "system",
+        "fyi",
+        payload=f'{{"note_tag": "{NoteTag.LIFECYCLE_RESTART.value}"}}',
+    )
+    assert [item.id for item in list_pending_inbounds(db_conn, agent_id)] == [chat_row]
+
+    def accept(inputs: Sequence[HarnessInput]) -> Sequence[BridgeEvent]:
+        return in_a_turn([item.key for item in inputs], "done")
+
+    rt = await _admitted_runtime(
+        FakeEngine(script=accept),
+        aops_pool=aops_pool,
+        hosted_resources=hosted_resources,
+        agent_id=agent_id,
+        database_gate=database_gate,
+        event_bus=event_bus,
+        live_events=live_events,
+    )
+    async with asyncio.timeout(20):
+        _ = await run_turn(rt, agent_id, direct=True)
+
+    assert row_status(db_conn, chat_row) == "done"
+    assert row_status(db_conn, note_row) == "done"
+    assert _payload(db_conn, chat_row).get(EXTERNAL_TIMELINE_PENDING) is True
+    assert EXTERNAL_TIMELINE_PENDING not in _payload(db_conn, note_row)
+    assert [item.id for item in list_pending_inbounds(db_conn, agent_id)] == [chat_row]
+
+
+async def test_v1_external_chat_and_closed_epoch_do_not_linger_in_pending_strip(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    hosted_resources: HostedTurnResources,
+    database_gate: ProcessDbGate,
+    event_bus: EventBus,
+    live_events: LiveEvents,
+) -> None:
+    agent_id = _seed_external_agent(db_conn)
+    chat_row = insert_row(db_conn, agent_id, "chat", "user", "v1 chat")
+
+    def accept(inputs: Sequence[HarnessInput]) -> Sequence[BridgeEvent]:
+        return in_a_turn([item.key for item in inputs], "done")
+
+    rt = await _admitted_runtime(
+        FakeEngine(script=accept),
+        aops_pool=aops_pool,
+        hosted_resources=hosted_resources,
+        agent_id=agent_id,
+        database_gate=database_gate,
+        event_bus=event_bus,
+        live_events=live_events,
+    )
+    async with asyncio.timeout(20):
+        _ = await run_turn(rt, agent_id, direct=True)
+
+    assert row_status(db_conn, chat_row) == "done"
+    assert EXTERNAL_TIMELINE_PENDING not in _payload(db_conn, chat_row)
+    assert list_pending_inbounds(db_conn, agent_id) == []
+
+    stale_row = insert_row(db_conn, agent_id, "chat", "user", "stale epoch row")
+    _ = db_conn.execute(
+        "UPDATE inbound_messages SET status='done', payload=%s WHERE id=%s",
+        (Jsonb({EXTERNAL_TIMELINE_PENDING: True, "external_attempt_epoch": 0}), stale_row),
+    )
+    db_conn.commit()
+    assert [item.id for item in list_pending_inbounds(db_conn, agent_id)] == [stale_row]
+
+    _ = db_conn.execute(
+        "UPDATE agent_harness_epochs SET ended_at=now() WHERE agent_id=%s AND seq=0",
+        (agent_id,),
+    )
+    db_conn.commit()
+    assert list_pending_inbounds(db_conn, agent_id) == []
