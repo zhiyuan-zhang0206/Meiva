@@ -2,8 +2,9 @@
 # One permanent provider rejection, or one external-harness turn halted without an answer (quota
 # exhaustion, a stalled turn), stops background wakes. A fresh chat, an operator restart or explicit
 # operator resurrection may try again after a fix (a quota reset, a top-up); successful model progress
-# clears the durable halt. No reset time is read from the provider and no timer resumes the agent. No
-# billing batch recovery is provided.
+# clears the durable halt, and releasing the agent (`release_resources`) clears any active recovery
+# halt. No reset time is read from the provider and no timer resumes the agent. No billing batch
+# recovery is provided.
 
 from __future__ import annotations
 
@@ -260,7 +261,8 @@ async def admit_pending_wake_locked(conn: AsyncConnectionLike, agent_id: int) ->
 # meiva:note
 # The streak, reason, cutoff and breaker-owned until-human window leave together.
 # The stranded-wake cooldown belongs to another writer and survives this reset.
-# Authentication clears with the exact verified retirement receipt under the owner's lock.
+# Authentication clears with the exact verified retirement receipt under the owner's lock;
+# releasing the agent (`clear_recovery_halt`) clears any active recovery halt unconditionally.
 _CLEAR_PERMANENT_REJECT_HALT: LiteralString = (
     "UPDATE agents_meta SET permanent_reject_streak = 0, "
     "last_permanent_reject_reason = NULL, recovery_halted_at = NULL, "
@@ -273,6 +275,17 @@ _CLEAR_RETRYABLE_HALT: LiteralString = (
     _CLEAR_PERMANENT_REJECT_HALT
     + " WHERE id = %s AND last_permanent_reject_reason IS DISTINCT FROM %s"
 )
+
+
+async def clear_recovery_halt(conn: AsyncConnectionLike, agent_id: int) -> None:
+    _ = await conn.execute(
+        _CLEAR_PERMANENT_REJECT_HALT + " WHERE id = %s",
+        (
+            SUPPRESS_REASON_PERMANENT_REJECT,
+            SUPPRESS_REASON_PERMANENT_REJECT,
+            agent_id,
+        ),
+    )
 
 
 async def clear_permanent_reject_halt(cur: AsyncCursor[tuple[object, ...]], agent_id: int) -> None:
