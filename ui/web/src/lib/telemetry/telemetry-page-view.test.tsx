@@ -35,7 +35,7 @@ afterEach(() => {
 
 it("initializes Web Vitals once across authenticated route changes", () => {
   const view = render(<TelemetryPageView pathname="/" />);
-  view.rerender(<TelemetryPageView pathname="/fleet" />);
+  view.rerender(<TelemetryPageView pathname="/insights" />);
 
   expect(register).toHaveBeenCalledTimes(4);
 });

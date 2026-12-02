@@ -125,7 +125,6 @@ def test_emit_bucket_distinguishes_tail_percentiles(emitted_events: EmittedEvent
         ("/api/stats/dashboard", "slow"),
         ("/api/metrics/agents", "slow"),
         ("/api/events", "slow"),
-        ("/api/fleet/graph", "slow"),
         ("/api/agents/42/release", "slow"),
         ("/api/agents/42/neighbors", "slow"),
         ("/api/agents/42/files/content", "slow"),

@@ -1,9 +1,0 @@
-exports = ["use-fleet-graph.ts", "use-force-layout.ts", "use-svg-zoom-pan.ts"]
-
-[uses]
-"use-fleet-graph.test.ts" = ["use-fleet-graph.ts"]
-"use-force-layout.test.tsx" = ["use-force-layout.ts"]
-"use-svg-zoom-pan.test.ts" = ["use-svg-zoom-pan.ts"]
-
-[purity]
-"memory-graph-colors.ts" = "strict"

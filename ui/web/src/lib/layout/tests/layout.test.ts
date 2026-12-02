@@ -40,13 +40,13 @@ describe("home title bars", () => {
 });
 
 describe("LAYOUT_INVARIANTS", () => {
-  it("ids are the canonical I1–I6 sequence, unique", () => {
-    expect(LAYOUT_INVARIANT_IDS).toEqual(["I1", "I2", "I3", "I4", "I5", "I6"]);
+  it("ids are the canonical timeline invariant sequence, unique", () => {
+    expect(LAYOUT_INVARIANT_IDS).toEqual(["I1", "I2", "I3", "I6"]);
     expect(new Set(LAYOUT_INVARIANT_IDS).size).toBe(LAYOUT_INVARIANT_IDS.length);
   });
 
   it("every invariant names a valid page set", () => {
-    const pages = new Set(["timeline", "fleet"]);
+    const pages = new Set(["timeline"]);
     for (const inv of LAYOUT_INVARIANTS) {
       expect(inv.name.length).toBeGreaterThan(0);
       expect(inv.assertion.length).toBeGreaterThan(0);

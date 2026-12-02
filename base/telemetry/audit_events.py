@@ -29,7 +29,7 @@ Payload tiering
 ---------------
 `payload` is a per-``event_type`` JSON bag whose inner shape is deliberately
 left as ``dict`` for most events: they feed display surfaces only (the admin
-event log, the FleetView graph — which branches on the ``event_type`` column,
+event log and relationship reads — which branch on the ``event_type`` column,
 never on payload contents) so a drifted key degrades a rendering, not a
 decision. A payload is modeled (a ``BaseModel`` below) only when a downstream
 program *branches on its contents*, where a silent key drift would change

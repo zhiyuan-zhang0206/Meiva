@@ -57,7 +57,6 @@ EnsureHarnesses = Callable[[str], Awaitable[Sequence[HarnessAvailability]]]
 class DisplayDefaults:
     shell_capture_default_lines: int
     config_audit_default_last: int
-    fleet_graph_decay_lambda: float
     cluster_events_default_limit: int
     neighbors_default_depth: int
     neighbors_default_limit: int
@@ -306,7 +305,6 @@ def gateway_config_from_boot(
         display=DisplayDefaults(
             shell_capture_default_lines=view.display.shell_capture_default_lines,
             config_audit_default_last=view.display.config_audit_default_last,
-            fleet_graph_decay_lambda=view.display.fleet_graph_decay_lambda,
             cluster_events_default_limit=view.display.cluster_events_default_limit,
             neighbors_default_depth=view.display.neighbors_default_depth,
             neighbors_default_limit=view.display.neighbors_default_limit,

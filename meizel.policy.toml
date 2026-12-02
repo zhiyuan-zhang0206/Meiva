@@ -692,7 +692,6 @@ scopes = [
     "ui/web/src/components/content",
     "ui/web/src/components/context",
     "ui/web/src/components/conversation",
-    "ui/web/src/components/fleet",
     "ui/web/src/components/inspector",
     "ui/web/src/components/notifications",
     "ui/web/src/components/ops",

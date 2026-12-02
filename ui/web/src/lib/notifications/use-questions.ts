@@ -1,5 +1,3 @@
-// meiva:link ui/web/src/docs/frontend-components/fleet-view.md
-
 "use client";
 
 import { useQuery, type QueryClient } from "@tanstack/react-query";

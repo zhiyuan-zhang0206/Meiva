@@ -1,4 +1,4 @@
-exports = ["agent-sidebar", "app", "auth", "connection", "content", "context", "conversation", "fleet", "inspector", "plugins", "run-timeline", "shell", "ui"]
+exports = ["agent-sidebar", "app", "auth", "connection", "content", "context", "conversation", "inspector", "plugins", "run-timeline", "shell", "ui"]
 
 [uses]
 "agent-sidebar" = ["agents", "app", "notifications", "plugins", "ui"]
@@ -9,7 +9,6 @@ exports = ["agent-sidebar", "app", "auth", "connection", "content", "context", "
 "content" = ["ui"]
 "context" = ["app", "content", "inspector", "ui"]
 "conversation" = ["content", "notifications", "ui"]
-"fleet" = ["agents", "plugins", "ui"]
 "inspector" = ["agents", "ui"]
 "notifications" = ["content", "ui"]
 "plugins" = ["ui"]

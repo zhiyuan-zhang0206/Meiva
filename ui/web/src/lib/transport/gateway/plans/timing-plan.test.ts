@@ -19,7 +19,7 @@ describe("slow request report", () => {
       ["/api/stats/dashboard?hours=6", "stats.dashboard"],
       ["/api/agents/2697/inspect/statistics?hours=1", "agents.id.inspect.statistics"],
       ["/api/agents/2697/shell/42", "agents.id.shell.id"],
-      ["/api/fleet/graph", "fleet.graph"],
+      ["/api/agents/roster", "agents.roster"],
       ["/api/memory/search?q=x", "memory.search"],
     ] as const;
     const keys = routes.map(([path]) => slowRequestReport(path, 801)?.key);

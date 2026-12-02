@@ -53,9 +53,8 @@ MAX_SAMPLES_PER_ROUTE = 10_000
 # alert tier while remaining visible on the all-route dashboard.
 #
 # The "slow" tier covers reads that pay a Loki/embedding round-trip per
-# request. /api/agents/{agent_id}/neighbors is a per-request Loki edge-stream
-# read — the same data shape as /api/fleet/graph. Holding it to the fast
-# tier's 3s bar is unattainable for any Loki-backed read.
+# request. /api/agents/{agent_id}/neighbors is a per-request edge-stream
+# read; holding it to the fast tier's 3s bar is unattainable for heavy reads.
 R17_R18_EXCLUSION_ROUTE_PATTERNS: dict[str, tuple[str, ...]] = {
     "llm": (
         r"/api/agents/.*/messages",
@@ -68,7 +67,6 @@ R17_R18_EXCLUSION_ROUTE_PATTERNS: dict[str, tuple[str, ...]] = {
         r"/api/stats/dashboard",
         r"/api/metrics/agents",
         r"/api/events",
-        r"/api/fleet/graph",
         r"/api/agents/.*/release",
         r"/api/agents/.*/neighbors",
         r"/api/agents/.*/files/.*",

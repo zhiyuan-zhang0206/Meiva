@@ -5,7 +5,7 @@ import type {
   UiStatContribution,
 } from "../contracts/types";
 
-export const NAV_LOCATIONS = ["sidebar", "settings", "fleet-toolbar"] as const;
+export const NAV_LOCATIONS = ["sidebar", "settings"] as const;
 export type NavLocation = (typeof NAV_LOCATIONS)[number];
 
 export function filterPluginNav(

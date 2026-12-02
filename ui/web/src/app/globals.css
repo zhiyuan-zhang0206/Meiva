@@ -495,15 +495,6 @@
 }
 
 
-/* FleetView performance: off-screen tree nodes skip paint/layout via CSS containment.
-   With 500+ agents the initial render cost is dominated by layout; content-visibility
-   defers off-screen items until they approach the viewport. */
-.fleet-tree-item {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 40px;
-}
-
-
 /* meiva:note
    Timeline rows always render at their real height. Long conversations are
    bounded by the virtual window instead (only the viewport and one viewport on

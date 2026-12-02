@@ -263,19 +263,6 @@ def test_inspector_scrollbar_hover_reveal(
         ctx.close()
 
 
-@pytest.mark.parametrize("width", VIEWPORTS)
-def test_fleet_layout_invariants(
-    width: int, playwright_browser: Browser, frontend_target: str
-) -> None:
-    ctx = new_context(playwright_browser, width)
-    try:
-        page = open_page(ctx, frontend_target, "/fleet", stub_api=not OVERRIDE_BASE_URL)
-        page.get_by_role("button", name="Graph layout settings").wait_for()
-        assert _no_page_scroll(page), "I1: page-level horizontal scroll (fleet)"
-    finally:
-        ctx.close()
-
-
 # meiva:link tests/e2e/visual/docs/layout-invariants.md
 VIEWPORT_HEIGHT = 664
 KEYBOARD_HEIGHT = 480

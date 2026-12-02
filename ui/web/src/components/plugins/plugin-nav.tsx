@@ -19,7 +19,7 @@ import { FLEX, FLEX_COL } from "@/lib/layout/layout";
 import { pluginPageRoute, usePluginNav, type NavLocation } from "@/lib/plugins/plugin-nav";
 import { cn } from "@/lib/format/utils";
 
-/** Icon links for a toolbar row — the sidebar footer and the fleet header. */
+/** Icon links for a toolbar row — the sidebar footer. */
 export function PluginNavIcons({ location }: { location: NavLocation }) {
   const entries = usePluginNav(location);
   if (entries.length === 0) return null;

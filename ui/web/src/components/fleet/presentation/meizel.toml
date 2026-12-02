@@ -1,4 +1,0 @@
-exports = ["labels.ts"]
-
-[uses]
-"labels.test.ts" = ["labels.ts"]
