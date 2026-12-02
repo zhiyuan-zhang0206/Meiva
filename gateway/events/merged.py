@@ -11,7 +11,7 @@ import json
 import logging
 import math
 import time
-from collections.abc import AsyncGenerator, Coroutine, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Sequence
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass
 from functools import partial
@@ -25,7 +25,15 @@ from redis.asyncio.client import PubSub
 from base import telemetry
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.events.live.bus import EventBus
-from base.events.live.projection import EVENT_ADAPTER, GLOBAL_ROLES, TimelineDraft, TimelineHead
+from base.events.live.projection import (
+    EVENT_ADAPTER,
+    GLOBAL_ROLES,
+    AgentSpawned,
+    AgentUpdated,
+    Event,
+    TimelineDraft,
+    TimelineHead,
+)
 from base.events.live.redis_client import AuthRetryAsyncRedis, retry_auth_failures_async
 from base.events.live.redis_resilience import AuthRetry
 from gateway.agents.eval_guard import deny_isolated_result_read
@@ -37,6 +45,12 @@ from gateway.events.sse import (
 )
 from gateway.events.sse_frames import SseCadence, parse_agent_ids, sse_frame, warm_frame
 from gateway.events.timeline_heads import MAX_AGENTS_PER_STREAM, TimelineFeed, TimelineHeadsAppState
+from gateway.events.visible_agents import (
+    VISIBLE_READ_ERRORS,
+    VisibleAgentFilter,
+    load_visible_agents_async,
+    read_agent_visible_async,
+)
 from gateway.http.auth.cluster_middleware import stream_credential_valid
 from gateway.http.config import gateway_config, gateway_state, state_as
 from gateway.http.middleware import runtime_metrics, stopping
@@ -177,10 +191,34 @@ def open_pubsub(bus: EventBus) -> PubsubPair:
     return pubsub, client
 
 
-def _route(
+def _deliver_event(
+    event: Event,
+    payload: str,
+    queues: dict[Channel, ChannelQueue],
+    timeline: TimelineFeed | None,
+    *,
+    allow_all: bool,
+    allow_global: bool,
+) -> None:
+    if isinstance(event, TimelineHead):
+        if allow_all and timeline is not None:
+            timeline.hint(event)
+        return
+    if isinstance(event, TimelineDraft):
+        if allow_all and timeline is not None and timeline.allows_draft(event):
+            queues["all"].add(payload)
+        return
+    if allow_all and "all" in queues:
+        queues["all"].add(payload)
+    if allow_global and "global" in queues and event.role in GLOBAL_ROLES:
+        queues["global"].add(payload)
+
+
+async def _route(
     payload: str,
     queues: dict[Channel, ChannelQueue],
     agent_filter: set[int] | None,
+    visible_filter: VisibleAgentFilter | None,
     timeline: TimelineFeed | None,
 ) -> None:
     try:
@@ -188,20 +226,31 @@ def _route(
     except ValidationError:
         queues[_EVENTS_SOURCE_OWNER].add_unparseable()
         return
-    if agent_filter is not None and event.agent_id != 0 and event.agent_id not in agent_filter:
+    if visible_filter is not None:
+        if (
+            isinstance(event, (AgentSpawned, AgentUpdated))
+            and await visible_filter.on_lifecycle_event(event)
+            and timeline is not None
+        ):
+            timeline.set_agents(visible_filter.watched)
+        _deliver_event(
+            event,
+            payload,
+            queues,
+            timeline,
+            allow_all=visible_filter.allows(event.agent_id),
+            allow_global=True,
+        )
         return
-    if isinstance(event, TimelineHead):
-        if timeline is not None:
-            timeline.hint(event)
-        return
-    if isinstance(event, TimelineDraft):
-        if timeline is not None and timeline.allows_draft(event):
-            queues["all"].add(payload)
-        return
-    if "all" in queues:
-        queues["all"].add(payload)
-    if "global" in queues and event.role in GLOBAL_ROLES:
-        queues["global"].add(payload)
+    allowed = agent_filter is None or event.agent_id == 0 or event.agent_id in agent_filter
+    _deliver_event(
+        event,
+        payload,
+        queues,
+        timeline,
+        allow_all=allowed,
+        allow_global=allowed,
+    )
 
 
 async def _drain(
@@ -210,6 +259,7 @@ async def _drain(
     flush_interval: float,
     queues: dict[Channel, ChannelQueue],
     agent_filter: set[int] | None,
+    visible_filter: VisibleAgentFilter | None,
     auth_retry: AuthRetry,
     timeline: TimelineFeed | None,
 ) -> bool:
@@ -229,7 +279,7 @@ async def _drain(
         payload = msg["data"]
         if not isinstance(payload, str):
             continue
-        _route(payload, queues, agent_filter, timeline)
+        await _route(payload, queues, agent_filter, visible_filter, timeline)
     return False
 
 
@@ -339,6 +389,8 @@ async def merged_event_stream(
     pending_limit: int,
     cadence: SseCadence,
     timeline: TimelineFeed | None = None,
+    visible_filter: VisibleAgentFilter | None = None,
+    authorize: Callable[[], Awaitable[bool]] | None = None,
 ) -> AsyncGenerator[bytes, None]:
     pubsub, client = open_pubsub(bus)
     queues: dict[Channel, ChannelQueue] = {
@@ -347,10 +399,11 @@ async def merged_event_stream(
     opened = time.monotonic()
     flush_interval = 1.0 / throttle_rate
     _log.info(
-        "sse merged attach: channels=%s throttle_rate=%.1f/s pending_limit=%d",
+        "sse merged attach: channels=%s throttle_rate=%.1f/s pending_limit=%d visible=%s",
         list(channels),
         throttle_rate,
         pending_limit,
+        visible_filter is not None,
     )
     async with (
         AsyncExitStack() as resources,
@@ -360,6 +413,7 @@ async def merged_event_stream(
                 request,
                 channels,
                 agent_filter,
+                visible_filter,
                 cadence,
                 timeline,
                 pubsub,
@@ -373,7 +427,10 @@ async def merged_event_stream(
     ):
         try:
             async for frame in frames:
-                if timeline is not None and not await timeline.refresh_access():
+                if timeline is not None:
+                    if not await timeline.refresh_access():
+                        return
+                elif authorize is not None and not await authorize():
                     return
                 yield frame
         except GeneratorExit:
@@ -403,6 +460,7 @@ async def _merged_frames(
     request: Request,
     channels: Sequence[Channel],
     agent_filter: set[int] | None,
+    visible_filter: VisibleAgentFilter | None,
     cadence: SseCadence,
     timeline: TimelineFeed | None,
     pubsub: PubSub,
@@ -420,6 +478,18 @@ async def _merged_frames(
             yield channel_error_frame(channel, message)
         if len(errors) == len(channels):
             return
+        if visible_filter is not None:
+            try:
+                watched = await visible_filter.initialize()
+            except VISIBLE_READ_ERRORS as exc:
+                _log.warning("sse merged visible agents init failed: %r", exc)
+                for channel in queues:
+                    yield channel_error_frame(
+                        channel, f"event stream interrupted: {type(exc).__name__}"
+                    )
+                return
+            if timeline is not None:
+                timeline.set_agents(watched)
         runtime_metrics.sse_opened("merged")
         metrics_opened = True
 
@@ -433,6 +503,7 @@ async def _merged_frames(
                 request,
                 pubsub,
                 agent_filter,
+                visible_filter,
                 cadence,
                 timeline,
                 queues,
@@ -461,6 +532,7 @@ async def _stream_frames(
     request: Request,
     pubsub: PubSub,
     agent_filter: set[int] | None,
+    visible_filter: VisibleAgentFilter | None,
     cadence: SseCadence,
     timeline: TimelineFeed | None,
     queues: dict[Channel, ChannelQueue],
@@ -470,7 +542,14 @@ async def _stream_frames(
     last_data_frame = last_comment = time.monotonic()
     while timeline is None or not timeline.closed:
         reading = _drain(
-            pubsub, request, flush_interval, queues, agent_filter, bus.auth_retry, timeline
+            pubsub,
+            request,
+            flush_interval,
+            queues,
+            agent_filter,
+            visible_filter,
+            bus.auth_retry,
+            timeline,
         )
         async with aclosing(_drain_frames(reading, timeline)) as drained:
             async for result in drained:
@@ -514,9 +593,42 @@ async def _timeline_access(request: Request) -> bool:
     return await stream_credential_valid(request)
 
 
+def _validate_explicit_agents(selected_agents: set[int]) -> bool:
+    return len(selected_agents) <= MAX_AGENTS_PER_STREAM and all(
+        0 <= agent <= MAX_SEQ for agent in selected_agents
+    )
+
+
+def _validate_stream_query(
+    selected_channels: Sequence[Channel],
+    selected_agents: set[int] | None,
+    *,
+    timeline: Literal["2"] | None,
+    visible: bool,
+) -> None:
+    if visible:
+        if "all" not in selected_channels:
+            raise HTTPException(422, "Visible agent streaming requires the all channel")
+        if selected_agents is not None and not _validate_explicit_agents(selected_agents):
+            raise HTTPException(
+                422,
+                f"agents must contain at most {MAX_AGENTS_PER_STREAM} valid agent ids",
+            )
+    if timeline is not None and (
+        "all" not in selected_channels
+        or (not visible and selected_agents is None)
+        or (selected_agents is not None and not _validate_explicit_agents(selected_agents))
+    ):
+        raise HTTPException(
+            422, "Timeline streaming requires a bounded agents filter and the all channel"
+        )
+
+
 # meiva:note
 # `channels` defaults to every channel and refuses an empty or unknown selection;
 # `agents` defaults to no filter, and `agents=0` keeps system-level events only.
+# `visible=true` dynamically tracks `display_to_user=TRUE` agents on `all` (capped by
+# `sse.max_visible_agents_per_stream`) unioned with any optional explicit `agents`.
 # Each flush is `data: {"ch": .., "events": [..]}` plus `"dropped"` when that
 # channel shed payloads since its previous flush.
 # meiva:link gateway/events/docs/sse/sse.md
@@ -526,40 +638,49 @@ async def get_merged_stream(
     agents: str | None = None,
     channels: str | None = None,
     timeline: Literal["2"] | None = None,
+    *,
+    visible: bool = False,
 ) -> StreamingResponse:
     sse = gateway_config(request).sse
     selected_channels, selected_agents = parse_channels(channels), parse_agents(agents)
-    feed = None
-    if timeline is not None:
-        if (
-            "all" not in selected_channels
-            or selected_agents is None
-            or len(selected_agents) > MAX_AGENTS_PER_STREAM
-            or any(agent < 0 or agent > MAX_SEQ for agent in selected_agents)
-        ):
-            raise HTTPException(
-                422, "Timeline streaming requires a bounded agents filter and the all channel"
-            )
+    _validate_stream_query(selected_channels, selected_agents, timeline=timeline, visible=visible)
+    authorize: Callable[[], Awaitable[bool]] | None = None
+    visible_filter: VisibleAgentFilter | None = None
+    feed: TimelineFeed | None = None
+    if visible or timeline is not None:
         await asyncio.to_thread(deny_isolated_result_read, request)
-        watched = selected_agents - {0}
-        if watched:
+        authorize = partial(_timeline_access, request)
+    if visible:
+        pinned = frozenset((selected_agents or set()) - {0})
+        db_pool = gateway_state(request).db_pool
+        visible_filter = VisibleAgentFilter(
+            pinned=pinned,
+            max_visible=sse.max_visible_agents_per_stream,
+            load_visible=partial(load_visible_agents_async, db_pool),
+            read_visible=partial(read_agent_visible_async, db_pool),
+        )
+    if timeline is not None:
+        watched = (selected_agents or set()) - {0}
+        if visible or watched:
             feed = TimelineFeed(
                 watched,
                 state_as(request, TimelineHeadsAppState).timeline_heads,
                 interval=sse.timeline_head_interval_seconds,
                 monotonic=gateway_state(request).clock.monotonic,
-                authorize=partial(_timeline_access, request),
+                authorize=authorize,
             )
     return StreamingResponse(
         merged_event_stream(
             gateway_state(request).bus,
             request,
             channels=selected_channels,
-            agent_filter=selected_agents,
+            agent_filter=None if visible else selected_agents,
             throttle_rate=sse.throttle_rate,
             pending_limit=sse.channel_pending_limit,
             cadence=SseCadence(),
             timeline=feed,
+            visible_filter=visible_filter,
+            authorize=authorize,
         ),
         media_type="text/event-stream",
         headers={

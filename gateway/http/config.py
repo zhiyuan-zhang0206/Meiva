@@ -99,6 +99,7 @@ class SseTuning:
     throttle_rate: float
     channel_pending_limit: int
     timeline_head_interval_seconds: float = 2.0
+    max_visible_agents_per_stream: int = 128
 
 
 # meiva:note
@@ -330,6 +331,7 @@ def gateway_config_from_boot(
             throttle_rate=gateway.sse_throttle_rate,
             channel_pending_limit=gateway.sse_channel_pending_limit,
             timeline_head_interval_seconds=gateway.sse_timeline_head_interval_seconds,
+            max_visible_agents_per_stream=gateway.sse_max_visible_agents_per_stream,
         ),
         alerts=AlertSettings(
             webhook_token="" if alerts_token is None else alerts_token.get_secret_value(),
