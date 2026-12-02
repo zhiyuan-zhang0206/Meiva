@@ -44,8 +44,11 @@ waits for the qualified snapshot on a tail return. The seen acknowledgement
 waits until the opening rows are visible at their destination. A return
 interrupted while loading leaves the old watermark and seen cursor available
 for the next entry. With no eligible reply the view opens at the tail. A first
-visit uses the first unread delivery as its boundary. The existing fast path
-opens a known-quiet first visit at the tail.
+visit uses the first unread delivery as its boundary. A known-quiet visit — either
+a first visit or a tail return whose live timeline is already ready and unchanged
+past the departure watermark with no cached unseen delivery — opens at the tail
+immediately without waiting on the user-messages read, while the seen feed still
+refreshes in the background.
 
 The boundary includes the previous human prompt when it belongs to the same
 continuous question and answer: the prompt is on the same compact rank and

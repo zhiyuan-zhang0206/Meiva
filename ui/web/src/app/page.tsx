@@ -24,6 +24,7 @@ import { useUserSettings } from "@/lib/state/use-user-settings";
 import {
   useRuntimeTimeline,
   useRuntimeTimelineCapability,
+  useRuntimeTimelinePool,
   useRuntimeTimelinePoolStream,
   useRuntimeTimelinePrewarm,
 } from "@/lib/timeline/use-runtime-timeline";
@@ -39,18 +40,26 @@ import { HomePageView } from "./home-view";
 // surface shows out of this function.
 // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
 export default function HomePage() {
+  const { bfcacheId } = useRouter();
+  return <HomePageRoot bfcacheId={bfcacheId} />;
+}
+
+export function HomePageRoot({ bfcacheId }: { bfcacheId: string }) {
   const agentId = useStore((state) => state.activeId);
+  const pool = useRuntimeTimelinePool();
   const capability = useRuntimeTimelineCapability(agentId);
   const selectedAgent = useAgent(agentId);
-  const [lastResolvedRoute, setLastResolvedRoute] = useState<"v2" | "legacy" | null>(null);
-  if (capability.data !== undefined && capability.data !== lastResolvedRoute) {
-    setLastResolvedRoute(capability.data);
+  const [v2StreamLatched, setV2StreamLatched] = useState(() => (pool?.size ?? 0) > 0);
+  if (capability.data === "v2" && !v2StreamLatched) {
+    setV2StreamLatched(true);
+  }
+  const [hasResolvedRoute, setHasResolvedRoute] = useState(() => (pool?.size ?? 0) > 0);
+  if (capability.data !== undefined && !hasResolvedRoute) {
+    setHasResolvedRoute(true);
   }
   const streamReady =
-    agentId === null || capability.data !== undefined || lastResolvedRoute !== null;
-  const timeline =
-    capability.data === "v2" ||
-    (capability.data === undefined && lastResolvedRoute === "v2" && agentId !== null);
+    agentId === null || hasResolvedRoute || capability.data !== undefined;
+  const timeline = v2StreamLatched || capability.data === "v2";
   const pinnedHiddenId =
     timeline && selectedAgent.data?.display_to_user === false ? agentId : null;
   return (
@@ -61,7 +70,7 @@ export default function HomePage() {
       pinnedAgentId={pinnedHiddenId}
     >
       <ViewportAnomalyDiagnostic />
-      <HomePageWiring capability={capability} timelineStreamActive={timeline} />
+      <HomePageWiring bfcacheId={bfcacheId} capability={capability} timelineStreamActive={timeline} />
     </AgentEventStreamProvider>
   );
 }
@@ -72,9 +81,11 @@ export default function HomePage() {
 // component makes.
 // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
 function HomePageWiring({
+  bfcacheId,
   capability,
   timelineStreamActive,
 }: {
+  bfcacheId: string;
   capability: ReturnType<typeof useRuntimeTimelineCapability>;
   timelineStreamActive: boolean;
 }) {
@@ -83,7 +94,6 @@ function HomePageWiring({
   const composerFocusToken = useStore((state) => state.composerFocusToken);
   const setMobileSidebarOpen = useStore((state) => state.setMobileSidebarOpen);
   const liveAnchorAt = useTimelineStore((state) => state.liveAnchorAt);
-  const { bfcacheId } = useRouter();
   const showError = useCallback((msg: string) => showToast(msg), [showToast]);
   const breakpoint = useBreakpoint();
   const sidebar = useSidebarCollapsed();
