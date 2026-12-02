@@ -19,7 +19,6 @@ Meiva's web user interface — Next.js 16 (App Router) + React 19 + Tailwind CSS
 
 ```
 /                             Chat view — sidebar + timeline + composer (homepage)
-/fleet                        Fleet supervision view — agent relationship graph
 /login                        Login page
 /shell/[agentId]/[sessionId]  Terminal session (session backend proxy)
 /control                      Compatibility route — opens `/` with the floating Settings modal (`SettingsModalHost`) at the requested `#hash` / `?schedule=<id>`
@@ -44,7 +43,7 @@ Meiva's web user interface — Next.js 16 (App Router) + React 19 + Tailwind CSS
 - [Mobile, tablet and coarse-pointer UX](mobile-and-tablet-ux.md) — orthogonal geometry vs. input/viewport physics contract across phones, iPads, and WebKit
 - [State management](frontend-state/frontend-state.md) — three mechanisms division of labor + per-thread timeline cache + timeline view anchor
 - [Data flow](frontend-data-flow/frontend-data-flow.md) — dual SSE Provider architecture + hook directory
-- [Components](frontend-components/frontend-components.md) — chat view / Fleet view / settings page components
+- [Components](frontend-components/frontend-components.md) — chat view / settings page components
 - [Loading states](frontend-components/loading-states.md) — the one loading indicator (a bare turning ring), no loading sentence, no skeleton
 
 ## Entry points

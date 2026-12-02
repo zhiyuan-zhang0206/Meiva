@@ -2,11 +2,10 @@ exports = ["agents.ts", "owner.ts", "timeline.ts"]
 
 [uses]
 "agents.ts" = ["types.ts"]
-"fold.test.ts" = ["agents.ts", "graph.ts", "index.ts", "questions.ts"]
-"graph.ts" = ["types.ts"]
+"fold.test.ts" = ["agents.ts", "index.ts", "questions.ts"]
 "item-id.test.ts" = ["epoch-id.ts", "item-id.ts"]
 "item-id.ts" = ["epoch-id.ts"]
-"index.ts" = ["agents.ts", "epoch-id.ts", "graph.ts", "item-id.ts", "overlay-id.ts", "questions.ts", "types.ts"]
+"index.ts" = ["agents.ts", "epoch-id.ts", "item-id.ts", "overlay-id.ts", "questions.ts", "types.ts"]
 "overlay-id.ts" = ["epoch-id.ts", "item-id.ts"]
 "questions.ts" = ["types.ts"]
 "owner.ts" = ["index.ts", "repair.ts"]
@@ -16,7 +15,6 @@ exports = ["agents.ts", "owner.ts", "timeline.ts"]
 [purity]
 "agents.ts" = "strict"
 "epoch-id.ts" = "strict"
-"graph.ts" = "strict"
 "index.ts" = "strict"
 "item-id.ts" = "strict"
 "overlay-id.ts" = "strict"

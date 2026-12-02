@@ -2,7 +2,7 @@
 
 `category=audit` events are recorded in Postgres (docs/decisions/data/database/2026-10-02-audit-events-in-postgres.md);
 Loki holds only a projection that expires. Every reader that needs audit history reads here:
-`/api/events`, the run timeline, the fleet graph and the neighbors walk. Rows come back in the
+`/api/events`, the run timeline, and the neighbors walk. Rows come back in the
 same dict shape `gateway.events.loki_rows.query_events` returns, so one merge serves both.
 
 Row `id` is the event's stream id (the unsigned form of `audit_events.event_uid`), the same value
@@ -31,9 +31,6 @@ from base.events.reads import (
 )
 from base.events.reads import (
     edge_counts as edge_counts,
-)
-from base.events.reads import (
-    edge_weights as edge_weights,
 )
 
 

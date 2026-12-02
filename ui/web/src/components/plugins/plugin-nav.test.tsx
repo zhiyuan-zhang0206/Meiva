@@ -30,13 +30,6 @@ const LEDGER = {
   icon: "coins",
   page: "balance/index.html",
 };
-const FLEET = {
-  plugin: "board",
-  location: "fleet-toolbar",
-  label: "Board",
-  icon: "kanban",
-  page: "board/",
-};
 
 function renderNav(ui: React.ReactElement) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -48,7 +41,7 @@ beforeEach(() => {
   transport.getUiContributions.mockResolvedValue({
     themes: [],
     stats: [],
-    nav: [BOARD, LEDGER, FLEET],
+    nav: [BOARD, LEDGER],
   });
 });
 
@@ -59,9 +52,8 @@ describe("plugin nav", () => {
     renderNav(<PluginNavList location="settings" />);
 
     await waitFor(() => expect(screen.getByText("Balance")).toBeTruthy());
-    // The sidebar and fleet-toolbar declarations are not this surface's.
+    // The sidebar declaration is not this surface's.
     expect(screen.queryByText("Task board")).toBeNull();
-    expect(screen.queryByText("Board")).toBeNull();
   });
 
   it("links to the console route carrying the plugin and the declared page", async () => {
@@ -79,13 +71,13 @@ describe("plugin nav", () => {
   });
 
   it("renders an icon entry as an attributed link to its page", async () => {
-    renderNav(<PluginNavIcons location="fleet-toolbar" />);
+    renderNav(<PluginNavIcons location="sidebar" />);
 
-    await waitFor(() => expect(screen.getByLabelText("Board (board)")).toBeTruthy());
+    await waitFor(() => expect(screen.getByLabelText("Task board (board)")).toBeTruthy());
     // next/link normalizes the trailing slash off the CONSOLE route; the
     // gateway mount URL keeps it (plugin-page-frame.test.tsx), and a directory
     // reached without one redirects to it.
-    expect(screen.getByLabelText("Board (board)").getAttribute("href")).toBe(
+    expect(screen.getByLabelText("Task board (board)").getAttribute("href")).toBe(
       "/plugin/board/board",
     );
   });
@@ -93,7 +85,7 @@ describe("plugin nav", () => {
   it("renders nothing when no plugin declares an entry for the location", async () => {
     transport.getUiContributions.mockResolvedValue({ themes: [], nav: [], stats: [] });
 
-    const { container } = renderNav(<PluginNavIcons location="fleet-toolbar" />);
+    const { container } = renderNav(<PluginNavIcons location="sidebar" />);
 
     await waitFor(() => expect(transport.getUiContributions).toHaveBeenCalled());
     expect(container.innerHTML).toBe("");

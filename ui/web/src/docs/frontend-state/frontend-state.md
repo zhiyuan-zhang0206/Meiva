@@ -14,7 +14,7 @@ including force requests. Authoritative roster reads update lifecycle rows.
 | Zustand `timeline-store.ts` | **SSE-driven timeline state** (items/turnActive/streamingCode/streamingIds/hasMoreOlder and the compact display buffer); split from `store.ts` so high-frequency code_delta/chat_delta folding only notifies timeline subscribers, not sidebar/spawn/banner | `lib/timeline-store.ts` |
 | localStorage | **Per-device selections** and library-managed panel widths. The [browser port](browser-port.md) documents how the app reads and stores them. | `use-agents.ts`, `home-layout.tsx` |
 
-`display.*`/`behavior.*`/`feature.*` covers: inspector open state, timestamp/date/clock preferences, sidebar collapse/view mode/sort/stats/show terminated, Fleet graph layout controls, shell terminal theme, spawn model/reasoning_effort, notification and confirmation toggles, `behavior.replySuggestions`, cross-reload reading-position restore (`feature.reloadReadingRestore`, on by default in `Control -> Preferences -> Advanced`), one-realtime-connection (`web.sseSingleStream`, off by default) — defaults in `lib/contracts/types.ts:USER_SETTING_DEFAULTS`.
+`display.*`/`behavior.*`/`feature.*` covers: inspector open state, timestamp/date/clock preferences, sidebar collapse/view mode/sort/stats/show terminated, shell terminal theme, spawn model/reasoning_effort, notification and confirmation toggles, `behavior.replySuggestions`, cross-reload reading-position restore (`feature.reloadReadingRestore`, on by default in `Control -> Preferences -> Advanced`), one-realtime-connection (`web.sseSingleStream`, off by default) — defaults in `lib/contracts/types.ts:USER_SETTING_DEFAULTS`.
 
 ## Reaching the browser
 

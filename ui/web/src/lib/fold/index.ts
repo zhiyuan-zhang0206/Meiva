@@ -6,12 +6,11 @@
 // and applies the returned outcome; hooks only read their keys.
 //
 // Lifecycle hints schedule authoritative roster/directory/detail reads.
-// Pages, questions and the fleet graph invalidate from event hints.
+// Pages and questions invalidate from event hints.
 // The owner coalesces reads and guarantees trailing repair across event races.
 
 import { AGENTS_QUERY_KEY, AGENT_DIRECTORY_QUERY_KEY, AGENT_DETAIL_QUERY_KEY, foldAgents } from "./agents";
 import type { SystemEvent } from "../contracts/types";
-import { FLEET_GRAPH_KEY_PREFIX, foldFleetGraph } from "./graph";
 import { foldQuestions, QUESTIONS_QUERY_KEY } from "./questions";
 import type { FoldInvalidation, FoldOutcome, FoldWrite } from "./types";
 import { NO_FOLD } from "./types";
@@ -30,11 +29,9 @@ export const RECONNECT_QUERY_KEYS: readonly (readonly unknown[])[] = [
   ["user-messages"],
   QUESTIONS_QUERY_KEY,
   ATTENTION_COUNTS_KEY,
-  FLEET_GRAPH_KEY_PREFIX,
 ];
 export { AGENTS_QUERY_KEY, AGENT_DIRECTORY_QUERY_KEY, AGENT_DETAIL_QUERY_KEY } from "./agents";
 export { QUESTIONS_QUERY_KEY } from "./questions";
-export { FLEET_GRAPH_KEY_PREFIX } from "./graph";
 export { isEpochItemId, isSyntheticEpochItemId, parseEpochItemId, type EpochItemId } from "./epoch-id";
 export {
   dropLiveOverlays,
@@ -106,9 +103,8 @@ export function foldAgainstCache(
   }
 
   // meiva:note
-  // Questions and the fleet graph share the owner's bounded coalescing policy.
+  // Questions use the owner's bounded coalescing policy.
   invalidations.push(...foldQuestions(ev).invalidations);
-  invalidations.push(...foldFleetGraph(ev).invalidations);
 
   if (writes.length === 0 && invalidations.length === 0) return NO_FOLD;
   return { writes, invalidations };

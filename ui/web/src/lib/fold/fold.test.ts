@@ -9,10 +9,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { inspectLiveQueryKey, type AgentRow, type SystemEvent } from "../contracts/types";
 import { AGENTS_QUERY_KEY, foldAgents, AGENT_DIRECTORY_QUERY_KEY, AGENT_DETAIL_QUERY_KEY } from "./agents";
-import { foldFleetGraph } from "./graph";
 import { foldAgainstCache, applyEvent } from "./index";
 import { foldQuestions, QUESTIONS_QUERY_KEY } from "./questions";
-import { FLEET_GRAPH_KEY_PREFIX } from "./graph";
 
 const baseAgent: AgentRow = {
   agent_id: 1,
@@ -72,11 +70,6 @@ describe("invalidation policies", () => {
   it("question_resolved invalidates the questions query", () => {
     const o = foldQuestions({ role: "question_resolved", agent_id: 1, question_id: 1 } as unknown as SystemEvent);
     expect(o.invalidations).toEqual([{ key: QUESTIONS_QUERY_KEY }]);
-  });
-
-  it("fleet graph invalidates on spawn and update", () => {
-    const spawn = { role: "agent_spawned", agent_id: 1, snapshot: baseAgent } as unknown as SystemEvent;
-    expect(foldFleetGraph(spawn).invalidations.map((i) => i.key[0])).toContain(FLEET_GRAPH_KEY_PREFIX[0]);
   });
 });
 

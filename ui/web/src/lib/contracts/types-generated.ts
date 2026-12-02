@@ -1999,22 +1999,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/fleet/graph": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_fleet_graph_api_fleet_graph_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/frontend-telemetry": {
         parameters: {
             query?: never;
@@ -2828,29 +2812,6 @@ export interface components {
             critical?: number | null;
             error?: number | null;
             warning?: number | null;
-        };
-        FleetGraphEdge: {
-            from_agent: number;
-            to_agent: number;
-            event_type: string;
-            weight: number;
-            event_count: number;
-            last_seen_at: string;
-        };
-        FleetGraphNode: {
-            agent_id: number;
-            label: string | null;
-            status: components["schemas"]["AgentStatus"];
-            liveness_state: components["schemas"]["LivenessState"];
-            spawner: string;
-            machine: string | null;
-            node_score: number;
-            total_tokens: number;
-        };
-        FleetGraphResponse: {
-            nodes: components["schemas"]["FleetGraphNode"][];
-            edges: components["schemas"]["FleetGraphEdge"][];
-            snapshot_at?: string | null;
         };
         GatewayMessageIn: {
             content: string;
@@ -8089,37 +8050,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-        };
-    };
-    get_fleet_graph_api_fleet_graph_get: {
-        parameters: {
-            query?: {
-                include_terminated?: boolean;
-                hours?: components["schemas"]["StatsWindowHours"] | null;
-                decay_lambda?: number | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FleetGraphResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
             };
         };
     };

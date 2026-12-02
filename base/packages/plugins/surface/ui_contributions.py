@@ -37,7 +37,7 @@ UI_KEYS = ("agentInspect", "nav", "stats", "statsFace", "themes")
 INSPECT_RENDERERS = ("markdown", "kv", "table", "page")
 
 # Where a nav entry appears in the console.
-NAV_LOCATIONS = ("sidebar", "settings", "fleet-toolbar")
+NAV_LOCATIONS = ("sidebar", "settings")
 
 # lucide icon names (kebab-case, the canonical lucide spelling). Curated
 # rather than "any lucide name": the frontend imports the components it can

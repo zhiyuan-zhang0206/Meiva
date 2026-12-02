@@ -171,8 +171,12 @@ def test_without_web_locks_keeps_per_page_streams_and_navigation(e2e_env: E2EEnv
         _assert_requests([page], requests)
 
     navigated = pages[0]
-    navigated.get_by_role("button", name="Fleet").first.click()
-    navigated.wait_for_url("**/fleet?agent_id=*")
+    open_context = navigated.get_by_role("button", name="Open context panel")
+    if open_context.count() > 0:
+        open_context.first.click()
+    navigated.get_by_role("button", name="Open inspector").first.click()
+    navigated.get_by_role("link", name="Open run timeline").first.click()
+    navigated.wait_for_url("**/insights/run/*")
     navigated.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=10_000)
     _wait_counts(
         pages, [1, 2], "fallback global streams survive route navigation", sorted_counts=False
