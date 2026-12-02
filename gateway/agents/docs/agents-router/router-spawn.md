@@ -113,7 +113,10 @@ publishes `agent_updated` after commit.
 host drains the turn, closes the resident runtime, fences existing PTY sessions
 and cancels schedules with `on_owner_terminate: cancel`. The release transaction
 settles pending and claimed inbound rows as `done` with
-`consumed_without_execution: true` and `released: true` in their audit payloads.
+`consumed_without_execution: true` and `released: true` in their audit payloads,
+and clears any active recovery breaker halt (`permanent_reject_streak`,
+`last_permanent_reject_reason`, `recovery_halted_at`, and the breaker-owned
+suppression window).
 The agent stays idling with its checkpoint, workspace and inbox history. New
 inbound can wake it. `hide` applies the visibility change in the same transaction.
 An optional message is passive and reaches the agent on a later wake. Historical idle rows are eligible.
