@@ -41,8 +41,13 @@ _STREAM_CHUNK_BYTES = 1024 * 1024
 def extend_jsonl_anchor(anchor: str, data: bytes) -> str:
     # meiva:link base/agents/history/docs/range-read-contracts.md
     digest = bytes.fromhex(anchor)
-    for line in data.split(b"\n")[:-1]:
-        digest = sha256(digest + sha256(line + b"\n").digest()).digest()
+    view = memoryview(data)
+    position = 0
+    find = data.find
+    while (newline := find(b"\n", position)) != -1:
+        end = newline + 1
+        digest = sha256(digest + sha256(view[position:end]).digest()).digest()
+        position = end
     return digest.hex()
 
 

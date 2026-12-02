@@ -51,6 +51,7 @@ class PrefixCheck:
 
 _CHECKPOINT_PREFIX = "jsonl-prefix-v1"
 _TIMING_CHECKPOINT_PREFIX = "timing-chunk-v1"
+_PREFIX_STREAM_BYTES = 512 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,12 +135,14 @@ def prefix_checkpoint(observation: str | None) -> PrefixCheck | None:
 class ReadBudget:
     max_bytes: int
     max_rows: int
-    max_prefix_bytes: int
+    max_prefix_bytes: int | None = None
     max_row_bytes: int | None = None
     max_sidecar_bytes: int | None = None
 
     def __post_init__(self) -> None:
-        if min(self.max_bytes, self.max_rows, self.max_prefix_bytes) <= 0:
+        if min(self.max_bytes, self.max_rows) <= 0:
+            raise ValueError("source read budgets must be positive")
+        if self.max_prefix_bytes is not None and self.max_prefix_bytes <= 0:
             raise ValueError("source read budgets must be positive")
         if self.max_row_bytes is not None and self.max_row_bytes < self.max_bytes:
             raise ValueError("single-row read budget cannot be smaller than max_bytes")
@@ -153,6 +156,12 @@ class ReadBudget:
     @property
     def sidecar_bytes(self) -> int:
         return self.max_bytes if self.max_sidecar_bytes is None else self.max_sidecar_bytes
+
+    @property
+    def prefix_stream_bytes(self) -> int:
+        if self.max_prefix_bytes is None:
+            return min(self.single_row_bytes, _PREFIX_STREAM_BYTES)
+        return min(self.max_prefix_bytes, _PREFIX_STREAM_BYTES)
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,8 +247,9 @@ def _verify_to(
 ) -> SourceCut:
     if limit is not None:
         return _verify_pass(handle, checked, target, budget, limit)
+    chunk = budget.prefix_stream_bytes
     while checked.position < target:
-        checked = _verify_pass(handle, checked, target, budget, budget.max_prefix_bytes)
+        checked = _verify_pass(handle, checked, target, budget, chunk)
     return checked
 
 

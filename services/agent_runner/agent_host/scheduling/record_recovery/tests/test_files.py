@@ -6,9 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from base.lm.harness.session.transcript.record_file import RecordReadBudgetError
+from base.lm.harness.session.transcript.record_file import (
+    RecordReadBudgetError,
+    extend_jsonl_anchor,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
+    PrefixCheck,
     ReadBudget,
     SourceCandidate,
     SourceCut,
@@ -16,6 +20,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     pin_cut,
     prefix_checkpoint,
     prefix_observation,
+    probe,
     read_jsonl,
 )
 
@@ -275,3 +280,63 @@ def test_incomplete_row_larger_than_chunk_budget_waits_for_newline(tmp_path: Pat
     assert len(finished.candidates) == 1
     assert finished.cut.position == len(partial) + 1
     assert not finished.more
+
+
+def test_unbounded_prefix_budget_verifies_full_prefix_in_one_call_and_preserves_guards(
+    tmp_path: Path,
+) -> None:
+    record = tmp_path / "provider.jsonl"
+    initial = b"".join(f'{{"seq":{i},"pad":"{"x" * 90}"}}\n'.encode() for i in range(200))
+    _ = record.write_bytes(initial)
+    budget = ReadBudget(max_bytes=256, max_rows=4, max_prefix_bytes=None, max_row_bytes=1024)
+    cut = pin_cut(record, len(initial), budget)
+    stamp_before = probe(record)
+    assert stamp_before is not None
+    prior_complete = PrefixCheck(stamp_before, cut, cut, None)
+
+    appended = b'{"seq":200}\n{"seq":201}\n'
+    with record.open("ab") as handle:
+        _ = handle.write(appended)
+
+    batch = read_jsonl(record, cut, end=None, budget=budget, checkpoint=prior_complete)
+    assert batch.checkpoint is not None and batch.checkpoint.complete
+    assert [entry.data["seq"] for entry in batch.candidates] == [200, 201]
+    assert not batch.more
+    assert batch.cut == pin_cut(record, len(initial) + len(appended), budget)
+
+    replacement = tmp_path / "replaced.jsonl"
+    _ = replacement.write_bytes(initial + appended + b'{"seq":202}\n')
+    _ = replacement.replace(record)
+    replaced = read_jsonl(record, batch.cut, end=None, budget=budget, checkpoint=batch.checkpoint)
+    assert replaced.checkpoint is not None and replaced.checkpoint.complete
+    assert [entry.data["seq"] for entry in replaced.candidates] == [202]
+
+    mutated = initial.replace(b'"seq":0', b'"seq":9', 1) + appended + b'{"seq":202}\n'
+    _ = record.write_bytes(mutated)
+    with pytest.raises(SourceUnprovenError, match="ordered source prefix"):
+        _ = read_jsonl(record, batch.cut, end=None, budget=budget, checkpoint=batch.checkpoint)
+
+    oversized = b'{"seq":999,"pad":"' + b"y" * 2048 + b'"}\n'
+    _ = record.write_bytes(initial + appended + oversized)
+    with pytest.raises(RecordReadBudgetError, match="single complete source row"):
+        _ = read_jsonl(record, batch.cut, end=None, budget=budget, checkpoint=batch.checkpoint)
+
+
+def test_extend_jsonl_anchor_matches_line_sha256_chain_across_edge_cases() -> None:
+    def reference(anchor: str, data: bytes) -> str:
+        digest = bytes.fromhex(anchor)
+        for line in data.split(b"\n")[:-1]:
+            digest = sha256(digest + sha256(line + b"\n").digest()).digest()
+        return digest.hex()
+
+    for sample in (
+        b"",
+        b"partial-without-newline",
+        b"\n",
+        b"\n\n",
+        b'{"a":1}\n{"b":2}\ntrailing',
+        b'{"a":1}\n{"b":2}\n',
+    ):
+        assert extend_jsonl_anchor(ZERO_CUT.anchor_digest, sample) == reference(
+            ZERO_CUT.anchor_digest, sample
+        )

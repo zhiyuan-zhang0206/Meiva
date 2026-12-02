@@ -76,6 +76,7 @@ EXTERNAL_INBOUND_KINDS = (*DELIVERABLE_INBOUND_KINDS, *EXTERNAL_LIFECYCLE_INBOUN
 EXTERNAL_ATTEMPT_EPOCH = "external_attempt_epoch"
 EXTERNAL_DEFERRED = "harness_reconcile_deferred"
 EXTERNAL_LATE_RECORD_CHECK = "external_late_record_check"
+EXTERNAL_TIMELINE_PENDING = "external_timeline_pending"
 EXTERNAL_STDIN_CONTINUATION = "external_stdin_continuation"
 EXTERNAL_CONTINUATION_WORK = "external_stdin_continuation_work"
 
@@ -108,7 +109,7 @@ def business_inbound_payload(column: LiteralString = "payload") -> LiteralString
     return (
         f"CASE WHEN {column}->>'native_claim_lease' IS NOT NULL THEN NULLIF("
         f"{column} - ARRAY['native_claim_lease', 'native_execution_unknown', "
-        "'harness_reconcile_deferred'], '{}'::jsonb) "
+        "'harness_reconcile_deferred', 'external_timeline_pending'], '{}'::jsonb) "
         f"ELSE {column} END"
     )
 

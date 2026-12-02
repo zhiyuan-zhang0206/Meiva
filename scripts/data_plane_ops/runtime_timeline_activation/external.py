@@ -74,6 +74,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     SourceWatermark,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline import (
+    clear_external_timeline_pending,
     index_record_rows,
     project_record_rows,
 )
@@ -587,6 +588,7 @@ async def _project_and_index_external(
         prepared.rows,
         projected,
     )
+    await clear_external_timeline_pending(conn, target.id, projected)
     return events
 
 

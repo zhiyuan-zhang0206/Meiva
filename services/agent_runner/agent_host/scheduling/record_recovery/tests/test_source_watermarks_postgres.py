@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -14,13 +14,17 @@ from base.lm.harness.antigravity.transcript.input_store import (
     record_sent_input,
     text_sha256,
 )
+from base.lm.harness.session.transcript.record_file import BLOCK_BYTES, MAX_BLOCK_BYTES
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
+    PrefixCheck,
     ReadBudget,
     SourceCandidate,
     SourceCut,
     pin_cut,
+    prefix_observation,
+    probe,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     LEDGER,
@@ -29,6 +33,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     PreparedSource,
     SourceRegistration,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
 
@@ -317,3 +322,249 @@ async def test_large_record_prefix_resumes_across_bounded_seals_and_restarts(
         (binding.binding_id, RECORD),
     ).fetchone() == (expected_rows * 8, expected_rows)
     db_conn.commit()
+
+
+async def test_owner_recovery_unbounded_prefix_seals_large_grown_file_in_one_db_commit(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    tmp_path: Path,
+) -> None:
+    parent = tmp_path / "large-rollout.jsonl"
+    row = b'{"type":"event","payload":"' + b"a" * 4096 + b'"}\n'
+    initial_rows = 800
+    _ = parent.write_bytes(row * initial_rows)
+    initial_size = parent.stat().st_size
+    assert initial_size > 3 * 1024 * 1024
+
+    budget = ReadBudget(
+        max_bytes=BLOCK_BYTES,
+        max_rows=256,
+        max_prefix_bytes=None,
+        max_row_bytes=MAX_BLOCK_BYTES,
+    )
+    initial_cut = pin_cut(parent, initial_size, budget)
+    initial_stamp = probe(parent)
+    assert initial_stamp is not None
+
+    owner = _put_owner(db_conn, create_agent(db_conn))
+    binding = _activate_epoch(db_conn, owner, 0, ZERO_CUT)
+    store = RecordStore(aops_pool)
+    assert await store.register(
+        owner,
+        binding,
+        sources=(
+            SourceRegistration(RECORD, "main", parent, "1", ZERO_CUT, initial_cut, initial_cut),
+        ),
+        writer_closed=True,
+    )
+    _ = db_conn.execute(
+        "UPDATE runtime_source_watermarks SET observation=%s "
+        "WHERE binding_id=%s AND source_kind=%s",
+        (
+            prefix_observation(
+                PrefixCheck(initial_stamp, initial_cut, initial_cut, None), repr(initial_stamp)
+            ),
+            binding.binding_id,
+            RECORD,
+        ),
+    )
+    db_conn.commit()
+
+    appended = b'{"type":"event","payload":"tail-turn"}\n'
+    with parent.open("ab") as handle:
+        _ = handle.write(appended)
+
+    offsets: list[int | None] = []
+    seal_calls = 0
+
+    def next_seal_id() -> UUID:
+        nonlocal seal_calls
+        seal_calls += 1
+        return uuid4()
+
+    async def reduce(
+        _conn: psycopg.AsyncConnection,
+        _prepared: PreparedSource,
+        fresh: tuple[SourceCandidate, ...],
+    ) -> tuple[str, ...]:
+        offsets.extend(item.main_offset for item in fresh)
+        return ()
+
+    scanner = RecordRecovery(store, budget=budget, scan_limit=10, check_interval_s=0)
+    await OwnerRecordRecovery(scanner, reduce, next_seal_id).recover(owner, _MACHINE)
+
+    assert seal_calls == 1
+    assert offsets == [initial_size]
+    assert await scanner.wake_ids(_MACHINE) == []
+    assert db_conn.execute(
+        "SELECT complete_position,ordinal FROM runtime_source_watermarks "
+        "WHERE binding_id=%s AND source_kind=%s",
+        (binding.binding_id, RECORD),
+    ).fetchone() == (initial_size + len(appended), initial_rows + 1)
+    assert db_conn.execute(
+        "SELECT count(*) FROM runtime_source_seals WHERE binding_id=%s AND source_kind=%s",
+        (binding.binding_id, RECORD),
+    ).fetchone() == (1,)
+    db_conn.commit()
+
+
+async def test_record_timeline_seal_clears_external_timeline_pending_and_uses_partial_index(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from psycopg.types.json import Jsonb
+
+    from agent.ownership.hosted import admit_record_writer
+    from base.agents.inbox.rows import list_pending_inbounds
+    from base.agents.messages.harness_input_key import INPUT_KEY_FIELD
+    from base.agents.messages.inbound import (
+        EXTERNAL_ATTEMPT_EPOCH,
+        EXTERNAL_DEFERRED,
+        EXTERNAL_TIMELINE_PENDING,
+    )
+    from base.api_contracts.user_delivery import UserDeliveryMode
+    from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
+    from base.lm.harness.session.transcript.record_file import UnreadRows
+    from services.agent_runner.agent_host.scheduling.record_recovery.timeline import RecordTimeline
+
+    agent_id = create_agent(db_conn)
+    session_id = "codex-timeline-pending-seal"
+    _ = db_conn.execute(
+        "INSERT INTO schema_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING",
+        (RUNTIME_TIMELINE_INDEX,),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO agents_meta (id,status,machine,harness) "
+        "VALUES (%s,'idling',%s,'codex') ON CONFLICT (id) DO UPDATE "
+        "SET status='idling',machine=EXCLUDED.machine,harness='codex'",
+        (agent_id, _MACHINE),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO agent_harness_epochs "
+        "(agent_id,seq,harness,session_id,source_start,switched_by) "
+        "VALUES (%s,0,'codex',%s,0,'birth')",
+        (agent_id, session_id),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO agent_runtime_streams (agent_id,epoch,context_id,active) "
+        "VALUES (%s,0,gen_random_uuid(),TRUE)",
+        (agent_id,),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id,content,kind,source,status) "
+        "SELECT %s,'old','chat','user','done' FROM generate_series(1, 2000)",
+        (agent_id,),
+    )
+    chat_row_res = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id,content,kind,source,status,claimed_at,payload) "
+        "VALUES (%s,'hello v2','chat','user','done',now(),%s) RETURNING id",
+        (
+            agent_id,
+            Jsonb(
+                {
+                    INPUT_KEY_FIELD: "inbound-v2-pending",
+                    EXTERNAL_ATTEMPT_EPOCH: 0,
+                    EXTERNAL_TIMELINE_PENDING: True,
+                }
+            ),
+        ),
+    ).fetchone()
+    assert chat_row_res is not None
+    chat_id = cast(int, chat_row_res[0])
+    db_conn.commit()
+    _ = db_conn.execute("ANALYZE inbound_messages")
+    db_conn.commit()
+
+    owner = await admit_record_writer(aops_pool, agent_id, _MACHINE, uuid4(), home=tmp_path)
+    assert owner is not None
+
+    plan_text = "\n".join(
+        cast(str, row[0])
+        for row in db_conn.execute(
+            "EXPLAIN SELECT ib.id FROM inbound_messages ib "
+            "WHERE ib.agent_id = %s AND ib.kind = 'chat' "
+            "AND (ib.status = 'pending' OR (ib.status = 'claimed' "
+            "  AND ib.payload->>'native_claim_lease' IS NULL "
+            "  AND NOT COALESCE(ib.payload ? %s, false)) "
+            "  OR (ib.status = 'done' AND (ib.payload ? 'external_timeline_pending')))",
+            (agent_id, EXTERNAL_DEFERRED),
+        ).fetchall()
+    )
+    db_conn.commit()
+    assert "idx_inbound_per_agent_timeline_pending" in plan_text
+
+    assert [row.id for row in list_pending_inbounds(db_conn, agent_id)] == [chat_id]
+
+    from datetime import UTC, datetime
+
+    rollout = tmp_path / f"rollout-2026-12-02T14-00-00-{session_id}.jsonl"
+    now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    _ = rollout.write_bytes(
+        (
+            json.dumps(
+                {
+                    "timestamp": now_iso,
+                    "type": "event_msg",
+                    "payload": {
+                        "type": "item_completed",
+                        "turn_id": "turn-1",
+                        "started_at_ms": 1764684001000,
+                        "completed_at_ms": 1764684001000,
+                        "item": {
+                            "type": "UserMessage",
+                            "id": "codex-user-1",
+                            "client_id": "inbound-v2-pending",
+                            "content": [{"type": "text", "text": "hello v2"}],
+                        },
+                    },
+                }
+            )
+            + "\n"
+        ).encode()
+    )
+
+    binding = BindingSpec(uuid4(), agent_id, 0, session_id, "codex", _MACHINE, 0, 1)
+    store = RecordStore(
+        aops_pool,
+        produce_timeline=RecordTimeline(UserDeliveryMode.SDK, UnreadRows()),
+    )
+    assert await store.register(
+        owner,
+        binding,
+        sources=(
+            SourceRegistration(
+                RECORD, f"codex:{session_id}", rollout, session_id, ZERO_CUT, ZERO_CUT, ZERO_CUT
+            ),
+        ),
+        writer_closed=True,
+    )
+    scanner = RecordRecovery(
+        store,
+        budget=ReadBudget(
+            max_bytes=BLOCK_BYTES,
+            max_rows=256,
+            max_prefix_bytes=None,
+            max_row_bytes=MAX_BLOCK_BYTES,
+        ),
+        scan_limit=10,
+        check_interval_s=0,
+    )
+    await OwnerRecordRecovery(scanner, _no_effect, uuid4).recover(owner, _MACHINE)
+
+    assert list_pending_inbounds(db_conn, agent_id) == []
+    payload_row = db_conn.execute(
+        "SELECT payload FROM inbound_messages WHERE id=%s", (chat_id,)
+    ).fetchone()
+    assert payload_row is not None and isinstance(payload_row[0], dict)
+    assert EXTERNAL_TIMELINE_PENDING not in payload_row[0]
+    kinds = [
+        r[0]
+        for r in db_conn.execute(
+            "SELECT kind FROM agent_runtime_events WHERE agent_id=%s ORDER BY seq", (agent_id,)
+        ).fetchall()
+    ]
+    db_conn.commit()
+    assert "input" in kinds
