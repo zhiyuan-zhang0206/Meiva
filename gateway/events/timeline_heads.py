@@ -44,6 +44,31 @@ class HeadReader:
             finally:
                 task.cancel()
 
+    async def _fetch_heads(self, ids: list[int]) -> dict[int, int] | None:
+        if not ids:
+            return {}
+        try:
+            async with asyncio.timeout(self._timeout):
+                heads: dict[int, int] = {}
+                for first in range(0, len(ids), _MAX_HEAD_BATCH):
+                    heads.update(await self._read(ids[first : first + _MAX_HEAD_BATCH]))
+                return heads
+        except (DatabaseError, PoolTimeout, TimeoutError):
+            return None
+
+    def _resolve_batch(
+        self,
+        batch: dict[asyncio.Future[dict[int, int] | None], set[int]],
+        heads: dict[int, int] | None,
+    ) -> None:
+        for future, requested in batch.items():
+            if future.done():
+                continue
+            if heads is None:
+                future.set_result(None)
+            else:
+                future.set_result({key: heads[key] for key in requested if key in heads})
+
     async def _run(self) -> None:
         while True:
             await self._ready.wait()
@@ -52,19 +77,8 @@ class HeadReader:
             if not batch:
                 continue
             ids = sorted({agent for agents in batch.values() for agent in agents})
-            try:
-                async with asyncio.timeout(self._timeout):
-                    heads: dict[int, int] = {}
-                    for first in range(0, len(ids), _MAX_HEAD_BATCH):
-                        heads.update(await self._read(ids[first : first + _MAX_HEAD_BATCH]))
-            except (DatabaseError, PoolTimeout, TimeoutError):
-                for future in batch:
-                    if not future.done():
-                        future.set_result(None)
-                continue
-            for future, requested in batch.items():
-                if not future.done():
-                    future.set_result({key: heads[key] for key in requested if key in heads})
+            heads = await self._fetch_heads(ids)
+            self._resolve_batch(batch, heads)
 
 
 class TimelineHeadsAppState(GatewayAppState):
@@ -89,7 +103,7 @@ class TimelineFeed:
         monotonic: Callable[[], float],
         authorize: Callable[[], Awaitable[bool]] | None = None,
     ) -> None:
-        self._agents = agents
+        self._agents = set(agents)
         self._reader = reader
         self._interval = interval
         self._monotonic = monotonic
@@ -97,6 +111,8 @@ class TimelineFeed:
         self.closed = False
         self._heads: dict[int, TimelineHead] = {}
         self._changed: dict[int, TimelineHead] = {}
+        self._urgent: set[int] = set()
+        self._wake = asyncio.Event()
         self.frames: asyncio.Queue[list[TimelineHead]] = asyncio.Queue(maxsize=1)
 
     @asynccontextmanager
@@ -108,6 +124,23 @@ class TimelineFeed:
             finally:
                 task.cancel()
 
+    def set_agents(self, agents: set[int]) -> None:
+        next_agents = set(agents)
+        added = next_agents - self._agents
+        removed = self._agents - next_agents
+        if not added and not removed:
+            return
+        self._agents = next_agents
+        if removed:
+            self._urgent.difference_update(removed)
+            for agent in removed:
+                self._heads.pop(agent, None)
+                self._changed.pop(agent, None)
+            self._prune_queued_frame(removed)
+        if added:
+            self._urgent.update(added)
+            self._wake.set()
+
     async def refresh_access(self) -> bool:
         if not self.closed and self._authorize is not None and not await self._authorize():
             self.closed = True
@@ -116,38 +149,104 @@ class TimelineFeed:
     async def _run(self) -> None:
         deadline = self._monotonic()
         while True:
-            await asyncio.sleep(max(0, deadline - self._monotonic()))
+            urgent = await self._wait_next(deadline)
             if not await self.refresh_access():
                 return
-            heads = await self._reader.probe(self._agents)
+            if urgent is not None:
+                await self._probe_urgent(urgent)
+                if self.closed:
+                    return
+                continue
+            await self._probe_all()
             if self.closed:
                 return
-            if heads is None:
-                for agent, head in self._heads.copy().items():
-                    self._remember(agent, head.head_seq, "stale")
-            else:
-                for agent in self._heads.keys() - heads.keys():
-                    self._heads.pop(agent)
-                    self._changed.pop(agent, None)
-                for agent, head in heads.items():
-                    prior = self._heads.get(agent)
-                    self._remember(
-                        agent, str(max(head, int(prior.head_seq) if prior else 0)), "fresh"
-                    )
-            self._flush()
             deadline += self._interval
             if deadline < self._monotonic():
                 deadline = self._monotonic() + self._interval
 
+    async def _wait_next(self, deadline: float) -> set[int] | None:
+        while True:
+            remaining = deadline - self._monotonic()
+            if remaining <= 0:
+                self._urgent.clear()
+                self._wake.clear()
+                return None
+            if self._urgent:
+                urgent = self._urgent & self._agents
+                self._urgent.clear()
+                self._wake.clear()
+                if urgent:
+                    return urgent
+            try:
+                async with asyncio.timeout(remaining):
+                    await self._wake.wait()
+            except TimeoutError:
+                self._urgent.clear()
+                self._wake.clear()
+                return None
+            self._wake.clear()
+
+    async def _probe_all(self) -> None:
+        snapshot = set(self._agents)
+        if not snapshot:
+            self._heads.clear()
+            self._changed.clear()
+            return
+        heads = await self._reader.probe(snapshot)
+        if self.closed:
+            return
+        if heads is None:
+            for agent, head in self._heads.copy().items():
+                if agent in self._agents:
+                    self._remember(agent, head.head_seq, "stale")
+        else:
+            dropped = ((self._heads.keys() & snapshot) - heads.keys()) | (
+                self._heads.keys() - self._agents
+            )
+            for agent in dropped:
+                self._heads.pop(agent, None)
+                self._changed.pop(agent, None)
+            for agent, head in heads.items():
+                if agent not in self._agents:
+                    continue
+                prior = self._heads.get(agent)
+                self._remember(agent, str(max(head, int(prior.head_seq) if prior else 0)), "fresh")
+        self._flush()
+
+    async def _probe_urgent(self, urgent: set[int]) -> None:
+        snapshot = urgent & self._agents
+        if not snapshot:
+            return
+        heads = await self._reader.probe(snapshot)
+        if self.closed or heads is None:
+            return
+        for agent, head in heads.items():
+            if agent not in self._agents:
+                continue
+            prior = self._heads.get(agent)
+            self._remember(agent, str(max(head, int(prior.head_seq) if prior else 0)), "fresh")
+        self._flush()
+
     def hint(self, event: TimelineHead) -> None:
+        if event.agent_id not in self._agents:
+            return
         prior = self._heads.get(event.agent_id)
         if prior is not None and int(event.head_seq) > int(prior.head_seq):
             self._remember(event.agent_id, event.head_seq, prior.freshness)
             self._flush()
 
     def allows_draft(self, event: TimelineDraft) -> bool:
+        if event.agent_id not in self._agents:
+            return False
         head = self._heads.get(event.agent_id)
         return head is not None and head.freshness == "fresh"
+
+    def _prune_queued_frame(self, removed: set[int]) -> None:
+        if not self.frames.empty():
+            previous = self.frames.get_nowait()
+            kept = [event for event in previous if event.agent_id not in removed]
+            if kept:
+                self.frames.put_nowait(kept)
 
     def _remember(self, agent: int, seq: str, freshness: str) -> None:
         event = TimelineHead.model_validate(
