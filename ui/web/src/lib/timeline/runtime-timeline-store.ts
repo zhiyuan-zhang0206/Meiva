@@ -2,6 +2,7 @@ import type {
   BackendTimelineItem,
   CompactFinishedEvent,
   CompactStartedEvent,
+  ErrorEvent,
   RuntimeTimelinePage,
   TimelineDraftEvent,
   TimelineDraftKind,
@@ -152,9 +153,33 @@ function draftItem(turn: string | null, draft: DraftBlock): BackendTimelineItem 
   }
 }
 
+interface EphemeralErrorMarker {
+  anchorSeq: string | null;
+  readonly item: BackendTimelineItem;
+}
+
+function formatErrorPayload(event: ErrorEvent): string {
+  const blockedError =
+    event.blocked === true &&
+    event.error_class !== null &&
+    event.error_class !== undefined &&
+    event.reason !== null &&
+    event.reason !== undefined &&
+    event.recovery !== null &&
+    event.recovery !== undefined
+      ? "Provider permanently rejected the request " +
+        `(classification: ${event.error_class}; reason: ${event.reason}). ` +
+        "The agent is blocked and will not retry automatically. " +
+        `Recovery: ${event.recovery} Details: ${event.content}`
+      : event.content;
+  return `error:${blockedError}`;
+}
+
 export class RuntimeTimelineStore {
   private readonly confirmed = new Map<string, { event: Event; item: BackendTimelineItem }>();
   private readonly drafts = new Map<string, DraftBlock>();
+  private readonly errorMarkers: EphemeralErrorMarker[] = [];
+  private errorMarkerCounter = 0;
   private readonly fence = new Set<string | null>();
   private fenceComplete = false;
   private fenceCursor: string | null = null;
@@ -217,6 +242,35 @@ export class RuntimeTimelineStore {
     this.publish();
   }
 
+  applyErrorEvent(event: ErrorEvent, nowMs: number): void {
+    if (event.agent_id !== this.agentId) return;
+    const iso = new Date(nowMs).toISOString();
+    const baseId = `_marker.${iso}`;
+    const duplicate = this.errorMarkers.some((entry) => entry.item.item_id === baseId);
+    this.errorMarkerCounter += 1;
+    const itemId = duplicate ? `${baseId}.${this.errorMarkerCounter}` : baseId;
+    let anchorSeq: string | null = compareSeq(this.head, "0") > 0 ? this.head : null;
+    for (const { event: confirmed } of this.confirmed.values()) {
+      if (anchorSeq === null || compareSeq(confirmed.seq, anchorSeq) > 0) {
+        anchorSeq = confirmed.seq;
+      }
+    }
+    this.errorMarkers.push({
+      anchorSeq,
+      item: {
+        item_id: itemId,
+        kind: "system_marker",
+        source: null,
+        payload: formatErrorPayload(event),
+        created_at: iso,
+        inbound_id: null,
+        show_timestamp: true,
+      },
+    });
+    this.drafts.clear();
+    this.publish();
+  }
+
   acceptPage(page: RuntimeTimelinePage, kind: "tail" | "after" | "older" | "around" | "hydrate"): boolean {
     if (page.reset_window) return false;
     const newWindow = kind === "tail";
@@ -247,6 +301,11 @@ export class RuntimeTimelineStore {
       this.activeCompact,
       Array.from(this.confirmed.values(), ({ item }) => item),
     );
+    if (kind === "after" && compareSeq(this.sequence, "0") > 0) {
+      for (const marker of this.errorMarkers) {
+        marker.anchorSeq ??= this.sequence;
+      }
+    }
     this.publish();
     return true;
   }
@@ -471,8 +530,33 @@ export class RuntimeTimelineStore {
   }
 
   private publish(): void {
-    this.rendered = Array.from(this.confirmed.values()).sort((a, b) => compareSeq(a.event.seq, b.event.seq))
-      .map(({ item }) => item);
+    const sortedConfirmed = Array.from(this.confirmed.values()).sort((a, b) =>
+      compareSeq(a.event.seq, b.event.seq),
+    );
+    if (this.errorMarkers.length === 0) {
+      this.rendered = sortedConfirmed.map(({ item }) => item);
+    } else {
+      const merged: BackendTimelineItem[] = [];
+      let markerIndex = 0;
+      for (let i = 0; i < sortedConfirmed.length; i += 1) {
+        const current = sortedConfirmed[i];
+        merged.push(current.item);
+        const nextSeq = i + 1 < sortedConfirmed.length ? sortedConfirmed[i + 1].event.seq : null;
+        while (markerIndex < this.errorMarkers.length) {
+          const marker = this.errorMarkers[markerIndex];
+          if (marker.anchorSeq === null) break;
+          if (compareSeq(marker.anchorSeq, current.event.seq) < 0) break;
+          if (nextSeq !== null && compareSeq(marker.anchorSeq, nextSeq) >= 0) break;
+          merged.push(marker.item);
+          markerIndex += 1;
+        }
+      }
+      while (markerIndex < this.errorMarkers.length) {
+        merged.push(this.errorMarkers[markerIndex].item);
+        markerIndex += 1;
+      }
+      this.rendered = merged;
+    }
     for (const draft of this.drafts.values()) {
       const item = draftItem(this.turn, draft);
       if (item !== null) this.rendered.push(item);

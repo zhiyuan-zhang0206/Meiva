@@ -274,6 +274,8 @@ export class RuntimeTimelinePool {
       entry.store.noteCompactDone();
       entry.rehydrateRequested += 1;
       this.scheduleSync(entry);
+    } else if (event.role === "error") {
+      entry.store.applyErrorEvent(event, this.wallNow());
     }
   }
 
