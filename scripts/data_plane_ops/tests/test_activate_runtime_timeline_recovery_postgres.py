@@ -1,0 +1,303 @@
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+import psycopg
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from agent.ownership.hosted import admit_hosted_runtime
+from agent.ownership.tests.ownership_support import insert
+from base.agents.messages.harness_input_key import row_input_key
+from base.db import Database, create_agent
+from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES, store_timings, timing_path
+from base.lm.harness.antigravity.trajectory import parse_trajectory
+from base.lm.harness.registry import FileSessionRegistry, SessionRecord
+from base.lm.harness.session.transcript.record_file import BLOCK_BYTES, MAX_BLOCK_BYTES
+from base.log import logger
+from base.paths import harness_sessions_dir
+from scripts.data_plane_ops.activate_runtime_timeline import ActivationStatus, activate_agent
+from services.agent_runner.agent_host.scheduling.record_recovery.files import (
+    ReadBudget,
+    SourceCandidate,
+    prefix_checkpoint,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.model import (
+    TIMING,
+    PreparedSource,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
+from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
+from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
+
+_STAMP = datetime(2026, 12, 1, 10, 0, tzinfo=UTC).isoformat()
+_STAMP_MS = 1796119200000
+
+
+def _seed_legacy_agent(
+    db_conn: psycopg.Connection,
+    *,
+    harness: str,
+    machine: str,
+) -> int:
+    agent = create_agent(db_conn)
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "INSERT INTO agents_meta (id, status, machine, harness, display_to_user, birth_config) "
+            "VALUES (%s, 'idling', %s, %s, TRUE, jsonb_build_object('user_delivery_mode', 'naive'))",
+            (agent, machine, harness),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_harness_epochs (agent_id, seq, harness, switched_by) "
+            "VALUES (%s, 0, %s, 'birth')",
+            (agent, harness),
+        )
+    return agent
+
+
+def _write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as handle:
+        for row in rows:
+            _ = handle.write((json.dumps(row) + "\n").encode())
+
+
+def _insert_done_inbound(db_conn: psycopg.Connection, agent_id: int, content: str) -> str:
+    with db_conn.transaction():
+        row = db_conn.execute(
+            "INSERT INTO inbound_messages (agent_id, content, source, status, created_at, claimed_at) "
+            "VALUES (%s, %s, 'user', 'done', %s, %s) RETURNING id",
+            (agent_id, content, _STAMP, _STAMP),
+        ).fetchone()
+    assert row is not None and isinstance(row[0], int)
+    return row_input_key(row[0], None)
+
+
+async def test_activate_antigravity_persists_prefix_checkpoint_and_recovers_timing_cleanly(
+    db_url: str,
+    db_conn: psycopg.Connection,
+    database: Database,
+    aops_pool: AsyncConnectionPool[AsyncConnection],
+    tmp_path: Path,
+) -> None:
+    machine = "activate-prefix-test"
+    home = tmp_path / "home"
+    agent = _seed_legacy_agent(db_conn, harness="antigravity", machine=machine)
+    session_id = str(uuid4())
+    cwd = home / "workspaces" / str(agent)
+    record_path = (
+        tmp_path
+        / f".gemini/antigravity-cli/brain/{session_id}/.system_generated/logs/transcript_full.jsonl"
+    )
+
+    rows: list[dict[str, object]] = []
+    steps: list[dict[str, object]] = []
+    for idx in range(25):
+        stamp = f"2026-12-01T10:{idx:02d}:00Z"
+        thinking = f"reason-{idx}-" + ("r" * 12000)
+        rows.append(
+            {
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "step_index": idx,
+                "created_at": stamp,
+                "thinking": thinking,
+                "content": f"reply-{idx}",
+            }
+        )
+        steps.append(
+            {
+                "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+                "status": "CORTEX_STEP_STATUS_DONE",
+                "metadata": {"createdAt": stamp},
+                "plannerResponse": {"thinking": thinking, "thinkingDuration": "1.5s"},
+            }
+        )
+    _write_jsonl(record_path, rows)
+    assert record_path.stat().st_size > BLOCK_BYTES
+    store_timings(
+        record_path,
+        parse_trajectory(
+            {
+                "status": "CASCADE_RUN_STATUS_IDLE",
+                "numTotalSteps": len(steps),
+                "trajectory": {"steps": steps},
+            }
+        ),
+    )
+    FileSessionRegistry(harness_sessions_dir(home=home)).save(
+        SessionRecord(
+            agent_id=agent,
+            session_id=session_id,
+            cwd=str(cwd),
+            model="gemini-4-neon",
+            created_at=_STAMP,
+            updated_at=_STAMP,
+            harness="antigravity",
+            generation=1,
+        )
+    )
+
+    outcome = await activate_agent(
+        db_url,
+        agent,
+        home=home,
+        environ={"HOME": str(tmp_path)},
+        dry_run=False,
+        new_id=uuid4,
+    )
+    assert outcome.status is ActivationStatus.ACTIVATED
+
+    obs_row = db_conn.execute(
+        "SELECT w.observation FROM runtime_source_watermarks w "
+        "JOIN runtime_record_bindings b USING (binding_id) "
+        "WHERE b.agent_id = %s AND w.source_kind = 'record'",
+        (agent,),
+    ).fetchone()
+    db_conn.commit()
+    assert obs_row is not None and isinstance(obs_row[0], str)
+    checkpoint = prefix_checkpoint(obs_row[0])
+    assert checkpoint is not None and checkpoint.complete
+    assert checkpoint.checked.position == record_path.stat().st_size
+
+    _ = insert(db_conn, agent)
+    owner = await admit_hosted_runtime(aops_pool, agent, machine, uuid4(), db=database)
+    assert owner is not None
+    prod_budget = ReadBudget(
+        max_bytes=BLOCK_BYTES,
+        max_rows=256,
+        max_prefix_bytes=BLOCK_BYTES,
+        max_row_bytes=MAX_BLOCK_BYTES,
+        max_sidecar_bytes=MAX_SIDECAR_BYTES,
+    )
+    scanner = RecordRecovery(
+        RecordStore(aops_pool), budget=prod_budget, scan_limit=10, check_interval_s=0
+    )
+
+    async def no_effect(
+        _conn: AsyncConnection,
+        _prepared: PreparedSource,
+        _fresh: tuple[SourceCandidate, ...],
+    ) -> tuple[str, ...]:
+        return ()
+
+    warnings: list[str] = []
+    sink_id = logger.add(lambda msg: warnings.append(msg.record["message"]), level="WARNING")
+    try:
+        await OwnerRecordRecovery(scanner, no_effect, uuid4).recover(owner, machine)
+    finally:
+        logger.remove(sink_id)
+
+    assert warnings == []
+    assert await scanner.wake_ids(machine) == []
+    timing_pos = db_conn.execute(
+        "SELECT w.complete_position FROM runtime_source_watermarks w "
+        "JOIN runtime_record_bindings b USING (binding_id) "
+        "WHERE b.agent_id = %s AND w.source_kind = %s",
+        (agent, TIMING),
+    ).fetchone()
+    db_conn.commit()
+    assert timing_pos == (timing_path(record_path).stat().st_size,)
+
+
+async def test_activate_external_completes_multi_chunk_prefix_for_large_history(
+    db_url: str,
+    db_conn: psycopg.Connection,
+    tmp_path: Path,
+) -> None:
+    machine = "activate-large-history-test"
+    home = tmp_path / "home"
+    agent = _seed_legacy_agent(db_conn, harness="codex", machine=machine)
+    session_id = str(uuid4())
+    cwd = home / "workspaces" / str(agent)
+    record_path = tmp_path / f".codex/sessions/2026/12/01/rollout-{session_id}.jsonl"
+
+    rows: list[dict[str, object]] = [
+        {"type": "session_meta", "payload": {"history_mode": "paginated"}}
+    ]
+    chunk_text = "x" * (512 * 1024)
+    for idx in range(36):
+        rows.append(
+            {
+                "timestamp": _STAMP,
+                "type": "event_msg",
+                "payload": {
+                    "type": "item_completed",
+                    "turn_id": f"filler-{idx}",
+                    "started_at_ms": _STAMP_MS,
+                    "completed_at_ms": _STAMP_MS,
+                    "item": {
+                        "type": "AgentMessage",
+                        "id": f"a-filler-{idx}",
+                        "content": [{"type": "Text", "text": chunk_text}],
+                    },
+                },
+            }
+        )
+    key = _insert_done_inbound(db_conn, agent, "Final tail prompt")
+    rows.extend(
+        [
+            {
+                "timestamp": _STAMP,
+                "type": "event_msg",
+                "payload": {
+                    "type": "item_completed",
+                    "turn_id": "tail-turn",
+                    "started_at_ms": _STAMP_MS,
+                    "completed_at_ms": _STAMP_MS,
+                    "item": {
+                        "type": "UserMessage",
+                        "id": "u-tail-turn",
+                        "client_id": key,
+                        "content": [{"type": "text", "text": "Final tail prompt"}],
+                    },
+                },
+            },
+            {
+                "timestamp": _STAMP,
+                "type": "event_msg",
+                "payload": {
+                    "type": "item_completed",
+                    "turn_id": "tail-turn",
+                    "started_at_ms": _STAMP_MS,
+                    "completed_at_ms": _STAMP_MS,
+                    "item": {
+                        "type": "AgentMessage",
+                        "id": "a-tail-turn",
+                        "content": [{"type": "Text", "text": "Final tail reply"}],
+                    },
+                },
+            },
+        ]
+    )
+    _write_jsonl(record_path, rows)
+    assert record_path.stat().st_size > MAX_BLOCK_BYTES
+
+    FileSessionRegistry(harness_sessions_dir(home=home)).save(
+        SessionRecord(
+            agent_id=agent,
+            session_id=session_id,
+            cwd=str(cwd),
+            model="gpt-5",
+            created_at=_STAMP,
+            updated_at=_STAMP,
+            harness="codex",
+            generation=1,
+        )
+    )
+
+    outcome = await activate_agent(
+        db_url,
+        agent,
+        home=home,
+        environ={"HOME": str(tmp_path)},
+        dry_run=False,
+        verify_tail=2,
+        new_id=uuid4,
+    )
+    assert outcome.status is ActivationStatus.ACTIVATED
+    assert outcome.verified_tail == outcome.v1_tail == 2
+    assert outcome.events_indexed > 0

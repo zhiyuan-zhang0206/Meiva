@@ -9,8 +9,9 @@ from uuid import uuid4
 import psycopg
 from psycopg_pool import AsyncConnectionPool
 
+from base.clock import Timers
 from base.db import create_agent
-from base.lm.harness.antigravity.timing_store import store_timings, timing_path
+from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES, store_timings, timing_path
 from base.lm.harness.antigravity.trajectory import parse_trajectory
 from base.lm.harness.antigravity.transcript.input_store import (
     inputs_path,
@@ -18,6 +19,7 @@ from base.lm.harness.antigravity.transcript.input_store import (
     record_sent_input,
     text_sha256,
 )
+from base.lm.harness.session.transcript.record_file import BLOCK_BYTES, MAX_BLOCK_BYTES
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import sources_for
@@ -25,6 +27,9 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
     ReadBudget,
     SourceCandidate,
+    pin_cut,
+    prefix_checkpoint,
+    probe,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     LEDGER,
@@ -323,8 +328,7 @@ async def test_scanner_defers_sidecars_until_parent_catches_up_and_still_rejects
     owner_recovery = OwnerRecordRecovery(scanner, no_effect, uuid4)
     with _capture_warnings() as warnings:
         await owner_recovery.recover(owner, _MACHINE)
-    assert len(warnings) == 1
-    assert "sidecar arrived ahead of its parent source cut" in warnings[0]
+    assert warnings == []
     pos = db_conn.execute(
         "SELECT complete_position FROM runtime_source_watermarks "
         "WHERE binding_id=%s AND source_kind=%s",
@@ -396,3 +400,324 @@ async def test_concurrent_parent_growth_during_sidecar_prepare_defers_quietly(
     assert warnings == []
     assert await scanner.wake_ids(_MACHINE) == []
     _assert_converged_watermarks(db_conn, binding, record)
+
+
+class _ManualClock(Timers):
+    def __init__(self, now: float = 0.0) -> None:
+        self.now = now
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    async def asleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+async def test_large_timing_snapshot_drains_in_chunks_over_postgres_without_warnings(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    tmp_path: Path,
+) -> None:
+    record = tmp_path / "transcript_full.jsonl"
+    record.touch()
+    owner = _put_owner(db_conn, create_agent(db_conn))
+    binding = _activate_binding(db_conn, owner)
+    store = RecordStore(aops_pool)
+    await _register_antigravity(store, owner, binding, record)
+
+    lines: list[bytes] = []
+    steps: list[dict[str, object]] = []
+    entry_count = 300
+    for idx in range(entry_count):
+        stamp = f"2026-12-01T12:{idx // 60:02d}:{idx % 60:02d}Z"
+        thinking = f"deep-thought-{idx}-" + ("t" * 1200)
+        lines.append(
+            (
+                json.dumps(
+                    {
+                        "type": "PLANNER_RESPONSE",
+                        "status": "DONE",
+                        "step_index": idx,
+                        "created_at": stamp,
+                        "thinking": thinking,
+                        "content": f"reply-{idx}",
+                    }
+                )
+                + "\n"
+            ).encode()
+        )
+        steps.append(
+            {
+                "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+                "status": "CORTEX_STEP_STATUS_DONE",
+                "metadata": {"createdAt": stamp},
+                "plannerResponse": {"thinking": thinking, "thinkingDuration": "1.2s"},
+            }
+        )
+    _ = record.write_bytes(b"".join(lines))
+    assert record.stat().st_size > BLOCK_BYTES
+    store_timings(
+        record,
+        parse_trajectory(
+            {
+                "status": "CASCADE_RUN_STATUS_IDLE",
+                "numTotalSteps": len(steps),
+                "trajectory": {"steps": steps},
+            }
+        ),
+    )
+
+    budget = ReadBudget(
+        max_bytes=BLOCK_BYTES,
+        max_rows=256,
+        max_prefix_bytes=BLOCK_BYTES,
+        max_row_bytes=MAX_BLOCK_BYTES,
+        max_sidecar_bytes=MAX_SIDECAR_BYTES,
+    )
+    scanner = RecordRecovery(store, budget=budget, scan_limit=10, check_interval_s=0)
+    seen_timings: list[str] = []
+
+    async def reduce(
+        _conn: psycopg.AsyncConnection,
+        prepared: PreparedSource,
+        fresh: tuple[SourceCandidate, ...],
+    ) -> tuple[str, ...]:
+        if prepared.watermark.source_kind == TIMING:
+            seen_timings.extend(item.key for item in fresh)
+        return ()
+
+    owner_recovery = OwnerRecordRecovery(scanner, reduce, uuid4)
+    with _capture_warnings() as warnings:
+        await owner_recovery.recover(owner, _MACHINE)
+    assert warnings == []
+    assert await scanner.wake_ids(_MACHINE) == []
+    assert len(seen_timings) == entry_count
+
+    count = db_conn.execute(
+        "SELECT count(*) FROM runtime_source_facts WHERE binding_id=%s AND source_kind=%s",
+        (binding.binding_id, TIMING),
+    ).fetchone()
+    db_conn.commit()
+    assert count == (entry_count,)
+
+
+async def test_oversized_single_record_row_advances_and_rechecks_prefix_in_postgres(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    tmp_path: Path,
+) -> None:
+    record = tmp_path / "transcript_full.jsonl"
+    record.touch()
+    owner = _put_owner(db_conn, create_agent(db_conn))
+    binding = _activate_binding(db_conn, owner)
+    store = RecordStore(aops_pool)
+    await _register_antigravity(store, owner, binding, record)
+
+    big_tool_row = (
+        json.dumps({"type": "TOOL_RESULT", "step_index": 1, "output": "x" * (BLOCK_BYTES + 65536)})
+        + "\n"
+    ).encode()
+    assert len(big_tool_row) > BLOCK_BYTES
+    _ = record.write_bytes(big_tool_row)
+
+    budget = ReadBudget(
+        max_bytes=BLOCK_BYTES,
+        max_rows=256,
+        max_prefix_bytes=BLOCK_BYTES,
+        max_row_bytes=MAX_BLOCK_BYTES,
+        max_sidecar_bytes=MAX_SIDECAR_BYTES,
+    )
+    scanner = RecordRecovery(store, budget=budget, scan_limit=10, check_interval_s=0)
+
+    async def no_effect(
+        _conn: psycopg.AsyncConnection,
+        _prepared: PreparedSource,
+        _fresh: tuple[SourceCandidate, ...],
+    ) -> tuple[str, ...]:
+        return ()
+
+    owner_recovery = OwnerRecordRecovery(scanner, no_effect, uuid4)
+    with _capture_warnings() as warnings:
+        await owner_recovery.recover(owner, _MACHINE)
+    assert warnings == []
+    assert await scanner.wake_ids(_MACHINE) == []
+
+    follow_up = (
+        json.dumps({"type": "TOOL_RESULT", "step_index": 2, "output": "ok"}) + "\n"
+    ).encode()
+    with record.open("ab") as handle:
+        _ = handle.write(follow_up)
+
+    with _capture_warnings() as warnings:
+        await owner_recovery.recover(owner, _MACHINE)
+    assert warnings == []
+    assert await scanner.wake_ids(_MACHINE) == []
+    pos = db_conn.execute(
+        "SELECT complete_position FROM runtime_source_watermarks "
+        "WHERE binding_id=%s AND source_kind=%s",
+        (binding.binding_id, RECORD),
+    ).fetchone()
+    db_conn.commit()
+    assert pos == (len(big_tool_row) + len(follow_up),)
+
+
+async def test_legacy_activated_parent_without_prefix_checkpoint_self_heals_without_warnings(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    tmp_path: Path,
+) -> None:
+    record = tmp_path / "transcript_full.jsonl"
+    steps: list[dict[str, object]] = []
+    for idx in range(4):
+        _ = _append_turn(
+            record,
+            key=f"inbound-{idx}",
+            prompt=f"turn-{idx}-" + ("p" * 200),
+            step_index=idx,
+            created_at=f"2026-12-01T13:00:{idx:02d}Z",
+            thinking=f"reason-{idx}",
+            duration="1s",
+            prior_steps=steps,
+        )
+    budget = ReadBudget(
+        max_bytes=512,
+        max_rows=8,
+        max_prefix_bytes=512,
+        max_row_bytes=8192,
+        max_sidecar_bytes=65536,
+    )
+    assert record.stat().st_size > 2 * budget.max_prefix_bytes
+    end_cut = pin_cut(record, record.stat().st_size, budget)
+    end_stamp = probe(record)
+    assert end_stamp is not None
+
+    owner = _put_owner(db_conn, create_agent(db_conn))
+    binding = _activate_binding(db_conn, owner)
+    store = RecordStore(aops_pool)
+    assert await store.register(
+        owner,
+        binding,
+        sources=(
+            SourceRegistration(
+                RECORD, f"antigravity:{_SESSION}", record, _SESSION, ZERO_CUT, end_cut, end_cut
+            ),
+            SourceRegistration(
+                TIMING,
+                f"antigravity:{_SESSION}:{TIMING}",
+                timing_path(record),
+                _SESSION,
+                ZERO_CUT,
+                ZERO_CUT,
+                ZERO_CUT,
+            ),
+        ),
+        writer_closed=True,
+    )
+    _ = db_conn.execute(
+        "UPDATE runtime_source_watermarks SET observation=%s "
+        "WHERE binding_id=%s AND source_kind=%s",
+        (repr(end_stamp), binding.binding_id, RECORD),
+    )
+    db_conn.commit()
+
+    scanner = RecordRecovery(store, budget=budget, scan_limit=10, check_interval_s=0)
+
+    async def no_effect(
+        _conn: psycopg.AsyncConnection,
+        _prepared: PreparedSource,
+        _fresh: tuple[SourceCandidate, ...],
+    ) -> tuple[str, ...]:
+        return ()
+
+    owner_recovery = OwnerRecordRecovery(scanner, no_effect, uuid4)
+    with _capture_warnings() as warnings:
+        await owner_recovery.recover(owner, _MACHINE)
+    assert warnings == []
+    assert await scanner.wake_ids(_MACHINE) == []
+
+    row = db_conn.execute(
+        "SELECT observation FROM runtime_source_watermarks WHERE binding_id=%s AND source_kind=%s",
+        (binding.binding_id, RECORD),
+    ).fetchone()
+    db_conn.commit()
+    assert row is not None and isinstance(row[0], str)
+    checkpoint = prefix_checkpoint(row[0])
+    assert checkpoint is not None and checkpoint.complete and checkpoint.checked == end_cut
+
+
+async def test_repeated_unchanged_deferrals_emit_one_warning_until_summary_or_recovery(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    tmp_path: Path,
+) -> None:
+    record = tmp_path / "transcript_full.jsonl"
+    record.touch()
+    owner = _put_owner(db_conn, create_agent(db_conn))
+    binding = _activate_binding(db_conn, owner)
+    store = RecordStore(aops_pool)
+    await _register_antigravity(store, owner, binding, record)
+
+    clock = _ManualClock(100.0)
+    budget = ReadBudget(max_bytes=8192, max_rows=32, max_prefix_bytes=8192)
+    scanner = RecordRecovery(
+        store,
+        budget=budget,
+        scan_limit=10,
+        check_interval_s=0,
+        timers=clock,
+        deferral_log_interval_s=3600.0,
+    )
+
+    async def no_effect(
+        _conn: psycopg.AsyncConnection,
+        _prepared: PreparedSource,
+        _fresh: tuple[SourceCandidate, ...],
+    ) -> tuple[str, ...]:
+        return ()
+
+    owner_recovery = OwnerRecordRecovery(scanner, no_effect, uuid4)
+    await owner_recovery.recover(owner, _MACHINE)
+
+    ledger = inputs_path(record)
+    record_bound_inputs(ledger, {128: "ahead-key"})
+
+    with _capture_warnings() as first_warnings:
+        _ = await scanner.prepare(owner, _MACHINE)
+    assert len(first_warnings) == 1
+    assert "sidecar arrived ahead of its parent source cut" in first_warnings[0]
+
+    clock.now += 30.0
+    with _capture_warnings() as repeat_warnings:
+        _ = await scanner.prepare(owner, _MACHINE)
+        clock.now += 30.0
+        _ = await scanner.prepare(owner, _MACHINE)
+    assert repeat_warnings == []
+
+    clock.now += 3600.0
+    with _capture_warnings() as summary_warnings:
+        _ = await scanner.prepare(owner, _MACHINE)
+    assert len(summary_warnings) == 1
+    assert "3 suppressed repeats" in summary_warnings[0]
+
+    clock.now += 30.0
+    with _capture_warnings() as quiet_after_summary:
+        _ = await scanner.prepare(owner, _MACHINE)
+    assert quiet_after_summary == []
+
+    _ = record.write_bytes(
+        (json.dumps({"type": "TOOL_RESULT", "step_index": 1, "output": "x" * 200}) + "\n").encode()
+    )
+
+    with _capture_warnings() as recovery_warnings:
+        await owner_recovery.recover(owner, _MACHINE)
+    assert recovery_warnings == []
+
+    record_bound_inputs(ledger, {record.stat().st_size + 512: "ahead-again"})
+    clock.now += 30.0
+    with _capture_warnings() as post_recovery_warnings:
+        _ = await scanner.prepare(owner, _MACHINE)
+    assert len(post_recovery_warnings) == 1
+    assert "sidecar arrived ahead of its parent source cut" in post_recovery_warnings[0]
