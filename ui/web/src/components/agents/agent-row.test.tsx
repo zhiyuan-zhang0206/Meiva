@@ -377,8 +377,9 @@ describe("AgentRow lifecycle markers", () => {
 });
 
 // meiva:note
-// One slot, one indicator: question mark > orange dot (unread) > nothing. Open reply requests
-// and question counts do not take part.
+// Unified sidebar attention state: both a pending question and unread delivery light the
+// flush right-edge orange bar without taking horizontal layout space or changing title weight/color.
+// Open reply requests and question counts do not take part.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 describe("AgentRow attention indicator", () => {
   afterEach(() => useStore.setState({ readingAgentId: null }));
@@ -386,31 +387,65 @@ describe("AgentRow attention indicator", () => {
     return render(<AgentRow {...baseProps} agent={ag(1, overrides)} depth={0} ancestorsIsLast={[]} />);
   }
 
-  it("shows nothing for an agent with no question and nothing unread", () => {
-    show({});
+  it("shows no bar, no trailing placeholder slot, and normal title weight when quiet", () => {
+    const { container } = render(
+      <AgentRow
+        {...baseProps}
+        onInspect={noop}
+        agent={ag(1, { active_schedules_count: 1 })}
+        depth={0}
+        ancestorsIsLast={[]}
+      />,
+    );
     expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.queryByTestId("attention-bar")).toBeNull();
+    expect(screen.queryByTestId("attention-slot")).toBeNull();
+    const pill = container.querySelector(".agent-row-pill")!;
+    expect(pill.classList.contains("pr-1.5")).toBe(true);
+    expect(pill.classList.contains("relative")).toBe(false);
+    const title = screen.getByText("#1");
+    expect(title.classList.contains("text-foreground")).toBe(false);
+    expect(title.classList.contains("font-medium")).toBe(false);
   });
 
-  it("shows the orange dot, named Unread, when deliveries lie past the seen position", () => {
+  it("lights the unified right-edge orange bar without changing title weight or color when unread", () => {
     const { container } = show({ has_unread_user_messages: true });
-    const mark = screen.getByRole("img", { name: "Unread update from the agent" });
-    expect(mark.title).toBe("Unread update from the agent");
-    expect(mark.querySelector("span.rounded-full")?.className).toContain("bg-meiva-sunset-orange");
-    expect(mark.querySelector("svg")).toBeNull();
+    const bar = screen.getByRole("img", { name: "Unread update from the agent" });
+    expect(bar).toBe(screen.getByTestId("attention-bar"));
+    expect(bar.title).toBe("Unread update from the agent");
+    expect(bar.className).toContain("absolute");
+    expect(bar.className).toContain("right-[6px]");
+    expect(bar.className).toContain("w-[2.5px]");
+    expect(bar.className).toContain("h-3.5");
+    expect(bar.className).toContain("bg-meiva-sunset-orange");
+    expect(bar.querySelector("svg")).toBeNull();
+    expect(bar.childElementCount).toBe(0);
     expect(container.querySelectorAll('[role="img"]')).toHaveLength(1);
+    const title = screen.getByText("#1");
+    expect(title.classList.contains("text-foreground")).toBe(false);
+    expect(title.classList.contains("font-medium")).toBe(false);
   });
 
   it("has no third state: an agent with no question and no unread delivery shows nothing", () => {
     const { container } = show({});
     expect(container.querySelectorAll('[role="img"]')).toHaveLength(0);
+    expect(screen.queryByTestId("attention-bar")).toBeNull();
   });
 
-  it("shows only the question mark when a question is pending, even with unread deliveries", () => {
+  it("uses the same unified right-edge orange bar without changing title styling when a question is pending", () => {
     const { container } = show({ has_pending_question: true, has_unread_user_messages: true });
-    const mark = screen.getByRole("img", { name: "Question awaiting an answer" });
-    expect(mark.querySelector("svg")?.getAttribute("class")).toContain("text-meiva-sunset-orange");
-    expect(mark.querySelector("span.rounded-full")).toBeNull();
+    const bar = screen.getByRole("img", { name: "Question awaiting an answer" });
+    expect(bar).toBe(screen.getByTestId("attention-bar"));
+    expect(bar.title).toBe("Question awaiting an answer");
+    expect(bar.className).toContain("w-[2.5px]");
+    expect(bar.className).toContain("h-3.5");
+    expect(bar.className).toContain("bg-meiva-sunset-orange");
+    expect(bar.querySelector("svg")).toBeNull();
+    expect(bar.childElementCount).toBe(0);
     expect(container.querySelectorAll('[role="img"]')).toHaveLength(1);
+    const title = screen.getByText("#1");
+    expect(title.classList.contains("text-foreground")).toBe(false);
+    expect(title.classList.contains("font-medium")).toBe(false);
   });
 
   it("does not light for the conversation being read, but keeps a question lit", () => {
@@ -426,6 +461,22 @@ describe("AgentRow attention indicator", () => {
     useStore.setState({ readingAgentId: 2 });
     show({ has_unread_user_messages: true });
     expect(screen.getByRole("img", { name: "Unread update from the agent" })).toBeTruthy();
+  });
+
+  it("keeps the pill non-positioned so TreeGuides stay visible on nested pending rows", () => {
+    const { container } = render(
+      <AgentRow
+        {...baseProps}
+        agent={ag(4, { has_unread_user_messages: true })}
+        depth={2}
+        ancestorsIsLast={[false, false, true]}
+      />,
+    );
+    const pill = container.querySelector(".agent-row-pill")!;
+    expect(pill.classList.contains("relative")).toBe(false);
+    expect(guides(container)).toHaveLength(2);
+    const bar = screen.getByTestId("attention-bar");
+    expect(bar.parentElement?.tagName).toBe("LI");
   });
 });
 

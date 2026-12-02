@@ -52,7 +52,7 @@ export function SidebarBody(props: InnerProps) {
             </div>
           </div>
         ) : (
-          <ul className="py-1">
+          <ul className="py-1 pr-1.5">
             {Array.from({ length: pendingSpawnCount }, (_, i) => (
               <SpawningRow key={`spawning-${i}`} active={i === 0} />
             ))}

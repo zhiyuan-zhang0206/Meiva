@@ -10,7 +10,7 @@
 import { isImeComposition } from "@/lib/input/enter-to-send";
 
 import * as Popover from "@radix-ui/react-popover";
-import { CircleQuestionMark, CloudOff, Eye, EyeOff, GitFork, Pencil, RotateCw, Shrink } from "lucide-react";
+import { CloudOff, Eye, EyeOff, GitFork, Pencil, RotateCw, Shrink } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 
@@ -146,7 +146,8 @@ export function AgentRow({
   const offline = agent.liveness_state === "offline";
   const working = agent.status === "running" && !offline;
   // meiva:note
-  // One slot, one indicator: the question mark outranks the orange unread dot.
+  // Unified sidebar pending state: either a pending question or unread delivery
+  // lights the flush right-edge orange bar without shifting layout or changing title styling.
   // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
   const attention = useAgentAttention(agent);
   const replyLabel = attention === null ? null : t(ATTENTION_LABEL[attention]);
@@ -300,24 +301,19 @@ export function AgentRow({
                     dismissHover();
                     onInspect(section);
                   }} />}
-                    {replyLabel ? (
-                      <span
-                        role="img"
-                        aria-label={replyLabel}
-                        title={replyLabel}
-                        className="grid size-4 shrink-0 place-items-center"
-                      >
-                        {attention === "question" ? (
-                          <CircleQuestionMark aria-hidden className="size-3.5 text-meiva-sunset-orange" />
-                        ) : (
-                          <span aria-hidden className="size-1.5 rounded-full bg-meiva-sunset-orange" />
-                        )}
-                      </span>
-                    ) : null}
                 </div>
               </>
             )}
           </div>
+          {!editing && replyLabel ? (
+            <span
+              role="img"
+              aria-label={replyLabel}
+              title={replyLabel}
+              data-testid="attention-bar"
+              className="absolute right-[6px] top-1/2 h-3.5 w-[2.5px] -translate-y-1/2 rounded-full bg-meiva-sunset-orange"
+            />
+          ) : null}
         </li>
       </ContextMenuTrigger>
       </Popover.Anchor>
