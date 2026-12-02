@@ -113,16 +113,18 @@ it("places activity counts in icon badges in shells → subagents → schedules 
 });
 
 describe("AgentRow response indicators", () => {
-  it("puts the orange unread dot at the end of the row by default", () => {
+  it("renders the flush right-edge orange bar on the row item when unread", () => {
     const { getByRole } = render(
       <AgentRow {...baseProps} agent={ag(1, { has_unread_user_messages: true })} depth={0} ancestorsIsLast={[]} />,
     );
     const indicator = getByRole("img", { name: "Unread update from the agent" });
     expect(indicator.parentElement?.lastElementChild).toBe(indicator);
-    expect(indicator.querySelector(".rounded-full")).toBeTruthy();
+    expect(indicator.className).toContain("rounded-full");
+    expect(indicator.className).toContain("bg-meiva-sunset-orange");
+    expect(indicator.className).toContain("w-[2.5px]");
   });
 
-  it("uses the question icon ahead of unread and keeps the working title", () => {
+  it("uses question semantics ahead of unread on the unified right-edge bar and keeps the working title", () => {
     const { container, getByRole, queryByRole } = render(
       <AgentRow
         {...baseProps}
@@ -135,8 +137,9 @@ describe("AgentRow response indicators", () => {
     );
     const indicator = getByRole("img", { name: "Question awaiting an answer" });
     expect(indicator.parentElement?.lastElementChild).toBe(indicator);
-    expect(indicator.classList.contains("shrink-0")).toBe(true);
-    expect(indicator.querySelector("svg")).toBeTruthy();
+    expect(indicator.className).toContain("absolute");
+    expect(indicator.className).toContain("bg-meiva-sunset-orange");
+    expect(indicator.querySelector("svg")).toBeNull();
     expect(queryByRole("img", { name: "Unread update from the agent" })).toBeNull();
     expect(container.querySelector(".agent-title-working.truncate")).toBeTruthy();
     expect(container.querySelector(".agent-row-pill .animate-spin")).toBeTruthy();
