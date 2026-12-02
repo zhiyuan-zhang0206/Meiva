@@ -14,8 +14,11 @@ height (user ruling 2026-11-01;
 [Bottom rules](home-shell-chrome/bottom-rules.md)).
 
 Below the list, one row of shortcuts in a fixed order: the firing-alert bell,
-Fleet, Insights, Control, then whatever a plugin contributes (`PluginNavIcons` renders
-nothing when no plugin declares an entry). The bell leads the
+the Settings modal trigger, then whatever a plugin contributes (`PluginNavIcons` renders
+nothing when no plugin declares an entry). Both Fleet and Insights shortcuts were
+removed from the sidebar footer (Insights is merged into Settings → System → Status;
+Fleet navigation was retired from the sidebar). Clicking Settings opens the floating
+Settings modal over the active conversation without route navigation or SSE disconnect. The bell leads the
 row because a standing cluster state outranks navigation (user 2026-10-21). Its
 count covers active critical and error instances (30s poll of `GET /api/alerts/firing`).
 The bell opens the matching Grafana Active notifications view in a new tab. It appears when
@@ -75,7 +78,7 @@ menu offers **Hide** or **Unhide**, with **Undo** after a successful hide. A
 hidden conversation has an eye-off button beside its title to unhide it.
 
 When the visible roster is empty and the preference is off, the sidebar
-links to the setting. When the enabled directory confirms the cluster has
+opens the Settings modal directly to General (`display-sidebar`). When the enabled directory confirms the cluster has
 no agents, the sidebar offers to create the first one.
 
 ## Create popover

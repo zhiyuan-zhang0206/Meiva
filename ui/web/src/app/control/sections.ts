@@ -1,57 +1,32 @@
 // meiva:note
-// The section model shared by the two vertical anchor-nav pages — Control
-// (the write/manage surface) and Insights (the read-only observability
-// surface). Each list is the single ordered source for both a page's left
-// anchor-nav and its section wrappers on the right. `id` is the element id
-// (URL hash + scroll target); `subs` are second-level anchors within a section.
-//
-// The two lists never overlap: Status + Ops live only in Insights, the
-// remaining sections only in Control — see CONTROL_SECTIONS / INSIGHTS_SECTIONS
-// below.
+// Section anchor catalog for Settings (and config-group-defs). `id` is the
+// element id / anchor target; `subs` are second-level anchors within a section.
 
 import type { useTranslations } from "next-intl";
 
 // meiva:note
 // A section label's translation key, taken from the catalog next-intl already checks against
 // the message file: a key that is renamed or removed fails the build instead of rendering its
-// own name. Both pages' sections read the same "control.sections" namespace.
+// own name.
 export type SectionLabelKey = Parameters<ReturnType<typeof useTranslations<"control.sections">>>[0];
 
 // meiva:note
-// Element ids of each page's scroll container — the scroll-spy attaches its
-// listener here and measures anchor positions relative to it. Distinct ids so
-// the (identical) nav component targets the right container per page.
+// Element id of the Settings modal's right-hand scroll container — deep-link
+// anchor scrolling (`useSettledAnchorScroll`) targets this viewport.
 export const CONTROL_SCROLL_ID = "control-scroll";
-export const INSIGHTS_SCROLL_ID = "insights-scroll";
 
 export interface ControlSubSection {
   id: string;
   label: string;
-  // meiva:note
-  // i18n key under the "control.sections" namespace — the nav/page render
-  // the translated label when present, falling back to `label` (English).
   labelKey?: SectionLabelKey;
 }
 
 export interface ControlSectionDef {
   id: string;
   label: string;
-  // meiva:note
-  // i18n key under the "control.sections" namespace (same fallback rule).
   labelKey?: SectionLabelKey;
   subs?: ControlSubSection[];
 }
-
-// meiva:note
-// Render + nav order for Control (the write/manage surface). Guide leads —
-// "ask Meiva to run the cluster" — then the config/policy surfaces, then the
-// per-host extension inventories (Plugins / MCP / Skills) and Schedules.
-// Status + Ops are NOT here; they live on Insights (INSIGHTS_SECTIONS).
-export const APP_SETTINGS_SECTION: ControlSectionDef = {
-  id: "app",
-  label: "App",
-  labelKey: "app",
-};
 
 export const CONTROL_SECTIONS: ControlSectionDef[] = [
   { id: "guide", label: "Guide", labelKey: "guide" },
@@ -60,8 +35,6 @@ export const CONTROL_SECTIONS: ControlSectionDef[] = [
     label: "Config",
     labelKey: "config",
     subs: [
-      // meiva:note
-      // The per-model view is read-only. It renders its own element above the editable groups.
       { id: "config-per-model", label: "Per-model values", labelKey: "config-per-model" },
       { id: "config-llm", label: "LLM settings", labelKey: "config-llm" },
       { id: "config-prompts", label: "System prompts", labelKey: "config-prompts" },
@@ -97,40 +70,3 @@ export const CONTROL_SECTIONS: ControlSectionDef[] = [
   { id: "skills", label: "Skills", labelKey: "skills" },
   { id: "schedules", label: "Schedules", labelKey: "schedules" },
 ];
-
-// meiva:note
-// Render + nav order for Insights (the read-only observability surface). Status
-// leads — "how is the cluster right now" is the most common reason to open it —
-// followed by Ops (the Grafana dashboard and alerts links).
-// The cluster Restart / Update actions ride the Status section header (see
-// status/page.tsx), so "watch health → act" stays one glance. Status has
-// Services + Gateway.
-export const INSIGHTS_SECTIONS: ControlSectionDef[] = [
-  {
-    id: "status",
-    label: "Status",
-    labelKey: "status",
-    subs: [
-      { id: "status-services", label: "Services", labelKey: "status-services" },
-      { id: "status-gateway", label: "Gateway", labelKey: "status-gateway" },
-    ],
-  },
-  {
-    id: "ops",
-    label: "Ops",
-    labelKey: "ops",
-    subs: [
-      { id: "ops-metrics", label: "Metrics (Grafana)", labelKey: "ops-metrics" },
-      { id: "ops-alerts", label: "Alerts (Grafana)", labelKey: "ops-alerts" },
-    ],
-  },
-  {
-    id: "run-timeline",
-    label: "Agent view",
-    labelKey: "run-timeline",
-  },
-];
-
-export function controlAnchorIds(sections: readonly ControlSectionDef[]): string[] {
-  return sections.flatMap((s) => [s.id, ...(s.subs?.map((sub) => sub.id) ?? [])]);
-}

@@ -26,8 +26,18 @@ import { isImeComposition } from "@/lib/input/enter-to-send";
 // `navigate`, so a test passes a spy instead of replacing `next/navigation`.
 // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
 export default function GuidePage() {
+  return <GuidePanel />;
+}
+
+export function GuidePanel({ onDone }: { onDone?: () => void }) {
   const router = useRouter();
-  const navigate = useCallback((href: Route) => { router.push(href); }, [router]);
+  const navigate = useCallback((href: Route) => {
+    if (onDone && href === "/") {
+      onDone();
+      return;
+    }
+    router.push(href);
+  }, [onDone, router]);
   return <GuidePageView navigate={navigate} />;
 }
 

@@ -183,6 +183,12 @@ describe("SidebarBody empty / tree / spawning placeholder", () => {
   it("empty roster → the body says so and offers a full-width create button", async () => {
     wrap(<AgentSidebar {...handlers} />);
     expect(await screen.findByText(/No visible agents/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /hidden agents/i }));
+    expect(useStore.getState().settingsModal).toEqual({
+      open: true,
+      anchor: "display-sidebar",
+      scheduleId: null,
+    });
     // meiva:note
     // The CTA opens the same form as the header's +.
     // meiva:link ui/web/src/docs/frontend-components/frontend-components.md

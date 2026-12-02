@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useMemo } from "react";
 
@@ -12,12 +11,14 @@ import { Spinner } from "@/components/ui/spinner";
 import { buildAgentTree, type AgentNode } from "@/lib/agents/agent-tree";
 import type { AgentRow } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
+import { useStore } from "@/lib/state/store";
 
 import type { InnerProps } from "./types";
 import { FLEX, FLEX_1, MIN_H_0 } from "@/lib/layout/layout";
 
 export function SidebarBody(props: InnerProps) {
   const t = useTranslations("sidebar");
+  const openSettingsModal = useStore((s) => s.openSettingsModal);
   const { agents, ancestors, directory, showHidden, isLoading, pendingSpawnCount, onSpawn } = props;
   const tree = useMemo(() => {
     if (showHidden) return buildAgentTree(agents, { ancestors });
@@ -45,7 +46,13 @@ export function SidebarBody(props: InnerProps) {
               {showHidden ? <p>{t("emptyAgents")}</p> : (
                 <p>
                   {t("emptyVisibleAgents")}{" "}
-                  <Link href="/control/display#display-sidebar" className="underline">{t("hiddenAgentsSettings")}</Link>
+                  <button
+                    type="button"
+                    onClick={() => openSettingsModal({ anchor: "display-sidebar" })}
+                    className="underline"
+                  >
+                    {t("hiddenAgentsSettings")}
+                  </button>
                 </p>
               )}
               <SpawnPopover variant="cta" onSpawn={onSpawn} />
