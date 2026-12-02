@@ -3,13 +3,14 @@ from dataclasses import dataclass
 from hashlib import sha256
 from uuid import UUID
 
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import BaseMessage, SystemMessage
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow
 
 from base.agents.history.native_source import has_native_quote_block, native_message_identity
 from base.agents.history.runtime_locators import anchor_digest, source_key
 from base.agents.history.timeline import build_timeline_items
+from base.agents.messages.kwargs import MeivaMsgType, read_meiva_kwargs
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.runtime_events.model import (
     EffectIntent,
@@ -123,6 +124,35 @@ class NativeTimelineWriter:
         )
 
 
+_STANDING_HEAD_NOTE_TAGS = frozenset(
+    {
+        "exec_timeout",
+        "timezone",
+        "memory",
+        "agent_id",
+        "agent_memory",
+        "inherited_memory",
+        "preloaded_skills",
+    }
+)
+
+
+def _standing_head_positions(messages: Sequence[BaseMessage]) -> frozenset[int]:
+    if not messages or not isinstance(messages[0], SystemMessage):
+        return frozenset()
+    positions: set[int] = set()
+    for idx in range(1, len(messages)):
+        kwargs = read_meiva_kwargs(messages[idx])
+        if (
+            kwargs.get("meiva_msg_type") == MeivaMsgType.SYSTEM_NOTE
+            and kwargs.get("meiva_note_tag") in _STANDING_HEAD_NOTE_TAGS
+        ):
+            positions.add(idx)
+        else:
+            break
+    return frozenset(positions)
+
+
 def _native_items(
     agent: int,
     epoch: int,
@@ -139,13 +169,18 @@ def _native_items(
         start=start,
         sealed_positions=range(start, len(messages)),
     )
+    standing_head = _standing_head_positions(messages)
     events: list[IndexedEvent] = []
     effects: list[EffectIntent] = []
     for item in projected:
-        kind = item_kind(item)
+        position, block = (int(piece) for piece in item.item_id.split("."))
+        kind = (
+            RuntimeEventKind.STANDING_NOTE
+            if item.kind == "system_marker" and position in standing_head
+            else item_kind(item)
+        )
         if kind is None:
             continue
-        position, block = (int(piece) for piece in item.item_id.split("."))
         message = messages[position]
         identity = native_message_identity(message)
         anchor = anchor_digest(message.model_dump(mode="json"))

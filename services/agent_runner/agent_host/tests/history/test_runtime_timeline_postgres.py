@@ -14,7 +14,7 @@ from base.agents.runtime_events.model import (
     SealBatch,
     TimelineConflictError,
 )
-from base.agents.runtime_events.reader import active_stream, page
+from base.agents.runtime_events.reader import EventRow, active_stream, page
 from base.agents.runtime_events.store import acknowledge
 from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance
 from base.db import Database, create_agent
@@ -192,9 +192,153 @@ async def test_native_saver_reopens_the_same_public_stream(
     )
     after = active_stream(db_conn, agent)
     assert after is not None and after.context_id != before.context_id
-    active_replies = [
+    all_replies = [
         item.seq
         for item in page(db_conn, agent, after, first=1, last=after.last_seq)
         if item.kind == "reply"
     ]
-    assert active_replies == [2, 6]
+    assert all_replies == [2, 4, 6]
+
+
+def _seed_active_native_stream(db_conn: psycopg.Connection, machine: str) -> int:
+    agent = create_agent(db_conn)
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "INSERT INTO agents_meta(id,status,machine) VALUES (%s,'idling',%s)", (agent, machine)
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by) "
+            "VALUES (%s,0,'meiva','birth')",
+            (agent,),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active) "
+            "VALUES (%s,0,%s,true)",
+            (agent, uuid4()),
+        )
+    _ = insert(db_conn, agent)
+    return agent
+
+
+async def test_cross_compaction_native_paging_deduplicates_standing_heads_and_supports_quote(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+) -> None:
+    from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+    from langgraph.checkpoint.base import ChannelVersions, empty_checkpoint
+
+    from agent.runtime.native.seal import NATIVE_TIMELINE_TURN
+    from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
+    from base.agents.messages.kwargs import MeivaMsgType, NoteTag
+    from base.agents.runtime_events.reader import quote_event
+    from base.api_contracts.user_delivery import UserDeliveryMode
+    from services.agent_runner.agent_host.daemon import build_checkpointer
+    from services.agent_runner.agent_host.timeline.native import NativeTimelineWriter
+
+    machine = "runtime-timeline-cross-compact"
+    agent = _seed_active_native_stream(db_conn, machine)
+    host = uuid4()
+    owner = await admit_hosted_runtime(aops_pool, agent, machine, host, db=database)
+    assert owner is not None
+    parent = {"thread_id": str(agent), "checkpoint_ns": ""}
+
+    async def save_step(turn: int, msgs: list[BaseMessage]) -> None:
+        async def noop_publish(_agent_id: int, _head: int) -> None:
+            return None
+
+        writer = await build_checkpointer(
+            aops_pool,
+            checkpoint_interval=1,
+            expected_owner=host,
+            stage_timeline=NativeTimelineWriter(UserDeliveryMode.SDK),
+            publish_timeline=noop_publish,
+        )
+        checkpoint = empty_checkpoint()
+        versions: ChannelVersions = {"messages": str(turn)}
+        checkpoint["channel_values"]["messages"] = list(msgs)
+        checkpoint["channel_versions"].update(versions)
+        saved = await writer.aput(
+            bind_checkpoint_incarnation(
+                {"configurable": {**parent, NATIVE_TIMELINE_TURN: turn}}, owner
+            ),
+            checkpoint,
+            {"source": "loop", "step": turn},
+            versions,
+        )
+        parent["checkpoint_id"] = str(saved.get("configurable", {})["checkpoint_id"])
+
+    def _note(msg_id: str, text: str, tag: NoteTag) -> HumanMessage:
+        return HumanMessage(
+            id=msg_id,
+            content=text,
+            additional_kwargs={
+                "meiva_msg_type": MeivaMsgType.SYSTEM_NOTE.value,
+                "meiva_note_tag": tag.value,
+            },
+        )
+
+    retained = AIMessage(id="reply-2", content="Retained answer 2")
+    await save_step(
+        1,
+        [
+            SystemMessage(id="sys-1", content="Prompt v1"),
+            _note("note-1", "Agent #1", NoteTag.AGENT_ID),
+            AIMessage(id="reply-1", content="Pre-compact answer 1"),
+            _note("mid-note", "Recalled memory", NoteTag.MEMORY),
+            retained,
+        ],
+    )
+    before = active_stream(db_conn, agent)
+    assert before is not None
+
+    compact_req = HumanMessage(
+        id="cmp-req-1",
+        content="Compacted summary",
+        additional_kwargs={
+            "meiva_msg_type": MeivaMsgType.COMPACT_REQUEST.value,
+            "meiva_compact_id": "cmp-run-1",
+        },
+    )
+    await save_step(
+        2,
+        [
+            SystemMessage(id="sys-2", content="Prompt v2"),
+            _note("note-2", "Agent #1 refreshed", NoteTag.AGENT_ID),
+            compact_req,
+            retained,
+            AIMessage(id="reply-3", content="Post-compact answer 3"),
+        ],
+    )
+    after = active_stream(db_conn, agent)
+    assert after is not None and after.context_id != before.context_id
+
+    walked: list[EventRow] = []
+    last = after.last_seq
+    while last >= 1:
+        first = max(1, last - 2)
+        walked = [*page(db_conn, agent, after, first=first, last=last), *walked]
+        last = first - 1
+
+    non_turn = [
+        (row.kind, row.context_id)
+        for row in walked
+        if row.kind not in {"turn_opened", "turn_ended"}
+    ]
+    assert non_turn == [
+        ("reply", before.context_id),
+        ("system_return", before.context_id),
+        ("reply", before.context_id),
+        ("prompt", after.context_id),
+        ("standing_note", after.context_id),
+        ("compact", after.context_id),
+        ("reply", after.context_id),
+    ]
+    assert len({row.source_key for row in walked}) == len(walked)
+    pre_compact_reply = next(
+        row for row in walked if row.kind == "reply" and row.context_id == before.context_id
+    )
+    assert (
+        quote_event(db_conn, agent, pre_compact_reply.source_key, pre_compact_reply.seq)
+        == pre_compact_reply
+    )

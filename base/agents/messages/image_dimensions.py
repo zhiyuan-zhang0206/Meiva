@@ -7,21 +7,15 @@ import base64
 import struct
 from collections.abc import Sequence
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ValidationError
 
+from base.api_contracts.runtime_event import ImageDimensions as ImageDimensions
 from base.host.boundary.json_values import is_object_list
 
 _PNG_SIG = b"\x89PNG\r\n\x1a\n"
 _JPEG_SOF_MARKERS = frozenset(
     {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
 )
-
-
-class ImageDimensions(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    width: int = Field(gt=0)
-    height: int = Field(gt=0)
 
 
 def _png_dimensions(data: bytes) -> tuple[int, int] | None:

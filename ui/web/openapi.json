@@ -16137,15 +16137,12 @@
             "title": "Type",
             "default": "attachment"
           },
-          "url": {
+          "text": {
             "type": "string",
-            "title": "Url"
+            "title": "Text",
+            "default": ""
           },
-          "mime": {
-            "type": "string",
-            "title": "Mime"
-          },
-          "caption": {
+          "created_at": {
             "anyOf": [
               {
                 "type": "string"
@@ -16154,39 +16151,74 @@
                 "type": "null"
               }
             ],
-            "title": "Caption"
+            "title": "Created At"
           },
-          "width": {
+          "images": {
             "anyOf": [
               {
-                "type": "integer",
-                "exclusiveMinimum": 0.0
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Width"
+            "title": "Images"
           },
-          "height": {
+          "image_dimensions": {
             "anyOf": [
               {
-                "type": "integer",
-                "exclusiveMinimum": 0.0
+                "items": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ImageDimensions"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Height"
+            "title": "Image Dimensions"
+          },
+          "image_captions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Captions"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TimelineUploadFile"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files"
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "url",
-          "mime"
-        ],
         "title": "RuntimeAttachmentBody"
       },
       "RuntimeBodyState": {
@@ -16202,6 +16234,57 @@
           "expired"
         ],
         "title": "RuntimeBodyState"
+      },
+      "RuntimeCompactBody": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "compact",
+            "title": "Type",
+            "default": "compact"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "compact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compact Id"
+          },
+          "compact_kind": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "request"
+            ],
+            "title": "Compact Kind",
+            "default": "summary"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "RuntimeCompactBody"
       },
       "RuntimeEventKind": {
         "type": "string",
@@ -16303,7 +16386,25 @@
                     "$ref": "#/components/schemas/RuntimeTextBody"
                   },
                   {
+                    "$ref": "#/components/schemas/RuntimeInputBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RuntimeReplyBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RuntimeReasoningBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RuntimeToolCallBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RuntimeToolResultBody"
+                  },
+                  {
                     "$ref": "#/components/schemas/RuntimeAttachmentBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RuntimeCompactBody"
                   },
                   {
                     "$ref": "#/components/schemas/RuntimeInputAckBody"
@@ -16328,13 +16429,19 @@
                   "propertyName": "type",
                   "mapping": {
                     "attachment": "#/components/schemas/RuntimeAttachmentBody",
+                    "compact": "#/components/schemas/RuntimeCompactBody",
                     "context_membership": "#/components/schemas/RuntimeMembershipBody",
                     "fault": "#/components/schemas/RuntimeFaultBody",
                     "history_gap": "#/components/schemas/RuntimeGapBody",
+                    "input": "#/components/schemas/RuntimeInputBody",
                     "input_ack": "#/components/schemas/RuntimeInputAckBody",
                     "phase_changed": "#/components/schemas/RuntimePhaseBody",
+                    "reasoning": "#/components/schemas/RuntimeReasoningBody",
+                    "reply": "#/components/schemas/RuntimeReplyBody",
                     "text": "#/components/schemas/RuntimeTextBody",
-                    "timing_amendment": "#/components/schemas/RuntimeTimingBody"
+                    "timing_amendment": "#/components/schemas/RuntimeTimingBody",
+                    "tool_call": "#/components/schemas/RuntimeToolCallBody",
+                    "tool_result": "#/components/schemas/RuntimeToolResultBody"
                   }
                 }
               },
@@ -16437,6 +16544,118 @@
         ],
         "title": "RuntimeInputAckBody"
       },
+      "RuntimeInputBody": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "input",
+            "title": "Type",
+            "default": "input"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "inbound_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inbound Id"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Quote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "images": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Images"
+          },
+          "image_dimensions": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ImageDimensions"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Dimensions"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TimelineUploadFile"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "RuntimeInputBody"
+      },
       "RuntimeMembershipBody": {
         "properties": {
           "type": {
@@ -16501,6 +16720,139 @@
         ],
         "title": "RuntimeProvenance"
       },
+      "RuntimeReasoningBody": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "reasoning",
+            "title": "Type",
+            "default": "reasoning"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "reasoning_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Ms"
+          },
+          "reasoning_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Tokens"
+          },
+          "model_call_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Call Ms"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "RuntimeReasoningBody"
+      },
+      "RuntimeReplyBody": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "reply",
+            "title": "Type",
+            "default": "reply"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "user_facing": {
+            "type": "boolean",
+            "title": "User Facing",
+            "default": true
+          },
+          "publication_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publication Key"
+          },
+          "model_call_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Call Ms"
+          },
+          "activity_pending": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activity Pending"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "RuntimeReplyBody"
+      },
       "RuntimeTextBody": {
         "properties": {
           "type": {
@@ -16523,6 +16875,22 @@
               }
             ],
             "title": "Created At"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "show_timestamp": {
+            "type": "boolean",
+            "title": "Show Timestamp",
+            "default": true
           }
         },
         "additionalProperties": false,
@@ -16559,6 +16927,137 @@
           "duration_ms"
         ],
         "title": "RuntimeTimingBody"
+      },
+      "RuntimeToolCallBody": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "tool_call",
+            "title": "Type",
+            "default": "tool_call"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "code_elapsed_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Elapsed Ms"
+          },
+          "model_call_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Call Ms"
+          },
+          "activity_pending": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activity Pending"
+          },
+          "sdk_calls": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SdkCall"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sdk Calls"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "RuntimeToolCallBody"
+      },
+      "RuntimeToolResultBody": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "tool_result",
+            "title": "Type",
+            "default": "tool_result"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "exec_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exec Ms"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "RuntimeToolResultBody"
       },
       "ScheduleCreate": {
         "properties": {
@@ -17411,6 +17910,7 @@
             "title": "Count"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "method",
@@ -18798,15 +19298,6 @@
             "type": "array",
             "title": "Quote Eligible"
           },
-          "rendered": {
-            "patternProperties": {
-              "^(0|[1-9][0-9]{0,18})$": {
-                "$ref": "#/components/schemas/TimelineItem"
-              }
-            },
-            "type": "object",
-            "title": "Rendered"
-          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/RuntimeEventV2"
@@ -18828,7 +19319,6 @@
           "fence",
           "fence_after_seq",
           "quote_eligible",
-          "rendered",
           "items"
         ],
         "title": "TimelinePage"

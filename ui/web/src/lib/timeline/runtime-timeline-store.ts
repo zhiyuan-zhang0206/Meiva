@@ -52,6 +52,7 @@ const itemKind: Partial<Record<Event["kind"], ItemKind>> = {
   tool_result: "code_output",
   attachment: "attach",
   compact: "inbound_compact_summary",
+  harness_switch: "system_marker",
   history_gap: "system_marker",
 };
 
@@ -231,12 +232,16 @@ export class RuntimeTimelineStore {
     if (newWindow || kind === "older") this.older = page.older_before_seq;
     for (const event of page.items) {
       if (event.agent_id !== this.agentId) continue;
-      const item = this.itemFor(event, page.rendered[event.seq], page.quote_eligible.includes(event.seq));
+      const item = this.itemFor(event, page.quote_eligible.includes(event.seq));
       if (item === null) continue;
       if (kind === "hydrate" && !this.confirmed.has(event.source_key)) continue;
       const prior = this.confirmed.get(event.source_key);
       if (kind !== "after" && prior?.event.body_state === "available" && event.body_state !== "available") continue;
       this.confirmed.set(event.source_key, { event, item });
+    }
+    if (this.buffer !== null && (kind === "older" || kind === "around")) {
+      const remaining = this.buffer.rows.filter((row) => !this.confirmed.has(row.item.item_id));
+      this.buffer = remaining.length > 0 ? { ...this.buffer, rows: remaining } : null;
     }
     this.activeCompact = retireLiveCompact(
       this.activeCompact,
@@ -336,74 +341,127 @@ export class RuntimeTimelineStore {
     this.applyFence(page);
   }
 
-  private itemFor(event: Event, rendered: RuntimeTimelinePage["rendered"][string] | undefined, quoteEligible: boolean): BackendTimelineItem | null {
+  private itemFor(event: Event, quoteEligible: boolean): BackendTimelineItem | null {
     const mappedKind = itemKind[event.kind];
     if (mappedKind === undefined) return null;
     const locator = `runtime:v2:${event.seq}`;
-    if (rendered) {
-      const bodyText = event.body?.type === "text" ? event.body.text : rendered.payload;
-      const bodyCreatedAt = event.body?.type === "text" && event.body.created_at !== undefined
-        ? event.body.created_at
-        : (rendered.created_at ?? null);
-      return {
-        ...rendered,
-        item_id: event.source_key,
-        payload: bodyText,
-        source: rendered.source ?? null,
-        inbound_id: rendered.inbound_id ?? null,
-        created_at: bodyCreatedAt,
-        runtimeSeq: event.seq,
-        runtimeQuoteEligible: quoteEligible,
-        reading_locator: locator,
-      };
-    }
+    const base: {
+      item_id: string;
+      source: string | null;
+      inbound_id: number | null;
+      created_at: string | null;
+      runtimeSeq: string;
+      runtimeQuoteEligible: boolean;
+      reading_locator: string;
+    } = {
+      item_id: event.source_key,
+      source: null,
+      inbound_id: null,
+      created_at: null,
+      runtimeSeq: event.seq,
+      runtimeQuoteEligible: quoteEligible,
+      reading_locator: locator,
+    };
     if (event.body_state === "available" && event.body) {
-      if (event.body.type === "text") {
-        return {
-          item_id: event.source_key,
-          kind: mappedKind,
-          payload: event.body.text,
-          source: null,
-          inbound_id: null,
-          created_at: event.body.created_at ?? null,
-          show_timestamp: event.kind !== "prompt" && event.kind !== "standing_note",
-          user_facing: mappedKind === "agent_chat",
-          runtimeSeq: event.seq,
-          runtimeQuoteEligible: quoteEligible,
-          reading_locator: locator,
-        };
-      }
-      if (event.body.type === "attachment") {
-        return {
-          item_id: event.source_key,
-          kind: "attach",
-          payload: event.body.caption ?? "",
-          source: null,
-          inbound_id: null,
-          created_at: null,
-          show_timestamp: true,
-          images: [event.body.url],
-          image_dimensions: event.body.width != null && event.body.height != null
-            ? [{ width: event.body.width, height: event.body.height }]
-            : null,
-          image_captions: event.body.caption ? [event.body.caption] : null,
-          runtimeSeq: event.seq,
-          runtimeQuoteEligible: quoteEligible,
-          reading_locator: locator,
-        };
-      }
-      if (event.body.type === "history_gap") {
-        return {
-          item_id: event.source_key,
-          kind: "system_marker",
-          source: null,
-          inbound_id: null,
-          created_at: null,
-          show_timestamp: false,
-          payload: gapText(event.body.reason),
-          runtimeSeq: event.seq,
-          reading_locator: locator,
-        };
+      switch (event.body.type) {
+        case "input":
+          return {
+            ...base,
+            kind: "inbound_chat",
+            payload: event.body.text,
+            source: event.body.source ?? null,
+            inbound_id: event.body.inbound_id ?? null,
+            created_at: event.body.created_at ?? null,
+            quote: event.body.quote ?? null,
+            images: event.body.images ?? null,
+            image_dimensions: event.body.image_dimensions ?? null,
+            files: event.body.files ?? null,
+            show_timestamp: true,
+          };
+        case "reply":
+          return {
+            ...base,
+            kind: "agent_chat",
+            payload: event.body.text,
+            created_at: event.body.created_at ?? null,
+            user_facing: event.body.user_facing,
+            publication_key: event.body.publication_key ?? null,
+            model_call_ms: event.body.model_call_ms ?? null,
+            activity_pending: event.body.activity_pending ?? null,
+            show_timestamp: true,
+          };
+        case "reasoning":
+          return {
+            ...base,
+            kind: "agent_reasoning",
+            payload: event.body.text,
+            created_at: event.body.created_at ?? null,
+            reasoning_ms: event.body.reasoning_ms ?? null,
+            reasoning_tokens: event.body.reasoning_tokens ?? null,
+            model_call_ms: event.body.model_call_ms ?? null,
+            show_timestamp: true,
+          };
+        case "tool_call":
+          return {
+            ...base,
+            kind: "agent_code",
+            payload: event.body.text,
+            source: event.body.source ?? null,
+            created_at: event.body.created_at ?? null,
+            code_elapsed_ms: event.body.code_elapsed_ms ?? null,
+            model_call_ms: event.body.model_call_ms ?? null,
+            activity_pending: event.body.activity_pending ?? null,
+            sdk_calls: event.body.sdk_calls ?? null,
+            show_timestamp: true,
+          };
+        case "tool_result":
+          return {
+            ...base,
+            kind: "code_output",
+            payload: event.body.text,
+            created_at: event.body.created_at ?? null,
+            exec_ms: event.body.exec_ms ?? null,
+            show_timestamp: true,
+          };
+        case "attachment":
+          return {
+            ...base,
+            kind: "attach",
+            payload: event.body.text,
+            created_at: event.body.created_at ?? null,
+            images: event.body.images ?? null,
+            image_dimensions: event.body.image_dimensions ?? null,
+            image_captions: event.body.image_captions ?? null,
+            files: event.body.files ?? null,
+            show_timestamp: true,
+          };
+        case "compact":
+          return {
+            ...base,
+            kind: event.body.compact_kind === "request" ? "inbound_compact_request" : "inbound_compact_summary",
+            payload: event.body.text,
+            created_at: event.body.created_at ?? null,
+            compact_id: event.body.compact_id ?? null,
+            show_timestamp: true,
+          };
+        case "text":
+          return {
+            ...base,
+            kind: mappedKind,
+            payload: event.body.text,
+            source: event.body.source ?? (event.kind === "harness_switch" ? "harness_switch" : null),
+            created_at: event.body.created_at ?? null,
+            show_timestamp: event.kind === "prompt" ? false : event.body.show_timestamp,
+            user_facing: mappedKind === "agent_chat",
+          };
+        case "history_gap":
+          return {
+            ...base,
+            kind: "system_marker",
+            show_timestamp: false,
+            payload: gapText(event.body.reason),
+            runtimeQuoteEligible: undefined,
+          };
       }
     }
     return {

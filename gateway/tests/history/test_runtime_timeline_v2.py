@@ -86,52 +86,254 @@ def test_old_schema_without_the_index_keeps_the_legacy_route(db_conn: psycopg.Co
             )
 
 
-def test_rendered_overlay_omitted_for_lossless_v2_text_and_kept_for_metadata() -> None:
+def test_event_body_projects_all_five_metadata_groups_without_rendered_overlay() -> None:
     from base.agents.history.timeline_item import TimelineItem
     from base.api_contracts.runtime_event import (
-        RuntimeBodyState,
+        ImageDimensions,
+        Quote,
+        RuntimeAttachmentBody,
+        RuntimeCompactBody,
         RuntimeEventKind,
-        RuntimeEventV2,
-        RuntimeProvenance,
+        RuntimeInputBody,
+        RuntimeReasoningBody,
+        RuntimeReplyBody,
         RuntimeTextBody,
+        RuntimeToolCallBody,
+        RuntimeToolResultBody,
+        SdkCall,
+        TimelineUploadFile,
     )
-    from gateway.agents.history.runtime_timeline import needs_rendered_overlay
+    from gateway.agents.history.runtime_timeline import TimelinePage, event_body
 
-    key = source_key(1, "src", "item", "reply")
-    plain_prompt = RuntimeEventV2(
-        schema_version=2,
-        agent_id=1,
-        seq="1",
-        epoch=0,
-        context_id="ctx",
-        kind=RuntimeEventKind.PROMPT,
-        source_key=key,
-        turn_id=None,
-        block_id=None,
-        provenance=RuntimeProvenance.NATIVE,
-        body_state=RuntimeBodyState.AVAILABLE,
-        body=RuntimeTextBody(text="System prompt"),
+    assert "rendered" not in TimelinePage.model_fields
+
+    quote = Quote(
+        source_agent_id=7,
+        source_item_id="key-src",
+        author="Agent",
+        created_at="2026-12-01T00:00:00Z",
+        text="quoted text",
+        source_seq="12",
     )
-    assert not needs_rendered_overlay(
-        plain_prompt,
-        TimelineItem(item_id="0.0", kind="system_prompt", payload="System prompt"),
+    upload = TimelineUploadFile(
+        name="notes.pdf",
+        size=1024,
+        content_type="application/pdf",
+        url="/api/agents/1/uploads/abc/0",
+    )
+    dims = [ImageDimensions(width=640, height=480), None]
+    input_body = event_body(
+        RuntimeEventKind.INPUT,
+        TimelineItem(
+            item_id="1.0",
+            kind="inbound_chat",
+            source="user",
+            inbound_id=99,
+            payload="Check this",
+            created_at="2026-12-01T01:00:00Z",
+            quote=quote,
+            images=["/img/1.png", "/img/2.png"],
+            image_dimensions=dims,
+            files=[upload],
+        ),
+    )
+    assert input_body == RuntimeInputBody(
+        text="Check this",
+        created_at="2026-12-01T01:00:00Z",
+        source="user",
+        inbound_id=99,
+        quote=quote,
+        images=["/img/1.png", "/img/2.png"],
+        image_dimensions=dims,
+        files=[upload],
     )
 
-    plain_reply = plain_prompt.model_copy(
-        update={"kind": RuntimeEventKind.REPLY, "body": RuntimeTextBody(text="Hello")}
+    native_reply = event_body(
+        RuntimeEventKind.REPLY,
+        TimelineItem(
+            item_id="2.1",
+            kind="agent_chat",
+            payload="Hidden status",
+            created_at="2026-12-01T01:00:01Z",
+            user_facing=False,
+            source_message_id="msg-42",
+            source_block_idx=1,
+            model_call_ms=320,
+            activity_pending=True,
+        ),
     )
-    assert not needs_rendered_overlay(
-        plain_reply,
-        TimelineItem(item_id="1.0", kind="agent_chat", payload="Hello", user_facing=True),
+    assert native_reply == RuntimeReplyBody(
+        text="Hidden status",
+        created_at="2026-12-01T01:00:01Z",
+        user_facing=False,
+        publication_key="assistant:msg-42:0.1",
+        model_call_ms=320,
+        activity_pending=True,
     )
-    assert needs_rendered_overlay(
-        plain_reply,
-        TimelineItem(item_id="1.0", kind="agent_chat", payload="Hello", user_facing=False),
+
+    reasoning = event_body(
+        RuntimeEventKind.REASONING,
+        TimelineItem(
+            item_id="2.0",
+            kind="agent_reasoning",
+            payload="Think",
+            reasoning_ms=420,
+            reasoning_tokens=128,
+            model_call_ms=900,
+        ),
     )
-    reasoning = plain_prompt.model_copy(
-        update={"kind": RuntimeEventKind.REASONING, "body": RuntimeTextBody(text="Think")}
+    assert reasoning == RuntimeReasoningBody(
+        text="Think", reasoning_ms=420, reasoning_tokens=128, model_call_ms=900
     )
-    assert needs_rendered_overlay(
-        reasoning,
-        TimelineItem(item_id="1.0", kind="agent_reasoning", payload="Think", reasoning_ms=420),
+
+    tool_call = event_body(
+        RuntimeEventKind.TOOL_CALL,
+        TimelineItem(
+            item_id="2.2",
+            kind="agent_code",
+            source="Bash",
+            payload="echo hi",
+            code_elapsed_ms=150,
+            model_call_ms=900,
+            activity_pending=True,
+            sdk_calls=[SdkCall(method="Bash", count=1)],
+        ),
     )
+    assert tool_call == RuntimeToolCallBody(
+        text="echo hi",
+        source="Bash",
+        code_elapsed_ms=150,
+        model_call_ms=900,
+        activity_pending=True,
+        sdk_calls=[SdkCall(method="Bash", count=1)],
+    )
+
+    tool_result = event_body(
+        RuntimeEventKind.TOOL_RESULT,
+        TimelineItem(item_id="3.0", kind="code_output", payload="hi\n", exec_ms=85),
+    )
+    assert tool_result == RuntimeToolResultBody(text="hi\n", exec_ms=85)
+
+    attach = event_body(
+        RuntimeEventKind.ATTACHMENT,
+        TimelineItem(
+            item_id="4.0",
+            kind="attach",
+            payload="Attached images",
+            images=["data:image/png;base64,a"],
+            image_dimensions=[ImageDimensions(width=100, height=50)],
+            image_captions=["[1] chart.png"],
+        ),
+    )
+    assert attach == RuntimeAttachmentBody(
+        text="Attached images",
+        images=["data:image/png;base64,a"],
+        image_dimensions=[ImageDimensions(width=100, height=50)],
+        image_captions=["[1] chart.png"],
+    )
+
+    compact_summary = event_body(
+        RuntimeEventKind.COMPACT,
+        TimelineItem(
+            item_id="5.0",
+            kind="inbound_compact_summary",
+            payload="Summary",
+            compact_id="cmp-1",
+        ),
+    )
+    assert compact_summary == RuntimeCompactBody(
+        text="Summary", compact_id="cmp-1", compact_kind="summary"
+    )
+
+    compact_request = event_body(
+        RuntimeEventKind.COMPACT,
+        TimelineItem(
+            item_id="6.0",
+            kind="inbound_compact_request",
+            payload="Request summary",
+            compact_id="cmp-2",
+        ),
+    )
+    assert compact_request == RuntimeCompactBody(
+        text="Request summary", compact_id="cmp-2", compact_kind="request"
+    )
+
+    standing = event_body(
+        RuntimeEventKind.STANDING_NOTE,
+        TimelineItem(
+            item_id="0.1",
+            kind="system_marker",
+            source="agent_id",
+            payload="Agent #1",
+            show_timestamp=False,
+        ),
+    )
+    assert standing == RuntimeTextBody(text="Agent #1", source="agent_id", show_timestamp=False)
+
+
+def test_cross_compaction_pagination_walks_older_contexts_and_deduplicates_standing_heads(
+    db_conn: psycopg.Connection,
+) -> None:
+    agent = seed_agent(db_conn)
+    ctx1, ctx2, ctx3 = uuid4(), uuid4(), uuid4()
+
+    def _insert_event(
+        seq: int,
+        ctx: object,
+        kind: str,
+        *,
+        visible: bool = True,
+        fact_code: int | None = None,
+        member_from: int | None = None,
+        member_to: int | None = None,
+    ) -> None:
+        key = key_bytes(source_key(agent, "cross-compact", f"ev-{seq}", kind))
+        db_conn.execute(
+            "INSERT INTO agent_runtime_events(agent_id,seq,epoch,context_id,kind,source_key,"
+            "semantic_digest,provenance,visible,quote_eligible,fact_code,member_from,member_to) "
+            "VALUES (%s,%s,0,%s,%s,%s,%s,'host',%s,false,%s,%s,%s)",
+            (agent, seq, ctx, kind, key, bytes(32), visible, fact_code, member_from, member_to),
+        )
+
+    with db_conn.transaction():
+        db_conn.execute(
+            "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by) VALUES (%s,0,'meiva','birth') "
+            "ON CONFLICT DO NOTHING",
+            (agent,),
+        )
+        db_conn.execute(
+            "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active,last_seq,retention_floor) "
+            "VALUES (%s,0,%s,true,11,0)",
+            (agent, ctx3),
+        )
+        _insert_event(1, ctx1, "prompt")
+        _insert_event(2, ctx1, "standing_note")
+        _insert_event(3, ctx1, "history_gap", fact_code=0)
+        _insert_event(4, ctx1, "history_gap", fact_code=1)
+        _insert_event(5, ctx2, "prompt")
+        _insert_event(6, ctx2, "standing_note")
+        _insert_event(7, ctx2, "context_membership", visible=False, member_from=4, member_to=4)
+        _insert_event(8, ctx2, "history_gap", fact_code=2)
+        _insert_event(9, ctx3, "context_membership", visible=False, member_from=5, member_to=6)
+        _insert_event(10, ctx3, "phase_changed", fact_code=2)
+        _insert_event(11, ctx3, "history_gap", fact_code=0)
+
+    path = f"/api/agents/{agent}/timeline/v2"
+    with gateway_test_client() as client:
+        collected: list[dict[str, object]] = []
+        before: str | None = None
+        while True:
+            query = f"?limit=3&before_seq={before}" if before is not None else "?limit=3"
+            resp = client.get(path + query)
+            assert resp.is_success, resp.text
+            payload = resp.json()
+            assert "rendered" not in payload
+            assert payload["active_context_id"] == str(ctx3)
+            collected = [*payload["items"], *collected]
+            before = payload["older_before_seq"]
+            if before is None:
+                break
+
+    seqs = [int(str(item["seq"])) for item in collected]
+    assert seqs == [3, 4, 5, 6, 8, 10, 11]
+    assert len({item["source_key"] for item in collected}) == len(collected)
