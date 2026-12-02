@@ -68,7 +68,15 @@ class RecordTimeline:
             scope.context_id if scope.epoch == binding.epoch else timeline_id(origin, "context")
         )
         turns = await record_turn_ids(conn, source, origin, projected)
-        events, effects = _index_rows(source, scope, context, turns, rows, projected)
+        events, effects = index_record_rows(
+            binding,
+            source.watermark.legacy_settled_cut,
+            scope,
+            context,
+            turns,
+            rows,
+            projected,
+        )
         return await append_batches(conn, incarnation, binding.epoch, context, events, effects)
 
     async def _project(
@@ -83,40 +91,60 @@ class RecordTimeline:
             for item in source.batch.candidates
             if item.main_offset is not None and item.record_end is not None
         )
-        input_keys = dict(source.timeline_input_keys)
-        projection_rows = tuple(
-            FileRow(row.offset, row.end, {**row.row, ROW_KEY: key})
-            if (key := input_keys.get(row.offset)) is not None
-            else row
-            for row in rows
-        )
-        sent = await load_sealed_sent_rows(
+        projected = await project_record_rows(
             conn,
             binding.agent_id,
-            wanted=input_wire_ids(binding.harness, projection_rows),
-            wire_id=lambda key: wire_id(binding.harness, key),
-        )
-        inputs = sent_inputs(sent.rows)
-        projected = project_confirmed_rows(
-            projection_rows,
             binding.harness,
-            policy=ReplyPolicy(scope.mode == "prefix", scope.mode),
-            render_tool=format_tool_use,
+            rows,
+            input_keys=dict(source.timeline_input_keys),
+            mode=scope.mode,
             unread=self.unread,
-            load_sent=lambda _until, _wanted: inputs,
         )
         return rows, projected
 
 
-def _index_rows(
-    source: PreparedSource,
+async def project_record_rows(
+    conn: AsyncConnection,
+    agent_id: int,
+    harness: str,
+    rows: Sequence[FileRow],
+    *,
+    input_keys: dict[int, str],
+    mode: str,
+    unread: UnreadRows,
+) -> Projected:
+    projection_rows = tuple(
+        FileRow(row.offset, row.end, {**row.row, ROW_KEY: key})
+        if (key := input_keys.get(row.offset)) is not None
+        else row
+        for row in rows
+    )
+    sent = await load_sealed_sent_rows(
+        conn,
+        agent_id,
+        wanted=input_wire_ids(harness, projection_rows),
+        wire_id=lambda key: wire_id(harness, key),
+    )
+    inputs = sent_inputs(sent.rows)
+    return project_confirmed_rows(
+        projection_rows,
+        harness,
+        policy=ReplyPolicy(mode == "prefix", mode),
+        render_tool=format_tool_use,
+        unread=unread,
+        load_sent=lambda _until, _wanted: inputs,
+    )
+
+
+def index_record_rows(
+    binding: RecoveryBinding,
+    legacy_settled_cut: int,
     scope: TimelineScope,
     context: UUID,
     turns: RecordTurnIds,
     rows: Sequence[FileRow],
     projected: Projected,
 ) -> tuple[list[IndexedEvent], list[EffectIntent]]:
-    binding = source.binding
     by_offset = {row.offset: row for row in rows}
     events: list[IndexedEvent] = []
     effects: list[EffectIntent] = []
@@ -135,7 +163,7 @@ def _index_rows(
                 known_turns[entry.turn] = None
         event = _located_event(entry, binding, context, turns.origin, row, turn, kind)
         events.append(event)
-        if kind is RuntimeEventKind.REPLY and row.offset >= source.watermark.legacy_settled_cut:
+        if kind is RuntimeEventKind.REPLY and row.offset >= legacy_settled_cut:
             business_key = reply_key(binding.harness, entry.key, binding.session_id)
             intent = publication_intent(entry.item, event.source_key, business_key, scope)
             if intent is not None:

@@ -1,4 +1,4 @@
-exports = ["files.py", "host_recovery.py", "locators.py", "model.py", "owner.py", "scanner.py", "store.py", "tests", "timeline.py"]
+exports = ["catalog.py", "files.py", "host_recovery.py", "locators.py", "model.py", "owner.py", "scanner.py", "store.py", "tests", "timeline.py", "timeline_turns.py"]
 
 [purity]
 "__init__.py" = "strict"

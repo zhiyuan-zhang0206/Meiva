@@ -389,6 +389,89 @@ describe("RuntimeTimelinePool", () => {
     expect(requestedOrder).toEqual([10]);
     pool.dispose();
   });
+
+  it("reports loadOlder failures via onError without clearing items or setting fatal view.error", async () => {
+    const api = {
+      getRuntimeTimeline: vi.fn((agentId: number, selector?: SelectorArg) => {
+        if (selector && "before_seq" in selector) {
+          return Promise.reject(new ApiError(500, "temporary loadOlder failure"));
+        }
+        return Promise.resolve(
+          makeV2Page(agentId, "10", "Tail item", {
+            older_before_seq: "10",
+          }),
+        );
+      }),
+    };
+
+    const pool = new RuntimeTimelinePool(api, () => 1_000);
+    const unselect = pool.select(1, { isVisible: true });
+    await waitFor(() => expect(pool.getView(1).ready).toBe(true));
+    expect(pool.getView(1).hasMoreOlder).toBe(true);
+
+    const errors: unknown[] = [];
+    pool.loadOlder(1, (err) => errors.push(err));
+
+    await waitFor(() => expect(errors).toHaveLength(1));
+    expect(errors[0]).toBeInstanceOf(ApiError);
+    expect((errors[0] as ApiError).message).toBe("temporary loadOlder failure");
+    expect(pool.getView(1).error).toBeNull();
+    expect(pool.getView(1).loadingOlder).toBe(false);
+    expect(pool.getView(1).items.map((item) => item.payload)).toEqual(["Tail item"]);
+
+    unselect();
+    pool.dispose();
+  });
+
+  it("renders SSE error events as anchored _marker.* system_marker items across subsequent turns", async () => {
+    const api = {
+      getRuntimeTimeline: vi.fn((agentId: number, selector?: SelectorArg) => {
+        if (afterSeqOf(selector) === "10") {
+          return Promise.resolve(makeV2Page(agentId, "11", "Recovered reply"));
+        }
+        return Promise.resolve(makeV2Page(agentId, "10", "First turn prompt"));
+      }),
+    };
+
+    const pool = new RuntimeTimelinePool(api, () => 1_700_000_000_000);
+    pool.handleConnectionEvent({ type: "open" });
+    const unselect = pool.select(1, { isVisible: true });
+    await waitFor(() => expect(pool.getView(1).ready).toBe(true));
+
+    pool.handleActivityEvent({
+      role: "error",
+      agent_id: 1,
+      content: "provider rejected",
+      blocked: true,
+      error_class: "permanent",
+      reason: "payment required",
+      recovery: "Resolve the cause, then send a new message.",
+    });
+
+    const afterError = pool.getView(1).items;
+    expect(afterError).toHaveLength(2);
+    expect(afterError[1]?.item_id).toMatch(/^_marker\./);
+    expect(afterError[1]?.kind).toBe("system_marker");
+    expect(afterError[1]?.payload).toContain("The agent is blocked");
+    expect(afterError[1]?.payload).toContain("provider rejected");
+
+    pool.handleTimelineSignal({
+      role: "timeline_head",
+      agent_id: 1,
+      head_seq: "11",
+      freshness: "fresh",
+    });
+    await waitFor(() => expect(pool.getView(1).items).toHaveLength(3));
+    expect(pool.getView(1).items.map((item) => item.kind)).toEqual([
+      "agent_chat",
+      "system_marker",
+      "agent_chat",
+    ]);
+    expect(pool.getView(1).items[2]?.payload).toBe("Recovered reply");
+
+    unselect();
+    pool.dispose();
+  });
 });
 
 describe("useRuntimeTimeline with RuntimeTimelinePoolProvider", () => {

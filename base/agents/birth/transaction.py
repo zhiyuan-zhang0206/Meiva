@@ -43,6 +43,7 @@ from base.api_contracts.agent_contract import (
 from base.config.service_read import ConfigAuthority
 from base.db import fetch_one
 from base.db.rows import IdRow, query_one
+from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
 from base.lm.catalog import ModelCatalog
 from base.lm.registry import normalize_overlay_llm_model
 from base.log import logger
@@ -315,6 +316,23 @@ def _resolve_birth_overlay(
     return config, birth_config
 
 
+def _activate_birth_runtime_stream(
+    cur: psycopg.Cursor[tuple[object, ...]],
+    agent_id: int,
+) -> None:
+    cur.execute(
+        "SELECT 1 FROM schema_migrations WHERE name = %s",
+        (RUNTIME_TIMELINE_INDEX,),
+    )
+    if cur.fetchone() is None:
+        return
+    cur.execute(
+        "INSERT INTO agent_runtime_streams (agent_id, epoch, context_id, active) "
+        "VALUES (%s, 0, gen_random_uuid(), TRUE)",
+        (agent_id,),
+    )
+
+
 def _insert_fork_history(
     cur: psycopg.Cursor[tuple[object, ...]],
     new_id: int,
@@ -548,6 +566,7 @@ def insert_agent_birth(
     cur.execute(
         *birth_epoch(new_id, harness=born_harness, model=_birth_model(config, birth_config))
     )
+    _activate_birth_runtime_stream(cur, new_id)
     _insert_fork_history(
         cur, new_id, fork_from, fork_checkpoint, fork_tail_skills, Harness(born_harness)
     )

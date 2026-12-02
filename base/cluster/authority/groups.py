@@ -106,8 +106,8 @@ def _grant_gateway(conn: Conn, owner: str, gateway: str) -> None:
         gateway,
     )
     if _timeline_exists(conn):
-        for table in ("agent_runtime_streams", "agent_runtime_events"):
-            _grant(conn, "REVOKE INSERT, UPDATE, DELETE ON {} FROM {}", table, gateway)
+        _grant(conn, "REVOKE UPDATE, DELETE ON {} FROM {}", "agent_runtime_streams", gateway)
+        _grant(conn, "REVOKE INSERT, UPDATE, DELETE ON {} FROM {}", "agent_runtime_events", gateway)
         for table in (
             "agent_runtime_legacy_aliases",
             "agent_runtime_import_proofs",
