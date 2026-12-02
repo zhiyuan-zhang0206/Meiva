@@ -405,3 +405,53 @@ async def test_v1_external_chat_and_closed_epoch_do_not_linger_in_pending_strip(
     )
     db_conn.commit()
     assert list_pending_inbounds(db_conn, agent_id) == []
+
+
+async def test_commit_handed_strips_external_timeline_pending_when_already_sealed_mid_turn(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    hosted_resources: HostedTurnResources,
+    database_gate: ProcessDbGate,
+    event_bus: EventBus,
+    live_events: LiveEvents,
+) -> None:
+    from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
+
+    agent_id = _seed_external_agent(db_conn)
+    _ = db_conn.execute(
+        "INSERT INTO schema_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING",
+        (RUNTIME_TIMELINE_INDEX,),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO agent_runtime_streams (agent_id, epoch, context_id, active) "
+        "VALUES (%s, 0, gen_random_uuid(), TRUE)",
+        (agent_id,),
+    )
+    chat_row = insert_row(
+        db_conn,
+        agent_id,
+        "chat",
+        "user",
+        "sealed mid-turn before ack 2",
+        payload=f'{{"{EXTERNAL_TIMELINE_PENDING}": false}}',
+    )
+    db_conn.commit()
+
+    def accept(inputs: Sequence[HarnessInput]) -> Sequence[BridgeEvent]:
+        return in_a_turn([item.key for item in inputs], "done")
+
+    rt = await _admitted_runtime(
+        FakeEngine(script=accept),
+        aops_pool=aops_pool,
+        hosted_resources=hosted_resources,
+        agent_id=agent_id,
+        database_gate=database_gate,
+        event_bus=event_bus,
+        live_events=live_events,
+    )
+    async with asyncio.timeout(20):
+        _ = await run_turn(rt, agent_id, direct=True)
+
+    assert row_status(db_conn, chat_row) == "done"
+    assert EXTERNAL_TIMELINE_PENDING not in _payload(db_conn, chat_row)
+    assert list_pending_inbounds(db_conn, agent_id) == []

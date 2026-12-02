@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import replace
 
 from agent.db import ClaimedInbound, claim_inbound_batch
@@ -129,6 +130,7 @@ async def drive_external(
     drop_agent: Callable[[int], None],
     wake_resumed: Callable[[int], object],
     join_session: Callable[[int], Awaitable[None]],
+    during_turn: Callable[[], AbstractAsyncContextManager[None]] | None = None,
 ) -> TurnOutcome:
     pool = ctx.ops_pool
     publisher = ctx.event_publisher
@@ -171,7 +173,8 @@ async def drive_external(
             _refresh_handoff(ctx, agent_id)
         with turn_span(agent_id=agent_id, turn=turn):
             try:
-                result = await run_external_turn(inputs, ctx, agent_id, publisher)
+                async with during_turn() if during_turn is not None else nullcontext():
+                    result = await run_external_turn(inputs, ctx, agent_id, publisher)
             except FatalLLMStreamError as error:
                 return _failed_turn(ctx, agent_id, error)
         previous = result.interrupted or previous

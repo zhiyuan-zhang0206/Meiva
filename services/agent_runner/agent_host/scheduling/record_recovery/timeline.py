@@ -151,10 +151,20 @@ async def clear_external_timeline_pending(
     )
     if not inbound_ids:
         return
+    # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
     _ = await conn.execute(
-        "UPDATE inbound_messages SET payload = payload - %s "
-        "WHERE agent_id = %s AND id = ANY(%s) AND (payload ? %s)",
-        (EXTERNAL_TIMELINE_PENDING, agent_id, inbound_ids, EXTERNAL_TIMELINE_PENDING),
+        "UPDATE inbound_messages "
+        "SET payload = CASE WHEN status = 'claimed' "
+        "  THEN COALESCE(payload, '{}'::jsonb) || jsonb_build_object(%s::text, false) "
+        "  ELSE payload - %s END "
+        "WHERE agent_id = %s AND id = ANY(%s) AND (status = 'claimed' OR (payload ? %s))",
+        (
+            EXTERNAL_TIMELINE_PENDING,
+            EXTERNAL_TIMELINE_PENDING,
+            agent_id,
+            inbound_ids,
+            EXTERNAL_TIMELINE_PENDING,
+        ),
     )
 
 

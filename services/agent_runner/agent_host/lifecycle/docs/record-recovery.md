@@ -40,9 +40,23 @@ The host's record-recovery worker scans due interested bindings in bounded
 batches. It acquires an idle writer lease only for a discovered change, pending
 usage settlement or an opened session. Recovery preserves the agent's idle
 status and runs without a harness invocation. The inbox dispatcher wakes turns
-for claimable input separately. An admitted turn recovers its record before and
-after provider work. The scanner observes file metadata as a hint, and a failed
-scan or a restart leaves the previous cut eligible for another scan.
+for claimable input separately. An admitted turn recovers its record before,
+incrementally during, and after provider work. While an external turn runs under
+its admitted incarnation, `MidTurnRecovery` runs serialized recovery passes woken
+by bridge activity (with a short coalescing debounce) or a periodic fallback
+interval (`1.5s`), gated by cheap local `stat` checks when no source stamp
+changed and paced by adaptive cooldown (`min(10s, max(1.5s, elapsed * 4))`) so
+large transcripts stay within a bounded CPU duty cycle. Concurrent mid-read file
+mutations during an active turn defer quietly at `DEBUG` without warning spam
+and retry on the next tick, and the mid-turn task is cancelled and awaited
+before control commands or the final post-turn recovery pass. If mid-turn
+sealing commits an external chat `input` event while its `inbound_messages` row
+is still `status = 'claimed'`, `clear_external_timeline_pending` records
+`external_timeline_pending = false` so `list_pending_inbounds` hides the row
+immediately and later ACK 2 (`commit_handed` / `commit_reconciled`) strips the
+key instead of re-arming `true`. The scanner observes
+file metadata as a hint, and a failed scan or a restart leaves the previous cut
+eligible for another scan.
 JSONL recovery advances only through complete lines. A chained digest covers
 the ordered prefix. Tail reads stay bounded (`BLOCK_BYTES = 256 KiB` and 256
 rows per online pass), while a single complete row exceeding the regular chunk

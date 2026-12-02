@@ -31,6 +31,11 @@ from services.agent_runner.agent_host.scheduling.record_recovery.effects import 
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.files import ReadBudget
 from services.agent_runner.agent_host.scheduling.record_recovery.launches import Launches
+from services.agent_runner.agent_host.scheduling.record_recovery.mid_turn import (
+    MidTurnPassResult,
+    MidTurnRecovery,
+    MidTurnRecoveryPolicy,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.store import (
@@ -50,6 +55,7 @@ _SOURCE_READ = ReadBudget(
 )
 _SCAN_PAGE = 64
 _RESCAN_SECONDS = 1.0
+_MID_TURN_POLICY = MidTurnRecoveryPolicy()
 
 
 class HostRecordRecovery:
@@ -73,6 +79,9 @@ class HostRecordRecovery:
         self._machine = machine
         self._home = home
         self._runtime_owner = runtime_owner
+        self._timers = timers
+        self._delivery_mode = delivery_mode
+        self._publish_head = publish_head
         store = RecordStore(
             pool,
             timeline=seal_record_timeline,
@@ -98,7 +107,20 @@ class HostRecordRecovery:
             new_id,
         )
 
+    @property
+    def pool(self) -> AsyncConnectionPool[AsyncConnection]:
+        return self._pool
+
+    @property
+    def delivery_mode(self) -> UserDeliveryMode:
+        return self._delivery_mode
+
+    @property
+    def publish_head(self) -> PublishHead | None:
+        return self._publish_head
+
     async def run(self, *, interval: float, timers: Timers) -> None:
+        self._timers = timers
         self._recovery.scanner.set_timers(timers)
         while True:
             await self.recover_once()
@@ -156,7 +178,7 @@ class HostRecordRecovery:
 
     async def recover(self, incarnation: RuntimeIncarnation) -> None:
         try:
-            await self._launches.attach(incarnation, self._machine)
+            _ = await self._launches.attach(incarnation, self._machine)
             await self._recovery.recover(incarnation, self._machine)
         except (
             DatabaseError,
@@ -166,3 +188,50 @@ class HostRecordRecovery:
             StaleIncarnationError,
         ) as exc:
             logger.warning("record recovery deferred: {}", type(exc).__name__)
+
+    def mid_turn(
+        self,
+        incarnation: RuntimeIncarnation,
+        *,
+        timers: Timers | None = None,
+        policy: MidTurnRecoveryPolicy = _MID_TURN_POLICY,
+    ) -> MidTurnRecovery:
+        clock = timers or self._timers
+        if clock is None:
+            raise RuntimeError("mid-turn record recovery requires timers")
+
+        async def run_pass(*, check_launch: bool) -> MidTurnPassResult:
+            return await self._recover_mid_turn_once(incarnation, check_launch=check_launch)
+
+        return MidTurnRecovery(run_pass, timers=clock, policy=policy)
+
+    async def _recover_mid_turn_once(
+        self, incarnation: RuntimeIncarnation, *, check_launch: bool
+    ) -> MidTurnPassResult:
+        launch_pending = False
+        if check_launch:
+            try:
+                launch_pending = await self._launches.attach(
+                    incarnation, self._machine, mid_turn=True
+                )
+            except (RuntimeOwnershipLostError, StaleIncarnationError):
+                return MidTurnPassResult(keep_watching=False)
+            except (DatabaseError, PoolTimeout, StaleSourceError) as exc:
+                logger.debug("mid-turn record launch attach deferred: {}", type(exc).__name__)
+                return MidTurnPassResult(
+                    keep_watching=True,
+                    launch_pending=True,
+                    retry_needed=True,
+                )
+        outcome = await self._recovery.recover_mid_turn(incarnation, self._machine)
+        if outcome.ownership_lost or not outcome.schema_available:
+            return MidTurnPassResult(keep_watching=False)
+        if not outcome.has_bindings and not launch_pending:
+            return MidTurnPassResult(keep_watching=False)
+        return MidTurnPassResult(
+            keep_watching=True,
+            observed_stamps=outcome.observed_stamps,
+            launch_pending=launch_pending,
+            retry_needed=outcome.deferred or launch_pending,
+            worked=outcome.worked,
+        )

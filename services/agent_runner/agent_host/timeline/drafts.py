@@ -1,4 +1,5 @@
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
@@ -9,6 +10,7 @@ from psycopg_pool import PoolTimeout
 from pydantic import ValidationError
 
 from base.agents.incarnation.write_lease import lock_runtime_writer
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.events.live.projection import (
@@ -48,6 +50,10 @@ from services.agent_runner.agent_host.runtime_timeline import (
     timeline_id,
     turn_event,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.host_recovery import (
+    HostRecordRecovery,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.mid_turn import MidTurnRecovery
 
 _MAX_DRAFT_BLOCKS = 128
 
@@ -188,17 +194,26 @@ class ExternalDrafts:
         mode: UserDeliveryMode,
         enqueue: Callable[[str], None],
         hint: Callable[[int, int], Awaitable[None]] | None,
+        *,
+        mid_turn: MidTurnRecovery | None = None,
     ) -> None:
         self._pool = pool
         self._incarnation = incarnation
         self._mode = mode
         self._enqueue = enqueue
         self._hint = hint
+        self._mid_turn = mid_turn
         self._turn: _ExternalTurn | None = None
         self._ended = False
         self._deltas: dict[tuple[UUID | None, TimelineDraftKind], int] = {}
 
+    @property
+    def active_recovery(self) -> Callable[[], AbstractAsyncContextManager[None]] | None:
+        return self._mid_turn.active if self._mid_turn is not None else None
+
     async def observe(self, event: BridgeEvent, session_id: str | None) -> None:
+        if self._mid_turn is not None:
+            self._mid_turn.notify()
         lease = self._incarnation.write_lease
         if lease is None or session_id is None or lease.session_id != session_id:
             return
@@ -326,3 +341,21 @@ def _proved_turn_id(harness: str, event: TurnStarted, origin: str) -> UUID | Non
     if len(event.keys) != 1:
         return None
     return external_input_turn_id(origin, event.generation, event.keys[0])
+
+
+def external_drafts_for_turn(
+    incarnation: RuntimeIncarnation,
+    enqueue: Callable[[str], None],
+    recovery: HostRecordRecovery,
+    harness: Harness,
+) -> ExternalDrafts | None:
+    if harness is Harness.MEIVA:
+        return None
+    return ExternalDrafts(
+        recovery.pool,
+        incarnation,
+        recovery.delivery_mode,
+        enqueue,
+        recovery.publish_head,
+        mid_turn=recovery.mid_turn(incarnation),
+    )

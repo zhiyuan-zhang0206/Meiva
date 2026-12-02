@@ -20,6 +20,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.catalog import 
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
     ReadBudget,
+    SourceUnprovenError,
     pin_cut,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.locators import (
@@ -111,10 +112,12 @@ class Launches:
         )
         _ = await self._store.register(incarnation, spec, writer_closed=True)
 
-    async def attach(self, incarnation: RuntimeIncarnation, machine: str) -> None:
+    async def attach(
+        self, incarnation: RuntimeIncarnation, machine: str, *, mid_turn: bool = False
+    ) -> bool:
         async with self._store.pool.connection() as conn:
             if not await available(conn):
-                return
+                return False
             spec = await aquery_one(
                 conn,
                 BindingSpec,
@@ -128,19 +131,23 @@ class Launches:
                 (incarnation.agent_id, machine),
             )
         if spec is None:
-            return
+            return False
         record = await asyncio.to_thread(self._matching_record, spec)
         if record is None:
-            return
+            return True
         if spec.session_id is None:
             spec = replace(spec, session_id=record.session_id)
             await self._store.identify_launch(incarnation, spec)
-        registration = await asyncio.to_thread(self._proved_registration, spec, record)
+        registration = await asyncio.to_thread(
+            self._proved_registration, spec, record, mid_turn=mid_turn
+        )
         if registration is not None:
             attached, sources = registration
             _ = await self._store.register(
                 incarnation, attached, sources=sources, writer_closed=True
             )
+            return False
+        return True
 
     async def wake_ids(self, machine: str, *, limit: int, interval_s: float) -> list[int]:
         async with async_write_transaction(self._store.pool) as conn:
@@ -192,11 +199,20 @@ class Launches:
         self,
         spec: BindingSpec,
         record: SessionRecord,
+        *,
+        mid_turn: bool = False,
     ) -> tuple[BindingSpec, tuple[SourceRegistration, ...]] | None:
         try:
             return self._prepare(spec, record)
         except (OSError, TypeError, ValueError, RecordReadBudgetError) as exc:
-            _log_registry_failure(spec.agent_id, exc)
+            if mid_turn and isinstance(exc, SourceUnprovenError):
+                logger.debug(
+                    "mid-turn record launch registration deferred for agent {}: {}",
+                    spec.agent_id,
+                    str(exc),
+                )
+            else:
+                _log_registry_failure(spec.agent_id, exc)
             return None
 
     def _prepare(

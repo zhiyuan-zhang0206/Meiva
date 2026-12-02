@@ -10,7 +10,7 @@ from uuid import UUID
 from base.agents.runtime_events.usage import unsealed_bindings
 from base.clock import Timers
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
-from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
+from base.lm.harness.antigravity.transcript.input_store import ROW_KEY, inputs_path
 from base.lm.harness.registry import SessionRecord
 from base.lm.harness.session.transcript.record_file import Block, FileRow, RecordReadBudgetError
 from base.log import logger
@@ -26,6 +26,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     FileBatch,
     ReadBudget,
     SourceCandidate,
+    SourceStamp,
     SourceUnprovenError,
     observed_signature,
     prefix_checkpoint,
@@ -67,6 +68,15 @@ class _DeferralState:
     fingerprint: tuple[object, ...]
     logged_at: float | None
     suppressed: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class PreparePass:
+    prepared: list[PreparedSource]
+    schema_available: bool
+    has_bindings: bool
+    deferred: bool
+    observed_stamps: tuple[tuple[Path, SourceStamp | None], ...]
 
 
 class RecordRecovery:
@@ -138,51 +148,104 @@ class RecordRecovery:
         return await asyncio.to_thread(_changed_agents, bindings, grouped, usage)
 
     async def prepare(self, incarnation: RuntimeIncarnation, machine: str) -> list[PreparedSource]:
+        return (await self.prepare_pass(incarnation, machine)).prepared
+
+    async def prepare_pass(
+        self, incarnation: RuntimeIncarnation, machine: str, *, mid_turn: bool = False
+    ) -> PreparePass:
         async with self.store.pool.connection() as conn:
             if not await available(conn):
-                return []
+                return PreparePass(
+                    prepared=[],
+                    schema_available=False,
+                    has_bindings=False,
+                    deferred=False,
+                    observed_stamps=(),
+                )
             bindings = await bindings_for(conn, incarnation.agent_id, machine)
+            if not bindings:
+                return PreparePass(
+                    prepared=[],
+                    schema_available=True,
+                    has_bindings=False,
+                    deferred=False,
+                    observed_stamps=(),
+                )
             sources = await sources_for(conn, [binding.binding_id for binding in bindings])
             usage = await unsealed_bindings(conn, [binding.binding_id for binding in bindings])
-        return await asyncio.to_thread(self._prepare_all, bindings, _group_sources(sources), usage)
+        return await asyncio.to_thread(
+            self._prepare_all, bindings, _group_sources(sources), usage, mid_turn=mid_turn
+        )
 
     def _prepare_all(
         self,
         bindings: list[RecoveryBinding],
         grouped: dict[UUID, dict[str, SourceWatermark]],
         usage: set[UUID],
-    ) -> list[PreparedSource]:
+        *,
+        mid_turn: bool = False,
+    ) -> PreparePass:
         prepared: list[PreparedSource] = []
+        deferred = False
+        stamps: dict[Path, SourceStamp | None] = {}
         for binding in bindings:
             sources = grouped.get(binding.binding_id, {})
-            main = sources.get(RECORD)
-            if main is None:
-                continue
-            verify_parent = _sidecars_need_parent_prefix(main, sources)
-            main_failed, main_prepared = self._prepare_binding_source(
+            if self._prepare_binding(
                 binding,
-                main,
-                main,
+                sources,
                 usage=binding.binding_id in usage,
-                verify_prefix=verify_parent,
-            )
-            if main_prepared is not None:
-                prepared.append(main_prepared)
-            if main_failed or (
-                main_prepared is not None
-                and (
-                    main_prepared.batch.cut != main.cut
-                    or main_prepared.observation != main.observation
-                )
+                mid_turn=mid_turn,
+                prepared=prepared,
+                stamps=stamps,
             ):
+                deferred = True
+        return PreparePass(
+            prepared=prepared,
+            schema_available=True,
+            has_bindings=True,
+            deferred=deferred,
+            observed_stamps=tuple(stamps.items()),
+        )
+
+    def _prepare_binding(
+        self,
+        binding: RecoveryBinding,
+        sources: Mapping[str, SourceWatermark],
+        *,
+        usage: bool,
+        mid_turn: bool,
+        prepared: list[PreparedSource],
+        stamps: dict[Path, SourceStamp | None],
+    ) -> bool:
+        main = sources.get(RECORD)
+        if main is None:
+            return False
+        verify_parent = _sidecars_need_parent_prefix(main, sources)
+        main_failed, main_prepared, main_stamp = self._prepare_binding_source(
+            binding, main, main, usage=usage, verify_prefix=verify_parent, mid_turn=mid_turn
+        )
+        if not main_failed:
+            stamps[Path(main.locator)] = main_stamp
+            if binding.harness == "antigravity" and LEDGER not in sources:
+                _record_probe_stamp(stamps, inputs_path(Path(main.locator)))
+        if main_prepared is not None:
+            prepared.append(main_prepared)
+        if main_failed or _main_advanced(main, main_prepared):
+            return main_failed
+        deferred = False
+        for kind, source in sources.items():
+            if kind == RECORD:
                 continue
-            for kind, source in sources.items():
-                if kind == RECORD:
-                    continue
-                _, sidecar = self._prepare_binding_source(binding, main, source, usage=False)
-                if sidecar is not None:
-                    prepared.append(sidecar)
-        return prepared
+            sidecar_failed, sidecar, sidecar_stamp = self._prepare_binding_source(
+                binding, main, source, usage=False, mid_turn=mid_turn
+            )
+            if sidecar_failed:
+                deferred = True
+            else:
+                stamps[Path(source.locator)] = sidecar_stamp
+            if sidecar is not None:
+                prepared.append(sidecar)
+        return deferred
 
     def _prepare_binding_source(
         self,
@@ -192,17 +255,28 @@ class RecordRecovery:
         *,
         usage: bool,
         verify_prefix: bool = False,
-    ) -> tuple[bool, PreparedSource | None]:
+        mid_turn: bool = False,
+    ) -> tuple[bool, PreparedSource | None, SourceStamp | None]:
         key = (binding.binding_id, source.source_kind)
         try:
-            result = self._prepare_one(
+            result, stamp = self._prepare_one(
                 binding, main, source, usage=usage, verify_prefix=verify_prefix
             )
         except (OSError, SourceUnprovenError, RecordReadBudgetError) as exc:
-            self._log_deferral(key, binding, main, source, exc)
-            return True, None
+            if mid_turn and isinstance(exc, SourceUnprovenError):
+                logger.debug(
+                    "mid-turn record recovery deferred for agent {agent}, binding {binding}, "
+                    "source {kind}: {why}",
+                    agent=binding.agent_id,
+                    binding=binding.binding_id,
+                    kind=source.source_kind,
+                    why=str(exc),
+                )
+            else:
+                self._log_deferral(key, binding, main, source, exc)
+            return True, None, None
         self._clear_deferral(key)
-        return False, result
+        return False, result, stamp
 
     def _clear_deferral(self, key: tuple[UUID, str]) -> None:
         with self._deferral_lock:
@@ -283,16 +357,17 @@ class RecordRecovery:
         *,
         usage: bool,
         verify_prefix: bool = False,
-    ) -> PreparedSource | None:
-        signature = _signature(main, source)
+    ) -> tuple[PreparedSource | None, SourceStamp | None]:
+        stamp = probe(Path(source.locator))
+        signature = _signature_from_stamp(main, source, stamp)
         if not _should_prepare(source, signature, usage=usage, verify_prefix=verify_prefix):
-            return None
+            return None, stamp
         batch, continuation = self._read_source(main, source)
         ledger_entries = batch.candidates if source.source_kind == LEDGER else ()
         if source.source_kind != RECORD:
             routed = route_sidecar(main, batch, self._budget)
             if routed is None:
-                return None
+                return None, stamp
             batch = routed
         timeline_input_keys = (
             _agy_timeline_inputs(source, batch)
@@ -304,8 +379,11 @@ class RecordRecovery:
         if signature != _signature(main, source):
             raise SourceUnprovenError("the source changed before its observation was sealed")
         observation = _format_observation(batch, continuation=continuation, signature=signature)
-        return PreparedSource(
-            binding, source, batch, observation, ledger_entries, timeline_input_keys
+        return (
+            PreparedSource(
+                binding, source, batch, observation, ledger_entries, timeline_input_keys
+            ),
+            batch.stamp,
         )
 
     def _read_source(
@@ -373,7 +451,7 @@ def _agy_timeline_inputs(source: SourceWatermark, batch: FileBatch) -> tuple[tup
     except (OSError, RecordReadBudgetError):
         return ()
     if record.watch_signature() != signature:
-        return ()
+        raise SourceUnprovenError("the antigravity input ledger changed while it was being read")
     return tuple(
         (row.offset, key)
         for row in block.rows
@@ -424,10 +502,28 @@ def _group_sources(sources: list[SourceWatermark]) -> dict[UUID, dict[str, Sourc
 
 
 def _signature(main: SourceWatermark, source: SourceWatermark) -> str | None:
-    stamp = probe(Path(source.locator))
+    return _signature_from_stamp(main, source, probe(Path(source.locator)))
+
+
+def _signature_from_stamp(
+    main: SourceWatermark, source: SourceWatermark, stamp: SourceStamp | None
+) -> str | None:
     if stamp is None:
         return None
     return repr(stamp if source.source_kind == RECORD else (stamp, main.cut))
+
+
+def _record_probe_stamp(stamps: dict[Path, SourceStamp | None], path: Path) -> None:
+    try:
+        stamps[path] = probe(path)
+    except (OSError, SourceUnprovenError):
+        return
+
+
+def _main_advanced(main: SourceWatermark, prepared: PreparedSource | None) -> bool:
+    return prepared is not None and (
+        prepared.batch.cut != main.cut or prepared.observation != main.observation
+    )
 
 
 def _should_prepare(

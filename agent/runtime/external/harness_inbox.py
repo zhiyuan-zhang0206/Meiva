@@ -268,7 +268,7 @@ async def commit_handed(
             conn,
             IdRow,
             "UPDATE inbound_messages SET status='done', "
-            "payload = CASE WHEN %s AND kind=%s THEN "
+            "payload = CASE WHEN %s AND kind=%s AND COALESCE((payload->>%s)::boolean, true) THEN "
             "(COALESCE(payload, '{}'::jsonb) - %s - %s) || jsonb_build_object(%s::text, true) "
             "ELSE payload - %s - %s - %s END "
             "WHERE agent_id=%s AND id=ANY(%s) AND kind=ANY(%s) AND status='claimed' "
@@ -276,6 +276,7 @@ async def commit_handed(
             (
                 mark_timeline_pending,
                 InboundKind.CHAT.value,
+                EXTERNAL_TIMELINE_PENDING,
                 EXTERNAL_LATE_RECORD_CHECK,
                 EXTERNAL_DEFERRED,
                 EXTERNAL_TIMELINE_PENDING,
@@ -329,7 +330,7 @@ async def _commit_reconciled(
     for entry in handed:
         rows = await conn.execute(
             "UPDATE inbound_messages SET status='done', "
-            "payload = CASE WHEN %s AND kind=%s THEN "
+            "payload = CASE WHEN %s AND kind=%s AND COALESCE((payload->>%s)::boolean, true) THEN "
             "(COALESCE(payload, '{}'::jsonb) - %s - %s) || jsonb_build_object(%s::text, true) "
             "ELSE payload - %s - %s - %s END "
             "WHERE agent_id=%s AND id=ANY(%s) AND kind=ANY(%s) AND status='claimed' "
@@ -337,6 +338,7 @@ async def _commit_reconciled(
             (
                 mark_timeline_pending,
                 InboundKind.CHAT.value,
+                EXTERNAL_TIMELINE_PENDING,
                 EXTERNAL_LATE_RECORD_CHECK,
                 EXTERNAL_DEFERRED,
                 EXTERNAL_TIMELINE_PENDING,

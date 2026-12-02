@@ -105,7 +105,10 @@ from services.agent_runner.agent_host.settlement import (
     crash_halt_reason,
     wait_shielded_task,
 )
-from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts, NativeDrafts
+from services.agent_runner.agent_host.timeline.drafts import (
+    NativeDrafts,
+    external_drafts_for_turn,
+)
 from services.agent_runner.agent_host.timeline.usage import stage_external_usage
 
 
@@ -177,6 +180,7 @@ class AgentHost:
             runtime_owner=runtime_owner,
             delivery_mode=policy.user_delivery_mode,
             publish_head=publish_timeline_head,
+            timers=policy.clock_factory().timers,
         )
         self._registrations = RegistrationStore(harness_registrations_dir(home=home))
         self._sessions = HarnessSessions(
@@ -648,16 +652,8 @@ class AgentHost:
             auth_retry=self._bus.auth_retry,
             live_companion=await self._timeline_drafts(incarnation, resources),
         )
-        external_drafts = (
-            ExternalDrafts(
-                self._control_pool,
-                incarnation,
-                self._policy.user_delivery_mode,
-                event_publisher.emit,
-                self._publish_timeline_head,
-            )
-            if runtime.harness is not Harness.MEIVA
-            else None
+        external_drafts = external_drafts_for_turn(
+            incarnation, event_publisher.emit, self._record_recovery, runtime.harness
         )
         ctx = MeivaContext(
             machine=self._machine_identity,
@@ -720,6 +716,7 @@ class AgentHost:
                     drop_agent=self.drop_agent,
                     wake_resumed=self._wake_resumed,
                     join_session=self._sessions.join,
+                    during_turn=external_drafts.active_recovery if external_drafts else None,
                 ),
             )
         await self._record_recovery.recover(incarnation)
