@@ -8,8 +8,8 @@
 // per-hook folding skeletons
 // (useAgentsCacheSync and friends); hooks only read their keys now.
 //
-// Debounce policy (the invalidating domains): fleet graph bursts
-// collapse into one refetch per key family.
+// Debounce policy (the invalidating domains): bursts collapse into one refetch
+// per key family.
 
 "use client";
 

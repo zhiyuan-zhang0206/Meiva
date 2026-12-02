@@ -80,7 +80,6 @@ interface Props {
 // Both column dividers paint the handle's own full-height line: an inset segment
 // stopped above the composer and below the title bar, which read as a broken
 // line next to dividers that do run edge to edge (user report 2026-10-20).
-// meiva:link ui/web/src/docs/frontend-components/fleet-view.md
 function HomeDividerHandle({ parts }: { parts: LayoutParts }) {
   const { Handle } = parts;
   return <Handle />;

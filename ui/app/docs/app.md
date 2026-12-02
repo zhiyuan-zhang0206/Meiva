@@ -46,7 +46,7 @@ build time by `android/apply_overlay.py`; the checked-in Kotlin plugins provide
 the Android-Keystore secret bridge, CookieManager session-cookie injection,
 notification-click capture, and APK update verification.
 `MeivaClickPlugin` captures a notification tap so the bridge can open the
-delivery's notice route (or `/fleet#inbox` fallback): after its SSE opens, the
+delivery's notice route (or `/` fallback): after its SSE opens, the
 bridge consumes the per-tap flag once and navigates the same window.
 The overlay also keeps the JNI-named
 Tauri plugin classes and reflectively discovered commands through release

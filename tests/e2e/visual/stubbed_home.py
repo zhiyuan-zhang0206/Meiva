@@ -139,7 +139,6 @@ API_STUBS: dict[str, object] = {
         },
     },
     "/api/agents/1/pending": [],
-    "/api/fleet/graph": {"nodes": [], "edges": []},
 }
 
 
@@ -416,7 +415,7 @@ def open_page(
     # meiva:link tests/e2e/visual/docs/layout-invariants.md
     page = ctx.new_page()
     # The fake EventSource is ALWAYS injected (timeline invariants need the
-    # stream even against a deployed bundle; the fleet page ignores it).
+    # stream even against a deployed bundle).
     # meiva:note
     # `scripted_sse` hands the stream to the suite instead of the timer: the page
     # then renders only the events the suite emits, so a geometry measurement is

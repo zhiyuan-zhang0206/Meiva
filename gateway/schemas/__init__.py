@@ -1,5 +1,4 @@
 from gateway.schemas.errors import ErrorEnvelope
-from gateway.schemas.fleet_graph import FleetGraphEdge, FleetGraphNode, FleetGraphResponse
 from gateway.schemas.frontend_telemetry import FrontendInteractionIn, FrontendTelemetryBatch
 from gateway.schemas.host_permissions import HostPermissionsPayload, PermissionItemRow
 from gateway.schemas.memory import (
@@ -19,9 +18,6 @@ from gateway.schemas.user_settings import (
 __all__ = [
     "CommandItem",
     "ErrorEnvelope",
-    "FleetGraphEdge",
-    "FleetGraphNode",
-    "FleetGraphResponse",
     "FrontendInteractionIn",
     "FrontendTelemetryBatch",
     "HostPermissionsPayload",

@@ -15,9 +15,8 @@ height (user ruling 2026-11-01;
 
 Below the list, one row of shortcuts in a fixed order: the firing-alert bell,
 the Settings modal trigger, then whatever a plugin contributes (`PluginNavIcons` renders
-nothing when no plugin declares an entry). Both Fleet and Insights shortcuts were
-removed from the sidebar footer (Insights is merged into Settings → System → Status;
-Fleet navigation was retired from the sidebar). Clicking Settings opens the floating
+nothing when no plugin declares an entry). Insights is merged into Settings → System → Status,
+and FleetView was removed. Clicking Settings opens the floating
 Settings modal over the active conversation without route navigation or SSE disconnect. The bell leads the
 row because a standing cluster state outranks navigation (user 2026-10-21). Its
 count covers active critical and error instances (30s poll of `GET /api/alerts/firing`).

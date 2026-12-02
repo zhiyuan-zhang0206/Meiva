@@ -336,7 +336,6 @@ export default tseslint.config(
   // src/ now would turn this focused change into an unrelated UI-copy rewrite.
   {
     files: [
-      "src/components/fleet/**/*.{ts,tsx}",
       "src/app/insights/**/*.{ts,tsx}",
       "src/components/agents/spawn-button.tsx",
     ],

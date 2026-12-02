@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { configPath, harnessAvailabilityPath, inventoryPath, resolvedConfigPath, settingPath } from "./config-routes";
-import { fleetGraphPath, memoryNotePath, agentQuestionsPath } from "./control-routes";
+import { memoryNotePath, agentQuestionsPath } from "./control-routes";
 
 describe("config routes", () => {
   it("getConfig appends ?machine= only when a machine is given", () => {
@@ -25,11 +25,6 @@ describe("config routes", () => {
 describe("control routes", () => {
   it("one agent's open questions are read by the agent id, with no limit", () => {
     expect(agentQuestionsPath(7)).toBe("/api/questions/open?agent_id=7");
-  });
-
-  it("the fleet graph takes hours and the decay constant when given", () => {
-    expect(fleetGraphPath()).toBe("/api/fleet/graph");
-    expect(fleetGraphPath({ hours: 6, decayLambda: 0.5 })).toBe("/api/fleet/graph?hours=6&decay_lambda=0.5");
   });
 
   it("a memory note is addressed by its escaped path", () => {
