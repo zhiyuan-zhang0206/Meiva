@@ -221,11 +221,11 @@ export class RuntimeTimelinePool {
     this.startCatchUp(entry, entry.agentId === this.activeId ? "foreground" : "background");
   }
 
-  loadOlder(agentId: number): void {
+  loadOlder(agentId: number, onError?: (error: unknown) => void): void {
     if (this.disposed) return;
     const entry = this.entries.get(agentId);
     if (entry === undefined) return;
-    void this.runLoadOlder(entry);
+    void this.runLoadOlder(entry, onError);
   }
 
   loadAround(agentId: number, seq: string): void {
@@ -718,6 +718,7 @@ export class RuntimeTimelinePool {
   private async runWindowRead(
     entry: PoolEntry,
     read: (signal: AbortSignal) => Promise<void>,
+    onError?: (error: unknown) => void,
   ): Promise<void> {
     if (entry.olderController !== null) return;
     const controller = new AbortController();
@@ -728,8 +729,12 @@ export class RuntimeTimelinePool {
       await read(controller.signal);
     } catch (error) {
       if (this.isEntryLive(entry, controller.signal)) {
-        entry.error = error instanceof Error ? error : new Error(String(error));
-        this.refreshEntryView(entry);
+        if (onError !== undefined) {
+          onError(error);
+        } else {
+          entry.error = error instanceof Error ? error : new Error(String(error));
+          this.refreshEntryView(entry);
+        }
       }
     } finally {
       if (entry.olderController === controller) entry.olderController = null;
@@ -742,22 +747,26 @@ export class RuntimeTimelinePool {
     }
   }
 
-  private async runLoadOlder(entry: PoolEntry): Promise<void> {
+  private async runLoadOlder(entry: PoolEntry, onError?: (error: unknown) => void): Promise<void> {
     const initialBefore = entry.store.olderBefore();
     if (initialBefore === null) return;
     let before: string = initialBefore;
     const owner = entry.store.contextId;
-    await this.runWindowRead(entry, async (signal) => {
-      const count = entry.store.items().length;
-      do {
-        const result = await this.fetchV2Page(entry.agentId, { before_seq: before }, signal);
-        if (signal.aborted || owner !== entry.store.contextId) return;
-        if (!entry.store.acceptPage(result, "older")) return;
-        const next = entry.store.olderBefore();
-        if (next === null) break;
-        before = next;
-      } while (entry.store.items().length === count);
-    });
+    await this.runWindowRead(
+      entry,
+      async (signal) => {
+        const count = entry.store.items().length;
+        do {
+          const result = await this.fetchV2Page(entry.agentId, { before_seq: before }, signal);
+          if (signal.aborted || owner !== entry.store.contextId) return;
+          if (!entry.store.acceptPage(result, "older")) return;
+          const next = entry.store.olderBefore();
+          if (next === null) break;
+          before = next;
+        } while (entry.store.items().length === count);
+      },
+      onError,
+    );
   }
 
   private async runLoadAround(entry: PoolEntry, seq: string): Promise<void> {

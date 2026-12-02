@@ -1,4 +1,4 @@
-exports = ["daemon.py", "host.py", "host_beat.py", "invocation", "lifecycle", "runtime.py", "settlement.py", "tests"]
+exports = ["daemon.py", "host.py", "host_beat.py", "invocation", "lifecycle", "runtime.py", "runtime_timeline.py", "scheduling", "settlement.py", "tests", "timeline"]
 
 [uses]
 "timeline" = ["runtime_timeline.py", "scheduling"]

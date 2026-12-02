@@ -1,0 +1,6 @@
+exports = ["contracts.py", "external.py", "native.py"]
+
+[uses]
+"external.py" = ["contracts.py", "external_verify.py"]
+"external_verify.py" = ["contracts.py"]
+"native.py" = ["contracts.py"]

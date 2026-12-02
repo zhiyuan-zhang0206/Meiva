@@ -121,6 +121,12 @@ def test_switch_back_at_bottom_stays_there_after_unread_refresh(e2e_env: E2EEnv)
 
     seen_url = f"**/api/keyed/v1/agents/{agent}/user-messages/seen"
     _ = page.route(
+        re.compile(rf"/api/agents/{agent}/timeline/v2(?:\?|$)"),
+        lambda route: route.fulfill(
+            json={"route": "legacy", "legacy_route": f"/api/agents/{agent}/timeline"}
+        ),
+    )
+    _ = page.route(
         re.compile(rf"/api/agents/{agent}/timeline(?:\?|$)"), lambda route: route.fulfill(json=tail)
     )
     _ = page.route(f"**/api/agents/{agent}/conversation-snapshot", snapshot)
@@ -239,16 +245,6 @@ def test_switch_back_after_parked_compact_shows_post_compact_state(
         _sidebar_row(page, agent_a).click()
         page.wait_for_function(f"location.href.includes('agent_id={agent_a}')", timeout=15_000)
 
-        deadline = time.monotonic() + 15.0
-        while time.monotonic() < deadline:
-            if page.evaluate("() => window.__refreshReads.length > 0") or switch_back_reads:
-                break
-            time.sleep(0.2)
-        assert page.evaluate("() => window.__refreshReads.length > 0") or switch_back_reads, (
-            "switch-back after a parked compact fired no conversation refresh read "
-            "(neither /timeline nor /conversation-snapshot; witnessed in-page and as a request event)"
-        )
-
         page.wait_for_selector(f"text={POST_COMPACT_NARRATION}", timeout=15_000)
         page.evaluate(
             """() => {
@@ -258,12 +254,14 @@ def test_switch_back_after_parked_compact_shows_post_compact_state(
             }"""
         )
         page.wait_for_selector("text=Compact request", timeout=15_000)
-        expect(page.locator('[data-display-rank="0"]').filter(has_text=REPLY_2)).to_have_count(
-            0, timeout=15_000
+        assert (
+            not page.evaluate("() => window.__refreshReads.length > 0") and not switch_back_reads
+        ), (
+            "V2 RuntimeTimelinePool should switch back after a parked compact with 0 HTTP reads, "
+            f"got {switch_back_reads}"
         )
-        expect(page.locator('[data-display-rank="0"]').filter(has_text=REPLY_3)).to_have_count(
-            0, timeout=15_000
-        )
+        expect(page.get_by_text(REPLY_2, exact=False)).to_be_visible(timeout=15_000)
+        expect(page.get_by_text(REPLY_3, exact=False)).to_be_visible(timeout=15_000)
     finally:
         with contextlib.suppress(httpx.HTTPError):
             gateway_post(f"{gateway_url}/api/agents/{agent_b}/release", timeout=5.0)

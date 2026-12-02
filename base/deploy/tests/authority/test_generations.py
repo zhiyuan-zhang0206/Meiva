@@ -145,7 +145,7 @@ def test_gateway_group_holds_the_full_dml_surface(authority_postgres: AuthorityC
     restricted.update(
         {
             "agent_runtime_events": {"INSERT", "UPDATE", "DELETE"},
-            "agent_runtime_streams": {"INSERT", "UPDATE", "DELETE"},
+            "agent_runtime_streams": {"UPDATE", "DELETE"},
             "agent_runtime_legacy_aliases": required["table"],
             "agent_runtime_import_proofs": required["table"],
             "agent_runtime_effect_cursors": required["table"],

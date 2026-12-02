@@ -46,6 +46,8 @@ export default function HomePage() {
   if (capability.data !== undefined && capability.data !== lastResolvedRoute) {
     setLastResolvedRoute(capability.data);
   }
+  const streamReady =
+    agentId === null || capability.data !== undefined || lastResolvedRoute !== null;
   const timeline =
     capability.data === "v2" ||
     (capability.data === undefined && lastResolvedRoute === "v2" && agentId !== null);
@@ -53,6 +55,7 @@ export default function HomePage() {
     timeline && selectedAgent.data?.display_to_user === false ? agentId : null;
   return (
     <AgentEventStreamProvider
+      enabled={streamReady}
       timeline={timeline}
       visible={timeline}
       pinnedAgentId={pinnedHiddenId}
@@ -97,7 +100,7 @@ function HomePageWiring({
   );
   const runtime = useRuntimeTimeline(
     capability.data === "v2" ? agents.activeId : null,
-    { isVisible: activeAgentVisible },
+    { isVisible: activeAgentVisible, showError },
   );
   const timeline = capability.data === "v2" ? runtime : capability.data === "legacy" || agents.activeId === null ? legacy : {
     ...legacy,

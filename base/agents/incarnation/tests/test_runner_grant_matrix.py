@@ -362,6 +362,8 @@ def test_timeline_convergence_preserves_reader_and_writer_columns(runner_db: str
             """
             SELECT has_table_privilege('meiva_gateway','agent_runtime_events','SELECT'),
                    has_table_privilege('meiva_gateway','agent_runtime_events','INSERT'),
+                   has_table_privilege('meiva_gateway','agent_runtime_streams','INSERT'),
+                   has_table_privilege('meiva_gateway','agent_runtime_streams','UPDATE'),
                    has_table_privilege('meiva_gateway','agent_runtime_effects','SELECT'),
                    has_table_privilege('meiva_runner','agent_runtime_events','INSERT'),
                    has_table_privilege('meiva_runner','agent_runtime_events','UPDATE'),
@@ -371,4 +373,4 @@ def test_timeline_convergence_preserves_reader_and_writer_columns(runner_db: str
                    has_column_privilege('meiva_runner','agent_runtime_effects','receipt_digest','UPDATE')
             """
         ).fetchone()
-    assert row == (True, False, False, True, False, False, True, True, False)
+    assert row == (True, False, True, False, False, True, False, False, True, True, False)

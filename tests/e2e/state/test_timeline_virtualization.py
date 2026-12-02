@@ -46,6 +46,9 @@ def _serve_deep_history(
     older_requests: list[str],
 ) -> None:
     url = urlparse(route.request.url)
+    if url.path.endswith("/timeline/v2"):
+        route.fulfill(json={"route": "legacy", "legacy_route": url.path.removesuffix("/v2")})
+        return
     if url.path.endswith("/timeline"):
         if "before" in parse_qs(url.query):
             older_requests.append(route.request.url)

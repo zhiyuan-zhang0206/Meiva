@@ -389,6 +389,39 @@ describe("RuntimeTimelinePool", () => {
     expect(requestedOrder).toEqual([10]);
     pool.dispose();
   });
+
+  it("reports loadOlder failures via onError without clearing items or setting fatal view.error", async () => {
+    const api = {
+      getRuntimeTimeline: vi.fn((agentId: number, selector?: SelectorArg) => {
+        if (selector && "before_seq" in selector) {
+          return Promise.reject(new ApiError(500, "temporary loadOlder failure"));
+        }
+        return Promise.resolve(
+          makeV2Page(agentId, "10", "Tail item", {
+            older_before_seq: "10",
+          }),
+        );
+      }),
+    };
+
+    const pool = new RuntimeTimelinePool(api, () => 1_000);
+    const unselect = pool.select(1, { isVisible: true });
+    await waitFor(() => expect(pool.getView(1).ready).toBe(true));
+    expect(pool.getView(1).hasMoreOlder).toBe(true);
+
+    const errors: unknown[] = [];
+    pool.loadOlder(1, (err) => errors.push(err));
+
+    await waitFor(() => expect(errors).toHaveLength(1));
+    expect(errors[0]).toBeInstanceOf(ApiError);
+    expect((errors[0] as ApiError).message).toBe("temporary loadOlder failure");
+    expect(pool.getView(1).error).toBeNull();
+    expect(pool.getView(1).loadingOlder).toBe(false);
+    expect(pool.getView(1).items.map((item) => item.payload)).toEqual(["Tail item"]);
+
+    unselect();
+    pool.dispose();
+  });
 });
 
 describe("useRuntimeTimeline with RuntimeTimelinePoolProvider", () => {

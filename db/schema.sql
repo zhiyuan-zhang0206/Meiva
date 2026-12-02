@@ -711,11 +711,12 @@ CREATE POLICY runtime_import_proofs_staging ON public.agent_runtime_import_proof
 DO $$
 BEGIN
     IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'meiva_gateway') THEN
-        REVOKE INSERT, UPDATE, DELETE ON public.agent_runtime_streams, public.agent_runtime_events
-            FROM meiva_gateway;
+        REVOKE UPDATE, DELETE ON public.agent_runtime_streams FROM meiva_gateway;
+        REVOKE INSERT, UPDATE, DELETE ON public.agent_runtime_events FROM meiva_gateway;
         REVOKE ALL ON public.agent_runtime_import_proofs, public.agent_runtime_legacy_aliases,
             public.agent_runtime_effect_cursors, public.agent_runtime_effects FROM meiva_gateway;
-        GRANT SELECT ON public.agent_runtime_streams, public.agent_runtime_events TO meiva_gateway;
+        GRANT SELECT, INSERT ON public.agent_runtime_streams TO meiva_gateway;
+        GRANT SELECT ON public.agent_runtime_events TO meiva_gateway;
     END IF;
     IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'meiva_runner') THEN
         REVOKE ALL ON public.agent_runtime_import_proofs, public.agent_runtime_legacy_aliases FROM meiva_runner;

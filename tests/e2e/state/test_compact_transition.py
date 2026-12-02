@@ -108,7 +108,11 @@ def _compact(env: E2EEnv, narration: str, *, database: Database) -> None:
     wait_for_status(env.agent_id, AgentStatus.IDLING.value)
 
 
-def _prepare_history_view(e2e_env: E2EEnv) -> list[str]:
+def _prepare_history_view(e2e_env: E2EEnv, *, database: Database) -> list[str]:
+    with database.connect() as conn, conn.transaction():
+        _ = conn.execute(
+            "DELETE FROM agent_runtime_streams WHERE agent_id = %s", (e2e_env.agent_id,)
+        )
     config = gateway_get(f"{e2e_env.gateway_url}/api/config", timeout=30.0)
     config.raise_for_status()
     depth = next(
@@ -264,7 +268,7 @@ def _save_frame_failure(env: E2EEnv, error: Exception) -> None:
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.compact_transition:build")
 def test_two_compact_painted_history_transition(transition_env: E2EEnv, database: Database) -> None:
     env = transition_env
-    before_requests = _prepare_history_view(env)
+    before_requests = _prepare_history_view(env, database=database)
     _send(env, "first message", FIRST_REPLY)
     _send(env, "first tail message", FIRST_TAIL)
     env.page.evaluate(_FRAMES_JS)

@@ -12,6 +12,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { errMsg } from "../contracts/errors";
 import type { ConnectionEvent, SystemEvent, TimelineSignal } from "../contracts/types";
 import { useDocumentVisible } from "../layout/use-document-visible";
 import { ApiError } from "../transport/api";
@@ -170,6 +171,7 @@ export function useRuntimeTimelinePrewarm({
 
 export interface UseRuntimeTimelineOptions {
   readonly isVisible?: boolean;
+  readonly showError?: (message: string) => void;
 }
 
 export function useRuntimeTimeline(
@@ -185,6 +187,7 @@ export function useRuntimeTimeline(
   const pool = contextPool ?? fallbackPool;
   const ownsPool = contextPool === null;
   const isVisible = options?.isVisible ?? true;
+  const showError = options?.showError;
 
   useEffect(() => {
     if (!ownsPool) return;
@@ -235,8 +238,15 @@ export function useRuntimeTimeline(
     if (agentId !== null) pool.rehydrate(agentId);
   }, [pool, agentId]);
   const loadOlder = useCallback(() => {
-    if (agentId !== null) pool.loadOlder(agentId);
-  }, [pool, agentId]);
+    if (agentId !== null) {
+      pool.loadOlder(
+        agentId,
+        showError === undefined
+          ? undefined
+          : (err) => showError(`Failed to load older messages: ${errMsg(err)}`),
+      );
+    }
+  }, [pool, agentId, showError]);
   const cancelBackgroundOlderLoad = useCallback(
     () => (agentId !== null ? pool.cancelOlder(agentId) : false),
     [pool, agentId],
