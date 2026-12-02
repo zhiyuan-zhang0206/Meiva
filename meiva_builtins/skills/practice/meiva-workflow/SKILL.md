@@ -205,4 +205,3 @@ not need that full procedure.
 - [Evaluate](evaluate/SKILL.md) — discover failures, calibrate judgment, compare alternatives, and improve the work with limited human attention.
 - Goal pursuit — `meiva.help(meiva.skills.meiva_goal)`: sustain a terminal outcome with freely chosen execution and peer coordination.
 - Dynamic Workflow — `meiva.help(meiva.skills.meiva_dynamic_workflow)`: generate a Python script to coordinate peers and aggregate results.
-- Long-running work — `meiva.help(meiva.skills.meiva_being_a_long_running_agent)`: arrange event delivery, bounded waits, and recovery without repeated model turns.
