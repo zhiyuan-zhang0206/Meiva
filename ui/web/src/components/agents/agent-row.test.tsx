@@ -789,9 +789,10 @@ describe("AgentRow height stability", () => {
     for (const button of activityButtons) {
       expect(button.classList.contains("h-5")).toBe(true);
       expect(button.classList.contains("pointer-coarse:h-6")).toBe(true);
-      const countBadge = button.querySelector("span > span");
-      expect(countBadge?.classList.contains("absolute")).toBe(true);
     }
+    expect(activityButtons[0].querySelector("span > span")).toBeNull();
+    expect(activityButtons[1].querySelector("span > span")?.classList.contains("absolute")).toBe(true);
+    expect(activityButtons[2].querySelector("span > span")).toBeNull();
   });
 
   it("keeps the same height floor in rename editing state", () => {
