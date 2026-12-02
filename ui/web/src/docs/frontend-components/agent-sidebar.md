@@ -109,13 +109,20 @@ left edge and reach their right edge together, whatever their width or depth.
 Offline agents suppress the working title shimmer on the row and report their
 offline state in the hover peek card's status slot. Positive active shell,
 hidden worker, and schedule counts render left-to-right as lower-right corner badges on vertically centered SquareTerminal,
-Bot, and Clock icons beside the attention mark.
+Bot, and Clock icons flush with the trailing edge of the row pill (`pr-1.5`), with no trailing spacer slot.
 They select the agent, open the Inspector and focus the matching subsection
-after the live snapshot arrives. The attention mark itself is decided by `agentAttention`
-(`lib/agents/agent-attention.ts`) and shared by the hover card: an unresolved
-structured question shows a Sunset Orange (`--meiva-sunset-orange`, `#ED8755`) circled
-question mark and outranks everything; otherwise `has_unread_user_messages` shows a
-Sunset Orange solid dot. Attention is binary and does not represent open reply requests: the roster carries
+after the live snapshot arrives. Attention state is decided by `agentAttention`
+(`lib/agents/agent-attention.ts`): on the sidebar row itself, both an unresolved
+structured question and `has_unread_user_messages` render a unified pending visual —
+a Sunset Orange (`--meiva-sunset-orange`, `#ED8755`) `2.5px × 14px` vertical bar
+(`data-testid="attention-bar"`) absolutely positioned flush on the pill's right edge
+(mounted on `.agent-row-item` so `.agent-row-pill` stays non-positioned and never covers
+`TreeGuides`, with 0px horizontal layout shift and no title color/weight change). The
+sidebar list adds `pr-1.5` (`6px`) on top of `.agent-row-item`'s `6px` right padding so
+the pill right edge and orange bar stay `12px` inset from `<ScrollArea>`'s right edge,
+clearing the `10px` (`w-2.5`) overlay vertical scrollbar. The bar still carries the specific `aria-label` and `title` (`Question awaiting an answer`
+outranking `Unread update from the agent`), and the hover card (`agent-hover-card.tsx`) still shows
+the distinct question mark or orange dot icon. Attention is binary and does not represent open reply requests: the roster carries
 `has_pending_question` and `has_unread_user_messages` (restored 2026-11-10,
 superseding the 2026-11-07 removal; see
 [the decision](../../../../../docs/decisions/frontend/ui/2026-11-10-restore-unread-dot.md)).
