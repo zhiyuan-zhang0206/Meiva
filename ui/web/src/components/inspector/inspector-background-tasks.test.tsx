@@ -165,12 +165,19 @@ it("lists active sub-agents without status dots and summarizes why each is activ
   expect(shelled.querySelector(".agent-title-working")).toBeNull();
   expect(within(shelled).getByText("Codex")).toBeTruthy();
   const shellsBadge = within(shelled).getByTitle("2 running shells");
-  expect(within(shellsBadge).getByText("2")).toBeTruthy();
+  expect(shellsBadge.querySelector("svg.lucide-square-terminal")).toBeTruthy();
+  expect(shellsBadge.querySelector("span[aria-hidden]")).toBeNull();
+  expect(within(shellsBadge).queryByText("2")).toBeNull();
+  expect(within(shellsBadge).getByText("2 running shells").classList.contains("sr-only")).toBe(true);
 
   const scheduled = screen.getByRole("link", { name: /#31 · Nightly sync/ });
   expect(scheduled.querySelector(".agent-title-working")).toBeNull();
   expect(within(scheduled).getByText("Meiva")).toBeTruthy();
-  expect(within(within(scheduled).getByTitle("1 active schedule")).getByText("1")).toBeTruthy();
+  const scheduleBadge = within(scheduled).getByTitle("1 active schedule");
+  expect(scheduleBadge.querySelector("svg.lucide-clock")).toBeTruthy();
+  expect(scheduleBadge.querySelector("span[aria-hidden]")).toBeNull();
+  expect(within(scheduleBadge).queryByText("1")).toBeNull();
+  expect(within(scheduleBadge).getByText("1 active schedule").classList.contains("sr-only")).toBe(true);
   expect(within(within(scheduled).getByTitle("1 active sub-agent")).getByText("1")).toBeTruthy();
 
   expect(Array.from(document.querySelectorAll("[data-inspector-section]"), (el) =>
