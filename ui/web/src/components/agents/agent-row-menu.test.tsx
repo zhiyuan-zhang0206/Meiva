@@ -85,25 +85,39 @@ it("keeps time off the row even when an older client saved a time display mode",
   expect(getByRole("button", { name: "#1 · Draft review" }).textContent).toBe("#1 · Draft review");
 });
 
-it("places activity counts in icon badges in shells → subagents → schedules order and opens the matching section", () => {
+it("renders activity icons in shells → subagents → schedules order, shows visible count only on subagents, and opens the matching section", () => {
   const inspect = vi.fn();
   render(
     <AgentRow
       {...baseProps}
-      agent={ag(1, { active_schedules_count: 3, active_shells_count: 1, active_workers_count: 12 })}
+      agent={ag(1, { active_schedules_count: 10, active_shells_count: 2, active_workers_count: 12 })}
       depth={0}
       ancestorsIsLast={[]}
       onInspect={inspect}
     />,
   );
 
-  const shells = screen.getByRole("button", { name: "1 running shell" });
+  const shells = screen.getByRole("button", { name: "2 running shells" });
   const workers = screen.getByRole("button", { name: "12 active sub-agents" });
-  const schedule = screen.getByRole("button", { name: "3 active schedules" });
+  const schedule = screen.getByRole("button", { name: "10 active schedules" });
+  expect(shells.getAttribute("title")).toBe("2 running shells");
+  expect(workers.getAttribute("title")).toBe("12 active sub-agents");
+  expect(schedule.getAttribute("title")).toBe("10 active schedules");
   expect(shells.querySelector("svg.lucide-square-terminal")).toBeTruthy();
   expect(workers.querySelector("svg.lucide-bot")).toBeTruthy();
   expect(schedule.querySelector("svg.lucide-clock")).toBeTruthy();
+
   expect(workers.querySelector("span[aria-hidden=true]")?.textContent).toBe("12");
+  expect(workers.classList.contains("pr-[5px]")).toBe(true);
+  expect(workers.classList.contains("pl-0.5")).toBe(true);
+  for (const iconOnly of [shells, schedule]) {
+    expect(iconOnly.textContent).toBe("");
+    expect(iconOnly.querySelector("span[aria-hidden=true]")).toBeNull();
+    expect(iconOnly.querySelector("[style]")).toBeNull();
+    expect(iconOnly.classList.contains("px-0.5")).toBe(true);
+    expect(iconOnly.classList.contains("pr-[5px]")).toBe(false);
+  }
+
   expect(shells.compareDocumentPosition(workers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(workers.compareDocumentPosition(schedule) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.click(shells);

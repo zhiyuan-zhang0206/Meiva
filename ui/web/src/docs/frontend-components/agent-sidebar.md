@@ -108,8 +108,9 @@ titles, in the sidebar and the timeline's Working header alike, start at their
 left edge and reach their right edge together, whatever their width or depth.
 Offline agents suppress the working title shimmer on the row and report their
 offline state in the hover peek card's status slot. Positive active shell,
-hidden worker, and schedule counts render left-to-right as lower-right corner badges on vertically centered SquareTerminal,
-Bot, and Clock icons flush with the trailing edge of the row pill (`pr-1.5`), with no trailing spacer slot.
+hidden worker, and schedule activity renders left-to-right as vertically centered SquareTerminal,
+Bot, and Clock icons flush with the trailing edge of the row pill (`pr-1.5`), with no trailing spacer slot;
+only Sub-Agents (`Bot`) displays its numeric count as a lower-right corner badge, while Background Shells and Schedules render icon-only and keep their exact counts in hover/accessibility labels (`title`, `aria-label`, `sr-only`).
 They select the agent, open the Inspector and focus the matching subsection
 after the live snapshot arrives. Attention state is decided by `agentAttention`
 (`lib/agents/agent-attention.ts`): on the sidebar row itself, both an unresolved
