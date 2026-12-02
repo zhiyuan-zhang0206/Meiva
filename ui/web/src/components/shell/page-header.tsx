@@ -1,8 +1,7 @@
 "use client";
 
-// The header of a full-page view (Fleet, Insights, Control, the run timeline, the cluster
-// view): the page title, a row of quiet facts about what the page shows, and the way back.
-// Fleet's header geometry, so every full page reads as one family.
+// The header of a full-page view (Insights, Control, the run timeline): the
+// page title, a row of quiet facts about what the page shows, and the way back.
 
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";

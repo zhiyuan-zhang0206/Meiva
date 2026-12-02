@@ -235,7 +235,6 @@ describe("HomeLayout frame contract", () => {
     // The ui handle paints `after:top-0 after:bottom-0`; a caller-side inset
     // overrides it, and none may: a line that stops above the composer reads as
     // broken next to the ones that run edge to edge.
-    // meiva:link ui/web/src/docs/frontend-components/fleet-view.md
     for (const handle of handles) {
       expect(handle.className).not.toContain("after:top-[");
       expect(handle.style.getPropertyValue("--home-divider-line-top")).toBe("");

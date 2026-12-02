@@ -82,7 +82,7 @@ describe("normalizePage", () => {
     expect(normalizePage("/shell/42/")).toBe("shell");
   });
   it("strips leading slashes", () => {
-    expect(normalizePage("/fleet")).toBe("fleet");
+    expect(normalizePage("/insights")).toBe("insights");
   });
 });
 
@@ -105,11 +105,11 @@ describe("track + flush", () => {
 
   it("inherits the current page from setTelemetryPage", () => {
     const sendBeacon = stubBeacon();
-    setTelemetryPage("fleet");
+    setTelemetryPage("insights");
     track("spawn");
     expect(telemetryTestControl.flush()).toBe(1);
     const body = beaconBody(sendBeacon);
-    expect(body.events[0].page).toBe("fleet");
+    expect(body.events[0].page).toBe("insights");
   });
 
   it("falls back to fetch+keepalive when sendBeacon is unavailable", async () => {

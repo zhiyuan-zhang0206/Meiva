@@ -2,9 +2,8 @@
 
 The Meiva cluster's web UI — Next.js 16 (App Router, Turbopack) + React 19 +
 Tailwind 4 + shadcn/ui (Radix primitives). It is the user-facing control
-surface for the Meiva agent cluster: per-agent chat timelines, the fleet view
-(agent relationship graph), system control pages (/control), insights and
-the memory graph.
+surface for the Meiva agent cluster: per-agent chat timelines, system control
+and settings, and run-level insights.
 
 ## How it talks to the backend
 

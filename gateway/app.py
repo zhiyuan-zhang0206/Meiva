@@ -146,7 +146,6 @@ from gateway.routers import (
     shell as shell_router,
 )
 from gateway.routers.configuration import runtime as config_router
-from gateway.routers.fleet import fleet_graph as fleet_graph_router
 from gateway.routers.memory_api import memory as memory_router
 from gateway.routers.proxies import grafana as grafana_router
 from gateway.routers.proxies import insights as insights_router
@@ -614,7 +613,6 @@ def create_app(
         alerts_router.router,
         status_router.router,
         memory_router.router,
-        fleet_graph_router.router,
         frontend_telemetry_router.router,
         grafana_router.router,
         plugin_ui_router.router,

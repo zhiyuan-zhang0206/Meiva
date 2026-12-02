@@ -69,8 +69,8 @@ one flat map would pin its colors across BOTH modes and silently disable the
 light/dark toggle for them. Omitting `darkTokens` declares exactly that pinning
 on purpose, and the picker marks the pack. Unset tokens keep following the
 mode.
-Nav entries (`contributions.ui.nav`) place a link on the sidebar, the Control
-page's Plugins section, or the fleet toolbar; it opens
+Nav entries (`contributions.ui.nav`) place a link on the sidebar or the Control
+page's Plugins section; it opens
 `/plugin/<plugin>/<path>`, which frames the plugin's own page from the
 gateway's plugin mount in a **sandboxed iframe**
 (`components/plugin-page-frame.tsx`). The frame is breakage containment, not a

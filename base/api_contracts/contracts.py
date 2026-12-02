@@ -150,7 +150,6 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
     ("GET", "/api/events/counts"): RouteContract(
         note="grouped event counts, computed by the stores"
     ),
-    ("GET", "/api/fleet/graph"): RouteContract(),
     ("POST", "/api/frontend-telemetry"): RouteContract(
         Idempotency.NON_IDEMPOTENT,
         note="telemetry ingest — pure INSERT per event; a retry duplicates rows (client never retries)",

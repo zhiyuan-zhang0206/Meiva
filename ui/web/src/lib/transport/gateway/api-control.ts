@@ -47,13 +47,12 @@ import type {
   UiContributionsResponse,
   UserSettingListResponse,
   UserSettingRow,
-  WireFleetGraph,
   WorkspaceDirListing,
   WorkspaceFileResponse,
 } from "../../contracts/types";
 import { toUserPath } from "./routes/agent-routes";
 import { configPath, harnessAvailabilityPath, inventoryPath, resolvedConfigPath, settingPath } from "./routes/config-routes";
-import { fleetGraphPath, memoryNotePath } from "./routes/control-routes";
+import { memoryNotePath } from "./routes/control-routes";
 import type { Http } from "./http";
 import { keyedJson, keyedPost, patchJson, postInit, postJson, putJson } from "./plans";
 import { confirmDraftReceipt } from "./plans";
@@ -115,9 +114,6 @@ export function createControlApi(http: Http) {
     ): Promise<WorkspaceDirListing> => {
       const query = path === undefined ? "" : `?${new URLSearchParams({ path })}`;
       return f(`/api/agents/${agentId}/files/list${query}`, { signal }).then(ok<WorkspaceDirListing>);
-    },
-    getFleetGraph: (opts?: { hours?: number; decayLambda?: number }): Promise<WireFleetGraph> => {
-      return f(fleetGraphPath(opts)).then(ok<WireFleetGraph>);
     },
 
     getMemoryNote: (path: string): Promise<MemoryNoteResponse> => {

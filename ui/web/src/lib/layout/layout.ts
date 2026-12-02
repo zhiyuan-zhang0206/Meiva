@@ -8,7 +8,7 @@
 //      forbids raw writes, so a layout redesign becomes "change one
 //      primitive's value" and every consumer follows.
 //   2. Tests import LAYOUT_INVARIANTS so the jsdom class-contract layer
-//      (ui/web/src/app/page.test.tsx + fleet tests) and the real-engine
+//      (ui/web/src/app/page.test.tsx) and the real-engine
 //      Playwright layer (tests/e2e/visual/test_layout_invariants.py) share one
 //      named checklist: every invariant has a jsdom contract AND an
 //      engine assertion at the 320 / 390 / 768 viewport tiers.
@@ -73,14 +73,14 @@ export const QUESTION_REGION_MAX_HEIGHT_CLASS =
 export const LAYOUT_VIEWPORT_TIERS = [320, 390, 768] as const;
 
 export interface LayoutInvariant {
-  /** Invariant id, I1–I6. */
+  /** Invariant id, I1/I2/I3/I6. */
   readonly id: string;
   /** One-line name. */
   readonly name: string;
   /** What the invariant asserts (asserted in a real engine). */
   readonly assertion: string;
   /** Pages the invariant applies to. */
-  readonly pages: readonly ("timeline" | "fleet")[];
+  readonly pages: readonly ("timeline")[];
 }
 
 export const LAYOUT_INVARIANTS: readonly LayoutInvariant[] = [
@@ -89,7 +89,7 @@ export const LAYOUT_INVARIANTS: readonly LayoutInvariant[] = [
     name: "No horizontal page scroll",
     assertion:
       "document.scrollingElement.scrollWidth <= clientWidth + 1 at 320/390/768",
-    pages: ["timeline", "fleet"],
+    pages: ["timeline"],
   },
   {
     id: "I2",
@@ -103,18 +103,6 @@ export const LAYOUT_INVARIANTS: readonly LayoutInvariant[] = [
     name: "Composer never overflows the viewport",
     assertion: "composer textarea bounding box fits inside the viewport width",
     pages: ["timeline"],
-  },
-  {
-    id: "I4",
-    name: "Fleet toolbar never widens the page",
-    assertion: "toolbar/chips rows produce no page-level horizontal scroll",
-    pages: ["fleet"],
-  },
-  {
-    id: "I5",
-    name: "Inbox rows never overflow their container",
-    assertion: "each inbox row element width <= its container width",
-    pages: ["fleet"],
   },
   {
     id: "I6",

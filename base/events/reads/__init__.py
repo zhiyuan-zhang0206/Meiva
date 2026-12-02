@@ -259,15 +259,6 @@ def count_audit_groups(
     return _GROUP_ROWS.validate_python(conn.execute(query, [*params, limit]).fetchall())
 
 
-class _EdgeWeightRow(NamedTuple):
-    target_agent_id: int
-    agent_id: int
-    event_name: str
-    weight: float
-    events: int
-    last_seen: datetime
-
-
 class _EdgeCountRow(NamedTuple):
     agent_id: int
     target_agent_id: int
@@ -276,48 +267,7 @@ class _EdgeCountRow(NamedTuple):
     last_seen: datetime
 
 
-_EDGE_WEIGHT_ROWS = TypeAdapter(list[_EdgeWeightRow])
 _EDGE_COUNT_ROWS = TypeAdapter(list[_EdgeCountRow])
-
-
-def edge_weights(
-    conn: SyncConnection,
-    *,
-    live_ids: set[int] | None,
-    win_start: datetime | None,
-    now: datetime,
-    decay_lambda: float,
-) -> list[tuple[int, int, str, float, int, datetime]]:
-    query: LiteralString = """
-        SELECT target_agent_id, agent_id, event_name,
-               sum(CASE WHEN event_name = 'send_message'
-                        THEN exp(-%(lam)s * extract(epoch FROM (%(now)s - ts)) / 86400.0)
-                        ELSE 2.0 END)::float8 AS weight,
-               count(*) AS events, max(ts) AS last_seen
-        FROM audit_events
-        WHERE event_name = ANY(%(names)s)
-          AND agent_id IS NOT NULL AND target_agent_id IS NOT NULL
-          AND (event_name <> 'send_message' OR %(win)s::timestamptz IS NULL OR ts >= %(win)s)
-          AND (%(live)s::bigint[] IS NULL
-               OR (agent_id = ANY(%(live)s) AND target_agent_id = ANY(%(live)s)))
-        GROUP BY target_agent_id, agent_id, event_name
-    """
-    records = _EDGE_WEIGHT_ROWS.validate_python(
-        conn.execute(
-            query,
-            {
-                "lam": decay_lambda,
-                "now": now,
-                "names": list(EDGE_EVENT_NAMES),
-                "win": win_start,
-                "live": sorted(live_ids) if live_ids is not None else None,
-            },
-        ).fetchall()
-    )
-    return [
-        (r.target_agent_id, r.agent_id, r.event_name, r.weight, r.events, r.last_seen)
-        for r in records
-    ]
 
 
 def edge_counts(conn: SyncConnection) -> list[tuple[int, int, str, int, datetime]]:

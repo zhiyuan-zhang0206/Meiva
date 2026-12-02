@@ -97,7 +97,7 @@ export type AgentRow = Omit<
 
 // meiva:note
 // Reject unknown status values at HTTP ingest and leave historical event roles
-// to the timeline and Fleet event decoders.
+// to the timeline and global event decoders.
 export function isAgentStatus(status: unknown): status is AgentStatus {
   return status === "running" || status === "idling";
 }
@@ -380,35 +380,6 @@ export type PackageDraftResponse = Schemas["PackageDraftResponse"];
 // --- Composer commands (registered prompt templates) ---
 
 export type CommandItem = Schemas["CommandItem"];
-
-// --- Fleet graph (GET /api/fleet/graph) ---
-//
-// The weighted agent-relationship graph behind the fleet Graph View: nodes are
-// agents, edges are permanent spawn/fork/resurrect lineage + decaying
-// agent-to-agent message traffic (one edge per (from,to,event_type),
-// event_count accumulating repeats, weight a recency*frequency score).
-//
-// The graph uses the generated node contract and normalizes edge event names.
-
-// Lineage ties (spawn / fork / resurrect) + the message tie. The backend emits
-// the raw event value `send_message`; normalizeGraph maps it to `message`
-// (the graph's vocabulary), so the view keys on `message` here.
-export type GraphEventType = "spawn" | "fork" | "resurrect" | "message";
-
-export type WireFleetGraphNode = Schemas["FleetGraphNode"];
-export type WireFleetGraphEdge = Schemas["FleetGraphEdge"];
-export type WireFleetGraph = Schemas["FleetGraphResponse"];
-
-export type FleetGraphNode = WireFleetGraphNode;
-
-export type FleetGraphEdge = Omit<WireFleetGraphEdge, "event_type"> & {
-  readonly event_type: GraphEventType;
-};
-
-export type FleetGraph = Omit<WireFleetGraph, "nodes" | "edges"> & {
-  readonly nodes: readonly FleetGraphNode[];
-  readonly edges: readonly FleetGraphEdge[];
-};
 
 export type {
   MarkUserMessagesSeen,

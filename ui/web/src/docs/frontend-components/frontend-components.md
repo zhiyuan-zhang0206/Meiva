@@ -45,10 +45,6 @@ Every scrollable region renders through `components/ui/scroll-area.tsx` (`Scroll
 and prefetch triggers, and when tokenization runs — has its own node:
 [Code blocks](code-blocks.md).
 
-## Fleet View
-
-The full-screen supervision surface (`components/fleet/`, `app/fleet/page.tsx`) — relationship graph and force controls — has its own node: [Fleet View](fleet-view.md).
-
 ## Settings / Auth
 
 - Control page routing see [Data Flow](../frontend-data-flow/frontend-data-flow.md) hooks (`useUserSettings`, etc.); `/control/display` goes through the server-side `user_settings` table.
