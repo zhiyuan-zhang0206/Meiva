@@ -44,7 +44,15 @@ for claimable input separately. An admitted turn recovers its record before and
 after provider work. The scanner observes file metadata as a hint, and a failed
 scan or a restart leaves the previous cut eligible for another scan.
 JSONL recovery advances only through complete lines. A chained digest covers
-the ordered prefix. Prefix verification and tail reads have separate budgets.
+the ordered prefix. Prefix verification and tail reads have separate budgets
+(`BLOCK_BYTES = 256 KiB` and 256 rows per online pass), while a single complete
+row exceeding the regular chunk size may still advance up to the single-row
+ceiling (`MAX_BLOCK_BYTES = 16 MiB`, aligned with `RecordFile.sealed_rows` and
+`row_at`) and atomic timing snapshots may read up to `MAX_SIDECAR_BYTES = 8 MiB`
+and drain in bounded chunks so oversized tool outputs or long sessions do not
+stall recovery. Offline activation (`activate_runtime_timeline`) verifies large
+historical prefixes across up to 1024 `MAX_BLOCK_BYTES` passes (16 GiB upper
+bound against non-advancing loops) rather than failing after one pass budget.
 Prefix checkpoints resume under an exact revision stamp. If the file changes
 while a prefix check is pending, the reader verifies the required prefix again
 in bounded chunks during one file observation. This fallback reads through the
@@ -53,18 +61,23 @@ during that read, including the bounded tail read that follows. Appends between
 rounds can therefore make progress without treating inode growth as proof.
 Verification-only writes leave the cursor and effects untouched. A replacement
 with an equivalent complete prefix can continue at the same cut. Unreadable
-sources and conflicting rewrites retain their cut.
+sources and conflicting rewrites retain their cut, and repeated unchanged
+deferrals for the same binding, source, file state, and failure reason are
+deduplicated to a first warning plus periodic summaries until the source
+recovers or changes.
 
 Antigravity timing revisions are independently discoverable and checked against the
-original planner row. Bound input-ledger entries use their original parent
-offset. A sent entry retains one locator per input key and equivalent content
+original planner row in bounded entry and byte chunks (persisting chunk progress
+in the source observation until the full snapshot converges). Bound input-ledger
+entries use their original parent offset. A sent entry retains one locator per input key and equivalent content
 digest until a bound or dropped ledger entry supplies terminal evidence. The
 seal records that evidence and retires the matching pending locators in one
 commit. A duplicate sent entry cannot reopen an already resolved input. Only
 the original parent interval supplies a bound entry to the reducer. A sidecar's
 associated parent range must be proved before advancing a sidecar observation
 over eligible facts. The scanner prepares a binding's primary record before its
-sidecars and defers sidecars while the parent record still has pending prefix
+sidecars (including verifying an existing sealed parent's prefix checkpoint when
+absent) and defers sidecars while the parent record still has pending prefix
 checks, tail bytes, or concurrent disk growth. Owner recovery drains bounded
 prepare-and-seal passes while source cuts or prefix checkpoints advance, so
 multi-chunk prefixes and sidecars converge in one recovery cycle instead of
