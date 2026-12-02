@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping
 
 from base.lm.harness.antigravity.background.collectors import BackgroundState
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.events import ToolResult, ToolUse
 from base.lm.harness.session import BackgroundItem
+
+type DescendantFetcher = Callable[
+    [bool], Awaitable[tuple[Mapping[str, int], Collection[str]] | None]
+]
+type TaskSpawner = Callable[[Coroutine[object, object, None]], asyncio.Task[None]]
 
 
 class BackgroundTracker:
@@ -18,12 +23,21 @@ class BackgroundTracker:
         persist: Callable[[tuple[BackgroundItem, ...]], None],
         invalidate_wait: Callable[[], None],
         child_label: Callable[[str], str | None],
+        spawn: TaskSpawner | None = None,
+        fetch_descendants: DescendantFetcher | None = None,
+        descendant_refresh_interval: float = 5.0,
     ) -> None:
         self._state = state
         self._clock = clock
         self._persist = persist
         self._invalidate_wait = invalidate_wait
         self._child_label = child_label
+        self._spawn = spawn
+        self._fetch_descendants = fetch_descendants
+        self._descendant_refresh_interval = descendant_refresh_interval
+        self._descendant_task: asyncio.Task[None] | None = None
+        self._last_descendant_refresh: float | None = None
+        self._verify_descendants = False
         self._changed = asyncio.Event()
 
     def _now(self) -> float:
@@ -108,6 +122,7 @@ class BackgroundTracker:
 
     def observe_tool(self, event: ToolUse | ToolResult, *, include_schedules: bool = True) -> None:
         now = self._now()
+        before_subagents = self._state.subagents
         self._state, sched_changed, changed = self._state.observe_tool(
             event,
             now=now,
@@ -117,6 +132,8 @@ class BackgroundTracker:
         )
         if changed:
             self._updated(now, invalidate_wait=sched_changed)
+        if self._state.subagents is not before_subagents:
+            self.maybe_refresh_descendants()
 
     def observe_launched_command(
         self, task_id: str, params: Mapping[str, object], content: str
@@ -124,6 +141,13 @@ class BackgroundTracker:
         now = self._now()
         before = self._state
         self._state = before.observe_launched_command(task_id, params, content, now=now)
+        if self._state is not before:
+            self._updated(now)
+
+    def observe_completed_command(self, task_id: str) -> None:
+        now = self._now()
+        before = self._state
+        self._state = before.observe_completed_command(task_id)
         if self._state is not before:
             self._updated(now)
 
@@ -136,20 +160,81 @@ class BackgroundTracker:
         timer_prompt: str | None = None,
     ) -> None:
         now = self._now()
+        before_subagents = self._state.subagents
         self._state, sched_changed, changed = self._state.observe_notice(
             sender, prompt, now=now, row_index=row_index, timer_prompt=timer_prompt
         )
         if changed:
             self._updated(now, invalidate_wait=sched_changed)
+        if self._state.subagents is not before_subagents and any(
+            entry.conversation_id == sender and not entry.active
+            for entry in self._state.subagents.entries
+        ):
+            self._verify_descendants = True
+            self.maybe_refresh_descendants()
+
+    def reconcile_descendants(
+        self, counts: Mapping[str, int], active_direct: Collection[str] = ()
+    ) -> None:
+        now = self._now()
+        before = self._state
+        self._state = before.reconcile_subagent_descendants(counts, active_direct, now=now)
+        if self._state is not before:
+            self._updated(now)
+
+    def maybe_refresh_descendants(self) -> None:
+        if self._spawn is None or self._fetch_descendants is None:
+            return
+        now = self._now()
+        has_active = self._state.subagents.has_active(now)
+        if not has_active and not self._verify_descendants:
+            return
+        if self._descendant_task is not None and not self._descendant_task.done():
+            return
+        mono = self._mono()
+        if (
+            not self._verify_descendants
+            and self._last_descendant_refresh is not None
+            and (mono - self._last_descendant_refresh) < self._descendant_refresh_interval
+        ):
+            return
+        verify = self._verify_descendants
+        self._verify_descendants = False
+        self._last_descendant_refresh = mono
+        self._descendant_task = self._spawn(
+            self._run_descendant_refresh(self._fetch_descendants, force_fresh=verify)
+        )
+
+    async def _run_descendant_refresh(self, fetch: DescendantFetcher, *, force_fresh: bool) -> None:
+        try:
+            result = await fetch(force_fresh)
+        except (OSError, RuntimeError, ValueError):
+            return
+        finally:
+            if self._descendant_task is asyncio.current_task():
+                self._descendant_task = None
+        if result is None:
+            return
+        counts, active_direct = result
+        self.reconcile_descendants(counts, active_direct)
+
+    def cancel_refresh(self) -> None:
+        self._verify_descendants = False
+        task, self._descendant_task = self._descendant_task, None
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            _ = task.cancel()
 
     def tick(self) -> int:
         now = self._now()
         self._state, expired, changed = self._state.tick(now)
         if changed:
             self._updated(now, invalidate_wait=expired > 0)
+        self.maybe_refresh_descendants()
         return expired
 
     def retire(self) -> tuple[BackgroundItem, ...]:
+        self.cancel_refresh()
+        self._last_descendant_refresh = None
         lost = self._state.pending_at(self._now())
         self._state = self._state.cleared()
         self._changed.set()

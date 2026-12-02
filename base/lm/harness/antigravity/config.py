@@ -70,6 +70,7 @@ class AntigravityConfig:
     # `schedule(DurationSeconds=...)` call; defaults to `UNBOUNDED_SCHEDULE_SECONDS` (24h).
     max_schedule_timer_seconds: float = UNBOUNDED_SCHEDULE_SECONDS
     subagent_silence_seconds: float = SUBAGENT_SILENCE_SECONDS
+    subagent_descendant_refresh_seconds: float = 5.0
     background_command_ttl_seconds: float = BACKGROUND_COMMAND_TTL_SECONDS
     daemon_command_ttl_seconds: float = DAEMON_COMMAND_TTL_SECONDS
     oom_score_adj: int | None = None
@@ -92,6 +93,7 @@ class AntigravityConfig:
             ("background_wait_probe_interval_seconds", self.background_wait_probe_interval_seconds),
             ("max_schedule_timer_seconds", self.max_schedule_timer_seconds),
             ("subagent_silence_seconds", self.subagent_silence_seconds),
+            ("subagent_descendant_refresh_seconds", self.subagent_descendant_refresh_seconds),
             ("background_command_ttl_seconds", self.background_command_ttl_seconds),
             ("daemon_command_ttl_seconds", self.daemon_command_ttl_seconds),
         ):

@@ -1,11 +1,26 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 
 from base.lm.harness.antigravity.transport import AgyTransport
 from base.lm.harness.session import SessionClock
 from base.log import logger
+
+
+async def fetch_descendants(
+    live_transport: Callable[[], AgyTransport | None],
+    *,
+    max_age: float,
+    force_fresh: bool,
+) -> tuple[Mapping[str, int], frozenset[str]] | None:
+    transport = live_transport()
+    if transport is None:
+        return None
+    snap = await transport.descendant_snapshot(max_age=0.0 if force_fresh else max_age)
+    if live_transport() is not transport:
+        return None
+    return snap.active_descendants, snap.active_direct
 
 
 class TimingRefresh:

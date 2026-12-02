@@ -28,11 +28,9 @@ export function MeivaWorkerRow({ worker, now, onNavigate }: {
   const subtitle = isHarness ? harnessScope : harnessName;
   const timestamp = worker.last_active_at ?? worker.started_at ?? null;
   const hasActivity =
-    !isHarness && (
-      worker.active_schedules_count > 0 ||
-      worker.active_shells_count > 0 ||
-      worker.active_workers_count > 0
-    );
+    worker.active_schedules_count > 0 ||
+    worker.active_shells_count > 0 ||
+    worker.active_workers_count > 0;
   const rowClass = cn(
     FLEX,
     MIN_W_0,

@@ -283,11 +283,11 @@ describe("InspectorPanel section layout", () => {
     const activity = screen.getByText("Activity");
     const before = (first: Node, second: Node) =>
       first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING;
-    expect(before(runLink, schedules)).toBeTruthy();
-    expect(before(schedules, shells)).toBeTruthy();
+    expect(before(runLink, shells)).toBeTruthy();
     expect(subagents.parentElement).toBe(shells.parentElement);
     expect(before(shells, subagents)).toBeTruthy();
-    expect(before(subagents, liveness)).toBeTruthy();
+    expect(before(subagents, schedules)).toBeTruthy();
+    expect(before(schedules, liveness)).toBeTruthy();
     expect(before(liveness, configOverlay)).toBeTruthy();
     expect(before(configOverlay, context)).toBeTruthy();
     expect(before(context, activity)).toBeTruthy();

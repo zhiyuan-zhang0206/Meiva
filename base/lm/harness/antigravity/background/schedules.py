@@ -150,7 +150,12 @@ class Schedules:
             )
             return replace(remaining, timers=timers)
         until = now + self.max_timer_seconds
-        item = BackgroundItem(BackgroundKind.SCHEDULE, _schedule_label(params), until=until)
+        item = BackgroundItem(
+            BackgroundKind.SCHEDULE,
+            _schedule_label(params),
+            until=until,
+            item_id=task_id or tool_use_id,
+        )
         return replace(remaining, items=(*self.items, item))
 
     def _finish_detached(
@@ -162,7 +167,11 @@ class Schedules:
         replies = (
             replace(
                 timer,
-                work=replace(timer.work, until=now + self.reply_wait_seconds),
+                work=replace(
+                    timer.work,
+                    until=now + self.reply_wait_seconds,
+                    item_id=task_id or timer.work.item_id,
+                ),
                 task_id=task_id or timer.task_id,
             )
             for timer in self.background_timers
@@ -228,7 +237,10 @@ class Schedules:
         self, timer: ActiveTimer, params: Mapping[str, object], *, due: float
     ) -> _DetachedTimer:
         work = BackgroundItem(
-            BackgroundKind.SCHEDULE, _schedule_label(params), until=due + self.reply_wait_seconds
+            BackgroundKind.SCHEDULE,
+            _schedule_label(params),
+            until=due + self.reply_wait_seconds,
+            item_id=timer.task_id or timer.tool_use_id,
         )
         prompt = next((value for key, value in params.items() if key.lower() == "prompt"), None)
         return _DetachedTimer(

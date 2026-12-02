@@ -323,6 +323,7 @@ def _seed_harness_background_fixture(
                         "Codebase Researcher",
                         item_id="conv-abc",
                         started_at=now - 15,
+                        active_workers_count=2,
                     ),
                     BackgroundItem(
                         BackgroundKind.SCHEDULE,
@@ -401,7 +402,8 @@ def _assert_merged_shells_and_workers(live: AgentInspectLive, hidden_child: int)
         by_source["harness"].label,
         by_source["harness"].harness,
         by_source["harness"].status,
-    ) == (None, "conv-abc", "Codebase Researcher", Harness.ANTIGRAVITY, "running")
+        by_source["harness"].active_workers_count,
+    ) == (None, "conv-abc", "Codebase Researcher", Harness.ANTIGRAVITY, "running", 2)
     assert by_source["harness"].started_at is not None
 
 

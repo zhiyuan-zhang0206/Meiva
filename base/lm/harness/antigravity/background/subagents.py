@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -29,6 +29,8 @@ class TrackedSubagent:
     label: str
     active: bool
     until: float
+    active_workers_count: int = 0
+    awaiting_descendants: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,18 +100,91 @@ class BackgroundSubagents:
             call.params, content, now=now, child_label=child_label
         )
 
-    def observe_notice(self, sender: str) -> BackgroundSubagents:
+    def observe_notice(self, sender: str, *, now: float | None = None) -> BackgroundSubagents:
         existing = self._by_id(sender)
         if existing is None or not existing.active:
             return self
-        return self._upsert(replace(existing, active=False, until=0.0))
+        if existing.active_workers_count > 0:
+            until = (
+                max(existing.until, now + self.silence_seconds)
+                if now is not None
+                else existing.until
+            )
+            updated = replace(existing, active=True, until=until, awaiting_descendants=True)
+            return self if updated == existing else self._upsert(updated)
+        return self._upsert(replace(existing, active=False, until=0.0, awaiting_descendants=False))
+
+    def reconcile_descendants(
+        self,
+        counts: Mapping[str, int],
+        active_direct: Collection[str] = (),
+        *,
+        now: float,
+    ) -> BackgroundSubagents:
+        if not self.entries:
+            return self
+        updated: list[TrackedSubagent] = []
+        for entry in self.entries:
+            cid = entry.conversation_id
+            desc_count = max(0, counts.get(cid, 0))
+            if desc_count > 0:
+                if not entry.active:
+                    updated.append(
+                        replace(
+                            entry,
+                            active=True,
+                            until=now + self.silence_seconds,
+                            active_workers_count=desc_count,
+                            awaiting_descendants=True,
+                        )
+                    )
+                elif (
+                    entry.active_workers_count != desc_count
+                    or entry.until <= now + self.silence_seconds / 2
+                ):
+                    updated.append(
+                        replace(
+                            entry,
+                            until=max(entry.until, now + self.silence_seconds),
+                            active_workers_count=desc_count,
+                        )
+                    )
+                else:
+                    updated.append(entry)
+            elif entry.awaiting_descendants and cid not in active_direct:
+                updated.append(
+                    replace(
+                        entry,
+                        active=False,
+                        until=0.0,
+                        active_workers_count=0,
+                        awaiting_descendants=False,
+                    )
+                )
+            elif entry.active_workers_count != 0:
+                updated.append(replace(entry, active_workers_count=0))
+            else:
+                updated.append(entry)
+        ordered = tuple(updated)
+        return self if ordered == self.entries else replace(self, entries=ordered)
+
+    def has_active(self, now: float) -> bool:
+        return any(entry.active and entry.until > now for entry in self.entries)
 
     def prune(self, now: float) -> BackgroundSubagents:
         changed = False
         updated: list[TrackedSubagent] = []
         for entry in self.entries:
             if entry.active and entry.until <= now:
-                updated.append(replace(entry, active=False, until=0.0))
+                updated.append(
+                    replace(
+                        entry,
+                        active=False,
+                        until=0.0,
+                        active_workers_count=0,
+                        awaiting_descendants=False,
+                    )
+                )
                 changed = True
             else:
                 updated.append(entry)
@@ -117,7 +192,13 @@ class BackgroundSubagents:
 
     def pending_at(self, now: float) -> tuple[BackgroundItem, ...]:
         return tuple(
-            BackgroundItem(BackgroundKind.AGENT, entry.label, until=entry.until)
+            BackgroundItem(
+                BackgroundKind.AGENT,
+                entry.label,
+                until=entry.until,
+                item_id=entry.conversation_id,
+                active_workers_count=entry.active_workers_count,
+            )
             for entry in self.entries
             if entry.active and entry.until > now
         )
@@ -167,7 +248,14 @@ class BackgroundSubagents:
             return self
         existing = self._by_id(recipient)
         if existing is not None:
-            return self._upsert(replace(existing, active=True, until=now + self.silence_seconds))
+            return self._upsert(
+                replace(
+                    existing,
+                    active=True,
+                    until=now + self.silence_seconds,
+                    awaiting_descendants=False,
+                )
+            )
         role = child_label(recipient) if child_label is not None else None
         return self._upsert(
             TrackedSubagent(
@@ -240,19 +328,21 @@ class BackgroundSubagents:
             isinstance(state_val, str) and state_val.strip().lower() in _ACTIVE_SUBAGENT_STATES
         )
         existing = existing_map.get(cid)
-        role = _first_nonempty_str(raw, ("role", "type", "typeName")) or (
-            child_label(cid) if child_label is not None else None
-        )
-        label = (
-            _format_subagent_label(role, cid)
-            if role
-            else (existing.label if existing is not None else _format_subagent_label(None, cid))
+        label = _resolve_list_label(raw, cid, existing, child_label)
+        desc_count = existing.active_workers_count if existing is not None else 0
+        effective_active = is_active or desc_count > 0
+        awaiting = (
+            False
+            if is_active
+            else (existing.awaiting_descendants if existing is not None else False)
         )
         return TrackedSubagent(
             conversation_id=cid,
             label=label,
-            active=is_active,
-            until=now + self.silence_seconds if is_active else 0.0,
+            active=effective_active,
+            until=now + self.silence_seconds if effective_active else 0.0,
+            active_workers_count=desc_count,
+            awaiting_descendants=awaiting,
         )
 
     def _by_id(self, conversation_id: str) -> TrackedSubagent | None:
@@ -298,6 +388,20 @@ def _parse_spawn_result(content: str) -> Child | None:
     except ValueError:
         return None
     return parse_child(raw)
+
+
+def _resolve_list_label(
+    raw: Mapping[str, object],
+    cid: str,
+    existing: TrackedSubagent | None,
+    child_label: Callable[[str], str | None] | None,
+) -> str:
+    role = _first_nonempty_str(raw, ("role", "type", "typeName")) or (
+        child_label(cid) if child_label is not None else None
+    )
+    if role:
+        return _format_subagent_label(role, cid)
+    return existing.label if existing is not None else _format_subagent_label(None, cid)
 
 
 def _format_subagent_label(role: str | None, conversation_id: str) -> str:

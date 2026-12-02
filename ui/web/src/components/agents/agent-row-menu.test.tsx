@@ -85,27 +85,31 @@ it("keeps time off the row even when an older client saved a time display mode",
   expect(getByRole("button", { name: "#1 · Draft review" }).textContent).toBe("#1 · Draft review");
 });
 
-it("places activity counts in icon badges and opens the matching section", () => {
+it("places activity counts in icon badges in shells → subagents → schedules order and opens the matching section", () => {
   const inspect = vi.fn();
   render(
     <AgentRow
       {...baseProps}
-      agent={ag(1, { active_schedules_count: 3, active_shells_count: 0, active_workers_count: 12 })}
+      agent={ag(1, { active_schedules_count: 3, active_shells_count: 1, active_workers_count: 12 })}
       depth={0}
       ancestorsIsLast={[]}
       onInspect={inspect}
     />,
   );
 
-  const schedule = screen.getByRole("button", { name: "3 active schedules" });
+  const shells = screen.getByRole("button", { name: "1 running shell" });
   const workers = screen.getByRole("button", { name: "12 active sub-agents" });
-  expect(schedule.querySelector("svg.lucide-clock")).toBeTruthy();
+  const schedule = screen.getByRole("button", { name: "3 active schedules" });
+  expect(shells.querySelector("svg.lucide-square-terminal")).toBeTruthy();
   expect(workers.querySelector("svg.lucide-bot")).toBeTruthy();
+  expect(schedule.querySelector("svg.lucide-clock")).toBeTruthy();
   expect(workers.querySelector("span[aria-hidden=true]")?.textContent).toBe("12");
-  expect(screen.queryByRole("button", { name: /running shell/ })).toBeNull();
-  fireEvent.click(schedule);
+  expect(shells.compareDocumentPosition(workers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(workers.compareDocumentPosition(schedule) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(shells);
   fireEvent.click(workers);
-  expect(inspect.mock.calls).toEqual([["schedules"], ["subagents"]]);
+  fireEvent.click(schedule);
+  expect(inspect.mock.calls).toEqual([["shells"], ["subagents"], ["schedules"]]);
 });
 
 describe("AgentRow response indicators", () => {

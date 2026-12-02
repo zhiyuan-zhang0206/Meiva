@@ -28,7 +28,7 @@ from base.lm.harness.antigravity.mapping import (
 from base.lm.harness.antigravity.reconciliation.opening import AgyOpening, SessionCleanup
 from base.lm.harness.antigravity.reconciliation.queue_files import agy_home, reconcile_acp_inputs
 from base.lm.harness.antigravity.subagent_files import SubagentReader
-from base.lm.harness.antigravity.timing_refresh import TimingRefresh
+from base.lm.harness.antigravity.timing_refresh import TimingRefresh, fetch_descendants
 from base.lm.harness.antigravity.transcript.input_store import drop_input, log_prompt, settle_inputs
 from base.lm.harness.antigravity.transcript.snapshot import PrefixReader, TranscriptSnapshot
 from base.lm.harness.antigravity.transport import AgyTransport, TransportClosedError
@@ -130,6 +130,13 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             persist=self._persist_background,
             invalidate_wait=self._invalidate_background_wait,
             child_label=lambda cid: self._subagents.child_label(self._session_id, cid),
+            spawn=self._spawn,
+            fetch_descendants=lambda fresh: fetch_descendants(
+                self._live_transport,
+                max_age=config.subagent_descendant_refresh_seconds,
+                force_fresh=fresh,
+            ),
+            descendant_refresh_interval=config.subagent_descendant_refresh_seconds,
         )
         self._timing_refresh = TimingRefresh(
             clock, self._spawn, agent_id=self.agent_id, interval=timing_refresh_interval
@@ -195,6 +202,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
 
     async def _close(self, reason: str) -> None:
         self._timing_refresh.cancel()
+        self._background.cancel_refresh()
         if self._prompt_turn is not None:
             self._prompt_turn.finished.set()
         if (ticket := self._active) is not None:
@@ -732,6 +740,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             self._emit_parent_tool,
             limit=self.config.max_buffered_events,
             on_command=self._background.observe_launched_command,
+            on_command_done=self._background.observe_completed_command,
         )
         for row_index, notice in resolved:
             self._background.on_wakeup(turn.ticket.turn_id)

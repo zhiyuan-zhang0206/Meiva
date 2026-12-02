@@ -175,7 +175,7 @@ it("lists active sub-agents without status dots and summarizes why each is activ
 
   expect(Array.from(document.querySelectorAll("[data-inspector-section]"), (el) =>
     el.getAttribute("data-inspector-section"),
-  )).toEqual(["schedules", "shells", "subagents"]);
+  )).toEqual(["shells", "subagents", "schedules"]);
   expect(getBackgroundTask).not.toHaveBeenCalled();
 });
 
@@ -247,6 +247,19 @@ it("renders read-only harness background work alongside platform items across al
           last_active_at: new Date(Date.now() - 30_000).toISOString(),
           active_shells_count: 0,
           active_schedules_count: 0,
+          active_workers_count: 2,
+        },
+        {
+          id: null,
+          external_id: "conv-leaf",
+          source: "harness",
+          label: "Leaf Worker",
+          status: "running",
+          harness: "antigravity",
+          started_at: new Date(Date.now() - 10_000).toISOString(),
+          last_active_at: new Date(Date.now() - 10_000).toISOString(),
+          active_shells_count: 0,
+          active_schedules_count: 0,
           active_workers_count: 0,
         },
       ],
@@ -266,14 +279,21 @@ it("renders read-only harness background work alongside platform items across al
   expect(within(shellsRegion).getByText("Shell · Antigravity")).toBeTruthy();
 
   const workersRegion = screen.getByRole("region", { name: "Sub-Agents" });
-  expect(within(workersRegion).getByText("2")).toBeTruthy();
-  expect(within(workersRegion).getAllByRole("listitem")).toHaveLength(2);
+  expect(within(workersRegion).getByText("3")).toBeTruthy();
+  expect(within(workersRegion).getAllByRole("listitem")).toHaveLength(3);
   expect(within(workersRegion).getAllByRole("link").map((link) => link.getAttribute("href")))
     .toEqual(["/?agent_id=25"]);
   const harnessWorkerTitle = within(workersRegion).getByText("Codebase Researcher");
   expect(harnessWorkerTitle.className).toContain("agent-title-working");
   expect(harnessWorkerTitle.closest("a")).toBeNull();
-  expect(within(workersRegion).getByText("Antigravity session")).toBeTruthy();
+  const harnessWorkerRow = harnessWorkerTitle.closest("li")!;
+  const grandchildrenBadge = within(harnessWorkerRow).getByTitle("2 active sub-agents");
+  expect(grandchildrenBadge.querySelector("svg.lucide-bot")).toBeTruthy();
+  expect(within(grandchildrenBadge).getByText("2")).toBeTruthy();
+  expect(harnessWorkerRow.querySelectorAll("button")).toHaveLength(0);
+  const leafWorkerRow = within(workersRegion).getByText("Leaf Worker").closest("li")!;
+  expect(leafWorkerRow.querySelectorAll("svg")).toHaveLength(0);
+  expect(within(workersRegion).getAllByText("Antigravity session")).toHaveLength(2);
 
   const schedulesRegion = screen.getByRole("region", { name: "Schedules" });
   expect(within(schedulesRegion).getByText("2")).toBeTruthy();

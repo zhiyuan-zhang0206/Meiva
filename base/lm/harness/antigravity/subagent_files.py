@@ -7,7 +7,10 @@ from pathlib import Path
 
 from base.host.boundary.untyped import object_of
 from base.host.env.harness_binaries import resolve_user_home
-from base.lm.harness.antigravity.background import parent_background_commands
+from base.lm.harness.antigravity.background import (
+    parent_background_commands,
+    parent_completed_commands,
+)
 from base.lm.harness.antigravity.foreground import PromptTurn
 from base.lm.harness.antigravity.mapping import (
     BackgroundNotice,
@@ -75,9 +78,12 @@ class SubagentReader:
         *,
         limit: int,
         on_command: Callable[[str, Mapping[str, object], str], None] | None = None,
+        on_command_done: Callable[[str], None] | None = None,
     ) -> tuple[tuple[int, BackgroundNotice], ...]:
         if rows is not None:
-            self._observe_parent_rows(turn, rows[turn.transcript_offset :], emit, on_command)
+            self._observe_parent_rows(
+                turn, rows[turn.transcript_offset :], emit, on_command, on_command_done
+            )
         pending = turn.pending_parent_notices
         if session_id is None or not pending:
             return ()
@@ -105,6 +111,7 @@ class SubagentReader:
         parent_rows: Sequence[dict[str, object]],
         emit: Callable[[BridgeEvent], None],
         on_command: Callable[[str, Mapping[str, object], str], None] | None = None,
+        on_command_done: Callable[[str], None] | None = None,
     ) -> None:
         start = turn.parent_rows_seen
         turn.parent_rows_seen = max(start, len(parent_rows))
@@ -113,11 +120,7 @@ class SubagentReader:
                 turn.announced_spawns.add(call.tool_use_id)
                 emit(call)
                 emit(result)
-        if on_command is not None:
-            for task_id, args, content in parent_background_commands(parent_rows):
-                if task_id not in turn.announced_commands:
-                    turn.announced_commands.add(task_id)
-                    on_command(task_id, args, content)
+        self._observe_parent_commands(turn, parent_rows, on_command, on_command_done)
         unfinished = turn.unfinished_parent_notices
         for index in (*sorted(unfinished), *range(start, len(parent_rows))):
             if index >= len(parent_rows):
@@ -129,6 +132,24 @@ class SubagentReader:
             unfinished.discard(index)
             if (notice := BackgroundNotice.from_record(row, index)) is not None:
                 turn.pending_parent_notices[index] = notice
+
+    def _observe_parent_commands(
+        self,
+        turn: PromptTurn,
+        parent_rows: Sequence[dict[str, object]],
+        on_command: Callable[[str, Mapping[str, object], str], None] | None,
+        on_command_done: Callable[[str], None] | None,
+    ) -> None:
+        if on_command is not None:
+            for task_id, args, content in parent_background_commands(parent_rows):
+                if task_id not in turn.announced_commands:
+                    turn.announced_commands.add(task_id)
+                    on_command(task_id, args, content)
+        if on_command_done is not None and turn.announced_commands:
+            for task_id in parent_completed_commands(parent_rows, turn.announced_commands):
+                if task_id not in turn.completed_commands:
+                    turn.completed_commands.add(task_id)
+                    on_command_done(task_id)
 
     def has_children(self, conversation_id: str | None) -> bool:
         return conversation_id is not None and bool(self._children(conversation_id))
