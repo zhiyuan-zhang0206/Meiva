@@ -7,7 +7,10 @@ import { ScriptedAuth } from "./tests/scripted-auth";
 
 const UNION_DEBOUNCE_MS_FOR_TEST = 250;
 
-function tab(network: FakeNetwork, options: { merged?: SseChannel[]; solo?: boolean; timeline?: boolean } = {}) {
+function tab(
+  network: FakeNetwork,
+  options: { merged?: SseChannel[]; solo?: boolean; timeline?: boolean; visible?: boolean } = {},
+) {
   const fake = new FakeTab({
     network,
     capability: options.solo ? "legacy" : "shared",
@@ -29,14 +32,17 @@ function tab(network: FakeNetwork, options: { merged?: SseChannel[]; solo?: bool
       merged: new Set(options.merged ?? []),
       solo: options.solo ?? false,
       timeline: options.timeline ?? false,
+      visible: options.visible ?? false,
     },
   );
   const listen = (ch: "system" | "systemAll", activeId: number | null = null) => {
     const onFrame = vi.fn<(raw: string) => void>();
     const onState = vi.fn<(state: "open" | "reconnecting" | "closed") => void>();
     const onGap = vi.fn<(dropped: number) => void>();
-    const unsubscribe = transport.subscribe(ch, { onFrame, onState, onGap } satisfies SseListener, activeId);
-    return { onFrame, onState, onGap, unsubscribe };
+    const listener: SseListener = { onFrame, onState, onGap };
+    const unsubscribe = transport.subscribe(ch, listener, activeId);
+    const setInterest = (nextId: number | null) => transport.setInterest(listener, nextId);
+    return { onFrame, onState, onGap, setInterest, unsubscribe };
   };
   return { transport, fake, auth, invalidations, sources: fake.sources, document: fake.page, listen };
 }
@@ -333,6 +339,53 @@ describe("profile SSE transport", () => {
     expect(leader.sources[0].readyState).toBe(READY.CLOSED);
     expect(empty.onState).toHaveBeenLastCalledWith("closed");
     leader.transport.dispose();
+    await settle();
+  });
+
+  it("visible=true&timeline=2 stays connected across visible agent switches and pins hidden agents only", async () => {
+    const network = new FakeNetwork();
+    const leader = tab(network, { merged: ["systemAll"], timeline: true, visible: true });
+    const follower = tab(network, { merged: ["systemAll"], timeline: true, visible: true });
+
+    const leaderSub = leader.listen("systemAll", null);
+    const followerSub = follower.listen("systemAll", null);
+    await settle();
+
+    expect(leader.sources).toHaveLength(1);
+    const initial = new URL(leader.sources[0].url);
+    expect(initial.pathname).toBe("/api/stream");
+    expect(initial.searchParams.get("channels")).toBe("all");
+    expect(initial.searchParams.get("visible")).toBe("true");
+    expect(initial.searchParams.get("timeline")).toBe("2");
+    expect(initial.searchParams.has("agents")).toBe(false);
+    leader.sources[0].open();
+
+    leaderSub.setInterest(null);
+    followerSub.setInterest(null);
+    await vi.advanceTimersByTimeAsync(UNION_DEBOUNCE_MS_FOR_TEST * 4);
+    expect(leader.sources).toHaveLength(1);
+    expect(leader.sources[0].readyState).toBe(READY.OPEN);
+
+    followerSub.setInterest(99);
+    await vi.advanceTimersByTimeAsync(UNION_DEBOUNCE_MS_FOR_TEST);
+    expect(leader.sources).toHaveLength(2);
+    const pinned = new URL(leader.sources[1].url);
+    expect(pinned.searchParams.get("visible")).toBe("true");
+    expect(pinned.searchParams.get("agents")).toBe("99");
+    expect(pinned.searchParams.get("timeline")).toBe("2");
+    expect(leader.sources[0].readyState).toBe(READY.CLOSED);
+    leader.sources[1].open();
+
+    followerSub.setInterest(null);
+    await vi.advanceTimersByTimeAsync(UNION_DEBOUNCE_MS_FOR_TEST);
+    expect(leader.sources).toHaveLength(3);
+    const unpinned = new URL(leader.sources[2].url);
+    expect(unpinned.searchParams.get("visible")).toBe("true");
+    expect(unpinned.searchParams.has("agents")).toBe(false);
+    expect(unpinned.searchParams.get("timeline")).toBe("2");
+
+    leader.transport.dispose();
+    follower.transport.dispose();
     await settle();
   });
 });

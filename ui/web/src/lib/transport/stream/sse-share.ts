@@ -58,7 +58,8 @@ function isShareMessage(raw: unknown): raw is Message {
 }
 
 export interface SseShareConfig {
-  timeline?: boolean;
+  readonly timeline?: boolean;
+  readonly visible?: boolean;
   readonly base: string;
   readonly merged: ReadonlySet<SseChannel>;
   readonly solo: boolean;
@@ -144,6 +145,13 @@ export class ProfileSseTransport {
       if (this.participating) this.announceInterest();
       this.syncParticipation();
     };
+  }
+
+  setInterest(listener: SseListener, activeId: number | null): void {
+    if (!this.listeners.systemAll.has(listener)) return;
+    if (this.detailInterests.get(listener) === activeId) return;
+    this.detailInterests.set(listener, activeId);
+    if (this.participating) this.announceInterest();
   }
 
   isLeader(): boolean { return this.leader; }
@@ -331,7 +339,7 @@ export class ProfileSseTransport {
     this.post({ type: "ping", leaderId: this.tabId });
     // meiva:note
     // A promoted leader may still hold the previous leader's cached open state.
-    this.publishState("systemAll", this.localActiveId() === null ? "closed" : "reconnecting");
+    this.publishState("systemAll", !this.config.visible && this.localActiveId() === null ? "closed" : "reconnecting");
     this.pingTimer = this.timers.setInterval(() => {
       this.post({ type: "ping", leaderId: this.tabId });
       this.announceInterest();
@@ -354,11 +362,21 @@ export class ProfileSseTransport {
         this.timers.clearTimeout(this.unionTimer);
         this.unionTimer = null;
       }
-      if (initialUnion !== "") {
+      if (this.config.visible || initialUnion !== "") {
         this.openSource("merged", this.mergedUrl(initialUnion));
       } else {
         this.publishSlotState("merged", "closed");
       }
+      return;
+    }
+    if (this.config.visible) {
+      const initialUnion = detailUnion(this.interests.values());
+      this.detailUnion = initialUnion;
+      if (this.unionTimer !== null) {
+        this.timers.clearTimeout(this.unionTimer);
+        this.unionTimer = null;
+      }
+      this.openSource("merged", this.mergedUrl(initialUnion));
       return;
     }
     this.openSource("merged", this.mergedUrl(this.detailUnion));
@@ -369,7 +387,10 @@ export class ProfileSseTransport {
   }
 
   private mergedUrl(union: string): string {
-    return mergedStreamUrl(this.config.base, this.config.merged, union, this.config.timeline);
+    return mergedStreamUrl(this.config.base, this.config.merged, union, {
+      timeline: this.config.timeline,
+      visible: this.config.visible,
+    });
   }
 
   private stopLeader(): void {
@@ -401,7 +422,7 @@ export class ProfileSseTransport {
 
   private applyUnion(union: string): void {
     if (this.config.merged.has("systemAll")) {
-      if (!this.config.merged.has("system") && union === "") {
+      if (!this.config.merged.has("system") && !this.config.visible && union === "") {
         this.closeSource("merged");
         this.publishSlotState("merged", "closed");
         return;

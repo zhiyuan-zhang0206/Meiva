@@ -31,6 +31,27 @@ describe("merged stream url", () => {
   it("orders merged channels system, systemAll regardless of insertion order", () => {
     expect(mergedChannels(new Set(["systemAll", "system"] as const))).toEqual(["system", "systemAll"]);
   });
+
+  it("builds visible=true&timeline=2 without agents when no hidden agents are pinned", () => {
+    const url = new URL(
+      mergedStreamUrl("https://gw", new Set(["systemAll"] as const), "", { timeline: true, visible: true }),
+    );
+    expect(url.pathname).toBe("/api/stream");
+    expect(url.searchParams.get("channels")).toBe("all");
+    expect(url.searchParams.get("visible")).toBe("true");
+    expect(url.searchParams.get("timeline")).toBe("2");
+    expect(url.searchParams.has("agents")).toBe(false);
+  });
+
+  it("appends agents=<hidden_ids> alongside visible=true&timeline=2 only when hidden agents are pinned", () => {
+    const url = new URL(
+      mergedStreamUrl("https://gw", new Set(["systemAll"] as const), "19,42", { timeline: true, visible: true }),
+    );
+    expect(url.searchParams.get("channels")).toBe("all");
+    expect(url.searchParams.get("visible")).toBe("true");
+    expect(url.searchParams.get("agents")).toBe("19,42");
+    expect(url.searchParams.get("timeline")).toBe("2");
+  });
 });
 
 describe("detail interest union", () => {

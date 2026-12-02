@@ -10,10 +10,28 @@ export function mergedChannels(merged: ReadonlySet<SseChannel>): readonly SseCha
   return MERGED_ORDER.filter((ch) => merged.has(ch));
 }
 
-export function mergedStreamUrl(base: string, merged: ReadonlySet<SseChannel>, union: string, timeline = false): string {
+export interface MergedStreamOptions {
+  readonly timeline?: boolean;
+  readonly visible?: boolean;
+}
+
+export function mergedStreamUrl(
+  base: string,
+  merged: ReadonlySet<SseChannel>,
+  union: string,
+  options: boolean | MergedStreamOptions = false,
+): string {
+  const { timeline = false, visible = false } =
+    typeof options === "boolean" ? { timeline: options, visible: false } : options;
   const channels = mergedChannels(merged).map((ch) => WIRE_CHANNEL[ch]).join(",");
-  const agents = merged.has("systemAll") ? `&agents=${union === "" ? "0" : union}` : "";
-  return `${base}/api/stream?channels=${channels}${agents}${timeline ? "&timeline=2" : ""}`;
+  const includeVisible = visible && merged.has("systemAll");
+  const visibleParam = includeVisible ? "&visible=true" : "";
+  const agents = merged.has("systemAll")
+    ? includeVisible
+      ? (union === "" ? "" : `&agents=${union}`)
+      : `&agents=${union === "" ? "0" : union}`
+    : "";
+  return `${base}/api/stream?channels=${channels}${visibleParam}${agents}${timeline ? "&timeline=2" : ""}`;
 }
 
 export function detailUnion(interests: Iterable<{ activeId: number | null }>): string {
