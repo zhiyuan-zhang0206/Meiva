@@ -2235,6 +2235,17 @@ export interface components {
             status_url: string;
             quote?: components["schemas"]["Quote"] | null;
         };
+        ActiveDraftBlock: {
+            turn_id: string;
+            block_id?: string | null;
+            kind: "input" | "reply" | "reasoning" | "tool_call" | "tool_result";
+            delta_seq: string;
+            text: string;
+            done: boolean;
+            source?: string | null;
+            inbound_id?: number | null;
+            is_error?: boolean | null;
+        };
         AgentAvailability: {
             reason: components["schemas"]["AvailabilityReason"];
             observed_at: string;
@@ -3916,6 +3927,7 @@ export interface components {
             reset_window: boolean;
             quote_eligible: string[];
             items: components["schemas"]["RuntimeEventV2"][];
+            active_drafts?: components["schemas"]["ActiveDraftBlock"][];
         };
         TimelineResponse: {
             items: components["schemas"]["TimelineItem"][];

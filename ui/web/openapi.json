@@ -8006,6 +8006,94 @@
         "title": "Acceptance",
         "description": "Historical source acceptance; not copy readiness or agent execution."
       },
+      "ActiveDraftBlock": {
+        "properties": {
+          "turn_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Turn Id"
+          },
+          "block_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "input",
+              "reply",
+              "reasoning",
+              "tool_call",
+              "tool_result"
+            ],
+            "title": "Kind"
+          },
+          "delta_seq": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "Delta Seq"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "done": {
+            "type": "boolean",
+            "title": "Done",
+            "default": false
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "inbound_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inbound Id"
+          },
+          "is_error": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "turn_id",
+          "kind",
+          "delta_seq",
+          "text"
+        ],
+        "title": "ActiveDraftBlock"
+      },
       "AgentAvailability": {
         "properties": {
           "reason": {
@@ -19304,6 +19392,13 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "active_drafts": {
+            "items": {
+              "$ref": "#/components/schemas/ActiveDraftBlock"
+            },
+            "type": "array",
+            "title": "Active Drafts"
           }
         },
         "type": "object",

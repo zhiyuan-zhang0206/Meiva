@@ -655,6 +655,8 @@ class AgentHost:
                 self._policy.user_delivery_mode,
                 event_publisher.emit,
                 self._publish_timeline_head,
+                bus=self._bus,
+                clock=self._policy.clock_factory(),
             )
             if runtime.harness is not Harness.MEIVA
             else None
@@ -701,11 +703,9 @@ class AgentHost:
         if runtime.harness is Harness.MEIVA:
 
             async def invoke_native(aid: int, context: MeivaContext) -> TurnOutcome:
-                completed, retained = await self._run_native(
-                    aid, context, runtime.last_reconstruction
-                )
+                res, retained = await self._run_native(aid, context, runtime.last_reconstruction)
                 runtime.last_reconstruction = retained
-                return completed
+                return res
 
             outcome = await drive_context(agent_id, ctx, invoke_native)
         else:
@@ -724,7 +724,7 @@ class AgentHost:
             )
         await self._record_recovery.recover(incarnation)
         if external_drafts is not None:
-            await external_drafts.finish()
+            await external_drafts.finish(force=True)
         return outcome
 
     async def _get_native_factory(self) -> NativeSessionFactory:

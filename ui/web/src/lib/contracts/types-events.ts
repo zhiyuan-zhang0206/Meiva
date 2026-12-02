@@ -224,7 +224,7 @@ export interface TimelineHeadEvent extends BaseEvent {
   readonly freshness: "fresh" | "stale";
 }
 
-export type TimelineDraftKind = "reply" | "reasoning" | "tool_call" | "tool_result";
+export type TimelineDraftKind = "input" | "reply" | "reasoning" | "tool_call" | "tool_result";
 
 export interface TimelineDraftEvent extends BaseEvent {
   readonly role: "timeline_draft";
@@ -234,8 +234,12 @@ export interface TimelineDraftEvent extends BaseEvent {
   readonly block_id: string | null;
   readonly kind: TimelineDraftKind;
   readonly delta_seq: string;
-  readonly op: "append" | "clear";
+  readonly op: "append" | "clear" | "replace";
   readonly text: string;
+  readonly done?: boolean | null;
+  readonly source?: string | null;
+  readonly inbound_id?: number | null;
+  readonly is_error?: boolean | null;
 }
 
 export type TimelineSignal = TimelineHeadEvent | TimelineDraftEvent;

@@ -17,6 +17,7 @@ from base.agents.messages.reply_intent import parse_reply_visibility
 from base.lm.harness import (
     AssistantText,
     BridgeEvent,
+    ContextCompacted,
     HarnessInput,
     HarnessTurnStalledError,
     ImageBlock,
@@ -449,6 +450,8 @@ class TurnProtocol:
                 pass
             case TurnStarted(origin=TurnOrigin.HARNESS, record_start=int()):
                 pass
+            case TurnStarted() | InputInContext() | TurnCompleted() | ContextCompacted():
+                return True
             case _:
                 return False
         self.has_activity = True

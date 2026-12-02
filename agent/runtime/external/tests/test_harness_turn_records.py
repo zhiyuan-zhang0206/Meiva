@@ -45,9 +45,11 @@ from base.host.env.agent_slices import AgentSlices
 from base.lm.harness import (
     AssistantText,
     BridgeEvent,
+    ContextCompacted,
     FileSessionRegistry,
     HarnessInput,
     HarnessTurn,
+    InputInContext,
     ToolResult,
     ToolUse,
     TurnCompleted,
@@ -439,6 +441,35 @@ def test_a_human_input_during_a_non_human_run_makes_its_final_reply_correctable(
 def test_modes_without_a_visibility_prefix_never_correct() -> None:
     protocol = TurnProtocol(non_human_wake=False, explicit_visibility=False)
     assert _verdict(protocol, (_text("The answer."),)) is False
+
+
+def test_turn_protocol_forwards_lifecycle_events_without_marking_activity() -> None:
+    protocol = TurnProtocol(non_human_wake=False, explicit_visibility=False)
+    events = (
+        TurnStarted("t1", TurnOrigin.INPUT, ("k1",), 1),
+        InputInContext("k1", "t1", 1),
+        ContextCompacted("t1"),
+        TurnCompleted(
+            turn_id="t1",
+            session_id="s1",
+            text="",
+            subtype="success",
+            is_error=False,
+            interrupted=False,
+            stop_reason="end_turn",
+            num_turns=1,
+            duration_ms=10,
+            usage=Usage(),
+            cost_usd=None,
+            cumulative_cost_usd=None,
+            permission_denials=(),
+            generation=1,
+        ),
+    )
+    for event in events:
+        assert protocol.observe(event) is True
+    assert protocol.has_activity is False
+    assert protocol.has_delivered_output is False
 
 
 @pytest.mark.parametrize("parent_denied", [False, True])

@@ -2,7 +2,8 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 
-import type { RuntimeTimelinePage, SystemEvent, TimelineDraftEvent, TimelineDraftKind, TimelineSignal } from "../../../contracts/types";
+import { withoutTimelineDuplicates } from "../../../agents/use-pending-messages";
+import type { PendingInbound, RuntimeTimelinePage, SystemEvent, TimelineDraftEvent, TimelineDraftKind, TimelineSignal } from "../../../contracts/types";
 import { apiWrapper, gatewayRig, realNetwork, startGateway } from "../../../transport/tests/api/api-provider";
 import { WallClockProvider } from "../../../transport/transport-context";
 import { AgentEventStreamContext, type EventStreamContextValue } from "../../../transport/useEventStream";
@@ -98,7 +99,9 @@ function page(overrides: Partial<RuntimeTimelinePage> = {}): RuntimeTimelinePage
 function draft(
   seq: string,
   text: string,
-  overrides: Partial<Pick<TimelineDraftEvent, "block_id" | "kind" | "op">> = {},
+  overrides: Partial<
+    Pick<TimelineDraftEvent, "block_id" | "kind" | "op" | "done" | "source" | "inbound_id" | "is_error">
+  > = {},
 ): TimelineDraftEvent {
   return {
     role: "timeline_draft", agent_id: 42, epoch: 0, context_id: "context",
@@ -392,6 +395,144 @@ describe("RuntimeTimelineStore", () => {
       { item_id: "key-note", kind: "system_marker", payload: "Agent #42", source: "agent_id", show_timestamp: false },
       { item_id: "key-gap", kind: "system_marker", payload: "status:Content is no longer available." },
     ]);
+  });
+
+  it("renders input drafts with inbound_id dedup, 40-step interleaved tool execution, and clean post-turn retirement", () => {
+    const store = new RuntimeTimelineStore(42);
+    store.acceptPage(page(), "tail", 1_000);
+
+    store.draft(
+      draft("1", "Run the full audit", {
+        block_id: "live_input_501",
+        kind: "input",
+        op: "replace",
+        done: true,
+        source: "user",
+        inbound_id: 501,
+      }),
+      1_050,
+    );
+    const pending: PendingInbound[] = [
+      { id: 501, source: "user", sender: "user", content: "Run the full audit", images: null, created_at: "2026-12-03T00:00:00Z" },
+      { id: 502, source: "user", sender: "user", content: "Still queued", images: null, created_at: "2026-12-03T00:00:01Z" },
+    ];
+    expect(withoutTimelineDuplicates(pending, store.items()).map((p) => p.id)).toEqual([502]);
+
+    for (let step = 1; step <= 40; step += 1) {
+      const t0 = 2_000 + step * 100;
+      store.draft(draft("1", `Thought ${step}`, { block_id: `live_${step}`, kind: "reasoning" }), t0);
+      store.draft(draft("2", "", { block_id: `live_${step}`, kind: "reasoning", done: true }), t0 + 10);
+      store.draft(
+        draft("1", `cmd-${step}`, {
+          block_id: `tool-${step}`,
+          kind: "tool_call",
+          op: "replace",
+          done: true,
+          source: "run_command",
+        }),
+        t0 + 20,
+      );
+      store.draft(
+        draft("1", "", { block_id: `tool-${step}`, kind: "tool_result", op: "append", done: false }),
+        t0 + 25,
+      );
+      expect(store.items().at(-1)).toMatchObject({ kind: "code_output", execPending: true });
+      store.draft(
+        draft("2", `out-${step}`, {
+          block_id: `tool-${step}`,
+          kind: "tool_result",
+          op: "replace",
+          done: true,
+          is_error: false,
+        }),
+        t0 + 60,
+      );
+      const completedOut = store.items().at(-1);
+      expect(completedOut?.kind).toBe("code_output");
+      expect(completedOut?.execPending).toBeUndefined();
+      expect(completedOut?.execElapsedMs).toBe(35);
+    }
+
+    store.draft(draft("1", "All 40 steps done", { block_id: "live_reply", kind: "reply", done: true }), 9_000);
+    expect(store.items()).toHaveLength(122);
+    expect(store.items()[0]).toMatchObject({ kind: "inbound_chat", inbound_id: 501, source: "user" });
+    expect(store.items()[2]).toMatchObject({
+      kind: "agent_code",
+      payload: "cmd-1",
+      source: "run_command",
+      sdk_calls: [{ method: "run_command", count: 1 }],
+    });
+    expect(store.items().at(-1)).toMatchObject({ kind: "agent_chat", payload: "All 40 steps done" });
+
+    store.applyCompactEvent({
+      role: "compact_started",
+      agent_id: 42,
+      compact_id: "external:turn:1",
+      started_at: "2026-12-03T00:01:00Z",
+      mode: "auto",
+    });
+    expect(store.liveCompact?.compactId).toBe("external:turn:1");
+
+    store.acceptPage(
+      page({
+        head_seq: "9007199254740994",
+        scanned_through: "9007199254740994",
+        active_turn_id: null,
+        phase: "idle",
+        items: [
+          {
+            schema_version: 2, agent_id: 42, seq: "9007199254740994", epoch: 0, context_id: "context",
+            kind: "reply", source_key: "confirmed-final", turn_id: "turn", block_id: "b-final",
+            provenance: "provider", body_state: "available",
+            body: { type: "reply", text: "All 40 steps done", user_facing: true },
+          },
+        ],
+      }),
+      "after",
+      10_000,
+    );
+    expect(store.working).toBe(false);
+    expect(store.liveCompact).toBeNull();
+    expect(store.items().map((it) => [it.item_id, it.payload])).toEqual([
+      ["confirmed-final", "All 40 steps done"],
+    ]);
+  });
+
+  it("hydrates active_drafts on mid-turn reload and continues delta_seq streaming seamlessly", () => {
+    const store = new RuntimeTimelineStore(42);
+    store.acceptPage(
+      page({
+        active_drafts: [
+          {
+            turn_id: "turn",
+            block_id: "live_input_77",
+            kind: "input",
+            delta_seq: "1",
+            text: "Reload test prompt",
+            done: true,
+            source: "user",
+            inbound_id: 77,
+          },
+          {
+            turn_id: "turn",
+            block_id: "live_1",
+            kind: "reasoning",
+            delta_seq: "2",
+            text: "Halfway ",
+            done: false,
+          },
+        ],
+      }),
+      "tail",
+      5_000,
+    );
+    expect(store.items().map((it) => [it.kind, it.payload, it.inbound_id])).toEqual([
+      ["inbound_chat", "Reload test prompt", 77],
+      ["agent_reasoning", "Halfway ", null],
+    ]);
+
+    store.draft(draft("3", "through", { block_id: "live_1", kind: "reasoning" }), 5_500);
+    expect(store.items()[1]?.payload).toBe("Halfway through");
   });
 });
 
