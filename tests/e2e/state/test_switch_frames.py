@@ -128,6 +128,12 @@ def _stub_conversation(page: Page, agent: int) -> set[str]:
         route.fulfill(response=response, json=body)
 
     _ = page.route(
+        re.compile(rf"/api/agents/{agent}/timeline/v2(?:\?|$)"),
+        lambda route: route.fulfill(
+            json={"route": "legacy", "legacy_route": f"/api/agents/{agent}/timeline"}
+        ),
+    )
+    _ = page.route(
         re.compile(rf"/api/agents/{agent}/timeline(?:\?|$)"), lambda route: route.fulfill(json=tail)
     )
     _ = page.route(f"**/api/agents/{agent}/conversation-snapshot", slow_snapshot)

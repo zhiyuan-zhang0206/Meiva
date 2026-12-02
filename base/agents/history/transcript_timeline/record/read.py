@@ -28,6 +28,7 @@ from base.lm.harness.session.transcript.record_file import (
     RecordFile,
     RecordReadBudgetError,
     UnreadRows,
+    ZstdRecordFile,
 )
 
 # meiva:note
@@ -269,6 +270,37 @@ def _sealed_items_by_id(projected: Projected, batch: RecordBodyBatch) -> dict[st
     return items
 
 
+def _sealed_batch_block(
+    file: RecordFile, batch: RecordBodyBatch, *, start_anchor: str
+) -> Block | None:
+    if (
+        isinstance(file, ZstdRecordFile)
+        or batch.sealed_end - max(0, batch.floor - 1) <= MAX_BLOCK_BYTES
+    ):
+        return file.sealed_rows(
+            batch.floor, batch.sealed_end, anchors=(start_anchor, batch.seal_anchor)
+        )
+    if not batch.locators:
+        return Block(batch.floor, batch.floor, ())
+    span_start = min(loc.start for loc in batch.locators)
+    span_end = max(loc.end for loc in batch.locators)
+    if span_start < batch.floor or span_end > batch.sealed_end:
+        return None
+    if span_end - max(0, span_start - 1) > MAX_BLOCK_BYTES:
+        raise RecordReadBudgetError("The sealed locator span exceeds the read budget")
+    window_start = span_start
+    lookback = min(
+        BLOCK_BYTES,
+        span_start - batch.floor,
+        max(0, MAX_BLOCK_BYTES - (span_end - span_start) - 1),
+    )
+    if lookback > 0:
+        prior = file.rows_before(span_start, lookback)
+        if batch.floor <= prior.start <= span_start:
+            window_start = prior.start
+    return file.sealed_rows(window_start, span_end)
+
+
 def read_sealed_record_bodies(
     file: RecordFile,
     batch: RecordBodyBatch,
@@ -282,9 +314,7 @@ def read_sealed_record_bodies(
     revision = file.watch_signature()
     if revision is None:
         return {}
-    block = file.sealed_rows(
-        batch.floor, batch.sealed_end, anchors=(start_anchor, batch.seal_anchor)
-    )
+    block = _sealed_batch_block(file, batch, start_anchor=start_anchor)
     if block is None or not block.rows:
         return {}
     rows_by_start = {row.offset: row for row in block.rows}

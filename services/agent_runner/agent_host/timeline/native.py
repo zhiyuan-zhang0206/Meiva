@@ -10,7 +10,7 @@ from psycopg.rows import DictRow
 from base.agents.history.native_source import has_native_quote_block, native_message_identity
 from base.agents.history.runtime_locators import anchor_digest, source_key
 from base.agents.history.timeline import build_timeline_items
-from base.agents.messages.kwargs import MeivaMsgType, read_meiva_kwargs
+from base.agents.messages.kwargs import MeivaMsgType, NoteTag, read_meiva_kwargs
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.runtime_events.model import (
     EffectIntent,
@@ -95,7 +95,7 @@ class NativeTimelineWriter:
             else:
                 context = timeline_id(origin, checkpoint_id)
         turn = timeline_id(str(lease.id), str(turn_number))
-        body_events, effects = _native_items(
+        body_events, effects = project_native_messages(
             incarnation.agent_id,
             lease.epoch,
             context,
@@ -105,7 +105,7 @@ class NativeTimelineWriter:
             start,
             scope,
         )
-        body_events, effects = await _reuse_bodies(
+        body_events, effects = await reuse_native_bodies(
             conn, incarnation.agent_id, lease.epoch, context, body_events, effects
         )
         events = [
@@ -153,7 +153,19 @@ def _standing_head_positions(messages: Sequence[BaseMessage]) -> frozenset[int]:
     return frozenset(positions)
 
 
-def _native_items(
+def _inherited_prefix_end(messages: Sequence[BaseMessage]) -> int:
+    last_fork = -1
+    for idx, message in enumerate(messages):
+        kwargs = read_meiva_kwargs(message)
+        if (
+            kwargs.get("meiva_msg_type") == MeivaMsgType.SYSTEM_NOTE
+            and kwargs.get("meiva_note_tag") == NoteTag.LIFECYCLE_FORK
+        ):
+            last_fork = idx
+    return last_fork if last_fork > 0 else 0
+
+
+def project_native_messages(
     agent: int,
     epoch: int,
     context: UUID,
@@ -162,6 +174,8 @@ def _native_items(
     messages: Sequence[BaseMessage],
     start: int,
     scope: TimelineScope,
+    *,
+    emit_publications: bool = True,
 ) -> tuple[list[IndexedEvent], list[EffectIntent]]:
     projected, end = build_timeline_items(
         messages,
@@ -170,6 +184,7 @@ def _native_items(
         sealed_positions=range(start, len(messages)),
     )
     standing_head = _standing_head_positions(messages)
+    inherited_end = _inherited_prefix_end(messages)
     events: list[IndexedEvent] = []
     effects: list[EffectIntent] = []
     for item in projected:
@@ -191,6 +206,7 @@ def _native_items(
         else:
             entity = f"position/{context}/{position}"
         key = source_key(agent, f"{epoch}/native", f"{entity}/{block}", kind.value)
+        inherited = position < inherited_end
         events.append(
             IndexedEvent(
                 epoch=epoch,
@@ -200,7 +216,7 @@ def _native_items(
                 kind=kind,
                 source_key=key,
                 semantic_digest=anchor,
-                provenance=RuntimeProvenance.NATIVE,
+                provenance=RuntimeProvenance.INHERITED if inherited else RuntimeProvenance.NATIVE,
                 visible=True,
                 quote_eligible=has_native_quote_block(message, block),
                 checkpoint_id=checkpoint_id,
@@ -210,7 +226,12 @@ def _native_items(
                 anchor_digest=anchor,
             )
         )
-        if kind is RuntimeEventKind.REPLY and identity.message_id is not None:
+        if (
+            emit_publications
+            and not inherited
+            and kind is RuntimeEventKind.REPLY
+            and identity.message_id is not None
+        ):
             intent = publication_intent(
                 item, key, f"assistant:{identity.message_id}:0.{block}", scope
             )
@@ -219,8 +240,8 @@ def _native_items(
     return events, effects
 
 
-async def _reuse_bodies(
-    conn: AsyncConnection[DictRow],
+async def reuse_native_bodies[Row](
+    conn: AsyncConnection[Row],
     agent: int,
     epoch: int,
     context: UUID,

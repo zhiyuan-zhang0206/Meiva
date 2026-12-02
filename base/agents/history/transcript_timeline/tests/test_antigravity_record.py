@@ -348,3 +348,83 @@ def test_sealed_batch_excludes_a_rewritten_row_at_the_same_coordinates(tmp_path:
     _ = write(tmp_path / "record.jsonl", "".join(json.dumps(r) + "\n" for r in raw))
     assert file.complete_end() == end
     assert not read()
+
+
+def test_sealed_batch_reads_tail_window_on_file_larger_than_max_block_bytes(
+    tmp_path: Path,
+) -> None:
+    from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
+
+    path = tmp_path / "large.jsonl"
+    padding_row = {
+        "type": "PLANNER_RESPONSE",
+        "status": "DONE",
+        "created_at": "2026-11-12T08:57:00Z",
+        "content": "x" * 65000,
+    }
+    padding_line = (json.dumps(padding_row) + "\n").encode()
+    repeats = (MAX_BLOCK_BYTES // len(padding_line)) + 2
+    tail_row: dict[str, object] = {
+        "type": "PLANNER_RESPONSE",
+        "status": "DONE",
+        "created_at": "2026-11-12T08:58:00Z",
+        "content": "Large file tail reply",
+    }
+    tail_line = (json.dumps(tail_row) + "\n").encode()
+    with path.open("wb") as handle:
+        for _ in range(repeats):
+            _ = handle.write(padding_line)
+        tail_offset = handle.tell()
+        _ = handle.write(tail_line)
+        end = handle.tell()
+    assert end > MAX_BLOCK_BYTES
+    file = AntigravityRecordFile(path)
+    locator = RecordBodyLocator(
+        seq="99",
+        source_key=source_key(1, "large-session", f"h{tail_offset}.0", "reply"),
+        start=tail_offset,
+        end=end,
+        block=0,
+        anchor=anchor_digest(tail_row),
+    )
+    batch = RecordBodyBatch(
+        wire_version=1,
+        agent_id=1,
+        epoch=0,
+        harness="antigravity",
+        session_id="large-session",
+        binding_id=UUID(int=2),
+        binding_revision=0,
+        placement_revision=0,
+        record_revision="r1",
+        floor=0,
+        sealed_end=end,
+        seal_anchor="0" * 64,
+        locators=(locator,),
+    )
+    resolved = read_sealed_record_bodies(
+        file,
+        batch,
+        start_anchor="0" * 64,
+        policy=ReplyPolicy(False, "naive"),
+        render_tool=format_tool_use,
+        load_sent=lambda _until, _wanted: {},
+        unread=UnreadRows(),
+    )
+    assert resolved["99"].payload == "Large file tail reply"
+
+    tampered = batch.model_copy(
+        update={"locators": (locator.model_copy(update={"anchor": "1" * 64}),)}
+    )
+    assert (
+        read_sealed_record_bodies(
+            file,
+            tampered,
+            start_anchor="0" * 64,
+            policy=ReplyPolicy(False, "naive"),
+            render_tool=format_tool_use,
+            load_sent=lambda _until, _wanted: {},
+            unread=UnreadRows(),
+        )
+        == {}
+    )

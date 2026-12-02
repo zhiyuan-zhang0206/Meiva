@@ -1,7 +1,6 @@
 import re
 from collections.abc import Callable
 from typing import cast
-from uuid import uuid4
 
 import psycopg
 import pytest
@@ -23,18 +22,13 @@ def test_native_timeline_catches_up_when_final_redis_hint_is_lost(
     e2e_env: E2EEnv, agent_host_proc: Callable[[], None]
 ) -> None:
     agent, page = e2e_env.agent_id, e2e_env.page
-    context = uuid4()
     history = f"{e2e_env.gateway_url}/api/agents/{agent}/timeline/v2"
     with psycopg.connect(settings.data_plane.db_url) as conn:
-        _ = conn.execute(
-            "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by) "
-            "VALUES (%s,0,'meiva','birth') ON CONFLICT DO NOTHING",
+        stream_row = conn.execute(
+            "SELECT epoch, active FROM agent_runtime_streams WHERE agent_id=%s",
             (agent,),
-        )
-        _ = conn.execute(
-            "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active) VALUES (%s,0,%s,true)",
-            (agent, context),
-        )
+        ).fetchone()
+    assert stream_row == (0, True)
 
     page.goto(e2e_env.agent_url)
     page.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=15_000)
@@ -195,19 +189,13 @@ def test_browser_uses_v1_when_timeline_index_is_absent(e2e_env: E2EEnv) -> None:
             )
 
 
-def _enable_v2_stream(agent_id: int) -> None:
-    context = uuid4()
+def _assert_v2_stream_active(agent_id: int) -> None:
     with psycopg.connect(settings.data_plane.db_url) as conn:
-        _ = conn.execute(
-            "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by) "
-            "VALUES (%s,0,'meiva','birth') ON CONFLICT DO NOTHING",
+        row = conn.execute(
+            "SELECT epoch, active FROM agent_runtime_streams WHERE agent_id=%s",
             (agent_id,),
-        )
-        _ = conn.execute(
-            "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active) "
-            "VALUES (%s,0,%s,true) ON CONFLICT (agent_id) DO UPDATE SET active=true",
-            (agent_id, context),
-        )
+        ).fetchone()
+    assert row == (0, True)
 
 
 def _sidebar_row(page: Page, agent_id: int) -> Locator:
@@ -284,8 +272,8 @@ def test_visible_v2_agents_switch_with_zero_http_and_live_background_updates(
     resp = post_spawn(e2e_env.gateway_url, {"spawner": "user"}, timeout=30.0)
     _ = resp.raise_for_status()
     agent_b = cast(dict[str, int], resp.json())["id"]
-    _enable_v2_stream(agent_a)
-    _enable_v2_stream(agent_b)
+    _assert_v2_stream_active(agent_a)
+    _assert_v2_stream_active(agent_b)
 
     stream_urls: list[str] = []
     timeline_urls: list[str] = []

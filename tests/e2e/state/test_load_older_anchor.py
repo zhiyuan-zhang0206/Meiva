@@ -295,7 +295,9 @@ def test_load_older_preserves_reading_position(e2e_env: E2EEnv) -> None:
         else:
             route.continue_()
 
-    page.route(re.compile(r"/api/agents/\d+/timeline\?.*before="), pause_first_page)
+    page.route(
+        re.compile(r"/api/agents/\d+/timeline(?:/v2)?\?.*before(?:_seq)?="), pause_first_page
+    )
 
     page.goto(e2e_env.agent_url)
     page.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=10_000)

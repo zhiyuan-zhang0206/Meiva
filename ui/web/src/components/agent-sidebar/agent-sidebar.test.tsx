@@ -293,7 +293,6 @@ describe("handleSelect and lifecycle forwarding", () => {
   it("rename in place → transport.patchAgentLabel(id, label) called", async () => {
     state.agents = [makeAgent({ agent_id: 9 })];
     const { container } = wrap(<AgentSidebar {...handlers} />);
-    // List keeps right padding so the right-edge attention bar clears the 10px overlay scrollbar.
     expect(container.querySelector("ul")?.classList.contains("pr-1.5")).toBe(true);
     fireEvent.doubleClick(screen.getByText("#9"));
     const field = screen.getByLabelText("Rename agent 9");

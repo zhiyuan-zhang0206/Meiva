@@ -113,7 +113,9 @@ class MatrixTurn:
             )
             _ = conn.execute(
                 "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active) "
-                "VALUES (%s,0,%s,true)",
+                "VALUES (%s,0,%s,true) "
+                "ON CONFLICT (agent_id) DO UPDATE SET epoch=EXCLUDED.epoch, "
+                "context_id=EXCLUDED.context_id, active=EXCLUDED.active, last_seq=0",
                 (agent, context),
             )
         return cls(database, dsn, agent, harness, home, machine, context, session)

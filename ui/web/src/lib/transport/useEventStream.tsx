@@ -110,6 +110,7 @@ function useSseConnection(
   timeline = false,
   visible = false,
   pinnedId: number | null = null,
+  enabled = true,
 ): SseConnectionResult {
   const subscribersRef = useRef<Set<Subscriber>>(new Set());
   const [sseOpen, setSseOpen] = useState(false);
@@ -140,7 +141,7 @@ function useSseConnection(
   const connectionActiveId = visible ? null : activeId;
 
   useEffect(() => {
-    if (authStatus !== "authenticated" || !isVisible) {
+    if (!enabled || authStatus !== "authenticated" || !isVisible) {
       lastReconnectNonce.current = reconnectNonce;
       return;
     }
@@ -298,10 +299,10 @@ function useSseConnection(
     // levers (retryNonce is the local connect-failure backoff). In visible multiplex mode
     // connectionPath and connectionActiveId stay null so agent switches never tear down the socket.
   }, [connectionPath, channel, connectionActiveId, isVisible, mergedChannels, authStatus, reconnectNonce, retryNonce,
-    bumpReconnect, subscribersRef, hub, timeline, visible]);
+    bumpReconnect, subscribersRef, hub, timeline, visible, enabled]);
 
   const subscribe = useSubscribe(subscribersRef);
-  const canConnect = authStatus === "authenticated" && isVisible;
+  const canConnect = enabled && authStatus === "authenticated" && isVisible;
   return { subscribe, sseOpen: canConnect && sseOpen };
 }
 
@@ -442,15 +443,17 @@ export function AgentEventStreamProvider({
   timeline = false,
   visible = false,
   pinnedAgentId = null,
+  enabled = true,
 }: {
   children: React.ReactNode;
   timeline?: boolean;
   visible?: boolean;
   pinnedAgentId?: number | null;
+  enabled?: boolean;
 }) {
   const runtime = useSseRuntime();
   const { activeId, isVisible } = runtime;
-  const path = !visible && isVisible && activeId !== null
+  const path = enabled && !visible && isVisible && activeId !== null
     ? `/api/system/all?agents=${activeId}`
     : null;
   const { subscribe } = useSseConnection(
@@ -461,6 +464,7 @@ export function AgentEventStreamProvider({
     timeline,
     visible,
     pinnedAgentId,
+    enabled,
   );
 
   const value = useMemo(() => ({ subscribe }), [subscribe]);

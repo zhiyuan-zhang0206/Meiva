@@ -14,6 +14,7 @@ from base.paths import meiva_home
 def _counts(conn: psycopg.Connection) -> tuple[int, ...]:
     row = conn.execute(
         "SELECT (SELECT count(*) FROM agents), (SELECT count(*) FROM agents_meta), "
+        "(SELECT count(*) FROM agent_runtime_streams), "
         "(SELECT count(*) FROM audit_events), "
         "(SELECT count(*) FROM inbound_messages)"
     ).fetchone()
@@ -165,3 +166,8 @@ def test_cursor_birth_replay_returns_original_attempt_without_new_effects(
         assert replay.birth_event is None
         assert replay.prompt_event is None and replay.prompt_inbound_id is None
         assert _counts(db_conn) == before
+    stream = db_conn.execute(
+        "SELECT epoch, active, last_seq FROM agent_runtime_streams WHERE agent_id = %s",
+        (original.agent_id,),
+    ).fetchone()
+    assert stream == (0, True, 0)

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from playwright.sync_api import Page, Request
@@ -13,6 +13,19 @@ _CHANNEL_PATHS = {
     "/api/system": "system",
     "/api/system/all": "systemAll",
 }
+
+
+def _request_channel(url: str) -> str | None:
+    parsed = urlparse(url)
+    direct = _CHANNEL_PATHS.get(parsed.path)
+    if direct is not None:
+        return direct
+    if parsed.path == "/api/stream":
+        channels = parse_qs(parsed.query).get("channels", [""])[0].split(",")
+        if "all" in channels:
+            return "systemAll"
+    return None
+
 
 _PAGE_INIT = """(() => {
   let visible = true;
@@ -55,7 +68,7 @@ def _open_pages(
 
     def track(page: Page) -> None:
         def on_request(request: Request) -> None:
-            channel = _CHANNEL_PATHS.get(urlparse(request.url).path)
+            channel = _request_channel(request.url)
             if channel is not None:
                 requests[page].append(channel)
 
@@ -103,6 +116,20 @@ def _assert_requests(pages: list[Page], requests: dict[Page, list[str]]) -> None
     poll_until(delivered, timeout=15.0, interval=0.1, what="one request per SSE channel")
 
 
+def _wait_total_counts(pages: list[Page], expected_total: int, what: str) -> list[int]:
+    observed: list[int] = []
+
+    def matches() -> tuple[bool, object]:
+        nonlocal observed
+        for page in pages:
+            page.evaluate("() => 1")
+        observed = [_active_count(page) for page in pages]
+        return sum(observed) == expected_total, observed
+
+    poll_until(matches, timeout=15.0, interval=0.1, what=what)
+    return observed
+
+
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.lifecycle_idle:build")
 def test_three_pages_share_sse_and_promote_on_close_and_hide(e2e_env: E2EEnv) -> None:
     requests: dict[Page, list[str]] = defaultdict(list)
@@ -113,16 +140,22 @@ def test_three_pages_share_sse_and_promote_on_close_and_hide(e2e_env: E2EEnv) ->
     leader = next(page for page in pages if _active_count(page) == 2)
     survivors = [page for page in pages if page is not leader]
     leader.close()
-    _wait_counts(survivors, [0, 2], "SSE promotion after close", sorted_counts=True)
-    promoted = next(page for page in survivors if _active_count(page) == 2)
-    waiting = next(page for page in survivors if page is not promoted)
-    _assert_requests([promoted], requests)
+    _wait_total_counts(survivors, 2, "SSE promotion after close")
+    _assert_requests(survivors, requests)
     for page in survivors:
         page.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=10_000)
 
+    promoted = next(page for page in survivors if _active_count(page) > 0)
+    waiting = next(page for page in survivors if page is not promoted)
     promoted.evaluate("() => window.__setTestVisible(false)")
     _wait_counts([promoted, waiting], [0, 2], "SSE promotion after hide", sorted_counts=False)
-    _assert_requests([waiting], requests)
+    for page in [promoted, waiting]:
+        page.evaluate("() => 1")
+    waiting_channels = set(requests[waiting])
+    assert {"system", "systemAll"}.issubset(waiting_channels), {
+        "promoted": requests[promoted],
+        "waiting": requests[waiting],
+    }
 
     promoted.evaluate("() => window.__setTestVisible(true)")
     promoted.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=10_000)

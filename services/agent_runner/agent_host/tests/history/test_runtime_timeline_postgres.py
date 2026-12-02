@@ -342,3 +342,115 @@ async def test_cross_compaction_native_paging_deduplicates_standing_heads_and_su
         quote_event(db_conn, agent, pre_compact_reply.source_key, pre_compact_reply.seq)
         == pre_compact_reply
     )
+
+
+async def test_native_fork_marks_inherited_prefix_and_skips_parent_publications(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+) -> None:
+    from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+    from langgraph.checkpoint.base import ChannelVersions, empty_checkpoint
+
+    from agent.runtime.native.seal import NATIVE_TIMELINE_TURN
+    from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
+    from base.agents.messages.kwargs import MeivaMsgType, NoteTag
+    from base.api_contracts.user_delivery import UserDeliveryMode
+    from services.agent_runner.agent_host.daemon import build_checkpointer
+    from services.agent_runner.agent_host.timeline.native import NativeTimelineWriter
+
+    machine = "runtime-timeline-fork"
+    child = _seed_active_native_stream(db_conn, machine)
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "UPDATE agents_meta SET birth_config = jsonb_build_object('user_delivery_mode', 'naive') "
+            "WHERE id = %s",
+            (child,),
+        )
+    host = uuid4()
+    owner = await admit_hosted_runtime(aops_pool, child, machine, host, db=database)
+    assert owner is not None
+    parent_cfg = {"thread_id": str(child), "checkpoint_ns": ""}
+
+    async def save_step(turn: int, msgs: list[BaseMessage]) -> None:
+        async def noop_publish(_agent_id: int, _head: int) -> None:
+            return None
+
+        writer = await build_checkpointer(
+            aops_pool,
+            checkpoint_interval=1,
+            expected_owner=host,
+            stage_timeline=NativeTimelineWriter(UserDeliveryMode.NAIVE),
+            publish_timeline=noop_publish,
+        )
+        checkpoint = empty_checkpoint()
+        versions: ChannelVersions = {"messages": str(turn)}
+        checkpoint["channel_values"]["messages"] = list(msgs)
+        checkpoint["channel_versions"].update(versions)
+        saved = await writer.aput(
+            bind_checkpoint_incarnation(
+                {"configurable": {**parent_cfg, NATIVE_TIMELINE_TURN: turn}}, owner
+            ),
+            checkpoint,
+            {"source": "loop", "step": turn},
+            versions,
+        )
+        parent_cfg["checkpoint_id"] = str(saved.get("configurable", {})["checkpoint_id"])
+
+    def _inbound(msg_id: str, text: str) -> HumanMessage:
+        return HumanMessage(
+            id=msg_id,
+            content=text,
+            additional_kwargs={
+                "meiva_msg_type": MeivaMsgType.INBOUND.value,
+                "meiva_source": "user",
+            },
+        )
+
+    fork_note = HumanMessage(
+        id="fork-marker-1",
+        content="Forked from agent:1",
+        additional_kwargs={
+            "meiva_msg_type": MeivaMsgType.SYSTEM_NOTE.value,
+            "meiva_note_tag": NoteTag.LIFECYCLE_FORK.value,
+        },
+    )
+    turn1_msgs: list[BaseMessage] = [
+        SystemMessage(id="sys-parent", content="Parent system prompt"),
+        _inbound("parent-in", "Parent question"),
+        AIMessage(id="parent-reply", content="Parent user-facing answer"),
+        fork_note,
+        _inbound("child-in-1", "Child question 1"),
+        AIMessage(id="child-reply-1", content="Child own answer 1"),
+    ]
+    await save_step(1, turn1_msgs)
+    await save_step(
+        2,
+        [
+            *turn1_msgs,
+            _inbound("child-in-2", "Child question 2"),
+            AIMessage(id="child-reply-2", content="Child own answer 2"),
+        ],
+    )
+
+    rows = db_conn.execute(
+        "SELECT seq, kind, provenance, start_pos FROM agent_runtime_events "
+        "WHERE agent_id = %s AND kind NOT IN ('turn_opened', 'turn_ended') ORDER BY seq",
+        (child,),
+    ).fetchall()
+    assert [(row[1], row[2], row[3]) for row in rows] == [
+        ("prompt", "inherited", 0),
+        ("input", "inherited", 1),
+        ("reply", "inherited", 2),
+        ("system_return", "native", 3),
+        ("input", "native", 4),
+        ("reply", "native", 5),
+        ("input", "native", 6),
+        ("reply", "native", 7),
+    ]
+    pubs = db_conn.execute(
+        "SELECT business_key FROM agent_runtime_effects "
+        "WHERE agent_id = %s AND kind = 'publication' ORDER BY effect_no",
+        (child,),
+    ).fetchall()
+    assert pubs == [("assistant:child-reply-1:0.0",), ("assistant:child-reply-2:0.0",)]
