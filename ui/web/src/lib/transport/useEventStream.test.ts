@@ -581,3 +581,110 @@ const eventStreamTestContext: EventStreamTestContext = {
 
 registerEventStreamProviderTests(eventStreamTestContext);
 registerAgentEventStreamTests(eventStreamTestContext);
+
+describe("AgentEventStreamProvider visible=true&timeline=2 multiplexing", () => {
+  it("keeps one SSE connection across visible switches, fans all-agent signals to pool subscribers, and pins hidden agents only", async () => {
+    useTransport("shared");
+    useStore.setState({ activeId: 1 });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    const allTimeline = vi.fn();
+    const allBusiness = vi.fn();
+    const selectedBusiness = vi.fn();
+    const selectedConn = vi.fn();
+
+    function MultiplexHarness({
+      pinnedAgentId,
+    }: {
+      pinnedAgentId: number | null;
+    }) {
+      return createElement(StreamHubProvider, {
+        hub,
+        children: createElement(
+          AuthProvider,
+          null,
+          createElement(
+            QueryClientProvider,
+            { client: qc },
+            createElement(TestRuntime, {
+              mergedChannels: noMergedChannels,
+              children: createElement(AgentEventStreamProvider, {
+                timeline: true,
+                visible: true,
+                pinnedAgentId,
+                children: createElement(SubscriberProbe),
+              }),
+            }),
+          ),
+        ),
+      });
+    }
+
+    const { useTimelineSignals, useAgentEventStream } = await import("./useEventStream");
+    function SubscriberProbe() {
+      useTimelineSignals(true, allTimeline, () => undefined, true);
+      useAgentEventStream(allBusiness, () => undefined, undefined, true, true);
+      useAgentEventStream(selectedBusiness, selectedConn, undefined, true, false);
+      return null;
+    }
+
+    const view = render(createElement(MultiplexHarness, { pinnedAgentId: null }));
+    try {
+      await waitForInstance();
+      expect(tab.sources).toHaveLength(1);
+      const firstUrl = new URL(tab.sources[0].url, "http://gateway.test");
+      expect(firstUrl.pathname).toBe("/api/stream");
+      expect(firstUrl.searchParams.get("channels")).toBe("all");
+      expect(firstUrl.searchParams.get("visible")).toBe("true");
+      expect(firstUrl.searchParams.get("timeline")).toBe("2");
+      expect(firstUrl.searchParams.has("agents")).toBe(false);
+
+      act(() => tab.sources[0].open());
+
+      act(() => useStore.setState({ activeId: 2 }));
+      act(() => useStore.setState({ activeId: 3 }));
+      expect(tab.sources).toHaveLength(1);
+      expect(tab.sources[0].readyState).toBe(READY.OPEN);
+
+      act(() => {
+        tab.sources[0].frame(
+          JSON.stringify({
+            ch: "all",
+            events: [
+              { role: "timeline_head", agent_id: 2, head_seq: "9", freshness: "fresh" },
+              { role: "compact_done", agent_id: 2 },
+              { role: "token_usage", agent_id: 3, input_tokens: 10 },
+            ],
+          }),
+        );
+      });
+      expect(allTimeline).toHaveBeenCalledWith({
+        role: "timeline_head",
+        agent_id: 2,
+        head_seq: "9",
+        freshness: "fresh",
+      });
+      expect(allBusiness).toHaveBeenCalledWith({ role: "compact_done", agent_id: 2 });
+      expect(selectedBusiness).toHaveBeenCalledTimes(1);
+      expect(selectedBusiness).toHaveBeenCalledWith({ role: "token_usage", agent_id: 3, input_tokens: 10 });
+
+      vi.useFakeTimers();
+      try {
+        view.rerender(createElement(MultiplexHarness, { pinnedAgentId: 99 }));
+        act(() => {
+          vi.advanceTimersByTime(250);
+        });
+        expect(tab.sources).toHaveLength(2);
+        const pinnedUrl = new URL(tab.sources[1].url, "http://gateway.test");
+        expect(pinnedUrl.searchParams.get("visible")).toBe("true");
+        expect(pinnedUrl.searchParams.get("agents")).toBe("99");
+        expect(pinnedUrl.searchParams.get("timeline")).toBe("2");
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      view.unmount();
+      qc.clear();
+    }
+  });
+});

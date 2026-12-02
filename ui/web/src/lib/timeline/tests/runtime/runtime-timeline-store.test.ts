@@ -2,12 +2,12 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 
-import type { RuntimeTimelinePage, SystemEvent, TimelineDraftEvent, TimelineDraftKind, TimelineSignal } from "../../contracts/types";
-import { apiWrapper, gatewayRig, realNetwork, startGateway } from "../../transport/tests/api/api-provider";
-import { WallClockProvider } from "../../transport/transport-context";
-import { AgentEventStreamContext, type EventStreamContextValue } from "../../transport/useEventStream";
-import { RuntimeTimelineStore } from "../runtime-timeline-store";
-import { useRuntimeTimeline } from "../use-runtime-timeline";
+import type { RuntimeTimelinePage, SystemEvent, TimelineDraftEvent, TimelineDraftKind, TimelineSignal } from "../../../contracts/types";
+import { apiWrapper, gatewayRig, realNetwork, startGateway } from "../../../transport/tests/api/api-provider";
+import { WallClockProvider } from "../../../transport/transport-context";
+import { AgentEventStreamContext, type EventStreamContextValue } from "../../../transport/useEventStream";
+import { RuntimeTimelineStore } from "../../runtime-timeline-store";
+import { useRuntimeTimeline } from "../../use-runtime-timeline";
 
 it.each([true, false])("rehydrates all windows when the older source is available=%s", async (olderOnline) => {
   const base: RuntimeTimelinePage = {

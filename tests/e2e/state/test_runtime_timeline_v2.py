@@ -1,9 +1,11 @@
+import re
 from collections.abc import Callable
+from typing import cast
 from uuid import uuid4
 
 import psycopg
 import pytest
-from playwright.sync_api import Request
+from playwright.sync_api import Locator, Page, Request, Response, expect
 
 from base.agents.history.runtime_locators import source_key
 from base.agents.runtime_events.model import key_bytes
@@ -13,6 +15,7 @@ from base.sessions.tests.poll_until import poll_until
 from scripts.verify.scripted_reply import REPLY_TEXT
 from tests.e2e._credentials import gateway_get, gateway_post
 from tests.e2e.fixture_environment import E2EEnv
+from tests.fixtures.gateway_config import post_spawn
 
 
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.message_flow:build")
@@ -190,3 +193,152 @@ def test_browser_uses_v1_when_timeline_index_is_absent(e2e_env: E2EEnv) -> None:
             _ = conn.execute(
                 "INSERT INTO schema_migrations(name) VALUES (%s)", (RUNTIME_TIMELINE_INDEX,)
             )
+
+
+def _enable_v2_stream(agent_id: int) -> None:
+    context = uuid4()
+    with psycopg.connect(settings.data_plane.db_url) as conn:
+        _ = conn.execute(
+            "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by) "
+            "VALUES (%s,0,'meiva','birth') ON CONFLICT DO NOTHING",
+            (agent_id,),
+        )
+        _ = conn.execute(
+            "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active) "
+            "VALUES (%s,0,%s,true) ON CONFLICT (agent_id) DO UPDATE SET active=true",
+            (agent_id, context),
+        )
+
+
+def _sidebar_row(page: Page, agent_id: int) -> Locator:
+    return page.locator("li.agent-row-item").get_by_role(
+        "button", name=re.compile(rf"^#{agent_id}\b")
+    )
+
+
+def _wait_agent_idle(gateway_url: str, agent_id: int, page: Page) -> None:
+    def is_idle() -> tuple[bool, object]:
+        page.wait_for_timeout(100)
+        row = cast(
+            dict[str, object], gateway_get(f"{gateway_url}/api/agents/{agent_id}", timeout=5).json()
+        )
+        return row["status"] == "idling", row["status"]
+
+    poll_until(is_idle, timeout=45, interval=0.1, what=f"agent {agent_id} to settle idle")
+
+
+def _wait_background_turn_synced(gateway_url: str, agent_id: int, page: Page, prompt: str) -> None:
+    history_url = f"{gateway_url}/api/agents/{agent_id}/timeline/v2"
+    last_synced_seq = {"value": 0}
+
+    def track_bg_sync(response: Response) -> None:
+        if f"/api/agents/{agent_id}/timeline/v2?after_seq=" in response.url and response.ok:
+            payload = cast(dict[str, object], response.json())
+            if payload.get("route") == "v2":
+                scanned = int(str(payload["scanned_through"]))
+                last_synced_seq["value"] = max(last_synced_seq["value"], scanned)
+
+    page.on("response", track_bg_sync)
+    sent = gateway_post(
+        f"{gateway_url}/api/agents/{agent_id}/messages",
+        json={"source": "user", "content": prompt},
+        timeout=5,
+    )
+    assert sent.status_code == 201, sent.text
+
+    def settled_and_synced() -> tuple[bool, object]:
+        page.wait_for_timeout(150)
+        agent_row = cast(
+            dict[str, object],
+            gateway_get(f"{gateway_url}/api/agents/{agent_id}", timeout=5).json(),
+        )
+        page_data = cast(dict[str, object], gateway_get(history_url, timeout=5).json())
+        items = cast(list[dict[str, object]], page_data["items"])
+        has_reply = any(
+            item["kind"] == "reply"
+            and isinstance(item.get("body"), dict)
+            and cast(dict[str, object], item["body"]).get("text") == REPLY_TEXT
+            for item in items
+        )
+        head_seq = int(str(page_data["head_seq"]))
+        done = (
+            agent_row["status"] == "idling" and has_reply and last_synced_seq["value"] >= head_seq
+        )
+        return done, (agent_row["status"], has_reply, last_synced_seq["value"], head_seq)
+
+    poll_until(
+        settled_and_synced,
+        timeout=45,
+        interval=0.1,
+        what=f"background agent {agent_id} turn to finish and sync incrementally",
+    )
+    page.wait_for_timeout(300)
+
+
+@pytest.mark.scenario("tests.e2e.fakes.scenarios.message_flow:build")
+def test_visible_v2_agents_switch_with_zero_http_and_live_background_updates(
+    e2e_env: E2EEnv,
+) -> None:
+    page = e2e_env.page
+    agent_a = e2e_env.agent_id
+    resp = post_spawn(e2e_env.gateway_url, {"spawner": "user"}, timeout=30.0)
+    _ = resp.raise_for_status()
+    agent_b = cast(dict[str, int], resp.json())["id"]
+    _enable_v2_stream(agent_a)
+    _enable_v2_stream(agent_b)
+
+    stream_urls: list[str] = []
+    timeline_urls: list[str] = []
+
+    def record(request: Request) -> None:
+        if "/api/stream?" in request.url:
+            stream_urls.append(request.url)
+        if "/timeline/v2" in request.url:
+            timeline_urls.append(request.url)
+
+    page.on("request", record)
+
+    with page.expect_response(
+        lambda r: r.url.endswith(f"/api/agents/{agent_b}/timeline/v2") and r.ok,
+        timeout=20_000,
+    ):
+        _ = page.goto(e2e_env.agent_url)
+    _ = page.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=15_000)
+    expect(_sidebar_row(page, agent_b)).to_be_visible(timeout=15_000)
+
+    assert any("visible=true" in url and "timeline=2" in url for url in stream_urls), stream_urls
+
+    page.fill('[data-testid="composer-input"]', "First prompt on A")
+    page.click('[data-testid="composer-send"]')
+    expect(page.get_by_text(REPLY_TEXT, exact=True)).to_be_visible(timeout=45_000)
+    _wait_agent_idle(e2e_env.gateway_url, agent_a, page)
+    page.wait_for_timeout(300)
+
+    stream_urls.clear()
+    timeline_urls.clear()
+
+    _sidebar_row(page, agent_b).click()
+    expect(page.get_by_text(f"Agent #{agent_b}")).to_be_visible(timeout=10_000)
+    expect(page.get_by_test_id("cold-load-ring")).to_have_count(0)
+
+    _sidebar_row(page, agent_a).click()
+    expect(page.get_by_text(REPLY_TEXT, exact=True)).to_be_visible(timeout=10_000)
+
+    assert timeline_urls == [], (
+        f"Expected 0 /timeline/v2 requests on hot switch, got {timeline_urls}"
+    )
+    assert stream_urls == [], f"Expected 0 /api/stream reconnects on hot switch, got {stream_urls}"
+
+    bg_prompt = "Background update for B"
+    _wait_background_turn_synced(e2e_env.gateway_url, agent_b, page, bg_prompt)
+
+    stream_urls.clear()
+    timeline_urls.clear()
+
+    _sidebar_row(page, agent_b).click()
+    expect(page.get_by_text(bg_prompt, exact=True)).to_be_visible(timeout=10_000)
+    expect(page.get_by_text(REPLY_TEXT, exact=True)).to_be_visible(timeout=10_000)
+    assert timeline_urls == [], (
+        f"Expected 0 /timeline/v2 requests on switch back, got {timeline_urls}"
+    )
+    assert stream_urls == [], f"Expected 0 /api/stream reconnects on switch back, got {stream_urls}"

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { ViewportAnomalyDiagnostic } from "@/components/shell/viewport-anomaly-diagnostic";
 
@@ -12,7 +12,7 @@ import { UploadButton } from "@/components/conversation/upload-button";
 import { HeaderBar } from "@/components/shell/header-bar";
 import { AgentEventStreamProvider } from "@/lib/transport/useEventStream";
 import { TimelineView } from "@/components/timeline";
-import { useAgents } from "@/lib/agents/use-agents";
+import { useAgent, useAgents } from "@/lib/agents/use-agents";
 import { useSidebarCollapsed } from "@/lib/agents/sidebar";
 import { useContextPanelOpen } from "@/lib/context/context-panel-open";
 import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
@@ -21,7 +21,12 @@ import { useBreakpoint } from "@/lib/layout/breakpoint";
 import { alertsSignal, useFiringAlerts } from "@/lib/notifications/use-firing-alerts";
 import { useStore } from "@/lib/state/store";
 import { useUserSettings } from "@/lib/state/use-user-settings";
-import { useRuntimeTimeline, useRuntimeTimelineCapability } from "@/lib/timeline/use-runtime-timeline";
+import {
+  useRuntimeTimeline,
+  useRuntimeTimelineCapability,
+  useRuntimeTimelinePoolStream,
+  useRuntimeTimelinePrewarm,
+} from "@/lib/timeline/use-runtime-timeline";
 import { useTimeline } from "@/lib/timeline/use-timeline";
 import { useTimelineStore } from "@/lib/timeline/timeline-store";
 import { HomePageView } from "./home-view";
@@ -36,10 +41,24 @@ import { HomePageView } from "./home-view";
 export default function HomePage() {
   const agentId = useStore((state) => state.activeId);
   const capability = useRuntimeTimelineCapability(agentId);
+  const selectedAgent = useAgent(agentId);
+  const [lastResolvedRoute, setLastResolvedRoute] = useState<"v2" | "legacy" | null>(null);
+  if (capability.data !== undefined && capability.data !== lastResolvedRoute) {
+    setLastResolvedRoute(capability.data);
+  }
+  const timeline =
+    capability.data === "v2" ||
+    (capability.data === undefined && lastResolvedRoute === "v2" && agentId !== null);
+  const pinnedHiddenId =
+    timeline && selectedAgent.data?.display_to_user === false ? agentId : null;
   return (
-    <AgentEventStreamProvider timeline={capability.data === "v2"}>
+    <AgentEventStreamProvider
+      timeline={timeline}
+      visible={timeline}
+      pinnedAgentId={pinnedHiddenId}
+    >
       <ViewportAnomalyDiagnostic />
-      <HomePageWiring capability={capability} />
+      <HomePageWiring capability={capability} timelineStreamActive={timeline} />
     </AgentEventStreamProvider>
   );
 }
@@ -49,7 +68,13 @@ export default function HomePage() {
 // reads subscribe to the active agent's event stream, and a provider cannot supply a read its own
 // component makes.
 // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
-function HomePageWiring({ capability }: { capability: ReturnType<typeof useRuntimeTimelineCapability> }) {
+function HomePageWiring({
+  capability,
+  timelineStreamActive,
+}: {
+  capability: ReturnType<typeof useRuntimeTimelineCapability>;
+  timelineStreamActive: boolean;
+}) {
   const showToast = useStore((state) => state.showToast);
   const focusComposer = useStore((state) => state.focusComposer);
   const composerFocusToken = useStore((state) => state.composerFocusToken);
@@ -64,11 +89,16 @@ function HomePageWiring({ capability }: { capability: ReturnType<typeof useRunti
   const settings = useUserSettings();
   const [contextPanelOpen, setContextPanelOpen] = useContextPanelOpen();
   const alerts = useFiringAlerts();
+  useRuntimeTimelinePoolStream(timelineStreamActive);
+  const activeAgentVisible = agents.activeAgent?.display_to_user !== false;
   const legacy = useTimeline(
     capability.data === "legacy" ? agents.activeId : null,
     showError, agents.activeAgent?.status, agents.activeAgent?.harness, capability.data === "legacy",
   );
-  const runtime = useRuntimeTimeline(capability.data === "v2" ? agents.activeId : null);
+  const runtime = useRuntimeTimeline(
+    capability.data === "v2" ? agents.activeId : null,
+    { isVisible: activeAgentVisible },
+  );
   const timeline = capability.data === "v2" ? runtime : capability.data === "legacy" || agents.activeId === null ? legacy : {
     ...legacy,
     isLoading: capability.isPending,
@@ -76,6 +106,11 @@ function HomePageWiring({ capability }: { capability: ReturnType<typeof useRunti
     error: capability.error,
     retryTimeline: () => { void capability.refetch(); },
   };
+  useRuntimeTimelinePrewarm({
+    enabled: agents.activeId !== null && timeline.sourceReady,
+    roster: agents.agents,
+    requireLiveSse: timelineStreamActive,
+  });
   // meiva:note
   // Populates `useTimelineStore` token-usage fields read by InspectorPanel's Context section.
   // meiva:link ui/web/src/docs/frontend-components/inspector/section-details/section-details.md

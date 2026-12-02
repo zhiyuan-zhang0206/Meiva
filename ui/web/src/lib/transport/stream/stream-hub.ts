@@ -21,6 +21,11 @@ export function transportModeReport(transport: StreamTransport): { key: "shared"
 // The composition root builds one hub; tests build their own with a double
 // StreamTransport, so no stream state lives at module level.
 // meiva:link ui/web/src/docs/frontend-data-flow/merged-stream.md
+export interface StreamTransportOptions {
+  readonly timeline?: boolean;
+  readonly visible?: boolean;
+}
+
 export class StreamHub {
   private shared: ProfileSseTransport | null = null;
   private readonly mergedTransports = new Map<string, ProfileSseTransport>();
@@ -32,16 +37,22 @@ export class StreamHub {
     readonly base: string,
   ) {}
 
-  transportFor(merged: readonly SseChannel[], timeline = false): ProfileSseTransport | null {
+  transportFor(
+    merged: readonly SseChannel[],
+    options: boolean | StreamTransportOptions = false,
+  ): ProfileSseTransport | null {
+    const { timeline = false, visible = false } =
+      typeof options === "boolean" ? { timeline: options, visible: false } : options;
     const supported = sharedSseSupported(this.transport);
     if (merged.length === 0) return supported ? this.sharedTransport() : null;
-    const key = timeline ? `timeline-v2:${merged.join(",")}` : merged.join(",");
+    const key = `${timeline ? "timeline-v2:" : ""}${visible ? "visible:" : ""}${merged.join(",")}`;
     let transport = this.mergedTransports.get(key);
     if (transport === undefined) {
       transport = new ProfileSseTransport(this.transport, this.session, {
         base: this.base,
         merged: new Set(merged),
         timeline,
+        visible,
         solo: !supported,
       });
       this.mergedTransports.set(key, transport);

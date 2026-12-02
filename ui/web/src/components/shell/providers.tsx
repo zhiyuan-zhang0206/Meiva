@@ -21,6 +21,7 @@ import { normalizeThemeMode, type ThemeMode, type ThemeRuntime } from "@/lib/lay
 import type { Api } from "@/lib/transport/api";
 import { useDocumentVisible } from "@/lib/layout/use-document-visible";
 import { NonceProvider } from "@/lib/auth/nonce-context";
+import { RuntimeTimelinePoolProvider } from "@/lib/timeline/use-runtime-timeline";
 import { StreamHub } from "@/lib/transport/stream/stream-hub";
 import { systemStreamTransport } from "@/lib/transport/system-transport";
 import { ApiProvider, StreamHubProvider, WallClockProvider } from "@/lib/transport/transport-context";
@@ -122,7 +123,9 @@ function RootContexts({
       <ApiProvider api={client}>
         <StreamHubProvider hub={hub}>
           <WallClockProvider wallNow={wallNow}>
-            <NonceProvider value={nonce}>{children}</NonceProvider>
+            <RuntimeTimelinePoolProvider>
+              <NonceProvider value={nonce}>{children}</NonceProvider>
+            </RuntimeTimelinePoolProvider>
           </WallClockProvider>
         </StreamHubProvider>
       </ApiProvider>
