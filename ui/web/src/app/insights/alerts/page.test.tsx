@@ -5,9 +5,9 @@ import { AlertsRedirectView } from "./page";
 const redirect = vi.fn();
 
 describe("AlertsRedirect", () => {
-  it("forwards the old alert deep link to the Insights Ops section, where the Grafana alerts link is", () => {
+  it("forwards the old alert deep link to /insights (Settings -> Status)", () => {
     AlertsRedirectView({ redirect });
 
-    expect(redirect).toHaveBeenCalledWith("/insights#ops");
+    expect(redirect).toHaveBeenCalledWith("/insights");
   });
 });

@@ -424,7 +424,7 @@ export default function AgentViewPage({
 
   return (
     <main id="main-content" className={cn(FLEX, FLEX_1, MIN_H_0, FLEX_COL)}>
-      <PageHeader title={t("title")} backHref="/insights" backLabel={t("backToInsights")} />
+      <PageHeader title={t("title")} backHref="/" backLabel={t("backToAgents")} />
       <RunTimelineWorkspace main={main} side={side} />
     </main>
   );

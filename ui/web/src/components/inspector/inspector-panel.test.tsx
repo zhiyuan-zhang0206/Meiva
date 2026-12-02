@@ -7,6 +7,7 @@ import type {
   AgentInspectStatistics,
 } from "@/lib/contracts/types";
 import { AGENTS_QUERY_KEY } from "@/lib/fold/agents";
+import { useStore } from "@/lib/state/store";
 import { useTimelineStore } from "@/lib/timeline/timeline-store";
 import { capabilitiesForHarness } from "@/test-support/harness-capabilities";
 import {
@@ -526,32 +527,52 @@ describe("InspectorPanel", () => {
     expect(section).not.toBeNull();
     expect(within(section!).getByText("4")).toBeTruthy();
 
-    const clusterLink = within(section!).getByText("cluster-watchdog").closest("a");
-    expect(clusterLink?.getAttribute("href")).toBe("/control/schedules?schedule=11");
-    expect(clusterLink?.querySelector(".agent-title-working")?.textContent).toBe("cluster-watchdog");
-    expect(within(clusterLink!).getByTestId("schedule-scope-cluster").textContent).toBe("Cluster");
-    const clusterStatus = within(clusterLink!).getByText("Running");
+    const clusterButton = within(section!).getByText("cluster-watchdog").closest("button")!;
+    expect(clusterButton.querySelector(".agent-title-working")?.textContent).toBe("cluster-watchdog");
+    expect(within(clusterButton).getByTestId("schedule-scope-cluster").textContent).toBe("Cluster");
+    const clusterStatus = within(clusterButton).getByText("Running");
     expect(clusterStatus.className).toContain("text-muted-foreground");
-    expect(clusterLink?.getAttribute("title")).toContain("cron */5 * * * *");
-    expect(clusterLink?.getAttribute("title")).toContain("gateway");
+    expect(clusterButton.getAttribute("title")).toContain("cron */5 * * * *");
+    expect(clusterButton.getAttribute("title")).toContain("gateway");
+    fireEvent.click(clusterButton);
+    expect(useStore.getState().settingsModal).toEqual({
+      open: true,
+      anchor: "schedules",
+      scheduleId: 11,
+    });
 
-    const errorLink = within(section!).getByText("broken-sync").closest("a");
-    expect(errorLink?.getAttribute("href")).toBe("/control/schedules?schedule=12");
-    expect(errorLink?.querySelector(".agent-title-working")).toBeNull();
-    expect(within(errorLink!).queryByTestId("schedule-scope-cluster")).toBeNull();
-    const errorStatus = within(errorLink!).getByText("Error");
+    const errorButton = within(section!).getByText("broken-sync").closest("button")!;
+    expect(errorButton.querySelector(".agent-title-working")).toBeNull();
+    expect(within(errorButton).queryByTestId("schedule-scope-cluster")).toBeNull();
+    const errorStatus = within(errorButton).getByText("Error");
     expect(errorStatus.className).toContain("text-destructive");
+    fireEvent.click(errorButton);
+    expect(useStore.getState().settingsModal).toEqual({
+      open: true,
+      anchor: "schedules",
+      scheduleId: 12,
+    });
 
-    const ownedLink = within(section!).getByText("daily-digest").closest("a");
-    expect(ownedLink?.getAttribute("href")).toBe("/control/schedules?schedule=10");
-    expect(ownedLink?.querySelector(".agent-title-working")).toBeNull();
-    expect(within(ownedLink!).queryByTestId("schedule-scope-cluster")).toBeNull();
+    const ownedButton = within(section!).getByText("daily-digest").closest("button")!;
+    expect(ownedButton.querySelector(".agent-title-working")).toBeNull();
+    expect(within(ownedButton).queryByTestId("schedule-scope-cluster")).toBeNull();
+    fireEvent.click(ownedButton);
+    expect(useStore.getState().settingsModal).toEqual({
+      open: true,
+      anchor: "schedules",
+      scheduleId: 10,
+    });
 
-    const stoppedLink = within(section!).getByText("paused-job").closest("a");
-    expect(stoppedLink?.getAttribute("href")).toBe("/control/schedules?schedule=13");
-    expect(stoppedLink?.querySelector(".agent-title-working")).toBeNull();
-    const stoppedStatus = within(stoppedLink!).getByText("Stopped");
+    const stoppedButton = within(section!).getByText("paused-job").closest("button")!;
+    expect(stoppedButton.querySelector(".agent-title-working")).toBeNull();
+    const stoppedStatus = within(stoppedButton).getByText("Stopped");
     expect(stoppedStatus.className).toContain("text-muted-foreground");
+    fireEvent.click(stoppedButton);
+    expect(useStore.getState().settingsModal).toEqual({
+      open: true,
+      anchor: "schedules",
+      scheduleId: 13,
+    });
 
     expect(section!.querySelectorAll("[data-testid^='schedule-dot-']")).toHaveLength(0);
   });

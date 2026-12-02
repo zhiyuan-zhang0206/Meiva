@@ -207,7 +207,7 @@ function DesktopSidebar(props: DesktopProps) {
         }
       />
       <SidebarBody {...props} />
-      <SidebarFooter activeAgentId={props.activeId} />
+      <SidebarFooter />
     </aside>
   );
 }
@@ -244,7 +244,7 @@ function MobileSidebar(props: MobileProps) {
           }
         />
         <SidebarBody {...props} />
-        <SidebarFooter activeAgentId={props.activeId} />
+        <SidebarFooter />
       </aside>
     </div>
   );

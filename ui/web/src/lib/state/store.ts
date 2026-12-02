@@ -84,6 +84,11 @@ interface UISlice {
   searchQuery: string;
   setSearchQuery: (q: string) => void;
 
+  settingsModal: SettingsModalState;
+  openSettingsModal: (target?: { anchor?: string; scheduleId?: number | null }) => void;
+  closeSettingsModal: () => void;
+  toggleSettingsModal: () => void;
+
   // meiva:note
   // The question panel's disclosure state and answer drafts survive agent switches in this tab.
   // meiva:link ui/web/src/docs/frontend-state/shared-context/questions.md
@@ -128,6 +133,12 @@ interface ClusterSlice {
 
 export type InspectorActivitySection = "schedules" | "shells" | "subagents";
 
+export interface SettingsModalState {
+  open: boolean;
+  anchor: string;
+  scheduleId: number | null;
+}
+
 export type Store = UISlice & ClusterSlice;
 
 export const useStore = create<Store>()((set) => ({
@@ -169,6 +180,34 @@ export const useStore = create<Store>()((set) => ({
 
   searchQuery: "",
   setSearchQuery: (q) => set({ searchQuery: q }),
+
+  settingsModal: { open: false, anchor: "config", scheduleId: null },
+  openSettingsModal: (target) =>
+    set({
+      settingsModal: {
+        open: true,
+        anchor: target?.anchor && target.anchor.length > 0 ? target.anchor : "config",
+        scheduleId: target?.scheduleId ?? null,
+      },
+      mobileSidebarOpen: false,
+    }),
+  closeSettingsModal: () =>
+    set((s) => ({
+      settingsModal: {
+        open: false,
+        anchor: s.settingsModal.anchor,
+        scheduleId: null,
+      },
+    })),
+  toggleSettingsModal: () =>
+    set((s) =>
+      s.settingsModal.open
+        ? { settingsModal: { open: false, anchor: s.settingsModal.anchor, scheduleId: null } }
+        : {
+            settingsModal: { open: true, anchor: "config", scheduleId: null },
+            mobileSidebarOpen: false,
+          },
+    ),
 
   questionPanelCollapsed: {},
   toggleQuestionPanel: (agentId) =>

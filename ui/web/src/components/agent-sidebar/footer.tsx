@@ -6,10 +6,8 @@ import {
   BarChart3,
   RotateCw,
   Settings,
-  Waypoints,
 } from "lucide-react";
 import * as Popover from "@radix-ui/react-popover";
-import Link from "next/link";
 import { useTranslations } from "next-intl";
 
 import { AlertsBadge } from "@/components/notifications/alerts-badge";
@@ -41,15 +39,12 @@ import {
 } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
-import { useBrowser } from "@/lib/browser/browser-provider";
-import { useNavigation } from "@/lib/browser/navigation/navigation-provider";
 import { useNow } from "@/lib/format/now/use-now";
+import { useStore } from "@/lib/state/store";
 import { useWallNow } from "@/lib/transport/transport-context";
 import { useTimeFormat } from "@/lib/format/use-time-format";
-import { markNavIntent } from "@/lib/telemetry/nav-timing";
 
-import { fleetHref } from "./links";
-import { SIDEBAR_ICON_CLASS, SidebarIconButton } from "./icon-button";
+import { SidebarIconButton } from "./icon-button";
 
 /** Shared by the expanded footer and collapsed rail. */
 export const STATUS_POPOVER_CLASS =
@@ -344,15 +339,13 @@ function PluginStatCard({ card, now }: { card: PluginStatCardModel; now: Date })
 
 // meiva:note
 // The spot an app's avatar row would occupy: Status (a chart icon that
-// opens a small popover panel) on the left, and the four nav shortcuts
-// (Memory Graph / Fleet / Insights / Control) on the right. These moved here
-// from the header bar; the collapsed rail keeps icon-only versions.
+// opens a small popover panel) on the left, and the firing-alert bell,
+// Settings modal trigger, and plugin shortcuts on the right.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
-export function SidebarFooter({ activeAgentId }: { activeAgentId: number | null }) {
+export function SidebarFooter() {
   const t = useTranslations("sidebar");
   const navT = useTranslations("nav");
-  const browser = useBrowser();
-  const navigation = useNavigation();
+  const openSettingsModal = useStore((s) => s.openSettingsModal);
   const { windowHours, setWindowHours } = useStatsWindow();
   const { stats, error: statsError, isFetching, refetch } = useStatsDashboard(windowHours);
 
@@ -402,55 +395,16 @@ export function SidebarFooter({ activeAgentId }: { activeAgentId: number | null 
 
         <div className={cn("items-center gap-0.5", FLEX)}>
           <AlertsBadge />
-          <SidebarNavButton
-            href={fleetHref(activeAgentId)}
-            onClick={() => navigation.push(fleetHref(activeAgentId))}
-            label={navT("fleet")}
-          >
-            <Waypoints className={ICON_SIZE_CLASS} />
-          </SidebarNavButton>
-          <SidebarNavButton href="/insights" onClick={() => navigation.push("/insights")} label={navT("insights")}>
-            <Activity className={ICON_SIZE_CLASS} />
-          </SidebarNavButton>
-          <Link
-            href="/control"
-            prefetch={true}
-            aria-label={navT("control")}
-            className={SIDEBAR_ICON_CLASS}
-            onNavigate={() => markNavIntent(browser.navigation, "/control")}
+          <SidebarIconButton
+            label={navT("settings")}
+            onClick={() => openSettingsModal()}
+            testid="sidebar-settings"
           >
             <Settings className={ICON_SIZE_CLASS} />
-          </Link>
+          </SidebarIconButton>
           <PluginNavIcons location="sidebar" />
         </div>
       </div>
     </div>
-  );
-}
-
-
-/** One icon nav shortcut in the sidebar footer. */
-function SidebarNavButton({
-  onClick,
-  label,
-  href,
-  children,
-}: {
-  onClick: () => void;
-  label: string;
-  href: string;
-  children: React.ReactNode;
-}) {
-  const browser = useBrowser();
-  return (
-    <SidebarIconButton
-      label={label}
-      onClick={() => {
-        markNavIntent(browser.navigation, href);
-        onClick();
-      }}
-    >
-      {children}
-    </SidebarIconButton>
   );
 }

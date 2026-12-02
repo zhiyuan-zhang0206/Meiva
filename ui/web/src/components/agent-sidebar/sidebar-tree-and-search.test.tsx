@@ -77,7 +77,7 @@ describe("Hidden agents", () => {
 
   it("offers the setting when the visible roster is empty and renders a separate confirmed-empty state", async () => {
     const view = wrap(<AgentSidebar {...handlers} agents={[]} />);
-    expect(screen.getByRole("link", { name: "Show hidden agents in Settings" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show hidden agents in Settings" })).toBeTruthy();
     fireEvent.click(screen.getByLabelText("Search agents"));
     expect(screen.getByText("No visible agents. Search by label or ID.")).toBeTruthy();
     expect(transport.listAgents).not.toHaveBeenCalled();

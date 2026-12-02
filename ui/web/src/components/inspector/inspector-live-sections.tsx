@@ -7,7 +7,6 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
-import Link from "next/link";
 
 import { Metric, Section } from "@/components/inspector/inspector-section";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
@@ -22,6 +21,7 @@ import { useNow } from "@/lib/format/now/use-now";
 import { useTimeFormat } from "@/lib/format/use-time-format";
 import { cn } from "@/lib/format/utils";
 import { harnessLabel } from "@/lib/harness/harness";
+import { useStore } from "@/lib/state/store";
 import { useWallNow } from "@/lib/transport/transport-context";
 
 import { formatInterval, InspectReadError } from "./inspector-cost-section";
@@ -85,9 +85,13 @@ function ScheduleItemRow({
   now: Date;
 }) {
   const t = useTranslations("inspector");
+  const openSettingsModal = useStore((s) => s.openSettingsModal);
   const { formatFuture } = useTimeFormat();
   const isHarness = schedule.source === "harness";
-  const validId = !isHarness && schedule.id != null && Number.isFinite(schedule.id) && schedule.id > 0;
+  const scheduleId =
+    !isHarness && schedule.id != null && Number.isFinite(schedule.id) && schedule.id > 0
+      ? schedule.id
+      : null;
   const isCluster = !isHarness && schedule.owner_agent_id == null;
   const running = schedule.status === "running";
   const titleRef = useSyncedShimmer(running);
@@ -147,7 +151,7 @@ function ScheduleItemRow({
     </>
   );
 
-  if (!validId) {
+  if (scheduleId === null) {
     return (
       <li>
         <span className={rowClass} title={tooltip}>
@@ -159,13 +163,14 @@ function ScheduleItemRow({
 
   return (
     <li>
-      <Link
-        href={`/control/schedules?schedule=${schedule.id}`}
+      <button
+        type="button"
+        onClick={() => openSettingsModal({ anchor: "schedules", scheduleId })}
         title={tooltip}
-        className={`${rowClass} hover:bg-sidebar-accent`}
+        className={`${rowClass} w-full cursor-pointer text-left hover:bg-sidebar-accent`}
       >
         {content}
-      </Link>
+      </button>
     </li>
   );
 }

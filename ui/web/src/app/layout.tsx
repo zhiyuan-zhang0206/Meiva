@@ -6,6 +6,7 @@ import { connection } from "next/server";
 import { AuthGuard } from "@/components/auth/auth-guard";
 import { VisualViewportHeightSync } from "@/components/shell/visual-viewport-height-sync";
 import { Providers } from "@/components/shell/providers";
+import { SettingsModalHost } from "./control/settings-modal";
 import "./globals.css";
 import { FLEX, FLEX_COL } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
@@ -96,7 +97,10 @@ export default async function RootLayout({
         </a>
         <Providers nonce={nonce} theme={SYSTEM_THEME}>
           <VisualViewportHeightSync />
-          <AuthGuard>{children}</AuthGuard>
+          <AuthGuard>
+            {children}
+            <SettingsModalHost />
+          </AuthGuard>
         </Providers>
       </body>
     </html>

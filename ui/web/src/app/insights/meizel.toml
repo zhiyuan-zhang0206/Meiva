@@ -2,4 +2,3 @@ exports = ["run"]
 
 [uses]
 "page.test.tsx" = ["page.tsx"]
-"page.tsx" = ["ops", "status"]

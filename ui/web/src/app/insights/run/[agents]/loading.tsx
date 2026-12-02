@@ -12,7 +12,7 @@ export default function Loading() {
   const t = useTranslations("runTimeline");
   return (
     <main id="main-content" className={cn(FLEX, FLEX_1, MIN_H_0, FLEX_COL)}>
-      <PageHeader title={t("title")} backHref="/insights" backLabel={t("backToInsights")} />
+      <PageHeader title={t("title")} backHref="/" backLabel={t("backToAgents")} />
       <RunTimelineWorkspace
         main={<RunTimelineChartLoading />}
         side={<p className="text-sm text-muted-foreground">{t("detailEmpty")}</p>}

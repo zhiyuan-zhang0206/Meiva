@@ -62,16 +62,33 @@ const subscribeNoop = () => () => undefined;
 // `navigate`, so a test passes a spy instead of replacing `next/navigation`.
 // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
 export default function SchedulesPage() {
+  return <SchedulesPanel />;
+}
+
+export function SchedulesPanel({
+  focusedScheduleId = null,
+  onDone,
+}: {
+  focusedScheduleId?: number | null;
+  onDone?: () => void;
+}) {
   const router = useRouter();
-  const navigate = useCallback((href: Route) => { router.push(href); }, [router]);
-  return <SchedulesPageView navigate={navigate} />;
+  const navigate = useCallback((href: Route) => {
+    if (onDone && href === "/") {
+      onDone();
+      return;
+    }
+    router.push(href);
+  }, [onDone, router]);
+  return <SchedulesPageView navigate={navigate} focusedScheduleId={focusedScheduleId} />;
 }
 
 export interface SchedulesPageViewProps {
   navigate: (href: Route) => void;
+  focusedScheduleId?: number | null;
 }
 
-export function SchedulesPageView({ navigate }: SchedulesPageViewProps) {
+export function SchedulesPageView({ navigate, focusedScheduleId = null }: SchedulesPageViewProps) {
   const client = useApi();
   const t = useTranslations("schedules");
   const queryClient = useQueryClient();
@@ -131,7 +148,7 @@ export function SchedulesPageView({ navigate }: SchedulesPageViewProps) {
   });
 
   const { navigation } = useBrowser();
-  const deepLinkId = useSyncExternalStore(
+  const urlDeepLinkId = useSyncExternalStore(
     subscribeNoop,
     () => {
       const where = navigation.location();
@@ -139,8 +156,15 @@ export function SchedulesPageView({ navigate }: SchedulesPageViewProps) {
     },
     () => null,
   );
-  const [userExpandedId, setUserExpandedId] = useState<number | null | undefined>(undefined);
-  const expandedId = userExpandedId !== undefined ? userExpandedId : deepLinkId;
+  const deepLinkId = focusedScheduleId ?? urlDeepLinkId;
+  const [userExpanded, setUserExpanded] = useState<{
+    forTarget: number | null;
+    id: number | null;
+  } | null>(null);
+  const expandedId =
+    userExpanded !== null && userExpanded.forTarget === deepLinkId
+      ? userExpanded.id
+      : deepLinkId;
   const highlightedId = deepLinkId;
   const [filter, setFilter] = useState<ScheduleFilter>("all");
 
@@ -250,9 +274,13 @@ export function SchedulesPageView({ navigate }: SchedulesPageViewProps) {
                   )}
                   expanded={expandedId === s.id}
                   onExpand={() =>
-                    setUserExpandedId((prev) => {
-                      const current = prev !== undefined ? prev : deepLinkId;
-                      return current === s.id ? null : s.id;
+                    setUserExpanded((prev) => {
+                      const current =
+                        prev !== null && prev.forTarget === deepLinkId ? prev.id : deepLinkId;
+                      return {
+                        forTarget: deepLinkId,
+                        id: current === s.id ? null : s.id,
+                      };
                     })
                   }
                   onToggle={() =>

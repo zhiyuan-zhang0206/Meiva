@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 import type { BackgroundTask } from "@/lib/contracts/types";
+import { useStore } from "@/lib/state/store";
 
 
 import { InspectorPanel } from "./inspector-panel";
@@ -305,9 +306,15 @@ it("renders read-only harness background work alongside platform items across al
   const schedulesRegion = screen.getByRole("region", { name: "Schedules" });
   expect(within(schedulesRegion).getByText("2")).toBeTruthy();
   expect(within(schedulesRegion).getAllByRole("listitem")).toHaveLength(2);
-  expect(within(schedulesRegion).getAllByRole("link").map((link) => link.getAttribute("href")))
-    .toEqual(["/control/schedules?schedule=10"]);
+  const platformScheduleBtn = within(schedulesRegion).getByText("Platform cron").closest("button")!;
+  fireEvent.click(platformScheduleBtn);
+  expect(useStore.getState().settingsModal).toEqual({
+    open: true,
+    anchor: "schedules",
+    scheduleId: 10,
+  });
   const harnessSchedTitle = within(schedulesRegion).getByText("Poll CI in 5m");
+  expect(harnessSchedTitle.closest("button")).toBeNull();
   expect(harnessSchedTitle.closest("a")).toBeNull();
   expect(within(schedulesRegion).getByTestId("schedule-source-harness").textContent).toBe("Antigravity");
   expect(within(schedulesRegion).queryByTestId("schedule-scope-cluster")).toBeNull();
