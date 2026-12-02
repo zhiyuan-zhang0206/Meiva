@@ -305,12 +305,43 @@ def test_visible_v2_agents_switch_with_zero_http_and_live_background_updates(
     stream_urls.clear()
     timeline_urls.clear()
 
+    page.evaluate(
+        """() => {
+          const state = { hidden: 0, spinner: 0, active: true };
+          const sample = () => {
+            const col = document.querySelector('[data-timeline-column]');
+            if (col && getComputedStyle(col).visibility === 'hidden') state.hidden += 1;
+            if (document.querySelector('[data-testid="cold-load-spinner"]')) state.spinner += 1;
+          };
+          const observer = new MutationObserver(sample);
+          observer.observe(document.body, {
+            subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'data-testid'],
+          });
+          const tick = () => {
+            if (!state.active) return;
+            sample();
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+          window.__stopFlashProbe = () => {
+            state.active = false;
+            observer.disconnect();
+            return { hidden: state.hidden, spinner: state.spinner };
+          };
+        }"""
+    )
+
     _sidebar_row(page, agent_b).click()
     expect(page.get_by_text(f"Agent #{agent_b}")).to_be_visible(timeout=10_000)
     expect(page.get_by_test_id("cold-load-ring")).to_have_count(0)
 
     _sidebar_row(page, agent_a).click()
     expect(page.get_by_text(REPLY_TEXT, exact=True)).to_be_visible(timeout=10_000)
+
+    flash_counts = cast(dict[str, int], page.evaluate("() => window.__stopFlashProbe()"))
+    assert flash_counts == {"hidden": 0, "spinner": 0}, (
+        f"Expected 0 hidden/spinner frames on warm V2 A->B->A switch, got {flash_counts}"
+    )
 
     assert timeline_urls == [], (
         f"Expected 0 /timeline/v2 requests on hot switch, got {timeline_urls}"

@@ -20,7 +20,7 @@ import type { SharedContextPanel as ContextPanelComponent } from "@/components/c
 import { ContextPanelToggle } from "@/components/shell/context-panel-toggle";
 import type { HeaderBar as HeaderBarComponent } from "@/components/shell/header-bar";
 import { HomeLayout } from "@/components/shell/home-layout";
-import { hasSavedTimelinePlace, hasTailDeparture, type ReloadRestoreConfig, type TimelineView as TimelineViewComponent } from "@/components/timeline";
+import { hasQuietTailReturn, hasSavedTimelinePlace, hasTailDeparture, type ReloadRestoreConfig, type TimelineView as TimelineViewComponent } from "@/components/timeline";
 import { InlineError } from "@/components/ui/inline-error";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { usePendingMessages, withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
@@ -110,7 +110,7 @@ type TimelineViewState = Pick<
   | "error"
   | "isFetching"
   | "retryTimeline"
-> & Partial<Pick<UseTimelineResult, "liveCompact" | "cancelBackgroundOlderLoad">>;
+> & Partial<Pick<UseTimelineResult, "liveCompact" | "cancelBackgroundOlderLoad" | "sourceFresh">>;
 
 // meiva:note
 // Every field is one source's value, read once by the route: a hook's result narrowed to what the
@@ -497,17 +497,30 @@ function HomeContent({
   const displayedItems = useMemo(() => withUserMessages(items, publications.data?.items ?? []), [items, publications.data]);
   const loadOlderForReveal = useCallback(() => loadOlder("background"), [loadOlder]);
   // meiva:note
-  // A tail return waits for the entry feed even if the roster still shows the previous look's
-  // unread state. A known-quiet first visit can show its tail as soon as the timeline is ready.
+  // A first visit or a warm tail return whose live timeline is already ready and unchanged past
+  // its departure watermark (with no cached unseen delivery) can show its tail immediately instead
+  // of hiding behind the loading ring for the /user-messages round-trip. Unqualified or changed
+  // tail returns still wait for the entry seen feed so unread boundaries stay intact.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
   const openedState = () => {
     const contentKey = activeId == null ? undefined : String(activeId);
     const entryKey = `${bfcacheId}:agent:${activeId ?? "unselected"}`;
+    const tailReturn = hasTailDeparture(entryKey, contentKey);
+    const pub = publications.data;
+    const hasCachedUnseen =
+      pub?.items.some((message) => message.content !== null && message.id > pub.seen_id) ?? false;
+    const quietTailReturn =
+      tailReturn &&
+      sourceReady &&
+      !isLoading &&
+      timeline.sourceFresh !== false &&
+      !hasCachedUnseen &&
+      hasQuietTailReturn(entryKey, contentKey, displayedItems, compactBuffer);
     return {
       agentId: activeId,
       rosterRow: activeAgent !== undefined,
       shown: false,
-      quiet: activeAgent?.has_unread_user_messages === false && !hasTailDeparture(entryKey, contentKey),
+      quiet: activeAgent?.has_unread_user_messages === false && (!tailReturn || quietTailReturn),
       savedPlace: hasSavedTimelinePlace(entryKey, contentKey, reloadRestore),
     };
   };
@@ -517,6 +530,7 @@ function HomeContent({
   const onOpeningShown = useCallback(() => {
     setOpened((current) => current.agentId === activeId && !current.shown ? { ...current, shown: true } : current);
   }, [activeId]);
+  const openedQuiet = opened.agentId === activeId && opened.quiet;
   const seenReveal = useSeenPosition({
     agentId: activeId,
     feed: {
@@ -530,7 +544,7 @@ function HomeContent({
     hasMoreOlder,
     loadingOlder,
     loadOlder: loadOlderForReveal,
-    revealWanted: !opened.savedPlace,
+    revealWanted: !opened.savedPlace && !openedQuiet,
     openingShown: opened.agentId === activeId && opened.shown,
   });
   const replySuggestion = useReplySuggestion({
@@ -603,7 +617,7 @@ function HomeContent({
             loading={isLoading || (agentsLoading && activeId === null)}
             maxWidthCss={contentColumnMaxWidth}
             onOpeningShown={onOpeningShown}
-            reveal={opened.agentId === activeId && opened.quiet ? NO_UNREAD_REVEAL : seenReveal}
+            reveal={openedQuiet ? NO_UNREAD_REVEAL : seenReveal}
             onQuote={acceptQuote}
             bottomOverlayHeight={bottomOverlayHeight}
           />

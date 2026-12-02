@@ -78,6 +78,31 @@ function departureIndex(
     item.kind === last.content?.kind && (partialPayload !== undefined || item.payload === last.content.payload));
 }
 
+export function isQuietTailReturn(
+  items: readonly BackendTimelineItem[],
+  departure: TailDeparture,
+  buffer: CompactTransitionBuffer | null,
+): boolean {
+  if (departure.last === null) {
+    return !items.some(isReply);
+  }
+  const watermark = departureIndex(items, departure, buffer);
+  if (watermark < 0) return false;
+  const partialPrefix = departure.partialPayload?.trimEnd();
+  if (
+    partialPrefix !== undefined &&
+    partialPrefix.length > 0 &&
+    items[watermark].payload.startsWith(partialPrefix) &&
+    items[watermark].payload.trimEnd().length > partialPrefix.length
+  ) {
+    return false;
+  }
+  for (let position = watermark + 1; position < items.length; position += 1) {
+    if (isReply(items[position])) return false;
+  }
+  return true;
+}
+
 export function unreadBoundary(
   items: readonly BackendTimelineItem[], reveal: { itemId: string | null; entrySeenId?: number },
   departure: TailDeparture | undefined,
