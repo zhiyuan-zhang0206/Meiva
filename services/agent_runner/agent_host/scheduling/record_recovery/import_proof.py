@@ -15,7 +15,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     TIMING,
     SourceRegistration,
 )
-from services.agent_runner.agent_host.scheduling.record_recovery.sidecars import read_timings
+from services.agent_runner.agent_host.scheduling.record_recovery.sidecars import pin_timing_cut
 
 
 def registry_cuts_match(sources: tuple[SourceRegistration, ...], budget: ReadBudget) -> bool:
@@ -36,7 +36,7 @@ def _asserted_cuts(source: SourceRegistration) -> tuple[SourceCut, ...]:
 def _source_matches(source: SourceRegistration, main: Path, budget: ReadBudget) -> bool:
     cuts = _asserted_cuts(source)
     if source.kind == TIMING:
-        observed = read_timings(main, budget=budget).cut
+        observed = pin_timing_cut(main, budget=budget)
         return all(cut in (ZERO_CUT, observed) for cut in cuts)
     try:
         observed = pin_cuts(source.path, {cut.position for cut in cuts}, budget)

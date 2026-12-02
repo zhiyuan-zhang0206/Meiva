@@ -14,9 +14,14 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Timers
 from base.events.live.bus import EventBus
+from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES
 from base.lm.harness.registration import SecureRandom
 from base.lm.harness.registry import FileSessionRegistry
-from base.lm.harness.session.transcript.record_file import BLOCK_BYTES, UnreadRows
+from base.lm.harness.session.transcript.record_file import (
+    BLOCK_BYTES,
+    MAX_BLOCK_BYTES,
+    UnreadRows,
+)
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.runtime_timeline import seal_record_timeline
@@ -35,7 +40,14 @@ from services.agent_runner.agent_host.scheduling.record_recovery.store import (
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline import RecordTimeline
 
-_SOURCE_READ = ReadBudget(max_bytes=BLOCK_BYTES, max_rows=256, max_prefix_bytes=BLOCK_BYTES)
+# meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
+_SOURCE_READ = ReadBudget(
+    max_bytes=BLOCK_BYTES,
+    max_rows=256,
+    max_prefix_bytes=BLOCK_BYTES,
+    max_row_bytes=MAX_BLOCK_BYTES,
+    max_sidecar_bytes=MAX_SIDECAR_BYTES,
+)
 _SCAN_PAGE = 64
 _RESCAN_SECONDS = 1.0
 
@@ -54,6 +66,7 @@ class HostRecordRecovery:
         runtime_owner: UUID,
         delivery_mode: UserDeliveryMode = UserDeliveryMode.SDK,
         publish_head: PublishHead | None = None,
+        timers: Timers | None = None,
     ) -> None:
         self._pool = pool
         self._bus = bus
@@ -75,13 +88,18 @@ class HostRecordRecovery:
         )
         self._recovery = OwnerRecordRecovery(
             RecordRecovery(
-                store, budget=_SOURCE_READ, scan_limit=_SCAN_PAGE, check_interval_s=_RESCAN_SECONDS
+                store,
+                budget=_SOURCE_READ,
+                scan_limit=_SCAN_PAGE,
+                check_interval_s=_RESCAN_SECONDS,
+                timers=timers,
             ),
             stage_refresh,
             new_id,
         )
 
     async def run(self, *, interval: float, timers: Timers) -> None:
+        self._recovery.scanner.set_timers(timers)
         while True:
             await self.recover_once()
             await timers.asleep(interval)

@@ -212,3 +212,66 @@ def test_interrupted_prefix_recheck_rejects_a_file_moving_during_the_read(
             checkpoint=first_pass.checkpoint,
             decode=change_during_read,
         )
+
+
+def test_single_row_above_chunk_budget_advances_and_rechecks_within_row_ceiling(
+    tmp_path: Path,
+) -> None:
+    record = tmp_path / "provider.jsonl"
+    oversized = b'{"type":"tool_result","body":"' + b"x" * 600 + b'"}\n'
+    tail = b'{"type":"done"}\n'
+    _ = record.write_bytes(_START + oversized + tail)
+    budget = ReadBudget(max_bytes=128, max_rows=4, max_prefix_bytes=128, max_row_bytes=1024)
+
+    first = read_jsonl(record, ZERO_CUT, end=None, budget=budget)
+    assert [entry.main_offset for entry in first.candidates] == [0]
+    assert first.more
+
+    second = read_jsonl(record, first.cut, end=None, budget=budget, checkpoint=first.checkpoint)
+    assert [entry.main_offset for entry in second.candidates] == [len(_START)]
+    assert second.cut.position == len(_START) + len(oversized)
+    assert second.more
+
+    third = read_jsonl(record, second.cut, end=None, budget=budget, checkpoint=second.checkpoint)
+    assert [entry.main_offset for entry in third.candidates] == [len(_START) + len(oversized)]
+    assert not third.more
+
+    with record.open("ab") as handle:
+        _ = handle.write(b'{"type":"after"}\n')
+    checkpoint = None
+    while True:
+        rechecked = read_jsonl(record, third.cut, end=None, budget=budget, checkpoint=checkpoint)
+        if rechecked.checkpoint is not None and not rechecked.checkpoint.complete:
+            checkpoint = rechecked.checkpoint
+            continue
+        assert [entry.data["type"] for entry in rechecked.candidates] == ["after"]
+        break
+
+    too_big = b'{"type":"tool_result","body":"' + b"y" * 2048 + b'"}\n'
+    with record.open("ab") as handle:
+        _ = handle.write(too_big)
+    with pytest.raises(RecordReadBudgetError, match="single complete source row"):
+        checkpoint = None
+        while True:
+            step = read_jsonl(record, rechecked.cut, end=None, budget=budget, checkpoint=checkpoint)
+            assert step.checkpoint is not None and not step.checkpoint.complete
+            checkpoint = step.checkpoint
+
+
+def test_incomplete_row_larger_than_chunk_budget_waits_for_newline(tmp_path: Path) -> None:
+    record = tmp_path / "provider.jsonl"
+    partial = b'{"type":"tool_result","body":"' + b"z" * 400 + b'"}'
+    _ = record.write_bytes(partial)
+    budget = ReadBudget(max_bytes=128, max_rows=4, max_prefix_bytes=128, max_row_bytes=1024)
+
+    pending = read_jsonl(record, ZERO_CUT, end=None, budget=budget)
+    assert pending.cut == ZERO_CUT
+    assert pending.candidates == ()
+    assert not pending.more
+
+    with record.open("ab") as handle:
+        _ = handle.write(b"\n")
+    finished = read_jsonl(record, ZERO_CUT, end=None, budget=budget)
+    assert len(finished.candidates) == 1
+    assert finished.cut.position == len(partial) + 1
+    assert not finished.more

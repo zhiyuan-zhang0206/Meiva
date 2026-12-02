@@ -1,12 +1,14 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
 import asyncio
+import threading
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID
 
 from base.agents.runtime_events.usage import unsealed_bindings
+from base.clock import Timers
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
 from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
 from base.lm.harness.registry import SessionRecord
@@ -30,6 +32,8 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     prefix_observation,
     probe,
     read_jsonl,
+    timing_checkpoint,
+    timing_observation,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.import_proof import (
     registry_cuts_match,
@@ -54,6 +58,16 @@ from services.agent_runner.agent_host.scheduling.record_recovery.store import (
     RecordStore,
 )
 
+_DEFERRAL_SUMMARY_SECONDS = 3600.0
+_MAX_TRACKED_DEFERRALS = 4096
+
+
+@dataclass(slots=True)
+class _DeferralState:
+    fingerprint: tuple[object, ...]
+    logged_at: float | None
+    suppressed: int = 0
+
 
 class RecordRecovery:
     def __init__(
@@ -63,13 +77,23 @@ class RecordRecovery:
         budget: ReadBudget,
         scan_limit: int,
         check_interval_s: float,
+        timers: Timers | None = None,
+        deferral_log_interval_s: float = _DEFERRAL_SUMMARY_SECONDS,
     ) -> None:
-        if scan_limit <= 0 or check_interval_s < 0:
+        if scan_limit <= 0 or check_interval_s < 0 or deferral_log_interval_s < 0:
             raise ValueError("invalid source scan bounds")
         self.store = store
         self._budget = budget
         self._limit = scan_limit
         self._interval_s = check_interval_s
+        self._timers = timers
+        self._deferral_log_interval_s = deferral_log_interval_s
+        self._deferrals: dict[tuple[UUID, str], _DeferralState] = {}
+        self._deferral_lock = threading.Lock()
+
+    def set_timers(self, timers: Timers) -> None:
+        with self._deferral_lock:
+            self._timers = timers
 
     async def import_registry(
         self,
@@ -134,8 +158,13 @@ class RecordRecovery:
             main = sources.get(RECORD)
             if main is None:
                 continue
+            verify_parent = _sidecars_need_parent_prefix(main, sources)
             main_failed, main_prepared = self._prepare_binding_source(
-                binding, main, main, usage=binding.binding_id in usage
+                binding,
+                main,
+                main,
+                usage=binding.binding_id in usage,
+                verify_prefix=verify_parent,
             )
             if main_prepared is not None:
                 prepared.append(main_prepared)
@@ -162,10 +191,63 @@ class RecordRecovery:
         source: SourceWatermark,
         *,
         usage: bool,
+        verify_prefix: bool = False,
     ) -> tuple[bool, PreparedSource | None]:
+        key = (binding.binding_id, source.source_kind)
         try:
-            result = self._prepare_one(binding, main, source, usage=usage)
+            result = self._prepare_one(
+                binding, main, source, usage=usage, verify_prefix=verify_prefix
+            )
         except (OSError, SourceUnprovenError, RecordReadBudgetError) as exc:
+            self._log_deferral(key, binding, main, source, exc)
+            return True, None
+        self._clear_deferral(key)
+        return False, result
+
+    def _clear_deferral(self, key: tuple[UUID, str]) -> None:
+        with self._deferral_lock:
+            _ = self._deferrals.pop(key, None)
+
+    def _log_deferral(
+        self,
+        key: tuple[UUID, str],
+        binding: RecoveryBinding,
+        main: SourceWatermark,
+        source: SourceWatermark,
+        exc: Exception,
+    ) -> None:
+        try:
+            file_signature = _signature(main, source)
+        except (OSError, SourceUnprovenError):
+            file_signature = None
+        fingerprint: tuple[object, ...] = (
+            file_signature,
+            source.cut,
+            type(exc).__name__,
+            str(exc),
+        )
+        now = self._timers.monotonic() if self._timers is not None else None
+        emit_initial = False
+        suppressed_count = 0
+        with self._deferral_lock:
+            prior = self._deferrals.get(key)
+            if prior is None or prior.fingerprint != fingerprint:
+                if prior is None and len(self._deferrals) >= _MAX_TRACKED_DEFERRALS:
+                    _ = self._deferrals.pop(next(iter(self._deferrals)))
+                self._deferrals[key] = _DeferralState(fingerprint, now, suppressed=0)
+                emit_initial = True
+            else:
+                prior.suppressed += 1
+                if (
+                    now is not None
+                    and prior.logged_at is not None
+                    and self._deferral_log_interval_s > 0
+                    and now - prior.logged_at >= self._deferral_log_interval_s
+                ):
+                    suppressed_count = prior.suppressed
+                    prior.logged_at = now
+                    prior.suppressed = 0
+        if emit_initial:
             logger.warning(
                 "record recovery deferred for agent {agent}, binding {binding}, source {kind}: {why}",
                 agent=binding.agent_id,
@@ -173,8 +255,25 @@ class RecordRecovery:
                 kind=source.source_kind,
                 why=str(exc),
             )
-            return True, None
-        return False, result
+        elif suppressed_count > 0:
+            logger.warning(
+                "record recovery still deferred for agent {agent}, binding {binding}, "
+                "source {kind} ({count} suppressed repeats): {why}",
+                agent=binding.agent_id,
+                binding=binding.binding_id,
+                kind=source.source_kind,
+                count=suppressed_count,
+                why=str(exc),
+            )
+        else:
+            logger.debug(
+                "record recovery deferral unchanged for agent {agent}, binding {binding}, "
+                "source {kind}: {why}",
+                agent=binding.agent_id,
+                binding=binding.binding_id,
+                kind=source.source_kind,
+                why=str(exc),
+            )
 
     def _prepare_one(
         self,
@@ -183,9 +282,10 @@ class RecordRecovery:
         source: SourceWatermark,
         *,
         usage: bool,
+        verify_prefix: bool = False,
     ) -> PreparedSource | None:
         signature = _signature(main, source)
-        if not _has_change(source, signature) and not (usage and signature is not None):
+        if not _should_prepare(source, signature, usage=usage, verify_prefix=verify_prefix):
             return None
         batch, continuation = self._read_source(main, source)
         ledger_entries = batch.candidates if source.source_kind == LEDGER else ()
@@ -203,9 +303,7 @@ class RecordRecovery:
         )
         if signature != _signature(main, source):
             raise SourceUnprovenError("the source changed before its observation was sealed")
-        observation = None if batch.more or continuation else signature
-        if batch.checkpoint is not None:
-            observation = prefix_observation(batch.checkpoint, observation)
+        observation = _format_observation(batch, continuation=continuation, signature=signature)
         return PreparedSource(
             binding, source, batch, observation, ledger_entries, timeline_input_keys
         )
@@ -214,7 +312,12 @@ class RecordRecovery:
         self, main: SourceWatermark, source: SourceWatermark
     ) -> tuple[FileBatch, bool]:
         if source.source_kind == TIMING:
-            batch = read_timings(Path(main.locator), budget=self._budget)
+            batch = read_timings(
+                Path(main.locator),
+                budget=self._budget,
+                cut=source.cut,
+                checkpoint=timing_checkpoint(source.observation),
+            )
             if batch.stamp is None and source.cut != ZERO_CUT:
                 raise SourceUnprovenError("the previously observed timing source is missing")
             return batch, False
@@ -325,6 +428,59 @@ def _signature(main: SourceWatermark, source: SourceWatermark) -> str | None:
     if stamp is None:
         return None
     return repr(stamp if source.source_kind == RECORD else (stamp, main.cut))
+
+
+def _should_prepare(
+    source: SourceWatermark,
+    signature: str | None,
+    *,
+    usage: bool,
+    verify_prefix: bool,
+) -> bool:
+    return _has_change(source, signature) or ((usage or verify_prefix) and signature is not None)
+
+
+def _format_observation(
+    batch: FileBatch, *, continuation: bool, signature: str | None
+) -> str | None:
+    observation = None if batch.more or continuation else signature
+    if batch.checkpoint is not None:
+        return prefix_observation(batch.checkpoint, observation)
+    if batch.timing_check is not None:
+        return timing_observation(batch.timing_check, observation)
+    return observation
+
+
+def _sidecars_need_parent_prefix(
+    main: SourceWatermark, sources: Mapping[str, SourceWatermark]
+) -> bool:
+    if main.complete_position <= 0:
+        return False
+    has_pending_sidecar = False
+    for kind, source in sources.items():
+        if kind == RECORD:
+            continue
+        try:
+            if _has_change(source, _signature(main, source)):
+                has_pending_sidecar = True
+                break
+        except (OSError, SourceUnprovenError):
+            continue
+    if not has_pending_sidecar:
+        return False
+    try:
+        stamp = probe(Path(main.locator))
+    except (OSError, SourceUnprovenError):
+        return False
+    if stamp is None:
+        return False
+    check = prefix_checkpoint(main.observation)
+    return not (
+        check is not None
+        and check.stamp == stamp
+        and check.cursor == main.cut
+        and check.checked.position >= main.complete_position
+    )
 
 
 def _parent_prefix_is_current(source: SourceWatermark, budget: ReadBudget) -> bool:

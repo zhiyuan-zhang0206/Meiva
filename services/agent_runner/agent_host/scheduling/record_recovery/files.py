@@ -50,6 +50,19 @@ class PrefixCheck:
 
 
 _CHECKPOINT_PREFIX = "jsonl-prefix-v1"
+_TIMING_CHECKPOINT_PREFIX = "timing-chunk-v1"
+
+
+@dataclass(frozen=True, slots=True)
+class TimingCheck:
+    stamp: SourceStamp
+    anchor_digest: str
+    processed: int
+    total: int
+
+    @property
+    def complete(self) -> bool:
+        return self.processed >= self.total
 
 
 def _cut_fields(cut: SourceCut) -> tuple[object, ...]:
@@ -62,10 +75,31 @@ def prefix_observation(check: PrefixCheck, signature: str | None) -> str:
     return f"{_CHECKPOINT_PREFIX} {' '.join(map(str, fields))}\n{signature or ''}"
 
 
+def timing_observation(check: TimingCheck, signature: str | None) -> str:
+    fields = (*check.stamp, check.anchor_digest, check.processed, check.total)
+    return f"{_TIMING_CHECKPOINT_PREFIX} {' '.join(map(str, fields))}\n{signature or ''}"
+
+
 def observed_signature(observation: str | None) -> str | None:
-    if observation and observation.startswith(f"{_CHECKPOINT_PREFIX} "):
+    if observation and observation.startswith(
+        (f"{_CHECKPOINT_PREFIX} ", f"{_TIMING_CHECKPOINT_PREFIX} ")
+    ):
         return observation.partition("\n")[2] or None
     return observation
+
+
+def timing_checkpoint(observation: str | None) -> TimingCheck | None:
+    if observation is None or not observation.startswith(f"{_TIMING_CHECKPOINT_PREFIX} "):
+        return None
+    _, dev, inode, size, mtime, ctime, anchor, processed, total = observation.partition("\n")[
+        0
+    ].split(" ")
+    return TimingCheck(
+        (int(dev), int(inode), int(size), int(mtime), int(ctime)),
+        anchor,
+        int(processed),
+        int(total),
+    )
 
 
 def prefix_checkpoint(observation: str | None) -> PrefixCheck | None:
@@ -101,10 +135,24 @@ class ReadBudget:
     max_bytes: int
     max_rows: int
     max_prefix_bytes: int
+    max_row_bytes: int | None = None
+    max_sidecar_bytes: int | None = None
 
     def __post_init__(self) -> None:
         if min(self.max_bytes, self.max_rows, self.max_prefix_bytes) <= 0:
             raise ValueError("source read budgets must be positive")
+        if self.max_row_bytes is not None and self.max_row_bytes < self.max_bytes:
+            raise ValueError("single-row read budget cannot be smaller than max_bytes")
+        if self.max_sidecar_bytes is not None and self.max_sidecar_bytes <= 0:
+            raise ValueError("sidecar read budget must be positive")
+
+    @property
+    def single_row_bytes(self) -> int:
+        return self.max_bytes if self.max_row_bytes is None else self.max_row_bytes
+
+    @property
+    def sidecar_bytes(self) -> int:
+        return self.max_bytes if self.max_sidecar_bytes is None else self.max_sidecar_bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +172,7 @@ class FileBatch:
     more: bool
     stamp: SourceStamp | None
     checkpoint: PrefixCheck | None = None
+    timing_check: TimingCheck | None = None
 
 
 type CandidateDecoder = Callable[[int, Mapping[str, object], bytes], SourceCandidate]
@@ -168,12 +217,13 @@ def _verify_pass(
     remaining = target - checked.position
     data = handle.read(min(limit, remaining))
     complete = data[: data.rfind(b"\n") + 1]
-    if not complete and remaining > limit and limit < budget.max_bytes:
+    row_cap = budget.single_row_bytes
+    if not complete and remaining > limit and limit < row_cap:
         # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
-        line = data + handle.readline(min(remaining, budget.max_bytes) - len(data))
+        line = data + handle.readline(min(remaining, row_cap) - len(data))
         complete = line if line.endswith(b"\n") else b""
     if not complete:
-        if remaining <= limit:
+        if remaining <= max(limit, row_cap):
             raise SourceUnprovenError("the saved source cut is not a complete line boundary")
         raise RecordReadBudgetError("a single ordered source row exceeds the read budget")
     return _extend(checked, complete)
@@ -283,10 +333,21 @@ def _read_tail(
     stop = size if end is None else end
     if not start <= stop <= size:
         raise SourceUnprovenError("the source does not cover the requested range")
-    tail = handle.read(min(stop - start, budget.max_bytes))
+    remaining = stop - start
+    tail = handle.read(min(remaining, budget.max_bytes))
     lines = tail.split(b"\n", budget.max_rows)
     complete = tail[: len(tail) - len(lines[-1])]
     more = start + len(tail) < stop or b"\n" in lines[-1]
+    if more and not complete and budget.single_row_bytes > len(tail):
+        # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
+        extra_cap = min(remaining, budget.single_row_bytes) - len(tail)
+        if extra_cap > 0:
+            line = tail + handle.readline(extra_cap)
+            if line.endswith(b"\n"):
+                complete = line
+                more = start + len(complete) < stop
+            else:
+                more = start + len(line) < stop
     if more and not complete:
         raise RecordReadBudgetError("a single complete source row exceeds the read budget")
     if end is not None and not more and start + len(complete) != end:

@@ -14,6 +14,7 @@ from base.agents.runtime_events.model import IndexedEvent
 from base.api_contracts.agent_contract import Harness
 from base.db.rows import aquery_one
 from base.deploy.schema.forward_markers import RUNTIME_PUBLICATION_REFERENCE
+from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
 from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
 from base.lm.harness.registry import FileSessionRegistry
@@ -24,6 +25,7 @@ from base.lm.harness.session.transcript.record_file import (
     RecordFile,
     UnreadRows,
 )
+from base.log import logger
 from base.paths import harness_sessions_dir
 from scripts.data_plane_ops.runtime_timeline_activation.contracts import (
     ActivationOutcome,
@@ -50,12 +52,14 @@ from services.agent_runner.agent_host.scheduling.record_recovery.catalog import 
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
+    PrefixCheck,
     ReadBudget,
     SourceCut,
     SourceStamp,
     SourceUnprovenError,
     pin_cut,
     pin_cuts,
+    prefix_observation,
     probe,
     read_jsonl,
 )
@@ -79,7 +83,11 @@ _READ_LIMITS = ReadBudget(
     max_bytes=MAX_BLOCK_BYTES,
     max_rows=2048,
     max_prefix_bytes=MAX_BLOCK_BYTES,
+    max_row_bytes=MAX_BLOCK_BYTES,
+    max_sidecar_bytes=MAX_SIDECAR_BYTES,
 )
+# meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
+_MAX_PREFIX_PASSES = 1024
 
 
 @dataclass(frozen=True)
@@ -132,28 +140,67 @@ async def load_active_binding(
     return binding, watermark
 
 
+def _record_prefix_pass(
+    path: Path,
+    target: int,
+    prior: PrefixCheck | None,
+    current: PrefixCheck,
+    passes: int,
+) -> int:
+    prev_checked = prior.checked.position if prior is not None else -1
+    if current.checked.position <= prev_checked:
+        raise SourceUnprovenError("record prefix check did not advance")
+    next_passes = passes + 1
+    if next_passes > _MAX_PREFIX_PASSES:
+        raise SourceUnprovenError("record prefix check exceeded maximum pass limit")
+    if next_passes == 1 or next_passes % 4 == 0:
+        logger.info(
+            "activate_runtime_timeline: verifying record prefix for {path} "
+            "({checked}/{target} bytes, pass {passes})",
+            path=str(path),
+            checked=current.checked.position,
+            target=target,
+            passes=next_passes,
+        )
+    return next_passes
+
+
 def _read_all_rows(
-    path: Path, start_cut: SourceCut, end_cut: SourceCut
+    path: Path,
+    start_cut: SourceCut,
+    end_cut: SourceCut,
+    *,
+    budget: ReadBudget = _READ_LIMITS,
 ) -> tuple[tuple[FileRow, ...], SourceStamp | None]:
     if end_cut.position == start_cut.position:
         return (), probe(path)
     rows: list[FileRow] = []
     cursor = start_cut
     stamp: SourceStamp | None = None
+    checkpoint: PrefixCheck | None = None
+    prefix_passes = 0
     while cursor.position < end_cut.position:
         batch = read_jsonl(
             path,
             cursor,
             end=end_cut.position,
             end_anchor=end_cut.anchor_digest,
-            budget=_READ_LIMITS,
+            budget=budget,
+            checkpoint=checkpoint,
         )
         stamp = batch.stamp
         if batch.checkpoint is not None and not batch.checkpoint.complete:
-            raise SourceUnprovenError("record prefix check did not complete within budget")
-        for item in batch.candidates:
-            if item.main_offset is not None and item.record_end is not None:
-                rows.append(FileRow(item.main_offset, item.record_end, item.data))
+            prefix_passes = _record_prefix_pass(
+                path, end_cut.position, checkpoint, batch.checkpoint, prefix_passes
+            )
+            checkpoint = batch.checkpoint
+            continue
+        checkpoint = batch.checkpoint
+        rows.extend(
+            FileRow(item.main_offset, item.record_end, item.data)
+            for item in batch.candidates
+            if item.main_offset is not None and item.record_end is not None
+        )
         if batch.cut.position <= cursor.position:
             raise SourceUnprovenError("record backfill reader did not advance")
         cursor = batch.cut
@@ -565,7 +612,14 @@ async def activate_external_tx(
         raise VerificationError("external agent has no machine assignment")
 
     seal_id = new_id()
-    observation = repr(prepared.end_stamp) if prepared.end_stamp is not None else None
+    observation = (
+        prefix_observation(
+            PrefixCheck(prepared.end_stamp, prepared.end_cut, prepared.end_cut, None),
+            repr(prepared.end_stamp),
+        )
+        if prepared.end_stamp is not None
+        else None
+    )
     batch_digest = sha256(
         f"activate:{target.id}:{epoch.seq}:{prepared.session_id}:"
         f"{prepared.start_cut.position}:{prepared.end_cut.position}:{prepared.end_cut.anchor_digest}".encode()

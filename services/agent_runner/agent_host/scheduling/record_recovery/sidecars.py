@@ -34,6 +34,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     SourceCandidate,
     SourceCut,
     SourceUnprovenError,
+    TimingCheck,
     file_snapshot,
     probe,
     read_jsonl,
@@ -78,36 +79,58 @@ def read_input_ledger(
     )
 
 
-def _planner_row(
-    handle: BufferedReader, offset: int, remaining: int
-) -> tuple[Mapping[str, object], int]:
-    if remaining <= 0:
-        raise RecordReadBudgetError("timing planner validation exceeds the read budget")
+def _read_planner_row(
+    handle: BufferedReader, offset: int, limit: int
+) -> tuple[Mapping[str, object], int] | None:
+    if limit <= 0:
+        return None
+    consumed = 0
     if offset:
         _ = handle.seek(offset - 1)
         if handle.read(1) != b"\n":
             raise SourceUnprovenError("a timing offset is not a planner row boundary")
-        remaining -= 1
+        consumed = 1
     else:
         _ = handle.seek(0)
+    remaining = limit - consumed
+    if remaining <= 0:
+        return None
     raw = handle.readline(remaining + 1)
     if len(raw) > remaining:
-        raise RecordReadBudgetError("a timing planner row exceeds the read budget")
+        return None
     rows = rows_after(Position(start=0, offset=offset, lines=0, sha256=""), raw)
     if len(rows) != 1 or rows[0].row is None or rows[0].row.get("type") != "PLANNER_RESPONSE":
         raise SourceUnprovenError("a timing entry has no complete planner row at its offset")
-    return rows[0].row, remaining - len(raw)
+    return rows[0].row, consumed + len(raw)
 
 
 def _timing_candidates(
-    record: BufferedReader, timing: TimingRecord, budget: ReadBudget
-) -> tuple[SourceCandidate, ...]:
-    if len(timing.entries) > budget.max_rows:
-        raise RecordReadBudgetError("the timing snapshot exceeds the entity budget")
+    record: BufferedReader,
+    timing: TimingRecord,
+    budget: ReadBudget,
+    *,
+    start_index: int = 0,
+) -> tuple[tuple[SourceCandidate, ...], int, int]:
+    offsets = sorted(map(int, timing.entries))
+    total = len(offsets)
     candidates: list[SourceCandidate] = []
-    remaining = budget.max_prefix_bytes
-    for offset in sorted(map(int, timing.entries)):
-        row, remaining = _planner_row(record, offset, remaining)
+    bytes_used = 0
+    index = start_index
+    while index < total:
+        if len(candidates) >= budget.max_rows:
+            break
+        if candidates and bytes_used >= budget.max_bytes:
+            break
+        offset = offsets[index]
+        if not candidates:
+            loaded = _read_planner_row(record, offset, budget.single_row_bytes)
+            if loaded is None:
+                raise RecordReadBudgetError("a timing planner row exceeds the read budget")
+        else:
+            loaded = _read_planner_row(record, offset, budget.max_bytes - bytes_used)
+            if loaded is None:
+                break
+        row, consumed = loaded
         value = measurement_for_row(timing, offset, row)
         if value is None:
             raise SourceUnprovenError("a timing entry does not match its planner fingerprint")
@@ -119,14 +142,23 @@ def _timing_candidates(
                 {"fingerprint": value.fingerprint, "ms": value.ms},
             )
         )
-    return tuple(candidates)
+        bytes_used += consumed
+        index += 1
+    return tuple(candidates), index, total
 
 
-def read_timings(main_path: Path, *, budget: ReadBudget) -> FileBatch:
+def read_timings(
+    main_path: Path,
+    *,
+    budget: ReadBudget,
+    cut: SourceCut = ZERO_CUT,
+    checkpoint: TimingCheck | None = None,
+) -> FileBatch:
     sidecar = timing_path(main_path)
     if probe(sidecar) is None:
         return FileBatch(ZERO_CUT, (), more=False, stamp=None)
-    cap = min(budget.max_bytes, MAX_SIDECAR_BYTES)
+    cap = min(budget.sidecar_bytes, MAX_SIDECAR_BYTES)
+    max_growth = max(budget.max_prefix_bytes, budget.single_row_bytes)
     try:
         with file_snapshot(sidecar) as (handle, stamp), file_snapshot(main_path) as (record, _):
             raw = handle.read(cap + 1)
@@ -134,15 +166,48 @@ def read_timings(main_path: Path, *, budget: ReadBudget) -> FileBatch:
                 raise RecordReadBudgetError("the timing snapshot exceeds the read budget")
             try:
                 timing = decode_timings(
-                    main_path, raw, allow_growth=True, max_growth_bytes=budget.max_prefix_bytes
+                    main_path, raw, allow_growth=True, max_growth_bytes=max_growth
                 )
             except ValueError as exc:
                 raise SourceUnprovenError("the timing snapshot does not validate") from exc
             if timing is None:
                 raise SourceUnprovenError("the timing snapshot revision does not match its record")
-            candidates = _timing_candidates(record, timing, budget)
             anchor = sha256(raw).hexdigest()
+            start_index = (
+                checkpoint.processed
+                if checkpoint is not None
+                and checkpoint.stamp == stamp
+                and checkpoint.anchor_digest == anchor
+                and 0 <= checkpoint.processed <= len(timing.entries)
+                else 0
+            )
+            candidates, next_index, total = _timing_candidates(
+                record, timing, budget, start_index=start_index
+            )
     except FileNotFoundError:
         raise SourceUnprovenError("the timing snapshot or its record disappeared") from None
-    cut = SourceCut(stamp[2], len(candidates), anchor)
-    return FileBatch(cut, candidates, more=False, stamp=stamp)
+    more = next_index < total
+    progress = TimingCheck(stamp, anchor, next_index, total)
+    next_cut = cut if more else SourceCut(stamp[2], total, anchor)
+    return FileBatch(next_cut, candidates, more=more, stamp=stamp, timing_check=progress)
+
+
+def pin_timing_cut(main_path: Path, *, budget: ReadBudget) -> SourceCut:
+    checkpoint: TimingCheck | None = None
+    expected_stamp = None
+    while True:
+        batch = read_timings(main_path, budget=budget, checkpoint=checkpoint)
+        if batch.stamp is None:
+            return ZERO_CUT
+        if expected_stamp is None:
+            expected_stamp = batch.stamp
+        elif batch.stamp != expected_stamp:
+            raise SourceUnprovenError("the timing snapshot changed while it was being verified")
+        if not batch.more:
+            return batch.cut
+        next_check = batch.timing_check
+        if next_check is None or (
+            checkpoint is not None and next_check.processed <= checkpoint.processed
+        ):
+            raise SourceUnprovenError("timing verification did not advance")
+        checkpoint = next_check
