@@ -70,6 +70,7 @@ from base.lm.harness import (
     InputLost,
     SessionFailed,
     TurnCompleted,
+    TurnFaulted,
     TurnStarted,
     completed_turn,
     fault_of_event,
@@ -355,23 +356,22 @@ class ForegroundRun:
             )
             return
         if (fault := fault_of_event(self._ctx.harness, event)) is not None:
+            if isinstance(event, TurnFaulted):
+                self._projector.post(partial(self._projector.sink.on_event, event))
             await self._usage.faulted(fault)
             raise fault
         settlements = self._advance_foreground(event)
         if self.protocol.observe(event):
             self._projector.post(partial(self._projector.sink.on_event, event))
-        match event:
-            case TurnStarted(turn_id=turn_id, keys=keys):
-                self._reply_watermarks.opening[turn_id] = frozenset(keys)
-                await self._usage.opened(event)
-            case AssistantText(turn_id=turn_id, text=text):
-                await self._on_assistant_text(turn_id, text)
-            case InputInContext(key=key, turn_id=turn_id):
-                self._turn_inputs.setdefault(turn_id, []).append(key)
-            case TurnCompleted():
-                await self._on_turn_completed(event)
-            case _:
-                pass
+        if isinstance(event, TurnStarted):
+            self._reply_watermarks.opening[event.turn_id] = frozenset(event.keys)
+            await self._usage.opened(event)
+        elif isinstance(event, AssistantText):
+            await self._on_assistant_text(event.turn_id, event.text)
+        elif isinstance(event, InputInContext):
+            self._turn_inputs.setdefault(event.turn_id, []).append(event.key)
+        elif isinstance(event, TurnCompleted):
+            await self._on_turn_completed(event)
         for settlement in settlements:
             await self._settle(settlement, lost=isinstance(event, InputLost))
             self._settling.remove(settlement.handed)

@@ -72,12 +72,24 @@ export function compareSeq(a: string, b: string): number {
   return BigInt(a) < BigInt(b) ? -1 : 1;
 }
 
+const MAX_DRAFT_BLOCKS = 512;
+const MAX_DRAFT_TEXT_CHARS = 256 * 1024;
+
+function isUnanchoredDraftBlock(blockId: string | null): boolean {
+  return blockId === null || blockId.startsWith("live_");
+}
+
 interface DraftBlock {
   readonly blockId: string | null;
   readonly kind: TimelineDraftKind;
   readonly seq: string;
   readonly text: string | null;
   readonly startedAt: number;
+  readonly finishedAt: number | null;
+  readonly done: boolean;
+  readonly source: string | null;
+  readonly inboundId: number | null;
+  readonly isError: boolean | null;
 }
 
 export interface RuntimeTimelineSnapshot {
@@ -98,6 +110,18 @@ function draftItem(turn: string | null, draft: DraftBlock): BackendTimelineItem 
   if (draft.text === null) return null;
   const baseId = `live.runtime.${turn}.${draft.blockId ?? "turn"}`;
   switch (draft.kind) {
+    case "input":
+      if (!draft.text) return null;
+      return {
+        item_id: `${baseId}.input`,
+        kind: "inbound_chat",
+        payload: draft.text,
+        created_at: null,
+        source: draft.source ?? "user",
+        inbound_id: draft.inboundId,
+        partial: true,
+        show_timestamp: false,
+      };
     case "reply":
       if (!draft.text) return null;
       return {
@@ -108,7 +132,7 @@ function draftItem(turn: string | null, draft: DraftBlock): BackendTimelineItem 
         created_at: null,
         source: null,
         inbound_id: null,
-        partial: true,
+        partial: !draft.done,
         show_timestamp: false,
       };
     case "reasoning":
@@ -120,9 +144,11 @@ function draftItem(turn: string | null, draft: DraftBlock): BackendTimelineItem 
         created_at: null,
         source: null,
         inbound_id: null,
-        partial: true,
+        partial: !draft.done,
         show_timestamp: false,
-        reasoningStartedAt: draft.startedAt,
+        ...(draft.done
+          ? { reasoningElapsedMs: Math.max(0, (draft.finishedAt ?? draft.startedAt) - draft.startedAt) }
+          : { reasoningStartedAt: draft.startedAt }),
       };
     case "tool_call":
       if (!draft.text) return null;
@@ -131,11 +157,12 @@ function draftItem(turn: string | null, draft: DraftBlock): BackendTimelineItem 
         kind: "agent_code",
         payload: draft.text,
         created_at: null,
-        source: null,
+        source: draft.source,
         inbound_id: null,
-        partial: true,
+        partial: !draft.done,
         show_timestamp: false,
-        codeStartedAt: draft.startedAt,
+        ...(draft.source ? { sdk_calls: [{ method: draft.source, count: 1 }] } : {}),
+        ...(draft.done ? {} : { codeStartedAt: draft.startedAt }),
       };
     case "tool_result":
       return {
@@ -145,10 +172,11 @@ function draftItem(turn: string | null, draft: DraftBlock): BackendTimelineItem 
         created_at: null,
         source: null,
         inbound_id: null,
-        partial: true,
+        partial: !draft.done,
         show_timestamp: false,
-        execPending: true,
-        execStartedAt: draft.startedAt,
+        ...(draft.done
+          ? { execElapsedMs: Math.max(0, (draft.finishedAt ?? draft.startedAt) - draft.startedAt) }
+          : { execPending: true as const, execStartedAt: draft.startedAt }),
       };
   }
 }
@@ -181,6 +209,7 @@ export class RuntimeTimelineStore {
   private readonly errorMarkers: EphemeralErrorMarker[] = [];
   private errorMarkerCounter = 0;
   private readonly fence = new Set<string | null>();
+  private fenceUnanchored = false;
   private fenceComplete = false;
   private fenceCursor: string | null = null;
   private head = "0";
@@ -271,7 +300,11 @@ export class RuntimeTimelineStore {
     this.publish();
   }
 
-  acceptPage(page: RuntimeTimelinePage, kind: "tail" | "after" | "older" | "around" | "hydrate"): boolean {
+  acceptPage(
+    page: RuntimeTimelinePage,
+    kind: "tail" | "after" | "older" | "around" | "hydrate",
+    nowMs = 1,
+  ): boolean {
     if (page.reset_window) return false;
     const newWindow = kind === "tail";
     if (!newWindow && this.context !== page.active_context_id) return false;
@@ -279,6 +312,7 @@ export class RuntimeTimelineStore {
       this.captureCompactedWindow(page);
       this.confirmed.clear();
       this.drafts.clear();
+      this.fenceUnanchored = false;
       this.fenceComplete = false;
       this.fenceCursor = null;
     }
@@ -292,6 +326,10 @@ export class RuntimeTimelineStore {
       const prior = this.confirmed.get(event.source_key);
       if (kind !== "after" && prior?.event.body_state === "available" && event.body_state !== "available") continue;
       this.confirmed.set(event.source_key, { event, item });
+    }
+    if (newWindow || kind === "after") {
+      this.retireConfirmedInputDrafts();
+      this.hydrateActiveDrafts(page, nowMs);
     }
     if (this.buffer !== null && (kind === "older" || kind === "around")) {
       const remaining = this.buffer.rows.filter((row) => !this.confirmed.has(row.item.item_id));
@@ -313,10 +351,11 @@ export class RuntimeTimelineStore {
   applyFence(page: RuntimeTimelinePage): boolean {
     if (this.context !== page.active_context_id || this.turn !== page.active_turn_id) return false;
     for (const block of page.fence) {
+      this.fenceUnanchored = true;
       this.fence.add(null);
       this.fence.add(block);
       for (const [key, entry] of this.drafts) {
-        if (entry.blockId === null || entry.blockId === block) {
+        if (isUnanchoredDraftBlock(entry.blockId) || entry.blockId === block) {
           this.drafts.delete(key);
         }
       }
@@ -329,30 +368,54 @@ export class RuntimeTimelineStore {
 
   clearDrafts(): void {
     this.drafts.clear();
+    this.fenceUnanchored = false;
     this.fenceComplete = false;
     this.fenceCursor = null;
     this.publish();
   }
 
   draft(event: TimelineDraftEvent, nowMs = 1): void {
-    if (!this.fenceComplete || compareSeq(this.sequence, this.head) < 0 || event.agent_id !== this.agentId || event.context_id !== this.context
-        || event.epoch !== this.epoch || event.turn_id !== this.turn || this.fence.has(event.block_id)) return;
+    if (
+      !this.fenceComplete ||
+      compareSeq(this.sequence, this.head) < 0 ||
+      event.agent_id !== this.agentId ||
+      event.context_id !== this.context ||
+      event.epoch !== this.epoch ||
+      event.turn_id !== this.turn ||
+      this.isBlockFenced(event.block_id)
+    ) {
+      return;
+    }
+    if (event.kind === "input" && event.inbound_id != null && this.hasConfirmedInbound(event.inbound_id)) {
+      return;
+    }
     const key = draftKey(event.block_id, event.kind);
     const previous = this.drafts.get(key);
-    if (!previous && this.drafts.size >= 128) return;
+    if (!previous && this.drafts.size >= MAX_DRAFT_BLOCKS) return;
     if (previous && compareSeq(event.delta_seq, previous.seq) <= 0) return;
     const contiguous = BigInt(event.delta_seq) === BigInt(previous?.seq ?? "0") + BigInt(1);
-    let text: string | null = event.op === "clear" ? "" : null;
-    if (event.op === "append" && contiguous && previous?.text !== null) {
+    let text: string | null = null;
+    if (event.op === "clear") {
+      text = "";
+    } else if (event.op === "replace") {
+      text = event.text.length <= MAX_DRAFT_TEXT_CHARS ? event.text : event.text.slice(0, MAX_DRAFT_TEXT_CHARS);
+    } else if (contiguous && previous?.text !== null) {
       const next = (previous?.text ?? "") + event.text;
-      if (next.length <= 256 * 1024) text = next;
+      if (next.length <= MAX_DRAFT_TEXT_CHARS) text = next;
     }
+    const done = event.done === true ? true : event.done === false ? false : (previous?.done ?? false);
+    const startedAt = previous?.startedAt ?? nowMs;
     this.drafts.set(key, {
       blockId: event.block_id,
       kind: event.kind,
       seq: event.delta_seq,
       text,
-      startedAt: previous?.startedAt ?? nowMs,
+      startedAt,
+      finishedAt: done ? (previous?.finishedAt ?? nowMs) : null,
+      done,
+      source: event.source ?? previous?.source ?? null,
+      inboundId: event.inbound_id ?? previous?.inboundId ?? null,
+      isError: event.is_error ?? previous?.isError ?? null,
     });
     this.publish();
   }
@@ -387,10 +450,66 @@ export class RuntimeTimelineStore {
     );
   }
 
+  private isBlockFenced(blockId: string | null): boolean {
+    return this.fence.has(blockId) || (this.fenceUnanchored && isUnanchoredDraftBlock(blockId));
+  }
+
+  private hasConfirmedInbound(inboundId: number): boolean {
+    for (const { item } of this.confirmed.values()) {
+      if (item.kind === "inbound_chat" && item.inbound_id === inboundId) return true;
+    }
+    return false;
+  }
+
+  private retireConfirmedInputDrafts(): void {
+    for (const [key, entry] of this.drafts) {
+      if (entry.kind === "input" && entry.inboundId !== null && this.hasConfirmedInbound(entry.inboundId)) {
+        this.drafts.delete(key);
+      }
+    }
+  }
+
+  private hydrateActiveDrafts(page: RuntimeTimelinePage, nowMs: number): void {
+    const blocks = page.active_drafts;
+    if (!blocks || blocks.length === 0 || this.turn === null || page.active_turn_id !== this.turn) {
+      return;
+    }
+    for (const block of blocks) {
+      if (block.turn_id !== this.turn) continue;
+      const blockId = block.block_id ?? null;
+      if (this.isBlockFenced(blockId)) continue;
+      if (block.kind === "input" && block.inbound_id != null && this.hasConfirmedInbound(block.inbound_id)) {
+        continue;
+      }
+      const key = draftKey(blockId, block.kind);
+      const existing = this.drafts.get(key);
+      if (existing && compareSeq(block.delta_seq, existing.seq) <= 0) continue;
+      if (!existing && this.drafts.size >= MAX_DRAFT_BLOCKS) continue;
+      const done = block.done;
+      const startedAt = existing?.startedAt ?? nowMs;
+      this.drafts.set(key, {
+        blockId,
+        kind: block.kind,
+        seq: block.delta_seq,
+        text: block.text,
+        startedAt,
+        finishedAt: done ? (existing?.finishedAt ?? nowMs) : null,
+        done,
+        source: block.source ?? existing?.source ?? null,
+        inboundId: block.inbound_id ?? existing?.inboundId ?? null,
+        isError: block.is_error ?? existing?.isError ?? null,
+      });
+    }
+  }
+
   private applyHead(page: RuntimeTimelinePage): void {
     if (this.turn !== page.active_turn_id || this.context !== page.active_context_id || this.epoch !== page.active_epoch) {
       this.drafts.clear();
       this.fence.clear();
+      this.fenceUnanchored = false;
+      if (this.activeCompact?.compactId.startsWith("external:")) {
+        this.activeCompact = null;
+      }
     }
     this.context = page.active_context_id;
     this.epoch = page.active_epoch;

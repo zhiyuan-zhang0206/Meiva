@@ -8,15 +8,17 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from psycopg import Connection
 from psycopg.rows import dict_row
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from base.agents.history.checkpoint_segment import read_native_body_batch
 from base.agents.history.runtime_locators import MAX_BODY_BATCH, NativeBodyBatch
 from base.agents.history.timeline_item import ResolvedTimelineBody, TimelineItem
 from base.agents.messages.quote import RuntimeQuoteEvidence
 from base.agents.runtime_events import reader
+from base.agents.runtime_events.live_drafts import read_live_drafts
 from base.agents.to_user.delivery.store import delivery_mode
 from base.api_contracts.runtime_event import (
+    ActiveDraftBlock,
     OpaqueId,
     RuntimeAttachmentBody,
     RuntimeBodyState,
@@ -63,6 +65,7 @@ class TimelinePage(BaseModel):
     reset_window: bool = False
     quote_eligible: list[Seq]
     items: list[RuntimeEventV2]
+    active_drafts: list[ActiveDraftBlock] = Field(default_factory=list)
 
 
 async def resolve_rows(
@@ -375,6 +378,41 @@ def _settled_event(
     return row.event(body, state=entry.body_state if entry is not None else None)
 
 
+def _allows_live_drafts(selector: PageSelector, window: TimelinePage) -> bool:
+    return (
+        window.active_turn_id is not None
+        and not window.reset_window
+        and selector.before_seq is None
+        and selector.around_seq is None
+        and selector.fence_after_seq is None
+    )
+
+
+def _draft_visible(block: ActiveDraftBlock, fenced: set[str], *, has_fenced: bool) -> bool:
+    if block.block_id in fenced:
+        return False
+    return not (has_fenced and (block.block_id is None or block.block_id.startswith("live_")))
+
+
+async def _attach_active_drafts(
+    request: Request, agent_id: int, selector: PageSelector, window: TimelinePage
+) -> None:
+    if not _allows_live_drafts(selector, window):
+        return
+    drafts = await read_live_drafts(gateway_state(request).bus, agent_id)
+    if drafts is None or (drafts.epoch, drafts.context_id, drafts.turn_id) != (
+        window.active_epoch,
+        window.active_context_id,
+        window.active_turn_id,
+    ):
+        return
+    fenced = {block for block in window.fence if block is not None}
+    has_fenced = bool(window.fence)
+    window.active_drafts.extend(
+        block for block in drafts.blocks if _draft_visible(block, fenced, has_fenced=has_fenced)
+    )
+
+
 @router.get("/api/agents/{agent_id}/timeline/v2", dependencies=[Depends(deny_isolated_result_read)])
 async def get_runtime_timeline(
     agent_id: int,
@@ -409,4 +447,5 @@ async def get_runtime_timeline(
     window.items.extend(
         _settled_event(row, resolved.get(row.seq), clear_pending=clear_pending) for row in rows
     )
+    await _attach_active_drafts(request, agent_id, selector, window)
     return window

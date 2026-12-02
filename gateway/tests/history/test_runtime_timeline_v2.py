@@ -5,6 +5,7 @@ import pytest
 
 from base.agents.history.runtime_locators import source_key
 from base.agents.runtime_events.model import key_bytes
+from base.events.live.bus import EventBus
 from gateway.tests.auth.gateway_config import gateway_test_client
 from gateway.tests.events.test_questions_endpoint import seed_agent
 
@@ -337,3 +338,111 @@ def test_cross_compaction_pagination_walks_older_contexts_and_deduplicates_stand
     seqs = [int(str(item["seq"])) for item in collected]
     assert seqs == [3, 4, 5, 6, 8, 10, 11]
     assert len({item["source_key"] for item in collected}) == len(collected)
+
+
+def test_runtime_timeline_v2_hydrates_active_drafts_and_respects_fence(
+    db_conn: psycopg.Connection,
+    event_bus: EventBus,
+) -> None:
+    import asyncio
+    from hashlib import sha256
+
+    from base.agents.runtime_events.live_drafts import (
+        RuntimeDraftSnapshot,
+        clear_live_drafts,
+        write_live_drafts,
+    )
+    from base.api_contracts.runtime_event import ActiveDraftBlock
+
+    agent = seed_agent(db_conn)
+    ctx = uuid4()
+    turn = uuid4()
+    fenced_block = uuid4()
+    open_block = uuid4()
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "INSERT INTO agent_harness_epochs(agent_id, seq, harness, source_start, switched_by) "
+            "VALUES (%s, 0, 'antigravity', 0, 'birth')",
+            (agent,),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_streams(agent_id, epoch, context_id, last_seq, active) "
+            "VALUES (%s, 0, %s, 1, true)",
+            (agent, ctx),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_events(agent_id, seq, epoch, context_id, kind, source_key, "
+            "semantic_digest, turn_id, provenance, visible, quote_eligible) "
+            "VALUES (%s, 1, 0, %s, 'turn_opened', %s, %s, %s, 'host', false, false)",
+            (agent, ctx, sha256(b"turn-open").digest(), sha256(b"turn-open").digest(), turn),
+        )
+
+    snapshot = RuntimeDraftSnapshot(
+        epoch=0,
+        context_id=str(ctx),
+        turn_id=str(turn),
+        blocks=(
+            ActiveDraftBlock(
+                turn_id=str(turn),
+                block_id="live_input_88",
+                kind="input",
+                delta_seq="1",
+                text="Mid-turn reload prompt",
+                done=True,
+                source="user",
+                inbound_id=88,
+            ),
+            ActiveDraftBlock(
+                turn_id=str(turn),
+                block_id=str(fenced_block),
+                kind="tool_call",
+                delta_seq="1",
+                text="ls -la",
+                done=True,
+                source="run_command",
+            ),
+            ActiveDraftBlock(
+                turn_id=str(turn),
+                block_id=str(open_block),
+                kind="tool_result",
+                delta_seq="1",
+                text="running...",
+                done=False,
+            ),
+        ),
+    )
+    assert asyncio.run(write_live_drafts(event_bus, agent, snapshot))
+    try:
+        path = f"/api/agents/{agent}/timeline/v2"
+        with gateway_test_client() as client:
+            resp = client.get(path)
+            assert resp.is_success, resp.text
+            body = resp.json()
+            assert [b["block_id"] for b in body["active_drafts"]] == [
+                "live_input_88",
+                str(fenced_block),
+                str(open_block),
+            ]
+            with db_conn.transaction():
+                _ = db_conn.execute(
+                    "UPDATE agent_runtime_streams SET last_seq=2 WHERE agent_id=%s", (agent,)
+                )
+                _ = db_conn.execute(
+                    "INSERT INTO agent_runtime_events(agent_id, seq, epoch, context_id, kind, "
+                    "source_key, semantic_digest, turn_id, block_id, provenance, visible, quote_eligible) "
+                    "VALUES (%s, 2, 0, %s, 'tool_call', %s, %s, %s, %s, 'provider', true, false)",
+                    (
+                        agent,
+                        ctx,
+                        sha256(b"tool-confirmed").digest(),
+                        sha256(b"tool-confirmed").digest(),
+                        turn,
+                        fenced_block,
+                    ),
+                )
+            resp2 = client.get(path)
+            assert resp2.is_success, resp2.text
+            body2 = resp2.json()
+            assert [b["block_id"] for b in body2["active_drafts"]] == [str(open_block)]
+    finally:
+        _ = asyncio.run(clear_live_drafts(event_bus, agent))

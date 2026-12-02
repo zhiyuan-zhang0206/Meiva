@@ -295,6 +295,22 @@ RuntimeEventBody = Annotated[
     Field(discriminator="type"),
 ]
 
+TimelineDraftKind = Literal["input", "reply", "reasoning", "tool_call", "tool_result"]
+
+
+class ActiveDraftBlock(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    turn_id: OpaqueId
+    block_id: OpaqueId | None = None
+    kind: TimelineDraftKind
+    delta_seq: ConfirmedSeq
+    text: str
+    done: bool = False
+    source: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    inbound_id: int | None = Field(default=None, exclude_if=_omitted_when_none)
+    is_error: bool | None = Field(default=None, exclude_if=_omitted_when_none)
+
 
 class RuntimeEventV2(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")

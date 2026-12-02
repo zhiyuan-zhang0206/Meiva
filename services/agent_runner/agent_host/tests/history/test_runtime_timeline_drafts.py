@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -7,22 +10,48 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.hosted import admit_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
+from base.agents.messages.harness_input_key import row_input_key
+from base.agents.runtime_events.live_drafts import (
+    MAX_SNAPSHOT_BLOCKS,
+    RuntimeDraftSnapshot,
+    bound_snapshot,
+    read_live_drafts,
+)
+from base.api_contracts.runtime_event import ActiveDraftBlock
 from base.api_contracts.user_delivery import UserDeliveryMode
+from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.db import Database, create_agent
+from base.events.live.bus import EventBus
 from base.events.live.projection import (
+    EVENT_ADAPTER,
     ChatDelta,
     ChatStart,
     CodeDelta,
     CodeStart,
+    CompactFinished,
+    CompactStarted,
+    ExecOutput,
     ExecOutputChunk,
     ExecStart,
     ReasoningDelta,
     ReasoningStart,
     TimelineDraft,
 )
+from base.lm.harness import (
+    AssistantText,
+    ContextCompacted,
+    InputInContext,
+    ReasoningText,
+    TextDelta,
+    ToolResult,
+    ToolUse,
+    TurnCompleted,
+    TurnOrigin,
+    TurnStarted,
+    Usage,
+)
 from base.lm.harness import ReasoningDelta as HarnessReasoningDelta
-from base.lm.harness import TextDelta, TurnOrigin, TurnStarted
-from base.native_process.runtime_incarnation import RuntimeWriteLease
+from base.native_process.runtime_incarnation import RuntimeIncarnation, RuntimeWriteLease
 from base.native_process.turn_identity import HostedTurnResources, NativeTurn
 from services.agent_runner.agent_host.runtime_timeline import TimelineScope, timeline_id
 from services.agent_runner.agent_host.scheduling.record_recovery.files import ZERO_CUT
@@ -55,7 +84,107 @@ def _native_writer() -> tuple[NativeDrafts, int, str]:
     return NativeDrafts(scope, lease, resources), agent, str(timeline_id(str(lease.id), "1"))
 
 
-def test_native_drafts_emit_reasoning_code_exec_and_reply_kinds() -> None:
+async def _setup_external_owner(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    tmp_path: Path,
+    *,
+    harness: str,
+    sealed: bool = False,
+) -> tuple[int, str, RuntimeIncarnation]:
+    agent = create_agent(db_conn)
+    machine = f"draft-ext-{harness}"
+    session_id = str(uuid4())
+    context = uuid4()
+    record_file = tmp_path / f"{harness}-{session_id}.jsonl"
+    _ = record_file.write_text('{"type":"USER_INPUT","status":"DONE"}\n', encoding="utf-8")
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "INSERT INTO agents_meta(id,status,machine,harness) VALUES (%s,'idling',%s,%s)",
+            (agent, machine, harness),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_harness_epochs(agent_id,seq,harness,session_id,source_start,switched_by) "
+            "VALUES (%s,0,%s,%s,0,'birth')",
+            (agent, harness, session_id),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active) "
+            "VALUES (%s,0,%s,true)",
+            (agent, context),
+        )
+    _ = insert(db_conn, agent)
+    owner = await admit_hosted_runtime(aops_pool, agent, machine, uuid4(), db=database)
+    assert owner is not None
+    if sealed:
+        binding_id = uuid4()
+        store = RecordStore(aops_pool)
+        binding = BindingSpec(binding_id, agent, 0, session_id, harness, machine, 0, 1)
+        assert await store.register(
+            owner,
+            binding,
+            sources=(
+                SourceRegistration(
+                    "record", session_id, record_file, "jsonl-v1", ZERO_CUT, ZERO_CUT, ZERO_CUT
+                ),
+            ),
+            writer_closed=True,
+        )
+        with db_conn.transaction():
+            _ = db_conn.execute(
+                "UPDATE runtime_source_watermarks SET seal_id=%s WHERE binding_id=%s",
+                (uuid4(), binding_id),
+            )
+    return agent, session_id, owner
+
+
+def _insert_claimed_inbound(
+    db_conn: psycopg.Connection,
+    agent_id: int,
+    content: str,
+    *,
+    source: str = "user",
+) -> tuple[int, str]:
+    with db_conn.transaction():
+        row = db_conn.execute(
+            """
+            INSERT INTO inbound_messages (agent_id, content, kind, source, status, claimed_at)
+            VALUES (%s, %s, 'chat', %s, 'claimed', statement_timestamp())
+            RETURNING id
+            """,
+            (agent_id, content, source),
+        ).fetchone()
+    assert row is not None and isinstance(row[0], int)
+    return row[0], row_input_key(row[0], None)
+
+
+def _drafts_by_kind(
+    drafts: list[TimelineDraft], kind: str, *, nonempty: bool = False
+) -> list[TimelineDraft]:
+    return [d for d in drafts if d.kind == kind and (not nonempty or bool(d.text))]
+
+
+def _completed(turn_id: str, session_id: str) -> TurnCompleted:
+    return TurnCompleted(
+        turn_id=turn_id,
+        session_id=session_id,
+        text="done",
+        subtype="success",
+        is_error=False,
+        interrupted=False,
+        stop_reason="end_turn",
+        num_turns=1,
+        duration_ms=100,
+        usage=Usage(),
+        cost_usd=None,
+        cumulative_cost_usd=None,
+        permission_denials=(),
+        generation=1,
+    )
+
+
+def test_native_drafts_emit_reasoning_code_exec_completion_and_reply_kinds() -> None:
     writer, agent, turn = _native_writer()
     emitted: list[str] = []
 
@@ -79,25 +208,30 @@ def test_native_drafts_emit_reasoning_code_exec_and_reply_kinds() -> None:
         ExecOutputChunk(agent_id=agent, item_id="2.0", content="ok\n").model_dump_json(),
         emitted.append,
     )
+    writer(
+        ExecOutput(agent_id=agent, item_id="2.0", content="final ok\n").model_dump_json(),
+        emitted.append,
+    )
     writer(ChatStart(agent_id=agent, item_id="3.0").model_dump_json(), emitted.append)
     writer(
         ChatDelta(agent_id=agent, item_id="3.0", content="done").model_dump_json(), emitted.append
     )
 
     drafts = [TimelineDraft.model_validate_json(raw) for raw in emitted]
-    assert [(d.kind, d.delta_seq, d.text, d.turn_id) for d in drafts] == [
-        ("reasoning", "1", "", turn),
-        ("reasoning", "2", "plan", turn),
-        ("tool_call", "1", "", turn),
-        ("tool_call", "2", "x = 1", turn),
-        ("tool_result", "1", "", turn),
-        ("tool_result", "2", "ok\n", turn),
-        ("reply", "1", "done", turn),
+    assert [(d.kind, d.delta_seq, d.op, d.text, d.done, d.turn_id) for d in drafts] == [
+        ("reasoning", "1", "append", "", None, turn),
+        ("reasoning", "2", "append", "plan", None, turn),
+        ("tool_call", "1", "append", "", None, turn),
+        ("tool_call", "2", "append", "x = 1", None, turn),
+        ("tool_result", "1", "append", "", None, turn),
+        ("tool_result", "2", "append", "ok\n", None, turn),
+        ("tool_result", "3", "replace", "final ok\n", True, turn),
+        ("reply", "1", "append", "done", None, turn),
     ]
     assert drafts[0].block_id == str(timeline_id(turn, "1.0"))
     assert drafts[2].block_id == str(timeline_id(turn, "1.1"))
     assert drafts[4].block_id == str(timeline_id(turn, "2.0"))
-    assert drafts[6].block_id == str(timeline_id(turn, "3.0"))
+    assert drafts[7].block_id == str(timeline_id(turn, "3.0"))
 
 
 def test_native_drafts_keepalive_bootstraps_unseen_exec_without_spam() -> None:
@@ -128,67 +262,194 @@ def test_native_drafts_keepalive_bootstraps_unseen_exec_without_spam() -> None:
     ]
 
 
-async def test_external_drafts_emit_reasoning_and_reply_without_null_block_collision(
+def test_bound_snapshot_caps_block_count_and_text_size() -> None:
+    blocks = tuple(
+        ActiveDraftBlock(
+            turn_id="turn-1",
+            block_id=f"live_{idx}",
+            kind="reasoning",
+            delta_seq="1",
+            text="x" * 2048,
+            done=True,
+        )
+        for idx in range(MAX_SNAPSHOT_BLOCKS + 20)
+    )
+    snapshot = bound_snapshot(
+        RuntimeDraftSnapshot(epoch=0, context_id="ctx-1", turn_id="turn-1", blocks=blocks)
+    )
+    assert len(snapshot.blocks) <= MAX_SNAPSHOT_BLOCKS
+    assert sum(len(block.text) for block in snapshot.blocks) <= 256 * 1024
+
+
+def _assert_antigravity_multistep_drafts(
+    drafts: list[TimelineDraft], inbound_1: int, inbound_2: int
+) -> None:
+    inputs = _drafts_by_kind(drafts, "input")
+    assert [(d.inbound_id, d.source, d.text, d.done) for d in inputs] == [
+        (inbound_1, "user", "First message", True),
+        (inbound_2, "agent:405", "Coalesced note", True),
+    ]
+    reasonings = _drafts_by_kind(drafts, "reasoning", nonempty=True)
+    assert [d.text for d in reasonings] == ["step 1 think", "step 2 think"]
+    assert reasonings[0].block_id != reasonings[1].block_id
+    tool_calls = _drafts_by_kind(drafts, "tool_call")
+    assert [(d.source, d.text, d.done) for d in tool_calls] == [("run_command", "ls -la", True)]
+    tool_results = _drafts_by_kind(drafts, "tool_result")
+    assert [(d.op, d.text, d.done, d.is_error) for d in tool_results] == [
+        ("append", "", False, None),
+        ("replace", "README.md\n", True, False),
+    ]
+    assert tool_calls[0].block_id == tool_results[0].block_id == tool_results[1].block_id
+    assert [d.text for d in _drafts_by_kind(drafts, "reply", nonempty=True)] == ["Final ", "answer"]
+
+
+async def test_external_drafts_antigravity_unsealed_coalesced_multistep_and_snapshot(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    agent, session_id, owner = await _setup_external_owner(
+        db_conn, aops_pool, database, tmp_path, harness="antigravity", sealed=False
+    )
+    inbound_1, key_1 = _insert_claimed_inbound(db_conn, agent, "First message", source="user")
+    inbound_2, key_2 = _insert_claimed_inbound(db_conn, agent, "Coalesced note", source="agent:405")
+    clock = Clock(
+        ClockConfig("UTC", None, False),
+        timers=SYSTEM_TIMERS,
+        now=lambda: datetime(2026, 12, 3, 1, 0, tzinfo=UTC),
+    )
+
+    emitted: list[str] = []
+    observer = ExternalDrafts(
+        aops_pool,
+        owner,
+        UserDeliveryMode.NAIVE,
+        emitted.append,
+        None,
+        bus=event_bus,
+        clock=clock,
+    )
+    await observer.observe(TurnStarted("bridge-1", TurnOrigin.INPUT, (key_1, key_2), 1), session_id)
+    await observer.observe(HarnessReasoningDelta("bridge-1", "step 1 think", None), session_id)
+    await observer.observe(
+        ToolUse("bridge-1", "tc-1", "run_command", {"CommandLine": "ls -la"}), session_id
+    )
+    await observer.observe(ToolResult("bridge-1", "tc-1", False, "README.md\n"), session_id)
+    await observer.observe(HarnessReasoningDelta("bridge-1", "step 2 think", None), session_id)
+    await observer.observe(TextDelta("bridge-1", "Final ", None), session_id)
+    await observer.observe(TextDelta("bridge-1", "answer", None), session_id)
+    await observer.observe(AssistantText("bridge-1", "Final answer"), session_id)
+    await observer.observe(_completed("bridge-1", session_id), session_id)
+
+    drafts = [TimelineDraft.model_validate_json(raw) for raw in emitted]
+    _assert_antigravity_multistep_drafts(drafts, inbound_1, inbound_2)
+
+    snapshot = await read_live_drafts(event_bus, agent)
+    assert snapshot is not None
+    assert [b.kind for b in snapshot.blocks] == [
+        "input",
+        "input",
+        "reasoning",
+        "tool_call",
+        "tool_result",
+        "reasoning",
+        "reply",
+    ]
+    assert snapshot.blocks[4].done is True
+    assert snapshot.blocks[4].text == "README.md\n"
+    assert snapshot.blocks[6].text == "Final answer"
+
+    await observer.finish(force=True)
+    assert await read_live_drafts(event_bus, agent) is None
+
+
+async def test_external_drafts_codex_reasoning_text_tools_and_compaction(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
     tmp_path: Path,
 ) -> None:
-    agent = create_agent(db_conn)
-    machine = "draft-external-unit"
-    session_id = str(uuid4())
-    context = uuid4()
-    record_file = tmp_path / "transcript_full.jsonl"
-    _ = record_file.write_text('{"type":"USER_INPUT","status":"DONE"}\n', encoding="utf-8")
-    with db_conn.transaction():
-        _ = db_conn.execute(
-            "INSERT INTO agents_meta(id,status,machine,harness) VALUES (%s,'idling',%s,'antigravity')",
-            (agent, machine),
-        )
-        _ = db_conn.execute(
-            "INSERT INTO agent_harness_epochs(agent_id,seq,harness,session_id,source_start,switched_by) "
-            "VALUES (%s,0,'antigravity',%s,0,'birth')",
-            (agent, session_id),
-        )
-        _ = db_conn.execute(
-            "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active) "
-            "VALUES (%s,0,%s,true)",
-            (agent, context),
-        )
-    _ = insert(db_conn, agent)
-    owner = await admit_hosted_runtime(aops_pool, agent, machine, uuid4(), db=database)
-    assert owner is not None
-    binding_id = uuid4()
-    store = RecordStore(aops_pool)
-    binding = BindingSpec(binding_id, agent, 0, session_id, "antigravity", machine, 0, 1)
-    assert await store.register(
-        owner,
-        binding,
-        sources=(
-            SourceRegistration(
-                "record", session_id, record_file, "jsonl-v1", ZERO_CUT, ZERO_CUT, ZERO_CUT
-            ),
-        ),
-        writer_closed=True,
+    _, session_id, owner = await _setup_external_owner(
+        db_conn, aops_pool, database, tmp_path, harness="codex", sealed=True
     )
-    with db_conn.transaction():
-        _ = db_conn.execute(
-            "UPDATE runtime_source_watermarks SET seal_id=%s WHERE binding_id=%s",
-            (uuid4(), binding_id),
-        )
+    clock = Clock(
+        ClockConfig("UTC", None, False),
+        timers=SYSTEM_TIMERS,
+        now=lambda: datetime(2026, 12, 3, 1, 5, tzinfo=UTC),
+    )
+    emitted: list[str] = []
+    observer = ExternalDrafts(
+        aops_pool, owner, UserDeliveryMode.NAIVE, emitted.append, None, clock=clock
+    )
+    await observer.observe(
+        TurnStarted("codex-1", TurnOrigin.INPUT, (), 1, provider_turn_id="prov-turn-9"),
+        session_id,
+    )
+    await observer.observe(ReasoningText("codex-1", "Codex summary reasoning"), session_id)
+    await observer.observe(
+        ToolUse("codex-1", "cmd-1", "command", {"command": "pytest -q"}), session_id
+    )
+    await observer.observe(ToolResult("codex-1", "cmd-1", False, "1 passed"), session_id)
+    await observer.observe(TextDelta("codex-1", "All green", "msg-9"), session_id)
+    await observer.observe(AssistantText("codex-1", "All green"), session_id)
+    await observer.observe(ContextCompacted(turn_id="codex-1"), session_id)
 
+    parsed = [EVENT_ADAPTER.validate_json(raw) for raw in emitted]
+    drafts = [event for event in parsed if isinstance(event, TimelineDraft)]
+    assert [(d.kind, d.op, d.text, d.done, d.source) for d in drafts] == [
+        ("reasoning", "replace", "Codex summary reasoning", True, None),
+        ("tool_call", "replace", "pytest -q", True, "command"),
+        ("tool_result", "append", "", False, None),
+        ("tool_result", "replace", "1 passed", True, None),
+        ("reply", "append", "All green", None, None),
+        ("reply", "append", "", True, None),
+    ]
+    compacts = [event for event in parsed if isinstance(event, (CompactStarted, CompactFinished))]
+    assert len(compacts) == 2
+    assert isinstance(compacts[0], CompactStarted)
+    assert isinstance(compacts[1], CompactFinished)
+    assert compacts[0].compact_id == compacts[1].compact_id
+    assert compacts[0].compact_id.startswith("external:")
+
+
+async def test_external_drafts_claude_keyed_dedup_chunking_and_steered_input(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    tmp_path: Path,
+) -> None:
+    agent, session_id, owner = await _setup_external_owner(
+        db_conn, aops_pool, database, tmp_path, harness="claude_code", sealed=True
+    )
+    steered_id, steered_key = _insert_claimed_inbound(db_conn, agent, "Steered follow-up")
     emitted: list[str] = []
     observer = ExternalDrafts(aops_pool, owner, UserDeliveryMode.NAIVE, emitted.append, None)
-    await observer.observe(TurnStarted("bridge-1", TurnOrigin.INPUT, ("in-1",), 1), session_id)
-    await observer.observe(HarnessReasoningDelta("bridge-1", "thinking ", None), session_id)
-    await observer.observe(TextDelta("bridge-1", "answer ", None), session_id)
-    await observer.observe(HarnessReasoningDelta("bridge-1", "more", None), session_id)
-    await observer.observe(TextDelta("bridge-1", "tail", None), session_id)
+    await observer.observe(TurnStarted("cl-1", TurnOrigin.INPUT, (), 1), session_id)
+    await observer.observe(HarnessReasoningDelta("cl-1", "keyed think", "m1:0"), session_id)
+    await observer.observe(ReasoningText("cl-1", "keyed think"), session_id)
+    await observer.observe(
+        ToolUse("cl-1", "tu-big", "Bash", {"command": "cat big.log"}), session_id
+    )
+    big_output = "A" * 20000
+    await observer.observe(ToolResult("cl-1", "tu-big", True, big_output), session_id)
+    await observer.observe(InputInContext(steered_key, "cl-1", 1), session_id)
+    await observer.observe(TextDelta("cl-1", "Done", "m2:0"), session_id)
+    await observer.observe(AssistantText("cl-1", "Done"), session_id)
 
     drafts = [TimelineDraft.model_validate_json(raw) for raw in emitted]
-    assert [(d.kind, d.block_id, d.delta_seq, d.text) for d in drafts] == [
-        ("reasoning", None, "1", "thinking "),
-        ("reply", None, "1", "answer "),
-        ("reasoning", None, "2", "more"),
-        ("reply", None, "2", "tail"),
+    assert [d.text for d in _drafts_by_kind(drafts, "reasoning", nonempty=True)] == ["keyed think"]
+
+    result_frames = _drafts_by_kind(drafts, "tool_result")
+    assert [(d.op, len(d.text), d.done, d.is_error) for d in result_frames] == [
+        ("append", 0, False, None),
+        ("replace", 16384, None, None),
+        ("append", 3616, True, True),
     ]
+
+    steered_inputs = _drafts_by_kind(drafts, "input")
+    assert [(d.inbound_id, d.text, d.done) for d in steered_inputs] == [
+        (steered_id, "Steered follow-up", True)
+    ]
+    assert [d.text for d in _drafts_by_kind(drafts, "reply", nonempty=True)] == ["Done"]

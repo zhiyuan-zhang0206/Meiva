@@ -46,7 +46,14 @@ from pydantic import (
     model_serializer,
 )
 
-from base.api_contracts.runtime_event import AgentId, ConfirmedSeq, Epoch, OpaqueId, Seq
+from base.api_contracts.runtime_event import (
+    AgentId,
+    ConfirmedSeq,
+    Epoch,
+    OpaqueId,
+    Seq,
+    TimelineDraftKind,
+)
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -414,9 +421,6 @@ class TimelineHead(_Base):
     freshness: Literal["fresh", "stale"]
 
 
-TimelineDraftKind = Literal["reply", "reasoning", "tool_call", "tool_result"]
-
-
 class TimelineDraft(_Base):
     role: Literal["timeline_draft"] = "timeline_draft"
     agent_id: AgentId
@@ -426,8 +430,12 @@ class TimelineDraft(_Base):
     block_id: OpaqueId | None
     kind: TimelineDraftKind = "reply"
     delta_seq: ConfirmedSeq
-    op: Literal["append", "clear"]
+    op: Literal["append", "clear", "replace"]
     text: Annotated[str, Field(max_length=16384)]
+    done: bool | None = None
+    source: str | None = None
+    inbound_id: int | None = None
+    is_error: bool | None = None
 
 
 TimelineSignal = TimelineHead | TimelineDraft

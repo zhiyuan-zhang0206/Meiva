@@ -583,7 +583,7 @@ export class RuntimeTimelinePool {
 
   private async readTail(entry: PoolEntry, signal: AbortSignal): Promise<void> {
     const result = await this.fetchV2Page(entry.agentId, undefined, signal);
-    entry.store.acceptPage(result, "tail");
+    entry.store.acceptPage(result, "tail", this.wallNow());
     const observed = this.observedHeads.get(entry.agentId);
     if (observed !== undefined) {
       entry.store.observeHead(observed);
@@ -666,7 +666,7 @@ export class RuntimeTimelinePool {
         if (rehydrateThisPass || compareSeq(entry.store.scan, entry.store.target) < 0) {
           const before = entry.store.scan;
           const result = await this.fetchV2Page(id, { after_seq: before }, controller.signal);
-          if (!entry.store.acceptPage(result, "after")) {
+          if (!entry.store.acceptPage(result, "after", this.wallNow())) {
             await this.readTail(entry, controller.signal);
           }
           if (entry.store.scan === before && compareSeq(entry.store.scan, entry.store.target) < 0) {

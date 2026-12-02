@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { classifySystemFrame, nextParseFailures, selectedAgentEvents } from "./sse-frames";
+import {
+  classifySystemFrame,
+  nextParseFailures,
+  readTimelineSignal,
+  selectedAgentEvents,
+} from "./sse-frames";
 
 describe("system frame", () => {
   it("heartbeat frame is liveness-only", () => {
@@ -74,5 +79,43 @@ describe("parse failure count", () => {
     expect(nextParseFailures(0)).toEqual({ failures: 1, reopen: false });
     expect(nextParseFailures(1)).toEqual({ failures: 2, reopen: false });
     expect(nextParseFailures(2)).toEqual({ failures: 0, reopen: true });
+  });
+});
+
+describe("timeline signal parsing", () => {
+  it("parses input/tool drafts with replace op and completion metadata", () => {
+    expect(
+      readTimelineSignal({
+        role: "timeline_draft",
+        agent_id: 7,
+        epoch: 0,
+        context_id: "ctx-1",
+        turn_id: "turn-1",
+        block_id: "live_input_42",
+        kind: "input",
+        delta_seq: "1",
+        op: "replace",
+        text: "hello",
+        done: true,
+        source: "user",
+        inbound_id: 42,
+        is_error: false,
+      }),
+    ).toEqual({
+      role: "timeline_draft",
+      agent_id: 7,
+      epoch: 0,
+      context_id: "ctx-1",
+      turn_id: "turn-1",
+      block_id: "live_input_42",
+      kind: "input",
+      delta_seq: "1",
+      op: "replace",
+      text: "hello",
+      done: true,
+      source: "user",
+      inbound_id: 42,
+      is_error: false,
+    });
   });
 });
