@@ -11,19 +11,27 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
+from psycopg_pool import AsyncConnectionPool
 from pydantic import SecretStr
 
 from base.agents.recovery.breaker import (
     HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS,
+    HALT_REASON_PREPARATION_IMPORT,
     HALT_REASON_QUOTA_EXHAUSTED,
     HALT_REASON_TURN_STALLED,
+    PERMANENT_REJECT_REASON_BILLING,
+    record_harness_halt,
+    record_permanent_reject_turn,
 )
 from base.db import Database
+from base.events.live.bus import EventBus
 from base.host.net.tests.local_http import closed_port_url
+from base.sessions.pty.tests.pty_service import pty_service as pty_service
 from cli.commands.cluster._provider_guard import (
     ProviderGuardConfig,
     fetch_balance,
@@ -46,6 +54,8 @@ from cli.commands.cluster.tests.health_probe_inputs import (
 from cli.database.runtime import CommandRuntime
 from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.command_inputs import command_runtime as command_runtime
+from ops.rpc_schemas import ReleaseAgentRequest
+from services.agent_runner.agent_host.lifecycle.release import release_resources
 
 _BALANCE = ("GET", "/user/balance")
 _LOW = {"is_available": True, "balance_infos": [{"currency": "CNY", "total_balance": "12.50"}]}
@@ -324,3 +334,52 @@ def test_an_unset_or_blank_key_is_no_key(
     command_runtime.config.set_field("deepseek_api_key", secret)
 
     assert provider_guard_config(command_runtime.config).deepseek_api_key is None
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected_before_release"),
+    [
+        (HALT_REASON_PREPARATION_IMPORT, HaltedAgents(0, 0, 0)),
+        (HALT_REASON_TURN_STALLED, HaltedAgents(0, 0, 1)),
+        (PERMANENT_REJECT_REASON_BILLING, HaltedAgents(1, 0, 0)),
+    ],
+)
+@pytest.mark.usefixtures("pty_service")
+async def test_release_clears_halted_agent_from_provider_guard_counts(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    event_bus: EventBus,
+    unit_home: Path,
+    operator_database: Callable[[], Database],
+    reason: str,
+    expected_before_release: HaltedAgents,
+) -> None:
+    agent_id = live_agent(db_conn, status="idling")
+    _ = db_conn.execute(
+        "UPDATE agents_meta SET machine = 'claim-test' WHERE id = %s",
+        (agent_id,),
+    )
+    db_conn.commit()
+    if reason == PERMANENT_REJECT_REASON_BILLING:
+        assert await record_permanent_reject_turn(aops_pool, agent_id, reason) == 1
+    else:
+        async with aops_pool.connection() as conn, conn.transaction():
+            await record_harness_halt(conn, agent_id, reason)
+
+    assert halted_agents(24.0, database_factory=operator_database) == expected_before_release
+
+    _ = await release_resources(
+        agent_id,
+        ReleaseAgentRequest(hide=True),
+        pool=aops_pool,
+        bus=event_bus,
+        machine="claim-test",
+        home=unit_home,
+    )
+
+    assert db_conn.execute(
+        "SELECT permanent_reject_streak, recovery_halted_at, last_permanent_reject_reason "
+        "FROM agents_meta WHERE id = %s",
+        (agent_id,),
+    ).fetchone() == (0, None, None)
+    assert halted_agents(24.0, database_factory=operator_database) == HaltedAgents(0, 0, 0)

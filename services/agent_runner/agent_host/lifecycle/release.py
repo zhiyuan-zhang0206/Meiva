@@ -16,6 +16,7 @@ from base.agents.observation.harness_background import (
     write_harness_background,
 )
 from base.agents.observation.shell_counts import write_shell_counts
+from base.agents.recovery.breaker import clear_recovery_halt
 from base.api_contracts.agent_contract import AgentNotFound, AgentStatus
 from base.db.protocols import AsyncPool
 from base.db.rows import IdRow
@@ -83,6 +84,7 @@ async def release_resources(
         if body.hide:
             _ = await set_visibility_async(conn, agent_id, visible=False)
             visibility_supported = True
+        await clear_recovery_halt(conn, agent_id)
         _ = await conn.execute(
             "UPDATE inbound_messages SET status = 'done', "
             "payload = COALESCE(payload, '{}'::jsonb) "

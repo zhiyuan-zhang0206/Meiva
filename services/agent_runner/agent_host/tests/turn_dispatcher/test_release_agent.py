@@ -7,6 +7,14 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.tests.ownership_support import agent_row, insert
+from base.agents.recovery.breaker import (
+    HALT_REASON_HARNESS_AUTH,
+    HALT_REASON_PREPARATION_IMPORT,
+    HALT_REASON_TURN_STALLED,
+    PERMANENT_REJECT_REASON_BILLING,
+    record_harness_halt,
+    record_permanent_reject_turn,
+)
 from base.clock import SYSTEM_TIMERS
 from base.daemon.health import start_health_server, stop_health_server
 from base.daemon.tests.health_support import unknown_image
@@ -187,3 +195,66 @@ async def test_release_settles_claimed_inbox_and_hides_idling_agent(
         "SELECT event_name, source FROM audit_events WHERE agent_id=%s AND event_name='agent_release'",
         (target,),
     ).fetchall() == [("agent_release", "user")]
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        HALT_REASON_PREPARATION_IMPORT,
+        HALT_REASON_TURN_STALLED,
+        HALT_REASON_HARNESS_AUTH,
+        PERMANENT_REJECT_REASON_BILLING,
+    ],
+)
+@pytest.mark.usefixtures("pty_service")
+async def test_release_clears_recovery_breaker_halt_and_preserves_other_cooldowns(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    event_bus: EventBus,
+    unit_home: Path,
+    reason: str,
+) -> None:
+    target = agent_row(db_conn)
+    existing_chat = insert(db_conn, target)
+    db_conn.commit()
+    if reason == PERMANENT_REJECT_REASON_BILLING:
+        assert await record_permanent_reject_turn(aops_pool, target, reason) == 1
+    else:
+        async with aops_pool.connection() as conn, conn.transaction():
+            await record_harness_halt(conn, target, reason)
+        _ = db_conn.execute(
+            "UPDATE agents_meta SET wake_suppressed_until = now() + interval '5 minutes', "
+            "wake_suppress_reason = 'stranded_wake' WHERE id = %s",
+            (target,),
+        )
+        db_conn.commit()
+
+    answer = await release_resources(
+        target,
+        ReleaseAgentRequest(hide=True),
+        pool=aops_pool,
+        bus=event_bus,
+        machine="claim-test",
+        home=unit_home,
+    )
+
+    assert answer.status == "idling"
+    assert db_conn.execute(
+        "SELECT permanent_reject_streak, recovery_halted_at, last_permanent_reject_reason "
+        "FROM agents_meta WHERE id = %s",
+        (target,),
+    ).fetchone() == (0, None, None)
+    if reason == PERMANENT_REJECT_REASON_BILLING:
+        assert db_conn.execute(
+            "SELECT wake_suppressed_until, wake_suppress_reason FROM agents_meta WHERE id = %s",
+            (target,),
+        ).fetchone() == (None, None)
+    else:
+        assert db_conn.execute(
+            "SELECT wake_suppressed_until > now(), wake_suppress_reason FROM agents_meta WHERE id = %s",
+            (target,),
+        ).fetchone() == (True, "stranded_wake")
+    assert db_conn.execute(
+        "SELECT status, payload->>'released' FROM inbound_messages WHERE id = %s",
+        (existing_chat,),
+    ).fetchone() == ("done", "true")
