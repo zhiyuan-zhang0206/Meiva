@@ -94,6 +94,7 @@ export function sortByItemId(items: BackendTimelineItem[]): BackendTimelineItem[
 function isStandingPromptItem(it: BackendTimelineItem): boolean {
   if (it.item_id === "0.0") return true;
   if (it.kind !== "system_prompt") return false;
+  if (it.runtimeSeq !== undefined) return true;
   const parts = parseItemIdParts(it.item_id);
   return parts !== null && parts.rank === 0 && parts.msg === 0;
 }

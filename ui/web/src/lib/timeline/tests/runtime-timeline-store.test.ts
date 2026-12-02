@@ -14,7 +14,7 @@ it.each([true, false])("rehydrates all windows when the older source is availabl
     route: "v2", head_seq: "260", scanned_through: "260", retention_floor: "0",
     active_context_id: "context", active_epoch: 0, active_turn_id: null,
     phase: "idle", fence: [], fence_after_seq: null, older_before_seq: "133",
-    reset_window: false, quote_eligible: [], rendered: {}, items: [],
+    reset_window: false, quote_eligible: [], items: [],
   };
   function item(seq: string): RuntimeTimelinePage["items"][number] {
     return {
@@ -37,9 +37,11 @@ it.each([true, false])("rehydrates all windows when the older source is availabl
       if (older && !olderOnline) return json({ ...base, scanned_through, items: [item(seq)] });
       return json({
         ...base, scanned_through,
-        items: [{ ...item(seq), body_state: "available" }],
-        rendered: { [seq]: { item_id: "rendered", kind: "agent_chat", payload: `restored-${seq}`,
-          show_timestamp: false, user_facing: true } },
+        items: [{
+          ...item(seq),
+          body_state: "available",
+          body: { type: "reply", text: `restored-${seq}`, user_facing: true },
+        }],
       });
     }
     return json(base);
@@ -89,7 +91,7 @@ function page(overrides: Partial<RuntimeTimelinePage> = {}): RuntimeTimelinePage
     route: "v2", head_seq: "9007199254740993", scanned_through: "9007199254740993",
     retention_floor: "0", active_context_id: "context", active_epoch: 0, active_turn_id: "turn",
     phase: "active_foreground", fence: [], fence_after_seq: null, older_before_seq: "9",
-    reset_window: false, quote_eligible: [], rendered: {}, items: [], ...overrides,
+    reset_window: false, quote_eligible: [], items: [], ...overrides,
   };
 }
 
@@ -146,8 +148,11 @@ describe("RuntimeTimelineStore", () => {
     expect(store.items()[0]?.payload).toContain("temporarily unavailable");
     store.acceptPage(page({
       scanned_through: event.seq,
-      items: [{ ...event, body_state: "available" }],
-      rendered: { [event.seq]: { item_id: "obsolete", kind: "agent_chat", payload: "hydrated", show_timestamp: false, user_facing: true } },
+      items: [{
+        ...event,
+        body_state: "available",
+        body: { type: "reply", text: "hydrated", user_facing: true },
+      }],
     }), "hydrate");
     expect(store.items()[0]?.item_id).toBe("stable");
     expect(store.items()[0]?.payload).toBe("hydrated");
@@ -210,17 +215,19 @@ describe("RuntimeTimelineStore", () => {
     expect(store.items()).toEqual([]);
   });
 
-  it("tracks liveCompact lifecycle and preserves pre-compact rows in compactBuffer across same-epoch compaction", () => {
+  it("tracks liveCompact lifecycle, preserves pre-compact rows in compactBuffer, and prunes them when older pages arrive", () => {
     const store = new RuntimeTimelineStore(42);
     const promptEvent = {
       schema_version: 2, agent_id: 42, seq: "1", epoch: 0, context_id: "ctx-1",
       kind: "prompt", source_key: "key-prompt", turn_id: null, block_id: null,
-      provenance: "native", body_state: "available", body: { type: "text", text: "System prompt" },
+      provenance: "native", body_state: "available",
+      body: { type: "text", text: "System prompt", show_timestamp: false },
     } as const;
     const replyEvent = {
       schema_version: 2, agent_id: 42, seq: "2", epoch: 0, context_id: "ctx-1",
       kind: "reply", source_key: "key-reply-1", turn_id: "turn", block_id: "block",
-      provenance: "native", body_state: "available", body: { type: "text", text: "Before compact" },
+      provenance: "native", body_state: "available",
+      body: { type: "reply", text: "Before compact", user_facing: true },
     } as const;
     store.acceptPage(page({
       head_seq: "2", scanned_through: "2", active_context_id: "ctx-1",
@@ -248,17 +255,12 @@ describe("RuntimeTimelineStore", () => {
     const summaryEvent = {
       schema_version: 2, agent_id: 42, seq: "3", epoch: 0, context_id: "ctx-2",
       kind: "compact", source_key: "key-compact", turn_id: null, block_id: null,
-      provenance: "native", body_state: "available", body: { type: "text", text: "Summary text" },
+      provenance: "native", body_state: "available",
+      body: { type: "compact", text: "Summary text", compact_id: "cmp-1", compact_kind: "summary" },
     } as const;
     store.acceptPage(page({
-      head_seq: "3", scanned_through: "3", active_context_id: "ctx-2",
+      head_seq: "3", scanned_through: "3", active_context_id: "ctx-2", older_before_seq: "3",
       items: [promptEvent, summaryEvent],
-      rendered: {
-        "3": {
-          item_id: "key-compact", kind: "inbound_compact_summary", payload: "Summary text",
-          compact_id: "cmp-1", show_timestamp: true, user_facing: true,
-        },
-      },
     }), "tail");
 
     expect(store.liveCompact).toBeNull();
@@ -266,27 +268,94 @@ describe("RuntimeTimelineStore", () => {
       [1, "key-reply-1", "Before compact"],
     ]);
     expect(store.items().map((it) => it.item_id)).toEqual(["key-prompt", "key-compact"]);
+
+    expect(store.acceptPage(page({
+      head_seq: "3", scanned_through: "2", active_context_id: "ctx-2", older_before_seq: null,
+      items: [replyEvent],
+    }), "older")).toBe(true);
+    expect(store.compactBuffer).toBeNull();
+    expect(store.items().map((it) => it.item_id)).toEqual(["key-prompt", "key-reply-1", "key-compact"]);
   });
 
-  it("renders text, attachment, and history_gap events natively from RuntimeEventV2 without rendered overlays", () => {
+  it("projects all five typed V2 body metadata groups losslessly without rendered overlays", () => {
     const store = new RuntimeTimelineStore(42);
+    const quote = {
+      source_agent_id: 42, source_item_id: "key-reply", author: "Agent",
+      created_at: "2026-12-01T00:00:00Z", text: "quoted snippet", source_seq: "2",
+    };
+    const upload = {
+      name: "report.pdf", size: 2048, content_type: "application/pdf", url: "/api/agents/42/uploads/b/0",
+    };
     store.acceptPage(page({
-      head_seq: "3", scanned_through: "3",
+      head_seq: "9", scanned_through: "9", quote_eligible: ["1", "2"],
       items: [
         {
           schema_version: 2, agent_id: 42, seq: "1", epoch: 0, context_id: "context",
-          kind: "reply", source_key: "key-text", turn_id: "turn", block_id: "b1",
-          provenance: "native", body_state: "available",
-          body: { type: "text", text: "Direct V2 reply", created_at: "2026-12-01T00:00:00Z" },
+          kind: "input", source_key: "key-input", turn_id: "turn", block_id: null,
+          provenance: "inbound", body_state: "available",
+          body: {
+            type: "input", text: "Look at these", created_at: "2026-12-01T00:00:00Z",
+            source: "user", inbound_id: 77, quote,
+            images: ["/img/a.png"], image_dimensions: [{ width: 320, height: 240 }], files: [upload],
+          },
         },
         {
           schema_version: 2, agent_id: 42, seq: "2", epoch: 0, context_id: "context",
-          kind: "attachment", source_key: "key-att", turn_id: "turn", block_id: "b2",
+          kind: "reply", source_key: "key-reply", turn_id: "turn", block_id: "b1",
           provenance: "native", body_state: "available",
-          body: { type: "attachment", url: "/img.png", mime: "image/png", caption: "Screen", width: 640, height: 480 },
+          body: {
+            type: "reply", text: "Internal narration", created_at: "2026-12-01T00:00:01Z",
+            user_facing: false, publication_key: "assistant:m1:0.0", model_call_ms: 410, activity_pending: true,
+          },
         },
         {
           schema_version: 2, agent_id: 42, seq: "3", epoch: 0, context_id: "context",
+          kind: "reasoning", source_key: "key-reason", turn_id: "turn", block_id: "b2",
+          provenance: "native", body_state: "available",
+          body: {
+            type: "reasoning", text: "Deep thought", reasoning_ms: 820, reasoning_tokens: 256, model_call_ms: 410,
+          },
+        },
+        {
+          schema_version: 2, agent_id: 42, seq: "4", epoch: 0, context_id: "context",
+          kind: "tool_call", source_key: "key-tool", turn_id: "turn", block_id: "b3",
+          provenance: "provider", body_state: "available",
+          body: {
+            type: "tool_call", text: "ls -la", source: "Bash", code_elapsed_ms: 90,
+            model_call_ms: 410, activity_pending: true, sdk_calls: [{ method: "Bash", count: 1 }],
+          },
+        },
+        {
+          schema_version: 2, agent_id: 42, seq: "5", epoch: 0, context_id: "context",
+          kind: "tool_result", source_key: "key-res", turn_id: "turn", block_id: "b4",
+          provenance: "provider", body_state: "available",
+          body: { type: "tool_result", text: "README.md\n", exec_ms: 55 },
+        },
+        {
+          schema_version: 2, agent_id: 42, seq: "6", epoch: 0, context_id: "context",
+          kind: "attachment", source_key: "key-att", turn_id: "turn", block_id: "b5",
+          provenance: "native", body_state: "available",
+          body: {
+            type: "attachment", text: "Two screenshots",
+            images: ["data:image/png;base64,a", "data:image/png;base64,b"],
+            image_dimensions: [{ width: 640, height: 480 }, null],
+            image_captions: ["[1] first.png", "[2] second.png"],
+          },
+        },
+        {
+          schema_version: 2, agent_id: 42, seq: "7", epoch: 0, context_id: "context",
+          kind: "compact", source_key: "key-cmp", turn_id: null, block_id: null,
+          provenance: "native", body_state: "available",
+          body: { type: "compact", text: "Compact req", compact_id: "cmp-9", compact_kind: "request" },
+        },
+        {
+          schema_version: 2, agent_id: 42, seq: "8", epoch: 0, context_id: "context",
+          kind: "standing_note", source_key: "key-note", turn_id: null, block_id: null,
+          provenance: "native", body_state: "available",
+          body: { type: "text", text: "Agent #42", source: "agent_id", show_timestamp: false },
+        },
+        {
+          schema_version: 2, agent_id: 42, seq: "9", epoch: 0, context_id: "context",
           kind: "history_gap", source_key: "key-gap", turn_id: null, block_id: null,
           provenance: "host", body_state: "available",
           body: { type: "history_gap", reason: "expired" },
@@ -295,8 +364,32 @@ describe("RuntimeTimelineStore", () => {
     }), "tail");
 
     expect(store.items()).toMatchObject([
-      { item_id: "key-text", kind: "agent_chat", payload: "Direct V2 reply", user_facing: true, created_at: "2026-12-01T00:00:00Z" },
-      { item_id: "key-att", kind: "attach", payload: "Screen", images: ["/img.png"], image_dimensions: [{ width: 640, height: 480 }] },
+      {
+        item_id: "key-input", kind: "inbound_chat", payload: "Look at these",
+        source: "user", inbound_id: 77, quote, images: ["/img/a.png"],
+        image_dimensions: [{ width: 320, height: 240 }], files: [upload], runtimeQuoteEligible: true,
+      },
+      {
+        item_id: "key-reply", kind: "agent_chat", payload: "Internal narration",
+        user_facing: false, publication_key: "assistant:m1:0.0", model_call_ms: 410, activity_pending: true,
+      },
+      {
+        item_id: "key-reason", kind: "agent_reasoning", payload: "Deep thought",
+        reasoning_ms: 820, reasoning_tokens: 256, model_call_ms: 410,
+      },
+      {
+        item_id: "key-tool", kind: "agent_code", payload: "ls -la", source: "Bash",
+        code_elapsed_ms: 90, model_call_ms: 410, activity_pending: true, sdk_calls: [{ method: "Bash", count: 1 }],
+      },
+      { item_id: "key-res", kind: "code_output", payload: "README.md\n", exec_ms: 55 },
+      {
+        item_id: "key-att", kind: "attach", payload: "Two screenshots",
+        images: ["data:image/png;base64,a", "data:image/png;base64,b"],
+        image_dimensions: [{ width: 640, height: 480 }, null],
+        image_captions: ["[1] first.png", "[2] second.png"],
+      },
+      { item_id: "key-cmp", kind: "inbound_compact_request", payload: "Compact req", compact_id: "cmp-9" },
+      { item_id: "key-note", kind: "system_marker", payload: "Agent #42", source: "agent_id", show_timestamp: false },
       { item_id: "key-gap", kind: "system_marker", payload: "status:Content is no longer available." },
     ]);
   });
@@ -307,11 +400,12 @@ it("exposes streamingCode, liveCompact, and compactBuffer reactively from useRun
     route: "v2", head_seq: "1", scanned_through: "1", retention_floor: "0",
     active_context_id: "ctx-1", active_epoch: 0, active_turn_id: "turn-1",
     phase: "active_foreground", fence: [], fence_after_seq: null, older_before_seq: null,
-    reset_window: false, quote_eligible: [], rendered: {},
+    reset_window: false, quote_eligible: [],
     items: [{
       schema_version: 2, agent_id: 42, seq: "1", epoch: 0, context_id: "ctx-1",
       kind: "reply", source_key: "key-1", turn_id: "turn-0", block_id: null,
-      provenance: "native", body_state: "available", body: { type: "text", text: "Prior reply" },
+      provenance: "native", body_state: "available",
+      body: { type: "reply", text: "Prior reply", user_facing: true },
     }],
   };
   const ctx2: RuntimeTimelinePage = {
@@ -320,14 +414,9 @@ it("exposes streamingCode, liveCompact, and compactBuffer reactively from useRun
     items: [{
       schema_version: 2, agent_id: 42, seq: "2", epoch: 0, context_id: "ctx-2",
       kind: "compact", source_key: "key-2", turn_id: null, block_id: null,
-      provenance: "native", body_state: "available", body: { type: "text", text: "Compacted" },
+      provenance: "native", body_state: "available",
+      body: { type: "compact", text: "Compacted", compact_id: "cmp-hook", compact_kind: "summary" },
     }],
-    rendered: {
-      "2": {
-        item_id: "key-2", kind: "inbound_compact_summary", payload: "Compacted",
-        compact_id: "cmp-hook", show_timestamp: true, user_facing: true,
-      },
-    },
   };
   let current = ctx1;
   const gateway = await startGateway(realNetwork.createServer, () => ({ kind: "json" as const, body: current }));

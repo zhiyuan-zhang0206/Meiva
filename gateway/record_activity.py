@@ -23,14 +23,17 @@ def _status_of(request: Request, agent_id: int) -> AgentStatus:
     return row.status
 
 
+async def agent_is_running(request: Request, agent_id: int) -> bool:
+    return (await asyncio.to_thread(_status_of, request, agent_id)) is AgentStatus.RUNNING
+
+
 # meiva:note
 # Call after awaiting the record RPC. Activity reflects canonical status at completion of the read;
 # record completeness and exact source identity remain the reader and admission boundaries.
 async def settle_record_activity(
     request: Request, agent_id: int, window: HarnessTimelineWindow
 ) -> HarnessTimelineWindow:
-    status = await asyncio.to_thread(_status_of, request, agent_id)
-    if status is not AgentStatus.RUNNING:
+    if not await agent_is_running(request, agent_id):
         items = [
             item.model_copy(update={"activity_pending": None}) if item.activity_pending else item
             for item in window.items

@@ -6,16 +6,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from threading import Lock
 
-from pydantic import BaseModel
-
 from base.agents.messages.kwargs import MeivaMsgType, read_meiva_kwargs
-
-
-# meiva:note
-# Per-method SDK call count recorded on an agent_code block's exec_output ToolMessage.
-class SdkCall(BaseModel):
-    method: str
-    count: int
+from base.api_contracts.runtime_event import SdkCall as SdkCall
 
 
 # meiva:note

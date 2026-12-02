@@ -3506,13 +3506,21 @@ export interface components {
         };
         RuntimeAttachmentBody: {
             type: "attachment";
-            url: string;
-            mime: string;
-            caption?: string | null;
-            width?: number | null;
-            height?: number | null;
+            text: string;
+            created_at?: string | null;
+            images?: string[] | null;
+            image_dimensions?: (components["schemas"]["ImageDimensions"] | null)[] | null;
+            image_captions?: string[] | null;
+            files?: components["schemas"]["TimelineUploadFile"][] | null;
         };
         RuntimeBodyState: "available" | "no_body" | "offline" | "timeout" | "budget_exhausted" | "revision_pending" | "withdrawn" | "expired";
+        RuntimeCompactBody: {
+            type: "compact";
+            text: string;
+            created_at?: string | null;
+            compact_id?: string | null;
+            compact_kind: "summary" | "request";
+        };
         RuntimeEventKind: "input" | "prompt" | "standing_note" | "system_return" | "reply" | "reasoning" | "tool_call" | "tool_result" | "attachment" | "timing_amendment" | "compact" | "harness_switch" | "input_ack" | "turn_opened" | "turn_ended" | "phase_changed" | "context_membership" | "fault" | "history_gap";
         RuntimeEventV2: {
             schema_version: 2;
@@ -3526,7 +3534,7 @@ export interface components {
             block_id: string | null;
             provenance: components["schemas"]["RuntimeProvenance"];
             body_state: components["schemas"]["RuntimeBodyState"];
-            body?: (components["schemas"]["RuntimeTextBody"] | components["schemas"]["RuntimeAttachmentBody"] | components["schemas"]["RuntimeInputAckBody"] | components["schemas"]["RuntimePhaseBody"] | components["schemas"]["RuntimeMembershipBody"] | components["schemas"]["RuntimeTimingBody"] | components["schemas"]["RuntimeFaultBody"] | components["schemas"]["RuntimeGapBody"]) | null;
+            body?: (components["schemas"]["RuntimeTextBody"] | components["schemas"]["RuntimeInputBody"] | components["schemas"]["RuntimeReplyBody"] | components["schemas"]["RuntimeReasoningBody"] | components["schemas"]["RuntimeToolCallBody"] | components["schemas"]["RuntimeToolResultBody"] | components["schemas"]["RuntimeAttachmentBody"] | components["schemas"]["RuntimeCompactBody"] | components["schemas"]["RuntimeInputAckBody"] | components["schemas"]["RuntimePhaseBody"] | components["schemas"]["RuntimeMembershipBody"] | components["schemas"]["RuntimeTimingBody"] | components["schemas"]["RuntimeFaultBody"] | components["schemas"]["RuntimeGapBody"]) | null;
         };
         RuntimeFaultBody: {
             type: "fault";
@@ -3540,6 +3548,17 @@ export interface components {
             type: "input_ack";
             inbound_id: number;
         };
+        RuntimeInputBody: {
+            type: "input";
+            text: string;
+            created_at?: string | null;
+            source?: string | null;
+            inbound_id?: number | null;
+            quote?: components["schemas"]["Quote"] | null;
+            images?: string[] | null;
+            image_dimensions?: (components["schemas"]["ImageDimensions"] | null)[] | null;
+            files?: components["schemas"]["TimelineUploadFile"][] | null;
+        };
         RuntimeMembershipBody: {
             type: "context_membership";
             first_seq: string;
@@ -3550,15 +3569,50 @@ export interface components {
             phase: "active_foreground" | "waiting_background" | "idle";
         };
         RuntimeProvenance: "native" | "provider" | "inbound" | "host" | "inherited" | "unattributed";
+        RuntimeReasoningBody: {
+            type: "reasoning";
+            text: string;
+            created_at?: string | null;
+            reasoning_ms?: number | null;
+            reasoning_tokens?: number | null;
+            model_call_ms?: number | null;
+        };
+        RuntimeReplyBody: {
+            type: "reply";
+            text: string;
+            created_at?: string | null;
+            user_facing: boolean;
+            publication_key?: string | null;
+            model_call_ms?: number | null;
+            activity_pending?: boolean | null;
+        };
         RuntimeTextBody: {
             type: "text";
             text: string;
             created_at?: string | null;
+            source?: string | null;
+            show_timestamp: boolean;
         };
         RuntimeTimingBody: {
             type: "timing_amendment";
             related_source_key: string;
             duration_ms: number;
+        };
+        RuntimeToolCallBody: {
+            type: "tool_call";
+            text: string;
+            created_at?: string | null;
+            source?: string | null;
+            code_elapsed_ms?: number | null;
+            model_call_ms?: number | null;
+            activity_pending?: boolean | null;
+            sdk_calls?: components["schemas"]["SdkCall"][] | null;
+        };
+        RuntimeToolResultBody: {
+            type: "tool_result";
+            text: string;
+            created_at?: string | null;
+            exec_ms?: number | null;
         };
         ScheduleCreate: {
             name: string;
@@ -3861,9 +3915,6 @@ export interface components {
             fence_after_seq: string | null;
             reset_window: boolean;
             quote_eligible: string[];
-            rendered: {
-                [key: string]: components["schemas"]["TimelineItem"];
-            };
             items: components["schemas"]["RuntimeEventV2"][];
         };
         TimelineResponse: {
