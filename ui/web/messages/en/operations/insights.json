@@ -44,7 +44,15 @@
     "running": "running",
     "online": "online",
     "agentRunners": "Agent runners",
+    "machines": "Machines",
     "agents": "Agents",
+    "allServicesHealthy": "All services healthy",
+    "serviceIssues": "Service health issues",
+    "agentHostOffline": "agent host offline",
+    "supervisorOffline": "supervisor offline",
+    "serviceOffline": "offline",
+    "grafanaMetrics": "Grafana Metrics",
+    "grafanaAlerts": "Alerts",
     "noServiceData": "No service data",
     "pid": "PID {pid}"
   }

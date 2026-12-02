@@ -184,7 +184,8 @@ describe("failure and loading", () => {
     );
     expect(container.querySelector("main")).not.toBeNull();
     expect(screen.getByRole("heading", { name: "Agent view" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Back to Insights" })).toBeTruthy();
+    const backLink = screen.getByRole("link", { name: "Back to agents" });
+    expect(backLink.getAttribute("href")).toBe("/");
     expect(screen.getByRole("separator", { name: "Resize the details panel" })).toBeTruthy();
     expect(screen.getByTestId("run-timeline-reader").textContent).toBe(
       "Click a block to read it here. Arrow keys move the selection; scroll to zoom and drag to pan.",

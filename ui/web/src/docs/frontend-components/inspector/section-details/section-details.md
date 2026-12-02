@@ -46,8 +46,7 @@ agents, or removing a finished task unmounts its query and aborts in-flight read
 both schedules owned by the agent (`owner_agent_id = agent_id`) and cluster-level
 schedules created by it (`owner_agent_id IS NULL` with `created_by_agent_id = agent_id`),
 ordered by status priority (`running`, `error`, `scheduled`, `stopped`, others) and
-next launch time. The section hides itself when empty. Each row links to
-`/control/schedules?schedule={id}`, shows a status dot,
+next launch time. The section hides itself when empty. Each platform schedule row opens the Settings modal directly to `Schedules` with that schedule expanded and highlighted (zero route jump), shows
 the truncated name with full trigger/status/machine tooltip, a compact `Cluster`
 badge whenever `owner_agent_id` is null, and either the next fire time (for
 scheduled rows) or the localized status label on the right.

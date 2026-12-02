@@ -7,12 +7,13 @@
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 
 import { fakeNavigation, navigationWrapper } from "@/lib/browser/navigation/testing";
 import { FIRING_ALERTS_QUERY_KEY } from "@/lib/notifications/use-firing-alerts";
 import { ICON_SIZE_CLASS } from "@/lib/layout/layout";
+import { useStore } from "@/lib/state/store";
 
 import { SidebarFooter } from "./footer";
 import { WallClockProvider } from "@/lib/transport/transport-context";
@@ -20,6 +21,7 @@ import { renderWithBrowser as rtlRender } from "@/test-support/render";
 import { resetTransport, transport } from "@/test-support/fake-api";
 beforeEach(() => {
   resetTransport();
+  useStore.setState({ settingsModal: { open: false, anchor: "config", scheduleId: null } });
   transport.getFiringAlerts.mockImplementation(() => new Promise(() => undefined));
   transport.getStatsDashboard.mockImplementation(() => new Promise(() => undefined));
   transport.getUiContributions.mockImplementation(() => Promise.resolve({ themes: [], nav: [], stats: [] }));
@@ -56,7 +58,7 @@ afterEach(() => {
 
 describe("SidebarFooter icon row", () => {
   it("leads the row with the firing-alert bell", () => {
-    renderFooter(<SidebarFooter activeAgentId={7} />);
+    renderFooter(<SidebarFooter />);
     const bell = screen.getByTestId("alerts-badge");
     expect(bell.parentElement?.firstElementChild).toBe(bell);
   });
@@ -69,14 +71,14 @@ describe("SidebarFooter icon row", () => {
   // `min-h-9` control row), which would make the footer's rule derive from the composer's.
   // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/bottom-rules.md
   it("keeps its own band height instead of tracking the composer", () => {
-    renderFooter(<SidebarFooter activeAgentId={7} />);
+    renderFooter(<SidebarFooter />);
     const footer = screen.getByTestId("sidebar-footer");
     expect(footer.style.minHeight).toBe("");
     expect(footer.style.getPropertyValue("--composer-band-height")).toBe("");
   });
 
   it("draws the sidebar's own compact band, not the composer's", () => {
-    renderFooter(<SidebarFooter activeAgentId={7} />);
+    renderFooter(<SidebarFooter />);
     const footer = screen.getByTestId("sidebar-footer");
     const classes = footer.className.split(" ");
     for (const cls of ["border-t", "py-1"]) expect(classes).toContain(cls);
@@ -90,17 +92,25 @@ describe("SidebarFooter icon row", () => {
     // User ruling 2026-10-29: the composer's upload glyph (16px) is the
     // reference for the shell's icon buttons.
     // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
-    renderFooter(<SidebarFooter activeAgentId={7} />);
+    renderFooter(<SidebarFooter />);
     const icons = screen.getByTestId("sidebar-footer").querySelectorAll("svg");
     expect(icons.length).toBeGreaterThan(0);
     for (const icon of icons) expect(icon.getAttribute("class")).toContain(ICON_SIZE_CLASS);
   });
 
-  it("puts Fleet, Insights and Control after the bell", () => {
-    renderFooter(<SidebarFooter activeAgentId={7} />);
+  it("puts only the alert bell and Settings modal trigger on the right (no Fleet or Insights)", () => {
+    renderFooter(<SidebarFooter />);
     const row = screen.getByTestId("alerts-badge").parentElement!;
     const labels = [...row.querySelectorAll("[aria-label]")].map((node) => node.getAttribute("aria-label"));
-    expect(labels.slice(0, 4)).toEqual(["3 active critical or error alerts", "Fleet", "Insights", "Control"]);
-    expect(screen.getByRole("link", { name: "Control" }).getAttribute("href")).toBe("/control");
+    expect(labels).toEqual(["3 active critical or error alerts", "Settings"]);
+    expect(screen.queryByRole("button", { name: "Fleet" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Insights" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(useStore.getState().settingsModal).toEqual({
+      open: true,
+      anchor: "config",
+      scheduleId: null,
+    });
   });
 });

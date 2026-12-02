@@ -380,6 +380,20 @@ describe("SchedulesPage", () => {
     expect(cell.closest("tr")?.getAttribute("data-highlighted")).toBeNull();
     expect(transport.scheduleLogs).not.toHaveBeenCalled();
   });
+
+  it("expands and highlights the focusedScheduleId passed from the Settings modal", async () => {
+    const second: ScheduleSummary = { ...SCHEDULE, id: 2, name: "modal-linked-schedule" };
+    transport.listSchedules.mockResolvedValue([SCHEDULE, second]);
+    transport.scheduleLogs.mockResolvedValue({ source: "latest", lines: ["modal-log"] });
+    transport.scheduleRuns.mockResolvedValue([]);
+
+    wrap(<SchedulesPageView navigate={pushSpy} focusedScheduleId={2} />);
+
+    const linkedCell = await screen.findByText("modal-linked-schedule");
+    const row = linkedCell.closest("tr");
+    expect(row?.getAttribute("data-highlighted")).toBe("true");
+    await waitFor(() => expect(screen.getByText("modal-log")).toBeTruthy());
+  });
 });
 
 describe("Schedule status meaning", () => {

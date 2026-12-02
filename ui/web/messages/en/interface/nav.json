@@ -3,6 +3,7 @@
   "fleet": "Fleet",
   "insights": "Insights",
   "control": "Control",
+  "settings": "Settings",
   "backToAgents": "Back to agents",
   "openOkfGraph": "Open OKF graph",
   "pendingAttention": "{count} pending updates and questions",

@@ -2,7 +2,7 @@
 "agent-sidebar.test.tsx" = ["index.tsx", "sidebar-test-mock.tsx"]
 "body.tsx" = ["directory.tsx", "spawn-popover.tsx", "types.ts"]
 "footer.test.tsx" = ["footer.tsx"]
-"footer.tsx" = ["icon-button.tsx", "links.ts"]
+"footer.tsx" = ["icon-button.tsx"]
 "index.tsx" = ["body.tsx", "directory.tsx", "footer.tsx", "header.tsx", "icon-button.tsx", "search-overlay.tsx", "spawn-popover.tsx", "types.ts"]
 "search-overlay.tsx" = ["directory.tsx"]
 "sidebar-status-cards.test.tsx" = ["index.tsx", "sidebar-test-mock.tsx"]

@@ -55,6 +55,8 @@
     "app": "App"
   },
   "title": "Settings",
+  "modalDescription": "Configure Meiva preferences, schedules, extensions, and live cluster status.",
+  "statusDescription": "Live cluster machines and service health.",
   "backToAgents": "Back to agents",
   "openOkfGraph": "Open OKF graph",
   "app": "App",

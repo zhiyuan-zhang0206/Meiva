@@ -22,18 +22,13 @@ Meiva's web user interface — Next.js 16 (App Router) + React 19 + Tailwind CSS
 /fleet                        Fleet supervision view — agent relationship graph
 /login                        Login page
 /shell/[agentId]/[sessionId]  Terminal session (session backend proxy)
-/control                      Control vertical long page — write/admin surface (observation surface split to /insights)
-                              First-level section anchors: guide/config/display/plugins/mcp/skills/schedules/okf-graph (8th section, added 2026-07-24: button opens /api/okf/graph — D3 force-directed .meiva.okf.md doc graph, rebuilt from the current doc tree per request)
-                              Top header: chat link + title; left two-level anchor nav (ControlNav) + right single scroll container (replaces TabBar)
-                              Structure + data queries all ready on first screen (not expanded on scroll); IntersectionObserver only pauses polling after leaving viewport (enabled:visible,visibility.tsx, saves connection budget)
-                              Anchor jump instant (scrollIntoView behavior:auto)
-                              Section components are also bare routes: control/{guide,config,display,schedules,inventory,skills}/page.tsx
+/control                      Compatibility route — opens `/` with the floating Settings modal (`SettingsModalHost`) at the requested `#hash` / `?schedule=<id>`
+                              Settings modal groups: Preferences (General), Manage (Schedules/Skills/Plugins/MCP), System (Status/Advanced/Guide/App). Only the selected category mounts; zero background polling when closed.
+                              Section components remain reachable as bare routes: control/{guide,config,display,schedules,inventory,skills,status}/page.tsx
                               inventory/page.tsx exports PluginsInventory/McpInventory (shared /api/inventory query) as Plugins+MCP sections
-/insights                     Observation surface (read) — Status + Ops sections, same shell as Control (sharing ControlNav + single scroll container INSIGHTS_SCROLL_ID)
-                              Visibility-bounded Status polling (15s); readiness, host roster and reported release observations. No deployment mutation or source-checkout update preflight.
-                              Ops links to Grafana (dashboard and active critical and error alert instances); Meiva keeps no alert view of its own.
-                              Section components are also bare routes: insights/{status,ops}/page.tsx; insights/alerts/page.tsx redirects to the Ops anchor
-/insights/run/[agentId]       Run-level tracing view — a direct, shareable linear turn track for one agent, with prioritized event connectors and click-through turn details (time, usage, cost, model, execs, anomalies). It reads the gateway's bounded run session, offers explicit start/end and zoom windows, requests one-hour buckets up front for explicit windows of at least six hours, and switches after a turn response above 400 rows. Insights and the active inspector link here.
+/insights                     Compatibility route — redirects to `/` with Settings modal open on System → Status (compact Machines table + exception-only service health + Grafana Metrics/Alerts links; 15s poll active only while open on Status).
+                              insights/status renders StatusPanel directly; insights/{ops,alerts} forward to /insights.
+/insights/run/[agentId]       Run-level tracing view — a direct, shareable linear turn track for one agent (back link returns to `/`), with prioritized event connectors and click-through turn details (time, usage, cost, model, execs, anomalies). It reads the gateway's bounded run session, offers explicit start/end and zoom windows, requests one-hour buckets up front for explicit windows of at least six hours, and switches after a turn response above 400 rows.
 /control#skills               Installed skills read-only table: name/layer origin (core=repo|plugin|machine=user|untracked)/enabled/local drift (GET /api/skills, single-machine gateway local read)
 ```
 

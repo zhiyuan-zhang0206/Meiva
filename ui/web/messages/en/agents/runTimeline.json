@@ -1,5 +1,6 @@
 {
   "title": "Agent view",
+  "backToAgents": "Back to agents",
   "backToInsights": "Back to Insights",
   "insightsEntry": "Agent view",
   "insightsEntryDescription": "Put any agents on one timeline: each one's understanding tree and message history.",
