@@ -34,8 +34,9 @@ _DESCRIPTION_LIMIT = 120
 # description is the only thing the agent is told when the work is lost. `until` is the wall-clock
 # second (epoch) after which the item no longer counts as pending: a one-shot timer that has come
 # due, a recurring cron past its seven-day expiry. None means the adapter knows no end.
-# `item_id` and `started_at` are optional observation metadata carried through Redis snapshots to
-# the Inspector panel without breaking older records or callers that omit them.
+# `item_id`, `started_at`, and `active_workers_count` are optional observation metadata carried
+# through Redis snapshots to the Inspector panel without breaking older records or callers that
+# omit them.
 @dataclass(frozen=True, slots=True)
 class BackgroundItem:
     kind: BackgroundKind
@@ -43,6 +44,7 @@ class BackgroundItem:
     until: float | None = None
     item_id: str | None = None
     started_at: float | None = None
+    active_workers_count: int = 0
 
     def pending_at(self, now: float) -> bool:
         return self.until is None or self.until > now
@@ -124,6 +126,8 @@ def encode_items(items: Sequence[BackgroundItem]) -> list[dict[str, object]]:
             entry["item_id"] = item.item_id
         if item.started_at is not None:
             entry["started_at"] = item.started_at
+        if item.active_workers_count > 0:
+            entry["active_workers_count"] = item.active_workers_count
         encoded.append(entry)
     return encoded
 
@@ -134,6 +138,14 @@ def _optional_float(value: object, *, field: str, source: str) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise TypeError(f"{source}: a background entry's {field} must be a number or null")
     return float(value)
+
+
+def _nonnegative_int(value: object, *, field: str, source: str) -> int:
+    if value is None:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise TypeError(f"{source}: a background entry's {field} must be a non-negative integer")
+    return value
 
 
 def _decode_item(entry: object, *, source: str) -> BackgroundItem:
@@ -151,6 +163,9 @@ def _decode_item(entry: object, *, source: str) -> BackgroundItem:
         until=_optional_float(entry.get("until"), field="until", source=source),
         item_id=item_id,
         started_at=_optional_float(entry.get("started_at"), field="started_at", source=source),
+        active_workers_count=_nonnegative_int(
+            entry.get("active_workers_count"), field="active_workers_count", source=source
+        ),
     )
 
 

@@ -5,9 +5,9 @@ import type { AgentRow } from "@/lib/contracts/types";
 import type { InspectorActivitySection } from "@/lib/state/store";
 
 export const AGENT_ACTIVITIES = {
-  schedules: { section: "schedules", field: "active_schedules_count", label: "activeSchedules", title: "sectionSchedules", Icon: Clock },
   shells: { section: "shells", field: "active_shells_count", label: "activeShells", title: "sectionBackgroundShells", Icon: SquareTerminal },
   subagents: { section: "subagents", field: "active_workers_count", label: "activeSubagents", title: "sectionSubagents", Icon: Bot },
+  schedules: { section: "schedules", field: "active_schedules_count", label: "activeSchedules", title: "sectionSchedules", Icon: Clock },
 } as const;
 
 export type ActivityCounts = Pick<

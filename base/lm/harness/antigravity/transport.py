@@ -25,8 +25,10 @@ from base.lm.harness.antigravity.rpc import (
 )
 from base.lm.harness.antigravity.timing_store import store_timings
 from base.lm.harness.antigravity.trajectory import (
+    DescendantSnapshot,
     Trajectory,
     descendant_ids,
+    direct_child_descendants,
     is_unkilled_descendant,
     trajectory_summaries,
 )
@@ -117,6 +119,7 @@ class AgyTransport:
         self._spawn_ms = 0.0
         self._rpc_server: AntigravityServer | None = None
         self._last_live_descendant: tuple[str, str] | None = None
+        self._descendant_cache: tuple[str, float, DescendantSnapshot] | None = None
         self._background_epoch = 0
         self._background_sample: WaitSample | None = None
         self._parent_sample: WaitSample | None = None
@@ -432,6 +435,11 @@ class AgyTransport:
         summaries = trajectory_summaries(
             await antigravity_rpc_async("GetAllCascadeTrajectories", {}, server=server)
         )
+        self._descendant_cache = (
+            parent,
+            self._clock.monotonic(),
+            direct_child_descendants(summaries, parent),
+        )
         previous = (
             cached[1]
             if cached is not None
@@ -460,6 +468,27 @@ class AgyTransport:
             return False
         self._last_live_descendant = (parent, child)
         return True
+
+    async def descendant_snapshot(
+        self, *, conversation_id: str | None = None, max_age: float = 0.0
+    ) -> DescendantSnapshot:
+        target = conversation_id or self.conversation_id
+        if target and max_age > 0.0 and self._descendant_cache is not None:
+            cached_parent, cached_at, cached_snap = self._descendant_cache
+            if cached_parent == target and (self._clock.monotonic() - cached_at) < max_age:
+                return cached_snap
+        server, resolved = await self._rpc_target(conversation_id)
+        summaries = trajectory_summaries(
+            await antigravity_rpc_async(
+                "GetAllCascadeTrajectories",
+                {},
+                server=server,
+                timeout=self._config.descendant_rpc_timeout_seconds,
+            )
+        )
+        snap = direct_child_descendants(summaries, resolved)
+        self._descendant_cache = (resolved, self._clock.monotonic(), snap)
+        return snap
 
     async def _rpc_target(self, conversation_id: str | None) -> tuple[AntigravityServer, str]:
         pid = self.pid
@@ -504,6 +533,7 @@ class AgyTransport:
                 finally:
                     self._rpc_server = None
                     self._last_live_descendant = None
+                    self._descendant_cache = None
                     self.invalidate_background_wait()
 
     def events(self) -> AsyncIterator[dict[str, object]]:

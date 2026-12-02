@@ -207,17 +207,28 @@ process restarts report what was lost via `lost_work_note`:
   and `waiting_for_dependents` remain active; `idle` and `errored` clear active
   status while keeping the label; absent IDs are dropped), cleared by
   `manage_subagents(Action="kill" | "kill_all")` and by parent callbacks
-  (`BackgroundNotice` from that child), and bounded by
+  (`BackgroundNotice` from that child, unless the direct sub-agent still holds
+  active non-killed descendants), and bounded by
   `subagent_silence_seconds` (two hours without observed activity, matching
-  Codex's `CHILD_SILENCE_SECONDS`). Parent sessions never open child
-  transcripts.
-- **Background commands (`BackgroundKind.COMMAND`)**: tracked when
-  `run_command` returns `Tool is running as a background task with task id: …`
-  (or via paired parent transcript `GENERIC` `RUNNING` launch rows), marking
-  `IsDaemon=true` commands with a `[daemon]` prefix. Reconciled by
-  `manage_task(Action="list")` (filtering to `toolName == "run_command"` and
-  dropping vanished tasks) and `manage_task(Action="status")` (`RUNNING`
-  refreshes the bound; non-`RUNNING` clears), cleared by
+  Codex's `CHILD_SILENCE_SECONDS`). While tracked sub-agents are active (or
+  immediately after a tracked sub-agent sends a callback), a single-flight
+  throttled `GetAllCascadeTrajectories` metadata refresh (at most once per
+  `subagent_descendant_refresh_seconds`, reusing summaries already fetched by
+  watchdog probes) rolls up each direct sub-agent's active non-killed
+  descendant count into `BackgroundItem.active_workers_count` (with
+  `item_id=conversation_id`) without flattening grandchildren into the parent
+  list or opening child transcripts.
+- **Background commands (`BackgroundKind.COMMAND`)**: tracked only when a
+  `run_command` tool result starts (after optional `Created At:`/`Completed At:`
+  headers) with `Tool is running as a background task with task id: …` (never
+  matching quoted text inside synchronous command stdout) or via paired parent
+  transcript `GENERIC` `RUNNING` launch rows, marking `IsDaemon=true` commands
+  with a `[daemon]` prefix and `item_id=task_id`. If a provisionally announced
+  `RUNNING` transcript row transitions to a non-`RUNNING` synchronous completion
+  without the launch banner, its tracking entry is cleared immediately.
+  Reconciled by `manage_task(Action="list")` (filtering to `toolName ==
+  "run_command"` and dropping vanished tasks) and `manage_task(Action="status")`
+  (`RUNNING` refreshes the bound; non-`RUNNING` clears), cleared by
   `manage_task(Action="kill")` and `Task id "…" finished` notices, refreshed by
   `Background command is still running after …` progress notices, and bounded
   by `background_command_ttl_seconds` (two hours for normal commands) or
@@ -338,6 +349,7 @@ transport retirement. This local read is outside ACP startup timing.
 | `background_wait_probe_interval_seconds` | 2 s | Bounds reuse of planner and parked-work samples across wakeups. A confirmed timer can expire sooner. |
 | `max_schedule_timer_seconds` | 86400 s | Caps the wait declared by any one schedule so malformed durations cannot disable stall detection indefinitely. |
 | `subagent_silence_seconds` | 7200 s | Caps how long an active Antigravity sub-agent holds the session without a spawn, wake, `manage_subagents(Action="list")` confirmation, or parent callback (mirrors Codex's `CHILD_SILENCE_SECONDS`), preventing orphaned sub-agents from pinning a runtime forever. |
+| `subagent_descendant_refresh_seconds` | 5 s | Throttles single-flight `GetAllCascadeTrajectories` metadata refreshes while direct sub-agents are active (and bounds cache reuse from watchdog descendant probes), matching the runner's background observation cadence without polling storms. |
 | `background_command_ttl_seconds` | 7200 s | Caps how long a non-daemon background `run_command` task holds the session without a completion notice, still-running progress wakeup, or `manage_task` status/list confirmation. |
 | `daemon_command_ttl_seconds` | 86400 s | Caps how long an `IsDaemon=true` background `run_command` task holds the session without confirmation (matches the one-day bound for cron-like schedules so a crashed daemon whose exit notice was missed cannot pin a runtime indefinitely). |
 | `MAX_FRAME_BYTES` | 256 MiB | Allows multi-megabyte tool results and caps memory for an unterminated frame. |

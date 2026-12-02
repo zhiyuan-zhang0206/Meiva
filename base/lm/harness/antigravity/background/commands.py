@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -20,8 +20,8 @@ _CLOSED_REMEMBERED = 256
 _DESCRIPTION_LIMIT = 120
 
 _BACKGROUND_TASK_RE = re.compile(
-    r"Tool is running as a background task with task id:\s*([^\s\"']+)",
-    re.IGNORECASE,
+    r"\ATool is running as a background task with task id:\s*([^\s\"']+)(?:\s*$)",
+    re.IGNORECASE | re.MULTILINE,
 )
 _TASK_DESCRIPTION_RE = re.compile(r"^Task Description:\s*(.+)$", re.MULTILINE)
 _TASK_CANCELLED_RE = re.compile(r'Task\s+"([^"]+)"\s+cancelled\.', re.IGNORECASE)
@@ -134,13 +134,21 @@ class BackgroundCommands:
             )
         return self
 
+    def close_task(self, task_id: str) -> BackgroundCommands:
+        return self._close_ids({task_id}) if task_id else self
+
     def prune(self, now: float) -> BackgroundCommands:
         kept = tuple(cmd for cmd in self.commands if cmd.until > now)
         return self if len(kept) == len(self.commands) else replace(self, commands=kept)
 
     def pending_at(self, now: float) -> tuple[BackgroundItem, ...]:
         return tuple(
-            BackgroundItem(BackgroundKind.COMMAND, cmd.description, until=cmd.until)
+            BackgroundItem(
+                BackgroundKind.COMMAND,
+                cmd.description,
+                until=cmd.until,
+                item_id=cmd.task_id,
+            )
             for cmd in self.commands
             if cmd.until > now
         )
@@ -148,10 +156,9 @@ class BackgroundCommands:
     def _finish_run_command(
         self, params: Mapping[str, object], content: str, *, now: float
     ) -> BackgroundCommands:
-        match = _BACKGROUND_TASK_RE.search(content)
-        if match is None:
+        task_id = _extract_launched_task_id(content)
+        if task_id is None:
             return self
-        task_id = match.group(1)
         if task_id in self.closed_task_ids:
             return self
         is_daemon = _is_daemon(params)
@@ -310,6 +317,40 @@ def parent_background_commands(
         )
 
 
+def parent_completed_commands(
+    rows: Sequence[Mapping[str, object]],
+    announced: Collection[str],
+) -> Iterator[str]:
+    if not announced:
+        return
+    planner: Mapping[str, object] | None = None
+    for row in rows:
+        kind = row.get("type")
+        if kind == "PLANNER_RESPONSE":
+            planner = row
+            continue
+        if kind != "GENERIC" or planner is None or row.get("status") == "RUNNING":
+            continue
+        step = row.get("step_index")
+        if type(step) is not int:
+            continue
+        call = _parent_call(planner, row)
+        if call is None or call.get("name") != RUN_COMMAND_TOOL:
+            continue
+        content = row.get("content")
+        if isinstance(content, str) and _extract_launched_task_id(content) is not None:
+            continue
+        suffix = f"/task-{step}"
+        for task_id in announced:
+            if task_id.endswith(suffix):
+                yield task_id
+
+
+def _extract_launched_task_id(content: str) -> str | None:
+    match = _BACKGROUND_TASK_RE.match(_strip_stamps(content))
+    return match.group(1) if match is not None else None
+
+
 def _parent_call(
     planner: Mapping[str, object], result: Mapping[str, object]
 ) -> Mapping[str, object] | None:
@@ -355,8 +396,17 @@ def _is_daemon(params: Mapping[str, object]) -> bool:
 
 def _param_str(params: Mapping[str, object], lower_name: str) -> str:
     for key, value in params.items():
-        if key.lower() == lower_name and isinstance(value, str):
-            return value.strip()
+        if key.lower() != lower_name or not isinstance(value, str):
+            continue
+        stripped = value.strip()
+        if len(stripped) >= 2 and stripped[0] == '"' and stripped[-1] == '"':
+            try:
+                decoded = object_sequence([json.loads(stripped)])[0]
+            except ValueError:
+                return stripped
+            if isinstance(decoded, str):
+                return decoded.strip()
+        return stripped
     return ""
 
 

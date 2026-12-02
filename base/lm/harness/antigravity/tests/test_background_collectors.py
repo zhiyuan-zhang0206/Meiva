@@ -20,6 +20,7 @@ from base.lm.harness.antigravity.background import (
     BackgroundState,
     BackgroundSubagents,
     parent_background_commands,
+    parent_completed_commands,
 )
 from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.mapping import BackgroundNotice, NativeReply, PlannerRow
@@ -96,6 +97,8 @@ def test_subagent_spawn_callback_rewake_and_silence_expiry() -> None:
     )
     [item] = work.pending_at(NOW)
     assert item.kind is BackgroundKind.AGENT
+    assert item.item_id == CHILD_A
+    assert item.active_workers_count == 0
     assert "Mechanistic Rule Parser" in item.description
     assert CHILD_A in item.description
     assert item.until == NOW + 120.0
@@ -300,9 +303,11 @@ def test_background_commands_track_normal_and_daemon_and_ignore_sync() -> None:
     assert len(items) == 2
     normal, daemon = items
     assert normal.kind is BackgroundKind.COMMAND
+    assert normal.item_id == "conv/task-10"
     assert "Run tests: uv run pytest -n 2" in normal.description
     assert normal.until == NOW + 600.0
     assert daemon.kind is BackgroundKind.COMMAND
+    assert daemon.item_id == "conv/task-11"
     assert daemon.description.startswith("[daemon] Static server:")
     assert daemon.until == NOW + 3600.0
 
@@ -475,6 +480,7 @@ def test_config_validates_background_collector_bounds(tmp_path: Path) -> None:
     assert defaults.daemon_command_ttl_seconds == DAEMON_COMMAND_TTL_SECONDS
     for field_name in (
         "subagent_silence_seconds",
+        "subagent_descendant_refresh_seconds",
         "background_command_ttl_seconds",
         "daemon_command_ttl_seconds",
     ):
@@ -695,3 +701,77 @@ async def test_foreground_interrupt_keeps_background_command_and_subagent_alive(
         assert "long_job.sh" in note and "Researcher" in note
     finally:
         await harness.stop()
+
+
+def test_sync_run_command_quoting_background_banner_never_creates_ghost_command() -> None:
+    work = BackgroundCommands(command_ttl_seconds=600.0)
+    quoted_stdout = (
+        "Created At: 2026-12-02T04:20:00+08:00\nCompleted At: 2026-12-02T04:20:03+08:00\n"
+        "Command exited with code 0.\n\nCommand output:\n"
+        "Worker 9311: Tool is running as a background task with task id: conv/task-99\n"
+    )
+    raw_sync = (
+        "Command exited with code 0.\n\n"
+        "Tool is running as a background task with task id: conv/task-100\n"
+    )
+    for call_id, summary, content in (
+        ("c-sync-quoted", "Check worker 9311 status", quoted_stdout),
+        ("c-sync-raw", "Check progress of workers 9312", raw_sync),
+    ):
+        work = work.observe_tool(
+            ToolUse("t1", call_id, "run_command", {"CommandLine": "meiva", "toolSummary": summary}),
+            now=NOW,
+        )
+        work = work.observe_tool(
+            ToolResult("t1", call_id, is_error=False, content=content), now=NOW
+        )
+    assert not work.pending_at(NOW)
+
+
+def test_provisional_running_launch_row_cleared_when_row_transitions_to_sync_done() -> None:
+    planner = {
+        "step_index": 20,
+        "type": "PLANNER_RESPONSE",
+        "status": "DONE",
+        "tool_calls": [
+            {
+                "name": "run_command",
+                "args": {
+                    "CommandLine": '"meiva status 9311"',
+                    "toolSummary": '"Check worker 9311 status"',
+                },
+            }
+        ],
+    }
+    running_row = {
+        "step_index": 21,
+        "source": "MODEL",
+        "type": "GENERIC",
+        "status": "RUNNING",
+        "content": _bg_cmd_result("conv/task-21", "meiva status 9311"),
+    }
+    done_sync_row = {
+        "step_index": 21,
+        "source": "MODEL",
+        "type": "GENERIC",
+        "status": "DONE",
+        "content": "Created At: 2026-12-02T04:20:00+08:00\nCompleted At: 2026-12-02T04:20:08+08:00\n"
+        "Command exited with code 0.\n\nCommand output:\nok",
+    }
+    [(task_id, args, content)] = list(parent_background_commands([planner, running_row]))
+    assert task_id == "conv/task-21"
+    state = BackgroundState.configured(command_ttl_seconds=600.0).observe_launched_command(
+        task_id, args, content, now=NOW
+    )
+    [pending] = state.pending_at(NOW)
+    assert pending.item_id == "conv/task-21"
+    assert pending.description == "Check worker 9311 status: meiva status 9311"
+    assert (
+        list(parent_completed_commands([planner, {**running_row, "status": "DONE"}], {task_id}))
+        == []
+    )
+    assert list(parent_completed_commands([planner, done_sync_row], {task_id})) == ["conv/task-21"]
+    state = state.observe_completed_command("conv/task-21")
+    assert not state.pending_at(NOW)
+    resurrected = state.observe_launched_command(task_id, args, content, now=NOW + 1)
+    assert resurrected.pending_at(NOW + 1) == ()

@@ -38,7 +38,21 @@ _LIVE_STEP_STATUSES = frozenset(
         "CORTEX_STEP_STATUS_GENERATING",
     }
 )
+_ACTIVE_SUMMARY_STATUSES = frozenset(
+    {
+        "CASCADE_RUN_STATUS_RUNNING",
+        "CASCADE_RUN_STATUS_WAITING_FOR_DEPENDENTS",
+        "RUNNING",
+        "WAITING_FOR_DEPENDENTS",
+    }
+)
 _PLANNER_STEP_KIND = "CORTEX_STEP_TYPE_PLANNER_RESPONSE"
+
+
+@dataclass(frozen=True, slots=True)
+class DescendantSnapshot:
+    active_descendants: Mapping[str, int]
+    active_direct: frozenset[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +153,43 @@ def descendant_ids(
             else:
                 idle[candidate] = _summary_time(summary)
     return (*running, *nlargest(max_idle_probes, idle, key=idle.__getitem__))
+
+
+def _is_active_summary(summary: object) -> bool:
+    if not is_object_dict(summary):
+        return False
+    status = summary.get("status")
+    return isinstance(status, str) and status.strip().upper() in _ACTIVE_SUMMARY_STATUSES
+
+
+def direct_child_descendants(summaries: Mapping[str, object], parent: str) -> DescendantSnapshot:
+    children: dict[str, list[str]] = defaultdict(list)
+    for candidate, summary in summaries.items():
+        if candidate and (owner := _parent_id(summary)) is not None:
+            children[owner].append(candidate)
+    counts: dict[str, int] = {}
+    active_direct: set[str] = set()
+    for direct in children[parent]:
+        if direct == parent:
+            continue
+        if _is_active_summary(summaries.get(direct)):
+            active_direct.add(direct)
+        seen = {parent, direct}
+        queue = deque(children[direct])
+        active_count = 0
+        while queue:
+            descendant = queue.popleft()
+            if descendant in seen:
+                continue
+            seen.add(descendant)
+            if _is_active_summary(summaries.get(descendant)):
+                active_count += 1
+            queue.extend(children[descendant])
+        counts[direct] = active_count
+    return DescendantSnapshot(
+        active_descendants=counts,
+        active_direct=frozenset(active_direct),
+    )
 
 
 def _summary_time(summary: Mapping[str, object]) -> datetime:

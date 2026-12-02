@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 
 from base.lm.harness.antigravity.background.commands import (
@@ -96,6 +96,20 @@ class BackgroundState:
         commands = self.commands.observe_launched(task_id, params, content, now=now)
         return self if commands is self.commands else replace(self, commands=commands)
 
+    def observe_completed_command(self, task_id: str) -> BackgroundState:
+        commands = self.commands.close_task(task_id)
+        return self if commands is self.commands else replace(self, commands=commands)
+
+    def reconcile_subagent_descendants(
+        self,
+        counts: Mapping[str, int],
+        active_direct: Collection[str] = (),
+        *,
+        now: float,
+    ) -> BackgroundState:
+        subagents = self.subagents.reconcile_descendants(counts, active_direct, now=now)
+        return self if subagents is self.subagents else replace(self, subagents=subagents)
+
     def observe_notice(
         self,
         sender: str,
@@ -116,7 +130,7 @@ class BackgroundState:
             if row_index is not None:
                 seen = (*seen, row_index)[-_SEEN_NOTICES_LIMIT:]
             commands = self.commands.observe_notice(sender, prompt, now=now)
-            subagents = self.subagents.observe_notice(sender)
+            subagents = self.subagents.observe_notice(sender, now=now)
         sched_changed = schedules is not self.schedules
         work_changed = (
             sched_changed or commands is not self.commands or subagents is not self.subagents

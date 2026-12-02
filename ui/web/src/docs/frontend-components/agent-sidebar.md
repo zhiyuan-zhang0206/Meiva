@@ -107,9 +107,9 @@ every working title locks its CSS animation `startTime` to `0`, so all working
 titles, in the sidebar and the timeline's Working header alike, start at their
 left edge and reach their right edge together, whatever their width or depth.
 Offline agents suppress the working title shimmer on the row and report their
-offline state in the hover peek card's status slot. Positive active schedule,
-shell and hidden worker counts render as lower-right corner badges on vertically centered Clock,
-SquareTerminal and Bot icons beside the attention mark.
+offline state in the hover peek card's status slot. Positive active shell,
+hidden worker, and schedule counts render left-to-right as lower-right corner badges on vertically centered SquareTerminal,
+Bot, and Clock icons beside the attention mark.
 They select the agent, open the Inspector and focus the matching subsection
 after the live snapshot arrives. The attention mark itself is decided by `agentAttention`
 (`lib/agents/agent-attention.ts`) and shared by the hover card: an unresolved
