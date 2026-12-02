@@ -19,6 +19,7 @@ import {
   RuntimeTimelinePoolProvider,
   runtimeTimelineRouteKey,
   useRuntimeTimeline,
+  useRuntimeTimelineCapability,
   useRuntimeTimelinePoolStream,
   useRuntimeTimelinePrewarm,
 } from "../../use-runtime-timeline";
@@ -560,6 +561,7 @@ describe("useRuntimeTimeline with RuntimeTimelinePoolProvider", () => {
       requests.length = 0;
       rerender({ activeId: 2 });
       expect(result.current.sourceReady).toBe(true);
+      expect(result.current.sourceFresh).toBe(true);
       expect(result.current.isLoading).toBe(false);
       expect(result.current.items[0]?.payload).toBe("Hello from 2");
       expect(result.current.liveCompact?.compactId).toBe("cmp-bg");
@@ -568,6 +570,106 @@ describe("useRuntimeTimeline with RuntimeTimelinePoolProvider", () => {
     } finally {
       unmount();
       queryClient.clear();
+    }
+  });
+
+  it("tracks view.fresh across TimelineHead lag, reconnect rehydration, and catch-up", async () => {
+    const catchUpGate = deferred<RuntimeTimelineResponse>();
+    const api = {
+      getRuntimeTimeline: vi.fn((agentId: number, selector?: SelectorArg) => {
+        if (afterSeqOf(selector) === "10") return catchUpGate.promise;
+        return Promise.resolve(makeV2Page(agentId, "10", `Initial ${agentId}`));
+      }),
+    };
+
+    const pool = new RuntimeTimelinePool(api, () => 1_000);
+    pool.setVisibleRoster([
+      { agent_id: 1, display_to_user: true, last_active_at: "2026-12-02T00:00:02Z" },
+    ]);
+    pool.handleConnectionEvent({ type: "open" });
+
+    const unselect = pool.select(1, { isVisible: true });
+    await waitFor(() => expect(pool.getView(1).fresh).toBe(true));
+
+    pool.handleTimelineSignal({ role: "timeline_head", agent_id: 1, head_seq: "11", freshness: "fresh" });
+    expect(pool.getView(1).ready).toBe(true);
+    expect(pool.getView(1).fresh).toBe(false);
+
+    catchUpGate.resolve(makeV2Page(1, "11", "Caught up"));
+    await waitFor(() => expect(pool.getView(1).fresh).toBe(true));
+
+    unselect();
+    pool.dispose();
+  });
+
+  it("resolves warm pooled capability synchronously without HTTP even after route cache eviction, and scopes readerLoadingOlder to reader origin", async () => {
+    const olderGate = deferred<RuntimeTimelineResponse>();
+    const api = {
+      getRuntimeTimeline: vi.fn((agentId: number, selector?: SelectorArg) => {
+        if (selector && "before_seq" in selector) return olderGate.promise;
+        return Promise.resolve(makeV2Page(agentId, "10", `Reply ${agentId}`, { older_before_seq: "5" }));
+      }),
+    } as unknown as Api;
+
+    const pool = new RuntimeTimelinePool(api, () => 1_000);
+    pool.setVisibleRoster([
+      { agent_id: 1, display_to_user: true, last_active_at: "2026-12-02T00:00:02Z" },
+    ]);
+    pool.handleConnectionEvent({ type: "open" });
+    const unselect = pool.select(1, { isVisible: true });
+    await waitFor(() => expect(pool.getView(1).fresh).toBe(true));
+    unselect();
+
+    const callsBefore = (api.getRuntimeTimeline as ReturnType<typeof vi.fn>).mock.calls.length;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const noopStream: EventStreamContextValue = { subscribe: () => () => undefined };
+    function Wrapper({ children }: { children: ReactNode }) {
+      return createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(WallClockProvider, {
+          wallNow: () => 5_000,
+          children: createElement(
+            ApiProvider,
+            { api },
+            createElement(RuntimeTimelinePoolProvider, {
+              pool,
+              children: createElement(AgentEventStreamContext.Provider, { value: noopStream }, children),
+            }),
+          ),
+        }),
+      );
+    }
+
+    const { result, unmount } = renderHook(
+      () => ({
+        capability: useRuntimeTimelineCapability(1),
+        timeline: useRuntimeTimeline(1, { isVisible: true }),
+      }),
+      { wrapper: Wrapper },
+    );
+
+    try {
+      expect(result.current.capability.data).toBe("v2");
+      expect(result.current.capability.isPending).toBe(false);
+      expect(result.current.timeline.sourceReady).toBe(true);
+      expect(result.current.timeline.sourceFresh).toBe(true);
+      expect((api.getRuntimeTimeline as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBefore);
+
+      act(() => result.current.timeline.loadOlder("background"));
+      expect(result.current.timeline.loadingOlder).toBe(true);
+      expect(result.current.timeline.readerLoadingOlder).toBe(false);
+
+      await act(async () => {
+        olderGate.resolve(makeV2Page(1, "4", "Older reply", { older_before_seq: null }));
+        await olderGate.promise;
+      });
+      await waitFor(() => expect(result.current.timeline.loadingOlder).toBe(false));
+      expect(result.current.timeline.readerLoadingOlder).toBe(false);
+    } finally {
+      unmount();
+      queryClient.clear();
+      pool.dispose();
     }
   });
 });

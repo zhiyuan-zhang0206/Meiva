@@ -94,6 +94,7 @@ export interface UseTimelineResult {
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
   isLoading: boolean;
   sourceReady: boolean;
+  sourceFresh?: boolean;
   /** Background refresh in flight — during stale-while-revalidate;
    *   data is already displayed at this point. */
   isRefetching: boolean;
@@ -630,6 +631,7 @@ export function useTimeline(
     awaitingPickup: selected && awaitingPickup(turnRunning, arrivedInboundIds, items),
     settlingIdle: selected && settlingIdle,
     sourceReady: selected && qualified === selection && snapshotReady,
+    sourceFresh: selected && qualified === selection && snapshotReady,
     isLoading: timelineQuery.isLoading || (agentId !== null && !timelineQuery.error && (qualified !== selection || !snapshotReady)),
     isRefetching: timelineQuery.isRefetching || isReconciling,
     error: timelineQuery.error,

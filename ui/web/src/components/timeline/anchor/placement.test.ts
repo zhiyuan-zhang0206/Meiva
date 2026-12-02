@@ -7,7 +7,7 @@ import { readReloadBookmark, saveReloadBookmark, type ReloadRestoreConfig } from
 import { READING_TOP_PX, TAIL, type ViewAnchor } from "./dom";
 import { initialGoal, PlacementMachine, type PlacementEffects, type PlacementInputs, type SearchBounds } from "./placement";
 import type { SavedPlace, TailDeparture } from "./saved";
-import { tailDeparture } from "./unread";
+import { isQuietTailReturn, tailDeparture } from "./unread";
 
 const BOUNDS: SearchBounds = { maxPages: 5, maxItems: 250, timeoutMs: 10_000 };
 
@@ -742,5 +742,49 @@ describe("snapshot", () => {
     expect(machine.snapshot().pin).toEqual({ itemId: "2.0", rank: 0 });
     machine.readerMoved(inputs(), null);
     expect(machine.snapshot().pin).toBeNull();
+  });
+});
+
+describe("isQuietTailReturn", () => {
+  const human = row("1.0", { kind: "inbound_chat", source: "user", reading_locator: "runtime:v2:1" });
+  const work = row("2.0", { kind: "agent_reasoning", reading_locator: "runtime:v2:2" });
+  const reply = row("3.0", { reading_locator: "runtime:v2:3" });
+
+  it("is true when items end at the departure watermark or only non-reply work follows it", () => {
+    const departure = tailDeparture([human, reply], null);
+    expect(isQuietTailReturn([human, reply], departure, null)).toBe(true);
+    expect(isQuietTailReturn([human, reply, row("4.0", { kind: "inbound_chat", source: "user", reading_locator: "runtime:v2:4" }), work], departure, null)).toBe(true);
+  });
+
+  it("is false when a new reply follows the watermark, even with userDelivery attached", () => {
+    const departure = tailDeparture([human, reply], null);
+    const newer = row("4.0", {
+      reading_locator: "runtime:v2:4",
+      userDelivery: {
+        id: 2, agent_id: 42, mode: "prefix", source_key: "key-4",
+        content: "Row 4.0", suggestions: [], created_at: "2026-12-02T00:00:00Z", seen: false,
+      },
+    });
+    expect(isQuietTailReturn([human, reply, newer], departure, null)).toBe(false);
+  });
+
+  it("distinguishes non-whitespace growth from whitespace-only finalization on a partial watermark", () => {
+    const partial = row("3.0", { partial: true, payload: "Draft", reading_locator: "runtime:v2:3" });
+    const departure = tailDeparture([human, partial], null);
+    expect(isQuietTailReturn([human, { ...partial, partial: false, payload: "Draft  \n" }], departure, null)).toBe(true);
+    expect(isQuietTailReturn([human, { ...partial, partial: false, payload: "Draft extended" }], departure, null)).toBe(false);
+  });
+
+  it("is false when the departure watermark is missing from loaded items", () => {
+    const departure = tailDeparture([human, reply], null);
+    expect(isQuietTailReturn([row("9.0", { reading_locator: "runtime:v2:9" })], departure, null)).toBe(false);
+    expect(isQuietTailReturn([], departure, null)).toBe(false);
+  });
+
+  it("handles empty departures based on whether any reply appeared", () => {
+    const emptyDeparture = tailDeparture([], null);
+    expect(isQuietTailReturn([], emptyDeparture, null)).toBe(true);
+    expect(isQuietTailReturn([human, work], emptyDeparture, null)).toBe(true);
+    expect(isQuietTailReturn([human, reply], emptyDeparture, null)).toBe(false);
   });
 });

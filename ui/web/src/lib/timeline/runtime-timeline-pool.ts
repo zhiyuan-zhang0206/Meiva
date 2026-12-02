@@ -46,6 +46,7 @@ export interface RuntimeTimelinePoolView extends RuntimeTimelineSnapshot {
   readonly connectionState: UseTimelineResult["connectionState"];
   readonly error: Error | null;
   readonly loadingOlder: boolean;
+  readonly fresh: boolean;
 }
 
 type ConnectionState = UseTimelineResult["connectionState"];
@@ -61,9 +62,9 @@ const EMPTY_SNAPSHOT: RuntimeTimelineSnapshot = {
 };
 
 const EMPTY_VIEWS: Record<ConnectionState, RuntimeTimelinePoolView> = {
-  open: { ...EMPTY_SNAPSHOT, connectionState: "open", error: null, loadingOlder: false },
-  reconnecting: { ...EMPTY_SNAPSHOT, connectionState: "reconnecting", error: null, loadingOlder: false },
-  closed: { ...EMPTY_SNAPSHOT, connectionState: "closed", error: null, loadingOlder: false },
+  open: { ...EMPTY_SNAPSHOT, connectionState: "open", error: null, loadingOlder: false, fresh: false },
+  reconnecting: { ...EMPTY_SNAPSHOT, connectionState: "reconnecting", error: null, loadingOlder: false, fresh: false },
+  closed: { ...EMPTY_SNAPSHOT, connectionState: "closed", error: null, loadingOlder: false, fresh: false },
 };
 
 interface PoolEntry {
@@ -180,22 +181,11 @@ export class RuntimeTimelinePool {
     this.bgSyncQueue.delete(agentId);
 
     const needsHiddenReconcile = !isVisible && entry.store.contextId !== null;
-    if (needsHiddenReconcile) {
-      entry.rehydrateRequested += 1;
-    }
+    if (needsHiddenReconcile) this.markRehydrate(entry);
 
-    const hotAndFresh =
-      entry.store.contextId !== null &&
-      isVisible &&
-      !this.needsRehydrate(entry) &&
-      entry.error === null &&
-      compareSeq(entry.store.scan, entry.store.target) >= 0 &&
-      entry.store.nextFence === null &&
-      (this.connectionState !== "open" || entry.syncedSseEpoch === this.sseEpoch);
-
-    if (!hotAndFresh) {
-      this.startCatchUp(entry, "foreground");
-    } else {
+    const hotAndFresh = isVisible && this.isEntryFresh(entry);
+    if (!hotAndFresh) this.startCatchUp(entry, "foreground");
+    else {
       this.pumpBackgroundSync();
       this.pumpPrewarm();
     }
@@ -216,8 +206,8 @@ export class RuntimeTimelinePool {
     if (this.disposed) return;
     const entry = this.ensureEntry(agentId);
     entry.lastAccessedAt = this.nextAccessTick();
-    entry.rehydrateRequested += 1;
     entry.dirty = true;
+    this.markRehydrate(entry);
     this.startCatchUp(entry, entry.agentId === this.activeId ? "foreground" : "background");
   }
 
@@ -249,6 +239,7 @@ export class RuntimeTimelinePool {
       const entry = this.entries.get(event.agent_id);
       if (entry === undefined) return;
       entry.store.observeHead(event.head_seq);
+      this.syncEntryView(entry);
       if (event.freshness === "fresh" && this.entryNeedsSync(entry)) {
         this.scheduleSync(entry);
       }
@@ -266,13 +257,13 @@ export class RuntimeTimelinePool {
     const entry = this.entries.get(agentId);
     if (entry === undefined) return;
     if (event.role === "agent_updated" && entry.store.pending().length > 0) {
-      entry.rehydrateRequested += 1;
+      this.markRehydrate(entry);
       this.scheduleSync(entry);
     } else if (event.role === "compact_started" || event.role === "compact_finished") {
       entry.store.applyCompactEvent(event);
     } else if (event.role === "compact_done") {
       entry.store.noteCompactDone();
-      entry.rehydrateRequested += 1;
+      this.markRehydrate(entry);
       this.scheduleSync(entry);
     } else if (event.role === "error") {
       entry.store.applyErrorEvent(event, this.wallNow());
@@ -439,7 +430,7 @@ export class RuntimeTimelinePool {
       olderController: null,
       error: null,
       loadingOlder: false,
-      cachedView: this.buildView(store.snapshot(), null, false),
+      cachedView: this.buildView(store.snapshot(), null, false, false),
     };
     entry.unsubscribeStore = store.subscribe(() => {
       this.refreshEntryView(entry);
@@ -479,28 +470,36 @@ export class RuntimeTimelinePool {
     this.notifyViewListeners(entry.agentId);
   }
 
-  private buildView(
-    snapshot: RuntimeTimelineSnapshot,
-    error: Error | null,
-    loadingOlder: boolean,
-  ): RuntimeTimelinePoolView {
-    return {
-      ...snapshot,
-      connectionState: this.connectionState,
-      error,
-      loadingOlder,
-    };
+  private isEntryFresh(entry: PoolEntry): boolean {
+    return entry.store.contextId !== null && !this.needsRehydrate(entry) && entry.error === null &&
+      compareSeq(entry.store.scan, entry.store.target) >= 0 && entry.store.nextFence === null &&
+      (this.connectionState !== "open" || entry.syncedSseEpoch === this.sseEpoch);
+  }
+
+  private buildView(snapshot: RuntimeTimelineSnapshot, error: Error | null, loadingOlder: boolean, fresh: boolean): RuntimeTimelinePoolView {
+    return { ...snapshot, connectionState: this.connectionState, error, loadingOlder, fresh };
+  }
+
+  private viewForEntry(entry: PoolEntry): RuntimeTimelinePoolView {
+    return this.buildView(entry.store.snapshot(), entry.error, entry.loadingOlder, this.isEntryFresh(entry));
   }
 
   private refreshEntryView(entry: PoolEntry): void {
-    entry.cachedView = this.buildView(entry.store.snapshot(), entry.error, entry.loadingOlder);
+    entry.cachedView = this.viewForEntry(entry);
     this.notifyViewListeners(entry.agentId);
   }
 
+  private syncEntryView(entry: PoolEntry): void {
+    if (entry.cachedView.fresh !== this.isEntryFresh(entry)) this.refreshEntryView(entry);
+  }
+
+  private markRehydrate(entry: PoolEntry): void {
+    entry.rehydrateRequested += 1;
+    this.syncEntryView(entry);
+  }
+
   private refreshAllViews(): void {
-    for (const entry of this.entries.values()) {
-      entry.cachedView = this.buildView(entry.store.snapshot(), entry.error, entry.loadingOlder);
-    }
+    for (const entry of this.entries.values()) entry.cachedView = this.viewForEntry(entry);
     for (const listeners of this.viewListeners.values()) {
       for (const listener of listeners) listener();
     }
@@ -516,22 +515,14 @@ export class RuntimeTimelinePool {
     for (const listener of this.connectionListeners) listener();
   }
 
-  private needsRehydrate(entry: PoolEntry): boolean {
-    return entry.rehydrateCompleted < entry.rehydrateRequested;
-  }
+  private needsRehydrate(entry: PoolEntry): boolean { return entry.rehydrateCompleted < entry.rehydrateRequested; }
 
   private entryNeedsSync(entry: PoolEntry): boolean {
-    return (
-      entry.store.contextId === null ||
-      this.needsRehydrate(entry) ||
-      compareSeq(entry.store.scan, entry.store.target) < 0 ||
-      entry.store.nextFence !== null
-    );
+    return entry.store.contextId === null || this.needsRehydrate(entry) ||
+      compareSeq(entry.store.scan, entry.store.target) < 0 || entry.store.nextFence !== null;
   }
 
-  private catchUpDemanded(entry: PoolEntry): boolean {
-    return entry.dirty || this.entryNeedsSync(entry);
-  }
+  private catchUpDemanded(entry: PoolEntry): boolean { return entry.dirty || this.entryNeedsSync(entry); }
 
   private isForegroundBusy(): boolean {
     if (this.activeId === null) return false;
@@ -594,7 +585,10 @@ export class RuntimeTimelinePool {
     const result = await this.fetchV2Page(entry.agentId, undefined, signal);
     entry.store.acceptPage(result, "tail");
     const observed = this.observedHeads.get(entry.agentId);
-    if (observed !== undefined) entry.store.observeHead(observed);
+    if (observed !== undefined) {
+      entry.store.observeHead(observed);
+      this.syncEntryView(entry);
+    }
   }
 
   private async fillFence(entry: PoolEntry, next: string | null, signal: AbortSignal): Promise<void> {
@@ -694,17 +688,16 @@ export class RuntimeTimelinePool {
         if (entry.error !== null) {
           entry.error = null;
           this.refreshEntryView(entry);
+        } else {
+          this.syncEntryView(entry);
         }
       } while (this.isEntryLive(entry, controller.signal) && this.catchUpDemanded(entry));
     } catch (error) {
       if (this.isEntryLive(entry, controller.signal)) {
         entry.error = error instanceof Error ? error : new Error(String(error));
         this.refreshEntryView(entry);
-        if (this.activeId === id && this.catchUpDemanded(entry)) {
-          this.scheduleRetry(entry);
-        } else if (this.activeId !== id) {
-          entry.rehydrateRequested += 1;
-        }
+        if (this.activeId === id && this.catchUpDemanded(entry)) this.scheduleRetry(entry);
+        else if (this.activeId !== id) this.markRehydrate(entry);
       }
     } finally {
       entry.catchingUp = false;
@@ -843,6 +836,7 @@ export class RuntimeTimelinePool {
       } else if (this.connectionState === "open") {
         entry.rehydrateRequested += 1;
       }
+      this.syncEntryView(entry);
       if (this.entryNeedsSync(entry)) {
         this.scheduleSync(entry);
       }

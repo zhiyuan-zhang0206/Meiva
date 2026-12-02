@@ -23,7 +23,7 @@ import {
   type PrewarmRosterAgent,
   type TimelineRouteKind,
 } from "./runtime-timeline-pool";
-import type { UseTimelineResult } from "./use-timeline";
+import type { OlderLoadOrigin, UseTimelineResult } from "./use-timeline";
 
 export const RUNTIME_TIMELINE_ROUTE_KEY = "runtime-timeline-route";
 
@@ -33,10 +33,13 @@ export function runtimeTimelineRouteKey(agentId: number | null) {
 
 export function useRuntimeTimelineCapability(agentId: number | null) {
   const api = useApi();
+  const pool = useContext(RuntimeTimelinePoolContext);
   return useQuery<TimelineRouteKind>({
     queryKey: runtimeTimelineRouteKey(agentId),
     enabled: agentId !== null,
     staleTime: Infinity,
+    gcTime: Infinity,
+    initialData: () => (agentId !== null && pool?.hasWarmEntry(agentId) ? "v2" : undefined),
     queryFn: async ({ signal }) => {
       if (agentId === null) throw new Error("A timeline requires an agent");
       try {
@@ -234,11 +237,14 @@ export function useRuntimeTimeline(
   useTimelineSignals(ownsPool && agentId !== null, onLocalTimeline, onLocalConnection);
   useAgentEventStream(onLocalActivity, ignoreConnection, undefined, ownsPool && agentId !== null);
 
+  const [readerOriginAgent, setReaderOriginAgent] = useState<number | null>(null);
+
   const retryTimeline = useCallback(() => {
     if (agentId !== null) pool.rehydrate(agentId);
   }, [pool, agentId]);
-  const loadOlder = useCallback(() => {
+  const loadOlder = useCallback((origin: OlderLoadOrigin) => {
     if (agentId !== null) {
+      setReaderOriginAgent(origin === "reader" ? agentId : null);
       pool.loadOlder(
         agentId,
         showError === undefined
@@ -272,6 +278,7 @@ export function useRuntimeTimeline(
     settlingIdle: false,
     runtimeCoordinates: true,
     sourceReady: ready,
+    sourceFresh: view.fresh && isVisible,
     isLoading: !ready && error === null,
     isRefetching: false,
     error,
@@ -280,7 +287,7 @@ export function useRuntimeTimeline(
     retryTimeline,
     hasMoreOlder: view.hasMoreOlder,
     loadingOlder,
-    readerLoadingOlder: loadingOlder,
+    readerLoadingOlder: loadingOlder && readerOriginAgent === agentId,
     loadOlder,
     loadAround,
     cancelBackgroundOlderLoad,
