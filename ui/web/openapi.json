@@ -6429,6 +6429,16 @@
               ],
               "title": "Timeline"
             }
+          },
+          {
+            "name": "visible",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Visible"
+            }
           }
         ],
         "responses": {

@@ -15,7 +15,11 @@ default off).
 
 Merged mode keeps the batch cadence (`gateway.sse_throttle_rate`, one
 flush per window), so streaming deltas arrive exactly as fast as on
-`/api/system/all`; `global` gains at most one flush interval.
+`/api/system/all`; `global` gains at most one flush interval. Pass
+`visible=true` (with the `all` channel, optionally combined with
+`agents=<extra_ids>` and `timeline=2`) to multiplex every `display_to_user=TRUE`
+agent over one connection with dynamic add/remove on `AgentSpawned` /
+`AgentUpdated` and zero SSE reconnects; see [SSE (Server-Sent Events)](sse.md#dynamic-visible-agent-multiplexing-visibletrue).
 
 Isolation, because the connection is now shared by every projection:
 

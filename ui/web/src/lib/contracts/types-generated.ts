@@ -7629,6 +7629,7 @@ export interface operations {
                 agents?: string | null;
                 channels?: string | null;
                 timeline?: "2" | null;
+                visible?: boolean;
             };
             header?: never;
             path?: never;

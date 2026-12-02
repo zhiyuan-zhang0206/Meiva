@@ -118,6 +118,28 @@ class GatewaySettings(EnvSettings):
         },
     )
 
+    sse_max_visible_agents_per_stream: int = Field(
+        title="Max visible agents per stream",
+        default=128,
+        ge=1,
+        le=1024,
+        alias="MEIVA_SSE_MAX_VISIBLE_AGENTS_PER_STREAM",
+        description=(
+            "Upper bound on display_to_user=TRUE agents tracked by a single /api/stream?visible=true "
+            "connection, truncated deterministically by (last_active_at DESC, id DESC). Visible "
+            "sidebar rosters typically hold ~30 agents across a multi-thousand-agent cluster; 128 "
+            "gives ~4x headroom for bursts while keeping one TimelineHead batch probe below "
+            "_MAX_HEAD_BATCH (256) and bounding per-connection memory and Redis fan-out. Distinct "
+            "from MAX_AGENTS_PER_STREAM (64), which caps explicit ?agents= query filters."
+        ),
+        json_schema_extra={
+            "restart_required": "gateway",
+            "writable": True,
+            "sensitive": False,
+            "scope": "cluster-pinned",
+        },
+    )
+
     sse_channel_pending_limit: int = Field(
         title="Pending items per stream channel",
         default=1000,

@@ -34,7 +34,7 @@ Agent process ──▶ Redis pub/sub (meiva:events)
 | `/api/agents/{id}/system` | event_stream | agent_id + SYSTEM_ROLES | system.py |
 | `/api/system` | event_stream(broadcast) | GLOBAL_ROLES | system.py |
 | `/api/system/all` | throttled_event_stream | optional comma-separated `?agents=`; `agent_id=0` always passes | system.py |
-| `/api/stream` | merged_event_stream | `?channels=` subset + optional `?agents=` | merged.py |
+| `/api/stream` | merged_event_stream | `?channels=` subset + optional `?agents=` + optional `?visible=true` | merged.py |
 
 ## Merged multi-channel stream (`/api/stream`)
 
@@ -69,6 +69,7 @@ Handlers never replace a stream or a reader on `app.state`: a test serves real R
 - `gateway/events/sse.py:_drain_redis_messages()` — drain batch messages within one flush window
 - `gateway/events/merged.py:merged_event_stream()` — merged multi-channel generator
 - `gateway/events/merged.py:ChannelQueue` — one channel's bounded pending queue and drop accounting
+- `gateway/events/visible_agents.py:VisibleAgentFilter` — server-managed `visible=true` agent filter and dynamic lifecycle reconciler
 
 ## Notes
 
@@ -76,10 +77,12 @@ SSE is unidirectional push (server→client). Frontend sends messages to agent v
 
 ## Runtime timeline signals
 
-An active V2 reader opens `/api/stream?channels=all&agents=<id>&timeline=2`.
-The agent filter is required and bounded. Unnegotiated streams keep the V1
-business envelope. Timeline heads and drafts are delivered only on the
-negotiated detail stream.
+An active V2 reader opens `/api/stream?channels=all&agents=<id>&timeline=2` or
+the multiplexed visible-roster form `/api/stream?channels=all&visible=true&timeline=2`
+(optionally combined with `&agents=<extra_ids>` to pin hidden agents).
+The watched agent set is always bounded and requires the `all` channel.
+Unnegotiated streams keep the V1 business envelope. Timeline heads and drafts
+are delivered only on the negotiated detail stream.
 
 `timeline_head` wakes an HTTP `after_seq` scan. Redis hints are published
 after a source seal commits. A separate monotonic probe reads committed heads
@@ -94,9 +97,51 @@ on a skipped delta, and retires confirmed blocks using the HTTP turn fence.
 On reconnect the reader clears draft text and restores the fence before
 accepting new deltas.
 
-V2 detail streams recheck their original credential before a periodic head
-probe and before sending a frame. Browser session validation reads the
-durable session row, so a revocation from another gateway also closes the
-stream and discards its queued data. The stream never switches credentials
-after connection. Reconnects restore the fence and retry the loaded offline
-ranges with bounded scans, leaving the live scan cursor in place.
+V2 detail streams and `visible=true` streams check `deny_isolated_result_read`
+before opening and recheck their original credential (`stream_credential_valid`
+plus eval-isolation guard for `caller` queries) before a periodic head probe
+and before sending a frame. Browser session validation reads the durable session
+row, so a revocation from another gateway also closes the stream and discards
+its queued data. The stream never switches credentials after connection.
+Reconnects restore the fence and retry the loaded offline ranges with bounded
+scans, leaving the live scan cursor in place.
+
+## Dynamic visible-agent multiplexing (`?visible=true`)
+
+`/api/stream` accepts `visible: bool = False` (requiring the `all` channel, and
+combinable with optional `agents=<extra_ids>` and/or `timeline=2`):
+
+- **Subscribe-then-snapshot initialization.** After subscribing to Redis
+  `meiva:events` (so no concurrent birth/unhide hint can slip past the gap),
+  `VisibleAgentFilter.initialize()` loads the current `display_to_user = TRUE`
+  ids from `agents_meta` ordered deterministically by `(last_active_at DESC, id DESC)`
+  up to `gateway.sse_max_visible_agents_per_stream` (`MEIVA_SSE_MAX_VISIBLE_AGENTS_PER_STREAM`,
+  default `MAX_VISIBLE_AGENTS_PER_STREAM = 128`), and unions them with any
+  explicitly pinned `agents` ids. When `timeline=2` is active, `TimelineFeed`
+  probes all initial watched agents in one coalesced `HeadReader` SQL batch.
+- **Zero-reconnect dynamic maintenance.** `AgentSpawned` and `AgentUpdated`
+  remain state-free invalidation hints on the wire; when either arrives on the
+  shared pubsub stream, `VisibleAgentFilter` checks the agent's committed
+  `display_to_user` flag via a primary-key lookup (`WHERE id = %s`):
+  - If the agent is now visible and enters `watched`, `TimelineFeed.set_agents`
+    wakes immediately (without waiting for the periodic probe interval) to push
+    its committed `TimelineHead` (if V2-active), and subsequent detail/draft
+    events flow immediately without reconnecting SSE.
+  - If the agent becomes hidden and is not in the explicit `agents` pin set, it
+    is immediately removed from `watched` and `TimelineFeed` (pruning any queued
+    head frame and stopping further detail/draft delivery). When the `global`
+    channel is also subscribed on the same stream, `GLOBAL_ROLES` fleet hints
+    continue on `global` so the sidebar stays reconciled.
+  - When the visible set is at the configured cap, promotions and hides refresh
+    the top-N window ordered by `(last_active_at DESC, id DESC)` so membership
+    stays bounded and deterministic.
+- **Distinct capacity bounds.**
+  - `MAX_AGENTS_PER_STREAM = 64` (`gateway/events/timeline_heads.py`) validates
+    explicit client-supplied `?agents=` ids (including when combined with
+    `visible=true`).
+  - `MAX_VISIBLE_AGENTS_PER_STREAM = 128` (`gateway/events/visible_agents.py`,
+    configured via `MEIVA_SSE_MAX_VISIBLE_AGENTS_PER_STREAM`, range `1..1024`)
+    bounds the server-managed `display_to_user = TRUE` set. Typical visible
+    sidebar rosters hold ~30 agents out of ~9k total; 128 gives ~4x headroom
+    for active bursts while keeping each `HeadReader` SQL `ANY(%s)` batch well
+    below `_MAX_HEAD_BATCH` (256) and bounding per-connection memory and fan-out.
