@@ -109,7 +109,7 @@ def harness_worker_item(
         started_at=started_at,
         active_shells_count=0,
         active_schedules_count=0,
-        active_workers_count=0,
+        active_workers_count=item.active_workers_count,
     )
 
 

@@ -111,11 +111,21 @@ def test_items_survive_the_record_encoding_and_a_malformed_entry_is_refused() ->
             item_id="task-7128",
             started_at=NOW - 5,
         ),
+        BackgroundItem(
+            BackgroundKind.AGENT,
+            "Lead Worker (conv-1)",
+            until=NOW + 120,
+            item_id="conv-1",
+            active_workers_count=3,
+        ),
     )
-    assert decode_items(encode_items(items), source="test") == items
+    encoded = encode_items(items)
+    assert "active_workers_count" not in encoded[1]
+    assert encoded[2]["active_workers_count"] == 3
+    assert decode_items(encoded, source="test") == items
     legacy = [{"kind": "command", "description": "legacy cmd", "until": None}]
     assert decode_items(legacy, source="legacy") == (
-        BackgroundItem(BackgroundKind.COMMAND, "legacy cmd", None, None, None),
+        BackgroundItem(BackgroundKind.COMMAND, "legacy cmd", None, None, None, 0),
     )
     with pytest.raises(TypeError, match="must be a list"):
         _ = decode_items({"kind": "cron"}, source="test")
@@ -129,6 +139,14 @@ def test_items_survive_the_record_encoding_and_a_malformed_entry_is_refused() ->
         _ = decode_items([{"kind": "cron", "description": "x", "item_id": 123}], source="test")
     with pytest.raises(TypeError, match="started_at"):
         _ = decode_items([{"kind": "cron", "description": "x", "started_at": True}], source="test")
+    with pytest.raises(TypeError, match="active_workers_count"):
+        _ = decode_items(
+            [{"kind": "agent", "description": "x", "active_workers_count": -1}], source="test"
+        )
+    with pytest.raises(TypeError, match="active_workers_count"):
+        _ = decode_items(
+            [{"kind": "agent", "description": "x", "active_workers_count": True}], source="test"
+        )
 
 
 def test_a_record_keeps_its_background(tmp_path: Path) -> None:

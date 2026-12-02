@@ -29,8 +29,10 @@ exclusively in the Inspector and on `/insights/run/{agentId}` — the composer
 carries no context meter (user ruling 2026-11-01).
 
 **Sub-Agents.** Active sub-agents from the Inspector snapshot link to their
-conversations. The sidebar activity buttons and Inspector use the same icon
-metadata and order: Schedules, Background Shells, and Sub-Agents.
+conversations (read-only harness sub-agents render without a link and show the
+same right-side activity badge when they hold active descendants). The sidebar
+activity buttons and Inspector use the same icon metadata and order: Background
+Shells, Sub-Agents, and Schedules.
 
 **Background Shells.** Running sessions show their session ID and elapsed time.
 The monitor link opens `/shell/{agentId}/{shellId}` without prefetch, independent

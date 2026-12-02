@@ -1,21 +1,31 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
+from base.clock.tests.fakes import clock_over
+from base.clock.tests.manual_timers import ManualTimers
+from base.lm.harness.antigravity.background import BackgroundSubagents
 from base.lm.harness.antigravity.subagents import (
     Child,
     addressed_child,
     parent_spawns,
     parse_child,
 )
-from base.lm.harness.antigravity.tests.support import Harness, start
+from base.lm.harness.antigravity.tests.support import (
+    Harness,
+    start,
+    trajectory_summary,
+    write_summaries,
+)
+from base.lm.harness.antigravity.trajectory import direct_child_descendants
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.events import (
     AssistantText,
@@ -26,6 +36,7 @@ from base.lm.harness.events import (
     TurnStarted,
     Usage,
 )
+from base.lm.harness.session import BackgroundItem, BackgroundKind
 
 FIXTURE = Path(__file__).with_name("fixtures") / "subagent_conversation.json"
 RECORDED = cast(dict[str, Any], json.loads(FIXTURE.read_text(encoding="utf-8")))
@@ -289,3 +300,158 @@ def _finish_attribution(
         old, new = notice_update if evidence == "notice_completion" else result_update
         updated = parent.read_text().replace(json.dumps(old), json.dumps(new), 1)
         _ = parent.write_text(updated)
+
+
+def test_direct_child_descendants_rolls_up_active_subtree_and_skips_killed() -> None:
+    summaries: dict[str, object] = {
+        "child-a": trajectory_summary("parent", running=False),
+        "child-b": trajectory_summary("parent", running=True),
+        "child-killed": trajectory_summary("parent", killed=True, running=True),
+        "gc-1": trajectory_summary("child-a", running=True),
+        "gc-2": {
+            "status": "CASCADE_RUN_STATUS_WAITING_FOR_DEPENDENTS",
+            "killed": False,
+            "trajectoryMetadata": {"parentConversationId": "child-a"},
+        },
+        "gc-idle": trajectory_summary("child-a", running=False),
+        "ggc-1": trajectory_summary("gc-idle", running=True),
+        "gc-killed": trajectory_summary("child-a", killed=True, running=True),
+        "ggc-under-killed": trajectory_summary("gc-killed", running=True),
+        "gc-under-killed-direct": trajectory_summary("child-killed", running=True),
+        "gc-b-idle": trajectory_summary("child-b", running=False),
+    }
+    snap = direct_child_descendants(summaries, "parent")
+    assert snap.active_descendants == {"child-a": 3, "child-b": 0}
+    assert snap.active_direct == frozenset({"child-b"})
+
+
+def test_subagent_descendants_prevent_premature_clear_and_reconcile_lifecycle() -> None:
+    now = 1_794_329_400.0
+    spawn_json = json.dumps({"conversationId": CHILD, "subagentDescriptor": {"role": "Lead"}})
+    work = BackgroundSubagents(silence_seconds=300.0)
+    work = work.observe_tool(ToolUse("t1", "s1", "invoke_subagent", {"Role": "Lead"}), now=now)
+    work = work.observe_tool(
+        ToolResult(
+            "t1", "s1", is_error=False, content=f"Created the following subagent:\n{spawn_json}"
+        ),
+        now=now,
+    )
+
+    work = work.reconcile_descendants({CHILD: 2}, (), now=now + 5)
+    [item] = work.pending_at(now + 5)
+    assert item.kind is BackgroundKind.AGENT
+    assert item.item_id == CHILD
+    assert item.active_workers_count == 2
+
+    work = work.observe_notice(CHILD, now=now + 10)
+    [still_active] = work.pending_at(now + 10)
+    assert still_active.item_id == CHILD
+    assert still_active.active_workers_count == 2
+
+    work = work.reconcile_descendants({CHILD: 0}, {CHILD}, now=now + 20)
+    [summarizing] = work.pending_at(now + 20)
+    assert summarizing.active_workers_count == 0
+
+    work = work.reconcile_descendants({CHILD: 0}, (), now=now + 25)
+    assert not work.pending_at(now + 25)
+
+    work = work.reconcile_descendants({CHILD: 1}, (), now=now + 30)
+    [recovered] = work.pending_at(now + 30)
+    assert recovered.item_id == CHILD
+    assert recovered.active_workers_count == 1
+
+    work = work.observe_tool(
+        ToolUse("t2", "k1", "manage_subagents", {"Action": "kill", "ConversationIds": [CHILD]}),
+        now=now + 35,
+    )
+    work = work.observe_tool(ToolResult("t2", "k1", is_error=False, content="Killed"), now=now + 35)
+    work = work.reconcile_descendants({CHILD: 3}, {CHILD}, now=now + 40)
+    assert not work.pending_at(now + 40)
+
+
+async def _wait_for_background(
+    harness: Harness,
+    predicate: Callable[[tuple[BackgroundItem, ...]], bool],
+) -> tuple[BackgroundItem, ...]:
+    async with asyncio.timeout(5):
+        while True:
+            items = harness.session.background_work().items
+            if predicate(items):
+                return items
+            await asyncio.sleep(0.01)
+
+
+async def test_session_rolls_up_grandchildren_without_flattening_or_opening_transcripts(
+    tmp_path: Path,
+) -> None:
+    class _Timers(ManualTimers):
+        async def asleep(self, seconds: float) -> None:
+            await asyncio.sleep(seconds)
+
+    timers = _Timers()
+    write_summaries(
+        tmp_path,
+        {
+            CHILD: trajectory_summary("conv-acp", running=True),
+            "gc-1": trajectory_summary(CHILD, running=True),
+            "gc-2": trajectory_summary(CHILD, running=True),
+            "gc-killed": trajectory_summary(CHILD, killed=True, running=True),
+        },
+    )
+    harness = await start(tmp_path, clock=clock_over(timers))
+    child_record = _record(harness.home, CHILD)
+    gc_record = _record(harness.home, "gc-1")
+    for path in (child_record, gc_record):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _ = path.write_text('{"type":"PLANNER_RESPONSE","content":"PRIVATE"}\n', encoding="utf-8")
+    try:
+        with _open_spy(child_record, gc_record) as opened:
+            await harness.session.deliver([HarnessInput.of("delegate", "delegate-now")])
+            _ = await harness.wait_for_type(TurnCompleted)
+
+            [direct] = await _wait_for_background(
+                harness, lambda items: len(items) == 1 and items[0].active_workers_count == 2
+            )
+            assert direct.kind is BackgroundKind.AGENT
+            assert direct.item_id == CHILD
+            assert direct.active_workers_count == 2
+
+            write_summaries(
+                tmp_path,
+                {
+                    CHILD: trajectory_summary("conv-acp", running=False),
+                    "gc-1": trajectory_summary(CHILD, running=True),
+                    "gc-2": trajectory_summary(CHILD, running=True),
+                },
+            )
+            harness.release("return-to-parent")
+            wake = cast(
+                TurnStarted,
+                await harness.wait_for(
+                    lambda e: (
+                        isinstance(e, TurnStarted)
+                        and e.origin is TurnOrigin.HARNESS
+                        and e.detail == CHILD
+                    )
+                ),
+            )
+            _ = await harness.wait_for(
+                lambda e: isinstance(e, TurnCompleted) and e.turn_id == wake.turn_id
+            )
+            [held] = harness.session.background_work().items
+            assert held.item_id == CHILD
+            assert held.active_workers_count == 2
+
+            write_summaries(
+                tmp_path,
+                {
+                    CHILD: trajectory_summary("conv-acp", running=False),
+                    "gc-1": trajectory_summary(CHILD, running=False),
+                    "gc-2": trajectory_summary(CHILD, running=False),
+                },
+            )
+            timers.advance(5.0)
+            _ = await _wait_for_background(harness, lambda items: not items)
+            assert opened == []
+    finally:
+        await harness.stop()

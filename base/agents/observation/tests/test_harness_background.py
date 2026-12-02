@@ -34,6 +34,7 @@ def test_encode_parse_diff_and_combine_harness_background() -> None:
         "reviewing diff",
         item_id="conv-abc",
         started_at=1005.0,
+        active_workers_count=2,
     )
     sched = BackgroundItem(BackgroundKind.SCHEDULE, "check CI", until=2000.0, item_id="sched-1")
     expired = BackgroundItem(BackgroundKind.WAKEUP, "stale wakeup", until=900.0, item_id="wake-1")
@@ -87,6 +88,27 @@ def test_encode_parse_diff_and_combine_harness_background() -> None:
     assert combined.shells == {"runner-a": {12: 3, 99: 1}}
     assert combined.workers == {"runner-a": {12: 1}}
     assert combined.schedules == {"runner-a": {12: 1}}
+
+
+def test_changed_background_agent_ids_detects_active_workers_count_change() -> None:
+    before = BackgroundItem(
+        BackgroundKind.AGENT,
+        "reviewing diff",
+        item_id="conv-abc",
+        started_at=1005.0,
+        active_workers_count=2,
+    )
+    after = BackgroundItem(
+        BackgroundKind.AGENT,
+        "reviewing diff",
+        item_id="conv-abc",
+        started_at=1005.0,
+        active_workers_count=1,
+    )
+    assert changed_background_agent_ids(
+        {1: AgentHarnessBackground("antigravity", (before,))},
+        {1: AgentHarnessBackground("antigravity", (after,))},
+    ) == (1,)
 
 
 async def test_write_and_read_harness_background_against_real_redis(
