@@ -89,7 +89,7 @@ def test_timeline_draft_lost_hint_and_source_rehydration(
     _assert_source_rehydrates(source, e2e_env, history, reply, event_bus)
     assert _read_page(history).active_turn_id == first.turn_id
     assert reply.turn_id == first.turn_id
-    if first.block_id is not None:
+    if first.block_id is not None and not first.block_id.startswith("live_"):
         assert reply.block_id == first.block_id
 
 
@@ -196,3 +196,87 @@ def _withheld_source(source: MatrixTurn, reply: RuntimeEventV2) -> Generator[Non
             _ = conn.execute(
                 "UPDATE machines SET gateway_url=%s WHERE name=%s", (row[0], source.machine)
             )
+
+
+@pytest.mark.scenario("tests.e2e.fakes.scenarios.message_flow:build")
+@pytest.mark.parametrize("ops_proc", ["isolated-provider-home"], indirect=True, ids=["isolated"])
+def test_antigravity_live_mid_turn_streaming_reload_and_seal_transition(
+    e2e_env: E2EEnv, database_gate: ProcessDbGate, event_bus: EventBus
+) -> None:
+    from uuid import uuid4
+
+    page = e2e_env.page
+    source = MatrixTurn.prepare(
+        Database.from_settings(gate=database_gate),
+        settings.data_plane.db_url,
+        e2e_env.agent_id,
+        "antigravity",
+        meiva_home(),
+    )
+    turn = in_runtime_loop(source.start())
+    in_runtime_loop(turn.confirm())
+    history = f"{e2e_env.gateway_url}/api/agents/{source.agent}/timeline/v2"
+    assert (
+        gateway_put(
+            f"{e2e_env.gateway_url}/api/settings/display.expand_working_block", json={"value": True}
+        ).status_code
+        == 200
+    )
+    _ = page.add_init_script(_DRAFT_MONITOR)
+    with page.expect_response(
+        lambda response: response.url.startswith(history + "?after_seq="), timeout=15_000
+    ) as baseline:
+        _ = page.goto(e2e_env.agent_url)
+    assert baseline.value.ok
+    _ = page.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=15_000)
+    expect(page.locator("html")).to_have_attribute("data-matrix-head-agent", str(source.agent))
+
+    live_input = "Live mid-turn user prompt"
+    live_thought = "Checking workspace files live"
+    live_cmd = "echo live-streaming-ok"
+    live_out = "live-streaming-ok"
+    live_reply = "Mid-turn streaming reply"
+    bridge_turn = f"e2e-live-{uuid4().hex[:8]}"
+
+    with psycopg.connect(source.dsn, autocommit=True) as conn:
+        row = conn.execute(
+            "INSERT INTO inbound_messages (agent_id, content, source, status, created_at, claimed_at) "
+            "VALUES (%s, %s, 'user', 'claimed', '2026-11-30T12:00:00+00:00', '2026-11-30T12:00:00+00:00') RETURNING id",
+            (source.agent, live_input),
+        ).fetchone()
+        assert row is not None and isinstance(row[0], int)
+        input_key = f"inbound-{row[0]}"
+
+    published = in_runtime_loop(
+        turn.stream_mid_turn_live(
+            event_bus,
+            bridge_turn=bridge_turn,
+            input_key=input_key,
+            thought=live_thought,
+            command=live_cmd,
+            output=live_out,
+            reply=live_reply,
+        )
+    )
+    assert published
+
+    with page.expect_response(lambda response: response.url.startswith(history), timeout=15_000):
+        _ = page.reload()
+    _ = page.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=15_000)
+    expect(page.get_by_text(live_input, exact=True)).to_be_visible(timeout=10_000)
+    expect(page.get_by_text(live_reply, exact=True)).to_be_visible(timeout=10_000)
+    expect(page.get_by_text("1 pending", exact=False)).to_have_count(0)
+    assert _read_page(history).active_turn_id is not None
+
+    confirmed_reply = in_runtime_loop(
+        turn.seal_and_close_live(
+            event_bus, bridge_turn=bridge_turn, input_key=input_key, input_text=live_input
+        )
+    )
+    with page.expect_response(lambda response: response.url.startswith(history), timeout=15_000):
+        _ = page.reload()
+    expect(page.get_by_text(live_input, exact=True)).to_have_count(1, timeout=10_000)
+    assert _read_page(history).active_turn_id is None
+    page.get_by_test_id("turn-toggle").last.click(timeout=10_000)
+    expect(page.get_by_text(confirmed_reply, exact=True)).to_be_visible(timeout=10_000)
+    expect(page.get_by_text(live_reply, exact=True)).to_have_count(0)

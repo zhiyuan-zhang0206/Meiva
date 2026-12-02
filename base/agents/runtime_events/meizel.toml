@@ -1,4 +1,4 @@
-exports = ["model.py", "reader.py", "store.py", "usage.py"]
+exports = ["live_drafts.py", "model.py", "reader.py", "store.py", "usage.py"]
 
 [uses]
 "reader.py" = ["model.py"]

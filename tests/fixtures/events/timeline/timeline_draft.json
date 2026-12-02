@@ -8,5 +8,9 @@
   "kind": "reply",
   "delta_seq": "1",
   "op": "append",
-  "text": "draft"
+  "text": "draft",
+  "done": null,
+  "source": null,
+  "inbound_id": null,
+  "is_error": null
 }

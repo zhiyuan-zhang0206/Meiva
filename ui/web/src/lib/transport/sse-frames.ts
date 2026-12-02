@@ -59,7 +59,29 @@ function isSequence(value: unknown): value is string {
 }
 
 function isDraftKind(value: unknown): value is TimelineDraftKind {
-  return value === "reply" || value === "reasoning" || value === "tool_call" || value === "tool_result";
+  return (
+    value === "input" ||
+    value === "reply" ||
+    value === "reasoning" ||
+    value === "tool_call" ||
+    value === "tool_result"
+  );
+}
+
+function isOptionalBoolean(value: unknown): value is boolean | null | undefined {
+  return value === undefined || value === null || typeof value === "boolean";
+}
+
+function isOptionalString(value: unknown): value is string | null | undefined {
+  return value === undefined || value === null || typeof value === "string";
+}
+
+function isOptionalInt(value: unknown): value is number | null | undefined {
+  return (
+    value === undefined ||
+    value === null ||
+    (typeof value === "number" && Number.isSafeInteger(value))
+  );
 }
 
 export function readTimelineSignal(value: unknown): TimelineSignal | null {
@@ -76,13 +98,29 @@ export function readTimelineSignal(value: unknown): TimelineSignal | null {
       && "block_id" in value && (value.block_id === null || typeof value.block_id === "string")
       && (!("kind" in value) || isDraftKind(value.kind))
       && "delta_seq" in value && isSequence(value.delta_seq) && value.delta_seq !== "0"
-      && "op" in value && (value.op === "append" || value.op === "clear")
+      && "op" in value && (value.op === "append" || value.op === "clear" || value.op === "replace")
       && "text" in value && typeof value.text === "string") {
+    const done = "done" in value ? value.done : undefined;
+    const source = "source" in value ? value.source : undefined;
+    const inboundId = "inbound_id" in value ? value.inbound_id : undefined;
+    const isError = "is_error" in value ? value.is_error : undefined;
+    if (
+      !isOptionalBoolean(done) ||
+      !isOptionalString(source) ||
+      !isOptionalInt(inboundId) ||
+      !isOptionalBoolean(isError)
+    ) {
+      return null;
+    }
     const kind: TimelineDraftKind = "kind" in value && isDraftKind(value.kind) ? value.kind : "reply";
     return {
       role: value.role, agent_id, epoch: value.epoch, context_id: value.context_id,
       turn_id: value.turn_id, block_id: value.block_id, kind, delta_seq: value.delta_seq,
       op: value.op, text: value.text,
+      ...(done !== undefined ? { done } : {}),
+      ...(source !== undefined ? { source } : {}),
+      ...(inboundId !== undefined ? { inbound_id: inboundId } : {}),
+      ...(isError !== undefined ? { is_error: isError } : {}),
     };
   }
   return null;

@@ -22,8 +22,20 @@ from base.agents.messages.harness_input_key import row_input_key
 from base.agents.runtime_events.model import SealBatch
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db import Database
+from base.events.live.bus import EventBus
 from base.events.live.projection import ChatDelta, ChatStart, TimelineDraft
-from base.lm.harness import TextDelta, TurnOrigin, TurnStarted
+from base.lm.harness import (
+    ReasoningDelta as HarnessReasoningDelta,
+)
+from base.lm.harness import (
+    TextDelta,
+    ToolResult,
+    ToolUse,
+    TurnCompleted,
+    TurnOrigin,
+    TurnStarted,
+    Usage,
+)
 from base.lm.harness.antigravity.transcript.input_store import (
     inputs_path,
     record_bound_inputs,
@@ -148,7 +160,12 @@ class MatrixTurn:
                 drafts = await self._open_native(pool, owner)
             else:
                 drafts = await self._open_external(pool, owner, self.session)
-        first, delayed = map(TimelineDraft.model_validate_json, drafts)
+        reply_drafts = [
+            draft
+            for draft in map(TimelineDraft.model_validate_json, drafts)
+            if draft.kind == "reply"
+        ]
+        first, delayed = reply_drafts
         return StartedTurn(self, owner, first, delayed)
 
     async def _open_native(self, pool: AsyncConnectionPool, owner: RuntimeIncarnation) -> list[str]:
@@ -308,6 +325,99 @@ class StartedTurn:
                 await _seal_record(recovery, self.owner, source.machine)
                 _append_rows(source._record_path(source.session), source._record_rows()[2])
                 await _seal_record(recovery, self.owner, source.machine)
+
+    async def stream_mid_turn_live(
+        self,
+        bus: EventBus,
+        *,
+        bridge_turn: str,
+        input_key: str,
+        thought: str,
+        command: str,
+        output: str,
+        reply: str,
+    ) -> list[str]:
+        session = self.source.session
+        assert session is not None
+        published: list[str] = []
+        async with AsyncConnectionPool[AsyncConnection](
+            self.source.dsn, min_size=0, max_size=2, open=False
+        ) as pool:
+            observer = ExternalDrafts(pool, self.owner, _MODE, published.append, None, bus=bus)
+            await observer.observe(
+                TurnStarted(bridge_turn, TurnOrigin.INPUT, (input_key,), _GENERATION), session
+            )
+            await observer.observe(HarnessReasoningDelta(bridge_turn, thought, None), session)
+            await observer.observe(
+                ToolUse(bridge_turn, "e2e-tool-1", "run_command", {"CommandLine": command}),
+                session,
+            )
+            await observer.observe(ToolResult(bridge_turn, "e2e-tool-1", False, output), session)
+            await observer.observe(TextDelta(bridge_turn, reply, None), session)
+        return published
+
+    async def seal_and_close_live(
+        self, bus: EventBus, *, bridge_turn: str, input_key: str, input_text: str
+    ) -> str:
+        session = self.source.session
+        assert session is not None
+        record = self.source._record_path(session)
+        offset = record.stat().st_size
+        ledger = inputs_path(record)
+        record_sent_input(
+            ledger,
+            key=input_key,
+            min_offset=offset,
+            text_sha256=text_sha256(input_text),
+            image_count=0,
+        )
+        confirmed_reply = f"Confirmed reply after live stream ({self.source.harness})"
+        _append_rows(
+            record,
+            {
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": _STAMP,
+                "content": input_text,
+            },
+            {
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": _STAMP,
+                "content": confirmed_reply,
+            },
+        )
+        record_bound_inputs(ledger, {offset: input_key})
+        async with AsyncConnectionPool[AsyncConnection](
+            self.source.dsn, min_size=0, max_size=2, open=False
+        ) as pool:
+            observer = ExternalDrafts(pool, self.owner, _MODE, lambda _payload: None, None, bus=bus)
+            await observer.observe(
+                TurnStarted(bridge_turn, TurnOrigin.INPUT, (input_key,), _GENERATION), session
+            )
+            await observer.observe(
+                TurnCompleted(
+                    turn_id=bridge_turn,
+                    session_id=session,
+                    text=confirmed_reply,
+                    subtype="success",
+                    is_error=False,
+                    interrupted=False,
+                    stop_reason="end_turn",
+                    num_turns=1,
+                    duration_ms=50,
+                    usage=Usage(),
+                    cost_usd=None,
+                    cumulative_cost_usd=None,
+                    permission_denials=(),
+                    generation=_GENERATION,
+                ),
+                session,
+            )
+            recovery = _record_recovery(pool)
+            await _seal_record(recovery, self.owner, self.source.machine)
+            await observer.finish(force=True)
+        return confirmed_reply
 
     async def _checkpoint(self, pool: AsyncConnectionPool) -> None:
         source = self.source
