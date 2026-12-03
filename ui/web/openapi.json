@@ -19185,6 +19185,10 @@
             },
             "type": "array",
             "title": "Active Drafts"
+          },
+          "delivery_mode": {
+            "$ref": "#/components/schemas/UserDeliveryMode",
+            "default": "prefix"
           }
         },
         "type": "object",
