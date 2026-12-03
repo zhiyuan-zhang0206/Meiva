@@ -39,7 +39,6 @@ export const USER_SETTING_DEFAULTS: Record<string, unknown> = {
 
   "display.stats_window_hours": 24,
 
-  "display.shell_terminal_theme": "system",
   "display.theme": "system",
 
   "display.theme_pack": null,

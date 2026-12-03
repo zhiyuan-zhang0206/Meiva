@@ -1,8 +1,7 @@
 "use client";
 
-import { ChevronDown, ChevronRight, ExternalLink, SquareTerminal } from "lucide-react";
+import { ChevronDown, ChevronRight, SquareTerminal } from "lucide-react";
 import { useTranslations } from "next-intl";
-import Link from "next/link";
 import { useId, useState } from "react";
 
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
@@ -91,7 +90,8 @@ function BackgroundTaskRow({
     : task.uptime_seconds;
   const isHarness = task.source === "harness";
   const kind = t("taskShell");
-  const shellSessionId = isHarness ? null : task.shell_session_id;
+  const shellSessionId = isHarness ? null : (task.shell_session_id ?? null);
+  const expandable = shellSessionId != null;
   const harnessName = task.harness ? harnessLabel(task.harness) : t("sourceHarness");
   const subtitle = isHarness
     ? `${kind} · ${harnessName}`
@@ -123,7 +123,7 @@ function BackgroundTaskRow({
   return (
     <li className={cn("rounded-md border border-border bg-sidebar-accent/40", open && "bg-sidebar-accent/65")}>
       <div className={cn(FLEX, "items-center")}>
-        {!isHarness && task.inspectable ? (
+        {expandable ? (
           <button
             type="button"
             className={cn(rowStyle, "hover:bg-sidebar-accent focus-visible:outline-ring")}
@@ -135,23 +135,12 @@ function BackgroundTaskRow({
             {open ? <ChevronDown className="size-3 shrink-0" aria-hidden /> : <ChevronRight className="size-3 shrink-0" aria-hidden />}
           </button>
         ) : <div className={rowStyle} title={tooltip}>{content}</div>}
-        {shellSessionId != null && (
-          <Link
-            prefetch={false}
-            href={`/shell/${agentId}/${shellSessionId}`}
-            aria-label={t("openShellMonitor", { id: shellSessionId })}
-            title={t("openShellMonitor", { id: shellSessionId })}
-            className="mr-1 grid size-8 shrink-0 place-items-center rounded text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-ring"
-          >
-            <ExternalLink className="size-3.5" aria-hidden />
-          </Link>
-        )}
       </div>
-      {!isHarness && open && (
+      {expandable && open && (
         <BackgroundTaskDetails
           id={panelId}
           agentId={agentId}
-          task={task}
+          sessionId={shellSessionId}
         />
       )}
     </li>

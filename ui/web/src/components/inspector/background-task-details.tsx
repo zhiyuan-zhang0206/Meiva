@@ -1,73 +1,92 @@
 "use client";
 
-import { skipToken, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
+import { RefreshCw } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { useEffect, useRef } from "react";
 
-import type { BackgroundTask } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { FLEX } from "@/lib/layout/layout";
 import { ApiError } from "@/lib/transport/api";
 import { useApi } from "@/lib/transport/transport-context";
 
-const UNAVAILABLE_LABEL = {
-  expired: "taskExpired",
-  offline: "taskOffline",
-} as const;
-
-const ON_DEMAND_QUERY_OPTIONS = {
-  gcTime: 0,
-  retry: false,
-  refetchOnWindowFocus: false,
-  refetchOnReconnect: false,
-  refetchInterval: false,
-} as const;
+const INLINE_SHELL_TAIL_LINES = 100;
+const INLINE_SHELL_POLL_MS = 3_000;
+const STICK_BOTTOM_THRESHOLD_PX = 40;
 
 export function BackgroundTaskDetails({
-  id, agentId, task,
+  id, agentId, sessionId,
 }: {
   id: string;
   agentId: number;
-  task: BackgroundTask;
+  sessionId: number;
 }) {
   const client = useApi();
   const t = useTranslations("inspector");
-  const result = useQuery({
-    queryKey: ["inspector-background-task", agentId, task.task_id],
-    queryFn: ({ signal }) => client.getBackgroundTask(agentId, task.task_id, signal),
-    ...ON_DEMAND_QUERY_OPTIONS,
-  });
-  const detail = result.data;
-  const shellSessionId = detail?.kind === "shell" ? detail.shell_session_id : undefined;
   const capture = useQuery({
-    queryKey: ["inspector-shell-capture", agentId, shellSessionId],
-    queryFn: shellSessionId === undefined
-      ? skipToken
-      : ({ signal }) => client.getAgentShell(agentId, shellSessionId, undefined, signal),
-    ...ON_DEMAND_QUERY_OPTIONS,
+    queryKey: ["inspector-shell-capture", agentId, sessionId, INLINE_SHELL_TAIL_LINES],
+    queryFn: ({ signal }) =>
+      client.getAgentShell(agentId, sessionId, INLINE_SHELL_TAIL_LINES, signal),
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    refetchInterval: INLINE_SHELL_POLL_MS,
   });
-  const outputResult = shellSessionId === undefined ? result : capture;
-  const output = capture.data?.lines.join("\n");
-  const status = outputResult.error instanceof ApiError ? outputResult.error.status : undefined;
+
+  const output = capture.data ? capture.data.lines.join("\n") : undefined;
+  const scrollRef = useRef<HTMLPreElement>(null);
+  const stickRef = useRef(true);
+
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_BOTTOM_THRESHOLD_PX;
+  };
+
+  useEffect(() => {
+    if (stickRef.current && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [output]);
+
+  const status = capture.error instanceof ApiError ? capture.error.status : undefined;
   const errorText = status === 401 || status === 403 ? "taskForbidden"
     : status === 404 || status === 410 ? "taskExpired"
       : status === 503 ? "taskOffline" : "loadFailed";
+
   return (
-    <div id={id} className="space-y-2 border-t border-border px-2.5 py-2" aria-busy={outputResult.isFetching}>
-      {outputResult.isPending && <p role="status">{t("loadingTaskOutput")}</p>}
-      {outputResult.isError && <p role="status">{t(errorText)}</p>}
-      {!result.isError && detail?.kind === "unavailable" && (
-        <p role="status">{t(UNAVAILABLE_LABEL[detail.reason])}</p>
-      )}
-      {outputResult.isSuccess && detail?.kind === "shell" && (
+    <div id={id} className="space-y-2 border-t border-border px-2.5 py-2" aria-busy={capture.isFetching}>
+      {capture.isPending && <p role="status">{t("loadingTaskOutput")}</p>}
+      {capture.data && (
         output ? (
-          <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-background p-2 font-mono text-[11px] leading-relaxed">
+          <pre
+            ref={scrollRef}
+            onScroll={onScroll}
+            data-testid="inline-shell-output"
+            className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-background p-2 font-mono text-[11px] leading-relaxed"
+          >
             {output}
           </pre>
-        ) : <p className="text-muted-foreground">{t("noTaskOutput")}</p>
+        ) : (
+          <p className="text-muted-foreground">{t("noTaskOutput")}</p>
+        )
       )}
-      {!result.isPending && (
+      {capture.isError && (
+        <p role="status" className="text-destructive">
+          {t(errorText)}
+        </p>
+      )}
+      {!capture.isPending && (
         <div className={cn(FLEX, "flex-wrap items-center gap-x-3 gap-y-1 text-xs")}>
-          <button type="button" className="underline underline-offset-2" disabled={outputResult.isFetching} onClick={() => void outputResult.refetch()}>
+          <button
+            type="button"
+            className={cn(FLEX, "items-center gap-1 underline underline-offset-2 disabled:opacity-50")}
+            disabled={capture.isFetching}
+            onClick={() => void capture.refetch()}
+          >
+            <RefreshCw className={cn("size-3", capture.isFetching && "animate-spin")} aria-hidden />
             {t("refreshTask")}
           </button>
         </div>

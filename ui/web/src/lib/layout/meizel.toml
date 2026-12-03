@@ -1,4 +1,4 @@
-exports = ["breakpoint.ts", "compact-transition.ts", "layout.ts", "panel-layout-storage.ts", "scroll-memory.ts", "sticky.ts", "switch-budget.ts", "system-theme.tsx", "theme-runtime.ts", "use-client-ready.ts", "use-document-visible.ts", "use-media-query.ts"]
+exports = ["breakpoint.ts", "compact-transition.ts", "layout.ts", "panel-layout-storage.ts", "sticky.ts", "switch-budget.ts", "system-theme.tsx", "theme-runtime.ts", "use-client-ready.ts", "use-document-visible.ts", "use-media-query.ts"]
 
 [uses]
 "breakpoint.test.ts" = ["breakpoint.ts"]
@@ -6,13 +6,12 @@ exports = ["breakpoint.ts", "compact-transition.ts", "layout.ts", "panel-layout-
 "layout.ts" = ["primitives"]
 "panel-layout-storage.test.ts" = ["panel-layout-storage.ts"]
 "system-theme.tsx" = ["theme-runtime.ts"]
-"tests" = ["layout.ts", "scroll-memory.ts"]
+"tests" = ["layout.ts"]
 "use-client-ready.test.tsx" = ["use-client-ready.ts"]
 "use-media-query.test.tsx" = ["use-media-query.ts"]
 
 [purity]
 "compact-transition.ts" = "strict"
 "layout.ts" = "strict"
-"scroll-memory.ts" = "strict"
 "sticky.ts" = "strict"
 "switch-budget.ts" = "strict"
