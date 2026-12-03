@@ -30,8 +30,11 @@ import {
   type MarkdownMath,
   type MarkdownMathSource,
 } from "@/lib/markdown/math";
-import remarkAutolinkDelimiter from "@/lib/markdown/remark-autolink-delimiter";
-import remarkCjkLinkBoundary from "@/lib/markdown/remark-cjk-link-boundary";
+import {
+  remarkAutolinkDelimiter,
+  remarkCjkLinkBoundary,
+  remarkGfmTablePipes,
+} from "@/lib/markdown/remark-plugins";
 import { useStore } from "@/lib/state/store";
 import { cn } from "@/lib/format/utils";
 
@@ -91,6 +94,7 @@ const sanitizeSchema = {
 const baseRemarkPlugins: PluggableList = [
   remarkBreaks,
   [remarkGfm, { singleTilde: false }],
+  remarkGfmTablePipes,
   remarkCjkFriendly,
   [remarkCjkFriendlyGfmStrikethrough, { singleTilde: false }],
   remarkCjkLinkBoundary,
