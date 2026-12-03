@@ -12,7 +12,9 @@ from agent.ownership.hosted import admit_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
 from base.agents.messages.harness_input_key import row_input_key
 from base.agents.runtime_events.live_drafts import (
+    LIVE_DRAFTS_TTL_S,
     MAX_SNAPSHOT_BLOCKS,
+    MAX_SNAPSHOT_TOTAL_CHARS,
     RuntimeDraftSnapshot,
     bound_snapshot,
     read_live_drafts,
@@ -453,3 +455,126 @@ async def test_external_drafts_claude_keyed_dedup_chunking_and_steered_input(
         (steered_id, "Steered follow-up", True)
     ]
     assert [d.text for d in _drafts_by_kind(drafts, "reply", nonempty=True)] == ["Done"]
+
+
+def test_bound_snapshot_preserves_inputs_replies_and_newest_blocks_under_budget() -> None:
+    assert LIVE_DRAFTS_TTL_S >= 3600
+    blocks = [
+        ActiveDraftBlock(
+            turn_id="turn-1",
+            block_id="live_input_1",
+            kind="input",
+            delta_seq="1",
+            text="Opening question",
+            done=True,
+            source="user",
+            inbound_id=1,
+        )
+    ]
+    for idx in range(40):
+        blocks.append(
+            ActiveDraftBlock(
+                turn_id="turn-1",
+                block_id=f"tool-{idx}",
+                kind="tool_result",
+                delta_seq="1",
+                text=f"out-{idx}:" + ("x" * 16000),
+                done=True,
+            )
+        )
+    blocks.extend(
+        [
+            ActiveDraftBlock(
+                turn_id="turn-1",
+                block_id="live_input_2",
+                kind="input",
+                delta_seq="1",
+                text="Steered question",
+                done=True,
+                source="user",
+                inbound_id=2,
+            ),
+            ActiveDraftBlock(
+                turn_id="turn-1",
+                block_id="live_reply_final",
+                kind="reply",
+                delta_seq="1",
+                text="MEIVA_DISPLAY_TO_USER\nCurrent progress looks good.",
+                done=True,
+            ),
+        ]
+    )
+
+    snapshot = bound_snapshot(
+        RuntimeDraftSnapshot(epoch=0, context_id="ctx-1", turn_id="turn-1", blocks=tuple(blocks))
+    )
+    assert len(snapshot.blocks) <= MAX_SNAPSHOT_BLOCKS
+    assert sum(len(block.text) for block in snapshot.blocks) <= MAX_SNAPSHOT_TOTAL_CHARS
+    ids = [block.block_id for block in snapshot.blocks]
+    assert ids[0] == "live_input_1"
+    assert ids[-2:] == ["live_input_2", "live_reply_final"]
+    assert "tool-39" in ids
+
+
+async def test_external_drafts_long_turn_evicts_old_tools_and_preserves_steered_input_and_reply(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    agent, session_id, owner = await _setup_external_owner(
+        db_conn, aops_pool, database, tmp_path, harness="antigravity", sealed=False
+    )
+    opening_id, opening_key = _insert_claimed_inbound(db_conn, agent, "Start long eval")
+    steered_id, steered_key = _insert_claimed_inbound(db_conn, agent, "Status check?")
+    clock = Clock(
+        ClockConfig("UTC", None, False),
+        timers=SYSTEM_TIMERS,
+        now=lambda: datetime(2026, 12, 3, 8, 0, tzinfo=UTC),
+    )
+
+    emitted: list[str] = []
+    observer = ExternalDrafts(
+        aops_pool,
+        owner,
+        UserDeliveryMode.PREFIX,
+        emitted.append,
+        None,
+        bus=event_bus,
+        clock=clock,
+    )
+    await observer.observe(TurnStarted("long-1", TurnOrigin.INPUT, (opening_key,), 1), session_id)
+    for step in range(200):
+        await observer.observe(HarnessReasoningDelta("long-1", f"think {step}", None), session_id)
+        await observer.observe(
+            ToolUse("long-1", f"tc-{step}", "run_command", {"CommandLine": f"echo {step}"}),
+            session_id,
+        )
+        await observer.observe(
+            ToolResult("long-1", f"tc-{step}", False, f"ok {step}\n"), session_id
+        )
+
+    await observer.observe(InputInContext(steered_key, "long-1", 1), session_id)
+    await observer.observe(
+        TextDelta("long-1", "MEIVA_DISPLAY_TO_USER\nEval is running smoothly.", None),
+        session_id,
+    )
+    await observer.observe(
+        AssistantText("long-1", "MEIVA_DISPLAY_TO_USER\nEval is running smoothly."),
+        session_id,
+    )
+
+    drafts = [TimelineDraft.model_validate_json(raw) for raw in emitted]
+    assert [d.inbound_id for d in _drafts_by_kind(drafts, "input")] == [opening_id, steered_id]
+    assert [d.text for d in _drafts_by_kind(drafts, "reply", nonempty=True)] == [
+        "MEIVA_DISPLAY_TO_USER\nEval is running smoothly."
+    ]
+
+    snapshot = await read_live_drafts(event_bus, agent)
+    assert snapshot is not None
+    assert [b.inbound_id for b in snapshot.blocks if b.kind == "input"] == [opening_id, steered_id]
+    assert [b.text for b in snapshot.blocks if b.kind == "reply"] == [
+        "MEIVA_DISPLAY_TO_USER\nEval is running smoothly."
+    ]
+    await observer.finish(force=True)

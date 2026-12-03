@@ -584,21 +584,20 @@ async def test_superseded_result_leaves_same_turn_and_tool_running(tmp_path: Pat
     try:
         await harness.session.deliver([HarnessInput.of("original", "hold")])
         tool = await harness.wait_for(lambda e: isinstance(e, ToolUse))
-        await harness.session.deliver(
-            [HarnessInput.of("steer", "steer", [ImageBlock("image/png", "YQ==")])]
-        )
         original_ack = await harness.wait_for(
             lambda e: isinstance(e, InputInContext) and e.key == "original"
         )
-        assert not any(isinstance(e, InputInContext) and e.key == "steer" for e in harness.events)
+        await harness.session.deliver(
+            [HarnessInput.of("steer", "steer", [ImageBlock("image/png", "YQ==")])]
+        )
+        ack = await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "steer")
         [first, second] = harness.prompts()
         assert first["id"] != second["id"]
         assert second["params"]["prompt"][1]["type"] == "image"
-        assert harness.session.active_turn_id == tool.turn_id == original_ack.turn_id
+        assert harness.session.active_turn_id == tool.turn_id == original_ack.turn_id == ack.turn_id
         assert not any(isinstance(e, TurnCompleted) for e in harness.events)
         harness.release()
         done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
-        ack = await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "steer")
         assert done.turn_id == tool.turn_id == ack.turn_id
         assert done.text == "ORIGINAL_DONE\nSTEER_DONE"
         assert done.usage == Usage(80, 6, 0, 60)

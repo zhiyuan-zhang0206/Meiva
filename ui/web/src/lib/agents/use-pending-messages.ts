@@ -21,7 +21,7 @@
 
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef } from "react";
 
 import { useApi } from "../transport/transport-context";
@@ -75,6 +75,7 @@ export function usePendingMessages(
   showError: (msg: string) => void,
 ): PendingInbound[] {
   const api = useApi();
+  const queryClient = useQueryClient();
   const { isVisible, requestRepair } = useAgentReadRepair("pending", agentId);
   const { requestReconcile } = useAgentReconcile(agentId);
   const seenParseErrors = useRef<Set<string>>(new Set());
@@ -107,9 +108,18 @@ export function usePendingMessages(
       }
       // Repeated turn starts share a fixed repair deadline. A start during
       // the read leaves one trailing repair instead of starving the strip.
-      if (TURN_START_ROLES.includes(ev.role)) requestRepair(false);
+      if (TURN_START_ROLES.includes(ev.role)) {
+        requestRepair(false);
+        return;
+      }
+      if (
+        ev.role === "agent_updated" &&
+        (queryClient.getQueryData<PendingInbound[]>(["pending", agentId])?.length ?? 0) > 0
+      ) {
+        requestRepair(false);
+      }
     },
-    [agentId, requestRepair],
+    [agentId, queryClient, requestRepair],
   );
 
   const onConnectionEvent = useCallback(

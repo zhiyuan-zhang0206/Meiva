@@ -75,6 +75,7 @@ export function compareSeq(a: string, b: string): number {
 
 const MAX_DRAFT_BLOCKS = 512;
 const MAX_DRAFT_TEXT_CHARS = 256 * 1024;
+const PRIORITY_DRAFT_KINDS = new Set<TimelineDraftKind>(["input", "reply"]);
 
 function isUnanchoredDraftBlock(blockId: string | null): boolean {
   return blockId === null || blockId.startsWith("live_");
@@ -405,7 +406,7 @@ export class RuntimeTimelineStore {
     }
     const key = draftKey(event.block_id, event.kind);
     const previous = this.drafts.get(key);
-    if (!previous && this.drafts.size >= MAX_DRAFT_BLOCKS) return;
+    if (!previous && !this.evictDraftFor(event.kind)) return;
     if (previous && compareSeq(event.delta_seq, previous.seq) <= 0) return;
     const contiguous = BigInt(event.delta_seq) === BigInt(previous?.seq ?? "0") + BigInt(1);
     let text: string | null = null;
@@ -464,6 +465,37 @@ export class RuntimeTimelineStore {
     );
   }
 
+  private evictDraftFor(kind: TimelineDraftKind): boolean {
+    if (this.drafts.size < MAX_DRAFT_BLOCKS) return true;
+    let victim: string | null = null;
+    for (const [key, entry] of this.drafts) {
+      if (!PRIORITY_DRAFT_KINDS.has(entry.kind) && entry.done) {
+        victim = key;
+        break;
+      }
+    }
+    if (victim === null) {
+      for (const [key, entry] of this.drafts) {
+        if (!PRIORITY_DRAFT_KINDS.has(entry.kind)) {
+          victim = key;
+          break;
+        }
+      }
+    }
+    if (victim === null && PRIORITY_DRAFT_KINDS.has(kind)) {
+      for (const [key, entry] of this.drafts) {
+        if (entry.done) {
+          victim = key;
+          break;
+        }
+      }
+      victim ??= this.drafts.keys().next().value ?? null;
+    }
+    if (victim === null) return false;
+    this.drafts.delete(victim);
+    return true;
+  }
+
   private isBlockFenced(blockId: string | null): boolean {
     return this.fence.has(blockId) || (this.fenceUnanchored && isUnanchoredDraftBlock(blockId));
   }
@@ -498,7 +530,7 @@ export class RuntimeTimelineStore {
       const key = draftKey(blockId, block.kind);
       const existing = this.drafts.get(key);
       if (existing && compareSeq(block.delta_seq, existing.seq) <= 0) continue;
-      if (!existing && this.drafts.size >= MAX_DRAFT_BLOCKS) continue;
+      if (!existing && !this.evictDraftFor(block.kind)) continue;
       const done = block.done;
       const startedAt = existing?.startedAt ?? nowMs;
       this.drafts.set(key, {

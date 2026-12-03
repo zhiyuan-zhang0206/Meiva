@@ -17,6 +17,7 @@ from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.agents.runtime_events.live_drafts import (
     RuntimeDraftSnapshot,
     clear_live_drafts,
+    select_eviction_key,
     write_live_drafts,
 )
 from base.api_contracts.runtime_event import ActiveDraftBlock, TimelineDraftKind
@@ -433,21 +434,25 @@ class ExternalDrafts:
             return False
         if item.inbound_id is not None and item.inbound_id in self._emitted_inbounds:
             return False
-        if item.inbound_id is not None:
-            self._emitted_inbounds.add(item.inbound_id)
-            block_id = f"live_input_{item.inbound_id}"
-        else:
-            block_id = self._next_unkeyed_id("live_input")
-        self._emit_replace(
+        self._close_open_unkeyed("reasoning", "reply")
+        block_id = (
+            f"live_input_{item.inbound_id}"
+            if item.inbound_id is not None
+            else self._next_unkeyed_id("live_input")
+        )
+        emitted = self._emit_draft(
             turn,
             block_id,
             "input",
             item.payload,
+            replace=True,
             done=True,
             source=item.source,
             inbound_id=item.inbound_id,
         )
-        return True
+        if emitted and item.inbound_id is not None:
+            self._emitted_inbounds.add(item.inbound_id)
+        return emitted
 
     def _on_delta(
         self,
@@ -470,7 +475,7 @@ class ExternalDrafts:
             self._mark_done(turn, previous, kind)
         self._active_streaming[kind] = block_id
         self._streamed_blocks.setdefault(kind, set()).add(block_id)
-        self._emit_append(turn, block_id, kind, event.text)
+        _ = self._emit_draft(turn, block_id, kind, event.text, replace=False)
 
     def _on_complete_text(
         self,
@@ -490,7 +495,7 @@ class ExternalDrafts:
         if not text:
             return
         block_id = self._next_unkeyed_id("live")
-        self._emit_replace(turn, block_id, kind, text, done=True)
+        _ = self._emit_draft(turn, block_id, kind, text, replace=True, done=True)
 
     def _on_tool_use(self, event: ToolUse) -> None:
         turn = self._turn
@@ -510,8 +515,10 @@ class ExternalDrafts:
         )
         source = event.name if event.name and event.name != "execute_code" else None
         rendered = format_tool_use(event.name, event.tool_input)
-        self._emit_replace(turn, block_id, "tool_call", rendered, done=True, source=source)
-        self._emit_append(turn, block_id, "tool_result", "", done=False)
+        _ = self._emit_draft(
+            turn, block_id, "tool_call", rendered, replace=True, done=True, source=source
+        )
+        _ = self._emit_draft(turn, block_id, "tool_result", "", replace=False, done=False)
 
     def _on_tool_result(self, event: ToolResult) -> None:
         turn = self._turn
@@ -527,11 +534,12 @@ class ExternalDrafts:
             if event.tool_use_id
             else self._next_unkeyed_id("live_tool")
         )
-        self._emit_replace(
+        _ = self._emit_draft(
             turn,
             block_id,
             "tool_result",
             event.content,
+            replace=True,
             done=True,
             is_error=event.is_error,
         )
@@ -582,72 +590,53 @@ class ExternalDrafts:
     def _mark_done(self, turn: _ExternalTurn, block_id: str, kind: TimelineDraftKind) -> None:
         state = self._blocks.get((block_id, kind))
         if state is not None and not state.done:
-            self._emit_append(turn, block_id, kind, "", done=True)
+            _ = self._emit_draft(turn, block_id, kind, "", replace=False, done=True)
 
     def _next_unkeyed_id(self, prefix: str) -> str:
         self._unkeyed_counter += 1
         return f"{prefix}_{self._unkeyed_counter}"
+
+    def _evict_for(self, kind: TimelineDraftKind) -> bool:
+        victim = select_eviction_key(
+            ((key, state.kind, state.done) for key, state in self._blocks.items()), kind
+        )
+        if victim is None:
+            return False
+        _ = self._blocks.pop(victim, None)
+        evicted_id, evicted_kind = victim
+        if evicted_id is not None and self._open_unkeyed.get(evicted_kind) == evicted_id:
+            _ = self._open_unkeyed.pop(evicted_kind, None)
+        if evicted_id is not None and self._active_streaming.get(evicted_kind) == evicted_id:
+            _ = self._active_streaming.pop(evicted_kind, None)
+        return True
 
     def _state_for(self, block_id: str | None, kind: TimelineDraftKind) -> _DraftState | None:
         key = (block_id, kind)
         state = self._blocks.get(key)
         if state is not None:
             return state
-        if len(self._blocks) >= _MAX_DRAFT_BLOCKS:
+        if len(self._blocks) >= _MAX_DRAFT_BLOCKS and not self._evict_for(kind):
             return None
         state = _DraftState(block_id=block_id, kind=kind)
         self._blocks[key] = state
         return state
 
-    def _emit_append(
+    def _emit_draft(
         self,
         turn: _ExternalTurn,
         block_id: str | None,
         kind: TimelineDraftKind,
         text: str,
         *,
-        done: bool | None = None,
-    ) -> None:
-        state = self._state_for(block_id, kind)
-        if state is None:
-            return
-        chunks = _chunk_text(text)
-        last_idx = len(chunks) - 1
-        for idx, chunk in enumerate(chunks):
-            state.seq += 1
-            state.text += chunk
-            chunk_done = done if idx == last_idx else None
-            if chunk_done is not None:
-                state.done = chunk_done
-            draft = TimelineDraft(
-                agent_id=self._incarnation.agent_id,
-                epoch=turn.scope.epoch,
-                context_id=str(turn.scope.context_id),
-                turn_id=str(turn.event_id),
-                block_id=block_id,
-                kind=kind,
-                delta_seq=str(state.seq),
-                op="append",
-                text=chunk,
-                done=chunk_done,
-            )
-            self._enqueue(draft.model_dump_json())
-
-    def _emit_replace(
-        self,
-        turn: _ExternalTurn,
-        block_id: str | None,
-        kind: TimelineDraftKind,
-        text: str,
-        *,
+        replace: bool,
         done: bool | None = None,
         source: str | None = None,
         inbound_id: int | None = None,
         is_error: bool | None = None,
-    ) -> None:
+    ) -> bool:
         state = self._state_for(block_id, kind)
         if state is None:
-            return
+            return False
         if source is not None:
             state.source = source
         if inbound_id is not None:
@@ -656,7 +645,7 @@ class ExternalDrafts:
             state.is_error = is_error
         chunks = _chunk_text(text)
         last_idx = len(chunks) - 1
-        state.text = text
+        state.text = text if replace else state.text + text
         for idx, chunk in enumerate(chunks):
             state.seq += 1
             chunk_done = done if idx == last_idx else None
@@ -670,7 +659,7 @@ class ExternalDrafts:
                 block_id=block_id,
                 kind=kind,
                 delta_seq=str(state.seq),
-                op="replace" if idx == 0 else "append",
+                op="replace" if replace and idx == 0 else "append",
                 text=chunk,
                 done=chunk_done,
                 source=source if idx == 0 else None,
@@ -678,6 +667,7 @@ class ExternalDrafts:
                 is_error=is_error if idx == last_idx else None,
             )
             self._enqueue(draft.model_dump_json())
+        return True
 
     async def _sync_snapshot(self, *, force: bool) -> None:
         if self._bus is None or self._turn is None:

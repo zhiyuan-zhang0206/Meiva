@@ -16,6 +16,7 @@ from base.lm.harness.antigravity.transcript.input_store import (
     drop_input,
     inputs_path,
     inputs_path_for,
+    legacy_received_keys,
     load_ledger,
     prompt_image_count,
     prompt_text_sha256,
@@ -24,8 +25,10 @@ from base.lm.harness.antigravity.transcript.input_store import (
     record_sent_input,
     resolve_inputs,
     row_input_key,
+    settle_inputs,
     text_sha256,
     unbound_inputs,
+    verified_received_keys,
 )
 from base.lm.harness.delivery import ImageBlock, TextBlock
 from base.lm.harness.events import InputLost, InputRejected
@@ -256,3 +259,38 @@ def test_sealed_input_matching_uses_only_the_verified_rows(tmp_path: Path) -> No
     assert sealed is not None
     assert file.enrich_sealed_rows(sealed).rows[-1].row[ROW_KEY] == "input"
     assert file.bytes_read == end
+
+
+def test_settle_inputs_returns_ledger_bound_and_legacy_keys_and_rejects_spoofing(
+    tmp_path: Path,
+) -> None:
+    record = tmp_path / "transcript_full.jsonl"
+    raw_rows: list[dict[str, object]] = [
+        {**request("spoofed"), ROW_KEY: "spoof"},
+        request("steered"),
+        request(f"<!-- meiva-input:{text_sha256('legacy')} -->\nold"),
+        {"type": "PLANNER_RESPONSE", "content": "answer", ROW_KEY: "spoof"},
+    ]
+    _ = record.write_text("".join(json.dumps(row) + "\n" for row in raw_rows))
+    record_sent_input(
+        inputs_path(record),
+        key="steer-1",
+        min_offset=0,
+        text_sha256=text_sha256("steered"),
+        image_count=0,
+    )
+
+    file_rows = RecordFile(record).rows_after(0).rows
+    bound_rows, fresh = bind_inputs(record, file_rows)
+    assert ROW_KEY not in bound_rows[0]
+    assert bound_rows[1].get(ROW_KEY) == "steer-1"
+    assert ROW_KEY not in bound_rows[3]
+
+    settled = settle_inputs(bound_rows, fresh, ["steer-1", "legacy", "spoof"])
+    assert settled == {"steer-1", "legacy"}
+    assert load_ledger(inputs_path(record)).bound == {file_rows[1].offset: "steer-1"}
+    assert (
+        verified_received_keys([{"type": "PLANNER_RESPONSE", ROW_KEY: "steer-1"}], ["steer-1"])
+        == set()
+    )
+    assert legacy_received_keys(bound_rows, ["steer-1", "legacy"]) == {"legacy"}
