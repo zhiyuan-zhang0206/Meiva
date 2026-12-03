@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
+from collections.abc import Callable
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -68,29 +69,57 @@ class TimelinePage(BaseModel):
     active_drafts: list[ActiveDraftBlock] = Field(default_factory=list)
 
 
+def _chunks(rows: list[reader.EventRow]) -> list[list[reader.EventRow]]:
+    return [rows[i : i + MAX_BODY_BATCH] for i in range(0, len(rows), MAX_BODY_BATCH)]
+
+
 async def resolve_rows(
     request: Request,
     rows: list[reader.EventRow],
     bindings: dict[UUID, reader.RecordBinding],
     mode: UserDeliveryMode,
+    *,
+    native_reader: Callable[[Request, NativeBodyBatch], tuple[ResolvedTimelineBody, ...]]
+    | None = None,
 ) -> dict[int, ResolvedTimelineBody]:
     groups, native = _body_groups(rows, bindings)
     resolved: dict[int, ResolvedTimelineBody] = {}
+    read_native = _resolve_native if native_reader is None else native_reader
+
+    async def resolve_native_chunk(key: _NativeBatchKey, chunk: list[reader.EventRow]) -> None:
+        agent_id, epoch, checkpoint_id, end = key
+        batch = NativeBodyBatch(
+            agent_id=agent_id,
+            epoch=epoch,
+            checkpoint_id=checkpoint_id,
+            floor=0,
+            sealed_end=end,
+            locators=tuple(row.native_locator() for row in chunk),
+        )
+        bodies = await asyncio.to_thread(read_native, request, batch)
+        resolved.update((int(body.seq), body) for body in bodies)
+
+    async def resolve_external_chunk(
+        binding: reader.RecordBinding, chunk: list[reader.EventRow]
+    ) -> None:
+        resolved.update(await _resolve_external(request, binding, chunk, mode))
+
+    if not native and not groups:
+        return resolved
+    timeout = gateway_config(request).timeline_read_timeout_seconds
     try:
-        async with asyncio.timeout(gateway_config(request).timeline_read_timeout_seconds):
-            for (agent_id, epoch, checkpoint_id, end), group in native.items():
-                batch = NativeBodyBatch(
-                    agent_id=agent_id,
-                    epoch=epoch,
-                    checkpoint_id=checkpoint_id,
-                    floor=0,
-                    sealed_end=end,
-                    locators=tuple(row.native_locator() for row in group),
-                )
-                bodies = await asyncio.to_thread(_resolve_native, request, batch)
-                resolved.update((int(body.seq), body) for body in bodies)
-            for key, group in groups.items():
-                resolved.update(await _resolve_external(request, bindings[key], group, mode))
+        async with asyncio.timeout(timeout):
+            tasks = [
+                resolve_native_chunk(key, chunk)
+                for key, group in native.items()
+                for chunk in _chunks(group)
+            ]
+            tasks.extend(
+                resolve_external_chunk(bindings[key], chunk)
+                for key, group in groups.items()
+                for chunk in _chunks(group)
+            )
+            _ = await asyncio.gather(*tasks)
     except TimeoutError:
         resolved.update(
             (
@@ -115,11 +144,15 @@ def _body_groups(
     rows: list[reader.EventRow], bindings: dict[UUID, reader.RecordBinding]
 ) -> tuple[dict[UUID, list[reader.EventRow]], dict[_NativeBatchKey, list[reader.EventRow]]]:
     groups: dict[UUID, list[reader.EventRow]] = defaultdict(list)
+    native: dict[_NativeBatchKey, list[reader.EventRow]] = defaultdict(list)
+    seen: set[tuple[int, int]] = set()
     for row in rows:
+        identity = (row.agent_id, row.seq)
+        if identity in seen:
+            continue
+        seen.add(identity)
         if row.binding_id is not None and row.binding_id in bindings:
             groups[row.binding_id].append(row)
-    native: dict[_NativeBatchKey, list[reader.EventRow]] = defaultdict(list)
-    for row in rows:
         if row.checkpoint_id is not None and row.end_pos is not None:
             native[row.agent_id, row.epoch, row.checkpoint_id, row.end_pos].append(row)
     return groups, native

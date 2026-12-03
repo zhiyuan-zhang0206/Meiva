@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -335,7 +336,12 @@ def quote_event(conn: Connection, agent_id: int, key: bytes, seq: int | None) ->
     return rows[0] if rows else None
 
 
-def publication_event(conn: Connection, agent_id: int, key: bytes) -> EventRow | None:
+def publication_events(
+    conn: Connection, agent_id: int, keys: Sequence[bytes]
+) -> dict[bytes, EventRow]:
+    unique_keys = list(dict.fromkeys(keys))
+    if not unique_keys:
+        return {}
     with conn.cursor(row_factory=class_row(EventRow)) as cur:
         cur.execute(
             """
@@ -344,12 +350,17 @@ def publication_event(conn: Connection, agent_id: int, key: bytes) -> EventRow |
                    e.start_pos, e.end_pos, e.block_pos, e.anchor_digest,
                    e.fact_ref, e.fact_code, e.related_key, e.member_from, e.member_to
             FROM agent_runtime_events e JOIN agent_runtime_streams s USING (agent_id)
-            WHERE e.agent_id=%s AND e.source_key=%s AND s.active
+            WHERE e.agent_id=%s AND e.source_key=ANY(%s) AND s.active
                 AND e.visible AND e.kind='reply' AND e.provenance IN ('native','provider')
+            ORDER BY e.seq
             """,
-            (agent_id, key),
+            (agent_id, unique_keys),
         )
-        return cur.fetchone()
+        return {row.source_key: row for row in cur.fetchall()}
+
+
+def publication_event(conn: Connection, agent_id: int, key: bytes) -> EventRow | None:
+    return publication_events(conn, agent_id, [key]).get(key)
 
 
 def record_bindings(conn: Connection, rows: list[EventRow]) -> dict[UUID, RecordBinding]:

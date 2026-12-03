@@ -23,7 +23,7 @@ from base.db.transaction import write_transaction
 from base.events.live.announce import publish_agent_updated
 from gateway.agents.eval_guard import deny_isolated_result_read
 from gateway.agents.keyed_operations import existing_receipt, operation_key, save_receipt
-from gateway.agents.to_user.publication_body import publication_body
+from gateway.agents.to_user.publication_body import publication_bodies
 from gateway.http.config import gateway_clock, gateway_config, gateway_state
 
 router = APIRouter()
@@ -57,11 +57,8 @@ async def get_messages(
         mode, seen, rows = await asyncio.to_thread(read)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
-    items: list[UserMessage] = []
-    for row in rows:
-        hydrated = await publication_body(request, row)
-        if hydrated is not None:
-            items.append(hydrated)
+    hydrated = await publication_bodies(request, rows)
+    items = [message for message in hydrated if message is not None]
     return UserMessageFeed(mode=mode, seen_id=seen, items=items)
 
 
