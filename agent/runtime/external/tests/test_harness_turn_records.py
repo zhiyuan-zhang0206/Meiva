@@ -50,6 +50,7 @@ from base.lm.harness import (
     HarnessInput,
     HarnessTurn,
     InputInContext,
+    ReasoningText,
     ToolResult,
     ToolUse,
     TurnCompleted,
@@ -441,6 +442,47 @@ def test_a_human_input_during_a_non_human_run_makes_its_final_reply_correctable(
 def test_modes_without_a_visibility_prefix_never_correct() -> None:
     protocol = TurnProtocol(non_human_wake=False, explicit_visibility=False)
     assert _verdict(protocol, (_text("The answer."),)) is False
+
+
+def test_empty_and_whitespace_only_replies_to_human_are_flagged_as_empty() -> None:
+    for explicit in (True, False):
+        protocol = TurnProtocol(non_human_wake=False, explicit_visibility=explicit)
+        _ = protocol.observe(ReasoningText(turn_id="t1", text="long thinking"))
+        _ = protocol.observe(_text("\n"))
+        protocol.completed(completed_turn(completed("t1", "\n"), "\n"))
+        assert protocol.take_invalid_reply() is False
+        assert protocol.take_empty_reply() is True
+        assert protocol.take_empty_reply() is False
+
+        protocol.completed(completed_turn(completed("t1", ""), ""))
+        assert protocol.take_empty_reply() is True
+
+    prefix_after_tool = TurnProtocol(non_human_wake=False, explicit_visibility=True)
+    use, result = _tool()
+    for event in (_text(_UNMARKED), use, result, _text("\n")):
+        _ = prefix_after_tool.observe(event)
+    prefix_after_tool.completed(completed_turn(completed("t1", "\n"), "\n"))
+    assert prefix_after_tool.take_invalid_reply() is False
+    assert prefix_after_tool.take_empty_reply() is True
+
+
+def test_empty_reply_is_not_flagged_for_non_human_interrupted_or_explicit_hide() -> None:
+    non_human = TurnProtocol(non_human_wake=True, explicit_visibility=True)
+    _ = non_human.observe(_text("\n"))
+    non_human.completed(completed_turn(completed("t1", "\n"), "\n"))
+    assert non_human.take_empty_reply() is False
+
+    interrupted = TurnProtocol(non_human_wake=False, explicit_visibility=True)
+    _ = interrupted.observe(_text("\n"))
+    interrupted.completed(completed_turn(completed("t1", "\n", interrupted=True), "\n"))
+    assert interrupted.take_empty_reply() is False
+
+    for hidden in ("MEIVA_HIDE_FROM_USER", "MEIVA_HIDE_FROM_USER\nInternal only."):
+        protocol = TurnProtocol(non_human_wake=False, explicit_visibility=True)
+        _ = protocol.observe(_text(hidden))
+        protocol.completed(completed_turn(completed("t1", hidden), hidden))
+        assert protocol.take_invalid_reply() is False
+        assert protocol.take_empty_reply() is False
 
 
 def test_turn_protocol_forwards_lifecycle_events_without_marking_activity() -> None:

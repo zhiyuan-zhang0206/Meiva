@@ -527,21 +527,21 @@ class Projector:
         match entry:
             case Interrupt():
                 self._draft(entry, DraftKind.SYSTEM_MARKER, INTERRUPT_MARKER)
-                self._close(turn, "interrupted")
+                self._close(turn, "interrupted", offset=entry.order.seq)
             case Compaction():
                 self._draft(entry, DraftKind.SYSTEM_MARKER, COMPACTION_MARKER)
             case Failure():
                 self._draft(entry, DraftKind.SYSTEM_MARKER, f"error:{entry.message}")
-                self._close(turn, TurnEndReason.FAILED.value)
+                self._close(turn, TurnEndReason.FAILED.value, offset=entry.order.seq)
             case TurnEnd():
-                self._close(turn, entry.reason.value)
+                self._close(turn, entry.reason.value, offset=entry.order.seq)
 
-    def _close(self, turn: str, reason: str) -> None:
+    def _close(self, turn: str, reason: str, *, offset: int | None = None) -> None:
         if turn in self._closed:
             return
         self._closed.add(turn)
         self._abandon(turn)
-        self._out.closed.append(TurnClosed(turn, reason))
+        self._out.closed.append(TurnClosed(turn, reason, offset=offset))
 
     def _abandon(self, turn: str) -> None:
         for call_id, call in list(self._calls.items()):

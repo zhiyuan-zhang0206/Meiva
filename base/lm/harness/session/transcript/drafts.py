@@ -108,6 +108,7 @@ class TurnObserved:
 class TurnClosed:
     turn: str
     reason: str
+    offset: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
