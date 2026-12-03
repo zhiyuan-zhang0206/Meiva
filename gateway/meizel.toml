@@ -15,7 +15,7 @@ exports = ["agents", "alerts", "app.py", "cluster", "events", "http", "mcp_serve
 "record_activity.py" = ["http"]
 "routers" = ["agents", "http", "schemas"]
 "schedules" = ["http", "routers", "schemas"]
-"tests" = ["agents", "alerts", "app.py", "cluster", "events", "extensions", "http", "inspect", "lgtm", "routers", "schedules", "schemas", "upload_delivery"]
+"tests" = ["agents", "alerts", "app.py", "cluster", "events", "extensions", "http", "inspect", "lgtm", "message_admission", "routers", "schedules", "schemas", "upload_delivery"]
 "upload_delivery" = ["agents", "http", "message_admission"]
 
 [purity]
