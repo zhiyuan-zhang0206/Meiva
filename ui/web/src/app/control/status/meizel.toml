@@ -1,4 +1,4 @@
-exports = ["page.tsx"]
+exports = ["status-panel.tsx"]
 
 [uses]
-"page.test.tsx" = ["page.tsx"]
+"status-panel.test.tsx" = ["status-panel.tsx"]

@@ -1407,22 +1407,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/keyed/v1/schedules/draft": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["guarded_draft_schedule_api_keyed_v1_schedules_draft_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/schedules/{schedule_id}/launch-env": {
         parameters: {
             query?: never;
@@ -1609,22 +1593,6 @@ export interface paths {
         get: operations["get_schedule_runs_api_schedules__schedule_id__runs_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/keyed/v1/guide/draft": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["guarded_draft_guide_api_keyed_v1_guide_draft_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2692,12 +2660,6 @@ export interface components {
             quote?: components["schemas"]["Quote"] | null;
             quote_v2?: components["schemas"]["QuoteV2"] | null;
         };
-        GuideDraftRequest: {
-            nl: string;
-        };
-        GuideDraftResponse: {
-            agent_id: number;
-        };
         HTTPValidationError: {
             detail?: components["schemas"]["ValidationError"][];
         };
@@ -2779,6 +2741,8 @@ export interface components {
             owner_agent_id?: number | null;
             created_by_agent_id?: number | null;
             machine: string;
+            placement_status: "ok" | "unregistered" | "paused" | "stopped" | "offline";
+            placement_reason?: string | null;
         };
         InterruptAgentRequest: {
             source: string;
@@ -3360,12 +3324,6 @@ export interface components {
             machine?: string | null;
             owner_agent_id?: number | null;
             created_by_agent_id?: number | null;
-        };
-        ScheduleDraftRequest: {
-            nl: string;
-        };
-        ScheduleDraftResponse: {
-            agent_id: number;
         };
         ScheduleLogsView: {
             source: string;
@@ -6538,40 +6496,6 @@ export interface operations {
             };
         };
     };
-    guarded_draft_schedule_api_keyed_v1_schedules_draft_post: {
-        parameters: {
-            query?: never;
-            header: {
-                "Idempotency-Key": string;
-                "Idempotency-Scope"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ScheduleDraftRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ScheduleDraftResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_schedule_launch_env_api_schedules__schedule_id__launch_env_get: {
         parameters: {
             query?: never;
@@ -7001,40 +6925,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScheduleRunView"][];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    guarded_draft_guide_api_keyed_v1_guide_draft_post: {
-        parameters: {
-            query?: never;
-            header: {
-                "Idempotency-Key": string;
-                "Idempotency-Scope"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GuideDraftRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GuideDraftResponse"];
                 };
             };
             422: {

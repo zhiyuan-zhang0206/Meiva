@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   ApiError,
-  confirmDraftReceipt,
   errorFromResponse,
   hasHttpStatus,
   isAmbiguousDeliveryError,
@@ -90,21 +89,5 @@ describe("delivery classification", () => {
     expect(hasHttpStatus(new ApiError(500, "x"), 404)).toBe(false);
     expect(hasHttpStatus(new Error("x"), 404)).toBe(false);
     expect(hasHttpStatus(null, 404)).toBe(false);
-  });
-});
-
-describe("draft receipt", () => {
-  it("accepts a 200 receipt naming a positive integer agent", () => {
-    expect(confirmDraftReceipt(200, { agent_id: 42 })).toEqual({ agent_id: 42 });
-  });
-
-  it.each([null, {}, { agent_id: "42" }, { agent_id: 0 }, { agent_id: -1 }, { agent_id: 1.5 }])(
-    "rejects an unconfirmed receipt %j", (receipt) => {
-      expect(() => confirmDraftReceipt(200, receipt)).toThrow("acceptance is unconfirmed");
-    },
-  );
-
-  it("rejects an unexpected successful status", () => {
-    expect(() => confirmDraftReceipt(201, { agent_id: 42 })).toThrow("acceptance is unconfirmed");
   });
 });

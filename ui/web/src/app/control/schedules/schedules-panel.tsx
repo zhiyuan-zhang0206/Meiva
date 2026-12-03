@@ -1,24 +1,11 @@
 "use client";
 
-// meiva:note
-// /control/schedules — registered schedule inventory: status, scope, trigger
-// timing, natural-language drafting, enable/disable switch, run-now, logs,
-// and run history.
-//
-// Backed by /api/schedules (gateway/schedules/router.py). Historical completed
-// and cancelled rows are hidden so the table stays focused on active and
-// manually disabled schedules.
-
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, Sparkles } from "lucide-react";
-import type { Route } from "next";
+import { CalendarClock } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useRouter } from "next/navigation";
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
-import { Button } from "@/components/ui/button";
 import { InlineError } from "@/components/ui/inline-error";
-import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
@@ -30,7 +17,6 @@ import {
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { errMsg } from "@/lib/contracts/errors";
 import { cn } from "@/lib/format/utils";
-import { isImeComposition } from "@/lib/input/enter-to-send";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
 import { useApi } from "@/lib/transport/transport-context";
@@ -57,43 +43,15 @@ function readScheduleQueryId(search: string): number | null {
 
 const subscribeNoop = () => () => undefined;
 
-// meiva:note
-// This route is the schedules page's composition root: it reads the router and hands the shell a
-// `navigate`, so a test passes a spy instead of replacing `next/navigation`.
-// meiva:link ui/web/src/docs/frontend-state/frontend-state.md
-export default function SchedulesPage() {
-  return <SchedulesPanel />;
-}
-
 export function SchedulesPanel({
   focusedScheduleId = null,
-  onDone,
 }: {
   focusedScheduleId?: number | null;
-  onDone?: () => void;
 }) {
-  const router = useRouter();
-  const navigate = useCallback((href: Route) => {
-    if (onDone && href === "/") {
-      onDone();
-      return;
-    }
-    router.push(href);
-  }, [onDone, router]);
-  return <SchedulesPageView navigate={navigate} focusedScheduleId={focusedScheduleId} />;
-}
-
-export interface SchedulesPageViewProps {
-  navigate: (href: Route) => void;
-  focusedScheduleId?: number | null;
-}
-
-export function SchedulesPageView({ navigate, focusedScheduleId = null }: SchedulesPageViewProps) {
   const client = useApi();
   const t = useTranslations("schedules");
   const queryClient = useQueryClient();
   const showToast = useStore((s) => s.showToast);
-  const setActiveId = useStore((s) => s.setActiveId);
   const visible = useSectionVisible();
 
   const { data: schedules, isLoading, error } = useQuery({
@@ -132,21 +90,6 @@ export function SchedulesPageView({ navigate, focusedScheduleId = null }: Schedu
     onError: onErr("Run now"),
   });
 
-  // meiva:note
-  // --- natural-language create: spawn a writer agent, open its conversation ---
-  const [nl, setNl] = useState("");
-  const draftMutation = useMutation({
-    mutationFn: (text: string) => client.draftSchedule(text),
-    retry: false,
-    onSuccess: (res) => {
-      setNl("");
-      setActiveId(res.agent_id);
-      showToast(t("writerCreated", { id: res.agent_id }));
-      navigate("/");
-    },
-    onError: onErr("Draft"),
-  });
-
   const { navigation } = useBrowser();
   const urlDeepLinkId = useSyncExternalStore(
     subscribeNoop,
@@ -175,10 +118,6 @@ export function SchedulesPageView({ navigate, focusedScheduleId = null }: Schedu
       </div>
     );
   }
-  // meiva:note
-  // stale-while-error (Task #1051): a failed 15s poll must not swap the
-  // table the user is looking at for an error page — only a cold failure
-  // (nothing loaded yet) shows the error state.
   if (error && !schedules) {
     return (
       <div className={cn("p-8 justify-center", FLEX)}>
@@ -217,33 +156,6 @@ export function SchedulesPageView({ navigate, focusedScheduleId = null }: Schedu
             <option value="agent">{t("scopeAgent")}</option>
           </select>
         </div>
-      </div>
-
-      <div className={cn("items-center gap-2", FLEX)}>
-        <Input
-          className="h-8 text-xs"
-          placeholder={t("describeTask")}
-          value={nl}
-          onChange={(e) => setNl(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !isImeComposition(e) && nl.trim() && !draftMutation.isPending) {
-              draftMutation.mutate(nl.trim());
-            }
-          }}
-        />
-        <Button
-          type="button"
-          size="sm"
-          disabled={!nl.trim() || draftMutation.isPending}
-          onClick={() => draftMutation.mutate(nl.trim())}
-        >
-          {draftMutation.isPending ? (
-            <Spinner className="mr-1 size-3.5" />
-          ) : (
-            <Sparkles className="size-3.5 mr-1" />
-          )}
-          {t("createSchedule")}
-        </Button>
       </div>
 
       {shown.length === 0 ? (

@@ -1,7 +1,3 @@
-// Skills section tests — tri-state (loading / error / empty) + the table
-// (name, source layer, enabled). Renders <SkillsPage /> directly;
-// useSectionVisible defaults true so the query enables. Mock at the api layer.
-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, screen, waitFor } from "@testing-library/react";
 import { fakeNavigation, navigationWrapper } from "@/lib/browser/navigation/testing";
@@ -10,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SkillsView } from "@/lib/contracts/types";
 
-import SkillsPage from "./page";
+import SkillsPage from "./skills-panel";
 import { renderWithApi as render } from "@/test-support/render";
 import { resetTransport, transport } from "@/test-support/fake-api";
 beforeEach(() => {
@@ -18,9 +14,6 @@ beforeEach(() => {
 });
 
 
-// meiva:note
-// The page navigates through the app's navigation port, not Next's router: the moves it asked for
-// are read off the fake that stands in for the port.
 // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
 const navigation = fakeNavigation();
 
@@ -34,9 +27,6 @@ function wrap(ui: React.ReactElement) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  // meiva:note
-  // The page carries timeline cards, which age their stamps on the page's wall clock: the provider
-  // the app mounts is what `useWallNow` reads, and without it the render throws.
   // meiva:link ui/web/src/docs/frontend-components/control-page-load.md
   const Page = navigationWrapper(navigation);
   return render(
@@ -84,8 +74,6 @@ describe("SkillsPage", () => {
     for (const n of ["alpha", "beta", "gamma", "stray"]) {
       expect(screen.getByText(n)).toBeTruthy();
     }
-    // meiva:note
-    // Installation provenance is not part of the user-facing skill list.
     expect(screen.queryByText("Core")).toBeNull();
     expect(screen.queryByText("Plugin")).toBeNull();
     expect(screen.queryByText("Machine")).toBeNull();

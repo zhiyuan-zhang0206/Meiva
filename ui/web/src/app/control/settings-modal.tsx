@@ -4,35 +4,32 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   Activity,
   CalendarClock,
-  CircleHelp,
   Cpu,
   Plug,
   Puzzle,
   Settings2,
-  SlidersHorizontal,
   Sparkles,
   X,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import type { ComponentProps, ComponentType } from "react";
 
-import ConfigEditor from "./config/editor";
-import DisplaySettingsPage from "./display/page";
-import { GuidePanel } from "./guide/page";
-import { McpInventory, PluginsInventory } from "./inventory/page";
-import { SchedulesPanel } from "./schedules/page";
-import SkillsPage from "./skills/page";
-import StatusPanel from "./status/page";
+import ConfigPanel from "./config/config-panel";
+import DisplayPanel from "./display/display-panel";
+import { McpInventory, PluginsInventory } from "./inventory/inventory-panel";
+import { SchedulesPanel } from "./schedules/schedules-panel";
+import SkillsPanel from "./skills/skills-panel";
+import StatusPanel from "./status/status-panel";
 import { AppSettingsEntry, useAppBridge } from "@/components/app/app-settings";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
-import { CONTROL_SCROLL_ID } from "./sections";
 import { ControlSection } from "./section";
 import { useSettledAnchorScroll } from "./anchor/anchor-scroll";
+
+const CONTROL_SCROLL_ID = "control-scroll";
 
 export const SETTINGS_PANELS = [
   { id: "config", icon: Settings2, group: "preferences" },
@@ -41,8 +38,6 @@ export const SETTINGS_PANELS = [
   { id: "plugins", icon: Puzzle, group: "manage" },
   { id: "mcp", icon: Plug, group: "manage" },
   { id: "status", icon: Activity, group: "system" },
-  { id: "advanced", icon: SlidersHorizontal, group: "system" },
-  { id: "guide", icon: CircleHelp, group: "system" },
   { id: "app", icon: Cpu, group: "system" },
 ] as const;
 
@@ -61,31 +56,15 @@ export function panelFor(anchor: string): SettingsPanelId {
   ) {
     return "status";
   }
-  if (
-    anchor === "config-default-model" ||
-    ["config-communication", "display-sidebar", "display-composer", "display-theme"].includes(anchor)
-  ) {
-    return "config";
-  }
-  if (anchor.startsWith("config-")) return "advanced";
-  if (
-    anchor === "machines" ||
-    anchor === "display" ||
-    anchor.startsWith("display-") ||
-    anchor.startsWith("advanced-")
-  ) {
-    return "advanced";
-  }
   return "config";
 }
 
 export interface SettingsPanelSlots {
-  Guide: ComponentType<ComponentProps<typeof GuidePanel>>;
-  Config: ComponentType<ComponentProps<typeof ConfigEditor>>;
-  Display: ComponentType<ComponentProps<typeof DisplaySettingsPage>>;
+  Config: ComponentType<ComponentProps<typeof ConfigPanel>>;
+  Display: ComponentType<ComponentProps<typeof DisplayPanel>>;
   Plugins: ComponentType<ComponentProps<typeof PluginsInventory>>;
   Mcp: ComponentType<ComponentProps<typeof McpInventory>>;
-  Skills: ComponentType<ComponentProps<typeof SkillsPage>>;
+  Skills: ComponentType<ComponentProps<typeof SkillsPanel>>;
   Schedules: ComponentType<ComponentProps<typeof SchedulesPanel>>;
   Status: ComponentType<ComponentProps<typeof StatusPanel>>;
 }
@@ -95,7 +74,6 @@ export interface SettingsModalProps extends SettingsPanelSlots {
   initialAnchor: string;
   scheduleId: number | null;
   onOpenChange: (open: boolean) => void;
-  onDone: () => void;
 }
 
 // meiva:link ui/web/src/docs/frontend-components/control-page-load.md
@@ -104,8 +82,6 @@ export function SettingsModal({
   initialAnchor,
   scheduleId,
   onOpenChange,
-  onDone,
-  Guide,
   Config,
   Display,
   Plugins,
@@ -154,8 +130,6 @@ export function SettingsModal({
               key={`${initialAnchor}:${scheduleId ?? ""}`}
               initialAnchor={initialAnchor}
               scheduleId={scheduleId}
-              onDone={onDone}
-              Guide={Guide}
               Config={Config}
               Display={Display}
               Plugins={Plugins}
@@ -174,8 +148,6 @@ export function SettingsModal({
 function SettingsModalBody({
   initialAnchor,
   scheduleId,
-  onDone,
-  Guide,
   Config,
   Display,
   Plugins,
@@ -189,32 +161,23 @@ function SettingsModalBody({
   const appBridge = useAppBridge();
   const [anchor, setAnchor] = useState(initialAnchor.length > 0 ? initialAnchor : "config");
   const active = panelFor(anchor);
-  const advancedView =
-    anchor === "machines" || anchor === "advanced-resources"
-      ? "resources"
-      : anchor === "display" || anchor.startsWith("display-") || anchor === "advanced-display"
-        ? "display"
-        : "agent";
   const panels = SETTINGS_PANELS.filter((panel) => panel.id !== "app" || appBridge);
   useSettledAnchorScroll(CONTROL_SCROLL_ID, anchor);
 
-  const select = (id: SettingsPanelId | "advanced-resources" | "advanced-display") => {
+  const select = (id: SettingsPanelId) => {
     setAnchor(id);
     document.getElementById(CONTROL_SCROLL_ID)?.scrollTo({ top: 0 });
   };
 
-  const label = (id: SettingsPanelId) =>
-    id === "config" ? t("general") : id === "advanced" ? t("advanced") : ts(id);
+  const label = (id: SettingsPanelId) => (id === "config" ? t("general") : ts(id));
   const description =
     active === "config"
       ? t("generalDescription")
-      : active === "advanced"
-        ? t("advancedDescription")
-        : active === "schedules"
-          ? t("schedulesDescription")
-          : active === "status"
-            ? t("statusDescription")
-            : undefined;
+      : active === "schedules"
+        ? t("schedulesDescription")
+        : active === "status"
+          ? t("statusDescription")
+          : undefined;
 
   return (
     <div className={cn("md:flex-row", FLEX, FLEX_COL, FLEX_1, MIN_H_0, OVERFLOW_HIDDEN)}>
@@ -263,73 +226,17 @@ function SettingsModalBody({
           <ControlSection key={active} id={active} label={label(active)} description={description}>
             {active === "config" && (
               <div className="space-y-8">
-                <Config mode="general" />
-                <Display mode="general" />
+                <Config />
+                <Display />
               </div>
             )}
-            {active === "advanced" && (
-              <div className="space-y-6">
-                <nav
-                  aria-label={t("advancedSections")}
-                  className={cn(FLEX, "flex-wrap gap-1 border-b border-border pb-3")}
-                >
-                  {(
-                    [
-                      ["agent", "advanced", "agentSettings"],
-                      ["resources", "advanced-resources", "resourcesServices"],
-                      ["display", "advanced-display", "interfaceDetails"],
-                    ] as const
-                  ).map(([view, target, key]) => (
-                    <button
-                      key={view}
-                      type="button"
-                      aria-current={advancedView === view ? "page" : undefined}
-                      aria-controls={`advanced-panel-${view}`}
-                      id={`advanced-tab-${view}`}
-                      onClick={() => select(target)}
-                      className={cn(
-                        "rounded-md px-3 py-1.5 text-sm",
-                        advancedView === view
-                          ? "bg-accent font-medium"
-                          : "text-muted-foreground hover:bg-muted",
-                      )}
-                    >
-                      {t(key)}
-                    </button>
-                  ))}
-                </nav>
-                <div
-                  role="region"
-                  id={`advanced-panel-${advancedView}`}
-                  aria-labelledby={`advanced-tab-${advancedView}`}
-                >
-                  {advancedView === "agent" && <Config key="agent" mode="advanced" />}
-                  {advancedView === "resources" && <Config key="resources" mode="machines" />}
-                  {advancedView === "display" && <Display mode="advanced" />}
-                </div>
-              </div>
-            )}
-            {active === "schedules" && (
-              <Schedules focusedScheduleId={scheduleId} onDone={onDone} />
-            )}
+            {active === "schedules" && <Schedules focusedScheduleId={scheduleId} />}
             {active === "skills" && <Skills />}
             {active === "plugins" && <Plugins />}
             {active === "mcp" && <Mcp />}
             {active === "status" && <Status />}
-            {active === "guide" && <Guide onDone={onDone} />}
             {active === "app" && appBridge && <AppSettingsEntry bridge={appBridge} />}
           </ControlSection>
-          {active === "config" && (
-            <div className="mt-8 border-t border-border pt-5">
-              <button
-                type="button"
-                onClick={() => select("advanced")}
-                className="text-sm text-muted-foreground hover:text-foreground"
-              >
-                {t("moreSettings")} →
-              </button>
-            </div>
-          )}
         </div>
       </ScrollArea>
     </div>
@@ -338,35 +245,20 @@ function SettingsModalBody({
 
 // meiva:link ui/web/src/docs/frontend-components/control-page-load.md
 export function SettingsModalHost() {
-  const pathname = usePathname();
-  const router = useRouter();
-  const pushHome = useCallback(() => {
-    router.push("/");
-  }, [router]);
   return (
     <SettingsModalHostView
-      pathname={pathname}
-      pushHome={pushHome}
-      Guide={GuidePanel}
-      Config={ConfigEditor}
-      Display={DisplaySettingsPage}
+      Config={ConfigPanel}
+      Display={DisplayPanel}
       Plugins={PluginsInventory}
       Mcp={McpInventory}
-      Skills={SkillsPage}
+      Skills={SkillsPanel}
       Schedules={SchedulesPanel}
       Status={StatusPanel}
     />
   );
 }
 
-export function SettingsModalHostView({
-  pathname,
-  pushHome,
-  ...slots
-}: SettingsPanelSlots & {
-  pathname: string;
-  pushHome: () => void;
-}) {
+export function SettingsModalHostView(slots: SettingsPanelSlots) {
   const settingsModal = useStore((s) => s.settingsModal);
   const closeSettingsModal = useStore((s) => s.closeSettingsModal);
   const toggleSettingsModal = useStore((s) => s.toggleSettingsModal);
@@ -395,20 +287,12 @@ export function SettingsModalHostView({
     [closeSettingsModal],
   );
 
-  const handleDone = useCallback(() => {
-    closeSettingsModal();
-    if (pathname !== "/") {
-      pushHome();
-    }
-  }, [closeSettingsModal, pathname, pushHome]);
-
   return (
     <SettingsModal
       open={settingsModal.open}
       initialAnchor={settingsModal.anchor}
       scheduleId={settingsModal.scheduleId}
       onOpenChange={handleOpenChange}
-      onDone={handleDone}
       {...slots}
     />
   );

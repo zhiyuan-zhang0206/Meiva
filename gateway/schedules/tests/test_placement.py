@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from gateway.schedules.placement import MachineSnapshot, judge_placement
+from gateway.schemas.placement import MachineSnapshot, judge_placement
 
 
 def test_judge_placement_verdicts() -> None:

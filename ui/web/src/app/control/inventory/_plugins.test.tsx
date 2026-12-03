@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { renderWithApi } from "@/test-support/render";
 import { resetTransport, transport } from "@/test-support/fake-api";
 import { fakeNavigation, navigationWrapper } from "@/lib/browser/navigation/testing";
-import { PluginsInventory } from "./page";
+import { PluginsInventory } from "./inventory-panel";
 
 afterEach(cleanup);
 beforeEach(resetTransport);

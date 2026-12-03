@@ -1,5 +1,3 @@
-import type { GuideDraftResponse } from "../../../contracts/types";
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -8,15 +6,6 @@ function isLaunchState(
   value: unknown,
 ): value is NonNullable<ApiError["launchState"]> {
   return isRecord(value) && typeof value.status === "string";
-}
-
-function isGuideDraftResponse(value: unknown): value is GuideDraftResponse {
-  return (
-    isRecord(value) &&
-    typeof value.agent_id === "number" &&
-    Number.isSafeInteger(value.agent_id) &&
-    value.agent_id > 0
-  );
 }
 
 // meiva:note
@@ -96,13 +85,6 @@ export function errorFromResponse(status: number, text: string): ApiError {
     }
   } catch { body = undefined; }
   return new ApiError(status, serverMessage(status, body, text), body);
-}
-
-export function confirmDraftReceipt(status: number, accepted: unknown): GuideDraftResponse {
-  if (status !== 200 || !isGuideDraftResponse(accepted)) {
-    throw new Error("Draft agent acceptance is unconfirmed");
-  }
-  return accepted;
 }
 
 export function isAmbiguousDeliveryError(error: unknown): boolean {

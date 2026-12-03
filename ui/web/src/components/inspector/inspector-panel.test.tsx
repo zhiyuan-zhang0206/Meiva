@@ -407,7 +407,7 @@ describe("InspectorPanel", () => {
     expect(screen.queryByText("Schedules")).toBeNull();
   });
 
-  it("renders owned and cluster-level schedules with scope badge, status, and deep links", async () => {
+  it("renders owned and cluster-level schedules with frequency, next fire, Host offline, Paused, and deep links", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-06-14T12:00:00Z"));
     getAgentInspectLive.mockResolvedValue(
@@ -427,6 +427,8 @@ describe("InspectorPanel", () => {
             owner_agent_id: null,
             created_by_agent_id: 1,
             machine: "gateway",
+            placement_status: "ok",
+            placement_reason: null,
           },
           {
             id: 12,
@@ -442,6 +444,8 @@ describe("InspectorPanel", () => {
             owner_agent_id: 1,
             created_by_agent_id: 1,
             machine: "test-host",
+            placement_status: "offline",
+            placement_reason: "machine 'test-host' is offline",
           },
           {
             id: 10,
@@ -449,14 +453,33 @@ describe("InspectorPanel", () => {
             name: "daily-digest",
             enabled: true,
             status: "scheduled",
-            trigger_kind: "every",
-            cron_expr: null,
-            interval_seconds: 3600,
+            trigger_kind: "cron",
+            cron_expr: "0 4 * * *",
+            interval_seconds: null,
             run_at: null,
-            next_launch_at: "2026-06-14T13:00:00Z",
+            next_launch_at: "2026-06-14T16:00:00Z",
             owner_agent_id: 1,
             created_by_agent_id: 1,
             machine: "test-host",
+            placement_status: "ok",
+            placement_reason: null,
+          },
+          {
+            id: 14,
+            source: "platform",
+            name: "one-shot-check",
+            enabled: true,
+            status: "scheduled",
+            trigger_kind: "at",
+            cron_expr: null,
+            interval_seconds: null,
+            run_at: "2026-06-14T12:30:00Z",
+            next_launch_at: "2026-06-14T12:30:00Z",
+            owner_agent_id: 1,
+            created_by_agent_id: 1,
+            machine: "test-host",
+            placement_status: "ok",
+            placement_reason: null,
           },
           {
             id: 13,
@@ -472,6 +495,8 @@ describe("InspectorPanel", () => {
             owner_agent_id: 1,
             created_by_agent_id: 1,
             machine: "test-host",
+            placement_status: "ok",
+            placement_reason: null,
           },
         ],
       }),
@@ -481,13 +506,13 @@ describe("InspectorPanel", () => {
     await waitFor(() => expect(screen.getByText("Schedules")).toBeTruthy());
     const section = screen.getByText("Schedules").closest("section");
     expect(section).not.toBeNull();
-    expect(within(section!).getByText("4")).toBeTruthy();
+    expect(within(section!).getByText("5")).toBeTruthy();
 
     const clusterButton = within(section!).getByText("cluster-watchdog").closest("button")!;
     expect(clusterButton.querySelector(".agent-title-working")?.textContent).toBe("cluster-watchdog");
     expect(within(clusterButton).getByTestId("schedule-scope-cluster").textContent).toBe("Cluster");
-    const clusterStatus = within(clusterButton).getByText("Running");
-    expect(clusterStatus.className).toContain("text-muted-foreground");
+    const clusterTiming = within(clusterButton).getByText("every 5m · in 5m");
+    expect(clusterTiming.className).toContain("text-muted-foreground");
     expect(clusterButton.getAttribute("title")).toContain("cron */5 * * * *");
     expect(clusterButton.getAttribute("title")).toContain("gateway");
     fireEvent.click(clusterButton);
@@ -497,33 +522,38 @@ describe("InspectorPanel", () => {
       scheduleId: 11,
     });
 
-    const errorButton = within(section!).getByText("broken-sync").closest("button")!;
-    expect(errorButton.querySelector(".agent-title-working")).toBeNull();
-    expect(within(errorButton).queryByTestId("schedule-scope-cluster")).toBeNull();
-    const errorStatus = within(errorButton).getByText("Error");
-    expect(errorStatus.className).toContain("text-destructive");
-    fireEvent.click(errorButton);
+    const offlineButton = within(section!).getByText("broken-sync").closest("button")!;
+    expect(offlineButton.querySelector(".agent-title-working")).toBeNull();
+    expect(within(offlineButton).queryByTestId("schedule-scope-cluster")).toBeNull();
+    const offlineStatus = within(offlineButton).getByText("Host offline");
+    expect(offlineStatus.className).toContain("text-destructive");
+    expect(offlineButton.getAttribute("title")).toContain("machine 'test-host' is offline");
+    fireEvent.click(offlineButton);
     expect(useStore.getState().settingsModal).toEqual({
       open: true,
       anchor: "schedules",
       scheduleId: 12,
     });
 
-    const ownedButton = within(section!).getByText("daily-digest").closest("button")!;
-    expect(ownedButton.querySelector(".agent-title-working")).toBeNull();
-    expect(within(ownedButton).queryByTestId("schedule-scope-cluster")).toBeNull();
-    fireEvent.click(ownedButton);
+    const dailyButton = within(section!).getByText("daily-digest").closest("button")!;
+    expect(dailyButton.querySelector(".agent-title-working")).toBeNull();
+    expect(within(dailyButton).queryByTestId("schedule-scope-cluster")).toBeNull();
+    expect(within(dailyButton).getByText("daily · in 4h")).toBeTruthy();
+    fireEvent.click(dailyButton);
     expect(useStore.getState().settingsModal).toEqual({
       open: true,
       anchor: "schedules",
       scheduleId: 10,
     });
 
-    const stoppedButton = within(section!).getByText("paused-job").closest("button")!;
-    expect(stoppedButton.querySelector(".agent-title-working")).toBeNull();
-    const stoppedStatus = within(stoppedButton).getByText("Stopped");
-    expect(stoppedStatus.className).toContain("text-muted-foreground");
-    fireEvent.click(stoppedButton);
+    const onceButton = within(section!).getByText("one-shot-check").closest("button")!;
+    expect(within(onceButton).getByText("once · in 30m")).toBeTruthy();
+
+    const pausedButton = within(section!).getByText("paused-job").closest("button")!;
+    expect(pausedButton.querySelector(".agent-title-working")).toBeNull();
+    const pausedStatus = within(pausedButton).getByText("Paused");
+    expect(pausedStatus.className).toContain("text-muted-foreground");
+    fireEvent.click(pausedButton);
     expect(useStore.getState().settingsModal).toEqual({
       open: true,
       anchor: "schedules",

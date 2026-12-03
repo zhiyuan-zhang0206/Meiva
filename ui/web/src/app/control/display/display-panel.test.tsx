@@ -1,12 +1,10 @@
-// Display settings page tests — basic render verification.
-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SETTINGS_QUERY_KEY } from "@/lib/state/use-user-settings";
-import DisplaySettingsPage from "./page";
+import DisplayPanel from "./display-panel";
 
 import { resetTransport, transport } from "@/test-support/fake-api";
 beforeEach(() => {
@@ -17,22 +15,18 @@ beforeEach(() => {
   window.innerWidth = 1024;
 });
 
-function renderPage(mode: "general" | "advanced" | "all" = "all") {
+function renderPage() {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const view = renderWithBrowser(
     <QueryClientProvider client={qc}>
-      <DisplaySettingsPage mode={mode} />
+      <DisplayPanel />
     </QueryClientProvider>,
   );
   return { ...view, queryClient: qc };
 }
 
-// Explicit cleanup: globals are off (vitest.config.mts), so RTL's auto-cleanup
-// never registers and the DOM would accumulate one page per test — the
-// multiple-elements failures in the slider tests exposed that. Other frontend
-// test files (page.test.tsx, composer.test.tsx) follow the same pattern.
 afterEach(cleanup);
 
 beforeEach(() => {
@@ -50,35 +44,22 @@ async function replySuggestionsToggle(): Promise<HTMLButtonElement> {
   return toggle;
 }
 
-describe("DisplaySettingsPage", () => {
-  it("puts everyday preferences in General and leaves clock details in Advanced", async () => {
-    renderPage("general");
+describe("DisplayPanel", () => {
+  it("renders everyday display and sidebar preferences together in General", async () => {
+    renderPage();
     expect(await screen.findByText("Reply suggestions")).toBeTruthy();
-    expect(screen.queryByText("Features")).toBeNull();
-    expect(screen.queryByText("Restore reading position on reload")).toBeNull();
-    expect(screen.queryByText("Clock format")).toBeNull();
-    expect(screen.queryByText("Show weekday in timestamps")).toBeNull();
-    expect(screen.queryByText("Single realtime connection")).toBeNull();
-    expect(transport.getModels).not.toHaveBeenCalled();
+    expect(screen.getByText("Features")).toBeTruthy();
+    expect(screen.getByText("Restore reading position on reload")).toBeTruthy();
+    expect(screen.getByText("Clock format")).toBeTruthy();
+    expect(screen.getByText("Show weekday in timestamps")).toBeTruthy();
+    expect(screen.getByText("Single realtime connection")).toBeTruthy();
     const hiddenAgents = screen.getByRole("switch", { name: "Show hidden agents" });
     expect(hiddenAgents.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(hiddenAgents);
     await waitFor(() => expect(transport.putSetting).toHaveBeenCalledWith("display.show_hidden_agents", true));
   });
 
-  it("keeps the advanced clock editor connected to the existing preference", async () => {
-    renderPage("advanced");
-    fireEvent.click(await screen.findByLabelText("12-hour"));
-    await waitFor(() => expect(transport.putSetting).toHaveBeenCalledWith("display.clock_format", "12h"));
-    expect(screen.queryByText("Reply suggestions")).toBeNull();
-  });
-
   it("renders the default when a stored value has the wrong type", async () => {
-    // meiva:note
-    // The settings table crosses the wire as JSON and `mergeUserSettings` copies a row over
-    // the defaults without checking its type, so a row written by an older or broken client
-    // can hold anything. Each read validates and falls back to the value the page shows
-    // before the first load, instead of handing the control a value it cannot render.
     transport.getSettings.mockResolvedValue({
       settings: [
         { key: "display.theme", value: true, updated_at: "2026-09-24T00:00:00Z" },
@@ -235,7 +216,7 @@ describe("DisplaySettingsPage", () => {
     transport.putSetting.mockImplementation((key: string, value: unknown) =>
       Promise.resolve({ key, value, updated_at: "2026-11-18T00:00:00Z" }),
     );
-    renderPage("advanced");
+    renderPage();
 
     expect(await screen.findByText("Features")).toBeTruthy();
     expect(screen.queryByRole("switch", { name: /quote|zoom/i })).toBeNull();
@@ -254,7 +235,7 @@ describe("DisplaySettingsPage", () => {
         { key: "feature.reloadReadingRestore", value: false, updated_at: "2026-11-18T00:00:00Z" },
       ],
     });
-    const offView = renderPage("advanced");
+    const offView = renderPage();
     const offToggle = await screen.findByRole("switch", { name: "Restore reading position on reload" });
     expect(offToggle.getAttribute("aria-checked")).toBe("false");
     offView.unmount();
@@ -264,7 +245,7 @@ describe("DisplaySettingsPage", () => {
         { key: "feature.reloadReadingRestore", value: "invalid", updated_at: "2026-11-18T00:00:00Z" },
       ],
     });
-    renderPage("advanced");
+    renderPage();
     const fallbackToggle = await screen.findByRole("switch", { name: "Restore reading position on reload" });
     expect(fallbackToggle.getAttribute("aria-checked")).toBe("true");
   });

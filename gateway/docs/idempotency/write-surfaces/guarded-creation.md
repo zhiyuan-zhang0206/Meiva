@@ -18,6 +18,5 @@ current observations remain in their native owners, outside the acceptance
 transaction. None of these routes makes an entire execute_code script atomic.
 
 Current owners:
-[Guarded Draft Agent Creation](../../../agents/docs/guarded-drafts.md),
 [Guarded Agent Creation](../../../agents/docs/guarded-creation.md),
 [Guarded launch retry acceptance](../../../agents/docs/launch-retry.md).

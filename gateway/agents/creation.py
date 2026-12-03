@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import Header, HTTPException, Request
+from fastapi import HTTPException, Request
 from psycopg_pool import ConnectionPool
 
 from base.agents.birth.creation_identity import (
@@ -268,12 +268,6 @@ async def _resolve_spawn_effective_model_and_effort(
     return _resolve_root_spawn_effective_model_and_effort(body)
 
 
-DRAFT_AGENT_CONFIG: Mapping[str, object] = {
-    "llm_model": "deepseek-flash",
-    "reasoning_effort": "max",
-}
-
-
 async def create_and_launch_agent(
     body: SpawnAgentRequest,
     target: str | None,
@@ -509,17 +503,6 @@ async def announce_creation_prompt(
         )
     except Exception as exc:
         logger.warning("created agent {} inbound hint failed: {}", agent_id, type(exc).__name__)
-
-
-def guarded_draft_key(
-    request: Request,
-    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=128),
-    idempotency_scope: str | None = Header(None, alias=SCOPE_HEADER),
-) -> str:
-    """Require a verified principal and the exact versioned operation namespace."""
-    if idempotency_scope is not None and idempotency_scope != PRINCIPAL_SCOPE:
-        raise HTTPException(status_code=422, detail="guarded draft requires principal-v1 scope")
-    return scoped_creation_key(request, idempotency_key, operation_path=request.url.path)
 
 
 def spawn_preflight_blocking(

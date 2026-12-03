@@ -1,4 +1,4 @@
-exports = ["alerts.py", "models.py", "stats.py"]
+exports = ["alerts.py", "models.py", "placement.py", "stats.py"]
 
 [uses]
 "__init__.py" = ["errors.py", "frontend_telemetry.py", "host_permissions.py", "memory.py", "shell.py", "user_settings.py"]
@@ -13,6 +13,7 @@ exports = ["alerts.py", "models.py", "stats.py"]
 "frontend_telemetry.py" = "strict"
 "host_permissions.py" = "strict"
 "memory.py" = "strict"
+"placement.py" = "strict"
 "shell.py" = "strict"
 "stats.py" = "strict"
 "user_settings.py" = "strict"
