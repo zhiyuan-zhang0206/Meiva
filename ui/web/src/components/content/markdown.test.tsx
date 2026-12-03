@@ -547,6 +547,36 @@ $$\\int_0^1 x dx$$`} />);
     await waitFor(() => expect(container.querySelectorAll(".katex").length).toBe(2), { timeout: 5000 });
     expect(container.querySelector("annotation")?.textContent).toBe("x^2");
   });
+
+  it("renders multiline $$\\begin{aligned}...\\end{aligned}$$ glued to prose without swallowing following blocks (#9333)", async () => {
+    const content = [
+      "Expand the square directly (using $\\mathbb{E}[\\epsilon]=0$):",
+      "$$\\begin{aligned}",
+      "\\mathbb{E}\\bigl[(g y - \\mu)^2\\bigr]",
+      "&= \\mu^2\\Bigl[(g - 1)^2 + g^2\\alpha\\Bigr]",
+      "\\end{aligned}$$",
+      "",
+      "### Next Section",
+      "",
+      "See [train.py](https://example.com/train.py) and code example:",
+      "",
+      "```latex",
+      "$$\\begin{aligned}",
+      "a &= b",
+      "\\end{aligned}$$",
+      "```",
+    ].join("\n");
+    const { container } = renderMarkdown(<ChatMarkdown content={content} />);
+
+    await waitFor(() => expect(container.querySelectorAll(".katex-display")).toHaveLength(1), { timeout: 5000 });
+    expect(container.querySelector(".katex-error")).toBeNull();
+    expect(container.querySelector(".katex-display")?.closest(".md-scroll-math")).not.toBeNull();
+    expect(container.querySelector("h3")?.textContent).toBe("Next Section");
+    expect(screen.getByRole("link", { name: "train.py" }).getAttribute("href")).toBe(
+      "https://example.com/train.py",
+    );
+    expect(container.querySelector("code.language-latex")?.textContent).toContain("$$\\begin{aligned}");
+  });
 });
 
 describe("document anchors", () => {

@@ -38,11 +38,13 @@ default, so every surface shares one cache. A test wraps its tree in the
 provider with a source built around a fake importer, which is why no shipped
 module exports a test-only reset or import override for math.
 
-`remark-math` runs with `singleDollarTextMath: false` so it still owns `$$…$$`
-and `mdast-util-math`, while `lib/markdown/remark-latex-math.ts` tokenizes
-single-dollar `$…$` and explicit `\(...\)` / `\[...\]` delimiters inside
-`micromark` before emphasis, inline code, autolinks or CommonMark character
-escapes run. Single-dollar math follows Pandoc's `tex_math_dollars` boundaries
+`remark-math` runs with `singleDollarTextMath: false` so it still owns the
+`$$…$$` inline fallback and `mdast-util-math`, while
+`lib/markdown/remark-latex-math.ts` disables upstream `mathFlow` and tokenizes
+display `$$…$$` blocks (including multiline blocks with LaTeX on the opening or
+closing fence line such as `$$\begin{aligned}…\end{aligned}$$`), single-dollar
+`$…$`, and explicit `\(...\)` / `\[...\]` delimiters inside `micromark` before
+emphasis, inline code, autolinks or CommonMark character escapes run. Single-dollar math follows Pandoc's `tex_math_dollars` boundaries
 (not preceded by an unescaped `$` or ASCII alphanumeric, no whitespace just
 inside either `$`, no digit immediately after the closing `$`, single-line
 only) and rejects candidate spans carrying backticks, CJK or typography
