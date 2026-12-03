@@ -26,16 +26,45 @@ import { useWallNow } from "@/lib/transport/transport-context";
 
 import { formatInterval, InspectReadError } from "./inspector-cost-section";
 
-type InspectorKey = Parameters<ReturnType<typeof useTranslations<"inspector">>>[0];
+function formatCronFrequency(expr: string | null | undefined): string {
+  if (!expr) return "cron";
+  const parts = expr.trim().split(/\s+/);
+  if (parts.length !== 5) return expr.trim();
+  const [minute, hour, dom, month, dow] = parts;
+  if (minute === "*" && hour === "*" && dom === "*" && month === "*" && dow === "*") {
+    return "every 1m";
+  }
+  const everyMin = /^\*\/(\d+)$/.exec(minute);
+  if (everyMin && hour === "*" && dom === "*" && month === "*" && dow === "*") {
+    return `every ${everyMin[1]}m`;
+  }
+  const isFixedNum = (value: string) => /^\d+$/.test(value);
+  if (isFixedNum(minute) && hour === "*" && dom === "*" && month === "*" && dow === "*") {
+    return "hourly";
+  }
+  const everyHour = /^\*\/(\d+)$/.exec(hour);
+  if (isFixedNum(minute) && everyHour && dom === "*" && month === "*" && dow === "*") {
+    return `every ${everyHour[1]}h`;
+  }
+  if (isFixedNum(minute) && isFixedNum(hour) && dom === "*" && month === "*") {
+    return dow === "*" ? "daily" : "weekly";
+  }
+  if (isFixedNum(minute) && isFixedNum(hour) && dom !== "*" && month === "*" && dow === "*") {
+    return "monthly";
+  }
+  return expr.trim();
+}
 
-const SCHEDULE_STATUS_KEY: Readonly<Record<string, InspectorKey | undefined>> = {
-  running: "scheduleStatusRunning",
-  scheduled: "scheduleStatusScheduled",
-  error: "scheduleStatusError",
-  stopped: "scheduleStatusStopped",
-  completed: "scheduleStatusCompleted",
-  cancelled: "scheduleStatusCancelled",
-};
+function formatScheduleFrequency(schedule: InspectorScheduleInfo): string {
+  if (schedule.trigger_kind === "at") return "once";
+  if (schedule.trigger_kind === "every" && schedule.interval_seconds != null) {
+    return `every ${formatInterval(schedule.interval_seconds)}`;
+  }
+  if (schedule.trigger_kind === "cron") {
+    return formatCronFrequency(schedule.cron_expr);
+  }
+  return schedule.trigger_kind;
+}
 
 function scheduleTriggerLabel(schedule: InspectorScheduleInfo): string {
   if (schedule.trigger_kind === "cron" && schedule.cron_expr) {
@@ -86,7 +115,6 @@ function ScheduleItemRow({
 }) {
   const t = useTranslations("inspector");
   const openSettingsModal = useStore((s) => s.openSettingsModal);
-  const { formatFuture } = useTimeFormat();
   const isHarness = schedule.source === "harness";
   const scheduleId =
     !isHarness && schedule.id != null && Number.isFinite(schedule.id) && schedule.id > 0
@@ -95,19 +123,22 @@ function ScheduleItemRow({
   const isCluster = !isHarness && schedule.owner_agent_id == null;
   const running = schedule.status === "running";
   const titleRef = useSyncedShimmer(running);
-  const statusKey = SCHEDULE_STATUS_KEY[schedule.status];
-  const statusLabel = statusKey ? t(statusKey) : schedule.status;
   const harnessName = schedule.harness ? harnessLabel(schedule.harness) : t("sourceHarness");
-  const rightLabel =
-    schedule.status === "scheduled" && schedule.next_launch_at != null
-      ? formatFuture(schedule.next_launch_at, now)
-      : statusLabel;
+  const hostOffline = schedule.enabled && schedule.placement_status !== "ok";
+  const frequency = formatScheduleFrequency(schedule);
+  const rightLabel = !schedule.enabled
+    ? t("scheduleStatusPaused")
+    : hostOffline
+      ? t("scheduleStatusHostOffline")
+      : schedule.next_launch_at != null
+        ? `${frequency} · ${formatRelative(schedule.next_launch_at, now)}`
+        : frequency;
   const tooltipParts = [
     schedule.name,
     scheduleTriggerLabel(schedule),
-    statusLabel,
     schedule.machine,
   ];
+  if (hostOffline && schedule.placement_reason) tooltipParts.push(schedule.placement_reason);
   if (isHarness) tooltipParts.push(t("harnessSessionScope", { harness: harnessName }));
   else if (isCluster) tooltipParts.push(t("scheduleScopeCluster"));
   const tooltip = tooltipParts.join(" · ");
@@ -143,7 +174,7 @@ function ScheduleItemRow({
       <span
         className={cn(
           "ml-auto shrink-0 tabular-nums",
-          schedule.status === "error" ? "text-destructive" : "text-muted-foreground",
+          hostOffline ? "text-destructive" : "text-muted-foreground",
         )}
       >
         {rightLabel}

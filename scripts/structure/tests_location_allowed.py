@@ -68,10 +68,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "the host converge step wires the bare meiva launcher script, scripts/meiva-launcher.sh",
     ),
-    "tests/components/base/test_config_contract.py": (
-        "contract",
-        "the frontend config-group keys (ui/web/src/app/control/config-group-defs.ts) are real backend field aliases",
-    ),
     "tests/components/base/test_config_lite_table.py": (
         "contract",
         "drift locks of the generated config index, base/host/env/config_lite_table.json, against its generator and the live registry",

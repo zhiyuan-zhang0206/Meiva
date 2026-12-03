@@ -14,13 +14,11 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 
-from gateway.schedules.placement import PlacementStatus
+from gateway.schemas.placement import PlacementStatus
 
 __all__ = [
     "DEFAULT_COMMAND",
     "ScheduleCreate",
-    "ScheduleDraftRequest",
-    "ScheduleDraftResponse",
     "ScheduleLogsView",
     "ScheduleRunView",
     "ScheduleSummary",
@@ -134,11 +132,3 @@ class ScheduleRunView(BaseModel):
 class ScheduleLogsView(BaseModel):
     source: str
     lines: list[str]
-
-
-class ScheduleDraftRequest(BaseModel):
-    nl: str = Field(description="Natural-language description of the scheduled task.")
-
-
-class ScheduleDraftResponse(BaseModel):
-    agent_id: int

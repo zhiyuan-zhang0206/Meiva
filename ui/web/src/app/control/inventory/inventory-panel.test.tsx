@@ -1,6 +1,3 @@
-// meiva:note
-// Plugins use one cluster endpoint; MCP retains per-host capability and installation coverage.
-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { fakeNavigation, navigationWrapper } from "@/lib/browser/navigation/testing";
@@ -9,7 +6,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { InventoryAggregate, InventoryWriteResult } from "@/lib/contracts/types";
 
-import InventoryPage from "./page";
+import { McpInventory, PluginsInventory } from "./inventory-panel";
+
+function InventoryPage() {
+  return (
+    <div>
+      <h2>Plugins</h2>
+      <PluginsInventory />
+      <h2>MCP servers</h2>
+      <McpInventory />
+    </div>
+  );
+}
 import { renderWithApi as render } from "@/test-support/render";
 import { resetTransport, transport } from "@/test-support/fake-api";
 beforeEach(() => {
@@ -17,16 +25,10 @@ beforeEach(() => {
 });
 
 
-// meiva:note
-// The page navigates through the app's navigation port, not Next's router: the moves it asked for
-// are read off the fake that stands in for the port.
 // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
 const navigation = fakeNavigation();
 
 afterEach(cleanup);
-// meiva:note
-// Each test answers the fake's endpoints; reset between tests so one case's calls and
-// answers do not leak into the next.
 beforeEach(() => {
   vi.restoreAllMocks();
   resetTransport();
@@ -45,9 +47,6 @@ function makeQc() {
 
 function wrap(ui: React.ReactElement, qc?: QueryClient) {
   const client = qc ?? makeQc();
-  // meiva:note
-  // The page carries timeline cards, which age their stamps on the page's wall clock: the provider
-  // the app mounts is what `useWallNow` reads, and without it the render throws.
   // meiva:link ui/web/src/docs/frontend-components/control-page-load.md
   const Page = navigationWrapper(navigation);
   return render(
@@ -112,7 +111,7 @@ const OK_RESULT: InventoryWriteResult = {
 describe("InventoryPage tri-state", () => {
   it("loading shows a spinner placeholder", () => {
     transport.getInventory.mockReturnValue(
-      new Promise(() => undefined /* never resolves */),
+      new Promise(() => undefined),
     );
     wrap(<InventoryPage />);
     expect(screen.getByLabelText("Loading MCP servers…")).toBeTruthy();
@@ -174,8 +173,6 @@ describe("InventoryPage toggle (putInventory)", () => {
 
 
   it("an mcp cell builds an mcp_servers body, not a plugins body", async () => {
-    // Use an aggregate where the mcp server is enabled on h1 so its cell is
-    // clickable (turning it OFF works even when can_enable is false).
     const agg: InventoryAggregate = {
       ...AGGREGATE,
       mcp_servers: [
@@ -196,7 +193,6 @@ describe("InventoryPage toggle (putInventory)", () => {
     const cell = await waitFor(() =>
       screen.getByRole<HTMLButtonElement>("switch", { name: "Toggle needs_display on h1" }),
     );
-    // Enabled mcp item is clickable even with can_enable:false.
     expect(cell.disabled).toBe(false);
     fireEvent.click(cell);
     await waitFor(() =>
@@ -206,7 +202,6 @@ describe("InventoryPage toggle (putInventory)", () => {
 
 
 });
-
 
 it("writes only the selected machine and surfaces the host rejection", async () => {
   transport.getInventory.mockResolvedValue({ ...AGGREGATE, mcp_servers: [{

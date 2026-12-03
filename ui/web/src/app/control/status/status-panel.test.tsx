@@ -7,7 +7,7 @@ import { WallClockProvider } from "@/lib/transport/transport-context";
 import { renderWithApi as render } from "@/test-support/render";
 import { resetTransport, transport } from "@/test-support/fake-api";
 
-import StatusPanel from "./page";
+import StatusPanel from "./status-panel";
 
 function wrap(ui: React.ReactElement) {
   const qc = new QueryClient({

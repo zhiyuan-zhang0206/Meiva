@@ -151,7 +151,6 @@ export default tseslint.config(
   // autofocus cannot regress.
   {
     files: [
-      "src/app/control/config/page.tsx",
       "src/components/agents/agent-prompt-dialog.tsx",
       "src/components/agents/agent-row.tsx",
       "src/components/agent-sidebar/search-overlay.tsx",
@@ -162,16 +161,6 @@ export default tseslint.config(
   },
 
   // ── JSX accessibility static-analysis boundaries ──
-  {
-    // Shadcn's Input renders a native input, but the rule cannot follow the
-    // custom component through the wrapping label in these existing editors.
-    files: [
-      "src/app/control/schedules/page.tsx",
-    ],
-    rules: {
-      "jsx-a11y/label-has-associated-control": "off",
-    },
-  },
   {
     // react-markdown provides anchor children through the spread props; the
     // static rule cannot see that each rendered anchor has content.

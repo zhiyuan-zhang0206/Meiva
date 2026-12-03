@@ -343,10 +343,6 @@ export type ScheduleCreate = Schemas["ScheduleCreate"];
 export type ScheduleUpdate = Schemas["ScheduleUpdate"];
 export type ScheduleRunView = Schemas["ScheduleRunView"];
 export type ScheduleLogsView = Schemas["ScheduleLogsView"];
-export type ScheduleDraftResponse = Schemas["ScheduleDraftResponse"];
-
-// --- Meiva Guide (natural-language ops assistant; POST /api/keyed/v1/guide/draft) ---
-export type GuideDraftResponse = Schemas["GuideDraftResponse"];
 
 // --- Composer commands (registered prompt templates) ---
 

@@ -170,10 +170,6 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
     ("PUT", "/grafana/{rest:path}"): RouteContract(
         Idempotency.NON_IDEMPOTENT, note="reverse proxy — semantics follow upstream"
     ),
-    ("POST", "/api/keyed/v1/guide/draft"): RouteContract(
-        Idempotency.AT_LEAST_ONCE_WITH_KEY,
-        note="raw draft identity and original immutable birth snapshot",
-    ),
     ("GET", "/api/health"): RouteContract(
         note="gateway identity and database liveness — start proves readiness from it",
     ),
@@ -264,10 +260,6 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
     ("GET", "/api/schedules/{schedule_id}/runs"): RouteContract(),
     ("POST", "/api/schedules"): RouteContract(
         Idempotency.NON_IDEMPOTENT, note="create schedule — pure INSERT; a retry duplicates the row"
-    ),
-    ("POST", "/api/keyed/v1/schedules/draft"): RouteContract(
-        Idempotency.AT_LEAST_ONCE_WITH_KEY,
-        note="raw draft identity and original immutable birth snapshot",
     ),
     ("POST", "/api/schedules/{schedule_id}/start"): RouteContract(
         Idempotency.NON_IDEMPOTENT,

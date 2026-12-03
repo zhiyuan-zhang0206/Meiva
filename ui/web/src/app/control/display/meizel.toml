@@ -1,8 +1,8 @@
-exports = ["page.tsx"]
+exports = ["display-panel.tsx"]
 
 [uses]
 "_model_picker.test.tsx" = ["_model_picker.tsx"]
 "_model_picker.tsx" = []
-"page-models-and-themes.test.tsx" = ["page.tsx"]
-"page.test.tsx" = ["page.tsx"]
-"page.tsx" = ["_model_picker.tsx", "_rows.tsx"]
+"display-models-and-themes.test.tsx" = ["display-panel.tsx"]
+"display-panel.test.tsx" = ["display-panel.tsx"]
+"display-panel.tsx" = ["_model_picker.tsx", "_rows.tsx"]

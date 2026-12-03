@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import DisplaySettingsPage from "./page";
+import DisplayPanel from "./display-panel";
 
 import { resetTransport, transport } from "@/test-support/fake-api";
 beforeEach(() => {
@@ -16,7 +16,7 @@ function renderPage() {
   });
   const view = renderWithBrowser(
     <QueryClientProvider client={qc}>
-      <DisplaySettingsPage />
+      <DisplayPanel />
     </QueryClientProvider>,
   );
   return { ...view, queryClient: qc };

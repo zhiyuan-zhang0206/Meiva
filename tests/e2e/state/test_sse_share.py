@@ -171,7 +171,7 @@ def test_without_web_locks_keeps_per_page_streams_and_navigation(e2e_env: E2EEnv
         _assert_requests([page], requests)
 
     navigated = pages[0]
-    navigated.goto(f"{e2e_env.frontend_url}/control/guide")
+    navigated.goto(f"{e2e_env.frontend_url}/nonexistent")
     navigated.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=10_000)
     _wait_counts(
         pages, [1, 2], "fallback global streams survive route navigation", sorted_counts=False

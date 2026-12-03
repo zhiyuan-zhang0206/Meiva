@@ -1,13 +1,12 @@
 exports = ["receipts.py", "router.py", "session_control.py", "tests"]
 
 [uses]
-"auxiliary_routes.py" = ["contracts.py", "plans.py", "rows.py"]
-"contracts.py" = ["placement.py"]
+"auxiliary_routes.py" = ["plans.py", "rows.py"]
 "plans.py" = ["rows.py"]
 "receipts.py" = ["rows.py"]
-"repository.py" = ["contracts.py", "placement.py", "rows.py"]
+"repository.py" = ["contracts.py", "rows.py"]
 "router.py" = ["auxiliary_routes.py", "contracts.py", "plans.py", "receipts.py", "repository.py", "rows.py", "triggers.py"]
-"tests" = ["contracts.py", "placement.py", "plans.py", "rows.py", "session_control.py", "triggers.py"]
+"tests" = ["contracts.py", "plans.py", "rows.py", "session_control.py", "triggers.py"]
 "triggers.py" = ["contracts.py", "rows.py"]
 
 [external]
@@ -16,6 +15,5 @@ exports = ["receipts.py", "router.py", "session_control.py", "tests"]
 [purity]
 "__init__.py" = "strict"
 "contracts.py" = "strict"
-"placement.py" = "strict"
 "plans.py" = "strict"
 "rows.py" = "strict"

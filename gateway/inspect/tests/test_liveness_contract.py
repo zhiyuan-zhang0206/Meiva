@@ -88,3 +88,31 @@ def test_inspector_surfaces_birth_config_model_when_overlay_omitted(
     db_conn.commit()
     with database.pool(max_size=1) as pool:
         assert db_rows_blocking(pool, aid).config_overlay["llm_model"] == "deepseek-flash"
+
+
+def test_inspector_schedule_placement_status(
+    db_conn: psycopg.Connection, database: Database
+) -> None:
+    aid = _agent(db_conn, liveness_state="online")
+    _ = db_conn.execute("INSERT INTO machines(name) VALUES ('box-ok'), ('box-down')")
+    _ = db_conn.execute(
+        "INSERT INTO machine_probe(machine_name, online, consecutive_failures) "
+        "VALUES ('box-ok', TRUE, 0), ('box-down', FALSE, 2)"
+    )
+    _ = db_conn.execute(
+        "INSERT INTO schedules(name, script, command, enabled, status, machine, owner_agent_id, "
+        "trigger_kind, interval_seconds) VALUES "
+        "('healthy-job', 'print(1)', 'python schedule.py', TRUE, 'scheduled', 'box-ok', %s, 'every', 300), "
+        "('offline-job', 'print(1)', 'python schedule.py', TRUE, 'scheduled', 'box-down', %s, 'every', 300)",
+        (aid, aid),
+    )
+    db_conn.commit()
+    with database.pool(max_size=1) as pool:
+        by_name = {s.name: s for s in db_rows_blocking(pool, aid).schedules}
+        assert by_name["healthy-job"].placement_status == "ok"
+        assert by_name["healthy-job"].placement_reason is None
+        assert by_name["offline-job"].placement_status == "offline"
+        assert (
+            by_name["offline-job"].placement_reason
+            == "machine 'box-down' is offline (2 failed probes)"
+        )

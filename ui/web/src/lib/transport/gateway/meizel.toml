@@ -2,7 +2,6 @@ exports = ["api-factory.ts", "http.ts", "plans", "tests"]
 
 [uses]
 "api-control.ts" = ["http.ts", "plans", "routes"]
-"api-drafts.test.ts" = ["api-factory.ts", "tests"]
 "api-factory.ts" = ["api-control.ts", "http.ts", "message-delivery.ts", "plans", "routes", "runtime-timeline-route.ts", "upload-delivery.ts"]
 "api-guarded-lifecycle.test.ts" = ["tests"]
 "api.test.ts" = ["plans", "tests"]

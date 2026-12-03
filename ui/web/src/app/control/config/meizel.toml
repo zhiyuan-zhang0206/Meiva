@@ -1,10 +1,4 @@
-exports = ["page.tsx", "editor.tsx"]
+exports = ["config-panel.tsx"]
 
 [uses]
-"_owner_writes.test.ts" = ["_owner_writes.ts"]
-"config-test-mock.tsx" = ["editor.tsx"]
-"page-editing.test.tsx" = ["config-test-mock.tsx", "editor.tsx"]
-"page.test.tsx" = ["config-test-mock.tsx", "editor.tsx"]
-"editor.tsx" = ["_config_row.tsx", "_owner_writes.ts", "_per_model.tsx"]
-
-"page.tsx" = ["editor.tsx"]
+"config-panel.test.tsx" = ["config-panel.tsx"]

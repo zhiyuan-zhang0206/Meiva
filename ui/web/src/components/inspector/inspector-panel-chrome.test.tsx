@@ -261,6 +261,7 @@ describe("InspectorPanel section layout", () => {
             owner_agent_id: 1,
             created_by_agent_id: 1,
             machine: "test-host",
+            placement_status: "ok",
           },
         ],
       }),

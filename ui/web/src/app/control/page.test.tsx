@@ -9,36 +9,13 @@ import { useStore } from "@/lib/state/store";
 import { ControlRedirectView } from "./page";
 import { SettingsModal, SettingsModalHostView, panelFor } from "./settings-modal";
 
-function Guide({ onDone }: { onDone?: () => void }) {
-  return (
-    <div>
-      GUIDE_BODY
-      <button type="button" onClick={onDone}>GUIDE_DONE</button>
-    </div>
-  );
-}
-function Config({ mode }: { mode: "general" | "advanced" | "machines" }) {
-  return <div>{mode}_CONFIG</div>;
-}
-function Display({ mode }: { mode?: "general" | "advanced" | "all" }) {
-  return <div>{mode}_DISPLAY</div>;
-}
+function Config() { return <div>GENERAL_CONFIG</div>; }
+function Display() { return <div>GENERAL_DISPLAY</div>; }
 function Plugins() { return <div>PLUGINS_BODY</div>; }
 function Mcp() { return <div>MCP_BODY</div>; }
 function Skills() { return <div>SKILLS_BODY</div>; }
-function Schedules({
-  focusedScheduleId,
-  onDone,
-}: {
-  focusedScheduleId?: number | null;
-  onDone?: () => void;
-}) {
-  return (
-    <div>
-      SCHEDULES_BODY:{focusedScheduleId ?? "none"}
-      <button type="button" onClick={onDone}>SCHEDULE_DONE</button>
-    </div>
-  );
+function Schedules({ focusedScheduleId }: { focusedScheduleId?: number | null }) {
+  return <div>SCHEDULES_BODY:{focusedScheduleId ?? "none"}</div>;
 }
 function Status() { return <div>STATUS_BODY</div>; }
 
@@ -47,18 +24,15 @@ function renderModal({
   initialAnchor = "config",
   scheduleId = null,
   onOpenChange = vi.fn(),
-  onDone = vi.fn(),
 }: {
   open?: boolean;
   initialAnchor?: string;
   scheduleId?: number | null;
   onOpenChange?: (open: boolean) => void;
-  onDone?: () => void;
 } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return {
     onOpenChange,
-    onDone,
     ...renderWithBrowser(
       <QueryClientProvider client={client}>
         <SettingsModal
@@ -66,8 +40,6 @@ function renderModal({
           initialAnchor={initialAnchor}
           scheduleId={scheduleId}
           onOpenChange={onOpenChange}
-          onDone={onDone}
-          Guide={Guide}
           Config={Config}
           Display={Display}
           Plugins={Plugins}
@@ -94,7 +66,7 @@ describe("SettingsModal", () => {
   it("renders nothing while closed (zero mounted panels or background polling)", () => {
     renderModal({ open: false });
     expect(screen.queryByTestId("settings-modal")).toBeNull();
-    expect(screen.queryByText("general_CONFIG")).toBeNull();
+    expect(screen.queryByText("GENERAL_CONFIG")).toBeNull();
     expect(screen.queryByText("STATUS_BODY")).toBeNull();
   });
 
@@ -102,10 +74,11 @@ describe("SettingsModal", () => {
     renderModal();
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
-    expect(await screen.findByText("general_CONFIG")).toBeTruthy();
-    expect(screen.getByText("general_DISPLAY")).toBeTruthy();
+    expect(await screen.findByText("GENERAL_CONFIG")).toBeTruthy();
+    expect(screen.getByText("GENERAL_DISPLAY")).toBeTruthy();
     expect(screen.queryByText("SCHEDULES_BODY:none")).toBeNull();
     expect(screen.queryByText("STATUS_BODY")).toBeNull();
+    expect(screen.queryByText(/Open advanced settings/)).toBeNull();
 
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     const labels = within(nav).getAllByRole("button").map((b) => b.textContent);
@@ -116,50 +89,35 @@ describe("SettingsModal", () => {
       "Plugins",
       "MCP",
       "Status",
-      "Advanced",
-      "Guide",
     ]);
   });
 
-  it("switches to Status, Advanced sub-tabs, and Schedules cleanly", async () => {
+  it("switches to Status and Schedules cleanly", async () => {
     renderModal();
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
 
     fireEvent.click(within(nav).getByRole("button", { name: "Status" }));
     expect(await screen.findByText("STATUS_BODY")).toBeTruthy();
-    expect(screen.queryByText("general_CONFIG")).toBeNull();
-
-    fireEvent.click(within(nav).getByRole("button", { name: "Advanced" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Resources & services" }));
-    expect(await screen.findByText("machines_CONFIG")).toBeTruthy();
+    expect(screen.queryByText("GENERAL_CONFIG")).toBeNull();
 
     fireEvent.click(within(nav).getByRole("button", { name: "Schedules" }));
     expect(await screen.findByText("SCHEDULES_BODY:none")).toBeTruthy();
     expect(within(nav).getByRole("button", { name: "Schedules" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("forwards focusedScheduleId and onDone to Schedules and Guide", async () => {
-    const onDone = vi.fn();
-    renderModal({ initialAnchor: "schedules", scheduleId: 17, onDone });
+  it("forwards focusedScheduleId to Schedules", async () => {
+    renderModal({ initialAnchor: "schedules", scheduleId: 17 });
     expect(await screen.findByText("SCHEDULES_BODY:17")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "SCHEDULE_DONE" }));
-    expect(onDone).toHaveBeenCalledTimes(1);
-
-    const nav = screen.getByRole("navigation", { name: "Settings sections" });
-    fireEvent.click(within(nav).getByRole("button", { name: "Guide" }));
-    expect(await screen.findByText("GUIDE_BODY")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "GUIDE_DONE" }));
-    expect(onDone).toHaveBeenCalledTimes(2);
   });
 
   it("maps legacy control and insights anchors to the right Settings panels", () => {
-    expect(panelFor("config-llm")).toBe("advanced");
-    expect(panelFor("machines")).toBe("advanced");
-    expect(panelFor("display-timeline")).toBe("advanced");
+    expect(panelFor("config-communication")).toBe("config");
+    expect(panelFor("display-timeline")).toBe("config");
     expect(panelFor("display-sidebar")).toBe("config");
     expect(panelFor("status")).toBe("status");
     expect(panelFor("ops")).toBe("status");
     expect(panelFor("ops-alerts")).toBe("status");
+    expect(panelFor("schedules")).toBe("schedules");
   });
 
   it("closes via the header close button", () => {
@@ -169,16 +127,12 @@ describe("SettingsModal", () => {
   });
 });
 
-describe("SettingsModalHostView shortcuts and zero-bounce done", () => {
-  it("toggles open and closed on Cmd+, / Ctrl+, and avoids router push when already on /", async () => {
-    const pushHome = vi.fn();
+describe("SettingsModalHostView shortcuts", () => {
+  it("toggles open and closed on Cmd+, and Ctrl+,", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     renderWithBrowser(
       <QueryClientProvider client={client}>
         <SettingsModalHostView
-          pathname="/"
-          pushHome={pushHome}
-          Guide={Guide}
           Config={Config}
           Display={Display}
           Plugins={Plugins}
@@ -195,14 +149,6 @@ describe("SettingsModalHostView shortcuts and zero-bounce done", () => {
     fireEvent.keyDown(window, { key: ",", metaKey: true });
     expect(await screen.findByTestId("settings-modal")).toBeTruthy();
 
-    const nav = screen.getByRole("navigation", { name: "Settings sections" });
-    fireEvent.click(within(nav).getByRole("button", { name: "Guide" }));
-    fireEvent.click(await screen.findByRole("button", { name: "GUIDE_DONE" }));
-    expect(screen.queryByTestId("settings-modal")).toBeNull();
-    expect(pushHome).not.toHaveBeenCalled();
-
-    fireEvent.keyDown(window, { key: ",", ctrlKey: true });
-    expect(await screen.findByTestId("settings-modal")).toBeTruthy();
     fireEvent.keyDown(window, { key: ",", ctrlKey: true });
     expect(screen.queryByTestId("settings-modal")).toBeNull();
   });

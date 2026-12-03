@@ -20,14 +20,13 @@ import { useApi } from "@/lib/transport/transport-context";
 import { useSectionVisible } from "../visibility";
 
 function schedulePresentation(schedule: ScheduleSummary) {
-  if (schedule.placement_status !== "ok") return { label: "needsAttention", tone: "bg-destructive/10 text-destructive" } as const;
-  if (schedule.status === "error") return { label: "needsAttention", tone: "bg-destructive/10 text-destructive" } as const;
-  if (schedule.enabled && schedule.status === "scheduled") return { label: "enabledState", tone: "bg-blue-500/10 text-blue-700 dark:text-blue-300" } as const;
-  if (!schedule.enabled && schedule.status === "running") return { label: "stopUnconfirmed", tone: "bg-muted text-muted-foreground" } as const;
-  if (!schedule.enabled && schedule.status === "stopped") return { label: "stoppedState", tone: "bg-muted text-muted-foreground" } as const;
-  if (schedule.enabled && schedule.status === "running") return { label: "enabledState", tone: "bg-blue-500/10 text-blue-700 dark:text-blue-300" } as const;
-  if (schedule.enabled && schedule.status === "stopped") return { label: "startUnconfirmed", tone: "bg-muted text-muted-foreground" } as const;
-  return { label: "unknownState", tone: "bg-muted text-muted-foreground" } as const;
+  if (!schedule.enabled) {
+    return { label: "pausedState", tone: "bg-muted text-muted-foreground" } as const;
+  }
+  if (schedule.placement_status !== "ok") {
+    return { label: "hostOfflineState", tone: "bg-destructive/10 text-destructive" } as const;
+  }
+  return { label: "enabledState", tone: "bg-blue-500/10 text-blue-700 dark:text-blue-300" } as const;
 }
 
 function scheduleScopeLabel(
@@ -99,7 +98,10 @@ export function ScheduleRow({
           #{schedule.id}
         </TableCell>
         <TableCell>
-          <span className={cn("inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium", presentation.tone)}>
+          <span
+            className={cn("inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium", presentation.tone)}
+            title={schedule.enabled && schedule.placement_status !== "ok" ? (schedule.placement_reason ?? undefined) : undefined}
+          >
             {pending ? t("updatingState") : t(presentation.label)}
           </span>
         </TableCell>
@@ -185,9 +187,6 @@ function ScheduleDetail({ schedule }: { schedule: ScheduleSummary }) {
 
   return (
     <div className="space-y-3 py-2 text-xs">
-      <p className="text-muted-foreground">
-        {t("reportedState", { state: schedule.status, machine: schedule.machine })}
-      </p>
       {schedule.placement_reason && (
         <p className="text-destructive">{schedule.placement_reason}</p>
       )}
