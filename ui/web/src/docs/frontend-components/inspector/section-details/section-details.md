@@ -35,12 +35,18 @@ activity buttons and Inspector use the same icon metadata and order: Background
 Shells, Sub-Agents, and Schedules.
 
 **Background Shells.** Running sessions show their session ID and elapsed time.
-The monitor link opens `/shell/{agentId}/{shellId}` without prefetch, independent
-of preview availability. An unavailable shell observation shows an availability
-message alongside any known sessions.
+Clicking a Meiva PTY shell row toggles an inline expandable live-tail pane right
+under the row (only rows backed by a real Meiva PTY `shell_session_id` are
+expandable; harness-internal background commands render read-only). An
+unavailable shell observation shows an availability message alongside any known
+sessions.
 
-Opening a preview reads the shell output tail. Refresh reads it again on demand. Closing the row or panel, switching
-agents, or removing a finished task unmounts its query and aborts in-flight reads.
+While expanded and the Inspector is visible, the inline tail polls
+`GET /api/agents/{id}/shell/{sid}?lines=100` every 3s, renders scrollable
+monospace output (`max-h-64`) that sticks to the bottom unless the reader has
+scrolled up, and provides a manual refresh button alongside clean loading and
+error states. Closing the row or panel, switching agents, or removing a finished
+task unmounts its query and aborts in-flight reads.
 
 **Schedules.** Renders the agent's associated schedules from the live snapshot —
 both schedules owned by the agent (`owner_agent_id = agent_id`) and cluster-level

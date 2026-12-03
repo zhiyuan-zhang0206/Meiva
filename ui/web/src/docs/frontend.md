@@ -20,7 +20,6 @@ Meiva's web user interface — Next.js 16 (App Router) + React 19 + Tailwind CSS
 ```
 /                             Chat view — sidebar + timeline + composer (homepage)
 /login                        Login page
-/shell/[agentId]/[sessionId]  Terminal session (session backend proxy)
 /control                      Compatibility route — opens `/` with the floating Settings modal (`SettingsModalHost`) at the requested `#hash` / `?schedule=<id>`
                               Settings modal groups: Preferences (General), Manage (Schedules/Skills/Plugins/MCP), System (Status/Advanced/Guide/App). Only the selected category mounts; zero background polling when closed.
                               Section components remain reachable as bare routes: control/{guide,config,display,schedules,inventory,skills,status}/page.tsx

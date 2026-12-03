@@ -29,7 +29,6 @@
   "loadingTaskOutput": "Loading output…",
   "noTaskOutput": "No output",
   "refreshTask": "Refresh output",
-  "openShellMonitor": "Open shell monitor #{id}",
   "sectionSchedules": "Schedules",
   "scheduleScopeCluster": "Cluster",
   "scheduleStatusRunning": "Running",

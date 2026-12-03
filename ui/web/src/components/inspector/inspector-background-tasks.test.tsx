@@ -1,16 +1,15 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { BackgroundTask } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
-
+import { ApiError } from "@/lib/transport/api";
 
 import { InspectorPanel } from "./inspector-panel";
 import {
   cleanupInspectorTest,
   getAgentInspectLive,
   getAgentShell,
-  getBackgroundTask,
   liveFixture,
   render,
   setupInspectorTest,
@@ -24,15 +23,15 @@ beforeEach(async () => {
   await setupInspectorTest();
   getAgentInspectLive.mockImplementation((agentId) => Promise.resolve(liveFixture({
     agent_id: agentId,
-    background_work: { tasks: [
-      shell,
-    ], shells_available: true },
+    background_work: { tasks: [shell], shells_available: true },
   })));
 });
-afterEach(cleanupInspectorTest);
+afterEach(async () => {
+  vi.useRealTimers();
+  await cleanupInspectorTest();
+});
 
-it("exposes the shell monitor before opening the requested output preview", async () => {
-  getBackgroundTask.mockResolvedValue({ kind: "shell", task: shell, shell_session_id: 5 });
+it("toggles the inline shell tail pane on click with no standalone /shell/ link", async () => {
   getAgentShell.mockResolvedValue({
     agent_id: 1, session_id: 5, session_name: "Watch build", lines: ["Build ready"], uptime_seconds: 12, renewals: 0,
   });
@@ -40,23 +39,23 @@ it("exposes the shell monitor before opening the requested output preview", asyn
 
   const trigger = await screen.findByRole("button", { name: /Watch build/ });
   expect(trigger.closest("[data-inspector-section]")?.getAttribute("data-inspector-section")).toBe("shells");
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
   const shells = within(screen.getByRole("region", { name: "Background Shells" }));
   expect(shells.getByText("1")).toBeTruthy();
   expect(shells.getAllByRole("listitem")).toHaveLength(1);
-  const monitor = screen.getByRole("link", { name: "Open shell monitor #5" });
-  expect(monitor.getAttribute("href")).toBe("/shell/1/5");
-  expect(monitor.closest("li")).toBe(trigger.closest("li"));
-  expect(monitor.closest("button")).toBeNull();
-  expect(getBackgroundTask).not.toHaveBeenCalled();
+  expect(shells.queryAllByRole("link")).toHaveLength(0);
   expect(getAgentShell).not.toHaveBeenCalled();
 
   fireEvent.click(trigger);
-  expect(await screen.findByText("Build ready")).toBeTruthy();
-  expect(getBackgroundTask).toHaveBeenCalledWith(1, shell.task_id, expect.any(AbortSignal));
-  expect(screen.getByRole("link", { name: "Open shell monitor #5" }).getAttribute("href")).toBe("/shell/1/5");
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  const pre = await screen.findByTestId("inline-shell-output");
+  expect(pre.textContent).toBe("Build ready");
+  expect(pre.className).toContain("max-h-64");
+  expect(getAgentShell).toHaveBeenCalledWith(1, 5, 100, expect.any(AbortSignal));
+
   fireEvent.click(trigger);
-  expect(screen.queryByText("Build ready")).toBeNull();
-  expect(getBackgroundTask).toHaveBeenCalledTimes(1);
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByTestId("inline-shell-output")).toBeNull();
   expect(getAgentShell).toHaveBeenCalledTimes(1);
 });
 
@@ -71,15 +70,12 @@ it("distinguishes shells with the same label by session ID before opening either
 
   expect(await screen.findByRole("button", { name: /Watch build.*Shell · #5/ })).toBeTruthy();
   expect(screen.getByRole("button", { name: /Watch build.*Shell · #9/ })).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Open shell monitor #5" }).getAttribute("href")).toBe("/shell/1/5");
-  expect(screen.getByRole("link", { name: "Open shell monitor #9" }).getAttribute("href")).toBe("/shell/1/9");
-  expect(getBackgroundTask).not.toHaveBeenCalled();
+  expect(within(screen.getByRole("region", { name: "Background Shells" })).queryAllByRole("link")).toHaveLength(0);
   expect(getAgentShell).not.toHaveBeenCalled();
 });
 
-it("shows the monitor link during capture and cancels capture on close", async () => {
+it("shows loading state and cancels an in-flight shell capture on collapse", async () => {
   let captureSignal: AbortSignal | undefined;
-  getBackgroundTask.mockResolvedValue({ kind: "shell", task: shell, shell_session_id: 5 });
   getAgentShell.mockImplementation((_agent, _session, _lines, signal) => {
     captureSignal = signal;
     return new Promise(() => undefined);
@@ -88,41 +84,130 @@ it("shows the monitor link during capture and cancels capture on close", async (
 
   const trigger = await screen.findByRole("button", { name: /Watch build/ });
   fireEvent.click(trigger);
-  const monitor = await screen.findByRole("link", { name: "Open shell monitor #5" });
-  expect(monitor.getAttribute("href")).toBe("/shell/1/5");
-  expect(screen.getByText("Loading output…")).toBeTruthy();
+  expect(await screen.findByText("Loading output…")).toBeTruthy();
   await waitFor(() => expect(captureSignal).toBeDefined());
+
   fireEvent.click(trigger);
   await waitFor(() => expect(captureSignal?.aborted).toBe(true));
-  expect(screen.getByRole("link", { name: "Open shell monitor #5" })).toBe(monitor);
-});
-
-it("keeps the shell monitor link when output capture fails", async () => {
-  getBackgroundTask.mockResolvedValue({ kind: "shell", task: shell, shell_session_id: 5 });
-  getAgentShell.mockRejectedValue(new Error("capture failed"));
-  render(<InspectorPanel agentId={1} />);
-
-  fireEvent.click(await screen.findByRole("button", { name: /Watch build/ }));
-
-  expect(await screen.findByText("Failed to load")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Open shell monitor #5" }).getAttribute("href")).toBe("/shell/1/5");
+  expect(screen.queryByText("Loading output…")).toBeNull();
   expect(getAgentShell).toHaveBeenCalledTimes(1);
 });
 
-it("cancels an in-flight shell detail when the row is closed", async () => {
-  let detailSignal: AbortSignal | undefined;
-  getBackgroundTask.mockImplementation((_agent, _task, signal) => {
-    detailSignal = signal;
-    return new Promise(() => undefined);
+it("polls every 3s while expanded, supports manual refresh, and stops polling when collapsed", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let tick = 0;
+  getAgentShell.mockImplementation(() => {
+    tick += 1;
+    return Promise.resolve({
+      agent_id: 1,
+      session_id: 5,
+      session_name: "Watch build",
+      lines: [`line-${tick}`],
+      uptime_seconds: 12 + tick * 3,
+      renewals: 0,
+    });
   });
   render(<InspectorPanel agentId={1} />);
+
   const trigger = await screen.findByRole("button", { name: /Watch build/ });
   fireEvent.click(trigger);
-  await waitFor(() => expect(detailSignal).toBeDefined());
+  expect((await screen.findByTestId("inline-shell-output")).textContent).toBe("line-1");
+  expect(getAgentShell).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3_000);
+  });
+  await waitFor(() => expect(getAgentShell).toHaveBeenCalledTimes(2));
+  expect(screen.getByTestId("inline-shell-output").textContent).toBe("line-2");
+
+  fireEvent.click(screen.getByRole("button", { name: "Refresh output" }));
+  await waitFor(() => expect(getAgentShell).toHaveBeenCalledTimes(3));
+  expect(screen.getByTestId("inline-shell-output").textContent).toBe("line-3");
+
   fireEvent.click(trigger);
-  await waitFor(() => expect(detailSignal?.aborted).toBe(true));
-  expect(screen.queryByText("Loading output…")).toBeNull();
-  expect(getBackgroundTask).toHaveBeenCalledTimes(1);
+  expect(screen.queryByTestId("inline-shell-output")).toBeNull();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(6_000);
+  });
+  expect(getAgentShell).toHaveBeenCalledTimes(3);
+});
+
+it("sticks to bottom on new output unless the user scrolled up", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let lines = ["line-1", "line-2"];
+  getAgentShell.mockImplementation(() => Promise.resolve({
+    agent_id: 1, session_id: 5, session_name: "Watch build", lines, uptime_seconds: 12, renewals: 0,
+  }));
+  render(<InspectorPanel agentId={1} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: /Watch build/ }));
+  const pre = await screen.findByTestId("inline-shell-output");
+
+  let scrollHeight = 500;
+  Object.defineProperty(pre, "clientHeight", { configurable: true, value: 200 });
+  Object.defineProperty(pre, "scrollHeight", { configurable: true, get: () => scrollHeight });
+
+  lines = ["line-1", "line-2", "line-3"];
+  scrollHeight = 600;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3_000);
+  });
+  await waitFor(() => expect(pre.textContent).toContain("line-3"));
+  expect(pre.scrollTop).toBe(600);
+
+  pre.scrollTop = 100;
+  fireEvent.scroll(pre);
+
+  lines = ["line-1", "line-2", "line-3", "line-4"];
+  scrollHeight = 700;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3_000);
+  });
+  await waitFor(() => expect(pre.textContent).toContain("line-4"));
+  expect(pre.scrollTop).toBe(100);
+});
+
+it("renders empty output and maps HTTP error statuses cleanly", async () => {
+  getAgentShell.mockResolvedValueOnce({
+    agent_id: 1, session_id: 5, session_name: "Watch build", lines: [], uptime_seconds: 12, renewals: 0,
+  });
+  render(<InspectorPanel agentId={1} />);
+
+  const trigger = await screen.findByRole("button", { name: /Watch build/ });
+  fireEvent.click(trigger);
+  expect(await screen.findByText("No output")).toBeTruthy();
+
+  getAgentShell.mockRejectedValueOnce(new ApiError(404, "not found"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh output" }));
+  expect(await screen.findByText("This task’s output has expired")).toBeTruthy();
+
+  getAgentShell.mockRejectedValueOnce(new ApiError(503, "offline"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh output" }));
+  expect(await screen.findByText("The task owner is offline")).toBeTruthy();
+
+  getAgentShell.mockRejectedValueOnce(new ApiError(403, "forbidden"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh output" }));
+  expect(await screen.findByText("You don’t have access to this task")).toBeTruthy();
+
+  getAgentShell.mockRejectedValueOnce(new Error("capture failed"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh output" }));
+  expect(await screen.findByText("Failed to load")).toBeTruthy();
+});
+
+it("keeps last captured output visible when a background refresh fails", async () => {
+  getAgentShell
+    .mockResolvedValueOnce({
+      agent_id: 1, session_id: 5, session_name: "Watch build", lines: ["last good line"], uptime_seconds: 12, renewals: 0,
+    })
+    .mockRejectedValueOnce(new ApiError(503, "offline"));
+  render(<InspectorPanel agentId={1} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: /Watch build/ }));
+  expect((await screen.findByTestId("inline-shell-output")).textContent).toBe("last good line");
+
+  fireEvent.click(screen.getByRole("button", { name: "Refresh output" }));
+  expect(await screen.findByText("The task owner is offline")).toBeTruthy();
+  expect(screen.getByTestId("inline-shell-output").textContent).toBe("last good line");
 });
 
 it("lists active sub-agents without status dots and summarizes why each is active", async () => {
@@ -184,7 +269,6 @@ it("lists active sub-agents without status dots and summarizes why each is activ
   expect(Array.from(document.querySelectorAll("[data-inspector-section]"), (el) =>
     el.getAttribute("data-inspector-section"),
   )).toEqual(["shells", "subagents", "schedules"]);
-  expect(getBackgroundTask).not.toHaveBeenCalled();
 });
 
 it("renders read-only harness background work alongside platform items across all three sections", async () => {
@@ -279,7 +363,7 @@ it("renders read-only harness background work alongside platform items across al
   expect(within(shellsRegion).getByText("2")).toBeTruthy();
   expect(within(shellsRegion).getAllByRole("listitem")).toHaveLength(2);
   expect(within(shellsRegion).getAllByRole("button")).toHaveLength(1);
-  expect(within(shellsRegion).getAllByRole("link")).toHaveLength(1);
+  expect(within(shellsRegion).queryAllByRole("link")).toHaveLength(0);
   const harnessCmdTitle = within(shellsRegion).getByText("pnpm test --watch");
   expect(harnessCmdTitle.className).toContain("agent-title-working");
   expect(harnessCmdTitle.closest("a")).toBeNull();
