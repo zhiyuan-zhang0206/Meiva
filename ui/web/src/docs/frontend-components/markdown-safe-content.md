@@ -73,6 +73,22 @@ sideways (`.katex-display` overflow), and `.chat-md .katex` resets the
 container's `overflow-wrap:anywhere`, which otherwise breaks a formula
 mid-expression.
 
+## Tables
+
+`lib/markdown/remark-gfm-table-pipes.ts` replaces `remark-gfm`'s flow `table`
+tokenizer while reusing its `resolveAll` (`resolveTable`) so unescaped `|`
+inside inline code spans (`` `M1 |V*|` ``, multi-backtick spans) and inline
+math spans (`$|V^*|$`, `$P(A | B)$`, `$$|V^*|$$`, `\(|x|\)`) within table rows
+stay inside their cell instead of splitting the row and collapsing the table
+into raw text. Running at micromark tokenization time keeps cell text verbatim
+(inline code gains no stray backslashes, inline math keeps single bars `|`
+distinct from LaTeX `\|` norms, and source offsets stay exact), preserves
+native CommonMark block boundaries (fenced and indented code blocks,
+blockquotes, lists, delimiter validation, and rollback on non-table prose), and
+applies the same Pandoc and currency guards from `latex-math-guard.ts` so
+currency cells such as `| $0.00 | $2.46 |` or `| $10 | $20 |` remain separate
+columns.
+
 ## Document anchors
 
 Headings gain stable slug ids — deduplicated — and same-document links target

@@ -1,4 +1,4 @@
-exports = ["math.ts", "remark-autolink-delimiter.ts", "remark-cjk-link-boundary.ts", "streaming-repair.ts"]
+exports = ["math.ts", "remark-plugins.ts", "streaming-repair.ts"]
 
 [uses]
 "math.ts" = ["latex-math-guard.ts", "remark-display-math-recovery.ts", "remark-latex-math.ts"]
@@ -7,9 +7,12 @@ exports = ["math.ts", "remark-autolink-delimiter.ts", "remark-cjk-link-boundary.
 "remark-cjk-link-boundary.test.ts" = ["remark-cjk-link-boundary.ts"]
 "remark-cjk-link-boundary.ts" = ["remark-shared.ts"]
 "remark-display-math-recovery.ts" = ["remark-shared.ts"]
+"remark-gfm-table-pipes.test.ts" = ["remark-display-math-recovery.ts", "remark-gfm-table-pipes.ts", "remark-latex-math.ts"]
+"remark-gfm-table-pipes.ts" = ["latex-math-guard.ts"]
 "streaming-repair.test.ts" = ["streaming-repair.ts"]
 "remark-latex-math.test.ts" = ["latex-math-guard.ts", "remark-display-math-recovery.ts", "remark-latex-math.ts"]
 "remark-latex-math.ts" = ["latex-math-guard.ts"]
+"remark-plugins.ts" = ["remark-autolink-delimiter.ts", "remark-cjk-link-boundary.ts", "remark-gfm-table-pipes.ts"]
 
 [purity]
 "." = "strict"
@@ -18,5 +21,7 @@ exports = ["math.ts", "remark-autolink-delimiter.ts", "remark-cjk-link-boundary.
 "remark-autolink-delimiter.ts" = "strict"
 "remark-cjk-link-boundary.ts" = "strict"
 "remark-display-math-recovery.ts" = "strict"
+"remark-gfm-table-pipes.ts" = "strict"
 "remark-latex-math.ts" = "strict"
+"remark-plugins.ts" = "strict"
 "remark-shared.ts" = "strict"
