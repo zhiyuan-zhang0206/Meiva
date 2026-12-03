@@ -1,8 +1,12 @@
 // meiva:note
-// Micromark math tokenizers for Pandoc-bounded single-dollar inline math (`$...$`) and explicit
+// Micromark math tokenizers for display `$$...$$` blocks (with or without content on the
+// opening/closing fence lines), Pandoc-bounded single-dollar inline math (`$...$`), and explicit
 // LaTeX delimiters (`\(...\)` inline, `\[...\]` display). `remark-math` runs alongside this plugin
-// with `singleDollarTextMath: false` so it still owns `$$...$$` and the `mdast-util-math` compiler,
-// while every rejected `$`, `\(` or `\[` rolls back during tokenization before emphasis, inline
+// with `singleDollarTextMath: false` so it still owns `$$...$$` text fallback and the
+// `mdast-util-math` compiler, while upstream `mathFlow` is disabled here because it treats
+// trailing tokens on the opening `$$` line as fence `meta` and ignores inline closing `$$`
+// (dropping `\begin{aligned}` and swallowing the rest of the document on `\end{aligned}$$`).
+// Every rejected `$`, `$$`, `\(` or `\[` rolls back during tokenization before emphasis, inline
 // code, autolinks or CommonMark character escapes run.
 // meiva:link ui/web/src/docs/frontend-components/markdown-safe-content.md
 
@@ -452,8 +456,218 @@ function tokenizeBracketMathFlow(
   return start;
 }
 
+const dollarMathFlow: Construct = {
+  name: "mathFlowDollar",
+  concrete: true,
+  tokenize: tokenizeDollarMathFlow,
+};
+
+function tokenizeDollarMathFlow(
+  this: TokenizeContext,
+  effects: Effects,
+  ok: State,
+  nok: State,
+): State {
+  const tail = this.events.at(-1);
+  const initialSize =
+    tail?.[1].type === "linePrefix" ? tail[2].sliceSerialize(tail[1], true).length : 0;
+  let sizeOpen = 0;
+  let escaped = false;
+
+  const makeClosingFence = (
+    exactSize: boolean,
+    leadingSpaceType: "linePrefix" | "whitespace",
+  ): Construct => ({
+    partial: true,
+    tokenize(fenceEffects, fenceOk, fenceNok) {
+      let size = 0;
+      const beforeSequence: State = (code) => {
+        if (code !== CODE_DOLLAR) return fenceNok(code);
+        fenceEffects.enter("mathFlowFence");
+        fenceEffects.enter("mathFlowFenceSequence");
+        return sequenceClose(code);
+      };
+      const sequenceClose: State = (code) => {
+        if (code === CODE_DOLLAR) {
+          size += 1;
+          fenceEffects.consume(code);
+          return sequenceClose;
+        }
+        if (exactSize ? size !== sizeOpen : size < sizeOpen) {
+          return fenceNok(code);
+        }
+        fenceEffects.exit("mathFlowFenceSequence");
+        return consumeSpaces(fenceEffects, afterSequence, "whitespace")(code);
+      };
+      const afterSequence: State = (code) => {
+        if (code === null || isLineEnding(code)) {
+          fenceEffects.exit("mathFlowFence");
+          return fenceOk(code);
+        }
+        return fenceNok(code);
+      };
+      return consumeSpaces(fenceEffects, beforeSequence, leadingSpaceType);
+    },
+  });
+
+  const openingLineClosingFence = makeClosingFence(true, "whitespace");
+  const standaloneClosingFence = makeClosingFence(false, "linePrefix");
+  const inlineClosingFence = makeClosingFence(false, "whitespace");
+
+  const start: State = (code) => {
+    effects.enter("mathFlow");
+    effects.enter("mathFlowFence");
+    effects.enter("mathFlowFenceSequence");
+    return sequenceOpen(code);
+  };
+
+  const sequenceOpen: State = (code) => {
+    if (code === CODE_DOLLAR) {
+      effects.consume(code);
+      sizeOpen += 1;
+      return sequenceOpen;
+    }
+    if (sizeOpen < 2) return nok(code);
+    effects.exit("mathFlowFenceSequence");
+    return consumeSpaces(effects, afterOpenSpaces, "whitespace")(code);
+  };
+
+  const afterOpenSpaces: State = (code) => {
+    if (code === CODE_DOLLAR) return nok(code);
+    effects.exit("mathFlowFence");
+    if (code === null) return afterBlock(code);
+    if (isLineEnding(code)) {
+      if (this.interrupt) return afterBlock(code);
+      return effects.attempt(nonLazyContinuation, beforeLine, afterBlock)(code);
+    }
+    escaped = false;
+    effects.enter("mathFlowValue");
+    return openingContent(code);
+  };
+
+  const closeOpeningValue: State = (code) => {
+    effects.exit("mathFlowValue");
+    return effects.attempt(openingLineClosingFence, afterBlock, nok)(code);
+  };
+
+  const consumeOpeningSpaceRun: State = (code) => {
+    if (isSpace(code)) {
+      effects.consume(code);
+      return consumeOpeningSpaceRun;
+    }
+    return openingContent(code);
+  };
+
+  const openingContent: State = (code) => {
+    if (code === null) {
+      effects.exit("mathFlowValue");
+      return afterBlock(code);
+    }
+    if (isLineEnding(code)) {
+      effects.exit("mathFlowValue");
+      if (this.interrupt) return afterBlock(code);
+      return effects.attempt(nonLazyContinuation, beforeLine, afterBlock)(code);
+    }
+    if (escaped) {
+      escaped = false;
+      effects.consume(code);
+      return openingContent;
+    }
+    if (code === CODE_BACKSLASH) {
+      escaped = true;
+      effects.consume(code);
+      return openingContent;
+    }
+    if (isSpace(code)) {
+      return effects.check(openingLineClosingFence, closeOpeningValue, consumeOpeningSpaceRun)(code);
+    }
+    if (code === CODE_DOLLAR) {
+      return effects.check(openingLineClosingFence, closeOpeningValue, nok)(code);
+    }
+    effects.consume(code);
+    return openingContent;
+  };
+
+  const beforeLine: State = (code) => {
+    return effects.attempt(standaloneClosingFence, afterBlock, contentStart)(code);
+  };
+
+  const contentStart: State = (code) => {
+    return initialSize > 0
+      ? consumeSpaces(effects, beforeContentChunk, "linePrefix", initialSize)(code)
+      : beforeContentChunk(code);
+  };
+
+  const beforeContentChunk: State = (code) => {
+    if (code === null) return afterBlock(code);
+    if (isLineEnding(code)) {
+      return effects.attempt(nonLazyContinuation, beforeLine, afterBlock)(code);
+    }
+    escaped = false;
+    effects.enter("mathFlowValue");
+    return contentChunk(code);
+  };
+
+  const closeContentValue: State = (code) => {
+    effects.exit("mathFlowValue");
+    return effects.attempt(inlineClosingFence, afterBlock, nok)(code);
+  };
+
+  const consumeContentSpaceRun: State = (code) => {
+    if (isSpace(code)) {
+      effects.consume(code);
+      return consumeContentSpaceRun;
+    }
+    return contentChunk(code);
+  };
+
+  const consumeContentDollarRun: State = (code) => {
+    if (code === CODE_DOLLAR) {
+      effects.consume(code);
+      return consumeContentDollarRun;
+    }
+    return contentChunk(code);
+  };
+
+  const contentChunk: State = (code) => {
+    if (code === null || isLineEnding(code)) {
+      effects.exit("mathFlowValue");
+      return beforeContentChunk(code);
+    }
+    if (escaped) {
+      escaped = false;
+      effects.consume(code);
+      return contentChunk;
+    }
+    if (code === CODE_BACKSLASH) {
+      escaped = true;
+      effects.consume(code);
+      return contentChunk;
+    }
+    if (isSpace(code)) {
+      return effects.check(inlineClosingFence, closeContentValue, consumeContentSpaceRun)(code);
+    }
+    if (code === CODE_DOLLAR) {
+      return effects.check(inlineClosingFence, closeContentValue, consumeContentDollarRun)(code);
+    }
+    effects.consume(code);
+    return contentChunk;
+  };
+
+  const afterBlock: State = (code) => {
+    effects.exit("mathFlow");
+    return ok(code);
+  };
+
+  return start;
+}
+
 const latexMathMicromark: MicromarkExtension = {
+  disable: {
+    null: ["mathFlow"],
+  },
   flow: {
+    [CODE_DOLLAR]: dollarMathFlow,
     [CODE_BACKSLASH]: bracketMathFlow,
   },
   text: {
