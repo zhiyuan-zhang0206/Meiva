@@ -83,7 +83,7 @@ from base.paths import harness_sessions_dir, workspace_dir
 # repeated read, a restart and a replay never publish it twice. A reply read from before this sink began is offered
 # again (a crash may have ended the process before it was delivered) when an earlier reply in the same record
 # has an exact canonical publication key. Otherwise delivery starts at the initial record boundary. A turn's end is waited for in the record (`finish`), the turn's
-# closing row, for at most `END_WAIT_SECONDS`. A reply the sink could not
+# closing row, for at most `END_WAIT_SECONDS` (strictly below `TIMELINE_DRAIN_SECONDS` so a deadline finishes before drain cancellation), only when this harness writes a closing row for that outcome (Antigravity writes `ERROR_MESSAGE` on failures only; Claude writes `TurnEnd`/`Interrupt`; Codex writes all three). A reply the sink could not
 # deliver (a database error in `_deliver`) is not retried by the sink, the read position having moved on: the next
 # invocation reads the record's last turn again and delivers it by key. A row of a kind the parser does not know is
 # said once per kind by this sink (its own `UnreadRows`), so once per turn at most.
@@ -91,7 +91,7 @@ from base.paths import harness_sessions_dir, workspace_dir
 
 DEBOUNCE_SECONDS = 0.5
 RECORD_POLL_SECONDS = 1.0
-END_WAIT_SECONDS = 2.0
+END_WAIT_SECONDS = 1.5
 END_POLL_SECONDS = 0.25
 
 
@@ -142,15 +142,10 @@ class ReadTimelineSink:
         find_session_file: SessionFileLookup = session_file,
         scan_directory: ScanDirectory = scandir,
     ) -> None:
-        self._ctx = ctx
-        self._agent_id = agent_id
-        self._publisher = publisher
-        self._non_human_wake = non_human_wake
-        self._session_id = session_id
-        self._find_session_file = find_session_file
-        self._scan_directory = scan_directory
-        self._poll_seconds = poll_seconds
-        self._debounce_seconds = debounce_seconds
+        self._ctx, self._agent_id, self._publisher = ctx, agent_id, publisher
+        self._non_human_wake, self._session_id = non_human_wake, session_id
+        self._find_session_file, self._scan_directory = find_session_file, scan_directory
+        self._poll_seconds, self._debounce_seconds = poll_seconds, debounce_seconds
         if request_timing_refresh is None and isinstance(ctx.harness_bridge, TimingRefreshing):
             request_timing_refresh = ctx.harness_bridge.request_timing_refresh
         self._request_timing_refresh = request_timing_refresh
@@ -166,8 +161,7 @@ class ReadTimelineSink:
         )
         self._timing_revision: int | None = None
         self._timing_start: int | None = None
-        self._timing_needed = False
-        self._warned = False
+        self._timing_needed, self._warned = False, False
         self._projector = RecordProjector(
             policy=self._policy,
             render_tool=format_tool_use,
@@ -180,9 +174,8 @@ class ReadTimelineSink:
         self._last: ProjectedItem | None = None
         self._announced: set[int] = set()
         self._committed_emitted: set[int] = set()
-        self._dirty = asyncio.Event()
-        self._busy = asyncio.Lock()
-        self._closed_turns = 0
+        self._dirty, self._busy = asyncio.Event(), asyncio.Lock()
+        self._closed_turns, self._finished_turns = 0, 0
         self._history_end: int | None = None
         self._startup_readable = False
         self._seen_stat: tuple[int, ...] | None = None
@@ -258,6 +251,15 @@ class ReadTimelineSink:
         current = file.watch_signature()
         return current is not None and current != self._seen_stat
 
+    def _expects_closing_row(
+        self, turns: Sequence[HarnessTurn], *, interrupted: bool, error: str | None
+    ) -> bool:
+        if self._harness == Harness.ANTIGRAVITY.value:
+            return error is not None
+        if self._harness == Harness.CLAUDE_CODE.value:
+            return bool(turns) or interrupted
+        return bool(turns) or interrupted or error is not None
+
     async def finish(
         self,
         turns: Sequence[HarnessTurn] = (),
@@ -268,14 +270,19 @@ class ReadTimelineSink:
     ) -> None:
         self.note_input_keys(input_keys)
         clock = self._ctx.require_clock()
-        before, deadline = self._closed_turns, clock.monotonic() + END_WAIT_SECONDS
-        wait = bool(turns) or interrupted or error is not None
+        deadline = clock.monotonic() + END_WAIT_SECONDS
+        wait = self._expects_closing_row(turns, interrupted=interrupted, error=error)
+        if wait:
+            self._finished_turns += len(turns) if turns else 1
+        target = self._finished_turns
         try:
             while True:
                 await self._read_logged()
-                if not wait or self._closed_turns > before or clock.monotonic() >= deadline:
+                if not wait or self._closed_turns >= target:
                     return
-                await clock.asleep(END_POLL_SECONDS)
+                if (remaining := deadline - clock.monotonic()) <= 0:
+                    return
+                await clock.asleep(min(END_POLL_SECONDS, remaining))
         finally:
             with self._log_projection_failure():
                 self._publish_retired(self._overlay.retire_all(), self._from or 0)
@@ -310,12 +317,17 @@ class ReadTimelineSink:
                 await self._refresh_timing(end)
                 self._warn_unfound()
             else:
-                self._closed_turns += projected.turns_closed
+                self._closed_turns += self._invocation_closures(projected)
                 self._publish(projected, end)
                 await self._deliver(projected.items)
                 await self._refresh_timing(end)
         if needs_timing and self._request_timing_refresh is not None:
             self._request_timing_refresh()
+
+    def _invocation_closures(self, projected: Projected) -> int:
+        if self._history_end is None or not projected.closed_turn_offsets:
+            return projected.turns_closed
+        return sum(offset >= self._history_end for offset in projected.closed_turn_offsets)
 
     # meiva:note
     # Timing facts revise only reasoning items, with their existing row IDs. This projector gets
@@ -448,16 +460,10 @@ class ReadTimelineSink:
     def _resolve(self) -> RecordFile | None:
         if self._file is not None:
             return self._file
-        sid = self._session_id()
-        if sid is None:
+        if (sid := self._session_id()) is None:
             return None
-        ctx = self._ctx
-        path = self._find_session_file(
-            self._harness,
-            ctx.require_environ(),
-            workspace_dir(self._agent_id, home=ctx.require_meiva_home()),
-            sid,
-        )
+        workspace = workspace_dir(self._agent_id, home=self._ctx.require_meiva_home())
+        path = self._find_session_file(self._harness, self._ctx.require_environ(), workspace, sid)
         if path is None:
             return None
         self._file = record_file(self._harness, path)
@@ -618,9 +624,7 @@ class ReadTimelineSink:
                         "SELECT fork_source_agent_id FROM agents_meta WHERE id = %s",
                         (self._agent_id,),
                     ).fetchone()
-                self._fork_source_id = (
-                    row[0] if row is not None and isinstance(row[0], int) else None
-                )
+                self._fork_source_id = row[0] if row and isinstance(row[0], int) else None
         return self._fork_source_id
 
     # meiva:note
@@ -742,9 +746,7 @@ RECORD_OUTPUT_SCAN_BYTES = 4 * 1024 * 1024
 
 
 def _has_recorded_output(entry: object) -> bool:
-    if isinstance(entry, AgentText):
-        return bool(entry.text.strip())
-    return isinstance(entry, ToolCall)
+    return bool(entry.text.strip()) if isinstance(entry, AgentText) else isinstance(entry, ToolCall)
 
 
 def _scan_block_for_output(
@@ -777,13 +779,9 @@ def recorded_output_keys_in_file(
     if not keys:
         return frozenset()
     wire_to_key = {wire_id(harness, key): key for key in keys}
-    remaining = set(wire_to_key)
-    answered: set[str] = set()
-    unread = UnreadRows()
-    end = file.complete_end()
-    floor = max(0, end - max_scan_bytes)
-    cursor = end
-    saw_output = False
+    remaining, answered, unread = set(wire_to_key), set[str](), UnreadRows()
+    cursor = file.complete_end()
+    floor, saw_output = max(0, cursor - max_scan_bytes), False
     while cursor > floor and remaining:
         block = file.rows_before(cursor, want=BLOCK_BYTES)
         if block.start >= cursor:

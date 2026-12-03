@@ -294,7 +294,7 @@ class _StubSession:
         self._queue.put_nowait(TurnStarted(turn_id, TurnOrigin.INPUT, keys, self._generation))
         for key in keys:
             self._queue.put_nowait(InputInContext(key, turn_id, self._generation))
-        self._queue.put_nowait(completed(turn_id, ""))
+        self._queue.put_nowait(completed(turn_id, "MEIVA_DISPLAY_TO_USER\nok"))
 
     async def reconcile(self, keys: Sequence[str]) -> Mapping[str, Reconciliation]:
         return dict.fromkeys(keys, Reconciliation.NOT_FOUND)
@@ -313,6 +313,35 @@ class _StubSession:
     async def close(self, *, reason: str = "closed") -> None:
         del reason
         self._queue.put_nowait(None)
+
+
+def _seed_stub_record(
+    unit_home: Path, workspace: Path, harness: Harness, session_id: str
+) -> dict[str, str]:
+    env = {
+        "HOME": str(unit_home),
+        "CODEX_HOME": str(unit_home / "codex"),
+        "CLAUDE_CONFIG_DIR": str(unit_home / ".claude"),
+    }
+    if harness is Harness.ANTIGRAVITY:
+        rec = (
+            unit_home
+            / ".gemini/antigravity-cli/brain"
+            / session_id
+            / ".system_generated/logs/transcript_full.jsonl"
+        )
+    elif harness is Harness.CODEX:
+        rec = (
+            unit_home
+            / "codex/sessions/2026/12/03"
+            / f"rollout-2026-12-03T08-00-00-{session_id}.jsonl"
+        )
+    else:
+        slug = "".join(ch if ch.isalnum() else "-" for ch in str(workspace))
+        rec = unit_home / ".claude/projects" / slug / f"{session_id}.jsonl"
+    rec.parent.mkdir(parents=True, exist_ok=True)
+    _ = rec.write_text("", encoding="utf-8")
+    return env
 
 
 @pytest.mark.parametrize("harness", [Harness.ANTIGRAVITY, Harness.CODEX, Harness.CLAUDE_CODE])
@@ -338,6 +367,7 @@ async def test_drive_external_sets_handoff_on_cold_session_and_refreshes_disk_wh
         controller_pid=roots.controller_pid,
     )
     workspace = paths.workspace_dir(agent_id, home=unit_home)
+    env = _seed_stub_record(unit_home, workspace, harness, "warm-session-1")
     ongoing = "Check the persisted cold-start work."
     _ = (workspace / "ongoing.md").write_text(f"## Doing\n- {ongoing}", encoding="utf-8")
 
@@ -352,6 +382,7 @@ async def test_drive_external_sets_handoff_on_cold_session_and_refreshes_disk_wh
     ctx = replace(
         base,
         meiva_home=unit_home,
+        environ=env,
         harness=harness,
         harness_bridge=bridge,
         extensions=registry,

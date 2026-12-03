@@ -14,8 +14,9 @@ from typing import LiteralString, Protocol
 from psycopg import sql
 
 from agent.db import CLAIM_ACQUIRE_TIMEOUT_CAP_S, ClaimedInbound
+from agent.llm.errors import FatalLLMStreamError
 from agent.llm.user_delivery import delivery_end_reminder
-from agent.messages.reply_visibility import reply_visibility_note
+from agent.messages.reply_visibility import empty_reply_note, reply_visibility_note
 from agent.ownership.inbound import lock_inbound_owner
 from agent.preparation.external import confirm_external
 from agent.runtime.external.harness_foreground import Handed, Reconciled, plan_reconciliation
@@ -723,21 +724,37 @@ def is_passive(row: ClaimedInbound) -> bool:
 # meiva:note
 # The correction input for a reply that broke the delivery contract, or None.
 #
-# The correction is a synthetic input like any other. Asking twice would loop, so a second violation is
-# only recorded.
+# The correction is a synthetic input like any other. Asking twice would loop, so a second
+# visibility-prefix violation stays folded in Details, while a second empty reply fails the turn
+# loudly instead of settling silently to idle.
 async def harness_reply_correction(
     ctx: MeivaContext,
     agent_id: int,
     baseline: int | None,
     *,
     invalid: bool,
+    empty: bool = False,
     key: str,
     correcting: bool,
 ) -> tuple[Handed, str] | None:
     note = await delivery_end_reminder(ctx, agent_id, baseline, correcting=correcting)
-    if not invalid and note is None:
+    if note is not None:
+        return Handed(f"{key}:visibility-correction", None), render_message(note)
+    mode = ctx.require_agent().prompt.user_delivery_mode
+    if mode == "sdk":
         return None
-    if correcting:
+    if empty:
+        if correcting:
+            raise FatalLLMStreamError(
+                "Empty assistant reply: the turn ended twice without any response text"
+            )
+        note = empty_reply_note(
+            ctx.require_clock().now(),
+            inputs=ctx.timestamp_policy(),
+            explicit_visibility=mode == "prefix",
+        )
+        return Handed(f"{key}:empty-reply-correction", None), render_message(note)
+    if not invalid or correcting:
         return None
-    note = note or reply_visibility_note(ctx.require_clock().now(), inputs=ctx.timestamp_policy())
+    note = reply_visibility_note(ctx.require_clock().now(), inputs=ctx.timestamp_policy())
     return Handed(f"{key}:visibility-correction", None), render_message(note)

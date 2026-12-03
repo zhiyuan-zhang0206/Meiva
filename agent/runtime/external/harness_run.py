@@ -783,11 +783,13 @@ class ForegroundRun:
             return False
         self._turn_ended = False
         invalid = self.protocol.take_invalid_reply()
+        empty = self.protocol.take_empty_reply()
         correction = await harness_reply_correction(
             self._ctx,
             self._agent_id,
             self._baseline,
             invalid=invalid,
+            empty=empty,
             key=self.last_key,
             correcting=self._correcting,
         )

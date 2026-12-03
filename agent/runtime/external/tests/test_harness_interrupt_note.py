@@ -42,6 +42,7 @@ from base.agents.history.transcript_timeline.record.harness import reply_key, se
 from base.agents.messages.inbound import InterruptReason
 from base.agents.recovery.breaker import HALT_REASON_QUOTA_EXHAUSTED
 from base.agents.to_user.delivery.store import publish
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import PublishMessage, UserDeliveryMode
 from base.clock.tests.fakes import clock_over
 from base.clock.tests.manual_timers import ManualTimers
@@ -488,7 +489,7 @@ async def test_terminal_projection_can_wait_while_correction_and_next_input_are_
     clock = clock_over(ClosingTimers())
     timeline = (
         ReadTimelineSink(
-            replace(ctx, clock_factory=lambda: clock),
+            replace(ctx, harness=Harness.CODEX, clock_factory=lambda: clock),
             agent_id,
             publisher,
             non_human_wake=False,
@@ -683,7 +684,7 @@ async def test_a_blocked_closing_row_poll_cannot_hold_turn_exit(
 
     def script(inputs: Sequence[HarnessInput]) -> Sequence[BridgeEvent]:
         if scenario == "normal":
-            return in_a_turn([item.key for item in inputs], "")
+            return in_a_turn([item.key for item in inputs], "MEIVA_DISPLAY_TO_USER\ndone")
         return [TextDelta("t1", "Partial"), SessionFailed("child exited 143")]
 
     engine = Engine(script=script)
@@ -695,7 +696,7 @@ async def test_a_blocked_closing_row_poll_cannot_hold_turn_exit(
     assert publisher is not None
     clock = clock_over(PollTimers())
     sink = ReadTimelineSink(
-        replace(ctx, clock_factory=lambda: clock),
+        replace(ctx, harness=Harness.CODEX, clock_factory=lambda: clock),
         agent_id,
         publisher,
         non_human_wake=False,

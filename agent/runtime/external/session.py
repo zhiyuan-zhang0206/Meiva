@@ -487,7 +487,7 @@ async def _run_foreground(
             )
         raise
 
-    projector.post(partial(projector.sink.finish, interrupted=run.interrupted))
+    projector.post(projector.sink.finish)
     if run.interrupted:
         projector.post_terminal(partial(announce_interrupt, ctx, agent_id))
     return ExternalTurnResult(

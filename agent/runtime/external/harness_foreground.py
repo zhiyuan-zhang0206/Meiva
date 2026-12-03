@@ -435,6 +435,7 @@ class TurnProtocol:
         self.has_delivered_output = False
         self._replied = False
         self._unmarked_tail = False
+        self._empty_reply = False
 
     def observe(self, event: BridgeEvent) -> bool:
         match event:
@@ -458,18 +459,32 @@ class TurnProtocol:
         return True
 
     def completed(self, turn: HarnessTurn) -> None:
-        if not self._replied and not turn.interrupted and turn.text:
-            self._check_reply(turn.text)
+        if not turn.interrupted and not turn.is_error:
+            if not self._replied and not self._unmarked_tail and turn.text.strip():
+                self._check_reply(turn.text)
+            self._empty_reply = not self._replied and not self._unmarked_tail
+        else:
+            self._empty_reply = False
         self._replied = False
 
     def _check_reply(self, text: str) -> None:
-        self._replied = True
-        if self._explicit_visibility and text.strip():
-            self._unmarked_tail = parse_reply_visibility(text) is None
+        if not text.strip():
+            return
+        if self._explicit_visibility:
+            marked = parse_reply_visibility(text) is not None
+            self._unmarked_tail = not marked
+            if marked:
+                self._replied = True
+        else:
+            self._replied = True
 
     def take_invalid_reply(self) -> bool:
         unmarked, self._unmarked_tail = self._unmarked_tail, False
         return unmarked and not self.non_human_wake
+
+    def take_empty_reply(self) -> bool:
+        empty, self._empty_reply = self._empty_reply, False
+        return empty and not self.non_human_wake
 
 
 RESUME_AFTER_RESTART = (

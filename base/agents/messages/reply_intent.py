@@ -27,6 +27,10 @@ REPLY_VISIBILITY_CORRECTION = (
     "That text was folded into Details. "
     f"{REPLY_VISIBILITY_RULE} If it was meant for the user, resend it with the display prefix."
 )
+EMPTY_REPLY_CORRECTION = (
+    "Your previous response had no text body (it was empty or whitespace-only, such as thinking "
+    "without an answer). Provide a real response to the user's message."
+)
 
 
 def _strip_header_separator(rest: str) -> str:
