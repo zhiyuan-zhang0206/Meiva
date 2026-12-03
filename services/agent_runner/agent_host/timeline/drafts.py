@@ -22,7 +22,7 @@ from base.agents.runtime_events.live_drafts import (
 from base.api_contracts.runtime_event import ActiveDraftBlock, TimelineDraftKind
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Clock
-from base.db.rows import aquery_all
+from base.db.rows import aquery_all, aquery_one
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.events.live.bus import EventBus
 from base.events.live.projection import (
@@ -252,6 +252,11 @@ class NativeDrafts:
 
 
 @dataclass(frozen=True)
+class _BindingGeneration:
+    process_generation: int
+
+
+@dataclass(frozen=True)
 class _ExternalTurn:
     bridge_id: str
     scope: TimelineScope
@@ -308,7 +313,7 @@ class ExternalDrafts:
         self._blocks: dict[tuple[str | None, TimelineDraftKind], _DraftState] = {}
         self._open_unkeyed: dict[TimelineDraftKind, str] = {}
         self._active_streaming: dict[TimelineDraftKind, str | None] = {}
-        self._streamed_deltas: set[TimelineDraftKind] = set()
+        self._streamed_blocks: dict[TimelineDraftKind, set[str]] = {}
         self._emitted_inbounds: set[int] = set()
         self._unkeyed_counter = 0
         self._compact_counter = 0
@@ -316,7 +321,13 @@ class ExternalDrafts:
 
     async def observe(self, event: BridgeEvent, session_id: str | None) -> None:
         lease = self._incarnation.write_lease
-        if lease is None or session_id is None or lease.session_id != session_id:
+        if (
+            lease is None
+            or lease.epoch is None
+            or lease.harness == "meiva"
+            or not session_id
+            or (lease.session_id is not None and lease.session_id != session_id)
+        ):
             return
         if isinstance(event, TurnStarted):
             await self._open(lease, event, session_id)
@@ -364,6 +375,7 @@ class ExternalDrafts:
         if self._turn is not None and self._turn.bridge_id == event.turn_id:
             return
         agent = self._incarnation.agent_id
+        previous = self._turn
         try:
             async with async_write_transaction(self._pool) as conn:
                 scope = await active_scope(conn, agent, self._mode)
@@ -373,26 +385,32 @@ class ExternalDrafts:
                 if await active_scope(conn, agent, self._mode) != scope:
                     return
                 origin = external_timeline_origin(scope.epoch, lease.harness, session_id)
-                turn_id = _live_turn_id(lease.harness, event, origin)
+                generation = await _binding_generation(
+                    conn, agent, scope.epoch, lease.harness, session_id, fallback=event.generation
+                )
+                turn_id = _live_turn_id(lease.harness, event, origin, generation)
                 turn = _ExternalTurn(event.turn_id, scope, turn_id, origin)
-                head = await self._stage(conn, turn, boundary="opened")
+                head = await self._stage(conn, turn, boundary="opened", previous=previous)
                 input_items = await _load_input_items(conn, agent, event.keys) if event.keys else []
-            self._turn = turn
-            self._ended = False
-            self._blocks.clear()
-            self._open_unkeyed.clear()
-            self._active_streaming.clear()
-            self._streamed_deltas.clear()
-            self._emitted_inbounds.clear()
-            self._unkeyed_counter = 0
-            self._compact_counter = 0
-            self._last_snapshot_at = 0.0
-            await self._publish(head)
+            self._reset_turn(turn)
             for item in input_items:
                 _ = self._emit_input(turn, item)
             await self._sync_snapshot(force=True)
+            await self._publish(head)
         except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
             logger.debug("External timeline turn open deferred: {}", type(exc).__name__)
+
+    def _reset_turn(self, turn: _ExternalTurn | None) -> None:
+        self._turn = turn
+        self._ended = False
+        self._blocks.clear()
+        self._open_unkeyed.clear()
+        self._active_streaming.clear()
+        self._streamed_blocks.clear()
+        self._emitted_inbounds.clear()
+        self._unkeyed_counter = 0
+        self._compact_counter = 0
+        self._last_snapshot_at = 0.0
 
     async def _on_input_in_context(self, event: InputInContext) -> None:
         turn = self._turn
@@ -443,17 +461,15 @@ class ExternalDrafts:
         other: TimelineDraftKind = "reply" if kind == "reasoning" else "reasoning"
         self._close_open_unkeyed(other)
         if event.block is not None:
-            block_id: str | None = str(timeline_id(turn.origin, event.block))
-        else:
-            block_id = self._open_unkeyed.get(kind)
-            if block_id is None:
-                block_id = self._next_unkeyed_id("live")
-                self._open_unkeyed[kind] = block_id
+            block_id = str(timeline_id(turn.origin, event.block))
+        elif (block_id := self._open_unkeyed.get(kind)) is None:
+            block_id = self._next_unkeyed_id("live")
+            self._open_unkeyed[kind] = block_id
         previous = self._active_streaming.get(kind)
         if previous is not None and previous != block_id:
             self._mark_done(turn, previous, kind)
         self._active_streaming[kind] = block_id
-        self._streamed_deltas.add(kind)
+        self._streamed_blocks.setdefault(kind, set()).add(block_id)
         self._emit_append(turn, block_id, kind, event.text)
 
     def _on_complete_text(
@@ -467,8 +483,9 @@ class ExternalDrafts:
         if turn is None or self._ended or turn.bridge_id != bridge_turn_id:
             return
         self._close_open_unkeyed(kind)
-        if kind in self._streamed_deltas:
-            self._streamed_deltas.discard(kind)
+        streamed = self._streamed_blocks.get(kind)
+        if streamed:
+            _ = streamed.pop()
             return
         if not text:
             return
@@ -485,7 +502,7 @@ class ExternalDrafts:
         ):
             return
         self._close_open_unkeyed("reasoning", "reply")
-        self._streamed_deltas.clear()
+        self._streamed_blocks.clear()
         block_id = (
             str(timeline_id(turn.origin, event.tool_use_id))
             if event.tool_use_id
@@ -685,10 +702,12 @@ class ExternalDrafts:
         _ = await write_live_drafts(self._bus, self._incarnation.agent_id, snapshot)
 
     async def finish(self, *, force: bool = False) -> None:
+        turn = self._turn
+        if turn is not None and not self._ended and not force:
+            return
         if self._bus is not None:
             _ = await clear_live_drafts(self._bus, self._incarnation.agent_id)
-        turn = self._turn
-        if turn is None or (not self._ended and not force):
+        if turn is None:
             return
         try:
             async with async_write_transaction(self._pool) as conn:
@@ -700,35 +719,62 @@ class ExternalDrafts:
         except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
             logger.debug("External timeline turn end deferred: {}", type(exc).__name__)
         finally:
-            self._turn = None
-            self._ended = False
-            self._blocks.clear()
+            self._reset_turn(None)
 
     async def _stage(
-        self, conn: AsyncConnection, turn: _ExternalTurn, *, boundary: Literal["opened", "ended"]
+        self,
+        conn: AsyncConnection,
+        turn: _ExternalTurn,
+        *,
+        boundary: Literal["opened", "ended"],
+        previous: _ExternalTurn | None = None,
     ) -> int | None:
-        event = turn_event(
-            self._incarnation.agent_id,
-            turn.scope.epoch,
-            turn.scope.context_id,
-            turn.event_id,
-            boundary=boundary,
+        agent, epoch, ctx = self._incarnation.agent_id, turn.scope.epoch, turn.scope.context_id
+        current = turn_event(agent, epoch, ctx, turn.event_id, boundary=boundary)
+        close_prev = (
+            boundary == "opened"
+            and previous is not None
+            and previous.scope == turn.scope
+            and previous.event_id != turn.event_id
         )
-        return await append_batches(
-            conn, self._incarnation, turn.scope.epoch, turn.scope.context_id, (event,), ()
+        events = (
+            (turn_event(agent, epoch, ctx, previous.event_id, boundary="ended"), current)
+            if close_prev and previous is not None
+            else (current,)
         )
+        return await append_batches(conn, self._incarnation, epoch, ctx, events, ())
 
     async def _publish(self, head: int | None) -> None:
         if head is not None and self._hint is not None:
             await self._hint(self._incarnation.agent_id, head)
 
 
-def _live_turn_id(harness: str, event: TurnStarted, origin: str) -> UUID:
+async def _binding_generation(
+    conn: AsyncConnection,
+    agent_id: int,
+    epoch: int,
+    harness: str,
+    session_id: str,
+    *,
+    fallback: int,
+) -> int:
+    row = await aquery_one(
+        conn,
+        _BindingGeneration,
+        "SELECT process_generation FROM runtime_record_bindings "
+        "WHERE agent_id=%s AND epoch=%s AND harness=%s "
+        "AND state IN ('launch_pending', 'active') AND (session_id IS NULL OR session_id=%s)",
+        (agent_id, epoch, harness, session_id),
+    )
+    return row.process_generation if row is not None else fallback
+
+
+def _live_turn_id(harness: str, event: TurnStarted, origin: str, generation: int) -> UUID:
     if harness == "codex" and event.provider_turn_id:
         return timeline_id(origin, event.provider_turn_id)
     if harness != "codex" and event.keys:
-        return external_input_turn_id(origin, event.generation, event.keys[0])
-    return timeline_id(origin, f"live/{event.generation}/{event.turn_id}")
+        return external_input_turn_id(origin, generation, event.keys[0])
+    return timeline_id(origin, f"live/{generation}/{event.turn_id}")
 
 
 async def _load_input_items(
@@ -740,18 +786,13 @@ async def _load_input_items(
     rows = await aquery_all(
         conn,
         SentRow,
-        """
-        SELECT id, agent_id, kind, source, content, payload, created_at, claimed_at
-        FROM inbound_messages
-        WHERE agent_id=%s AND kind=ANY(%s) AND claimed_at IS NOT NULL
-        ORDER BY created_at DESC, id DESC LIMIT %s
-        """,
+        "SELECT id, agent_id, kind, source, content, payload, created_at, claimed_at "
+        "FROM inbound_messages WHERE agent_id=%s AND kind=ANY(%s) AND claimed_at IS NOT NULL "
+        "ORDER BY created_at DESC, id DESC LIMIT %s",
         (agent_id, list(DELIVERABLE_KINDS), _INBOUND_LOOKUP_LIMIT),
     )
-    matched = [row for row in reversed(rows) if any(key in wanted for key in row.input_keys)]
-    items: list[TimelineItem] = []
-    for row in matched:
-        item = row_item(row)
-        if item is not None:
-            items.append(item)
-    return items
+    return [
+        item
+        for row in reversed(rows)
+        if any(key in wanted for key in row.input_keys) and (item := row_item(row)) is not None
+    ]
