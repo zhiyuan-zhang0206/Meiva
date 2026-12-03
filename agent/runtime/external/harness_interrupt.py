@@ -1,6 +1,8 @@
 # meiva:note
 # The plumbing around one invocation's foreground: the interrupt subscriptions, the interrupt request that
-# runs beside it and the progress tick. It knows nothing about inputs; the foreground run is a callable.
+# runs beside it, the progress tick, and the timeline drain (`TIMELINE_DRAIN_SECONDS` > `END_WAIT_SECONDS`
+# so a closing-row poll reaching its deadline drains cleanly before timeout cancellation).
+# It knows nothing about inputs; the foreground run is a callable.
 # meiva:link agent/graph/docs/harness-turn.md
 
 from __future__ import annotations
@@ -61,7 +63,7 @@ class HarnessTimeline(Protocol):
     ) -> None: ...
 
 
-TIMELINE_DRAIN_SECONDS = 2.0
+TIMELINE_DRAIN_SECONDS = 2.5
 TimelineEffect = Callable[[], Awaitable[None] | None]
 
 

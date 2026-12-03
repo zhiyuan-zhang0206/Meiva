@@ -12,6 +12,7 @@ from base.lm.harness.session.transcript.drafts import (
     InboundPart,
     SentInput,
     TimelineDraft,
+    TurnClosed,
 )
 from base.lm.harness.session.transcript.entries import AnyEntry
 from base.lm.harness.session.transcript.projection import Projector
@@ -59,6 +60,7 @@ class Projected:
     opened_turns: frozenset[str]
     turn_start: int | None
     closed_turn_ids: tuple[str, ...] = ()
+    closed_turn_offsets: tuple[int, ...] = ()
     input_turns: tuple[tuple[str, str], ...] = ()
     active_turn: str | None = None
 
@@ -128,6 +130,7 @@ class RecordProjector:
             opened_turns=frozenset(observed.turn for observed in projection.turns_observed),
             turn_start=_turn_start(every),
             closed_turn_ids=tuple(closed.turn for closed in projection.turns_closed),
+            closed_turn_offsets=_closed_turn_offsets(projection.turns_closed),
             input_turns=tuple(
                 (item.turn, item.input_key)
                 for item in projection.deliveries
@@ -199,6 +202,10 @@ def _normalized(stamp: str) -> str:
         return datetime.fromisoformat(stamp).isoformat()
     except ValueError:
         return stamp
+
+
+def _closed_turn_offsets(closed: Sequence[TurnClosed]) -> tuple[int, ...]:
+    return tuple(item.offset for item in closed if item.offset is not None)
 
 
 def _turn_start(drafts: Sequence[TimelineDraft]) -> int | None:

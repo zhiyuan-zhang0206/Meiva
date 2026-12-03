@@ -9,7 +9,12 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from agent.messages import system_note_message
 from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
-from base.agents.messages.reply_intent import REPLY_VISIBILITY_CORRECTION, parse_reply_visibility
+from base.agents.messages.reply_intent import (
+    EMPTY_REPLY_CORRECTION,
+    REPLY_VISIBILITY_CORRECTION,
+    REPLY_VISIBILITY_RULE,
+    parse_reply_visibility,
+)
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.host.boundary.json_values import is_object_dict
 from base.lm.content import message_content
@@ -39,6 +44,23 @@ def reply_visibility_note(now: datetime, *, inputs: TimestampPolicy) -> HumanMes
     return system_note_message(
         inputs=inputs,
         content=REPLY_VISIBILITY_CORRECTION,
+        tag=NoteTag.REPLY_VISIBILITY,
+        picked_up_at=now,
+        created_at=now,
+    )
+
+
+def empty_reply_note(
+    now: datetime, *, inputs: TimestampPolicy, explicit_visibility: bool
+) -> HumanMessage:
+    content = (
+        f"{EMPTY_REPLY_CORRECTION} {REPLY_VISIBILITY_RULE}"
+        if explicit_visibility
+        else EMPTY_REPLY_CORRECTION
+    )
+    return system_note_message(
+        inputs=inputs,
+        content=content,
         tag=NoteTag.REPLY_VISIBILITY,
         picked_up_at=now,
         created_at=now,
