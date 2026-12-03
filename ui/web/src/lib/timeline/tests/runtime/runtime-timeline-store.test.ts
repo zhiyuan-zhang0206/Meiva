@@ -660,6 +660,132 @@ describe("RuntimeTimelineStore", () => {
       }),
     ]);
   });
+
+  it("evicts oldest completed tool/reasoning drafts past 512 blocks so steered inputs, replies, and PendingStrip dedup survive long turns", () => {
+    const store = new RuntimeTimelineStore(42);
+    store.acceptPage(page({ delivery_mode: "prefix" }), "tail", 1_000);
+
+    store.draft(
+      draft("1", "Start long eval", {
+        block_id: "live_input_501",
+        kind: "input",
+        op: "replace",
+        done: true,
+        source: "user",
+        inbound_id: 501,
+      }),
+      1_050,
+    );
+
+    for (let step = 1; step <= 200; step += 1) {
+      const t0 = 2_000 + step * 100;
+      store.draft(draft("1", `Thought ${step}`, { block_id: `live_${step}`, kind: "reasoning", done: true }), t0);
+      store.draft(
+        draft("1", `cmd-${step}`, {
+          block_id: `tool-${step}`,
+          kind: "tool_call",
+          op: "replace",
+          done: true,
+          source: "run_command",
+        }),
+        t0 + 10,
+      );
+      store.draft(
+        draft("1", `out-${step}`, {
+          block_id: `tool-${step}`,
+          kind: "tool_result",
+          op: "replace",
+          done: true,
+        }),
+        t0 + 20,
+      );
+    }
+
+    store.draft(
+      draft("1", "Status check?", {
+        block_id: "live_input_531325",
+        kind: "input",
+        op: "replace",
+        done: true,
+        source: "user",
+        inbound_id: 531325,
+      }),
+      30_000,
+    );
+    store.draft(
+      draft("1", "MEIVA_DISPLAY_TO_USER\nProgress looks good.", {
+        block_id: "live_reply_531325",
+        kind: "reply",
+        done: true,
+      }),
+      30_500,
+    );
+
+    const items = store.items();
+    expect(items.length).toBeLessThanOrEqual(512);
+    expect(items.filter((it) => it.kind === "inbound_chat").map((it) => it.inbound_id)).toEqual([
+      501,
+      531325,
+    ]);
+    expect(items.at(-1)).toMatchObject({
+      kind: "agent_chat",
+      payload: "Progress looks good.",
+      user_facing: true,
+      partial: false,
+    });
+
+    const pending: PendingInbound[] = [
+      { id: 501, source: "user", sender: "user", content: "Start long eval", images: null, created_at: "2026-12-03T00:00:00Z" },
+      { id: 531325, source: "user", sender: "user", content: "Status check?", images: null, created_at: "2026-12-03T01:00:00Z" },
+      { id: 531326, source: "user", sender: "user", content: "Still queued", images: null, created_at: "2026-12-03T01:01:00Z" },
+    ];
+    expect(withoutTimelineDuplicates(pending, items).map((p) => p.id)).toEqual([531326]);
+
+    store.clearDrafts();
+    store.acceptPage(
+      page({
+        delivery_mode: "prefix",
+        active_drafts: [
+          {
+            turn_id: "turn",
+            block_id: "live_input_501",
+            kind: "input",
+            delta_seq: "1",
+            text: "Start long eval",
+            done: true,
+            source: "user",
+            inbound_id: 501,
+          },
+          {
+            turn_id: "turn",
+            block_id: "live_input_531325",
+            kind: "input",
+            delta_seq: "1",
+            text: "Status check?",
+            done: true,
+            source: "user",
+            inbound_id: 531325,
+          },
+          {
+            turn_id: "turn",
+            block_id: "live_reply_531325",
+            kind: "reply",
+            delta_seq: "1",
+            text: "MEIVA_DISPLAY_TO_USER\nProgress looks good.",
+            done: true,
+          },
+        ],
+      }),
+      "after",
+      31_000,
+    );
+    expect(withoutTimelineDuplicates(pending, store.items()).map((p) => p.id)).toEqual([531326]);
+    expect(store.items().at(-1)).toMatchObject({
+      kind: "agent_chat",
+      payload: "Progress looks good.",
+      user_facing: true,
+    });
+  });
 });
 
 it("exposes streamingCode, liveCompact, and compactBuffer reactively from useRuntimeTimeline", async () => {

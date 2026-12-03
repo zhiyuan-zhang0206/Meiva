@@ -9,7 +9,14 @@ from base.lm.harness.antigravity.transcript.input_store import (
     unbound_inputs,
 )
 from base.lm.harness.delivery import HarnessInput, ImageBlock, TextBlock
-from base.lm.harness.events import InputLost, InputRejected, TurnCompleted, TurnFaulted
+from base.lm.harness.events import (
+    InputInContext,
+    InputLost,
+    InputRejected,
+    ToolUse,
+    TurnCompleted,
+    TurnFaulted,
+)
 
 LOGS = ".gemini/antigravity-cli/brain/conv-acp/.system_generated/logs"
 
@@ -49,5 +56,33 @@ async def test_a_provider_error_without_a_receipt_drops_the_projection_candidate
         ledger = load_ledger(harness.home / LOGS / "meiva-inputs.jsonl")
         assert [s.key for s in ledger.sent] == ["lost"] and ledger.dropped == ("lost",)
         assert unbound_inputs(ledger) == []
+    finally:
+        await harness.stop()
+
+
+async def test_steered_input_settles_in_context_during_running_turn_without_legacy_marker(
+    tmp_path: Path,
+) -> None:
+    harness = await start(tmp_path)
+    try:
+        await harness.session.deliver([HarnessInput.of("first", "hold")])
+        tool = await harness.wait_for(lambda e: isinstance(e, ToolUse))
+        first_ack = await harness.wait_for(
+            lambda e: isinstance(e, InputInContext) and e.key == "first"
+        )
+        assert first_ack.turn_id == tool.turn_id
+
+        await harness.session.deliver([HarnessInput.of("steer-live", "steer")])
+        steer_ack = await harness.wait_for(
+            lambda e: isinstance(e, InputInContext) and e.key == "steer-live"
+        )
+        assert steer_ack.turn_id == tool.turn_id
+        assert not any(isinstance(e, TurnCompleted) for e in harness.events)
+        ledger = load_ledger(harness.home / LOGS / "meiva-inputs.jsonl")
+        assert set(ledger.bound.values()) == {"first", "steer-live"}
+
+        harness.release()
+        done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        assert done.turn_id == tool.turn_id
     finally:
         await harness.stop()

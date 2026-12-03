@@ -2,24 +2,45 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Iterable
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import NoPermissionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
-from base.api_contracts.runtime_event import ActiveDraftBlock, Epoch, OpaqueId
+from base.api_contracts.runtime_event import ActiveDraftBlock, Epoch, OpaqueId, TimelineDraftKind
 from base.events.live.bus import EventBus
 
 _log = logging.getLogger(__name__)
 
 LIVE_DRAFTS_KEY_PREFIX = "meiva:runtime_drafts:"
-LIVE_DRAFTS_TTL_S = 180
+LIVE_DRAFTS_TTL_S = 86400
 LIVE_DRAFTS_WRITE_TIMEOUT_S = 1.0
 LIVE_DRAFTS_READ_TIMEOUT_S = 0.5
 MAX_SNAPSHOT_BLOCKS = 256
 MAX_SNAPSHOT_TEXT_CHARS = 32768
 MAX_SNAPSHOT_TOTAL_CHARS = 256 * 1024
+PRIORITY_DRAFT_KINDS: frozenset[TimelineDraftKind] = frozenset({"input", "reply"})
+
+
+def select_eviction_key[K](
+    entries: Iterable[tuple[K, TimelineDraftKind, bool]],
+    incoming: TimelineDraftKind,
+) -> K | None:
+    items = list(entries)
+    for key, kind, done in items:
+        if kind not in PRIORITY_DRAFT_KINDS and done:
+            return key
+    for key, kind, _ in items:
+        if kind not in PRIORITY_DRAFT_KINDS:
+            return key
+    if incoming in PRIORITY_DRAFT_KINDS:
+        for key, _, done in items:
+            if done:
+                return key
+        return items[0][0] if items else None
+    return None
 
 
 class RuntimeDraftSnapshot(BaseModel):
@@ -36,16 +57,29 @@ def live_drafts_key(agent_id: int) -> str:
 
 
 def bound_snapshot(snapshot: RuntimeDraftSnapshot) -> RuntimeDraftSnapshot:
-    bounded: list[ActiveDraftBlock] = []
+    indexed = list(enumerate(snapshot.blocks))
+    selected: dict[int, ActiveDraftBlock] = {}
     remaining = MAX_SNAPSHOT_TOTAL_CHARS
-    for block in snapshot.blocks[-MAX_SNAPSHOT_BLOCKS:]:
-        if remaining <= 0:
-            break
+
+    def _keep(idx: int, block: ActiveDraftBlock) -> None:
+        nonlocal remaining
+        if len(selected) >= MAX_SNAPSHOT_BLOCKS:
+            return
+        if block.text and remaining <= 0:
+            return
         limit = min(MAX_SNAPSHOT_TEXT_CHARS, remaining)
         text = block.text if len(block.text) <= limit else block.text[:limit]
         remaining -= len(text)
-        bounded.append(block if text == block.text else block.model_copy(update={"text": text}))
-    return snapshot.model_copy(update={"blocks": tuple(bounded)})
+        selected[idx] = block if text == block.text else block.model_copy(update={"text": text})
+
+    for idx, block in reversed(indexed):
+        if block.kind in PRIORITY_DRAFT_KINDS:
+            _keep(idx, block)
+    for idx, block in reversed(indexed):
+        if idx not in selected:
+            _keep(idx, block)
+    bounded = tuple(selected[idx] for idx in sorted(selected))
+    return snapshot.model_copy(update={"blocks": bounded})
 
 
 async def write_live_drafts(

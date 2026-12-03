@@ -5,11 +5,14 @@ from pathlib import Path
 
 from base.lm.harness.antigravity.reconciliation.queue_files import reconcile_acp_inputs
 from base.lm.harness.antigravity.transcript.input_store import (
+    ROW_KEY,
     inputs_path,
+    record_bound_inputs,
     record_sent_input,
     text_sha256,
 )
 from base.lm.harness.delivery import Reconciliation
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 
 SESSION = "conversation-1"
 
@@ -34,12 +37,22 @@ def sent(path: Path, key: str, text: str, floor: int = 0) -> None:
     )
 
 
-def test_same_text_without_an_independent_key_does_not_confirm_delivery(
+def test_an_input_sent_then_recorded_is_in_context_even_if_the_host_died_before_binding_it(
     tmp_path: Path,
 ) -> None:
     path = record_of(tmp_path)
     sent(path, "k1", "B")
     write(path, "B")
+    answers = reconcile_acp_inputs(tmp_path, SESSION, ["k1"])
+    assert answers == {"k1": Reconciliation.IN_CONTEXT}
+
+
+def test_same_text_without_ledger_or_marker_does_not_confirm_delivery(tmp_path: Path) -> None:
+    path = record_of(tmp_path)
+    rows = [
+        {"type": "USER_INPUT", "content": "<USER_REQUEST>\nB\n</USER_REQUEST>", ROW_KEY: "k1"},
+    ]
+    _ = path.write_text("".join(json.dumps(row) + "\n" for row in rows))
     answers = reconcile_acp_inputs(tmp_path, SESSION, ["k1"])
     assert answers == {"k1": Reconciliation.UNKNOWN}
 
@@ -59,3 +72,40 @@ def test_a_row_with_a_legacy_marker_confirms_the_key_it_names(tmp_path: Path) ->
     write(path, f"<!-- meiva-input:{text_sha256('k1')} -->\nold")
     answers = reconcile_acp_inputs(tmp_path, SESSION, ["k1", "k2"])
     assert answers == {"k1": Reconciliation.IN_CONTEXT, "k2": Reconciliation.UNKNOWN}
+
+
+def test_bound_input_in_oversized_transcript_reconciles_in_context(tmp_path: Path) -> None:
+    path = record_of(tmp_path)
+    pad = b'{"type":"PLANNER_RESPONSE","content":"' + b"x" * (MAX_BLOCK_BYTES + 1024) + b'"}\n'
+    row = (
+        json.dumps({"type": "USER_INPUT", "content": "<USER_REQUEST>\nhi\n</USER_REQUEST>"}) + "\n"
+    ).encode()
+    _ = path.write_bytes(pad + row)
+    offset = len(pad)
+    sent(path, "k-bound", "hi", floor=offset)
+    record_bound_inputs(inputs_path(path), {offset: "k-bound"})
+
+    answers = reconcile_acp_inputs(tmp_path, SESSION, ["k-bound", "k-missing"])
+    assert answers == {
+        "k-bound": Reconciliation.IN_CONTEXT,
+        "k-missing": Reconciliation.UNKNOWN,
+    }
+
+
+def test_unbound_sent_input_in_oversized_transcript_tail_reconciles_in_context(
+    tmp_path: Path,
+) -> None:
+    path = record_of(tmp_path)
+    pad = b'{"type":"PLANNER_RESPONSE","content":"' + b"x" * (MAX_BLOCK_BYTES + 1024) + b'"}\n'
+    row = (
+        json.dumps({"type": "USER_INPUT", "content": "<USER_REQUEST>\ntail steer\n</USER_REQUEST>"})
+        + "\n"
+    ).encode()
+    _ = path.write_bytes(pad + row)
+    sent(path, "k-tail", "tail steer", floor=len(pad))
+
+    answers = reconcile_acp_inputs(tmp_path, SESSION, ["k-tail", "k-other"])
+    assert answers == {
+        "k-tail": Reconciliation.IN_CONTEXT,
+        "k-other": Reconciliation.UNKNOWN,
+    }
