@@ -42,7 +42,7 @@ export interface Breakpoint {
   isNarrow: boolean;
   /** Viewport at or above lg (1024px): side-by-side fleet split, floating inspector overlay. */
   isLarge: boolean;
-  /** Viewport at or above 1280px: wide run-timeline reader split. */
+  /** Viewport at or above 1280px: wide desktop layout. */
   isWide: boolean;
 }
 

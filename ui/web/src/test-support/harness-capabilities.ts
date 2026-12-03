@@ -7,7 +7,6 @@ const NATIVE_CAPABILITIES: HarnessCapabilities = {
   can_attach: true,
   can_restart_while_running: true,
   has_context_meter: true,
-  has_run_timeline: true,
 };
 
 const FORKABLE_EXTERNAL_CAPABILITIES: HarnessCapabilities = {
@@ -16,7 +15,6 @@ const FORKABLE_EXTERNAL_CAPABILITIES: HarnessCapabilities = {
   can_attach: false,
   can_restart_while_running: false,
   has_context_meter: false,
-  has_run_timeline: false,
 };
 
 const ANTIGRAVITY_CAPABILITIES: HarnessCapabilities = {
@@ -25,7 +23,6 @@ const ANTIGRAVITY_CAPABILITIES: HarnessCapabilities = {
   can_attach: false,
   can_restart_while_running: false,
   has_context_meter: false,
-  has_run_timeline: false,
 };
 
 export function capabilitiesForHarness(harness: Harness = "meiva"): HarnessCapabilities {

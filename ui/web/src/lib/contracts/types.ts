@@ -189,22 +189,6 @@ export type ContextBreakdownResponse = Schemas["ContextBreakdownResponse"];
 export type ContextCategory = Schemas["ContextCategory"];
 export type ContextSection = Schemas["ContextSection"];
 
-// --- Run timeline (GET /api/agents/{id}/run-timeline) ---
-
-export type RunTimelineResponse = Schemas["RunTimelineResponse"];
-export type RunTimelineNode = Schemas["RunTimelineNode"];
-export type RunTimelineUnit = Schemas["RunTimelineUnit"];
-export type RunTimelineLink = Schemas["RunTimelineLink"];
-export type RunTimelineLinks = Schemas["RunTimelineLinks"];
-export type RunTimelineLinkContent = Schemas["RunTimelineLinkContent"];
-export type RunTimelineUsage = Schemas["RunTimelineUsage"];
-export type RunTimelineGeneration = Schemas["RunTimelineGeneration"];
-export type RunTimelineContext = Schemas["RunTimelineContext"];
-export type SessionOut = Schemas["SessionOut"];
-export type RunTimelineMessages = Schemas["RunTimelineMessages"];
-export type RunTimelineMessage = Schemas["RunTimelineMessage"];
-export type RunTimelineMessagePart = Schemas["RunTimelineMessagePart"];
-
 // --- Per-agent inspector panel (GET /api/agents/{id}/inspect/statistics) ---
 
 export type AgentInspectStatistics = Schemas["AgentInspectStatistics"];

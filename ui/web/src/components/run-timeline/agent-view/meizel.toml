@@ -1,7 +1,0 @@
-exports = ["agent-view-group.tsx", "agent-view-link-group.tsx", "agent-view-link-labels.ts", "agent-view-nav.ts", "agent-view-toolbar.tsx", "use-timeline-windows.ts"]
-
-[uses]
-"agent-view-link-group.tsx" = ["agent-view-link-labels.ts"]
-"agent-view-nav.test.ts" = ["agent-view-nav.ts"]
-"use-timeline-windows.test.tsx" = ["use-timeline-windows.ts"]
-"use-timeline-windows.ts" = ["timeline-window-cache.ts"]

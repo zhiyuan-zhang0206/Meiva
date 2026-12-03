@@ -1,9 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink } from "lucide-react";
 import { useTranslations } from "next-intl";
-import Link from "next/link";
 import { useCallback, useEffect, useRef } from "react";
 
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
@@ -17,7 +15,7 @@ import {
   inspectLiveQueryKey,
   inspectWindowedQueryKey,
 } from "@/lib/inspector/inspector-queries";
-import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
+import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
 import { INSPECTOR_RETENTION_MS } from "@/lib/layout/switch-budget";
 import { useStore } from "@/lib/state/store";
 import { useEventStream } from "@/lib/transport/useEventStream";
@@ -138,22 +136,6 @@ export function InspectorPanel({ agentId, onWorkerNavigate }: {
       <ScrollArea ref={scrollRef} className={cn("text-[11.5px]", MIN_H_0, FLEX_1)}>
         <div className="px-4 py-3">
           <div className="space-y-3.5">
-            {capabilities?.has_run_timeline && (
-              <div className={cn("items-center gap-2", FLEX)}>
-                <Link
-                  href={`/insights/run/${agentId}`}
-                  className={cn(
-                    "items-center gap-2 rounded border border-black/[0.06] dark:border-white/[0.08] bg-sidebar-accent/40 dark:bg-[#33322C] px-2.5 py-1.5 font-mono text-[11.5px] leading-[17px] text-foreground dark:text-[#f0ede7] hover:bg-sidebar-accent group",
-                    FLEX,
-                    MIN_W_0,
-                    FLEX_1,
-                  )}
-                >
-                  <ExternalLink className="size-3 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden />
-                  <span className="truncate">{t("openRunTimeline")}</span>
-                </Link>
-              </div>
-            )}
             {liveData && Object.values(AGENT_ACTIVITIES).map(({ section }) => {
               switch (section) {
                 case "schedules": return <SchedulesSection key={section} inspect={liveData} />;

@@ -58,8 +58,7 @@ export function panelFor(anchor: string): SettingsPanelId {
     anchor === "status-services" ||
     anchor === "status-gateway" ||
     anchor === "ops" ||
-    anchor.startsWith("ops-") ||
-    anchor === "run-timeline"
+    anchor.startsWith("ops-")
   ) {
     return "status";
   }

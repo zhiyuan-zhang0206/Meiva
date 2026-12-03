@@ -29,7 +29,7 @@ function row(agent_id: number, status: AgentRow["status"] = "idling"): AgentRow 
   return { agent_id, status, harness: "meiva",
     capabilities: {
       can_fork: true, can_compact: true, can_attach: true,
-      can_restart_while_running: true, has_context_meter: true, has_run_timeline: true,
+      can_restart_while_running: true, has_context_meter: true,
     },
     label: `Test #${agent_id}`, spawner: "user", fork_source_agent_id: null,
     spawned_at: "2026-05-10T00:00:00Z",

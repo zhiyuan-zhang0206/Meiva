@@ -24,7 +24,6 @@ _UNKNOWN_EXTERNAL_CAPABILITIES = HarnessCapabilities(
     can_attach=False,
     can_restart_while_running=False,
     has_context_meter=False,
-    has_run_timeline=False,
 )
 
 

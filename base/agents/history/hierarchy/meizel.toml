@@ -1,4 +1,4 @@
-exports = ["build.py", "check_plan.py", "chunk_generate.py", "chunk_plan.py", "chunks.py", "generate.py", "group.py", "group_store.py", "leaf_groups.py", "rebuild.py", "serve.py", "sessions.py", "store.py", "tests", "units.py", "usage.py"]
+exports = ["build.py", "check_plan.py", "chunk_generate.py", "chunk_plan.py", "chunks.py", "generate.py", "group.py", "group_store.py", "leaf_groups.py", "rebuild.py", "serve.py", "sessions.py", "tests", "units.py"]
 
 [uses]
 "build.py" = ["chunk_plan.py", "chunks.py", "sessions.py"]

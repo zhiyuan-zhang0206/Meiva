@@ -1,4 +1,4 @@
-exports = ["embeddinggemma", "insights", "labeler", "memory_indexer", "memory_search"]
+exports = ["embeddinggemma", "labeler", "memory_indexer", "memory_search"]
 
 [uses]
 "memory_indexer/embeddings/factory.py" = ["embeddinggemma/contract.py", "embeddinggemma/placement.py"]

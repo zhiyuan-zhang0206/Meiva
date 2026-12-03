@@ -1,7 +1,6 @@
-exports = ["insights"]
+exports = []
 
 [uses]
-"insights" = ["control"]
 "layout.tsx" = ["control", "globals.css"]
 "page-dispatch.test.tsx" = ["page-test-mock.tsx", "page.tsx"]
 "page-test-mock.tsx" = ["home-view.tsx"]

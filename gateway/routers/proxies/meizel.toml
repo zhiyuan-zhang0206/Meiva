@@ -1,1 +1,1 @@
-exports = ["grafana.py", "insights.py"]
+exports = ["grafana.py"]

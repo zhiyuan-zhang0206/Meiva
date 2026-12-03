@@ -17,8 +17,6 @@ def test_runtime_path_uses_the_explicit_home_without_creating_it(
         (paths.root_run_dir(home), "run/meiva-root"),
         (paths.root_manifests_path(home), "run/meiva-root/manifests.json"),
         (paths.computer_mcp_socket(home), "run/computer-mcp.sock"),
-        (paths.insights_socket(home), "run/insights.sock"),
-        (paths.insights_pidfile(home), "run/insights.pid"),
         (paths.mcp_daemon_shared_socket(home), "run/mcp_daemon.sock"),
         (paths.chrome_mcp_socket(home, 9222), "run/chrome-mcp.9222.sock"),
         (paths.permissions_helper_socket(home, 8765), "run/permissions-helper.8765.sock"),

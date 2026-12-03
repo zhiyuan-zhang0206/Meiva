@@ -26,7 +26,7 @@ def test_forward_readiness_certifies_each_registered_home(db_conn: psycopg.Conne
         unit=UnitIdentity(machine="joint-host", home="/gateway"),
         roles=["gateway"],
         checkout="compatible",
-        writers={"meiva-root": "compatible", "gateway": "compatible", "insights": "later"},
+        writers={"meiva-root": "compatible", "gateway": "compatible", "labeler": "later"},
     )
     runner = UnitProof(
         unit=UnitIdentity(machine="joint-host", home="/runner"),
@@ -44,11 +44,11 @@ def test_forward_readiness_certifies_each_registered_home(db_conn: psycopg.Conne
         gateway.model_copy(update={"writers": {**gateway.writers, "gateway": "old"}}), runner
     ) == ["joint-host:/gateway/gateway: incompatible running release old"]
     assert issues(
-        gateway.model_copy(update={"writers": {**gateway.writers, "insights": None}}), runner
-    ) == ["joint-host:/gateway/insights: incompatible running release None"]
+        gateway.model_copy(update={"writers": {**gateway.writers, "labeler": None}}), runner
+    ) == ["joint-host:/gateway/labeler: incompatible running release None"]
     assert issues(
         gateway.model_copy(
-            update={"writers": {"meiva-root": "compatible", "insights": "compatible"}}
+            update={"writers": {"meiva-root": "compatible", "labeler": "compatible"}}
         ),
         runner,
     ) == ["joint-host:/gateway: missing gateway process proof"]

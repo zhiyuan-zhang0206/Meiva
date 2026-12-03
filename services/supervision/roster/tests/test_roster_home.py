@@ -123,7 +123,7 @@ def test_the_protocol_probes_are_bound_to_the_home_the_roster_is_built_for(tmp_p
     other = tmp_path / "another-home"
     other.mkdir()
 
-    for session in ("insights", "exec-host", "pty-sessions"):
+    for session in ("exec-host", "pty-sessions"):
         probe = _service(other, session).identity_probe
         assert isinstance(probe, partial) and probe.keywords["home"] == other
 

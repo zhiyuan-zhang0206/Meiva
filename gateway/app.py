@@ -148,7 +148,6 @@ from gateway.routers import (
 from gateway.routers.configuration import runtime as config_router
 from gateway.routers.memory_api import memory as memory_router
 from gateway.routers.proxies import grafana as grafana_router
-from gateway.routers.proxies import insights as insights_router
 from gateway.routers.upload import router as uploads_router
 from gateway.schedules import router as schedules_router
 from gateway.schedules.session_control import (
@@ -175,7 +174,6 @@ class GatewayServerState(
     loki_rows.LokiAppState,
     TimelineHeadsAppState,
     RuntimeQuoteAppState,
-    insights_router.InsightsAppState,
     memory_router.MemoryAppState,
     cluster_router.HarnessAppState,
     upload_delivery_router.UploadAppState,
@@ -256,10 +254,6 @@ def _build_request_resources(
             lockout_seconds=config.view.gateway.login_lockout_seconds,
         )
     )
-
-    insights_client = insights_router.build_client(process.home)
-    state.insights_client = insights_client
-    releases.push_async_callback(insights_client.aclose)
 
 
 @asynccontextmanager
@@ -609,7 +603,6 @@ def create_app(
         metrics_router.router,
         events_router.router,
         merged_stream_router.router,
-        insights_router.router,
         alerts_router.router,
         status_router.router,
         memory_router.router,

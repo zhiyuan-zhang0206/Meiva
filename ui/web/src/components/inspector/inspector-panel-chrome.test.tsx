@@ -232,7 +232,7 @@ describe("InspectorPanel manual refresh", () => {
 });
 
 describe("InspectorPanel section layout", () => {
-  it("renders the run timeline entry first, then the runtime sections, with Activity last", async () => {
+  it("renders the runtime sections first, with Activity last", async () => {
     getAgentRoster.mockResolvedValue(rosterFixture({ harness: "meiva" }));
     getAgentInspectLive.mockResolvedValue(
       liveFixture({
@@ -278,12 +278,10 @@ describe("InspectorPanel section layout", () => {
     const schedules = screen.getByText("Schedules");
     const liveness = screen.getByText("Liveness");
     const configOverlay = screen.getByText("Configuration");
-    const runLink = screen.getByRole("link", { name: "Open run timeline" });
     const context = screen.getByText("Context");
     const activity = screen.getByText("Activity");
     const before = (first: Node, second: Node) =>
       first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING;
-    expect(before(runLink, shells)).toBeTruthy();
     expect(subagents.parentElement).toBe(shells.parentElement);
     expect(before(shells, subagents)).toBeTruthy();
     expect(before(subagents, schedules)).toBeTruthy();
@@ -301,10 +299,10 @@ describe("InspectorPanel section layout", () => {
 
     expect(screen.queryByText("Inspector", { selector: "span" })).toBeNull();
     expect(screen.queryByLabelText("Inspector category")).toBeNull();
-    const runLink = screen.getByRole("link", { name: "Open run timeline" });
+    const liveness = screen.getByText("Liveness");
     const costActivity = screen.getByText("Activity");
     expect(
-      runLink.compareDocumentPosition(costActivity) & Node.DOCUMENT_POSITION_FOLLOWING,
+      liveness.compareDocumentPosition(costActivity) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 });

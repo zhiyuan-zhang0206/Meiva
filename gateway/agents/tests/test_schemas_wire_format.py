@@ -56,7 +56,6 @@ def test_agent_row_wire_shape() -> None:
         "can_attach": True,
         "can_restart_while_running": True,
         "has_context_meter": True,
-        "has_run_timeline": True,
     }
     assert d["supports_vision"] is True
     assert d["questions_awaiting_response"] == []

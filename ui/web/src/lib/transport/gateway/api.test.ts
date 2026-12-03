@@ -119,12 +119,6 @@ describe("server error surfacing", () => {
 
 describe("read endpoints reach their gateway route", () => {
   const reads: [string, string, (a: HttpRig["api"]) => Promise<unknown>][] = [
-    ["getRunTimeline with a window", "/api/agents/405/run-timeline?from=a&to=b", (a) => a.getRunTimeline(405, { from: "a", to: "b" })],
-    ["getRunTimeline without a window", "/api/agents/405/run-timeline", (a) => a.getRunTimeline(405)],
-    ["getRunTimelineContext", "/api/agents/405/run-timeline/context?at=10&snapshot=v1", (a) => a.getRunTimelineContext(405, 10, "v1")],
-    ["getRunTimelineMessages", "/api/agents/405/run-timeline/messages?start=10&end=11&snapshot=v1", (a) => a.getRunTimelineMessages(405, { start: 10, end: 11, snapshot: "v1" })],
-    ["getRunTimelineLinks", "/api/insights/run-timeline/links?agents=405%2C6657&from=a&to=b", (a) => a.getRunTimelineLinks([405, 6657], { from: "a", to: "b" })],
-    ["getRunTimelineLinkContent", "/api/insights/run-timeline/link-content?question_id=4", (a) => a.getRunTimelineLinkContent({ question_id: 4 })],
     ["listAgents lists the directory by default", "/api/agents?limit=100", (a) => a.listAgents()],
     ["listAgents requests hidden agents by visibility", "/api/agents?limit=100&display_to_user=false", (a) => a.listAgents({ displayToUser: false })],
     ["getTimeline with no params", "/api/agents/22/timeline", (a) => a.getTimeline(22)],

@@ -45,7 +45,6 @@ _GATEWAY_SESSIONS = {
     "embeddinggemma",
     "ttl-reaper",
     "schedule-manager",
-    "insights",
     "cloudflared",
     "tailscale",
 }

@@ -1036,12 +1036,6 @@ root = "services/backup/tests"
 root = "services/derived/embeddinggemma/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "services/derived/insights/run_timeline/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/derived/insights/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "services/derived/labeler/tests"
 
 [[tool.pyright.executionEnvironments]]

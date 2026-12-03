@@ -21,7 +21,7 @@ const baseAgent: AgentRow = {
   harness: "meiva",
   capabilities: {
     can_fork: true, can_compact: true, can_attach: true,
-    can_restart_while_running: true, has_context_meter: true, has_run_timeline: true,
+    can_restart_while_running: true, has_context_meter: true,
   },
   fork_source_agent_id: null,
   spawned_at: "2026-05-10T00:00:00Z",
