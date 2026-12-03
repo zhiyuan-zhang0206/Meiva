@@ -19,11 +19,6 @@ import type {
   DeliveredUploadStatus,
   StagedFile,
   PendingInbound,
-  RunTimelineContext,
-  RunTimelineLinkContent,
-  RunTimelineLinks,
-  RunTimelineMessages,
-  RunTimelineResponse,
   ShellCapture,
   TimelineResponse,
   TokenUsageResponse,
@@ -38,15 +33,7 @@ import type { Http } from "./http";
 import { sendMessageWithReconciliation } from "./message-delivery";
 import { INSPECT_REQUEST_TIMEOUT_MS } from "./plans";
 import { runtimeTimelinePath, type RuntimeTimelineSelector } from "./runtime-timeline-route";
-import {
-  runTimelineContextPath,
-  runTimelineLinkContentPath,
-  runTimelineLinksPath,
-  runTimelineMessagesPath,
-  runTimelinePath,
-  timelinePath,
-  type RunTimelineWindow,
-} from "./routes/timeline-routes";
+import { timelinePath } from "./routes/timeline-routes";
 import {
   deleteStagedUploadFile,
   getUploadDeliveryStatus,
@@ -106,43 +93,6 @@ export function createApi(http: Http) {
 
     getContextBreakdown: (agentId: number): Promise<ContextBreakdownResponse> => {
       return f(`/api/agents/${agentId}/context-breakdown`).then(ok<ContextBreakdownResponse>);
-    },
-
-    getRunTimeline: (
-      agentId: number,
-      options?: RunTimelineWindow & { signal?: AbortSignal },
-    ): Promise<RunTimelineResponse> => {
-      return jsonWithTimeout<RunTimelineResponse>(
-        runTimelinePath(agentId, options),
-        {},
-        INSPECT_REQUEST_TIMEOUT_MS,
-        options?.signal,
-        "run timeline",
-      );
-    },
-
-    getRunTimelineLinks: (
-      agents: readonly number[],
-      timeWindow: { from: string; to: string },
-    ): Promise<RunTimelineLinks> => {
-      return f(runTimelineLinksPath(agents, timeWindow)).then(ok<RunTimelineLinks>);
-    },
-
-    getRunTimelineLinkContent: (
-      ref: { inbound_id: number } | { question_id: number },
-    ): Promise<RunTimelineLinkContent> => {
-      return f(runTimelineLinkContentPath(ref)).then(ok<RunTimelineLinkContent>);
-    },
-
-    getRunTimelineContext: (agentId: number, at: number, snapshot?: string): Promise<RunTimelineContext> => {
-      return f(runTimelineContextPath(agentId, at, snapshot)).then(ok<RunTimelineContext>);
-    },
-
-    getRunTimelineMessages: (
-      agentId: number,
-      range: { start: number; end: number; limit?: number; full?: boolean; snapshot?: string },
-    ): Promise<RunTimelineMessages> => {
-      return f(runTimelineMessagesPath(agentId, range)).then(ok<RunTimelineMessages>);
     },
 
     getAgentInspectStatistics: (

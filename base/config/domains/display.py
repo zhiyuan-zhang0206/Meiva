@@ -66,28 +66,6 @@ class DisplaySettings(EnvSettings):
         },
     )
 
-    run_timeline_message_text_max: int = Field(
-        title="Run timeline message text limit (characters)",
-        default=20000,
-        ge=1000,
-        le=200000,
-        alias="MEIVA_RUN_TIMELINE_MESSAGE_TEXT_MAX",
-        description=(
-            "Per-part text budget of one run-timeline raw-message read "
-            "(GET /api/agents/{id}/run-timeline/messages), in characters. A longer "
-            "part returns clipped with text_truncated=true and the panel "
-            "refetches with full=true; 20k characters is about one screenful of "
-            "tool output, keeping the panel's first read bounded while the full "
-            "text stays one click away."
-        ),
-        json_schema_extra={
-            "restart_required": "gateway",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
     questions_open_default_limit: int = Field(
         title="Default open questions limit",
         default=200,

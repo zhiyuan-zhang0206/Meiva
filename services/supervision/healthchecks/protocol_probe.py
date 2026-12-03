@@ -63,10 +63,6 @@ def _observe(service: str, home: Path, *, browser_cdp_port: int) -> DaemonProbe:
     }
     if service in sockets:
         return ping(sockets[service](), identity=(service, home))
-    if service == "insights":
-        from services.supervision.healthchecks.insights import insights_probe
-
-        return insights_probe(home)
     raise ValueError(f"unsupported protocol probe: {service}")
 
 

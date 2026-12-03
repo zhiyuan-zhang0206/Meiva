@@ -72,8 +72,8 @@ See [memory route contracts](../routers/docs/memory.md).
 
 `GatewayProcess` takes `home`: the data root its entry read once from `$MEIVA_HOME`.
 Every owner the process builds reads that value — the event writer and the bus
-(`event_bus_config_from_config`), the config authority's `<home>/.env`, the insights
-socket, the skills load dir, a deleted schedule's work dir, the health identity, the
+(`event_bus_config_from_config`), the config authority's `<home>/.env`,
+the skills load dir, a deleted schedule's work dir, the health identity, the
 generation ledger and session key behind `cluster_credential` / `session_mints`. Request paths read
 `gateway_state(request).gateway_process.home`; none resolves the process default again, so a second
 app in one process reads none of the first root's files. `GatewayProcess.home` keeps the

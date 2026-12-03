@@ -14,7 +14,7 @@ passes the result down.
 A helper takes one of two forms. The **pure form** `H(home)` (`skills_dir`,
 `mcps_dir`, `logs_path`, `install_registry_path`, `running_sha_path`, `launch_failures_path`, the run
 tree — `run_dir`, `exec_run_dir`, `root_run_dir`, `root_manifests_path`, the chrome, computer,
-permissions-helper, insights and MCP-daemon sockets, `insights_pidfile`
+permissions-helper and MCP-daemon sockets,
 and the `otel_collector_*` paths) derives a path from the home it is handed: it reads no
 environment and creates nothing, so a test hands in `tmp_path` and the process that binds a
 socket, takes a lock or writes a file creates the directory.

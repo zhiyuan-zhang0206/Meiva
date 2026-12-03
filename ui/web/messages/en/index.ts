@@ -19,7 +19,6 @@ import markers from "./agents/markers.json";
 import nav from "./interface/nav.json";
 import questionDetail from "./interface/questionDetail.json";
 import pendingStrip from "./agents/pendingStrip.json";
-import runTimeline from "./agents/runTimeline.json";
 import schedules from "./operations/schedules.json";
 import sidebar from "./agents/sidebar.json";
 import skills from "./operations/skills.json";
@@ -45,7 +44,6 @@ const messages = {
   nav,
   questionDetail,
   pendingStrip,
-  runTimeline,
   schedules,
   sidebar,
   skills,

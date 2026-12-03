@@ -21,8 +21,7 @@ auditing and aims to be faithful, so the two do not shape each other.
 - **Levels above** ([upper-level grouping](groups.md)):
   a level's open nodes are grouped by a plain-text call with no agent prefix; `group.py` (prompt,
   reply checks), `services/agent_runner/understanding/group_consumer.py` (when a level is due), `group_store.py` (writes).
-- **Reads** (`store.py`, `serve.py`, `usage.py`): the nodes with their deterministic costs for
-  the run-timeline ([run timeline](../../../../../services/derived/insights/run_timeline/docs/run_timeline.md)).
+- **Reads** (`store.py`, `serve.py`, `usage.py`): stored understanding nodes with their deterministic costs.
 - **Provider calls** (`generate.py`): the model built the way the agent builds its own, the
   agent-shaped request with its bounded refusal of tool calls, and the raw record of each call.
 

@@ -47,7 +47,6 @@
     "okf-graph": "OKF graph",
     "status": "Status",
     "ops": "Ops",
-    "run-timeline": "Agent view",
     "status-services": "Services",
     "status-gateway": "Gateway",
     "ops-metrics": "Metrics (Grafana)",

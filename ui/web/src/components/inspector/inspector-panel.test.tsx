@@ -172,18 +172,6 @@ describe("InspectorPanel", () => {
     expect(screen.queryByText("Last pause")).toBeNull();
   });
 
-  it("links the active agent to its run timeline", async () => {
-    getAgentRoster.mockResolvedValue(rosterFixture({ harness: "meiva" }));
-    render(<InspectorPanel agentId={1} />);
-
-    await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
-    const link = screen.getByRole("link", { name: "Open run timeline" });
-    expect(link.getAttribute("href")).toBe("/insights/run/1");
-    const classes = link.className.split(" ");
-    expect(classes).toContain("rounded");
-    expect(classes).toContain("bg-sidebar-accent/40");
-  });
-
   it("renders no Alerts section (user ruling 2026-08-29)", async () => {
     render(<InspectorPanel agentId={1} />);
     await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
@@ -197,8 +185,6 @@ describe("InspectorPanel", () => {
     getAgentInspectStatistics.mockReturnValue(new Promise<AgentInspectStatistics>(() => undefined));
 
     render(<InspectorPanel agentId={1} />, qc);
-
-    expect(screen.getByRole("link", { name: "Open run timeline" })).toBeTruthy();
 
     const liveness = screen.getByLabelText("Liveness loading");
     expect(liveness.getAttribute("aria-busy")).toBe("true");
@@ -395,52 +381,22 @@ describe("InspectorPanel", () => {
     expect(screen.getByText("1.50T / 999")).toBeTruthy();
   });
 
-  it("renders Open run timeline for native meiva harness", async () => {
-    getAgentRoster.mockResolvedValue(rosterFixture({ harness: "meiva" }));
-    render(<InspectorPanel agentId={1} />);
-    await waitFor(() =>
-      expect(screen.getByRole("link", { name: "Open run timeline" })).toBeTruthy(),
-    );
-    expect(screen.getByRole("link", { name: "Open run timeline" }).getAttribute("href")).toBe(
-      "/insights/run/1",
-    );
-  });
-
-  it.each(["claude_code", "codex", "antigravity"] as const)(
-    "hides Open run timeline for external harness %s",
-    async (harness) => {
-      getAgentRoster.mockResolvedValue(rosterFixture({ harness }));
-      render(<InspectorPanel agentId={1} />);
-      await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
-      expect(screen.queryByRole("link", { name: "Open run timeline" })).toBeNull();
-    },
-  );
-
-  it("hides Open run timeline while harness is unresolved", async () => {
-    getAgentRoster.mockReturnValue(new Promise(() => undefined));
-    render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
-    expect(screen.queryByRole("link", { name: "Open run timeline" })).toBeNull();
-  });
-
-  it("gates Open run timeline and Context section on agent.capabilities rather than harness name", async () => {
+  it("gates Context section on agent.capabilities rather than harness name", async () => {
     useTimelineStore.setState({ tokenUsage: 1200, maxContextTokens: 8000 });
     getAgentRoster.mockResolvedValue(rosterFixture({
       harness: "codex",
-      capabilities: { ...capabilitiesForHarness("codex"), has_run_timeline: true, has_context_meter: true },
+      capabilities: { ...capabilitiesForHarness("codex"), has_context_meter: true },
     }));
     const first = render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.getByRole("link", { name: "Open run timeline" })).toBeTruthy());
-    expect(screen.getByTestId("inspector-context-used")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("inspector-context-used")).toBeTruthy());
     first.unmount();
 
     getAgentRoster.mockResolvedValue(rosterFixture({
       harness: "meiva",
-      capabilities: { ...capabilitiesForHarness("meiva"), has_run_timeline: false, has_context_meter: false },
+      capabilities: { ...capabilitiesForHarness("meiva"), has_context_meter: false },
     }));
     render(<InspectorPanel agentId={1} />);
     await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
-    expect(screen.queryByRole("link", { name: "Open run timeline" })).toBeNull();
     expect(screen.queryByTestId("inspector-context-used")).toBeNull();
   });
 

@@ -49,5 +49,3 @@ and prefetch triggers, and when tokenization runs — has its own node:
 
 - Control page routing see [Data Flow](../frontend-data-flow/frontend-data-flow.md) hooks (`useUserSettings`, etc.); `/control/display` goes through the server-side `user_settings` table.
 - **AuthGuard** (`components/auth/`) wraps all pages, showing a login page when unauthenticated; `auth-context` shared via React Context; on mount, only when the URL fragment carries a one-time `#ticket=` login link, it lazily loads `lib/auth/login-ticket.ts` (kept out of the first-load bundle), which clears the fragment before posting the ticket; `/api/auth/check` then decides, and a refused link leaves the login form (the web login password still works).
-
-The run timeline page (`/insights/run/{id}`) is its own node: [Run Timeline](run-timeline/run-timeline.md).

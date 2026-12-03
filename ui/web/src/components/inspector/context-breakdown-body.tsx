@@ -1,13 +1,12 @@
 "use client";
 
-import { keepPreviousData, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
 import { categoryColor } from "@/lib/context/category-colors";
 import { errMsg } from "@/lib/contracts/errors";
-import { useTimeFormat } from "@/lib/format/use-time-format";
 import { approx, formatTokens } from "@/lib/format/format-number";
 import type { ContextBreakdownResponse } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
@@ -40,14 +39,6 @@ const CATEGORY_MESSAGE_KEY: Readonly<Record<string, ContextBreakdownKey | undefi
   tool_response: "categories.tool_response",
 };
 
-export interface CategoryHighlight {
-
-  active: string | null;
-
-  has: (category: string) => boolean;
-  onToggle: (category: string) => void;
-}
-
 // meiva:note
 // A transport failure may carry the gateway's HTTP status. The guard is what makes reading it safe:
 // the value is an Error, the property exists, and it is a number; anything else answers null.
@@ -61,70 +52,10 @@ function httpStatus(error: unknown): number | null {
 }
 
 // meiva:link ui/web/src/docs/frontend-components/context-breakdown.md
-export function ContextBreakdownCard({
-  agentId,
-  at,
-  snapshot,
-  categoryHighlight,
-}: {
-  agentId: number;
-  at?: number | null;
-  snapshot?: string;
-  categoryHighlight?: CategoryHighlight;
-}) {
-  const client = useApi();
-  const t = useTranslations("contextBreakdown");
-  const { formatShort } = useTimeFormat();
-  const pointed = at !== undefined;
-  const point = useQuery({
-    queryKey: ["run-timeline-context", agentId, at, snapshot] as const,
-    queryFn: () => snapshot === undefined ? client.getRunTimelineContext(agentId, at ?? 0) : client.getRunTimelineContext(agentId, at ?? 0, snapshot),
-    enabled: pointed && at !== null,
-    staleTime: 10_000,
-
-    placeholderData: keepPreviousData,
-  });
-
-  const noRequest = httpStatus(point.error) === 404;
-  const title = point.data
-    ? t("pointTitle", {
-        session: point.data.session + 1,
-        sessions: point.data.sessions,
-        time: formatShort(point.data.ts),
-      })
-    : t("title");
-  return (
-    <section
-      data-testid="context-breakdown-card"
-      aria-label={t("title")}
-      className="max-w-[520px] rounded border border-border bg-card p-3.5"
-    >
-      <h2 className="mb-1 text-[13px] font-semibold text-foreground dark:text-[#f2efe9]" data-testid="context-breakdown-heading">
-        {title}
-      </h2>
-      <p data-testid="context-breakdown-subtitle" className="mb-2 text-muted-foreground text-[11.5px]">
-        {pointed ? t("pointSubtitle") : t("subtitle")}
-      </p>
-      {!pointed ? (
-        <ContextBreakdownBody agentId={agentId} categoryHighlight={categoryHighlight} />
-      ) : at === null || noRequest ? (
-        <p data-testid="context-breakdown-empty" className="text-muted-foreground text-[11.5px]">
-          {t("pointEmpty")}
-        </p>
-      ) : (
-        <BreakdownQuery query={point} categoryHighlight={categoryHighlight} />
-      )}
-    </section>
-  );
-}
-
-// meiva:link ui/web/src/docs/frontend-components/context-breakdown.md
 export function ContextBreakdownBody({
   agentId,
-  categoryHighlight,
 }: {
   agentId: number;
-  categoryHighlight?: CategoryHighlight;
 }) {
   const client = useApi();
   const query = useQuery({
@@ -134,16 +65,14 @@ export function ContextBreakdownBody({
 
     refetchOnMount: "always",
   });
-  return <BreakdownQuery query={query} categoryHighlight={categoryHighlight} />;
+  return <BreakdownQuery query={query} />;
 }
 
 // meiva:link ui/web/src/docs/frontend-components/context-breakdown.md
 function BreakdownQuery({
   query,
-  categoryHighlight,
 }: {
   query: UseQueryResult<ContextBreakdownResponse>;
-  categoryHighlight?: CategoryHighlight;
 }) {
   const t = useTranslations("contextBreakdown");
   const { data, isPending, isError, error, refetch } = query;
@@ -172,18 +101,16 @@ function BreakdownQuery({
       </InlineError>
     );
   }
-  return <BreakdownContent data={data} categoryHighlight={categoryHighlight} />;
+  return <BreakdownContent data={data} />;
 }
 
 // meiva:note
-// Category shares use the input total. System-note markers and automation are merged only for display, with summed tokens and propagated estimation, then sorted by descending tokens. Unknown category names remain visible. Sections begin collapsed; categories without corresponding timeline blocks are labels rather than toggle buttons.
+// Category shares use the input total. System-note markers and automation are merged only for display, with summed tokens and propagated estimation, then sorted by descending tokens. Unknown category names remain visible. Sections begin collapsed.
 // meiva:link ui/web/src/docs/frontend-components/context-breakdown.md
 function BreakdownContent({
   data,
-  categoryHighlight,
 }: {
   data: ContextBreakdownResponse;
-  categoryHighlight?: CategoryHighlight;
 }) {
   const t = useTranslations("contextBreakdown");
 
@@ -242,45 +169,20 @@ function BreakdownContent({
       </p>
 
       <ul className={cn("gap-0.5", FLEX, FLEX_COL)} data-testid="context-breakdown-categories">
-        {categories.map((c) => {
-          const row = (
-            <>
-              <span
-                className="size-2 shrink-0 rounded-[2px]"
-                style={{ backgroundColor: categoryColor(c.key) }}
-              />
-              <span className={cn("truncate text-foreground dark:text-[#f0ede7]", FLEX_1, "text-left")}>{categoryName(c.key)}</span>
-              <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-                {approx(c.estimated)}
-                {formatTokens(c.tokens)}
-                {total > 0 ? ` · ${((c.tokens / total) * 100).toFixed(2)}%` : ""}
-              </span>
-            </>
-          );
-          const clickable = categoryHighlight?.has(c.key) === true;
-          const active = categoryHighlight?.active === c.key;
-          return clickable ? (
-            <li key={c.key} className="text-[11px] leading-[16px]">
-              <button
-                  type="button"
-                  aria-pressed={active}
-                  data-testid={`context-breakdown-category-${c.key}`}
-                  onClick={() => categoryHighlight.onToggle(c.key)}
-                  className={cn(
-                    "w-full items-center gap-2 rounded px-1 py-0.5 hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                    FLEX,
-                    active && "bg-muted ring-1 ring-foreground/50",
-                  )}
-                >
-                  {row}
-              </button>
-            </li>
-          ) : (
-            <li key={c.key} className={cn("items-center gap-2 px-1 py-0.5 text-[11px] leading-[16px]", FLEX)}>
-              {row}
-            </li>
-          );
-        })}
+        {categories.map((c) => (
+          <li key={c.key} className={cn("items-center gap-2 px-1 py-0.5 text-[11px] leading-[16px]", FLEX)}>
+            <span
+              className="size-2 shrink-0 rounded-[2px]"
+              style={{ backgroundColor: categoryColor(c.key) }}
+            />
+            <span className={cn("truncate text-foreground dark:text-[#f0ede7]", FLEX_1, "text-left")}>{categoryName(c.key)}</span>
+            <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+              {approx(c.estimated)}
+              {formatTokens(c.tokens)}
+              {total > 0 ? ` · ${((c.tokens / total) * 100).toFixed(2)}%` : ""}
+            </span>
+          </li>
+        ))}
       </ul>
 
       {data.sections.length > 0 ? (

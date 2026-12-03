@@ -297,7 +297,6 @@ async def test_cancelled_lifespan_stops_its_tasks_before_the_pools_close(
     assert app.state.db_pool.closed
     assert app.state.control_db_pool.closed
     assert app.state.grafana_client.is_closed
-    assert app.state.insights_client.is_closed
 
 
 async def test_background_tasks_finish_before_the_pools_close_on_a_normal_exit(
@@ -368,7 +367,6 @@ async def test_a_failure_while_serving_ends_the_tasks_before_closing_the_pools(
     assert app.state.db_pool.closed
     assert app.state.control_db_pool.closed
     assert app.state.grafana_client.is_closed
-    assert app.state.insights_client.is_closed
     assert app.state.mcp_manager is None
 
 

@@ -53,7 +53,6 @@ Feature packages (routes + helpers + wire models):
 [cluster](../cluster/docs/ops-surfaces.md),
 [events](../events/docs/sse/sse.md),
 [alerts](../alerts/docs/alerts.md),
-[run_timeline](../../services/derived/insights/run_timeline/docs/run_timeline.md) (proxied),
 [inspect](../inspect/docs/inspect.md),
 [schedules](../schedules/docs/schedules.md),
 [mcp_server](../mcp_server/docs/mcp-endpoint/mcp-endpoint.md), `auth`, `lgtm`,

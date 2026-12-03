@@ -5,15 +5,7 @@ contract) is in [Inspector Panel](../inspector.md)
 and the reads behind them in
 [reads and refresh](../queries-and-refresh.md).
 
-**Open run timeline row.** The top entry is a link to `/insights/run/{agentId}`
-that renders only when `harness === "meiva"` (external harnesses store no
-LangGraph message checkpoints or understanding nodes, matching `ContextSection`).
-When visible, it wears the same row chrome as the Page section's rows — the rounded
-`bg-sidebar-accent/40` (`dark:bg-[#33322C]`) block with subtle border definition, a leading external-link icon that brightens on
-hover, `11.5px` monospace values in anti-glare `#f0ede7` on dark surfaces, and the hover highlight — so the panel's clickable rows and `Metric` cells read as one
-family. A cold failure gets the full error message (`InlineError`) in the body
-instead. Background refresh failures stay silent while cached snapshots are retained.
-**Activity** carries the cost, calls, tokens and cache-hit cells in its own node: [Activity section](../activity.md).
+**Activity** carries the cost, calls, tokens and cache-hit cells in its own node: [Activity section](../activity.md). A cold failure gets the full error message (`InlineError`) in the body; background refresh failures stay silent while cached snapshots are retained.
 
 **Context** is the selected agent's context-window occupancy: a wide gauge
 (`ContextMeter`, fixed at its comfortable `w-32` track width outside the
@@ -25,7 +17,7 @@ shared floating breakdown above it. It reads the timeline store's token slice,
 the values `useTokenUsage` keeps for the selected agent, so the panel never
 disagrees with the timeline about whose window it is showing. The section
 renders nothing before the first LLM call (all zeros). Context occupancy lives
-exclusively in the Inspector and on `/insights/run/{agentId}` — the composer
+exclusively in the Inspector — the composer
 carries no context meter (user ruling 2026-11-01).
 
 **Sub-Agents.** Active sub-agents from the Inspector snapshot link to their

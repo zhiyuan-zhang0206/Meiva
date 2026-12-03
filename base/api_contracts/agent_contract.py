@@ -185,7 +185,6 @@ class HarnessCapabilities:
     can_attach: bool
     can_restart_while_running: bool
     has_context_meter: bool
-    has_run_timeline: bool
 
 
 HARNESS_CAPABILITIES: dict[Harness, HarnessCapabilities] = {
@@ -195,7 +194,6 @@ HARNESS_CAPABILITIES: dict[Harness, HarnessCapabilities] = {
         can_attach=True,
         can_restart_while_running=True,
         has_context_meter=True,
-        has_run_timeline=True,
     ),
     Harness.CLAUDE_CODE: HarnessCapabilities(
         can_fork=True,
@@ -203,7 +201,6 @@ HARNESS_CAPABILITIES: dict[Harness, HarnessCapabilities] = {
         can_attach=False,
         can_restart_while_running=False,
         has_context_meter=False,
-        has_run_timeline=False,
     ),
     Harness.CODEX: HarnessCapabilities(
         can_fork=True,
@@ -211,7 +208,6 @@ HARNESS_CAPABILITIES: dict[Harness, HarnessCapabilities] = {
         can_attach=False,
         can_restart_while_running=False,
         has_context_meter=False,
-        has_run_timeline=False,
     ),
     Harness.ANTIGRAVITY: HarnessCapabilities(
         can_fork=False,
@@ -219,7 +215,6 @@ HARNESS_CAPABILITIES: dict[Harness, HarnessCapabilities] = {
         can_attach=False,
         can_restart_while_running=False,
         has_context_meter=False,
-        has_run_timeline=False,
     ),
 }
 if set(HARNESS_CAPABILITIES) != set(Harness):

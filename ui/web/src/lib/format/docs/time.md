@@ -28,7 +28,7 @@ cannot say which day it lands on (user 2026-10-29, on the Inspector's paused
 heartbeat, which then carried a relative span as its sub line).
 
 `formatClockText` owns the 12/24-hour choice for the viewer's local zone;
-`formatShort` and the run-timeline axis labels compose it. `formatUpcoming`
+`formatShort` composes it. `formatUpcoming`
 renders through `Intl` because it accepts an explicit zone, and takes the same
 `clockFormat`. Components read the clock format through `useTimeFormat` — a literal
 `hour12` at a call site is a bug. A missing key means the default, not an error:
@@ -76,7 +76,7 @@ emits a plain space, so asserting it through a rendered clock would pass with th
 normalization deleted.
 
 Consumers: timeline card stamps (`formatItemTime`), the Inspector's birth cell,
-question details, run-timeline detail panes and axis labels, sidebar absolute
+question details, sidebar absolute
 times, and alert hover titles. The Inspector's
 Liveness cells are the first `formatUpcoming` consumer; see
 [Inspector section details](../../../docs/frontend-components/inspector/section-details/section-details.md).

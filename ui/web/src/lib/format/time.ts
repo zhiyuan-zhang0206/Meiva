@@ -32,7 +32,7 @@ export interface ClockTextOptions {
 }
 
 // meiva:note
-// formatClockText renders the viewer-local wall clock and is the one place the 12/24-hour choice is made: `15:45` in 24-hour or `3:45 PM` in 12-hour, with optional seconds and milliseconds for the run-timeline axis.
+// formatClockText renders the viewer-local wall clock and is the one place the 12/24-hour choice is made: `15:45` in 24-hour or `3:45 PM` in 12-hour, with optional seconds and milliseconds.
 // meiva:link ui/web/src/lib/format/docs/time.md
 export function formatClockText(d: Date, opts: ClockTextOptions = {}): string {
   const { clockFormat = DEFAULT_CLOCK_FORMAT, seconds = false, milliseconds = false } = opts;
