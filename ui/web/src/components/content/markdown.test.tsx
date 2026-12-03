@@ -878,3 +878,58 @@ describe("Markdown image cursor-zoom-in and click-to-open lightbox", () => {
     expect(inlineView.container.querySelector("img, button, div, p")).toBeNull();
   });
 });
+
+describe("GFM tables with unescaped pipes in inline code and math", () => {
+  it("renders the exact #6942 h31818264.1 payload as an 8-column, 6-row table with 0 katex errors", async () => {
+    const content = [
+      "Gate 3 Phase A\uff08V9-Minimal \u4e3b\u5019\u9009\u5168\u90e8 3 \u4e2a\u7b49\u66dd\u5149\u7ec8\u6001\uff09\u7684**\u672c\u5730 `$0.00` RTX 4060 \u5b8c\u6574\u56db\u8f74\u8bc4\u4f30\u4e0e\u771f\u5b9e EOS \u6545\u4e8b\u914d\u5bf9\u8bca\u65ad\u5df2\u5168\u90e8\u5b8c\u6210**\uff0c\u7ed3\u679c\u5df2\u843d\u76d8\u81f3 [v9_arm1_paired_diag.json](file:///home/zzy/Othello/outputs/lm_transfer/evals/v9_minimal_gate3/v9_arm1_paired_diag.json) \u53ca\u4e09\u4efd `*_unified.json`\uff08Velda \u7d2f\u8ba1\u4ec5\u8017 **`$2.46`** \u4e14\u5df2\u5f52\u96f6 `No sessions found`\uff0c`sealed_test_forwards = 0`\uff0c`mask_leaks = 0`\uff0c`NullFP = 0/40`\uff09\u3002",
+      "",
+      "### \u6838\u5fc3\u56db\u8f74\u5bf9\u7167\uff08\u5168\u90e8 `15,258` \u6b65 / `998.0M` tok \u7b49\u66dd\u5149\uff09",
+      "| \u6a21\u578b | `blocks_2d` (`attn/mlp`) | `eval64` PPL | `L0` | `M1 |V*|` | `M2 zero` med `E_t` | `Eval2` `MeanF1 / fwF1 / ABC% / ExBool%` | Axis 4 (`pronoun / ioi / neg`) |",
+      "|---|---:|---:|---:|---:|---:|---|---|",
+      "| **Dense-WSD** | `100.0%` | `3.1044` | `874.9` | `14,149` | `4,058,181` | `0.1636 / 0.1723 / 0.68% / 0.00%` | **3/3** (`ioi` PASS) |",
+      "| **V8.1 `pol_0.00015`** | `41.77%` (`68/29`) | `3.6874` | `20.20` | `5,060` | `71,349` (`57×`) | `0.1230 / 0.5000 / 7.22% / 0.76%` | 2/3 (`ioi 0.301 / 84.8%`) |",
+      "| **V8.1 `pol_0.0004`** | `41.77%` (`68/29`) | `3.7201` | `18.32` | `4,833` | `67,322` (`60×`) | `0.1210 / 0.5298 / 7.44% / 0.77%` | 2/3 (`ioi 0.314 / 85.0%`) |",
+      "| **`v9_decay_d4177`** | **`43.77%`** (`92/20`) | **`3.6754`** | **`6.05`** | **`3,027`** | **`30,778`** (`132×`) | `0.1200 / 0.4339 / 8.20% / 1.77%` | 2/3 (`ioi 0.277 / 88.9%`) |",
+      "| **`v9_decay_d2800`** | **`30.00%`** (`69/10`) | `3.7510` | **`4.94`** | **`1,548`** | **`13,090`** (`310×`) | `0.1301 / 0.4447 / 9.41% / 2.58%` | 2/3 (`ioi 0.322 / 85.9%`) |",
+      "| **`v9_arm1_main`** | **`20.59%`** (`51/5.2`) | `3.8653` | **`4.02`** | **`712`** | **`7,414`** (**`547×`**) | `0.1419 / 0.4552 / 10.18% / 2.99%` | 2/3 (`ioi 0.383 / 82.4%`) |",
+    ].join("\n");
+
+    const { container } = renderMarkdown(<ChatMarkdown content={content} />);
+    await waitFor(() => expect(container.querySelector("table")).not.toBeNull(), { timeout: 5000 });
+    const table = container.querySelector("table")!;
+    const ths = table.querySelectorAll("thead th");
+    expect(ths).toHaveLength(8);
+    expect(ths[4].querySelector("code")?.textContent).toBe("M1 |V*|");
+    expect(table.querySelectorAll("tbody tr")).toHaveLength(6);
+    expect(container.querySelector(".katex-error")).toBeNull();
+    expect(container.textContent).toContain("$0.00");
+    expect(container.textContent).toContain("$2.46");
+  });
+
+  it("renders inline math pipes cleanly through KaTeX while keeping currency columns separate", async () => {
+    const content = [
+      "| Metric | Formula | Cost |",
+      "|---|---|---|",
+      "| Card | $|V^*|$ | $0.00 |",
+      "| Cond | $P(A | B)$ | $2.46 |",
+      "| Paren | \\(|x|\\) | $10 |",
+      "| Norm | $\\|x\\|$ | $20 |",
+    ].join("\n");
+
+    const { container } = renderMarkdown(<ChatMarkdown content={content} />);
+    await waitFor(() => expect(container.querySelectorAll(".katex")).toHaveLength(4), { timeout: 5000 });
+    expect(container.querySelector(".katex-error")).toBeNull();
+    const rows = container.querySelectorAll("tbody tr");
+    expect(rows).toHaveLength(4);
+    for (const row of rows) {
+      expect(row.querySelectorAll("td")).toHaveLength(3);
+    }
+    const annotations = [...container.querySelectorAll("annotation")].map((node) => node.textContent);
+    expect(annotations).toEqual(["|V^*|", "P(A | B)", "|x|", "\\|x\\|"]);
+    expect(rows[0].querySelectorAll("td")[2].textContent).toBe("$0.00");
+    expect(rows[1].querySelectorAll("td")[2].textContent).toBe("$2.46");
+    expect(rows[2].querySelectorAll("td")[2].textContent).toBe("$10");
+    expect(rows[3].querySelectorAll("td")[2].textContent).toBe("$20");
+  });
+});
