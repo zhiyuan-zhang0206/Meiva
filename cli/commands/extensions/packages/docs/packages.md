@@ -8,14 +8,6 @@ another home can materialize that content without seeing the original source.
 The [two-home test](two-home-chain.md) explains the
 shared-database proof and its concurrency and credential limitations.
 
-There is deliberately **no install form in the UI**. The Skills / Plugins / MCP
-sections of `/control` take a natural-language request; `POST
-/api/keyed/v1/packages/draft` spawns an `meiva-guide.packages.install` agent that owns the whole
-lifecycle — find candidates, confirm before installing code, install, verify
-with a test agent, judge, report. No install-by-URL field exists, because a
-user generally cannot tell a good package from a bad one, which is why an agent
-is in the loop.
-
 `parsers/` owns settings-free builders and handlers; `cli.parsers` composes
 them. `external_skills.py` delegates filesystem, ledger and recovery to
 `external_skill_host/`.

@@ -19,14 +19,11 @@
   "themeSystem": "System",
   "themeLight": "Light",
   "themeDark": "Dark",
-  "themeDescription": "Choose the interface color palette.",
   "replySuggestionsSummary": "Suggest replies when an agent finishes a turn.",
   "features": "Features",
   "reloadReadingRestore": "Restore reading position on reload",
   "reloadReadingRestoreDesc": "Remember each agent's visible message and scroll offset in this tab so reloading the page returns to where you left off. Turning this off only keeps positions while switching within the open page.",
   "timestamps": "Timestamps",
-  "skin": "Skin",
-  "defaultSkin": "Default (Meiva)",
   "clockFormat": "Clock format",
   "clockFormatDesc": "How clock times are written across the console: 24-hour (15:45) or 12-hour (3:45 PM). Default 24-hour",
   "clock24": "24-hour",
@@ -36,7 +33,5 @@
   "singleRealtimeConnectionDesc": "Carry the agent list and the open conversation over one stream instead of two. Off keeps one stream per channel, exactly as before; on frees connections for the page itself, which matters most on plain HTTP where a browser allows six per origin.",
   "sidebar": "Sidebar",
   "showHiddenAgents": "Show hidden agents",
-  "showHiddenAgentsDesc": "Include hidden agents in the sidebar.",
-  "pluginSkin": "{name} ({plugin})",
-  "pluginSkinLightOnly": "{name} ({plugin}) — no dark variant"
+  "showHiddenAgentsDesc": "Include hidden agents in the sidebar."
 }

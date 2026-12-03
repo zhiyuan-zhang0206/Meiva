@@ -12,8 +12,6 @@ const drafts = [
     submit: (api: Api, key?: string) => api.draftGuide("operate the cluster", key) },
   { name: "Schedule Maker", path: "/api/keyed/v1/schedules/draft", body: { nl: "run nightly" },
     submit: (api: Api, key?: string) => api.draftSchedule("run nightly", key) },
-  { name: "Package Installer", path: "/api/keyed/v1/packages/draft", body: { kind: "mcp", nl: "install tools" },
-    submit: (api: Api, key?: string) => api.draftPackage("mcp", "install tools", key) },
 ];
 
 let gateway: TestGateway;

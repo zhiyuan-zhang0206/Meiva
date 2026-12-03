@@ -5,7 +5,7 @@
   "source": "Source",
   "enabled": "Enabled",
   "toggle": "Toggle {name}",
-  "intro": "Manage the skills available to your agents. Describe a new skill to find and install it.",
+  "intro": "Manage the skills available to your agents.",
   "layerCore": "Core",
   "layerPlugin": "Plugin",
   "layerMachine": "Machine",

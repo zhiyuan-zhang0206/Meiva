@@ -59,7 +59,7 @@ unsupported explicit effort rather than translating it to another grade.
 Catalog grouping, rates, defaults, and Control visibility switches are owned by
 [Model Presentation](model-presentation.md).
 
-Guide, schedule, and package-draft creation toasts say "created" and
+Guide and schedule creation toasts say "created" and
 point to the conversation for progress; they do not claim that a turn started.
 The conversation does not render a host-admission or launch-availability strip.
 

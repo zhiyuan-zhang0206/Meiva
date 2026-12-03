@@ -96,10 +96,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "signal registration proven against real supervised daemons of agent host, agent ops and meiva-root: spans base, services.agent_runner.agent_host, services.agent_runner.agent_ops, services.supervision.meiva_root, no one of which may import all the others",
     ),
-    "tests/components/base/test_ui_contributions_contract.py": (
-        "contract",
-        "the themable token set equals ui/web/src/app/globals.css :root",
-    ),
     "tests/components/base/test_uvicorn_stdlib_intercept.py": (
         "integration",
         "stdlib logging of a real uvicorn server reaches the base handler through the gateway and the memory-search service: spans base, gateway, services.derived.memory_search, no one of which may import all the others",

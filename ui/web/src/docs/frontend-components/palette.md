@@ -1,8 +1,6 @@
 # Colour tokens and the dark palette
 
-`ui/web/src/app/globals.css` owns both blocks; the themable properties are declared
-in `base/packages/plugins/surface/ui_contributions.py:THEME_TOKENS`, a test keeps
-the two lists equal, and a skin (plugin theme pack) may repaint any of them.
+`ui/web/src/app/globals.css` owns both light (`:root`) and dark (`.dark`) colour token blocks.
 
 ## The light block: Crisp Daylight
 

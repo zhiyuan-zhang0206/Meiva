@@ -1,19 +1,18 @@
 # Guarded Draft Agent Creation
 
-`POST /api/keyed/v1/guide/draft`, `/api/keyed/v1/schedules/draft` and
-`/api/keyed/v1/packages/draft` require a valid caller `Idempotency-Key`, exact
+`POST /api/keyed/v1/guide/draft` and `/api/keyed/v1/schedules/draft` require a valid caller `Idempotency-Key`, exact
 `Idempotency-Scope: principal-v1` and a verified principal on every request,
 including replay. Their identities include the principal, POST and exact
 versioned path. Missing or invalid admission has no birth or launch effects.
 The browser makes one fetch per submission and never retries automatically.
-The browser's Guide, Schedule Maker and Package Installer entries use these
+The browser's Guide and Schedule Maker entries use these
 paths. Each submission gets one operation key; transport helpers also accept
 an explicit caller key for same-intent replay. They require a 200 receipt with
 a positive agent ID and make one fetch.
 The entry mutations explicitly disable automatic retries and ignore Enter
 while a submission is pending. SDK and MCP draft consumers remain unchanged.
 
-The semantic input is the parsed draft DTO: `nl` and, for packages, `kind`.
+The semantic input is the parsed draft DTO (`nl`).
 The digest excludes the derived server prompt, label, machine and defaults.
 One key with changed semantic input returns 409; a new key represents a new
 creation. The existing DTO parsing rules remain intact. The handler renders a

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithBrowser } from "@/test-support/render";
-import { resetTransport, transport } from "@/test-support/fake-api";
+import { resetTransport } from "@/test-support/fake-api";
 import { fakeBrowser } from "@/lib/browser/testing";
 import { useStore } from "@/lib/state/store";
 import { ControlRedirectView } from "./page";
@@ -84,7 +84,6 @@ function renderModal({
 
 beforeEach(() => {
   resetTransport();
-  transport.getUiContributions.mockResolvedValue({ themes: [], nav: [] });
   useStore.setState({
     settingsModal: { open: false, anchor: "config", scheduleId: null },
   });

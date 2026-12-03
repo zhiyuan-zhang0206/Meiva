@@ -5817,74 +5817,6 @@
         }
       }
     },
-    "/api/keyed/v1/packages/draft": {
-      "post": {
-        "summary": "Guarded Draft Package",
-        "description": "Spawn an meiva-package-installer agent for a natural-language install request\nand return its id so the UI can open the conversation. Replays one raw draft\nintent and its original birth; 422 on an unknown kind.",
-        "operationId": "guarded_draft_package_api_keyed_v1_packages_draft_post",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128,
-              "title": "Idempotency-Key"
-            }
-          },
-          {
-            "name": "Idempotency-Scope",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Idempotency-Scope"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PackageDraftRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PackageDraftResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/metrics/agents": {
       "get": {
         "summary": "Get Metrics Agents",
@@ -6961,95 +6893,10 @@
         }
       }
     },
-    "/api/plugin-ui/{plugin}": {
-      "get": {
-        "summary": "Plugin Ui Root",
-        "description": "Trailing-slash canonicalization, so a page's relative asset links\nresolve against the mount rather than one level above it.",
-        "operationId": "plugin_ui_root_api_plugin_ui__plugin__get",
-        "parameters": [
-          {
-            "name": "plugin",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Plugin"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/plugin-ui/{plugin}/{rest}": {
-      "get": {
-        "summary": "Plugin Ui Get",
-        "description": "Serve one file from an enabled plugin's `ui/` directory.\n\nA directory reached without a trailing slash redirects to the slash form\nbefore its index is served: the browser resolves a page's relative asset\nlinks against the URL it was loaded from, so `…/board` would send\n`app.js` to `…/app.js` — one level above where the plugin put it.",
-        "operationId": "plugin_ui_get_api_plugin_ui__plugin___rest__get",
-        "parameters": [
-          {
-            "name": "plugin",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Plugin"
-            }
-          },
-          {
-            "name": "rest",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Rest"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/ui/contributions": {
       "get": {
         "summary": "Get Ui Contributions",
-        "description": "Every console contribution the cluster's enabled plugins declare.",
+        "description": "Status-panel card declarations from the cluster's enabled plugins.",
         "operationId": "get_ui_contributions_api_ui_contributions_get",
         "responses": {
           "200": {
@@ -13454,44 +13301,6 @@
         ],
         "title": "OpenQuestion"
       },
-      "PackageDraftRequest": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "skill",
-              "plugin",
-              "mcp"
-            ],
-            "title": "Kind",
-            "description": "Which package surface the request came from."
-          },
-          "nl": {
-            "type": "string",
-            "title": "Nl",
-            "description": "Natural-language description of the capability wanted."
-          }
-        },
-        "type": "object",
-        "required": [
-          "kind",
-          "nl"
-        ],
-        "title": "PackageDraftRequest"
-      },
-      "PackageDraftResponse": {
-        "properties": {
-          "agent_id": {
-            "type": "integer",
-            "title": "Agent Id"
-          }
-        },
-        "type": "object",
-        "required": [
-          "agent_id"
-        ],
-        "title": "PackageDraftResponse"
-      },
       "PendingInbound": {
         "properties": {
           "id": {
@@ -18444,20 +18253,6 @@
       },
       "UiContributionsResponse": {
         "properties": {
-          "themes": {
-            "items": {
-              "$ref": "#/components/schemas/UiThemeContribution"
-            },
-            "type": "array",
-            "title": "Themes"
-          },
-          "nav": {
-            "items": {
-              "$ref": "#/components/schemas/UiNavContribution"
-            },
-            "type": "array",
-            "title": "Nav"
-          },
           "stats": {
             "items": {
               "$ref": "#/components/schemas/UiStatContribution"
@@ -18468,46 +18263,10 @@
         },
         "type": "object",
         "required": [
-          "themes",
-          "nav",
           "stats"
         ],
         "title": "UiContributionsResponse",
-        "description": "Every console contribution the cluster's enabled plugins declare."
-      },
-      "UiNavContribution": {
-        "properties": {
-          "plugin": {
-            "type": "string",
-            "title": "Plugin"
-          },
-          "location": {
-            "type": "string",
-            "title": "Location"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label"
-          },
-          "icon": {
-            "type": "string",
-            "title": "Icon"
-          },
-          "page": {
-            "type": "string",
-            "title": "Page"
-          }
-        },
-        "type": "object",
-        "required": [
-          "plugin",
-          "location",
-          "label",
-          "icon",
-          "page"
-        ],
-        "title": "UiNavContribution",
-        "description": "One nav entry opening a plugin-served page.\n\n`page` is a path under the plugin's own mount (`/api/plugin-ui/<plugin>/`),\n`icon` a lucide icon name from the closed set the console imports, and\n`location` names which of the console's nav surfaces carries the entry —\nall three validated at manifest load."
+        "description": "Status-panel cards the cluster's enabled plugins declare."
       },
       "UiStatContribution": {
         "properties": {
@@ -18532,47 +18291,6 @@
         ],
         "title": "UiStatContribution",
         "description": "One status-panel card a plugin declares.\n\nDeclaration only: the card's existence and label. Its value is runtime\ndata keyed by `(plugin, id)` in `plugin_stats` (written by the plugin's own\nrefresh code, read through `GET /api/stats/dashboard`), and the panel joins\nthe two halves on `(plugin, id)`. A declared card with no value row is an\nexplicit empty state — a card can exist on a machine whose credentials do\nnot, which is the case this split exists to serve."
-      },
-      "UiThemeContribution": {
-        "properties": {
-          "plugin": {
-            "type": "string",
-            "title": "Plugin"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "tokens": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object",
-            "title": "Tokens"
-          },
-          "dark_tokens": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dark Tokens"
-          }
-        },
-        "type": "object",
-        "required": [
-          "plugin",
-          "name",
-          "tokens"
-        ],
-        "title": "UiThemeContribution",
-        "description": "One named token pack a plugin offers the theme picker.\n\n`tokens` is a partial map of the console's own `:root` custom properties to\ncolor literals — validated at manifest load, so the console applies the\nvalues as given. Unset tokens keep the console default, which is why a pack\nthat names three colors is a legitimate skin rather than a broken one.\n\n`dark_tokens` is the pack's dark-mode half, and `null` is a MEANINGFUL\nvalue rather than a missing one: it declares that the pack deliberately\npins both modes to `tokens`. That distinction has to survive onto the wire\nbecause it is what the picker tells the user — a pack applied over both\npalettes silently disables the light/dark toggle for every color it sets,\nand a skin and a mode that fight is the failure this field exists to make\nvisible. With it set, `tokens` is the light half and the two stay\northogonal."
       },
       "UnitIdentity": {
         "properties": {

@@ -9,12 +9,10 @@
 # unlike the cross-machine plugin/MCP inventory this is not a `?machine=` matrix.
 #
 # The contribution aggregate is the wire form of what the cluster's enabled
-# plugins declare under `contributions.ui` (`base/packages/plugins/surface/ui_contributions.py`).
-# Every entry is name-attributed: the console labels provenance, and an operator
-# tracing a surface back to the plugin that put it there reads one field. Themes,
-# nav entries, and status-panel cards today — the slice that carries
-# agent-inspect sections adds its own array beside these (additive, so an
-# alternative frontend built against today's spec keeps working).
+# plugins declare under `contributions.ui` (`stats` / `statsFace`, validated by
+# `base/packages/plugins/surface/ui_contributions.py`). Every entry is
+# name-attributed so an operator tracing a status card back to its plugin reads
+# one field.
 #
 # FastAPI registers these unchanged, so the OpenAPI codegen is byte-identical to
 # the wire before.
@@ -144,46 +142,6 @@ class SkillEnableUpdate(BaseModel):
     enabled: bool
 
 
-class UiThemeContribution(BaseModel):
-    """One named token pack a plugin offers the theme picker.
-
-    `tokens` is a partial map of the console's own `:root` custom properties to
-    color literals — validated at manifest load, so the console applies the
-    values as given. Unset tokens keep the console default, which is why a pack
-    that names three colors is a legitimate skin rather than a broken one.
-
-    `dark_tokens` is the pack's dark-mode half, and `null` is a MEANINGFUL
-    value rather than a missing one: it declares that the pack deliberately
-    pins both modes to `tokens`. That distinction has to survive onto the wire
-    because it is what the picker tells the user — a pack applied over both
-    palettes silently disables the light/dark toggle for every color it sets,
-    and a skin and a mode that fight is the failure this field exists to make
-    visible. With it set, `tokens` is the light half and the two stay
-    orthogonal.
-    """
-
-    plugin: str
-    name: str
-    tokens: dict[str, str]
-    dark_tokens: dict[str, str] | None = None
-
-
-class UiNavContribution(BaseModel):
-    """One nav entry opening a plugin-served page.
-
-    `page` is a path under the plugin's own mount (`/api/plugin-ui/<plugin>/`),
-    `icon` a lucide icon name from the closed set the console imports, and
-    `location` names which of the console's nav surfaces carries the entry —
-    all three validated at manifest load.
-    """
-
-    plugin: str
-    location: str
-    label: str
-    icon: str
-    page: str
-
-
 # meiva:note
 # One status-panel card a plugin declares.
 # Declaration only: the card's existence and label. Its value is runtime
@@ -214,8 +172,6 @@ class UiStatContribution(BaseModel):
 
 
 class UiContributionsResponse(BaseModel):
-    """Every console contribution the cluster's enabled plugins declare."""
+    """Status-panel cards the cluster's enabled plugins declare."""
 
-    themes: list[UiThemeContribution]
-    nav: list[UiNavContribution]
     stats: list[UiStatContribution]

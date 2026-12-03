@@ -318,14 +318,11 @@ export type ClusterPanel = Schemas["ClusterPanel"];
 export type ClusterStatus = Schemas["ClusterStatus"];
 export type SystemStatus = Schemas["SystemStatus"];
 
-// --- Plugin console contributions (GET /api/ui/contributions) ---
+// --- Plugin status card contributions (GET /api/ui/contributions) ---
 //
-// What the cluster's enabled plugins declare under `contributions.ui` in their
-// meiva-plugin.json. Declarations are data the console's own components render —
-// no plugin JavaScript ever enters this bundle.
+// What the cluster's enabled plugins declare under `contributions.ui`
+// (`stats` / `statsFace`) in their meiva-plugin.json.
 
-export type UiThemeContribution = Schemas["UiThemeContribution"];
-export type UiNavContribution = Schemas["UiNavContribution"];
 export type UiStatContribution = Schemas["UiStatContribution"];
 export type UiContributionsResponse = Schemas["UiContributionsResponse"];
 
@@ -350,14 +347,6 @@ export type ScheduleDraftResponse = Schemas["ScheduleDraftResponse"];
 
 // --- Meiva Guide (natural-language ops assistant; POST /api/keyed/v1/guide/draft) ---
 export type GuideDraftResponse = Schemas["GuideDraftResponse"];
-
-// --- Package install (POST /api/keyed/v1/packages/draft) ---
-//
-// Every skill / plugin / MCP install starts as a natural-language request that
-// spawns an installer agent — there is no URL form, because the user is not
-// expected to know which package is any good.
-export type PackageKind = Schemas["PackageDraftRequest"]["kind"];
-export type PackageDraftResponse = Schemas["PackageDraftResponse"];
 
 // --- Composer commands (registered prompt templates) ---
 

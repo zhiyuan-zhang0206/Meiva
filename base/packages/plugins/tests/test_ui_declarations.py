@@ -44,9 +44,9 @@ def _enable(home: Path, **enabled: bool) -> None:
 def test_the_declared_cards_are_those_of_enabled_plugins_only(unit_home: Path) -> None:
     _plugin(unit_home, "usage", {"stats": [{"id": "quota", "label": "Quota"}]})
     _plugin(unit_home, "retired", {"stats": [{"id": "old", "label": "Old"}]})
-    _plugin(unit_home, "skins", {"themes": []})
+    _plugin(unit_home, "empty_ui", {})
     _plugin(unit_home, "plain", None)
-    _enable(unit_home, usage=True, retired=False, skins=True, plain=True)
+    _enable(unit_home, usage=True, retired=False, empty_ui=True, plain=True)
 
     assert declared_stat_cards(home=unit_home) == {("usage", "quota")}
 

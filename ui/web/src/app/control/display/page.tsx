@@ -32,7 +32,6 @@ import {
   TIMELINE_WIDTH_PX_MIN,
   TIMELINE_WIDTH_PX_STEP,
 } from "@/lib/timeline/timeline-width";
-import { themePackId, useThemePacks } from "@/lib/plugins/use-theme-packs";
 import { normalizeThemeMode } from "@/lib/layout/theme-runtime";
 import { readStoredSetting, useDebouncedSetting, useUserSettings } from "@/lib/state/use-user-settings";
 import { FLEX } from "@/lib/layout/layout";
@@ -55,10 +54,6 @@ export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general"
   // so the slider is disabled here rather than promising an effect it won't
   // have. Same 768px boundary the layout itself uses.
   const { isNarrow } = useBreakpoint();
-
-  // Skins contributed by the cluster's enabled plugins. Must be called
-  // unconditionally (before any early return) — React hook rules.
-  const { packs: themePacks } = useThemePacks();
 
   // Fetch models for the model picker visibility section.
   // Must be called unconditionally (before any early return) — React hook rules.
@@ -133,22 +128,6 @@ export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general"
             value={normalizeThemeMode(settings["display.theme"])}
             onChange={(v) => setSetting("display.theme", normalizeThemeMode(v))}
           />
-          {themePacks.length > 0 && (
-            <RadioRow
-              icon={Palette}
-              label={t("skin")}
-              description={t("themeDescription")}
-              options={[
-                { value: "", label: t("defaultSkin") },
-                ...themePacks.map((p) => ({
-                  value: themePackId(p),
-                  label: t(p.dark_tokens ? "pluginSkin" : "pluginSkinLightOnly", { name: p.name, plugin: p.plugin }),
-                })),
-              ]}
-              value={readStoredSetting(settings["display.theme_pack"], "")}
-              onChange={(v) => setSetting("display.theme_pack", v === "" ? null : v)}
-            />
-          )}
         </SettingsSection>
       )}
 
