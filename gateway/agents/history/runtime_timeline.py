@@ -67,6 +67,7 @@ class TimelinePage(BaseModel):
     quote_eligible: list[Seq]
     items: list[RuntimeEventV2]
     active_drafts: list[ActiveDraftBlock] = Field(default_factory=list)
+    delivery_mode: UserDeliveryMode = UserDeliveryMode.PREFIX
 
 
 def _chunks(rows: list[reader.EventRow]) -> list[list[reader.EventRow]]:
@@ -262,7 +263,7 @@ def _snapshot(
             )
         )
         return (
-            _window(conn, agent_id, stream, selector, first, last, rows, reset=reset),
+            _window(conn, agent_id, stream, selector, first, last, rows, mode=mode, reset=reset),
             rows,
             reader.record_bindings(conn, rows),
             mode,
@@ -278,6 +279,7 @@ def _window(
     last: int,
     rows: list[reader.EventRow],
     *,
+    mode: UserDeliveryMode,
     reset: bool,
 ) -> TimelinePage:
     floor, head = stream.retention_floor, stream.last_seq
@@ -307,6 +309,7 @@ def _window(
         reset_window=reset,
         quote_eligible=[str(row.seq) for row in rows if row.quote_eligible],
         items=[],
+        delivery_mode=mode,
     )
 
 

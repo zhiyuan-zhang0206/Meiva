@@ -3889,6 +3889,7 @@ export interface components {
             quote_eligible: string[];
             items: components["schemas"]["RuntimeEventV2"][];
             active_drafts?: components["schemas"]["ActiveDraftBlock"][];
+            delivery_mode: components["schemas"]["UserDeliveryMode"];
         };
         TimelineResponse: {
             items: components["schemas"]["TimelineItem"][];

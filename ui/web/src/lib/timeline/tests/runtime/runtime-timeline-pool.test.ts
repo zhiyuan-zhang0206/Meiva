@@ -44,6 +44,7 @@ function makeV2Page(
     older_before_seq: null,
     reset_window: false,
     quote_eligible: [],
+    delivery_mode: "prefix",
     items: [
       {
         schema_version: 2,

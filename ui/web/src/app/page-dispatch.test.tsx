@@ -1143,6 +1143,7 @@ describe("warm V2 agent switches without flash", () => {
       older_before_seq: null,
       reset_window: false,
       quote_eligible: [],
+      delivery_mode: "prefix",
       items: entries.map((entry) => ({
         schema_version: 2,
         agent_id: agentId,

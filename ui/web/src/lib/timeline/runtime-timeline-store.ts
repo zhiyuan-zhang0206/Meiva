@@ -7,7 +7,7 @@ import type {
   TimelineDraftEvent,
   TimelineDraftKind,
 } from "../contracts/types";
-import { standingHeadNoteIds } from "../fold";
+import { resolveStreamingChat, standingHeadNoteIds } from "../fold";
 import type { BufferedTimelineRow, CompactTransitionBuffer } from "../layout/compact-transition";
 import { applyLiveCompactEvent, retireLiveCompact, type LiveCompact } from "./timeline-store-events";
 
@@ -41,6 +41,7 @@ function captureRuntimeCompactTransition(
 
 type Event = RuntimeTimelinePage["items"][number];
 type ItemKind = BackendTimelineItem["kind"];
+type DeliveryMode = RuntimeTimelinePage["delivery_mode"];
 
 const itemKind: Partial<Record<Event["kind"], ItemKind>> = {
   input: "inbound_chat",
@@ -106,7 +107,11 @@ function draftKey(blockId: string | null, kind: TimelineDraftKind): string {
   return `${blockId ?? "turn"}:${kind}`;
 }
 
-function draftItem(turn: string | null, draft: DraftBlock): BackendTimelineItem | null {
+function draftItem(
+  turn: string | null,
+  draft: DraftBlock,
+  deliveryMode: DeliveryMode,
+): BackendTimelineItem | null {
   if (draft.text === null) return null;
   const baseId = `live.runtime.${turn}.${draft.blockId ?? "turn"}`;
   switch (draft.kind) {
@@ -122,19 +127,27 @@ function draftItem(turn: string | null, draft: DraftBlock): BackendTimelineItem 
         partial: true,
         show_timestamp: false,
       };
-    case "reply":
+    case "reply": {
       if (!draft.text) return null;
+      const resolved = resolveStreamingChat(
+        draft.text,
+        false,
+        deliveryMode === "prefix",
+        deliveryMode,
+      );
+      if (!resolved.payload) return null;
       return {
         item_id: baseId,
         kind: "agent_chat",
-        user_facing: false,
-        payload: draft.text,
+        user_facing: resolved.user_facing,
+        payload: resolved.payload,
         created_at: null,
         source: null,
         inbound_id: null,
         partial: !draft.done,
         show_timestamp: false,
       };
+    }
     case "reasoning":
       if (!draft.text) return null;
       return {
@@ -233,6 +246,7 @@ export class RuntimeTimelineStore {
   private sequence = "0";
   private context: string | null = null;
   private older: string | null = null;
+  private deliveryMode: DeliveryMode = "prefix";
   private readonly listeners = new Set<() => void>();
 
   constructor(readonly agentId: number) {}
@@ -514,6 +528,7 @@ export class RuntimeTimelineStore {
     this.context = page.active_context_id;
     this.epoch = page.active_epoch;
     this.turn = page.active_turn_id;
+    this.deliveryMode = page.delivery_mode;
     this.sequence = page.scanned_through;
     this.observeHead(page.head_seq);
     this.applyFence(page);
@@ -677,7 +692,7 @@ export class RuntimeTimelineStore {
       this.rendered = merged;
     }
     for (const draft of this.drafts.values()) {
-      const item = draftItem(this.turn, draft);
+      const item = draftItem(this.turn, draft, this.deliveryMode);
       if (item !== null) this.rendered.push(item);
     }
     const last = this.rendered.at(-1);
