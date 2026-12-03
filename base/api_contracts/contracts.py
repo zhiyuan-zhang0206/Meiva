@@ -357,24 +357,6 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
     ("POST", "/api/agents/{agent_id}/reply-suggestion"): RouteContract(
         note="read-only draft: a decision gate and a chat model call, writing only llm_usage; completed results are cached per agent message",
     ),
-    ("GET", "/api/agents/{agent_id}/run-timeline"): RouteContract(
-        note="read-only: the understanding tree and the layer-0 message units in a window",
-    ),
-    ("GET", "/api/agents/{agent_id}/run-timeline/context"): RouteContract(
-        note="read-only context breakdown of the LLM request at (or after) a message index — recomputed from the checkpoint, no state change",
-    ),
-    ("GET", "/api/agents/{agent_id}/run-timeline/messages"): RouteContract(
-        note="read-only raw messages of a stitched-index range — long parts clip with text_truncated; full=true returns the whole body",
-    ),
-    ("GET", "/api/insights/run-timeline/links"): RouteContract(
-        note="read-only: agent-to-agent audit events (chat messages, spawn, fork, terminate, restart, resurrect) with an end among the asked agents",
-    ),
-    ("GET", "/api/insights/run-timeline/link-content"): RouteContract(
-        note="read-only: the full text of one chat message or notice behind a selected arrow",
-    ),
-    ("GET", "/api/insights/{rest:path}"): RouteContract(
-        note="read-only: proxied untouched to the insights service, which builds every insights read from the record",
-    ),
     ("GET", "/api/ui/contributions"): RouteContract(),
     ("GET", "/api/agents/{agent_id}/uploads/{filename}"): RouteContract(),
     ("GET", "/api/agents/{agent_id}/uploads/{batch_id}/{ordinal}"): RouteContract(

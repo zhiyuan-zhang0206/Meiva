@@ -276,17 +276,6 @@ def build_services(
             capabilities=GATEWAY,
             requires_db=True,
         ),
-        ServiceSpec(
-            session="insights",
-            cmd=".venv/bin/python -m services.derived.insights.daemon",
-            capabilities=GATEWAY,
-            requires_db=True,
-            # meiva:note
-            # Insights serves its gateway caller over a Unix socket, so readiness has no
-            # TCP port slot and uses the service protocol identity.
-            identity_probe=partial(probe_protocol_service, "insights"),
-            healthcheck_module="services.supervision.healthchecks.insights",
-        ),
         # meiva:note
         # The memory indexer connects to its selected backend at cold start. Declare
         # memory-search first so storage is ready before plugin-contributed indexing.

@@ -6,7 +6,7 @@ import type { HarnessCapabilities, WireAgentCard, WireAgentRow } from "./types";
 
 const nativeCapabilities: HarnessCapabilities = {
   can_fork: true, can_compact: true, can_attach: true,
-  can_restart_while_running: true, has_context_meter: true, has_run_timeline: true,
+  can_restart_while_running: true, has_context_meter: true,
 };
 
 const availability: NonNullable<WireAgentRow["availability"]> = {

@@ -30,7 +30,6 @@ const SETITEM_ALLOWLIST = new Set<string>([
 // useDefaultLayout (a per-viewport ratio persisted by the library itself).
 const AUTOSAVE_ALLOWLIST = new Set<string>([
   "components/shell/home-layout.tsx", // home Agent Tree + Inspector panel split ratios (task #2556)
-  "components/run-timeline/run-timeline-workspace.tsx", // meiva.run-timeline.split (run-timeline details panel width)
 ]);
 
 // The complete set of meiva-namespaced storage keys allowed in source.
@@ -38,7 +37,6 @@ const ALLOWED_KEYS = new Set<string>([
   "meiva.active.agent_id",
   "meiva.home.contextPanelOpen",
   "meiva.memory.graph.split",
-  "meiva.run-timeline.split",
   "meiva.home.columns.context",
   "meiva.home.columns.mobile",
   "meiva.home.context.desktop",

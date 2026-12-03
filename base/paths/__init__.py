@@ -349,21 +349,6 @@ def remote_hosts_path(home: Path) -> Path:
     return home / "remote_hosts.toml"
 
 
-def insights_socket(home: Path) -> Path:
-    """Unix socket the insights service answers on (`<home>/run/insights.sock`).
-
-    The service has no authentication of its own: the gateway authenticates the caller and
-    proxies to it, and a socket in the home's run directory (mode 0600, bound by the service)
-    is reachable by the home's owner only. The service binds here and the gateway dials here.
-    """
-    return run_dir(home) / "insights.sock"
-
-
-def insights_pidfile(home: Path) -> Path:
-    """Pidfile of the insights service (`<home>/run/insights.pid`)."""
-    return run_dir(home) / "insights.pid"
-
-
 def mcp_daemon_shared_socket(home: Path) -> str:
     """Filesystem path of the per-machine shared MCP daemon socket — one
     socket under `<home>/run` serving every agent on the machine (the daemon

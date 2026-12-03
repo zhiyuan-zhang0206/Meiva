@@ -141,11 +141,11 @@ describe("bounded reads", () => {
     expect(rig.sent[0].init.signal?.aborted).toBe(true);
   });
 
-  it("uses the same 35 second budget for the initial range", async () => {
+  it("uses a 35 second budget for timed reads", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     answer = { kind: "hang" };
     const rig = rigWith(steppedClock(1));
-    const failure = rig.api.getRunTimeline(6111, { recentHours: 24, maxUnits: 5000 }).catch((error: unknown) => error);
+    const failure = rig.api.getAgentInspectStatistics(6111).catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(34_999);
     expect(vi.getTimerCount()).toBe(1);
     await vi.advanceTimersByTimeAsync(1);
@@ -156,7 +156,7 @@ describe("bounded reads", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     answer = phase === "fetch" ? { kind: "hang" } : { kind: "headers-then-hang" };
     const rig = rigWith(steppedClock(1));
-    const failure = rig.api.getRunTimeline(6111).catch((error: unknown) => error);
+    const failure = rig.api.getAgentInspectStatistics(6111).catch((error: unknown) => error);
     await vi.waitFor(() => expect(gateway.requests).toHaveLength(1));
     if (phase === "body") await vi.waitFor(() => expect(rig.responses).toHaveLength(1));
     await vi.advanceTimersByTimeAsync(35_000);
@@ -173,7 +173,7 @@ describe("bounded reads", () => {
     answer = { kind: "hang" };
     const rig = rigWith(steppedClock(1));
     const caller = new AbortController();
-    const result = rig.api.getRunTimeline(6111, { signal: caller.signal }).catch((error: unknown) => error);
+    const result = rig.api.getAgentInspectStatistics(6111, null, caller.signal).catch((error: unknown) => error);
     caller.abort();
     expect(await result).toMatchObject({ name: "AbortError" });
     expect(rig.sent[0].init.signal?.aborted).toBe(true);
@@ -185,7 +185,7 @@ describe("bounded reads", () => {
     answer = { kind: "headers-then-hang" };
     const rig = rigWith(steppedClock(1));
     const caller = new AbortController();
-    const result = rig.api.getRunTimeline(6111, { signal: caller.signal }).catch((error: unknown) => error);
+    const result = rig.api.getAgentInspectStatistics(6111, null, caller.signal).catch((error: unknown) => error);
     await vi.waitFor(() => expect(rig.responses).toHaveLength(1));
     caller.abort();
     expect(await result).toMatchObject({ name: "AbortError" });
@@ -197,7 +197,7 @@ describe("bounded reads", () => {
     const rig = rigWith(steppedClock(1));
     const caller = new AbortController();
     caller.abort();
-    const result = await rig.api.getRunTimeline(6111, { signal: caller.signal }).catch((error: unknown) => error);
+    const result = await rig.api.getAgentInspectStatistics(6111, null, caller.signal).catch((error: unknown) => error);
     expect(result).toMatchObject({ name: "AbortError" });
     expect(rig.sent[0].init.signal?.aborted).toBe(true);
   });

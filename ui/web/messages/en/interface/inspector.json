@@ -54,7 +54,6 @@
   "metricStatus": "Status",
   "windowedUnavailable": "Windowed inspector data unavailable",
   "retryWindowed": "Retry windowed data",
-  "openRunTimeline": "Open run timeline",
   "sectionContext": "Context",
   "metricContextUsed": "Used",
   "metricContextLimits": "Soft / Hard limit"

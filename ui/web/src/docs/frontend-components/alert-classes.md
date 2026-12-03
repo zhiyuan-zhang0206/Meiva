@@ -17,7 +17,6 @@ diagnostics view: error classes are read in Grafana / Loki.
   (`/grafana/alerting/groups`, through the gateway proxy) in a new tab. The link filters
   for active instances with `severity=~"critical|error"` and groups them by alert name
   and machine so the group header shows the resolved host label when present.
-  `/insights#ops` carries the same link next to the ops dashboard link, and the old
-  `/insights/alerts` URL redirects there. The collapsed-rail bubble is only a marker on the
+  Settings → Status carries the same link next to the ops dashboard link. The collapsed-rail bubble is only a marker on the
   restore button and is not a link.
 - **Freshness**: the count is at most 30s old; there is no alert SSE stream.

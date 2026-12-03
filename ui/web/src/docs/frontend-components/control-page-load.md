@@ -6,9 +6,9 @@ The modal mounts only while open and mounts only the selected category:
 
 - **Preferences**: `General` (communication style, default model, everyday sidebar/composer/appearance preferences).
 - **Manage**: `Schedules`, `Skills`, `Plugins`, `MCP`.
-- **System**: `Status` (merged from `/insights` — compact `Machines` table, exception-only service health warnings, and lightweight Grafana Metrics & Alerts links), `Advanced` (Agent settings, Resources & services, Interface details), `Guide`, and `App` (desktop bridge only).
+- **System**: `Status` (compact `Machines` table, exception-only service health warnings, and lightweight Grafana Metrics & Alerts links), `Advanced` (Agent settings, Resources & services, Interface details), `Guide`, and `App` (desktop bridge only).
 
-Legacy `/control` (including `#hash` and `?schedule=<id>`) and `/insights` (including `/insights/ops` and `/insights/alerts`) routes redirect smoothly to `/` with the Settings modal open to the matching category; `/insights/run/[agents]` remains a standalone direct-URL replay route whose back link returns to `/`. Deep links from the Inspector's `SchedulesSection` and the sidebar empty-state hidden-agents notice open the Settings modal directly to the target category/schedule with zero route bounce.
+Legacy `/control` (including `#hash` and `?schedule=<id>`) routes redirect smoothly to `/` with the Settings modal open to the matching category. Deep links from the Inspector's `SchedulesSection` and the sidebar empty-state hidden-agents notice open the Settings modal directly to the target category/schedule with zero route bounce.
 
 APIs start only when their category mounts. Unmounting the modal or switching away from `Status` stops its 15s `/api/status` polling immediately while query caching supports revisits.
 

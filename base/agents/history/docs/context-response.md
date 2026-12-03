@@ -1,7 +1,7 @@
 # Agent context response
 
 `context_response.py` owns the shared response schema and context budget
-projection used by the gateway and run insights. Its callers supply a model
+projection used by the gateway. Its callers supply a model
 catalog and a required `default_model` value; the module holds no configuration
 owner. Model lookup reads the agent's overlay first and uses the value only
 when the overlay has no model. Each caller reads the current default once per

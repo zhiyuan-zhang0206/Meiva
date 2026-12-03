@@ -11,7 +11,7 @@ import { useState } from "react";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 import { ContextButton, type ContextButtonProps } from "./context-breakdown";
-import { ContextBreakdownCard } from "./context-breakdown-body";
+import { ContextBreakdownBody } from "./context-breakdown-body";
 import { ContextMeter } from "./context-meter";
 import { renderWithApi as render } from "@/test-support/render";
 import { resetTransport, transport } from "@/test-support/fake-api";
@@ -25,7 +25,6 @@ function apiError(status: number, message: string): Error {
 }
 
 const getContextBreakdown = transport.getContextBreakdown;
-const getRunTimelineContext = transport.getRunTimelineContext;
 
 afterEach(() => {
   cleanup();
@@ -159,7 +158,7 @@ function wrap(ui: React.ReactElement) {
   return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
 
-describe("ContextBreakdownCard (P4-3)", () => {
+describe("ContextBreakdownBody", () => {
   it("thresholds in the panel come from the fetched response, not the live meter props", async () => {
     getContextBreakdown.mockResolvedValue({
       ...breakdown,
@@ -180,9 +179,7 @@ describe("ContextBreakdownCard (P4-3)", () => {
 
   it("renders the breakdown inline on mount — no trigger, no popover", async () => {
     getContextBreakdown.mockResolvedValue(breakdown);
-    wrap(<ContextBreakdownCard agentId={7} />);
-    const card = await screen.findByTestId("context-breakdown-card");
-    expect(card.querySelector("h2")?.textContent).toBe("Context breakdown");
+    wrap(<ContextBreakdownBody agentId={7} />);
     expect(getContextBreakdown).toHaveBeenCalledWith(7);
     expect(screen.queryByTestId("context-meter-button")).toBeNull();
     expect(screen.queryByTestId("context-breakdown-panel")).toBeNull();
@@ -200,7 +197,7 @@ describe("ContextBreakdownCard (P4-3)", () => {
 
   it("shows the explicit empty state inline", async () => {
     getContextBreakdown.mockResolvedValue(emptyBreakdown);
-    wrap(<ContextBreakdownCard agentId={3} />);
+    wrap(<ContextBreakdownBody agentId={3} />);
     const empty = await screen.findByTestId("context-breakdown-empty");
     expect(empty.textContent).toContain("No context recorded yet");
     expect(screen.queryByTestId("context-breakdown-categories")).toBeNull();
@@ -209,33 +206,19 @@ describe("ContextBreakdownCard (P4-3)", () => {
   it("classifies a failure inline with Retry", async () => {
     getContextBreakdown.mockRejectedValueOnce(new Error("HTTP 500: Internal Server Error"));
     getContextBreakdown.mockResolvedValueOnce(breakdown);
-    wrap(<ContextBreakdownCard agentId={9} />);
+    wrap(<ContextBreakdownBody agentId={9} />);
     const err = await screen.findByTestId("context-breakdown-error");
     expect(err.textContent).toContain("the server returned an error");
     fireEvent.click(screen.getByTestId("context-breakdown-retry"));
     await screen.findByTestId("context-breakdown-categories");
   });
 
-  it("a point with no LLM request (404) is the neutral empty state, not a red failure", async () => {
-    getRunTimelineContext.mockRejectedValue(apiError(404, "the agent has made no LLM request"));
-    wrap(<ContextBreakdownCard agentId={9} at={5} />);
-    await screen.findByTestId("context-breakdown-empty");
-    expect(screen.queryByTestId("context-breakdown-error")).toBeNull();
-  });
-
   it("an error answer carrying a JSON detail is classified as a server error, not unreachable", async () => {
-    getRunTimelineContext.mockRejectedValue(apiError(503, "cluster is paused"));
-    wrap(<ContextBreakdownCard agentId={9} at={5} />);
+    getContextBreakdown.mockRejectedValue(apiError(503, "cluster is paused"));
+    wrap(<ContextBreakdownBody agentId={9} />);
     const err = await screen.findByTestId("context-breakdown-error");
     expect(err.textContent).toContain("the server returned an error");
     expect(err.textContent).toContain("cluster is paused");
-  });
-
-  it("carries the scope subtitle on the card (agent-scoped, not the window)", async () => {
-    getContextBreakdown.mockResolvedValue(breakdown);
-    wrap(<ContextBreakdownCard agentId={7} />);
-    const subtitle = await screen.findByTestId("context-breakdown-subtitle");
-    expect(subtitle.textContent).toBe("The composition of the current context");
   });
 
   it("prefixes the total, a category and a section with ~ only when flagged", async () => {
@@ -248,7 +231,7 @@ describe("ContextBreakdownCard (P4-3)", () => {
         { kind: "output", tokens: 600, estimated: false, exact_fraction: 1 },
       ],
     });
-    wrap(<ContextBreakdownCard agentId={7} />);
+    wrap(<ContextBreakdownBody agentId={7} />);
     const total = await screen.findByTestId("context-breakdown-total");
     expect(total.textContent).toMatch(/^~[\d.,]+k? .*tokens/);
     expect(screen.getByText(/^~400/)).toBeTruthy();
@@ -262,7 +245,7 @@ describe("ContextBreakdownCard (P4-3)", () => {
 
   it("no prefix when the total and categories are exact", async () => {
     getContextBreakdown.mockResolvedValue({ ...breakdown, sections: [] });
-    wrap(<ContextBreakdownCard agentId={7} />);
+    wrap(<ContextBreakdownBody agentId={7} />);
     const total = await screen.findByTestId("context-breakdown-total");
     expect(total.textContent).not.toContain("~");
     expect(screen.getByTestId("context-breakdown-categories").textContent).not.toContain("~");

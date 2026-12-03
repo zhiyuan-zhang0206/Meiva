@@ -119,30 +119,6 @@ THEME_TOKENS = (
     "--series-3",
     "--series-4",
     "--series-5",
-    # P4-2 (#4023): the run-timeline raw-message strip's per-kind category
-    # palette (component code reads `var(--strip-<category>)`).
-    "--strip-think",
-    "--strip-text",
-    "--strip-call",
-    "--strip-out",
-    "--strip-note",
-    "--strip-ib-agent",
-    "--strip-ib-user",
-    "--strip-ib-sys",
-    "--strip-compact",
-    "--strip-prompt",
-    "--strip-other",
-    # meiva:note
-    # run-timeline arrow kinds (task #5712): one token per kind, drawn over the chart's card, so a skin
-    # that repaints the surfaces repaints these too.
-    "--link-message",
-    "--link-user",
-    "--link-spawn",
-    "--link-fork",
-    "--link-terminate",
-    "--link-restart",
-    "--link-resurrect",
-    "--link-question",
     "--sidebar",
     "--sidebar-foreground",
     "--sidebar-primary",

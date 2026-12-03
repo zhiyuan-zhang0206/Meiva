@@ -44,7 +44,7 @@ The permitted exception classes, with real sites:
 | External platform caps | the platform dictates it; any other value fails | a provider's payload length limit |
 | Self-imposed transport / payload guards | bounds one request or read so a single call cannot park unbounded bytes | message content ceiling (`gateway/agents/state.py` — self-imposed, not an external protocol limit); attach ceilings (`base/lm/attach/constants.py`); pty capture clamp (`base/sessions/pty/paths.py`); events `le=1000` / `offset` 10 000 (`gateway/events/router.py`) |
 | Protective security / resource bounds | memory or abuse guard, not a tuning knob | login limiter's tracked-IP cap (`base/cluster/rate_limit.py`); labeler poll batch (`services/derived/labeler/daemon.py`); heartbeat check-in jitter (`services/wake/heartbeat/selection.py`) |
-| UI micro-details | rendering density or truncation; a design decision per surface | run-timeline node labels and unit previews (`ui/web/src/components/run-timeline/run-timeline-rows.tsx`) |
+| UI micro-details | rendering density or truncation; a design decision per surface | timeline item previews and label clipping |
 | Reference-script / tool defaults | these scripts run standalone; their knobs ARE their parameters — they never read cluster config | skill script defaults such as the gmail/sms query pages (`meiva_builtins/skills/`) |
 
 A reference-script default follows the same discipline one level down: it is a

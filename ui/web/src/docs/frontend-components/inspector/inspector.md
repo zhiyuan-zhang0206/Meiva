@@ -9,7 +9,7 @@ and each section's own rendering facts live in
 except the Activity section, which has its own node
 ([Activity section](activity.md)).
 
-**Section order.** Open run timeline, Sub-Agents, Background Shells, Schedules,
+**Section order.** Background Shells, Sub-Agents, Schedules,
 Liveness, configuration, context, and activity appear in that order.
 
 The Context section is shown only for a Meiva harness, as reported by the shared

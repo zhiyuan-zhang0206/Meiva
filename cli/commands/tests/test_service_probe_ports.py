@@ -41,7 +41,6 @@ _EXPECTED_SESSIONS = {
     "redis-bridge",
     "ttl-reaper",
     "schedule-manager",
-    "insights",
     "otel-collector",
     "agent-host",
     "exec-host",

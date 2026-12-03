@@ -24,9 +24,6 @@ Meiva's web user interface — Next.js 16 (App Router) + React 19 + Tailwind CSS
                               Settings modal groups: Preferences (General), Manage (Schedules/Skills/Plugins/MCP), System (Status/Advanced/Guide/App). Only the selected category mounts; zero background polling when closed.
                               Section components remain reachable as bare routes: control/{guide,config,display,schedules,inventory,skills,status}/page.tsx
                               inventory/page.tsx exports PluginsInventory/McpInventory (shared /api/inventory query) as Plugins+MCP sections
-/insights                     Compatibility route — redirects to `/` with Settings modal open on System → Status (compact Machines table + exception-only service health + Grafana Metrics/Alerts links; 15s poll active only while open on Status).
-                              insights/status renders StatusPanel directly; insights/{ops,alerts} forward to /insights.
-/insights/run/[agentId]       Run-level tracing view — a direct, shareable linear turn track for one agent (back link returns to `/`), with prioritized event connectors and click-through turn details (time, usage, cost, model, execs, anomalies). It reads the gateway's bounded run session, offers explicit start/end and zoom windows, requests one-hour buckets up front for explicit windows of at least six hours, and switches after a turn response above 400 rows.
 /control#skills               Installed skills read-only table: name/layer origin (core=repo|plugin|machine=user|untracked)/enabled/local drift (GET /api/skills, single-machine gateway local read)
 ```
 

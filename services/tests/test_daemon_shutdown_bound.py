@@ -96,10 +96,6 @@ _CASES: dict[str, _DaemonCase] = {
         module="services.wake.schedule_manager.daemon",
         interrupt_line="[schedule-manager] interrupted, shutting down",
     ),
-    "insights": _DaemonCase(
-        module="services.derived.insights.daemon",
-        interrupt_line="[insights] interrupted, shutting down",
-    ),
 }
 
 
@@ -135,10 +131,6 @@ def _daemon_module(slug: str) -> ModuleType:
         from services.wake.schedule_manager import daemon as schedule_manager
 
         return schedule_manager
-    if slug == "insights":
-        from services.derived.insights import daemon as insights
-
-        return insights
     raise ValueError(f"unknown daemon case {slug!r}")
 
 

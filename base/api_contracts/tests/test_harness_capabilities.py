@@ -25,7 +25,6 @@ def test_harness_capabilities_covers_every_harness() -> None:
                 can_attach=True,
                 can_restart_while_running=True,
                 has_context_meter=True,
-                has_run_timeline=True,
             ),
         ),
         (
@@ -36,7 +35,6 @@ def test_harness_capabilities_covers_every_harness() -> None:
                 can_attach=False,
                 can_restart_while_running=False,
                 has_context_meter=False,
-                has_run_timeline=False,
             ),
         ),
         (
@@ -47,7 +45,6 @@ def test_harness_capabilities_covers_every_harness() -> None:
                 can_attach=False,
                 can_restart_while_running=False,
                 has_context_meter=False,
-                has_run_timeline=False,
             ),
         ),
         (
@@ -58,7 +55,6 @@ def test_harness_capabilities_covers_every_harness() -> None:
                 can_attach=False,
                 can_restart_while_running=False,
                 has_context_meter=False,
-                has_run_timeline=False,
             ),
         ),
     ],
