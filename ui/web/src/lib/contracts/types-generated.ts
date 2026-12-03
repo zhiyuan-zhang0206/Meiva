@@ -5669,6 +5669,7 @@ export interface operations {
                 pending?: boolean;
                 after_id?: number;
                 limit?: number | null;
+                newest?: boolean;
             };
             header?: never;
             path: {

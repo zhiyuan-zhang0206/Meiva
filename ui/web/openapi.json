@@ -2769,7 +2769,7 @@
               "anyOf": [
                 {
                   "type": "integer",
-                  "maximum": 100,
+                  "maximum": 200,
                   "minimum": 1
                 },
                 {
@@ -2777,6 +2777,16 @@
                 }
               ],
               "title": "Limit"
+            }
+          },
+          {
+            "name": "newest",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Newest"
             }
           }
         ],

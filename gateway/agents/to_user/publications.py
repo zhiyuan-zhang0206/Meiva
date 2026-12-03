@@ -44,14 +44,18 @@ async def get_messages(
     *,
     pending: bool = False,
     after_id: Annotated[int, Query(ge=0)] = 0,
-    limit: Annotated[int | None, Query(ge=1, le=100)] = None,
+    limit: Annotated[int | None, Query(ge=1, le=200)] = None,
+    newest: bool = False,
 ) -> UserMessageFeed:
     def read() -> tuple[UserDeliveryMode, int, list[StoredPublication]]:
         with gateway_state(request).db_pool.connection() as conn:
             mode = delivery_mode(conn, agent_id, gateway_config(request).user_delivery_mode)
             seen = seen_id(conn, agent_id)
             floor = max(after_id, seen) if pending else after_id
-            return mode, seen, read_publications(conn, agent_id, floor=floor, limit=limit)
+            rows = read_publications(conn, agent_id, floor=floor, limit=limit, newest=newest)
+            if newest:
+                rows.reverse()
+            return mode, seen, rows
 
     try:
         mode, seen, rows = await asyncio.to_thread(read)

@@ -129,6 +129,8 @@ describe("read endpoints reach their gateway route", () => {
     ["listAgents requests hidden agents by visibility", "/api/agents?limit=100&display_to_user=false", (a) => a.listAgents({ displayToUser: false })],
     ["getTimeline with no params", "/api/agents/22/timeline", (a) => a.getTimeline(22)],
     ["getTimeline forwards limit + before", "/api/agents/22/timeline?limit=100&before=12.0", (a) => a.getTimeline(22, { limit: 100, before: "12.0" })],
+    ["getUserMessages requests bounded newest window", "/api/agents/42/user-messages?pending=false&newest=true&limit=100", (a) => a.getUserMessages(42)],
+    ["getUserMessages forwards pending flag with bounded newest window", "/api/agents/42/user-messages?pending=true&newest=true&limit=100", (a) => a.getUserMessages(42, undefined, true)],
     ["getTokenUsage", "/api/agents/33/token-usage", (a) => a.getTokenUsage(33)],
     ["getPendingMessages", "/api/agents/33/pending", (a) => a.getPendingMessages(33)],
     ["getCommands is global by default", "/api/commands", (a) => a.getCommands()],
