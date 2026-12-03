@@ -34,85 +34,18 @@ def _write_plugin(
     (directory / "meiva-plugin.json").write_text(json.dumps(manifest_data), encoding="utf-8")
 
 
-def _themes(client: TestClient) -> list[dict[str, object]]:
+def _stats(client: TestClient) -> list[dict[str, object]]:
     r = client.get("/api/ui/contributions")
     assert r.status_code == 200, r.text
-    return r.json()["themes"]
-
-
-def test_declared_theme_reaches_the_console_attributed(unit_home: Path) -> None:
-    _write_plugin(
-        unit_home,
-        "skins",
-        {"themes": [{"name": "solarized", "tokens": {"--background": "oklch(0.99 0.02 90)"}}]},
-    )
-    write_local({"plugins": {"skins": {"enabled": True}}}, home=unit_home)
-
-    with gateway_test_client() as client:
-        assert _themes(client) == [
-            {
-                "plugin": "skins",
-                "name": "solarized",
-                "tokens": {"--background": "oklch(0.99 0.02 90)"},
-                "dark_tokens": None,
-            }
-        ]
-
-
-def test_a_packs_dark_half_reaches_the_console(unit_home: Path) -> None:
-    _write_plugin(
-        unit_home,
-        "skins",
-        {
-            "themes": [
-                {
-                    "name": "solarized",
-                    "tokens": {"--background": "#fdf6e3"},
-                    "darkTokens": {"--background": "#002b36"},
-                }
-            ]
-        },
-    )
-    write_local({"plugins": {"skins": {"enabled": True}}}, home=unit_home)
-
-    with gateway_test_client() as client:
-        assert _themes(client) == [
-            {
-                "plugin": "skins",
-                "name": "solarized",
-                "tokens": {"--background": "#fdf6e3"},
-                "dark_tokens": {"--background": "#002b36"},
-            }
-        ]
+    return r.json()["stats"]
 
 
 def test_disabled_plugin_contributes_nothing(unit_home: Path) -> None:
-    _write_plugin(
-        unit_home, "skins", {"themes": [{"name": "solarized", "tokens": {"--primary": "#111111"}}]}
-    )
-    write_local({"plugins": {"skins": {"enabled": False}}}, home=unit_home)
+    _write_plugin(unit_home, "usage", {"stats": [{"id": "balance", "label": "Balance"}]})
+    write_local({"plugins": {"usage": {"enabled": False}}}, home=unit_home)
 
     with gateway_test_client() as client:
-        assert _themes(client) == []
-
-
-def test_two_plugins_merge_and_same_name_stays_distinguishable(unit_home: Path) -> None:
-    _write_plugin(
-        unit_home, "skins", {"themes": [{"name": "solarized", "tokens": {"--primary": "#111111"}}]}
-    )
-    _write_plugin(
-        unit_home, "other", {"themes": [{"name": "solarized", "tokens": {"--primary": "#222222"}}]}
-    )
-    write_local(
-        {"plugins": {"skins": {"enabled": True}, "other": {"enabled": True}}}, home=unit_home
-    )
-
-    with gateway_test_client() as client:
-        by_plugin = {t["plugin"]: t for t in _themes(client)}
-    assert set(by_plugin) == {"skins", "other"}
-    assert by_plugin["skins"]["tokens"] == {"--primary": "#111111"}
-    assert by_plugin["other"]["tokens"] == {"--primary": "#222222"}
-    assert {t["name"] for t in by_plugin.values()} == {"solarized"}
+        assert _stats(client) == []
 
 
 def test_plugin_without_ui_is_skipped(unit_home: Path) -> None:
@@ -124,7 +57,7 @@ def test_plugin_without_ui_is_skipped(unit_home: Path) -> None:
     )
 
     with gateway_test_client() as client:
-        assert _themes(client) == []
+        assert _stats(client) == []
 
 
 def test_plugin_without_a_manifest_fails_the_endpoint_naming_it(unit_home: Path) -> None:
@@ -136,12 +69,6 @@ def test_plugin_without_a_manifest_fails_the_endpoint_naming_it(unit_home: Path)
     assert r.status_code == 500, r.text
     assert "plain" in r.text
     assert "meiva-plugin.json not found" in r.text
-
-
-def _stats(client: TestClient) -> list[dict[str, object]]:
-    r = client.get("/api/ui/contributions")
-    assert r.status_code == 200, r.text
-    return r.json()["stats"]
 
 
 def test_stat_cards_reach_the_console_attributed(unit_home: Path) -> None:
@@ -180,16 +107,6 @@ def test_stat_cards_from_two_plugins_merge_in_plugin_order(unit_home: Path) -> N
         ]
 
 
-def test_plugin_without_stat_cards_yields_an_empty_list(unit_home: Path) -> None:
-    _write_plugin(
-        unit_home, "skins", {"themes": [{"name": "x", "tokens": {"--primary": "#111111"}}]}
-    )
-    write_local({"plugins": {"skins": {"enabled": True}}}, home=unit_home)
-
-    with gateway_test_client() as client:
-        assert _stats(client) == []
-
-
 def test_invalid_manifest_names_the_plugin(unit_home: Path) -> None:
     _write_plugin(
         unit_home,
@@ -201,7 +118,7 @@ def test_invalid_manifest_names_the_plugin(unit_home: Path) -> None:
                 "name": "broken",
                 "version": "1.0.0",
                 "engines": {"meiva": ">=0.1.0"},
-                "contributions": {"ui": {"themes": [{"name": "x", "tokens": {"--nope": "#fff"}}]}},
+                "contributions": {"ui": {"stats": [{"id": "Bad ID", "label": "x"}]}},
             }
         ),
     )
@@ -211,7 +128,7 @@ def test_invalid_manifest_names_the_plugin(unit_home: Path) -> None:
         r = client.get("/api/ui/contributions")
     assert r.status_code == 500, r.text
     assert "broken" in r.text
-    assert "--nope" in r.text
+    assert "Bad ID" in r.text
 
 
 def test_dynamic_stat_cards_from_stats_face(unit_home: Path) -> None:

@@ -207,47 +207,6 @@ describe("InventoryPage toggle (putInventory)", () => {
 
 });
 
-// Both sections render on this page, so these also pin that each entry carries
-// its OWN kind — the bug a shared component invites.
-describe("InventoryPage install entries", () => {
-  it("the plugins entry posts kind=plugin and opens the installer's conversation", async () => {
-    transport.getInventory.mockResolvedValue(AGGREGATE);
-    const draft = transport.draftPackage.mockResolvedValue({ agent_id: 61 });
-    wrap(<InventoryPage />);
-
-    fireEvent.change(await screen.findByPlaceholderText(/Describe a plugin you want/), {
-      target: { value: "review my PRs" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Find and install a plugin" }));
-
-    await waitFor(() => expect(draft).toHaveBeenCalledWith("plugin", "review my PRs"));
-    await waitFor(() => expect(navigation.moves).toContainEqual({ kind: "push", href: "/" }));
-  });
-
-  it("the MCP entry posts kind=mcp", async () => {
-    transport.getInventory.mockResolvedValue(AGGREGATE);
-    const draft = transport.draftPackage.mockResolvedValue({ agent_id: 62 });
-    wrap(<InventoryPage />);
-
-    fireEvent.change(await screen.findByPlaceholderText(/Describe a tool you want to reach/), {
-      target: { value: "query our Linear issues" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Find and install an MCP server" }));
-
-    await waitFor(() => expect(draft).toHaveBeenCalledWith("mcp", "query our Linear issues"));
-  });
-
-  it("both entries survive a failed inventory read", async () => {
-    transport.getInventory.mockRejectedValue(new Error("network down"));
-    wrap(<InventoryPage />);
-    await waitFor(() =>
-      expect(screen.getAllByText(/Couldn't load inventory/).length).toBeGreaterThan(0),
-    );
-    expect(screen.getByRole("button", { name: "Find and install a plugin" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Find and install an MCP server" })).toBeTruthy();
-  });
-});
-
 
 it("writes only the selected machine and surfaces the host rejection", async () => {
   transport.getInventory.mockResolvedValue({ ...AGGREGATE, mcp_servers: [{

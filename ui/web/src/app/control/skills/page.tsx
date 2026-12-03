@@ -7,15 +7,10 @@
 // name, source layer (core=repo / plugin / machine=user / untracked), and the
 // `enabled` toggle the skill scanner honors. Per-machine (skills aren't a
 // cross-machine matrix like plugins/MCP).
-//
-// Adding one is not a form: PackageDraftEntry hands a natural-language request
-// to an installer agent (POST /api/keyed/v1/packages/draft) that finds, installs, and
-// verifies the skill in its own conversation.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 
-import { PackageDraftEntry } from "@/components/plugins/package-draft-entry";
 import { Switch } from "@/components/ui/switch";
 import { InlineError } from "@/components/ui/inline-error";
 import { Spinner } from "@/components/ui/spinner";
@@ -54,14 +49,11 @@ export default function SkillsPage() {
     },
   });
 
-  // The install entry stays mounted through every state — you can ask for a new
-  // skill while the list is still loading, or when the read failed.
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
         {t("intro")}
       </p>
-      <PackageDraftEntry kind="skill" />
       <SkillsTable
         data={data}
         isLoading={isLoading}

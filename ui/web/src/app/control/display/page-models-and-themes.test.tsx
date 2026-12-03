@@ -28,7 +28,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   transport.getSettings.mockResolvedValue({ settings: [] });
   transport.getModels.mockResolvedValue({ providers: {}, models: {}, default: "" });
-  transport.getUiContributions.mockResolvedValue({ themes: [], nav: [], stats: [] });
 });
 
 describe("DisplaySettingsPage models, themes, language, and colors", () => {
@@ -98,13 +97,12 @@ describe("DisplaySettingsPage models, themes, language, and colors", () => {
     expect(screen.getByLabelText<HTMLButtonElement>("DeepSeek Flash").disabled).toBe(false);
   });
 
-  it("renders the Appearance options (System, Light, Dark) defaulting to System and hides Skin when no plugin contributes a skin", async () => {
+  it("renders the Appearance options (System, Light, Dark) defaulting to System", async () => {
     renderPage();
 
     await waitFor(() => {
       expect(screen.getByText("Appearance")).toBeTruthy();
     });
-    expect(screen.queryByText("Skin")).toBeNull();
     const systemRadio = screen.getByLabelText("System") as unknown as HTMLInputElement;
     const lightRadio = screen.getByLabelText("Light") as unknown as HTMLInputElement;
     const darkRadio = screen.getByLabelText("Dark") as unknown as HTMLInputElement;
@@ -115,81 +113,6 @@ describe("DisplaySettingsPage models, themes, language, and colors", () => {
     fireEvent.click(darkRadio);
     await waitFor(() => {
       expect(transport.putSetting).toHaveBeenCalledWith("display.theme", "dark");
-    });
-  });
-
-  it("lists contributed skins and persists the chosen pack", async () => {
-    transport.getUiContributions.mockResolvedValue({
-      nav: [],
-      stats: [],
-      themes: [
-        { plugin: "skins", name: "solarized", tokens: { "--background": "#fdf6e3" } },
-        { plugin: "other", name: "solarized", tokens: { "--background": "#111111" } },
-      ],
-    });
-    renderPage();
-
-    await waitFor(() => {
-      expect(screen.getByText("Skin")).toBeTruthy();
-    });
-    const mine = screen.getByLabelText("solarized (skins) — no dark variant") as unknown as HTMLInputElement;
-    expect(screen.getByLabelText("solarized (other) — no dark variant")).toBeTruthy();
-    expect((screen.getByLabelText("Default (Meiva)") as unknown as HTMLInputElement).checked).toBe(
-      true,
-    );
-
-    fireEvent.click(mine);
-    await waitFor(() => {
-      expect(transport.putSetting).toHaveBeenCalledWith("display.theme_pack", "skins/solarized");
-    });
-  });
-
-  it("marks only the packs that pin both light and dark", async () => {
-    transport.getUiContributions.mockResolvedValue({
-      nav: [],
-      stats: [],
-      themes: [
-        { plugin: "skins", name: "flat", tokens: { "--background": "#fdf6e3" } },
-        {
-          plugin: "skins",
-          name: "dusk",
-          tokens: { "--background": "#fdf6e3" },
-          dark_tokens: { "--background": "#002b36" },
-        },
-      ],
-    });
-    renderPage();
-
-    await waitFor(() => {
-      expect(screen.getByText("Skin")).toBeTruthy();
-    });
-    expect(screen.getByLabelText("flat (skins) — no dark variant")).toBeTruthy();
-    expect(screen.getByLabelText("dusk (skins)")).toBeTruthy();
-  });
-
-  it("clears the pack back to null when Default is chosen", async () => {
-    transport.getSettings.mockResolvedValue({
-      settings: [
-        { key: "display.theme_pack", value: "skins/solarized", updated_at: "2026-01-01T00:00:00Z" },
-      ],
-    });
-    transport.getUiContributions.mockResolvedValue({
-      nav: [],
-      stats: [],
-      themes: [{ plugin: "skins", name: "solarized", tokens: { "--background": "#fdf6e3" } }],
-    });
-    renderPage();
-
-    await waitFor(() => {
-      expect(screen.getByText("Skin")).toBeTruthy();
-    });
-    expect(
-      (screen.getByLabelText("solarized (skins) — no dark variant") as unknown as HTMLInputElement).checked,
-    ).toBe(true);
-
-    fireEvent.click(screen.getByLabelText("Default (Meiva)"));
-    await waitFor(() => {
-      expect(transport.putSetting).toHaveBeenCalledWith("display.theme_pack", null);
     });
   });
 });

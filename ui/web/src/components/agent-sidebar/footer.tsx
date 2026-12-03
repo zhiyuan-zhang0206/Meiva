@@ -13,7 +13,6 @@ import { useTranslations } from "next-intl";
 import { AlertsBadge } from "@/components/notifications/alerts-badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
-import { PluginNavIcons } from "@/components/plugins/plugin-nav";
 import { WindowSelect } from "@/components/agents/window-select";
 import { errMsg as formatErrMsg } from "@/lib/contracts/errors";
 import { formatTokensCompact } from "@/lib/format/format-number";
@@ -402,7 +401,6 @@ export function SidebarFooter() {
           >
             <Settings className={ICON_SIZE_CLASS} />
           </SidebarIconButton>
-          <PluginNavIcons location="sidebar" />
         </div>
       </div>
     </div>

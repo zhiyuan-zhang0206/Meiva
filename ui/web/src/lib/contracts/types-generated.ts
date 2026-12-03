@@ -1695,22 +1695,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/keyed/v1/packages/draft": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["guarded_draft_package_api_keyed_v1_packages_draft_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/metrics/agents": {
         parameters: {
             query?: never;
@@ -1965,38 +1949,6 @@ export interface paths {
         options?: never;
         head: operations["grafana_proxy_head_grafana__rest__head"];
         patch: operations["grafana_proxy_patch_grafana__rest__patch"];
-        trace?: never;
-    };
-    "/api/plugin-ui/{plugin}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["plugin_ui_root_api_plugin_ui__plugin__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugin-ui/{plugin}/{rest}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["plugin_ui_get_api_plugin_ui__plugin___rest__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/api/ui/contributions": {
@@ -3082,13 +3034,6 @@ export interface components {
             created_at: string;
             question: components["schemas"]["ChoiceQuestion"] | components["schemas"]["TextQuestion"];
         };
-        PackageDraftRequest: {
-            kind: "skill" | "plugin" | "mcp";
-            nl: string;
-        };
-        PackageDraftResponse: {
-            agent_id: number;
-        };
         PendingInbound: {
             id: number;
             source: string | null;
@@ -3769,31 +3714,12 @@ export interface components {
         };
         TriggerKind: "at" | "cron" | "every";
         UiContributionsResponse: {
-            themes: components["schemas"]["UiThemeContribution"][];
-            nav: components["schemas"]["UiNavContribution"][];
             stats: components["schemas"]["UiStatContribution"][];
-        };
-        UiNavContribution: {
-            plugin: string;
-            location: string;
-            label: string;
-            icon: string;
-            page: string;
         };
         UiStatContribution: {
             plugin: string;
             id: string;
             label: string;
-        };
-        UiThemeContribution: {
-            plugin: string;
-            name: string;
-            tokens: {
-                [key: string]: string;
-            };
-            dark_tokens?: {
-                [key: string]: string;
-            } | null;
         };
         UnitIdentity: {
             machine: string;
@@ -7317,40 +7243,6 @@ export interface operations {
             };
         };
     };
-    guarded_draft_package_api_keyed_v1_packages_draft_post: {
-        parameters: {
-            query?: never;
-            header: {
-                "Idempotency-Key": string;
-                "Idempotency-Scope"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PackageDraftRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PackageDraftResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_metrics_agents_api_metrics_agents_get: {
         parameters: {
             query?: {
@@ -7891,65 +7783,6 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                rest: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    plugin_ui_root_api_plugin_ui__plugin__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                plugin: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    plugin_ui_get_api_plugin_ui__plugin___rest__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                plugin: string;
                 rest: string;
             };
             cookie?: never;

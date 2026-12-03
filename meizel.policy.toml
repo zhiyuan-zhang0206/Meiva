@@ -695,7 +695,6 @@ scopes = [
     "ui/web/src/components/inspector",
     "ui/web/src/components/notifications",
     "ui/web/src/components/ops",
-    "ui/web/src/components/plugins",
     "ui/web/src/components/shell",
     "ui/web/src/components/ui",
     "ui/web/src/i18n",

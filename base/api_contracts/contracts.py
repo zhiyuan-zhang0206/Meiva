@@ -257,16 +257,6 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
         Idempotency.AT_LEAST_ONCE_WITH_KEY,
         note="required verified principal key settles every open question of the agent in one transaction and replays its original inbound",
     ),
-    ("POST", "/api/keyed/v1/packages/draft"): RouteContract(
-        Idempotency.AT_LEAST_ONCE_WITH_KEY,
-        note="raw draft identity and original immutable birth snapshot",
-    ),
-    ("GET", "/api/plugin-ui/{plugin}"): RouteContract(
-        note="plugin page mount — trailing-slash redirect"
-    ),
-    ("GET", "/api/plugin-ui/{plugin}/{rest:path}"): RouteContract(
-        note="plugin page mount — static read"
-    ),
     ("GET", "/api/schedules"): RouteContract(),
     ("GET", "/api/schedules/{schedule_id}"): RouteContract(),
     ("GET", "/api/schedules/{schedule_id}/launch-env"): RouteContract(),

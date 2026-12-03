@@ -1,10 +1,9 @@
 // Skills section tests — tri-state (loading / error / empty) + the table
-// (name, source layer, enabled) + the natural-language install entry, which
-// stays usable through every tri-state. Renders <SkillsPage /> directly;
+// (name, source layer, enabled). Renders <SkillsPage /> directly;
 // useSectionVisible defaults true so the query enables. Mock at the api layer.
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, screen, waitFor } from "@testing-library/react";
 import { fakeNavigation, navigationWrapper } from "@/lib/browser/navigation/testing";
 import { WallClockProvider } from "@/lib/transport/transport-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -96,29 +95,5 @@ describe("SkillsPage", () => {
     expect(toggles[0].getAttribute("data-state")).toBe("checked");
     expect(toggles[2].getAttribute("data-state")).toBe("unchecked");
     expect(toggles[3].hasAttribute("disabled")).toBe(true);
-  });
-
-  it("install entry posts kind=skill and opens the installer's conversation", async () => {
-    transport.getSkills.mockResolvedValue({ skills: [] });
-    const draft = transport.draftPackage.mockResolvedValue({ agent_id: 55 });
-    wrap(<SkillsPage />);
-    await waitFor(() => screen.getByText(/no skills installed/));
-
-    fireEvent.change(screen.getByPlaceholderText(/Describe a skill you want/), {
-      target: { value: "write release notes the way we do" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Find and install a skill" }));
-
-    await waitFor(() =>
-      expect(draft).toHaveBeenCalledWith("skill", "write release notes the way we do"),
-    );
-    await waitFor(() => expect(navigation.moves).toContainEqual({ kind: "push", href: "/" }));
-  });
-
-  it("install entry survives a failed list read", async () => {
-    transport.getSkills.mockRejectedValue(new Error("boom 500"));
-    wrap(<SkillsPage />);
-    await waitFor(() => screen.getByText(/Couldn't load skills/));
-    expect(screen.getByRole("button", { name: "Find and install a skill" })).toBeTruthy();
   });
 });

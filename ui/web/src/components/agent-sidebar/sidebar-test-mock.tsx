@@ -149,8 +149,6 @@ export function wrap(ui: ReactElement, settingOverrides: Record<string, unknown>
   });
   transport.getStatsDashboard.mockImplementation(statsAnswer());
   transport.getUiContributions.mockResolvedValue({
-    themes: [],
-    nav: [],
     stats: state.pluginStatDeclarations,
   });
   // meiva:note

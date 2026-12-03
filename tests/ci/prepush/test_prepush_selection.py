@@ -330,10 +330,6 @@ def test_empty_or_failed_related_run_stays_failed(repo: Path) -> None:
     [
         ("services/entrypoints/gate/static/login.html", "src/lib/transport/gate-login.test.ts"),
         ("tests/fixtures/events/chat/chat_delta.json", "src/lib/contracts/event-fixtures.test.ts"),
-        (
-            "base/packages/plugins/surface/ui_contributions.py",
-            "src/components/plugins/plugin-nav-icon.test.ts",
-        ),
         ("ui/app/app-ui/locales/en.js", "src/app/app-ui-locale.test.ts"),
         ("ui/web/messages/en/core.json", "src/i18n/messages-layout.test.ts"),
         ("ui/web/src/app/globals.css", "src/app/globals-font-stack.test.ts"),
