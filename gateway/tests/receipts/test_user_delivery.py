@@ -423,3 +423,33 @@ def test_reference_keeps_identity_unread_and_outbox_contains_no_reply(
         )
         assert marked.status_code == 200 and marked.json()["seen_id"] == original.id
         assert client.get(f"/api/agents/{aid}/user-messages?pending=true").json()["items"] == []
+
+
+def test_user_messages_newest_window_returns_ascending_tail_and_respects_floor(
+    db_conn: psycopg.Connection,
+) -> None:
+    aid = sdk_agent(db_conn)
+    path = f"/api/agents/{aid}/user-messages"
+    with gateway_test_client() as client:
+        published = [publish_one(client, aid, f"m{i}") for i in range(5)]
+        ids = [item.id for item in published]
+
+        tail = UserMessageFeed.model_validate(client.get(f"{path}?newest=true&limit=2").json())
+        assert [item.id for item in tail.items] == ids[-2:]
+
+        head = UserMessageFeed.model_validate(client.get(f"{path}?limit=2").json())
+        assert [item.id for item in head.items] == ids[:2]
+
+        marked = client.post(seen_path(aid), json={"up_to_id": ids[1]}, headers=headers("s2"))
+        assert marked.status_code == 200
+        pending_tail = UserMessageFeed.model_validate(
+            client.get(f"{path}?pending=true&newest=true&limit=2").json()
+        )
+        assert [item.id for item in pending_tail.items] == ids[-2:]
+        assert pending_tail.seen_id == ids[1]
+
+        all_pending = UserMessageFeed.model_validate(
+            client.get(f"{path}?pending=true&newest=true&limit=200").json()
+        )
+        assert [item.id for item in all_pending.items] == ids[2:]
+        assert client.get(f"{path}?newest=true&limit=201").status_code == 422

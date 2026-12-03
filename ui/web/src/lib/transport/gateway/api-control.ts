@@ -271,7 +271,7 @@ export function createControlApi(http: Http) {
     },
 
     getUserMessages: (agentId: number, signal?: AbortSignal, pending = false): Promise<UserMessageFeed> =>
-      f(`/api/agents/${agentId}/user-messages?pending=${pending}`, { signal }).then(ok<UserMessageFeed>),
+      f(`/api/agents/${agentId}/user-messages?pending=${pending}&newest=true&limit=100`, { signal }).then(ok<UserMessageFeed>),
 
     recordSuggestionFeedback: (agentId: number, body: SuggestionFeedback, key: string): Promise<{ saved: boolean }> =>
       f(`/api/agents/${agentId}/reply-suggestion/feedback`, keyedJson(body, key)).then(ok<{ saved: boolean }>),

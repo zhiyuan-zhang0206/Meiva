@@ -397,6 +397,40 @@ def test_get_user_messages_chunks_over_500_publications_cleanly(
     assert sorted(runner.batch_sizes) == [8, 128, 128, 128, 128]
 
 
+def test_get_user_messages_newest_limit_hydrates_only_bounded_tail(
+    db_conn: psycopg.Connection,
+) -> None:
+    total = 250
+    limit = 100
+    aid = seed_agent(db_conn)
+    now = datetime.now(UTC)
+    with db_conn.transaction():
+        context_id, binding_id = _seed_external_stream(db_conn, aid, last_seq=total)
+        for seq in range(1, total + 1):
+            key = _insert_external_reply_event(
+                db_conn, aid, seq=seq, context_id=context_id, binding_id=binding_id
+            )
+            _ = record_reference(
+                db_conn, aid, f"ref:{seq}", key, mode=UserDeliveryMode.NAIVE, created_at=now
+            )
+
+    runner = FakeBatchRunner(lambda seq, key: _resolved_chat(seq, key, f"tail-{seq}"))
+    with gateway_test_client() as client:
+        pool = CountingPool(client.app.state.db_pool)
+        client.app.state.db_pool = pool
+        client.app.state.rpc = runner
+        response = client.get(f"/api/agents/{aid}/user-messages?newest=true&limit={limit}")
+    assert response.status_code == 200, response.text
+    feed = UserMessageFeed.model_validate(response.json())
+    assert len(feed.items) == limit
+    assert [item.content for item in feed.items] == [
+        f"tail-{seq}" for seq in range(total - limit + 1, total + 1)
+    ]
+    assert [item.id for item in feed.items] == sorted(item.id for item in feed.items)
+    assert pool.checkouts == 2
+    assert runner.batch_sizes == [limit]
+
+
 def test_resolve_rows_chunks_over_max_body_batch_for_native_events() -> None:
     total = 300
     context_id = uuid4()
