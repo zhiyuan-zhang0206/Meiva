@@ -28,8 +28,7 @@ holding the same fields plus `scrollTop` and `savedAt`. Same-page switches prefe
 the in-memory place. A full page reload opens on the session bookmark. Older
 bookmarks with extra fields still restore their row and offset. Following
 the tail clears it, so a reload from the tail opens on the latest rows. Turning the feature off bypasses all `Browser.session` reads
-and writes. Terminal panes keep the shared `scroll-memory.ts` record, whose
-`followBottom` flag serves their tail following.
+and writes.
 
 
 A saved place also records the timeline response's `current_epoch` (`epoch` on the

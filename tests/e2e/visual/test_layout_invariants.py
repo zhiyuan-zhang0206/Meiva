@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import TypedDict, cast
 
@@ -203,9 +204,12 @@ def test_inspector_scrollbar_hover_reveal(
         expect(panel).to_be_visible()
         expect(
             panel.get_by_role("region", name="Background Shells", exact=True).get_by_role(
-                "link", name="Open shell monitor #1"
+                "button", name=re.compile(r"dev-server")
             )
-        ).to_have_attribute("href", "/shell/1/1")
+        ).to_be_visible()
+        expect(
+            panel.get_by_role("region", name="Background Shells", exact=True).get_by_role("link")
+        ).to_have_count(0)
         expect(panel.get_by_role("region", name="Sub-Agents", exact=True)).to_have_count(0)
         expect(page.locator('[data-testid="timeline-surface"]')).to_be_visible()
         prefix = os.environ.get("MEIVA_SCROLLBAR_EVIDENCE_PREFIX")
