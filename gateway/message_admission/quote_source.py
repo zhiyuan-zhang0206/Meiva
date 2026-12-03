@@ -259,8 +259,8 @@ async def resolve_runtime_quote(request: Request, agent: int, quote: QuoteV2) ->
         raise HTTPException(410, "Quote source has been withdrawn")
     if evidence.text is None:
         raise HTTPException(503, "Quote source is temporarily unavailable")
-    if evidence.running or " ".join(quote.selection.split()) not in " ".join(evidence.text.split()):
-        raise HTTPException(422, "Selected text does not match an eligible source")
+    if evidence.running:
+        raise HTTPException(422, "Quote source is still running")
     return Quote(
         source_agent_id=agent,
         source_item_id=quote.source_key,

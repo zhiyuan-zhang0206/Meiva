@@ -76,7 +76,7 @@ def test_native_timeline_catches_up_when_final_redis_hint_is_lost(
     legacy = history.removesuffix("/v2")
     assert REPLY_TEXT in gateway_get(legacy, timeout=5).text
     message = f"{e2e_env.gateway_url}/api/agents/{agent}/messages"
-    _assert_quote(message, reply["source_key"], reply["seq"])
+    _assert_quote(message, agent, reply["source_key"], reply["seq"])
     with page.expect_request(lambda request: "/timeline/v2?after_seq=" in request.url):
         old_client_send = gateway_post(
             message, json={"source": "user", "content": "Legacy writer input"}, timeout=5
@@ -115,21 +115,36 @@ def _assert_native_usage_settled(agent: int) -> None:
     )
 
 
-def _assert_quote(message: str, key: str, seq: str) -> None:
-    forged = gateway_post(
+def _assert_quote(message: str, agent: int, key: str, seq: str) -> None:
+    missing_source = gateway_post(
+        message,
+        json={
+            "source": "user",
+            "content": "Follow-up",
+            "quote_v2": {
+                "source_key": source_key(agent, "test-probe", "missing-quote-source", "reply"),
+                "seq": seq,
+                "selection": REPLY_TEXT,
+            },
+        },
+        timeout=5,
+    )
+    assert missing_source.status_code == 422
+    wrong_seq = gateway_post(
         message,
         json={
             "source": "user",
             "content": "Follow-up",
             "quote_v2": {
                 "source_key": key,
-                "seq": seq,
-                "selection": "not in the reply",
+                "seq": str(int(seq) + 999),
+                "selection": REPLY_TEXT,
             },
         },
         timeout=5,
     )
-    assert forged.status_code == 422
+    assert wrong_seq.status_code == 422
+    rendered_selection = "clipboard_read returns a JSON envelope"
     accepted = gateway_post(
         message,
         json={
@@ -138,12 +153,24 @@ def _assert_quote(message: str, key: str, seq: str) -> None:
             "quote_v2": {
                 "source_key": key,
                 "seq": seq,
-                "selection": REPLY_TEXT,
+                "selection": rendered_selection,
             },
         },
         timeout=5,
     )
     assert accepted.status_code == 201, accepted.text
+    inbound_id = cast(dict[str, int], accepted.json())["inbound_id"]
+    with psycopg.connect(settings.data_plane.db_url) as conn:
+        row = conn.execute(
+            "SELECT payload->'quote' FROM inbound_messages WHERE id=%s",
+            (inbound_id,),
+        ).fetchone()
+    assert row is not None
+    persisted = cast(dict[str, object], row[0])
+    assert persisted["text"] == rendered_selection
+    assert persisted["author"] == "Agent"
+    assert persisted["source_seq"] == seq
+    assert persisted["source_item_id"] == key
 
 
 def _assert_legacy_input_indexed(history: str, seq: str) -> None:
