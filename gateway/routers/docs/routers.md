@@ -36,7 +36,6 @@ OKF viewer. Fleet graph keeps its route-local query.
 - **frontend_telemetry** (`POST /api/frontend-telemetry`) — user-modeling telemetry ingest: validates a batch of tracked frontend interactions (page/element/session_id/key/value, no free text) and emits one `frontend_interaction` event per accepted interaction into the unified stream (per-session rate-limit backstop)
 - **inventory** (`/api/inventory`) — cross-machine plugin + MCP enable/disable panel
 - **skills** (`/api/skills`) — read-only: this machine's `$MEIVA_HOME/skills/` load dir × install registry view (layer=core/plugin/machine/untracked, `modified_locally` drift flag). Unlike inventory, skills are **per-machine** (no cluster-shared rows)—no `?machine=` matrix, reports only this gateway's own
-- **guide** (`POST /api/keyed/v1/guide/draft`) — ops entry: spawn an `meiva-guide` agent to handle natural-language ops requests
 
 ### Frontend UI data
 

@@ -1,5 +1,5 @@
-exports = ["page.tsx"]
+exports = ["schedules-panel.tsx"]
 
 [uses]
-"page.test.tsx" = ["page.tsx"]
-"page.tsx" = ["_schedule_components.tsx"]
+"schedules-panel.test.tsx" = ["schedules-panel.tsx"]
+"schedules-panel.tsx" = ["_schedule_components.tsx"]

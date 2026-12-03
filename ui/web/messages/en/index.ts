@@ -9,7 +9,6 @@ import contextBreakdown from "./agents/contextBreakdown.json";
 import contextMeter from "./agents/contextMeter.json";
 import control from "./operations/control.json";
 import displaySettings from "./interface/displaySettings.json";
-import guide from "./interface/guide.json";
 import insights from "./operations/insights.json";
 import toUser from "./interface/toUser.json";
 import inspector from "./interface/inspector.json";
@@ -34,7 +33,6 @@ const messages = {
   contextMeter,
   control,
   displaySettings,
-  guide,
   insights,
   inspector,
   toUser,

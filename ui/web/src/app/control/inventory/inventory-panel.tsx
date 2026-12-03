@@ -15,7 +15,6 @@ import { cn } from "@/lib/format/utils";
 import { FLEX, MIN_W_0 } from "@/lib/layout/layout";
 import { useApi } from "@/lib/transport/transport-context";
 import { useSectionVisible } from "../visibility";
-import { PluginsInventory } from "./_plugins";
 
 export { PluginsInventory } from "./_plugins";
 
@@ -74,19 +73,5 @@ export function McpInventory() {
     </>}
     {save.error && <InlineError>{t("saveFailed", { error: errMsg(save.error) })}</InlineError>}
     {rejected && <InlineError>{t("changeNotApplied", { reason: rejected })}</InlineError>}
-  </div>;
-}
-
-export default function InventoryPage() {
-  const t = useTranslations("inventory");
-  return <div className="space-y-6">
-    <section>
-      <h2 className="mb-2 text-xs uppercase tracking-wide text-muted-foreground">{t("plugins")}</h2>
-      <PluginsInventory />
-    </section>
-    <section>
-      <h2 className="mb-2 text-xs uppercase tracking-wide text-muted-foreground">{t("mcpServers")}</h2>
-      <McpInventory />
-    </section>
   </div>;
 }

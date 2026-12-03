@@ -35,7 +35,7 @@ describe("InspectorPanel", () => {
         schedules: [{
           id: 1, source: "platform", name: "Daily report", enabled: true, status: "scheduled", trigger_kind: "every",
           cron_expr: null, interval_seconds: 3600, run_at: null, next_launch_at: null,
-          owner_agent_id: 1, created_by_agent_id: 1, machine: "test-host",
+          owner_agent_id: 1, created_by_agent_id: 1, machine: "test-host", placement_status: "ok",
         }],
         background_work: {
           ...emptyWork,

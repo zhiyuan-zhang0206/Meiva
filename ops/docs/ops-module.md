@@ -126,7 +126,7 @@ sample (psutil cannot be made to fail).
 post-commit announcement contract. Its cursor-owned SQL writer is
 `base.agents.birth.transaction.insert_agent_birth`.
 The writer opens no connection, commits nothing and performs no launch.
-A keyed birth retains its original snapshot in this same transaction; see [Guarded Draft Agent Creation](../../gateway/agents/docs/guarded-drafts.md).
+A keyed birth retains its original snapshot in this same transaction; see [Guarded Agent Creation](../../gateway/agents/docs/guarded-creation.md).
 
 ## Host configuration and inventory proof
 

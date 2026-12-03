@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 from fastapi import HTTPException
 from psycopg import sql
@@ -17,6 +17,7 @@ from base.api_contracts.agent_contract import AgentStatus, Harness, LivenessStat
 from base.db.rows import query_all, query_one
 from base.host.boundary.json_values import is_object_dict
 from gateway.inspect.schemas import InspectorScheduleInfo
+from gateway.schemas.placement import MachineSnapshot, judge_placement
 
 
 class InspectDbRows(NamedTuple):
@@ -66,6 +67,60 @@ def _resolve_live_overlay(row: _AgentLiveRow) -> dict[str, object]:
     return overlay
 
 
+@dataclass(frozen=True)
+class _SchedulePlacementRow:
+    id: int
+    name: str
+    enabled: bool
+    status: str
+    trigger_kind: Literal["at", "cron", "every"]
+    cron_expr: str | None
+    interval_seconds: int | None
+    run_at: datetime | None
+    next_launch_at: datetime | None
+    owner_agent_id: int | None
+    created_by_agent_id: int | None
+    machine: str
+    machine_registered: bool
+    paused_at: datetime | None
+    pause_reason: str | None
+    stopped_at: datetime | None
+    maintenance_reason: str | None
+    online: bool | None
+    consecutive_failures: int | None
+
+
+def _project_inspector_schedule(row: _SchedulePlacementRow) -> InspectorScheduleInfo:
+    verdict = judge_placement(
+        machine=row.machine,
+        snapshot=MachineSnapshot(
+            registered=row.machine_registered,
+            paused_at=row.paused_at,
+            pause_reason=row.pause_reason,
+            stopped_at=row.stopped_at,
+            maintenance_reason=row.maintenance_reason,
+            online=row.online,
+            consecutive_failures=row.consecutive_failures or 0,
+        ),
+    )
+    return InspectorScheduleInfo(
+        id=row.id,
+        name=row.name,
+        enabled=row.enabled,
+        status=row.status,
+        trigger_kind=row.trigger_kind,
+        cron_expr=row.cron_expr,
+        interval_seconds=row.interval_seconds,
+        run_at=row.run_at,
+        next_launch_at=row.next_launch_at,
+        owner_agent_id=row.owner_agent_id,
+        created_by_agent_id=row.created_by_agent_id,
+        machine=row.machine,
+        placement_status=verdict.status,
+        placement_reason=verdict.reason,
+    )
+
+
 def db_rows_blocking(pool: ConnectionPool, agent_id: int) -> InspectDbRows:
     """Read the current agent state and its schedules in one DB borrow."""
     with pool.connection() as conn:
@@ -82,26 +137,33 @@ def db_rows_blocking(pool: ConnectionPool, agent_id: int) -> InspectDbRows:
         )
         if row is None:
             raise HTTPException(status_code=404, detail=f"agent {agent_id} not found")
-        schedules = query_all(
+        schedule_rows = query_all(
             conn,
-            InspectorScheduleInfo,
+            _SchedulePlacementRow,
             sql.SQL("""
-                SELECT id, name, enabled, status, trigger_kind, cron_expr, interval_seconds,
-                       run_at, next_launch_at, owner_agent_id, created_by_agent_id, machine
+                SELECT schedules.id, schedules.name, schedules.enabled, schedules.status,
+                       schedules.trigger_kind, schedules.cron_expr, schedules.interval_seconds,
+                       schedules.run_at, schedules.next_launch_at, schedules.owner_agent_id,
+                       schedules.created_by_agent_id, schedules.machine,
+                       m.name IS NOT NULL AS machine_registered, m.paused_at, m.pause_reason,
+                       m.stopped_at, m.maintenance_reason, mp.online, mp.consecutive_failures
                 FROM schedules
-                WHERE owner_agent_id = %s AND {active}
-                ORDER BY CASE status
+                LEFT JOIN machines m ON m.name = schedules.machine
+                LEFT JOIN machine_probe mp ON mp.machine_name = schedules.machine
+                WHERE schedules.owner_agent_id = %s AND {active}
+                ORDER BY CASE schedules.status
                              WHEN 'running' THEN 0
                              WHEN 'error' THEN 1
                              WHEN 'scheduled' THEN 2
                              WHEN 'stopped' THEN 3
                              ELSE 4
                          END,
-                         next_launch_at ASC NULLS LAST,
-                         id DESC
+                         schedules.next_launch_at ASC NULLS LAST,
+                         schedules.id DESC
             """).format(active=ACTIVE_SCHEDULE_PREDICATE),
             (agent_id,),
         )
+        schedules = [_project_inspector_schedule(srow) for srow in schedule_rows]
         overlay = _resolve_live_overlay(row)
         return InspectDbRows(
             machine=row.machine,

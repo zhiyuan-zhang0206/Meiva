@@ -130,9 +130,6 @@ from gateway.routers import (
 from gateway.routers import (
     frontend_telemetry as frontend_telemetry_router,
 )
-from gateway.routers import (
-    guide as guide_router,
-)
 from gateway.routers import host_permissions as host_permissions_router
 from gateway.routers import (
     notifications as notifications_router,
@@ -592,7 +589,6 @@ def create_app(
         settings_router.router,
         notifications_router.router,
         schedules_router.router,
-        guide_router.router,
         inventory_router.router,
         plugins_router.router,
         skills_router.router,

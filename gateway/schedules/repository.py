@@ -17,8 +17,8 @@ from base.daemon.schedules.builtin_schedules import (
 )
 from base.db.rows import query_all, query_one
 from gateway.schedules.contracts import ScheduleSummary, ScheduleView
-from gateway.schedules.placement import MachineSnapshot, judge_placement
 from gateway.schedules.rows import ScheduleFullRow, ScheduleSummaryRow
+from gateway.schemas.placement import MachineSnapshot, judge_placement
 
 SCHEDULE_BASE_COLS = (
     "s.id, s.name, s.description, s.command, s.enabled, s.status, s.last_error, "

@@ -28,7 +28,6 @@ propagate. Configured compact-history depth still bounds accessible segments.
 
 - [Agent Router Surfaces](agents-router/agents-router.md) — lifecycle, list, state and per-agent read surfaces.
 - [Guarded Agent Creation](guarded-creation.md) — keyed creation and original birth acceptance.
-- [Guarded Draft Agent Creation](guarded-drafts.md) — keyed draft creation.
 - [Cancel and Compact Requests](control-acceptance.md) — cancel and compact acceptance, separate from native application.
 - [Guarded launch retry acceptance](launch-retry.md) — explicit native launch retry.
 - [System Note Acceptance](system-note.md) — system-note writes.

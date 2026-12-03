@@ -1,5 +1,3 @@
-# meiva:note
-# Pure placement judgment for machine-placed schedules.
 # meiva:link gateway/schedules/docs/schedules.md
 
 from __future__ import annotations

@@ -1,30 +1,28 @@
 "use client";
 
-// meiva:note
-// General exposes everyday preferences; Advanced keeps display details and operational
-// controls. The standalone legacy route retains the complete editor. All views use the
-// same persisted user settings and retain the existing save and failure behavior.
-
 import {
   Activity,
-  EyeOff,
   Bookmark,
   Calendar,
   CalendarClock,
   Clock,
+  EyeOff,
   Layers,
   MessageSquareText,
   MoveHorizontal,
   Palette,
 } from "lucide-react";
-import { Spinner } from "@/components/ui/spinner";
-import { cn } from "@/lib/format/utils";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 
-import { DEFAULT_DATE_FORMAT } from "@/lib/contracts/types";
+import { Spinner } from "@/components/ui/spinner";
 import { groupedModels, isSuperseded } from "@/lib/contracts/models";
+import { DEFAULT_DATE_FORMAT } from "@/lib/contracts/types";
+import { cn } from "@/lib/format/utils";
 import { useBreakpoint } from "@/lib/layout/breakpoint";
+import { FLEX } from "@/lib/layout/layout";
+import { normalizeThemeMode } from "@/lib/layout/theme-runtime";
+import { readStoredSetting, useDebouncedSetting, useUserSettings } from "@/lib/state/use-user-settings";
 import {
   TIMELINE_NARROW_BREAKPOINT_PX,
   TIMELINE_WIDTH_PX_DEFAULT,
@@ -32,16 +30,12 @@ import {
   TIMELINE_WIDTH_PX_MIN,
   TIMELINE_WIDTH_PX_STEP,
 } from "@/lib/timeline/timeline-width";
-import { normalizeThemeMode } from "@/lib/layout/theme-runtime";
-import { readStoredSetting, useDebouncedSetting, useUserSettings } from "@/lib/state/use-user-settings";
-import { FLEX } from "@/lib/layout/layout";
-import { ModelPickerSection } from "./_model_picker";
-import { RadioRow, SettingsSection, SliderRow, ToggleRow } from "./_rows";
 import { useApi } from "@/lib/transport/transport-context";
 
-export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general" | "advanced" | "all" }) {
-  const general = mode !== "advanced";
-  const advanced = mode !== "general";
+import { ModelPickerSection } from "./_model_picker";
+import { RadioRow, SettingsSection, SliderRow, ToggleRow } from "./_rows";
+
+export default function DisplayPanel() {
   const client = useApi();
   const t = useTranslations("displaySettings");
   const { settings, setSetting, isLoading } = useUserSettings();
@@ -49,19 +43,12 @@ export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general"
     "display.timeline_width_px",
     TIMELINE_WIDTH_PX_DEFAULT,
   );
-  // Task #805: the width ratio is a desktop concept — on narrow viewports
-  // (below md, phones) the timeline is full-width and the setting is inert,
-  // so the slider is disabled here rather than promising an effect it won't
-  // have. Same 768px boundary the layout itself uses.
   const { isNarrow } = useBreakpoint();
 
-  // Fetch models for the model picker visibility section.
-  // Must be called unconditionally (before any early return) — React hook rules.
   const { data: modelsData } = useQuery({
     queryKey: ["models"],
     queryFn: () => client.getModels(),
     staleTime: Infinity,
-    enabled: advanced,
   });
 
   if (isLoading) {
@@ -73,36 +60,22 @@ export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general"
   }
 
   const hiddenModels: string[] = readStoredSetting<string[]>(settings["models.hidden"], []);
-  // meiva:note
-  // A provider switch turns its whole family off without touching the per-model
-  // rows: the models keep the state the user gave them, and while the provider is
-  // off those rows are not editable (user 2026-10-20). The spawn picker reads the
-  // same two lists, so an off provider contributes no models there either.
   // meiva:link ui/web/src/docs/frontend-components/creation-availability/model-presentation.md
   const hiddenProviders: string[] = readStoredSetting<string[]>(settings["models.hidden_providers"], []);
-  // meiva:note
-  // A superseded model is not a toggle: the spawn picker already refuses it, so a
-  // switch here would change nothing a spawn would read (user 2026-10-20: entries
-  // that occupy space and do nothing). It is dropped from the list rather than
-  // shown disabled with an explanation.
-  // meiva:link ui/web/src/docs/frontend-components/creation-availability/model-presentation.md
   const modelGroups = groupedModels(modelsData, (m) => !isSuperseded(modelsData, m));
 
   return (
     <div className="space-y-6">
-      {general && (
-        <SettingsSection id="display-sidebar" title={t("sidebar")}>
-          <ToggleRow
-            icon={EyeOff}
-            label={t("showHiddenAgents")}
-            description={t("showHiddenAgentsDesc")}
-            value={settings["display.show_hidden_agents"] === true}
-            onChange={(value) => setSetting("display.show_hidden_agents", value)}
-          />
-        </SettingsSection>
-      )}
+      <SettingsSection id="display-sidebar" title={t("sidebar")}>
+        <ToggleRow
+          icon={EyeOff}
+          label={t("showHiddenAgents")}
+          description={t("showHiddenAgentsDesc")}
+          value={settings["display.show_hidden_agents"] === true}
+          onChange={(value) => setSetting("display.show_hidden_agents", value)}
+        />
+      </SettingsSection>
 
-      {general && (
       <SettingsSection id="display-composer" title={t("composer")}>
         <ToggleRow
           icon={MessageSquareText}
@@ -112,26 +85,22 @@ export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general"
           onChange={(v) => setSetting("behavior.replySuggestions", v)}
         />
       </SettingsSection>
-      )}
 
-      {general && (
-        <SettingsSection id="display-theme" title={t("theme")}>
-          <RadioRow
-            icon={Palette}
-            label={t("appearance")}
-            description={t("appearanceDescription")}
-            options={[
-              { value: "system", label: t("themeSystem") },
-              { value: "light", label: t("themeLight") },
-              { value: "dark", label: t("themeDark") },
-            ]}
-            value={normalizeThemeMode(settings["display.theme"])}
-            onChange={(v) => setSetting("display.theme", normalizeThemeMode(v))}
-          />
-        </SettingsSection>
-      )}
+      <SettingsSection id="display-theme" title={t("theme")}>
+        <RadioRow
+          icon={Palette}
+          label={t("appearance")}
+          description={t("appearanceDescription")}
+          options={[
+            { value: "system", label: t("themeSystem") },
+            { value: "light", label: t("themeLight") },
+            { value: "dark", label: t("themeDark") },
+          ]}
+          value={normalizeThemeMode(settings["display.theme"])}
+          onChange={(v) => setSetting("display.theme", normalizeThemeMode(v))}
+        />
+      </SettingsSection>
 
-      {advanced && (
       <SettingsSection id="display-features" title={t("features")}>
         <ToggleRow
           icon={Bookmark}
@@ -141,9 +110,7 @@ export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general"
           onChange={(v) => setSetting("feature.reloadReadingRestore", v)}
         />
       </SettingsSection>
-      )}
 
-      {advanced && (
       <SettingsSection id="display-timestamps" title={t("timestamps")}>
         <ToggleRow
           icon={CalendarClock}
@@ -175,9 +142,7 @@ export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general"
           onChange={(v) => setSetting("display.date_format", v)}
         />
       </SettingsSection>
-      )}
 
-      {advanced && (
       <SettingsSection id="display-timeline" title={t("timeline")}>
         <ToggleRow
           icon={Layers}
@@ -204,12 +169,7 @@ export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general"
           disabled={isNarrow}
         />
       </SettingsSection>
-      )}
 
-
-
-
-      {advanced && (
       <SettingsSection id="display-realtime" title={t("connection")}>
         <ToggleRow
           icon={Activity}
@@ -219,9 +179,7 @@ export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general"
           onChange={(v) => setSetting("web.sseSingleStream", v)}
         />
       </SettingsSection>
-      )}
 
-      {advanced && (
       <SettingsSection id="display-model-picker" title={t("modelPicker")}>
         <ModelPickerSection
           groups={modelGroups}
@@ -244,7 +202,6 @@ export default function DisplaySettingsPage({ mode = "all" }: { mode?: "general"
           }
         />
       </SettingsSection>
-      )}
     </div>
   );
 }

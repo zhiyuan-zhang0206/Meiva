@@ -14,10 +14,8 @@ import pytest
 
 from base.config import settings
 from base.paths import meiva_home
-from base.sessions.tests.poll_until import poll_until
-from tests.e2e._credentials import gateway_client, gateway_post
+from tests.e2e._credentials import gateway_client
 from tests.e2e._ports import GATEWAY_URL
-from tests.e2e.fakes.scenario_recording import model_inputs, reset_record
 
 _EVERY_MINUTE = {"trigger_kind": "every", "interval_seconds": 60}
 
@@ -175,38 +173,6 @@ def test_rest_runs_and_logs_read_persisted_history_and_transcript(
         logs.raise_for_status()
         assert logs.json() == {"source": "latest", "lines": ["second line"]}
         assert client.get("/api/schedules/999999999/runs").status_code == 404
-
-
-@pytest.mark.scenario("tests.e2e.fakes.scenarios.schedules:build")
-def test_draft_launches_a_writer_with_the_request_in_model_input(spawned_agent: int) -> None:
-    reset_record()
-    request_text = "e2e draft consolidate memory each night"
-    response = gateway_post(
-        f"{GATEWAY_URL}/api/keyed/v1/schedules/draft",
-        json={"nl": request_text},
-        headers={"Idempotency-Key": "e2e-draft", "Idempotency-Scope": "principal-v1"},
-        timeout=90.0,
-    )
-    response.raise_for_status()
-    writer_id = int(response.json()["agent_id"])
-    assert writer_id != spawned_agent
-    try:
-        poll_until(
-            lambda: (bool(model_inputs(writer_id)), model_inputs(writer_id)),
-            timeout=60.0,
-            interval=0.3,
-            what="draft writer receives its first model input",
-        )
-        human = "\n".join(
-            message["text"] for message in model_inputs(writer_id)[0] if message["type"] == "human"
-        )
-        assert request_text in human
-        assert "meiva.skills.meiva_guide.schedules" in human
-        with psycopg.connect(settings.data_plane.db_url) as conn:
-            row = conn.execute("SELECT label FROM agents WHERE id = %s", (writer_id,)).fetchone()
-        assert row == ("meiva-schedule-writer",)
-    finally:
-        gateway_post(f"{GATEWAY_URL}/api/agents/{writer_id}/release", timeout=10.0)
 
 
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.schedules:build")

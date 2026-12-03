@@ -18,7 +18,6 @@ const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 // Files permitted to call localStorage.setItem directly. Each is an EPHEMERAL,
 // per-device selection deliberately kept out of the DB.
 const SETITEM_ALLOWLIST = new Set<string>([
-  "app/control/config/page.tsx", // control.config.collapsedGroups — per-device group disclosure state
   "lib/agents/use-agents.ts", // meiva.active.agent_id — last-viewed agent
   // meiva:note
   // meiva.home.contextPanelOpen: shared-context panel open/closed on this device.

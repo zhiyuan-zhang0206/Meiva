@@ -13,7 +13,6 @@ import type {
   CompactAgentResponse,
   ConfigView,
   ConfigWriteResult,
-  GuideDraftResponse,
   ClusterPluginsView,
   ClusterPluginSaved,
   InterruptAgentResponse,
@@ -28,7 +27,6 @@ import type {
   RestartAgentResponse,
   RetryLaunchAccepted,
   ScheduleCreate,
-  ScheduleDraftResponse,
   ScheduleLogsView,
   ScheduleRunView,
   ScheduleSummary,
@@ -53,7 +51,6 @@ import { configPath, harnessAvailabilityPath, inventoryPath, resolvedConfigPath,
 import { memoryNotePath } from "./routes/control-routes";
 import type { Http } from "./http";
 import { keyedJson, keyedPost, patchJson, postInit, postJson, putJson } from "./plans";
-import { confirmDraftReceipt } from "./plans";
 import { STATS_REQUEST_TIMEOUT_MS } from "./plans";
 
 // meiva:note
@@ -65,10 +62,6 @@ function hasOpenSet(body: unknown): body is { open: QuestionItem[] } {
 
 export function createControlApi(http: Http) {
   const { send: f, ok, okOrConflict, jsonTimed: jsonWithTimeout, newOperationKey } = http;
-
-  const draftAgent = (path: string, body: unknown, operationKey: string): Promise<GuideDraftResponse> =>
-    Promise.resolve().then(() => f(path, keyedJson(body, operationKey)))
-      .then((response) => http.decoded(response, confirmDraftReceipt));
 
   return {
 
@@ -242,14 +235,6 @@ export function createControlApi(http: Http) {
 
     scheduleRuns: (id: number, limit = 50): Promise<ScheduleRunView[]> => {
       return f(`/api/schedules/${id}/runs?limit=${limit}`).then(ok<ScheduleRunView[]>);
-    },
-
-    draftSchedule: (nl: string, operationKey: string = newOperationKey()): Promise<ScheduleDraftResponse> => {
-      return draftAgent("/api/keyed/v1/schedules/draft", { nl }, operationKey);
-    },
-
-    draftGuide: (nl: string, operationKey: string = newOperationKey()): Promise<GuideDraftResponse> => {
-      return draftAgent("/api/keyed/v1/guide/draft", { nl }, operationKey);
     },
 
     getSettings: (): Promise<UserSettingListResponse> => {

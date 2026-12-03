@@ -4,9 +4,9 @@ Settings opens as a floating modal dialog (`SettingsModal` / `SettingsModalHost`
 
 The modal mounts only while open and mounts only the selected category:
 
-- **Preferences**: `General` (communication style, default model, everyday sidebar/composer/appearance preferences).
+- **Preferences**: `General` (communication style and personal display/behavior preferences).
 - **Manage**: `Schedules`, `Skills`, `Plugins`, `MCP`.
-- **System**: `Status` (compact `Machines` table, exception-only service health warnings, and lightweight Grafana Metrics & Alerts links), `Advanced` (Agent settings, Resources & services, Interface details), `Guide`, and `App` (desktop bridge only).
+- **System**: `Status` (compact `Machines` table, exception-only service health warnings, and lightweight Grafana Metrics & Alerts links), and `App` (desktop bridge only).
 
 Legacy `/control` (including `#hash` and `?schedule=<id>`) routes redirect smoothly to `/` with the Settings modal open to the matching category. Deep links from the Inspector's `SchedulesSection` and the sidebar empty-state hidden-agents notice open the Settings modal directly to the target category/schedule with zero route bounce.
 

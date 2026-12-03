@@ -2,8 +2,6 @@
 
 Server data enters UI via React Query cache, kept live by SSE while visible; hidden pages leave the transport and reconcile when visible again. SSE connects directly to FastAPI (not through Next rewrites — Turbopack dev proxy buffers SSE).
 
-Draft entry acceptance: [Browser Draft Agent Submission](draft-agents.md).
-
 ## Submitted uploads
 
 Selected, pasted or dropped files (including images) stage immediately via

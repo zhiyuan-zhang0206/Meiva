@@ -4762,73 +4762,6 @@
         }
       }
     },
-    "/api/keyed/v1/schedules/draft": {
-      "post": {
-        "summary": "Guarded Draft Schedule",
-        "operationId": "guarded_draft_schedule_api_keyed_v1_schedules_draft_post",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128,
-              "title": "Idempotency-Key"
-            }
-          },
-          {
-            "name": "Idempotency-Scope",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Idempotency-Scope"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ScheduleDraftRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ScheduleDraftResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/schedules/{schedule_id}/launch-env": {
       "get": {
         "summary": "Get Schedule Launch Env",
@@ -5447,74 +5380,6 @@
                     "$ref": "#/components/schemas/ScheduleRunView"
                   },
                   "title": "Response Get Schedule Runs Api Schedules  Schedule Id  Runs Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/keyed/v1/guide/draft": {
-      "post": {
-        "summary": "Guarded Draft Guide",
-        "description": "Spawn an meiva-guide agent for a natural-language ops request and return its\nid so the UI can open the conversation. Replays one raw draft intent and its\noriginal birth.",
-        "operationId": "guarded_draft_guide_api_keyed_v1_guide_draft_post",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128,
-              "title": "Idempotency-Key"
-            }
-          },
-          {
-            "name": "Idempotency-Scope",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Idempotency-Scope"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GuideDraftRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GuideDraftResponse"
                 }
               }
             }
@@ -11178,33 +11043,6 @@
         ],
         "title": "GatewayMessageIn"
       },
-      "GuideDraftRequest": {
-        "properties": {
-          "nl": {
-            "type": "string",
-            "title": "Nl",
-            "description": "Natural-language operations request for the guide agent."
-          }
-        },
-        "type": "object",
-        "required": [
-          "nl"
-        ],
-        "title": "GuideDraftRequest"
-      },
-      "GuideDraftResponse": {
-        "properties": {
-          "agent_id": {
-            "type": "integer",
-            "title": "Agent Id"
-          }
-        },
-        "type": "object",
-        "required": [
-          "agent_id"
-        ],
-        "title": "GuideDraftResponse"
-      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -11712,6 +11550,29 @@
           "machine": {
             "type": "string",
             "title": "Machine"
+          },
+          "placement_status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "unregistered",
+              "paused",
+              "stopped",
+              "offline"
+            ],
+            "title": "Placement Status",
+            "default": "ok"
+          },
+          "placement_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placement Reason"
           }
         },
         "type": "object",
@@ -15742,33 +15603,6 @@
           "trigger_kind"
         ],
         "title": "ScheduleCreate"
-      },
-      "ScheduleDraftRequest": {
-        "properties": {
-          "nl": {
-            "type": "string",
-            "title": "Nl",
-            "description": "Natural-language description of the scheduled task."
-          }
-        },
-        "type": "object",
-        "required": [
-          "nl"
-        ],
-        "title": "ScheduleDraftRequest"
-      },
-      "ScheduleDraftResponse": {
-        "properties": {
-          "agent_id": {
-            "type": "integer",
-            "title": "Agent Id"
-          }
-        },
-        "type": "object",
-        "required": [
-          "agent_id"
-        ],
-        "title": "ScheduleDraftResponse"
       },
       "ScheduleLogsView": {
         "properties": {
