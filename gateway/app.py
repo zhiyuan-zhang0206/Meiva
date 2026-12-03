@@ -85,8 +85,6 @@ from gateway.events import router as events_router
 from gateway.events import system as system_router
 from gateway.events.timeline_heads import TimelineHeadsAppState, open_timeline_heads
 from gateway.extensions import inventory as inventory_router
-from gateway.extensions import packages as packages_router
-from gateway.extensions import plugin_ui as plugin_ui_router
 from gateway.extensions import plugins as plugins_router
 from gateway.extensions import registry as extensions_registry_router
 from gateway.extensions import skills as skills_router
@@ -599,7 +597,6 @@ def create_app(
         plugins_router.router,
         skills_router.router,
         extensions_registry_router.router,
-        packages_router.router,
         metrics_router.router,
         events_router.router,
         merged_stream_router.router,
@@ -608,7 +605,6 @@ def create_app(
         memory_router.router,
         frontend_telemetry_router.router,
         grafana_router.router,
-        plugin_ui_router.router,
         ui_contributions_router.router,
         uploads_router.router,
         upload_delivery_router.router,

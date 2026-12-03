@@ -6,7 +6,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
-import { PackageDraftEntry } from "@/components/plugins/package-draft-entry";
 import { InlineError } from "@/components/ui/inline-error";
 import { Spinner } from "@/components/ui/spinner";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -43,10 +42,6 @@ export function McpInventory() {
     : null;
 
   return <div className="space-y-4">
-    <div className="space-y-2">
-      <PackageDraftEntry kind="mcp" />
-      <p className="text-xs text-muted-foreground">{t("mcpInstallScope")}</p>
-    </div>
     <p className="text-sm text-muted-foreground">{t("machineMcpHelp")}</p>
     {inventory.isLoading && <Spinner className="size-6" label={t("loadingMcp")} />}
     {inventory.error && <InlineError onRetry={() => void inventory.refetch()}>{t("couldntLoad")}</InlineError>}

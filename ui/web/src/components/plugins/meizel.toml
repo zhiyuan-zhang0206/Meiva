@@ -1,9 +1,0 @@
-exports = ["package-draft-entry.tsx", "plugin-nav.tsx", "plugin-page-frame.tsx", "theme-pack-tokens.tsx"]
-
-[uses]
-"package-draft-entry.test.tsx" = ["package-draft-entry.tsx"]
-"plugin-nav-icon.test.ts" = ["plugin-nav-icon.ts"]
-"plugin-nav.test.tsx" = ["plugin-nav.tsx"]
-"plugin-nav.tsx" = ["plugin-nav-icon.ts"]
-"plugin-page-frame.test.tsx" = ["plugin-page-frame.tsx"]
-"theme-pack-tokens.test.tsx" = ["theme-pack-tokens.tsx"]

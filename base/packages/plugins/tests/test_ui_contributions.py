@@ -1,11 +1,9 @@
-import re
 from typing import Any, cast
 
 import pytest
 
 from base.packages.plugins import manifest as pm
 from base.packages.plugins.manifest import ManifestError
-from base.packages.plugins.surface import ui_contributions as ui
 
 
 def _ui(**contributions: object) -> dict[str, object]:
@@ -29,91 +27,26 @@ def _rejects(match: str, **contributions: object) -> None:
         _ui(**contributions)
 
 
-def test_nav_icons_are_lucide_names() -> None:
-    for name in ui.NAV_ICONS:
-        assert re.match(r"^[a-z][a-z0-9-]*$", name), name
-    assert len(set(ui.NAV_ICONS)) == len(ui.NAV_ICONS)
-
-
 def test_full_declaration_normalizes() -> None:
     parsed = _ui(
-        agentInspect=[{"title": "Memory pool", "source": "api/inspect", "render": "kv"}],
-        nav=[{"location": "sidebar", "label": "Task board", "icon": "kanban", "page": "board/"}],
         stats=[
             {"id": "codex-zhang0206", "label": "Codex · zhiyuan0206"},
             {"id": "deepseek-balance", "label": "DeepSeek balance"},
         ],
-        themes=[{"name": "solarized", "tokens": {"--background": "oklch(0.99 0.02 90)"}}],
+        statsFace="ui_stats.py",
     )
     assert parsed == {
-        "agentInspect": [{"title": "Memory pool", "source": "api/inspect", "render": "kv"}],
-        "nav": [{"location": "sidebar", "label": "Task board", "icon": "kanban", "page": "board/"}],
         "stats": [
             {"id": "codex-zhang0206", "label": "Codex · zhiyuan0206"},
             {"id": "deepseek-balance", "label": "DeepSeek balance"},
         ],
-        "themes": [{"name": "solarized", "tokens": {"--background": "oklch(0.99 0.02 90)"}}],
+        "statsFace": "ui_stats.py",
     }
 
 
 def test_ui_is_a_declared_contribution_key() -> None:
     assert "ui" in pm.CONTRIBUTION_KEYS
     assert _ui() == {}
-
-
-def test_partial_token_pack_is_allowed() -> None:
-    parsed = _ui(themes=[{"name": "warm", "tokens": {"--primary": "#a31515"}}])
-    assert parsed["themes"] == [{"name": "warm", "tokens": {"--primary": "#a31515"}}]
-
-
-def test_dark_tokens_carry_the_packs_dark_half() -> None:
-    parsed = _ui(
-        themes=[
-            {
-                "name": "warm",
-                "tokens": {"--primary": "#a31515"},
-                "darkTokens": {"--primary": "#ff9d9d"},
-            }
-        ]
-    )
-    assert parsed["themes"] == [
-        {
-            "name": "warm",
-            "tokens": {"--primary": "#a31515"},
-            "darkTokens": {"--primary": "#ff9d9d"},
-        }
-    ]
-
-
-def test_omitting_dark_tokens_leaves_the_key_absent() -> None:
-    parsed = _ui(themes=[{"name": "warm", "tokens": {"--primary": "#a31515"}}])
-    assert "darkTokens" not in cast(list[dict[str, Any]], parsed["themes"])[0]
-
-
-def test_dark_tokens_validate_exactly_like_tokens() -> None:
-    base = {"name": "x", "tokens": {"--primary": "#fff"}}
-    _rejects("unknown token", themes=[{**base, "darkTokens": {"--wallpaper": "#000"}}])
-    _rejects("not themable", themes=[{**base, "darkTokens": {"--radius": "2rem"}}])
-    _rejects(
-        "not a color literal", themes=[{**base, "darkTokens": {"--background": "var(--evil)"}}]
-    )
-    _rejects("at least one token", themes=[{**base, "darkTokens": {}}])
-
-
-def test_a_misspelled_dark_tokens_is_refused_not_ignored() -> None:
-    _rejects(
-        "unknown field 'darktokens'",
-        themes=[
-            {"name": "x", "tokens": {"--primary": "#fff"}, "darktokens": {"--primary": "#000"}}
-        ],
-    )
-
-
-def test_every_renderer_and_location_is_accepted() -> None:
-    for render in ui.INSPECT_RENDERERS:
-        _ui(agentInspect=[{"title": "T", "source": "x", "render": render}])
-    for location in ui.NAV_LOCATIONS:
-        _ui(nav=[{"location": location, "label": "L", "icon": "activity", "page": "p"}])
 
 
 def test_stat_cards_keep_declaration_order() -> None:
@@ -140,87 +73,10 @@ def test_stat_card_duplicate_and_fields() -> None:
     _rejects("expected an object", stats=["a"])
 
 
-def test_unknown_contribution_type_fails() -> None:
-    _rejects("unknown contribution type 'widgets'", widgets=[])
-
-
-def test_unknown_renderer_and_location_fail() -> None:
-    _rejects("not one of", agentInspect=[{"title": "T", "source": "x", "render": "chart"}])
-    _rejects("not one of", nav=[{"location": "modal", "label": "L", "icon": "zap", "page": "p"}])
-
-
-def test_unknown_icon_fails() -> None:
-    _rejects("not one of", nav=[{"location": "sidebar", "label": "L", "icon": "pet", "page": "p"}])
-
-
-def test_unknown_theme_token_fails() -> None:
-    _rejects("unknown token", themes=[{"name": "x", "tokens": {"--wallpaper": "#fff"}}])
-
-
-def test_non_themable_token_fails() -> None:
-    _rejects("not themable", themes=[{"name": "x", "tokens": {"--radius": "2rem"}}])
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "var(--evil)",
-        "url(https://example.com/x.png)",
-        "red",
-        "oklch(0.5 0 0); position: fixed",
-        "oklch(0.5 0 0)}html{display:none",
-        "#ff",
-        "#12345",
-        "rgb(1 2 3)",
-        "",
-    ],
-)
-def test_token_value_must_be_a_color_literal(value: str) -> None:
-    _rejects("not a color literal", themes=[{"name": "x", "tokens": {"--background": value}}])
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "oklch(1 0 0)",
-        "oklch(0.577 0.245 27.325)",
-        "oklch(1 0 0 / 10%)",
-        "oklch(1 0 0 / 0.1)",
-        "oklch(0.5 0.1 120deg)",
-        "#fff",
-        "#ffffff",
-        "#ffffff80",
-    ],
-)
-def test_color_literal_forms_accepted(value: str) -> None:
-    parsed = _ui(themes=[{"name": "x", "tokens": {"--background": value}}])
-    assert cast(list[dict[str, Any]], parsed["themes"])[0]["tokens"]["--background"] == value
-
-
-@pytest.mark.parametrize(
-    "path",
-    ["/absolute", "../escape", "a/../b", "http://evil.example/x", "a\\b", "a/b?c=1", "a/b#frag"],
-)
-def test_source_path_must_stay_under_the_mount(path: str) -> None:
-    _rejects(
-        "(must be relative|invalid path segment|may not contain)",
-        agentInspect=[{"title": "T", "source": path, "render": "markdown"}],
-    )
-
-
-@pytest.mark.parametrize("path", ["board/", "api/inspect", "x", "a/b/c.html", "a-b_c.~1"])
-def test_mount_relative_paths_accepted(path: str) -> None:
-    _ui(agentInspect=[{"title": "T", "source": path, "render": "markdown"}])
-
-
-def test_missing_and_unknown_entry_fields_fail() -> None:
-    _rejects("missing required field 'render'", agentInspect=[{"title": "T", "source": "x"}])
-    _rejects(
-        "unknown field 'script'",
-        agentInspect=[{"title": "T", "source": "x", "render": "kv", "script": "x.js"}],
-    )
-    _rejects("expected an object", nav=["sidebar"])
-    _rejects("expected a list", themes={"name": "x"})
+@pytest.mark.parametrize("retired_key", ["widgets", "nav", "themes", "agentInspect"])
+def test_unknown_and_retired_contribution_types_fail(retired_key: str) -> None:
+    empty: list[object] = []
+    _rejects(f"unknown contribution type {retired_key!r}", **{retired_key: empty})
 
 
 def test_ui_must_be_an_object() -> None:
@@ -233,40 +89,22 @@ def test_ui_must_be_an_object() -> None:
                     "name": "acme",
                     "version": "1.0.0",
                     "engines": {"meiva": ">=0.1.0"},
-                    "contributions": {"ui": ["themes"]},
+                    "contributions": {"ui": ["stats"]},
                 },
             )
         )
 
 
-def test_theme_name_format_and_duplicates() -> None:
-    _rejects("must match", themes=[{"name": "Solarized", "tokens": {"--background": "#fff"}}])
-    _rejects(
-        "duplicate theme 'x'",
-        themes=[
-            {"name": "x", "tokens": {"--background": "#fff"}},
-            {"name": "x", "tokens": {"--background": "#000"}},
-        ],
-    )
-
-
-def test_empty_token_pack_fails() -> None:
-    empty: dict[str, str] = {}
-    _rejects("at least one token", themes=[{"name": "x", "tokens": empty}])
-
-
 def test_every_problem_is_reported_at_once() -> None:
     with pytest.raises(ManifestError) as exc:
         _ui(
-            agentInspect=[{"title": "", "source": "../x", "render": "chart"}],
-            nav=[{"location": "modal", "label": "L", "icon": "pet", "page": "p"}],
+            stats=[{"id": "Bad ID", "label": "x"}, {"id": "ok", "label": ""}],
+            statsFace="../bad.py",
         )
     text = str(exc.value)
-    assert "agentInspect[0].title" in text
-    assert "agentInspect[0].source" in text
-    assert "agentInspect[0].render" in text
-    assert "nav[0].location" in text
-    assert "nav[0].icon" in text
+    assert "stats[0].id" in text
+    assert "stats[1].label" in text
+    assert "statsFace" in text
 
 
 def test_ui_stats_face_valid() -> None:

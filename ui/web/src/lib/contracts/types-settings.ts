@@ -41,8 +41,6 @@ export const USER_SETTING_DEFAULTS: Record<string, unknown> = {
 
   "display.theme": "system",
 
-  "display.theme_pack": null,
-
   "behavior.replySuggestions": true,
   "behavior.spawn_model": null,
   "behavior.spawn_reasoning_effort": null,

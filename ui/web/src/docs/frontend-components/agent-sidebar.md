@@ -13,9 +13,8 @@ it by design; it neither shares the composer's band nor follows the composer's
 height (user ruling 2026-11-01;
 [Bottom rules](home-shell-chrome/bottom-rules.md)).
 
-Below the list, one row of shortcuts in a fixed order: the firing-alert bell,
-the Settings modal trigger, then whatever a plugin contributes (`PluginNavIcons` renders
-nothing when no plugin declares an entry). Insights is merged into Settings → System → Status,
+Below the list, one row of shortcuts in a fixed order: the firing-alert bell
+and the Settings modal trigger. Insights is merged into Settings → System → Status,
 and FleetView was removed. Clicking Settings opens the floating
 Settings modal over the active conversation without route navigation or SSE disconnect. The bell leads the
 row because a standing cluster state outranks navigation (user 2026-10-21). Its

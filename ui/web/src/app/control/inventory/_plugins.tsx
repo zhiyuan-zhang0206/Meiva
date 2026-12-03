@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
-import { PackageDraftEntry } from "@/components/plugins/package-draft-entry";
 import { InlineError } from "@/components/ui/inline-error";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
@@ -33,7 +32,6 @@ export function PluginsInventory() {
     },
   });
   return <div className="space-y-4">
-    <PackageDraftEntry kind="plugin" />
     <p className="text-sm text-muted-foreground">{t("clusterPluginsHelp")}</p>
     {plugins.isLoading && <Spinner className="size-4" label={t("loadingPlugins")} />}
     {plugins.error && <InlineError onRetry={() => void plugins.refetch()}>{t("couldntLoad")}</InlineError>}

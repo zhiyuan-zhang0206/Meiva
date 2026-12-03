@@ -29,7 +29,6 @@ from ops.rpc_schemas import LaunchAgentRequest
 CASES = [
     ("guide", {"nl": "one intent"}),
     ("schedules", {"nl": "one intent"}),
-    ("packages", {"nl": "one intent", "kind": "skill"}),
 ]
 
 
@@ -60,10 +59,6 @@ def test_raw_intent_replay_survives_defaults_and_prompt_changes(
         "SELECT id, content FROM inbound_messages WHERE agent_id=%s", (agent_id,)
     ).fetchall() == [(stored[1], stored[2])]
     assert client.post(path, json={**body, "nl": "changed"}, headers=HEADERS).status_code == 409
-    if surface == "packages":
-        assert (
-            client.post(path, json={**body, "kind": "plugin"}, headers=HEADERS).status_code == 409
-        )
 
 
 @pytest.mark.parametrize("mutation", ["rotated", "admitted", "terminated", "deleted"])

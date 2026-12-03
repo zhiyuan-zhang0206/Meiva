@@ -31,7 +31,6 @@
   "toggleMcp": "Toggle {name} on {machine}",
   "llmProviders": "LLM providers",
   "decisionProviders": "Decision model providers",
-  "mcpInstallScope": "Install opens an installer conversation to choose the target machine. The selector below controls the list and enablement changes.",
   "builtinPlugins": "Built-in plugins",
   "extensionPlugins": "Extensions",
   "noMachines": "No machines available."

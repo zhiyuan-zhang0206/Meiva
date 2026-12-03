@@ -5,7 +5,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { AppUpdateBanner } from "@/components/app/app-settings";
 import { AppConnectionBanner } from "@/components/connection/app-connection-banner";
-import { ThemePackTokens } from "@/components/plugins/theme-pack-tokens";
 import { ThemeColorSync } from "@/components/shell/theme-color-sync";
 import { ToastHost } from "@/components/notifications/toast";
 import { MessagesProvider } from "@/i18n/messages-provider";
@@ -173,8 +172,7 @@ export function Providers({
 }) {
   const [queryClient] = useState(() => createQueryClient());
   // meiva:note
-  // What rides at the root, and why each is here rather than on a page: the plugin skin's tokens
-  // over the active light/dark palette (`ThemePackTokens`, renders nothing), the theme colour sync,
+  // What rides at the root, and why each is here rather than on a page: the theme colour sync,
   // the navigation timing report, the connection banner, the toast host (an error must reach the
   // user on every route).
   const [streamHub] = useState(
@@ -232,8 +230,8 @@ function RootEventStreams({ children }: { children: React.ReactNode }) {
 }
 
 // meiva:note
-// The two surfaces that paint from the current scheme take it as a value: this is the one place that
-// reads the theme provider, so both components are driven by a prop a test can set. It pushes the
+// The surface that paints from the current scheme takes it as a value: this is the one place that
+// reads the theme provider, so it is driven by a prop a test can set. It pushes the
 // DB-backed `display.theme` preference into the theme runtime only on initial hydration or when this
 // tab's own `display.theme` changes, and invalidates `SETTINGS_QUERY_KEY` once when `activeTheme`
 // moves externally via cross-tab `localStorage` sync so background tabs never ping-pong.
@@ -269,12 +267,7 @@ function ThemedSlots({ theme }: { theme: ThemeRuntime }) {
       void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
     }
   }, [isLoading, applyTheme, activeTheme, desiredTheme, queryClient]);
-  return (
-    <>
-      <ThemePackTokens resolvedTheme={resolvedTheme} />
-      <ThemeColorSync resolvedTheme={resolvedTheme} />
-    </>
-  );
+  return <ThemeColorSync resolvedTheme={resolvedTheme} />;
 }
 
 function NavTimingReporter() {

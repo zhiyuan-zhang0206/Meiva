@@ -28,9 +28,7 @@ browser response. Next.js uses the forwarded policy to nonce framework scripts;
 the browser receives that same per-request policy. `next-themes` receives the
 same nonce for its theme bootstrap script. The policy builder at
 `src/lib/content-security-policy.ts` permits the frontend origin, the configured
-gateway HTTP and WebSocket origins, and no broad protocol sources. Grafana is
-served through the configured gateway, and plugin iframe mounts use
-`pluginPageSrc` → `${API_BASE}/api/plugin-ui/...`; `frame-src` therefore permits
+gateway HTTP and WebSocket origins, and no broad protocol sources. Grafana is served through the configured gateway; `frame-src` therefore permits
 the frontend and configured gateway origins only. Production permits
 `'unsafe-inline'` only through CSP3's `style-src-attr`, because dynamic layout
 attributes require it; `script-src` remains nonce-only with no unsafe directive.
@@ -55,30 +53,12 @@ event-driven local notifications) across the typed `window.__MEIVA_APP__` bridge
 (`src/components/app/bridge.ts`). The web console remains the universal body and
 the shell remains non-core. Node: [Meiva App](../../app/docs/app.md).
 
-## Plugin contributions
+## Plugin status card declarations
 
-The console renders what the cluster's enabled plugins declare under
-`contributions.ui` (`GET /api/ui/contributions`) — never plugin JavaScript.
-Today that is theme packs: a named set of values for the `globals.css` `:root`
-color tokens, applied as inline custom properties on the root element by
-`components/theme-pack-tokens.tsx` and chosen in Display settings
-(`display.theme_pack`, stored `<plugin>/<theme>`). A pack has two halves —
-`tokens` for light and optional `darkTokens` for dark, picked by the resolved
-mode — because an inline custom property outranks both `:root` and `.dark`, so
-one flat map would pin its colors across BOTH modes and silently disable the
-light/dark toggle for them. Omitting `darkTokens` declares exactly that pinning
-on purpose, and the picker marks the pack. Unset tokens keep following the
-mode.
-Nav entries (`contributions.ui.nav`) place a link on the sidebar or the Control
-page's Plugins section; it opens
-`/plugin/<plugin>/<path>`, which frames the plugin's own page from the
-gateway's plugin mount in a **sandboxed iframe**
-(`components/plugin-page-frame.tsx`). The frame is breakage containment, not a
-security boundary — the trust decision is the install scan gate — so what it
-buys is that a broken plugin page fails alone and no third-party code enters
-this bundle. Icon names map to lucide components the console imports
-(`components/plugin-nav-icon.ts`), locked against the validator's vocabulary by
-its test. Design: [frontend-plugin-contributions.md](../../../future/frontend-plugin-contributions.md).
+The console reads plugin-declared status cards (`contributions.ui.stats` and
+`contributions.ui.statsFace`) from `GET /api/ui/contributions` and joins them
+against runtime `plugin_stats` rows in the sidebar Status popover. No plugin
+JavaScript, custom pages, nav icons, or theme packs enter the web console.
 
 ## Formatting
 

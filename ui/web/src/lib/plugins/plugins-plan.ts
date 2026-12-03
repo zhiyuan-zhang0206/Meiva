@@ -1,31 +1,7 @@
 import type {
   PluginStat,
-  UiContributionsResponse,
-  UiNavContribution,
   UiStatContribution,
 } from "../contracts/types";
-
-export const NAV_LOCATIONS = ["sidebar", "settings"] as const;
-export type NavLocation = (typeof NAV_LOCATIONS)[number];
-
-export function filterPluginNav(
-  contributions: UiContributionsResponse | undefined,
-  location: NavLocation,
-): UiNavContribution[] {
-  return (contributions?.nav ?? []).filter((entry) => entry.location === location);
-}
-
-export function pluginPageRoute(plugin: string, page: string): `/plugin/${string}/${string}` {
-  return `/plugin/${encodeURIComponent(plugin)}/${encodePagePath(page)}`;
-}
-
-export function pluginPageSrcForBase(apiBase: string, plugin: string, page: string): string {
-  return `${apiBase}/api/plugin-ui/${encodeURIComponent(plugin)}/${encodePagePath(page)}`;
-}
-
-function encodePagePath(page: string): string {
-  return page.split("/").map(encodeURIComponent).join("/");
-}
 
 export const PLUGIN_STAT_STALE_AFTER_MS = 30 * 60 * 1000;
 

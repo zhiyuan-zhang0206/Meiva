@@ -39,7 +39,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   transport.getSettings.mockResolvedValue({ settings: [] });
   transport.getModels.mockResolvedValue({ providers: {}, models: {}, default: "" });
-  transport.getUiContributions.mockResolvedValue({ themes: [], nav: [], stats: [] });
 });
 
 async function replySuggestionsToggle(): Promise<HTMLButtonElement> {

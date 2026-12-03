@@ -21,8 +21,6 @@ import type {
   InventoryWriteResult,
   MemoryNoteResponse,
   ModelsResponse,
-  PackageDraftResponse,
-  PackageKind,
   ResolvedConfigView,
   AnswerQuestions,
   AnswerQuestionsResult,
@@ -252,10 +250,6 @@ export function createControlApi(http: Http) {
 
     draftGuide: (nl: string, operationKey: string = newOperationKey()): Promise<GuideDraftResponse> => {
       return draftAgent("/api/keyed/v1/guide/draft", { nl }, operationKey);
-    },
-
-    draftPackage: (kind: PackageKind, nl: string, operationKey: string = newOperationKey()): Promise<PackageDraftResponse> => {
-      return draftAgent("/api/keyed/v1/packages/draft", { kind, nl }, operationKey);
     },
 
     getSettings: (): Promise<UserSettingListResponse> => {

@@ -25,7 +25,6 @@ import { McpInventory, PluginsInventory } from "./inventory/page";
 import { SchedulesPanel } from "./schedules/page";
 import SkillsPage from "./skills/page";
 import StatusPanel from "./status/page";
-import { PluginNavList } from "@/components/plugins/plugin-nav";
 import { AppSettingsEntry, useAppBridge } from "@/components/app/app-settings";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/format/utils";
@@ -314,12 +313,7 @@ function SettingsModalBody({
               <Schedules focusedScheduleId={scheduleId} onDone={onDone} />
             )}
             {active === "skills" && <Skills />}
-            {active === "plugins" && (
-              <>
-                <Plugins />
-                <PluginNavList location="settings" />
-              </>
-            )}
+            {active === "plugins" && <Plugins />}
             {active === "mcp" && <Mcp />}
             {active === "status" && <Status />}
             {active === "guide" && <Guide onDone={onDone} />}
