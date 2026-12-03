@@ -241,3 +241,27 @@ it("pending turn-start bursts cannot postpone repair and leave a trailing read",
   });
   await vi.waitFor(() => expect(reads).toHaveLength(3));
 });
+
+it("pending refreshes on agent_updated only when queued rows remain", async () => {
+  renderHook(() => useRead("pending", 42), { wrapper });
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await act(async () => { reads[0].finish(1); await Promise.resolve(); });
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  act(() => {
+    for (const handler of systemHandlers) handler({ role: "agent_updated", agent_id: 42 });
+  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+  await vi.waitFor(() => expect(reads).toHaveLength(2));
+  await act(async () => {
+    queryClient.setQueryData(["pending", 42], []);
+    reads[1].finish(2);
+    await Promise.resolve();
+  });
+  queryClient.setQueryData(["pending", 42], []);
+  act(() => {
+    for (const handler of systemHandlers) handler({ role: "agent_updated", agent_id: 42 });
+  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+  expect(reads).toHaveLength(2);
+});
