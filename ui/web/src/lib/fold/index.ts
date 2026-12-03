@@ -40,6 +40,7 @@ export {
   isLiveOverlayId,
   sortPreservingEphemeralMarkers,
 } from "./overlay-id";
+export { resolveStreamingChat } from "./reply-visibility";
 export {
   isEventForThread,
   isReattachedTimelineContext,

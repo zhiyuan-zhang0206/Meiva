@@ -446,3 +446,32 @@ def test_runtime_timeline_v2_hydrates_active_drafts_and_respects_fence(
             assert [b["block_id"] for b in body2["active_drafts"]] == [str(open_block)]
     finally:
         _ = asyncio.run(clear_live_drafts(event_bus, agent))
+
+
+@pytest.mark.parametrize("mode", ["prefix", "naive", "sdk"])
+def test_runtime_timeline_page_exposes_agent_delivery_mode(
+    db_conn: psycopg.Connection,
+    mode: str,
+) -> None:
+    agent = seed_agent(db_conn)
+    context = uuid4()
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "UPDATE agents_meta SET birth_config = jsonb_build_object('user_delivery_mode', %s::text) "
+            "WHERE id = %s",
+            (mode, agent),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by) VALUES (%s,0,'meiva','birth') "
+            "ON CONFLICT DO NOTHING",
+            (agent,),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active,last_seq,retention_floor) "
+            "VALUES (%s,0,%s,true,0,0)",
+            (agent, context),
+        )
+    with gateway_test_client() as client:
+        resp = client.get(f"/api/agents/{agent}/timeline/v2")
+        assert resp.is_success, resp.text
+        assert resp.json()["delivery_mode"] == mode

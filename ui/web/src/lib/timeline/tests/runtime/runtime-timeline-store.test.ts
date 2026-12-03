@@ -15,7 +15,7 @@ it.each([true, false])("rehydrates all windows when the older source is availabl
     route: "v2", head_seq: "260", scanned_through: "260", retention_floor: "0",
     active_context_id: "context", active_epoch: 0, active_turn_id: null,
     phase: "idle", fence: [], fence_after_seq: null, older_before_seq: "133",
-    reset_window: false, quote_eligible: [], items: [],
+    reset_window: false, quote_eligible: [], delivery_mode: "prefix", items: [],
   };
   function item(seq: string): RuntimeTimelinePage["items"][number] {
     return {
@@ -92,7 +92,7 @@ function page(overrides: Partial<RuntimeTimelinePage> = {}): RuntimeTimelinePage
     route: "v2", head_seq: "9007199254740993", scanned_through: "9007199254740993",
     retention_floor: "0", active_context_id: "context", active_epoch: 0, active_turn_id: "turn",
     phase: "active_foreground", fence: [], fence_after_seq: null, older_before_seq: "9",
-    reset_window: false, quote_eligible: [], items: [], ...overrides,
+    reset_window: false, quote_eligible: [], delivery_mode: "prefix", items: [], ...overrides,
   };
 }
 
@@ -534,6 +534,132 @@ describe("RuntimeTimelineStore", () => {
     store.draft(draft("3", "through", { block_id: "live_1", kind: "reasoning" }), 5_500);
     expect(store.items()[1]?.payload).toBe("Halfway through");
   });
+
+  it("buffers partial visibility prefix chunks and promotes MEIVA_DISPLAY_TO_USER reply drafts to user_facing", () => {
+    const store = new RuntimeTimelineStore(42);
+    store.acceptPage(page({ delivery_mode: "prefix" }), "tail", 1_000);
+
+    store.draft(draft("1", "MEIVA_DIS", { block_id: "live_reply", kind: "reply" }), 1_100);
+    expect(store.items()).toEqual([]);
+
+    store.draft(draft("2", "PLAY_TO_USER\n", { block_id: "live_reply", kind: "reply" }), 1_200);
+    expect(store.items()).toEqual([]);
+
+    store.draft(draft("3", "Hello", { block_id: "live_reply", kind: "reply" }), 1_300);
+    expect(store.items()).toEqual([
+      expect.objectContaining({
+        kind: "agent_chat",
+        payload: "Hello",
+        user_facing: true,
+        partial: true,
+      }),
+    ]);
+
+    store.draft(draft("4", " world!", { block_id: "live_reply", kind: "reply", done: true }), 1_400);
+    expect(store.items()).toEqual([
+      expect.objectContaining({
+        kind: "agent_chat",
+        payload: "Hello world!",
+        user_facing: true,
+        partial: false,
+      }),
+    ]);
+
+    store.acceptPage(
+      page({
+        head_seq: "9007199254740994",
+        scanned_through: "9007199254740994",
+        active_turn_id: null,
+        phase: "idle",
+        delivery_mode: "prefix",
+        items: [
+          {
+            schema_version: 2, agent_id: 42, seq: "9007199254740994", epoch: 0, context_id: "context",
+            kind: "reply", source_key: "confirmed-reply", turn_id: "turn", block_id: "b-final",
+            provenance: "provider", body_state: "available",
+            body: { type: "reply", text: "Hello world!", user_facing: true },
+          },
+        ],
+      }),
+      "after",
+      2_000,
+    );
+    expect(store.items()).toEqual([
+      expect.objectContaining({
+        item_id: "confirmed-reply",
+        kind: "agent_chat",
+        payload: "Hello world!",
+        user_facing: true,
+      }),
+    ]);
+  });
+
+  it("strips MEIVA_HIDE_FROM_USER prefix on reply drafts while keeping user_facing=false", () => {
+    const store = new RuntimeTimelineStore(42);
+    store.acceptPage(page({ delivery_mode: "prefix" }), "tail", 1_000);
+
+    store.draft(draft("1", "MEIVA_HIDE", { block_id: "live_hidden", kind: "reply" }), 1_100);
+    expect(store.items()).toEqual([]);
+
+    store.draft(draft("2", "_FROM_USER\nInternal note", { block_id: "live_hidden", kind: "reply" }), 1_200);
+    expect(store.items()).toEqual([
+      expect.objectContaining({
+        kind: "agent_chat",
+        payload: "Internal note",
+        user_facing: false,
+        partial: true,
+      }),
+    ]);
+  });
+
+  it("hydrates mid-turn active_drafts with MEIVA_DISPLAY_TO_USER stripped and user_facing=true", () => {
+    const store = new RuntimeTimelineStore(42);
+    store.acceptPage(
+      page({
+        delivery_mode: "prefix",
+        active_drafts: [
+          {
+            turn_id: "turn",
+            block_id: "live_reply",
+            kind: "reply",
+            delta_seq: "2",
+            text: "MEIVA_DISPLAY_TO_USER\nReloaded reply",
+            done: false,
+          },
+        ],
+      }),
+      "tail",
+      5_000,
+    );
+    expect(store.items()).toEqual([
+      expect.objectContaining({
+        kind: "agent_chat",
+        payload: "Reloaded reply",
+        user_facing: true,
+        partial: true,
+      }),
+    ]);
+  });
+
+  it.each([
+    ["naive", true],
+    ["sdk", false],
+  ] as const)("respects %s delivery_mode for live reply drafts without stripping markers", (deliveryMode, expectedUserFacing) => {
+    const store = new RuntimeTimelineStore(42);
+    store.acceptPage(page({ delivery_mode: deliveryMode }), "tail", 1_000);
+
+    store.draft(
+      draft("1", "MEIVA_DISPLAY_TO_USER\nLiteral body", { block_id: "live_reply", kind: "reply" }),
+      1_100,
+    );
+    expect(store.items()).toEqual([
+      expect.objectContaining({
+        kind: "agent_chat",
+        payload: "MEIVA_DISPLAY_TO_USER\nLiteral body",
+        user_facing: expectedUserFacing,
+      }),
+    ]);
+  });
 });
 
 it("exposes streamingCode, liveCompact, and compactBuffer reactively from useRuntimeTimeline", async () => {
@@ -541,7 +667,7 @@ it("exposes streamingCode, liveCompact, and compactBuffer reactively from useRun
     route: "v2", head_seq: "1", scanned_through: "1", retention_floor: "0",
     active_context_id: "ctx-1", active_epoch: 0, active_turn_id: "turn-1",
     phase: "active_foreground", fence: [], fence_after_seq: null, older_before_seq: null,
-    reset_window: false, quote_eligible: [],
+    reset_window: false, quote_eligible: [], delivery_mode: "prefix",
     items: [{
       schema_version: 2, agent_id: 42, seq: "1", epoch: 0, context_id: "ctx-1",
       kind: "reply", source_key: "key-1", turn_id: "turn-0", block_id: null,
