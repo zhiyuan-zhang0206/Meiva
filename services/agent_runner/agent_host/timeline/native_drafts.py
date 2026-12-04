@@ -5,7 +5,6 @@ from datetime import datetime
 
 from pydantic import ValidationError
 
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.runtime_events.live_drafts import RuntimeDraftSnapshot, clear_live_drafts
 from base.agents.runtime_events.timing import ObservationLedger
 from base.api_contracts.runtime_event import TimelineDraftKind
@@ -25,10 +24,10 @@ from base.events.live.projection import (
     LLMDone,
     ReasoningDelta,
     ReasoningStart,
-    TimelineSnapshot,
+    TimelineDraft,
 )
 from base.native_process.runtime_incarnation import RuntimeWriteLease
-from base.native_process.turn_identity import HostedTurnResources
+from base.native_process.turn_identity import ClaimedInput, HostedTurnResources
 from services.agent_runner.agent_host.runtime_timeline import (
     TimelineScope,
     native_block_id,
@@ -76,23 +75,32 @@ class NativeDrafts:
         self._snapshot_force = False
 
     def __call__(self, payload: str, enqueue: Callable[[str], None]) -> None:
-        current = self._resources.native_turn
-        if current is None:
-            return
         try:
             event = EVENT_ADAPTER.validate_json(payload)
         except ValidationError:
             return
+        if isinstance(event, TimelineDraft):
+            return
         now = _now_utc(self._clock)
+        tracker = self._current_tracker(now, enqueue)
+        if tracker is not None:
+            self._dispatch(event, tracker, now, enqueue)
+
+    def _current_tracker(
+        self, now: datetime, enqueue: Callable[[str], None]
+    ) -> LiveBlockTracker | None:
+        current = self._resources.native_turn
+        if current is None:
+            return None
         if self._turn != current.turn or self._tracker is None:
             if self._tracker is not None:
                 _ = self._tracker.close_all(now=now, enqueue=enqueue)
                 self._previous_tracker = self._tracker
             self._turn = current.turn
             turn_uuid = timeline_id(str(self._lease.id), str(current.turn))
-            self._agent_id = event.agent_id
+            self._agent_id = current.agent_id
             self._tracker = LiveBlockTracker(
-                agent_id=event.agent_id,
+                agent_id=current.agent_id,
                 epoch=self._scope.epoch,
                 context_id=str(self._scope.context_id),
                 turn_id=str(turn_uuid),
@@ -102,7 +110,7 @@ class NativeDrafts:
             self._snapshot_dirty = False
             self._snapshot_force = False
         self._context_version = current.context_version
-        self._dispatch(event, self._tracker, now, enqueue)
+        return self._tracker
 
     def snapshot(self) -> RuntimeDraftSnapshot | None:
         return None if self._tracker is None else self._tracker.snapshot()
@@ -167,33 +175,27 @@ class NativeDrafts:
             )
             self._mark_dirty(force=True)
 
-    def _claim_inputs(
-        self,
-        event: TimelineSnapshot,
-        tracker: LiveBlockTracker,
-        now: datetime,
-        enqueue: Callable[[str], None],
-    ) -> None:
-        for raw in event.items:
-            if raw.get("kind") != "inbound_chat":
-                continue
-            item = TimelineItem.model_validate(raw)
-            block_id = self._block_id(tracker, item.item_id)
-            if tracker.has_block(block_id, "input"):
-                continue
-            _ = tracker.close_open("reasoning", "tool_call", "reply", now=now, enqueue=enqueue)
-            _ = tracker.emit(
-                block_id,
-                "input",
-                item.payload,
-                replace=True,
-                done=True,
-                now=now,
-                enqueue=enqueue,
-                source=item.source,
-                inbound_id=item.inbound_id,
-            )
-            self._mark_dirty(force=True)
+    def claim_input(self, item: ClaimedInput, enqueue: Callable[[str], None]) -> None:
+        now = _now_utc(self._clock)
+        tracker = self._current_tracker(now, enqueue)
+        if tracker is None:
+            return
+        block_id = self._block_id(tracker, item.item_id)
+        if tracker.has_block(block_id, "input"):
+            return
+        _ = tracker.close_open("reasoning", "tool_call", "reply", now=now, enqueue=enqueue)
+        _ = tracker.emit(
+            block_id,
+            "input",
+            item.text,
+            replace=True,
+            done=True,
+            now=now,
+            enqueue=enqueue,
+            source=item.source,
+            inbound_id=item.inbound_id,
+        )
+        self._mark_dirty(force=True)
 
     def _dispatch(
         self,
@@ -202,9 +204,7 @@ class NativeDrafts:
         now: datetime,
         enqueue: Callable[[str], None],
     ) -> None:
-        if isinstance(event, TimelineSnapshot) and event.claimed_inputs:
-            self._claim_inputs(event, tracker, now, enqueue)
-        elif isinstance(event, ChatStart):
+        if isinstance(event, ChatStart):
             if tracker.close_open("reasoning", "tool_call", "reply", now=now, enqueue=enqueue):
                 self._mark_dirty(force=True)
             _ = tracker.register_pending(self._block_id(tracker, event.item_id), "reply", now=now)

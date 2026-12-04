@@ -47,6 +47,7 @@ from agent.ownership.lifecycle_plan import (
 from agent.ownership.lifecycle_plan import (
     TurnSettlement as TurnSettlement,
 )
+from agent.ownership.runtime_stream import activate_admitted_stream
 from agent.ownership.transfer_admission import lock_launchable_placement, lock_local_placement
 from base.agents.epochs.model import RecordExtentReader, SwitchExtents
 from base.agents.incarnation.lifecycle_commands import pending_wake_inbound
@@ -488,6 +489,8 @@ async def _admit_locked(
         raise TypeError("runtime admission did not return a generation and attempt ID")
     generation, attempt_id = claimed[0], claimed[1]
     lease = await _grant_write_lease(conn, agent_id, owner, row, resident)
+    if lease is not None:
+        lease = await activate_admitted_stream(conn, agent_id, row, lease)
     incarnation = RuntimeIncarnation(agent_id, generation, owner, lease)
     event = prepare_event_log(
         event_type="status_change",

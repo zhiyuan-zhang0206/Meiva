@@ -128,6 +128,34 @@ async def test_admission_accepts_hidden_idling_and_refuses_other_machine_rows(
     ).fetchone() == ("idling", "other-host", None)
 
 
+async def test_admission_activates_missing_stream_once(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, database: Database
+) -> None:
+    agent_id, owner, attempt = _agent(db_conn), uuid4(), uuid4()
+    assert (
+        db_conn.execute(
+            "SELECT 1 FROM agent_runtime_streams WHERE agent_id=%s", (agent_id,)
+        ).fetchone()
+        is None
+    )
+    first = await admit_hosted_runtime(
+        aops_pool, agent_id, "host-test", owner, db=database, admission_attempt_id=attempt
+    )
+    assert first is not None and first.write_lease is not None
+    stream_query = (
+        "SELECT active, epoch, context_id, admitted_history_cutoff_at "
+        "FROM agent_runtime_streams WHERE agent_id=%s"
+    )
+    saved = db_conn.execute(stream_query, (agent_id,)).fetchone()
+    assert saved is not None and saved[:2] == (True, first.write_lease.epoch)
+    assert saved[3] is not None
+    retry = await admit_hosted_runtime(
+        aops_pool, agent_id, "host-test", owner, db=database, admission_attempt_id=attempt
+    )
+    assert retry == first
+    assert db_conn.execute(stream_query, (agent_id,)).fetchone() == saved
+
+
 @pytest.mark.parametrize(("source", "can_admit"), [("user", False), ("self", True)])
 async def test_stale_wake_respects_completed_external_terminate(
     db_conn: psycopg.Connection,

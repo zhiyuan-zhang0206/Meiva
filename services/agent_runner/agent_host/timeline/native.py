@@ -59,6 +59,7 @@ from services.agent_runner.agent_host.runtime_timeline import (
     native_block_id,
     publication_intent,
     timeline_id,
+    timeline_observation,
 )
 from services.agent_runner.agent_host.timeline.usage import seal_native_receipts
 
@@ -378,7 +379,7 @@ def _native_block_times(
     observations: ObservationLedger | None,
     matched: set[BlockIdentity] | None,
 ) -> tuple[datetime, datetime] | None:
-    reading = observations.get(identity) if observations is not None else None
+    reading = timeline_observation(observations, identity)
     if reading is not None and reading.ended_at is not None:
         if timing is not None:
             _ = timing.finish(kind.value, reading.started_at, reading.ended_at, call_key=call_key)
@@ -470,7 +471,13 @@ def _project_native_item(
     )
     intent: EffectIntent | None = None
     if emit_publications and not inherited and kind is RuntimeEventKind.REPLY and message_id:
-        intent = publication_intent(item, key, f"assistant:{message_id}:0.{block}", scope)
+        intent = publication_intent(
+            item,
+            key,
+            f"assistant:{message_id}:0.{block}",
+            scope,
+            observation=timeline_observation(observations, identity),
+        )
     return event, intent
 
 

@@ -98,7 +98,7 @@ class _ResolvedSource:
     ledger_path: Path | None
     ledger_cut: SourceCut
     start_offset: int
-    session_id: str | None
+    session_id: str
     process_generation: int
     clone_floor_ref: str | None
     existing_binding: RecoveryBinding | None
@@ -222,38 +222,18 @@ def _enrich_agy_inputs(path: Path, start: int, end: int, rows: Sequence[FileRow]
     }
 
 
-def _empty_prepared() -> ExternalPrepared:
-    return ExternalPrepared(
-        no_session=True,
-        existing_binding=None,
-        existing_watermark=None,
-        session_id=None,
-        process_generation=1,
-        clone_floor_ref=None,
-        record_path=None,
-        timing_path=None,
-        ledger_path=None,
-        ledger_cut=ZERO_CUT,
-        start_cut=ZERO_CUT,
-        end_cut=ZERO_CUT,
-        end_stamp=None,
-        rows=(),
-        input_keys={},
-    )
-
-
 def _resolve_existing_source(
     target: AgentRow, existing: tuple[RecoveryBinding, SourceWatermark]
 ) -> _ResolvedSource | ActivationOutcome:
     binding, watermark = existing
     record_path = Path(watermark.locator)
-    if not record_path.is_file():
+    if binding.session_id is None or not record_path.is_file():
         return ActivationOutcome(
             target.id,
             target.harness,
             target.machine,
             ActivationStatus.SKIPPED_UNREADABLE,
-            detail=f"bound record file not found on this host: {record_path}",
+            detail="bound session or record file unavailable on this host",
         )
     return _ResolvedSource(
         record_path=record_path,
@@ -280,7 +260,13 @@ def _resolve_registry_source(
         target.id, harness=target.harness
     )
     if record is None:
-        return _empty_prepared()
+        return ActivationOutcome(
+            target.id,
+            target.harness,
+            target.machine,
+            ActivationStatus.SKIPPED_UNREADABLE,
+            detail="session registry entry not found on this host",
+        )
     local = locate_session(record, environ=environ, meiva_home=home)
     if local is None or not local.record.is_file():
         return ActivationOutcome(
@@ -372,7 +358,6 @@ def prepare_external(
         else {}
     )
     return ExternalPrepared(
-        no_session=False,
         existing_binding=resolved.existing_binding,
         existing_watermark=resolved.existing_watermark,
         session_id=resolved.session_id,
@@ -418,8 +403,8 @@ async def _create_binding_and_sources(
     observation: str | None,
     new_id: Callable[[], UUID],
 ) -> RecoveryBinding:
-    if target.machine is None or prepared.session_id is None or prepared.record_path is None:
-        raise VerificationError("missing machine, session_id, or record_path for binding")
+    if target.machine is None:
+        raise VerificationError("missing machine for binding")
     binding_id = new_id()
     spec = BindingSpec(
         binding_id=binding_id,
@@ -606,14 +591,6 @@ async def activate_external_tx(
     unread: UnreadRows,
     new_id: Callable[[], UUID],
 ) -> tuple[int, int, int, int]:
-    if prepared.no_session or prepared.session_id is None or prepared.record_path is None:
-        stream = await ensure_stream_row(conn, target.id, epoch.seq, new_id())
-        _ = await conn.execute(
-            "UPDATE agent_runtime_streams SET active = TRUE, epoch = %s, context_id = %s "
-            "WHERE agent_id = %s",
-            (epoch.seq, stream.context_id, target.id),
-        )
-        return 0, stream.last_seq, 0, 0
     if target.machine is None:
         raise VerificationError("external agent has no machine assignment")
 

@@ -514,7 +514,13 @@ def index_record_rows(
         events.append(event)
         if kind is RuntimeEventKind.REPLY and row.offset >= legacy_settled_cut:
             business_key = reply_key(binding.harness, entry.key, binding.session_id)
-            intent = publication_intent(entry.item, event.source_key, business_key, scope)
+            intent = publication_intent(
+                entry.item,
+                event.source_key,
+                business_key,
+                scope,
+                observation=reading,
+            )
             if intent is not None:
                 effects.append(intent)
     return events, effects

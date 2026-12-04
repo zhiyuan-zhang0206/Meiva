@@ -1995,7 +1995,7 @@
   "gateway/agents/history/tests/test_cursor.py": 1,
   "gateway/agents/history/tests/test_paging.py": 2,
   "gateway/agents/history/tests/test_read_inputs.py": 1,
-  "gateway/agents/history/timeline.py": 20,
+  "gateway/agents/history/timeline.py": 19,
   "gateway/agents/history/understanding.py": 1,
   "gateway/agents/inbound_provenance.py": 2,
   "gateway/agents/keyed_operations.py": 6,

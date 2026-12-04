@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
@@ -196,9 +196,7 @@ class ExternalDrafts:
                 return None
             origin = external_timeline_origin(lease.epoch, lease.harness, session_id)
             if scope.epoch != lease.epoch:
-                scope = TimelineScope(
-                    lease.epoch, timeline_id(origin, "context"), scope.mode, scope.reference_ready
-                )
+                scope = replace(scope, epoch=lease.epoch, context_id=timeline_id(origin, "context"))
             generation = await _binding_generation(
                 conn, agent, scope.epoch, lease.harness, session_id, fallback=event.generation
             )

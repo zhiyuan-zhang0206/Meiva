@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from functools import partial
 
 from base.agents.runtime_events.timing import ObservationLedger
 from base.api_contracts.agent_contract import Harness
@@ -78,6 +79,8 @@ async def build_turn_live_wiring(
         live_companion=native_drafts,
         flush_companion=native_drafts.flush_snapshot if native_drafts is not None else None,
     )
+    if resources is not None and native_drafts is not None:
+        resources.observe_claimed_input = partial(native_drafts.claim_input, enqueue=publisher.emit)
     external_drafts = (
         ExternalDrafts(
             control_pool,

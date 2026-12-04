@@ -5,7 +5,7 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -37,6 +37,7 @@ from base.lm.harness.antigravity.transcript.input_store import (
 )
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.lm.harness.session.transcript.record_file import UnreadRows
+from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.paths import harness_sessions_dir
 from scripts.data_plane_ops.activate_runtime_timeline import (
     ActivationStatus,
@@ -89,6 +90,21 @@ def _seed_legacy_agent(
             (agent, harness),
         )
     return agent
+
+
+async def _admit_before_timeline_activation(
+    conn: psycopg.Connection,
+    pool: AsyncConnectionPool,
+    agent: int,
+    machine: str,
+    host: UUID,
+    database: Database,
+) -> RuntimeIncarnation:
+    owner = await admit_hosted_runtime(pool, agent, machine, host, db=database)
+    assert owner is not None
+    with conn.transaction():
+        _ = conn.execute("DELETE FROM agent_runtime_streams WHERE agent_id=%s", (agent,))
+    return owner
 
 
 def _write_jsonl(path: Path, rows: list[dict[str, object]], *, append: bool = False) -> None:
@@ -341,8 +357,9 @@ async def test_activate_native_cross_compaction_idempotent_and_continues_writing
     agent = _seed_legacy_agent(db_conn, harness="meiva", machine=machine)
     _ = insert(db_conn, agent)
     host = uuid4()
-    owner = await admit_hosted_runtime(aops_pool, agent, machine, host, db=database)
-    assert owner is not None
+    owner = await _admit_before_timeline_activation(
+        db_conn, aops_pool, agent, machine, host, database
+    )
     parent_cfg = {"thread_id": str(agent), "checkpoint_ns": ""}
 
     async def save_ckpt(
@@ -649,8 +666,9 @@ async def test_activate_external_reuses_existing_active_binding_and_advances_uns
     first_cut = pin_cut(record_path, first_end, _BUDGET)
 
     _ = insert(db_conn, agent)
-    owner = await admit_hosted_runtime(aops_pool, agent, machine, uuid4(), db=database)
-    assert owner is not None
+    owner = await _admit_before_timeline_activation(
+        db_conn, aops_pool, agent, machine, uuid4(), database
+    )
     binding_id = uuid4()
     store = RecordStore(aops_pool)
     assert await store.register(
@@ -716,7 +734,7 @@ async def test_activate_batch_filters_skips_running_and_missing_files_and_cli(
     running_id = _seed_legacy_agent(
         db_conn, harness="meiva", machine="m-a", status="running", display_to_user=True
     )
-    empty_ext_id = _seed_legacy_agent(
+    missing_registry_id = _seed_legacy_agent(
         db_conn, harness="antigravity", machine="m-a", status="idling", display_to_user=True
     )
     hidden_id = _seed_legacy_agent(
@@ -750,17 +768,30 @@ async def test_activate_batch_filters_skips_running_and_missing_files_and_cli(
     by_id = {item.agent_id: item.status for item in outcomes}
     assert by_id == {
         running_id: ActivationStatus.SKIPPED_RUNNING,
-        empty_ext_id: ActivationStatus.ACTIVATED,
+        missing_registry_id: ActivationStatus.SKIPPED_UNREADABLE,
     }
     assert active_stream(db_conn, running_id) is None
     assert active_stream(db_conn, hidden_id) is None
-    assert active_stream(db_conn, empty_ext_id) is not None
+    missing_registry = next(item for item in outcomes if item.agent_id == missing_registry_id)
+    assert missing_registry.detail == "session registry entry not found on this host"
+    assert (
+        db_conn.execute(
+            "SELECT 1 FROM agent_runtime_streams WHERE agent_id=%s", (missing_registry_id,)
+        ).fetchone()
+        is None
+    )
+    assert (
+        db_conn.execute(
+            "SELECT 1 FROM runtime_record_bindings WHERE agent_id=%s", (missing_registry_id,)
+        ).fetchone()
+        is None
+    )
 
     import asyncio
 
     rc = await asyncio.to_thread(
         main,
-        ["--agent-id", str(missing_file_id), "--agent-id", str(empty_ext_id)],
+        ["--agent-id", str(missing_file_id), "--agent-id", str(missing_registry_id)],
         environ=environ,
         default_home=home,
         new_id=uuid4,

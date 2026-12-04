@@ -130,6 +130,7 @@ WITH objects AS (
     FROM objects o JOIN pg_attribute a ON a.attrelid = o.oid
     LEFT JOIN pg_attrdef d ON d.adrelid = o.oid AND d.adnum = a.attnum
     WHERE a.attnum > 0 AND NOT a.attisdropped
+      AND NOT (o.relname = 'agent_runtime_streams' AND a.attname = 'admitted_history_cutoff_at')
     UNION ALL
     SELECT o.relname, 2, pg_get_constraintdef(c.oid)
     FROM objects o JOIN pg_constraint c ON c.conrelid = o.oid
