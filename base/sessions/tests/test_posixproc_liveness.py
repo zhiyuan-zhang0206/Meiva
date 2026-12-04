@@ -81,6 +81,7 @@ def test_group_observation_of_live_then_unreaped_child() -> None:
     ) as child:
         try:
             assert posixproc.process_group_has_live_members(child.pid) is True
+            assert not posixproc.wait_for_process_group_exit(child.pid, timeout=0)
             assert child.stdin is not None
             child.stdin.close()
             process = psutil.Process(child.pid)
@@ -90,6 +91,7 @@ def test_group_observation_of_live_then_unreaped_child() -> None:
                 time.sleep(0.01)
             assert child.returncode is None
             assert posixproc.process_group_has_live_members(child.pid) is False
+            assert posixproc.wait_for_process_group_exit(child.pid, timeout=0)
         finally:
             child.kill()
             child.wait(timeout=5)

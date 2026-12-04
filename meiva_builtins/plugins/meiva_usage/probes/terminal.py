@@ -19,6 +19,7 @@ from typing import Literal
 
 from base.deploy.progress_timeout import STOP_KILL_REAP_S
 from base.native_process.os_platform import LockTimeoutError, file_lock
+from base.sessions.posixproc import wait_for_process_group_exit
 from base.sessions.pty.screen import PtyScreen
 from meiva_builtins.plugins.meiva_usage.types import UsageProbeError
 
@@ -129,7 +130,10 @@ def _end_process_group(process: subprocess.Popen[bytes]) -> None:
         process.wait(timeout=_SIGTERM_WAIT_S)
     with suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGKILL)
+    deadline = time.monotonic() + STOP_KILL_REAP_S
     process.wait(timeout=STOP_KILL_REAP_S)
+    if not wait_for_process_group_exit(process.pid, timeout=max(0.0, deadline - time.monotonic())):
+        raise UsageProbeError(f"Official CLI process group {process.pid} did not exit")
 
 
 def _capture[T](
