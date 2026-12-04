@@ -44,33 +44,6 @@ class OpenEpochRow:
 
 
 @dataclass(frozen=True, slots=True)
-class EndedLaunchRow:
-    binding_id: UUID
-    agent_id: int
-    epoch: int
-    session_id: str | None
-    harness: str
-    machine: str
-    placement_revision: int
-    process_generation: int
-    clone_floor_ref: str | None
-    source_end: int | None
-
-    def spec(self) -> BindingSpec:
-        return BindingSpec(
-            self.binding_id,
-            self.agent_id,
-            self.epoch,
-            self.session_id,
-            self.harness,
-            self.machine,
-            self.placement_revision,
-            self.process_generation,
-            self.clone_floor_ref,
-        )
-
-
-@dataclass(frozen=True, slots=True)
 class LaunchBindingRow:
     binding_id: UUID
     agent_id: int
@@ -104,11 +77,6 @@ class UnboundEpochRow:
     seq: int
     harness: str
     session_id: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class EndedLaunchWakeRow:
-    agent_id: int
 
 
 class UnboundBackoff:

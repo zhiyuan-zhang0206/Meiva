@@ -13,6 +13,7 @@ from psycopg.rows import TupleRow
 from base.agents.incarnation.write_lease import lock_owner
 from base.db.rows import aquery_all
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
+    log_prior_seal_summary,
     seal_open_prior_bindings,
 )
 
@@ -75,7 +76,8 @@ async def run(dsn: str, agent: int, reviewed: object | None) -> None:
         if not isinstance(current_epoch, int):
             raise SystemExit("The reviewed epoch is invalid")
         summary = await seal_open_prior_bindings(conn, agent, owner.machine, current_epoch)
-        print(json.dumps(asdict(summary), default=str, indent=2))
+    await asyncio.to_thread(log_prior_seal_summary, agent, current_epoch, summary)
+    print(json.dumps(asdict(summary), default=str, indent=2))
 
 
 class _Args(argparse.Namespace):

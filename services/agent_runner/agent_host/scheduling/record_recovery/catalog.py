@@ -2,6 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 from uuid import UUID
 
 from psycopg import AsyncConnection, sql
@@ -11,9 +12,11 @@ from base.agents.messages.inbound import EXTERNAL_TIMELINE_PENDING
 from base.db.rows import IdRow, aquery_all, aquery_one
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
+from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.scheduling.record_recovery.files import SourceCut
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
+    RECORD,
     BindingSpec,
     RecoveryBinding,
     SourceRegistration,
@@ -403,6 +406,52 @@ async def seal_open_prior_bindings(
         )
         cleared_ids = [row.id for row in cleared_rows]
     return PriorSealSummary(tuple(sealed), tuple(skipped_unbound), tuple(cleared_ids))
+
+
+def log_prior_seal_summary(agent_id: int, current_epoch: int, summary: PriorSealSummary) -> None:
+    for item in summary.sealed:
+        if item.source_kind != RECORD:
+            continue
+        file_end: int | None = None
+        try:
+            file_end = Path(item.locator).stat().st_size
+        except OSError:
+            file_end = item.epoch_source_end
+        tail_end = max(
+            val for val in (item.range_end, item.epoch_source_end, file_end) if val is not None
+        )
+        if tail_end > item.range_end:
+            logger.warning(
+                "sealed prior binding {} for agent {} epoch {} ({}): "
+                "truncated record at {} with unprocessed byte range [{}, {}) "
+                "(epoch source_end={})",
+                item.binding_id,
+                agent_id,
+                item.epoch,
+                item.harness,
+                item.range_end,
+                item.range_end,
+                tail_end,
+                item.epoch_source_end,
+            )
+    if summary.cleared_inbound_ids:
+        logger.info(
+            "cleared external_timeline_pending for agent {} before epoch {} on inbound_messages {}",
+            agent_id,
+            current_epoch,
+            list(summary.cleared_inbound_ids),
+        )
+    if summary.skipped_unbound:
+        skipped_desc = [
+            f"epoch={ep.seq}({ep.harness}, [{ep.source_start}, {ep.source_end}))"
+            for ep in summary.skipped_unbound
+        ]
+        logger.info(
+            "agent {} epoch {} binding registration skipped ended unbound epochs: {}",
+            agent_id,
+            current_epoch,
+            ", ".join(skipped_desc),
+        )
 
 
 async def publish_binding(conn: AsyncConnection, spec: BindingSpec, state: str) -> bool:

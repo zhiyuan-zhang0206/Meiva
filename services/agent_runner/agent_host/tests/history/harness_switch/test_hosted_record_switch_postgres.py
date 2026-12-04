@@ -75,11 +75,23 @@ async def _stage_recording(
             agent, session_id, str(env.workspace), "test-model", stamp, stamp, harness.value, 1
         )
     )
-    record = (
-        claude_path(env.home, env.workspace, session_id)
-        if harness is _CLAUDE
-        else agy_path(env.home, session_id)
-    )
+    match harness:
+        case Harness.CLAUDE_CODE:
+            record = claude_path(env.home, env.workspace, session_id)
+        case Harness.ANTIGRAVITY:
+            record = agy_path(env.home, session_id)
+        case Harness.CODEX:
+            record = (
+                env.home
+                / ".codex"
+                / "sessions"
+                / "2026"
+                / "12"
+                / "04"
+                / f"rollout-2026-12-04T08-17-15-{session_id}.jsonl"
+            )
+        case Harness.MEIVA:
+            raise ValueError("The CLI recording fixture requires an external harness")
     record.parent.mkdir(parents=True, exist_ok=True)
     _ = record.write_bytes(b"")
     await env.recovery.recover(owner)
@@ -283,3 +295,29 @@ async def test_switch_commit_is_atomic_when_host_crashes_after_staging(
     assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == [
         (0, _recorded_reply(_CLAUDE)),
     ]
+
+
+async def test_codex_to_native_preserves_the_recorded_reply_without_allocating_a_binding(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    agent = create_stream_agent(db_conn, harness=Harness.CODEX, mode=UserDeliveryMode.NAIVE)
+    owner = await _admit(env, agent)
+    final_write = await _stage_recording(env, owner, Harness.CODEX)
+    _ = await _switch(env, owner, Harness.MEIVA, final_write=final_write)
+    await env.settle_publications(agent)
+    bridge = _RECORDINGS / Harness.CODEX.value / "bridge.jsonl"
+    frames = [loads(line) for line in bridge.read_text().splitlines()]
+    expected = [(0, frame["event"]["text"]) for frame in frames if frame["kind"] == "AssistantText"]
+    assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == expected
+    with db_conn.transaction():
+        assert db_conn.execute(
+            "SELECT epoch FROM agent_runtime_streams WHERE agent_id=%s", (agent,)
+        ).fetchone() == (1,)
+        assert db_conn.execute(
+            "SELECT epoch,state FROM runtime_record_bindings WHERE agent_id=%s", (agent,)
+        ).fetchall() == [(0, "sealed")]

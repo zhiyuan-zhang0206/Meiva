@@ -211,10 +211,6 @@ class HostRecordRecovery:
     async def recover(self, incarnation: RuntimeIncarnation) -> None:
         agent_id = incarnation.agent_id
         steps: tuple[tuple[str, Callable[[], Awaitable[object]]], ...] = (
-            (
-                "retire_ended_launches",
-                lambda: self._launches.retire_ended_launches(incarnation, self._machine),
-            ),
             ("attach", lambda: self._launches.attach(incarnation, self._machine)),
             ("ensure_current", lambda: self._launches.ensure_current(incarnation, self._machine)),
             ("seal", lambda: self._recovery.recover(incarnation, self._machine)),

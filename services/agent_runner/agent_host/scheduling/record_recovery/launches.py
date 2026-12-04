@@ -30,8 +30,6 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     complete_end_position,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.launch_sources import (
-    EndedLaunchRow,
-    EndedLaunchWakeRow,
     LaunchBindingRow,
     OpenEpochRow,
     UnboundBackoff,
@@ -132,36 +130,6 @@ class Launches:
             session_new_in_epoch=False,
         )
         return registration if registration is not None else (spec, ())
-
-    async def retire_ended_launches(self, incarnation: RuntimeIncarnation, machine: str) -> None:
-        async with self._store.pool.connection() as conn:
-            if not await available(conn):
-                return
-            ended = await aquery_all(
-                conn,
-                EndedLaunchRow,
-                sql.SQL("""
-                SELECT {}, e.source_end
-                FROM runtime_record_bindings b
-                JOIN agent_harness_epochs e ON (e.agent_id,e.seq)=(b.agent_id,b.epoch)
-                WHERE b.agent_id=%s AND b.machine=%s
-                  AND b.state='launch_pending'
-                  AND e.ended_at IS NOT NULL
-                ORDER BY b.epoch, b.binding_id
-                """).format(sql.SQL(_COLUMNS)),
-                (incarnation.agent_id, machine),
-            )
-        for row in ended:
-            if row.source_end is not None and row.source_end > 0:
-                logger.warning(
-                    "ended launch_pending binding for agent {} epoch {} (binding {}) "
-                    "had source_end={}; retiring without record attachment",
-                    row.agent_id,
-                    row.epoch,
-                    row.binding_id,
-                    row.source_end,
-                )
-            await self._store.retire_ended_launch(incarnation, row.spec())
 
     async def reserve(
         self,
@@ -271,9 +239,7 @@ class Launches:
             None if ref is None else str(ref),
         )
         try:
-            _ = await self._store.register(
-                incarnation, spec, writer_closed=True, seal_open_prior=True
-            )
+            _ = await self._store.register(incarnation, spec, writer_closed=True)
         except (RuntimeOwnershipLostError, StaleIncarnationError):
             raise
         except Exception:
@@ -410,9 +376,7 @@ class Launches:
             None if ref is None else str(ref),
         )
         try:
-            _ = await self._store.register(
-                incarnation, pending, writer_closed=True, seal_open_prior=True
-            )
+            _ = await self._store.register(incarnation, pending, writer_closed=True)
             await self._store.identify_launch(
                 incarnation, replace(pending, session_id=stored.session_id)
             )
@@ -488,7 +452,7 @@ class Launches:
         attached, sources = registration
         try:
             _ = await self._store.register(
-                incarnation, attached, sources=sources, writer_closed=True, seal_open_prior=True
+                incarnation, attached, sources=sources, writer_closed=True
             )
         except (RuntimeOwnershipLostError, StaleIncarnationError):
             raise
@@ -566,7 +530,7 @@ class Launches:
         attached, sources = registration
         try:
             _ = await self._store.register(
-                incarnation, attached, sources=sources, writer_closed=True, seal_open_prior=True
+                incarnation, attached, sources=sources, writer_closed=True
             )
         except (RuntimeOwnershipLostError, StaleIncarnationError):
             raise
@@ -601,27 +565,6 @@ class Launches:
                 """).format(sql.SQL(_COLUMNS)),
                 (machine, limit, interval_s),
             )
-            ended_launches = await aquery_all(
-                conn,
-                EndedLaunchWakeRow,
-                """
-                WITH due AS (
-                    SELECT b.binding_id FROM runtime_record_bindings b
-                    JOIN agents_meta m ON m.id=b.agent_id
-                    JOIN agent_harness_epochs e ON (e.agent_id,e.seq)=(b.agent_id,b.epoch)
-                    WHERE b.machine=%s AND b.state='launch_pending'
-                      AND e.ended_at IS NOT NULL
-                      AND m.machine=b.machine AND m.status IN ('idling','running')
-                      AND b.next_check_at <= statement_timestamp()
-                    ORDER BY b.next_check_at,b.binding_id LIMIT %s
-                    FOR UPDATE OF b SKIP LOCKED
-                )
-                UPDATE runtime_record_bindings b
-                SET next_check_at=statement_timestamp() + %s * interval '1 second'
-                FROM due WHERE b.binding_id=due.binding_id RETURNING b.agent_id
-                """,
-                (machine, limit, interval_s),
-            )
             unbound: list[UnboundEpochRow] = []
             if await timeline_streams_available(conn):
                 skip_agents, skip_epochs = self._backoff.active_pairs()
@@ -650,11 +593,7 @@ class Launches:
                 )
         ready_launches = await asyncio.to_thread(self._ready, due)
         ready_unbound = await asyncio.to_thread(self._ready_unbound, unbound)
-        return list(
-            dict.fromkeys(
-                (*ready_launches, *(row.agent_id for row in ended_launches), *ready_unbound)
-            )
-        )
+        return list(dict.fromkeys((*ready_launches, *ready_unbound)))
 
     def _ready(self, due: list[LaunchBindingRow]) -> list[int]:
         ready: list[int] = []

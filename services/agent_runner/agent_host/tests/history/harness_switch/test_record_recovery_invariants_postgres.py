@@ -157,6 +157,7 @@ async def test_p2_seal_open_prior_preserves_current_epoch_pending(
         ).fetchone()
     assert old_pending is not None and cur_pending is not None
 
+    await env.close_legacy_prior(agent, 1)
     _, _ = await env.run_visible_turn(
         agent, Harness.ANTIGRAVITY, turn_tag="p2-e1", reply_body="Epoch 1 reply"
     )
@@ -190,6 +191,7 @@ async def test_s6_seal_open_prior_truncates_at_greatest_of_complete_and_handoff_
             (handoff_digest, agent),
         )
     env.switch(agent, Harness.CLAUDE_CODE, Harness.ANTIGRAVITY)
+    await env.close_legacy_prior(agent, 1)
     _, _ = await env.run_visible_turn(
         agent, Harness.ANTIGRAVITY, turn_tag="s6-e1", reply_body="Epoch 1 reply"
     )
@@ -205,7 +207,7 @@ async def test_s6_seal_open_prior_truncates_at_greatest_of_complete_and_handoff_
     db_conn.commit()
 
 
-async def test_s8_register_failure_rolls_back_prior_seal_and_pending_clear(
+async def test_s8_register_failure_preserves_prior_binding_and_pending(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
@@ -254,7 +256,6 @@ async def test_s8_register_failure_rolls_back_prior_seal_and_pending_clear(
             spec,
             sources=(overlapping,),
             writer_closed=True,
-            seal_open_prior=True,
         )
     assert db_conn.execute(
         "SELECT state, interest FROM runtime_record_bindings WHERE agent_id=%s AND epoch=0",
@@ -318,7 +319,7 @@ async def test_o2_external_drafts_open_does_not_rewind_ahead_stream_epoch(
     finally:
         logger.remove(sink)
     assert any(
-        msg.startswith("WARNING:") and "active stream epoch 1 is ahead of lease" in msg
+        msg.startswith("WARNING:") and "active stream epoch 1 differs from lease" in msg
         for msg in warns
     )
     assert db_conn.execute(
@@ -328,7 +329,7 @@ async def test_o2_external_drafts_open_does_not_rewind_ahead_stream_epoch(
     assert await settle_hosted_runtime(aops_pool, inc, bus=event_bus)
 
 
-async def test_l2_retire_ended_launches_retires_launch_pending_on_switch_to_meiva(
+async def test_l2_switch_to_native_retires_pending_launch_without_a_wake(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
@@ -344,10 +345,9 @@ async def test_l2_retire_ended_launches_retires_launch_pending_on_switch_to_meiv
     assert inc is not None
     await env.recovery._launches.reserve(inc, MACHINE, Harness.CLAUDE_CODE)
     assert await settle_hosted_runtime(aops_pool, inc, bus=event_bus)
-    env.switch(agent, Harness.CLAUDE_CODE, Harness.MEIVA)
+    await env.apply_switch(agent, Harness.MEIVA)
 
-    assert await env.recovery._launches.wake_ids(MACHINE, limit=64, interval_s=0.0) == [agent]
-    await env.recovery.recover_once()
+    assert await env.recovery._launches.wake_ids(MACHINE, limit=64, interval_s=0.0) == []
     assert db_conn.execute(
         "SELECT state, interest FROM runtime_record_bindings WHERE agent_id=%s AND epoch=0",
         (agent,),
@@ -359,7 +359,7 @@ async def test_l2_retire_ended_launches_retires_launch_pending_on_switch_to_meiv
     db_conn.commit()
 
 
-async def test_l1_seal_open_prior_retires_ended_launch_pending_on_direct_reserve(
+async def test_l1_switch_retires_ended_launch_pending_before_reserve(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
@@ -375,7 +375,7 @@ async def test_l1_seal_open_prior_retires_ended_launch_pending_on_direct_reserve
     assert inc0 is not None
     await env.recovery._launches.reserve(inc0, MACHINE, Harness.CLAUDE_CODE)
     assert await settle_hosted_runtime(aops_pool, inc0, bus=event_bus)
-    env.switch(agent, Harness.CLAUDE_CODE, Harness.ANTIGRAVITY)
+    await env.apply_switch(agent, Harness.ANTIGRAVITY)
 
     _ = insert(db_conn, agent)
     inc1 = await admit_hosted_runtime(
@@ -628,6 +628,7 @@ async def test_prior_seal_info_logs_do_not_repeat_on_attach_or_next_epoch(
     infos_e2: list[str] = []
     sink = logger.add(infos_e2.append, level="INFO", format="{level.name}:{message}")
     try:
+        await env.close_legacy_prior(agent, 2)
         _, _ = await env.run_visible_turn(
             agent, Harness.ANTIGRAVITY, turn_tag="inf-e2", reply_body="Epoch 2"
         )

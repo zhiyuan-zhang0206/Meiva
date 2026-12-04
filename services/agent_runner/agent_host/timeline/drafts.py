@@ -186,19 +186,15 @@ class ExternalDrafts:
             scope = await active_scope(conn, agent, self._mode)
             if scope is None or lease.epoch is None:
                 return None
-            if scope.epoch > lease.epoch:
+            if scope.epoch != lease.epoch:
                 logger.warning(
-                    "External timeline turn open skipped for agent {} epoch {}: active stream epoch {} is ahead of lease",
+                    "External timeline turn open skipped for agent {} epoch {}: active stream epoch {} differs from lease",
                     agent,
                     lease.epoch,
                     scope.epoch,
                 )
                 return None
             origin = external_timeline_origin(lease.epoch, lease.harness, session_id)
-            if scope.epoch != lease.epoch:
-                scope = TimelineScope(
-                    lease.epoch, timeline_id(origin, "context"), scope.mode, scope.reference_ready
-                )
             generation = await _binding_generation(
                 conn, agent, scope.epoch, lease.harness, session_id, fallback=event.generation
             )

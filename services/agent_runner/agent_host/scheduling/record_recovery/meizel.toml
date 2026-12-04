@@ -19,5 +19,5 @@ exports = ["catalog.py", "files.py", "host_recovery.py", "locators.py", "model.p
 "switch.py" = ["catalog.py", "launches.py", "model.py", "store.py"]
 "usage_records.py" = ["model.py"]
 "tests" = ["catalog.py", "scanner.py", "store.py", "files.py", "import_proof.py", "locators.py", "model.py", "owner.py", "sidecars.py", "timeline.py"]
-"timeline.py" = ["model.py", "timeline_turns.py"]
+"timeline.py" = ["catalog.py", "model.py", "timeline_turns.py"]
 "timeline_turns.py" = ["model.py"]
