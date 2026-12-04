@@ -1,7 +1,8 @@
 # meiva:note
 # Generates ui/web/src/lib/contracts/constants-generated.ts from the backend owners of facts the
 # frontend also needs: EVENT_COALESCE_MS (base/events/live/projection.py), the user-reply header
-# (base/agents/messages/reply_intent.py) and the NoteTag value set (base/agents/messages/kwargs.py).
+# (base/agents/messages/reply_intent.py), the NoteTag value set (base/agents/messages/kwargs.py) and
+# the attention heartbeat the console keeps while the user looks at an agent (base/agents/inbox/attention/model.py).
 # The frontend imports the generated file, so the two sides cannot drift apart. Run it after
 # changing a source, or let pre-commit's `constants-codegen-fresh` hook fail on drift.
 # meiva:link base/agents/messages/docs/metadata-contracts.md
@@ -22,6 +23,7 @@ if __name__ == "__main__":
     enter_scratch_home()
 
 
+from base.agents.inbox.attention.model import HEARTBEAT_SECONDS
 from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.reply_intent import (
     DISPLAY_TO_USER,
@@ -51,6 +53,9 @@ export const HIDE_FROM_USER = {hide_from_user};
 export const NOTE_TAGS = [
 {note_tags}
 ] as const;
+
+// meiva:link base/agents/inbox/attention/model.py
+export const ATTENTION_HEARTBEAT_MS = {attention_heartbeat_ms};
 """
 
 
@@ -64,6 +69,7 @@ def main(out_dir: str | None = None) -> None:
             display_to_user=json.dumps(DISPLAY_TO_USER),
             hide_from_user=json.dumps(HIDE_FROM_USER),
             note_tags="\n".join(f"  {json.dumps(tag.value)}," for tag in NoteTag),
+            attention_heartbeat_ms=HEARTBEAT_SECONDS * 1000,
         )
     )
     if not out_dir:

@@ -1,0 +1,24 @@
+// meiva:link base/agents/inbox/attention/README.md
+
+export const IDLE_AFTER_MS = 5 * 60_000;
+
+export const IDLE_CHECK_MS = 30_000;
+
+export const INPUT_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"] as const;
+
+export interface Presence {
+  readonly lastInputAt: number;
+  readonly blurred: boolean;
+}
+
+export function isIdle(presence: Presence, now: number): boolean {
+  return presence.blurred || now - presence.lastInputAt >= IDLE_AFTER_MS;
+}
+
+export function attendedAgent(facts: {
+  readonly agentOnPage: number | null;
+  readonly visible: boolean;
+  readonly idle: boolean;
+}): number | null {
+  return facts.visible && !facts.idle ? facts.agentOnPage : null;
+}

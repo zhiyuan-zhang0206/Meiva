@@ -28,6 +28,8 @@ from psycopg import Connection
 from psycopg_pool import ConnectionPool
 from pydantic import ValidationError
 
+from base.agents.inbox.attention.model import segments, summarize
+from base.agents.inbox.attention.store import read_focus_events, read_user_sends
 from base.api_contracts.status import MachineStatus
 from base.clock import Clock
 from base.cluster.machine import (
@@ -67,6 +69,7 @@ from gateway.cluster.schemas import (
     PluginStat,
     ServiceItem,
     ServicesStatus,
+    StatsAttention,
     StatsDashboard,
     StatsTokens,
     SystemStatus,
@@ -238,6 +241,7 @@ def _compute_stats_dashboard(
         working_count = count_one(
             conn, "SELECT COUNT(*) AS n FROM agents_meta WHERE status = 'running'"
         )
+        attention = _attention_stats(conn, config, start=window_start, end=now)
     cache_hit_pct = (
         round(totals.cache_read / totals.cache_input * 100, 2)
         if totals.cache_input
@@ -265,7 +269,30 @@ def _compute_stats_dashboard(
         google_cost_usd=google_cost_usd,
         alerts=firing,
         plugin_stats=_plugin_stat_rows(pool, declared_cards),
+        attention=attention,
         as_of=clock.now(),
+    )
+
+
+def _attention_stats(
+    conn: Connection, config: GatewayConfig, *, start: datetime, end: datetime
+) -> StatsAttention:
+    summary = summarize(
+        segments(read_focus_events(conn, since=start, until=end), until=end),
+        read_user_sends(conn, since=start, until=end),
+        since=start,
+        until=end,
+        quiet=config.attention.quiet,
+    )
+    return StatsAttention(
+        switches=summary.switches,
+        looks=summary.segments,
+        glances=summary.glances,
+        looks_without_message=summary.view_only_segments,
+        focused_seconds=summary.focused_seconds,
+        mean_look_seconds=summary.mean_segment_seconds,
+        quiet_seconds=summary.quiet_seconds,
+        messages=summary.sends,
     )
 
 

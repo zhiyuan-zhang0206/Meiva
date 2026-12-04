@@ -194,6 +194,31 @@ class PluginStat(BaseModel):
     resets: list[StatReset] = Field(default_factory=list)
 
 
+# meiva:link base/agents/inbox/attention/README.md
+class StatsAttention(BaseModel):
+    model_config = ConfigDict(
+        frozen=True,
+        json_schema_extra={
+            "description": (
+                "The user's own attention over the dashboard window, from the console's focus "
+                "history and the user's chat messages. A look is one span of looking at one "
+                "agent; a switch is a look at another agent within 10 minutes of the look before it, "
+                "across tabs; a glance is a look under 30 seconds; quiet time is looking inside "
+                "the configured quiet hours."
+            )
+        },
+    )
+
+    switches: NonNegativeInt
+    looks: NonNegativeInt
+    glances: NonNegativeInt
+    looks_without_message: NonNegativeInt
+    focused_seconds: float = Field(ge=0)
+    mean_look_seconds: float | None = Field(ge=0, description="Null before the first look.")
+    quiet_seconds: float = Field(ge=0)
+    messages: NonNegativeInt
+
+
 # meiva:note
 # GET /api/stats/dashboard response — the sidebar Status popover's data pulled in one shot.
 # All windowed fields aggregate over the applied_window_hours horizon; `working_count`, `alerts`
@@ -206,7 +231,7 @@ class StatsDashboard(BaseModel):
             "description": (
                 "GET /api/stats/dashboard response — the sidebar Status popover's data pulled in one shot.\n\n"
                 "Point-in-time fields (`working_count`, `alerts`, `plugin_stats`) report live cluster state.\n"
-                "Windowed fields (`tokens`, cost slices) aggregate over `applied_window_hours`.\n\n"
+                "Windowed fields (`tokens`, cost slices, `attention`) aggregate over `applied_window_hours`.\n\n"
                 "- `alerts`: alerts Grafana reports firing now (excluding the synthetic watchdog heartbeat "
                 "and silenced or inhibited instances), the same answer as `/api/alerts/firing`; "
                 "`state` says whether the counts are known."
@@ -227,4 +252,5 @@ class StatsDashboard(BaseModel):
     google_cost_usd: float | None = Field(default=None, ge=0)
     alerts: FiringAlerts
     plugin_stats: list[PluginStat]
+    attention: StatsAttention
     as_of: datetime | None = None

@@ -4,6 +4,7 @@ from pydantic import Field, field_validator
 from pydantic_core import PydanticCustomError
 
 from base.config.base import EnvSettings
+from base.config.domains.daemon.attention_fields import AttentionFields
 from base.config.domains.daemon.delivery_watchdog_fields import DeliveryWatchdogFields
 from base.config.domains.daemon.main_red_watch_fields import MainRedWatchFields
 from base.config.domains.daemon.personal_dream_fields import PersonalDreamFields
@@ -11,6 +12,7 @@ from base.config.domains.daemon.workspace_hygiene_fields import WorkspaceHygiene
 
 
 class DaemonSettings(
+    AttentionFields,
     DeliveryWatchdogFields,
     MainRedWatchFields,
     PersonalDreamFields,

@@ -1,0 +1,8 @@
+exports = ["attention_report.py", "attention-report-schedule.py", "tests"]
+
+[uses]
+"attention-report-schedule.py" = ["attention_report.py"]
+"tests" = ["attention_report.py"]
+
+[roots]
+"attention-report-schedule.py" = { kinds = ["clock", "environ", "home", "argv", "settings"], why = "The attention report entry is the composition root of its round: it reads the home it runs under, its scheduled slot (or the wall clock for a manual `--once` run, read from argv) and the user's attention quotas and report recipients from the cluster configuration, and passes them into the round" }
