@@ -195,6 +195,7 @@ class RunFacts:
     attempt: int = 1
     # meiva:link docs/history/2026-11-15/scheduled-audits-gitleaks-watch.md
     green_jobs: tuple[str, ...] | None = None
+    previous_failed_jobs: tuple[str, ...] | None = None
 
     # meiva:link docs/history/2026-11-15/scheduled-audits-gitleaks-watch.md
     @staticmethod
@@ -473,20 +474,19 @@ def apply_run(entries: dict[str, Entry], run: RunFacts, *, preserve_suspects: bo
             continue
         name = fingerprint(run.workflow, failure.test_id)
         entry = plan_entries.get(name)
+        if entry is not None and run.attempt == 1 and run.run_id and entry.run_id == run.run_id:
+            continue
+        # meiva:note
+        # A rerun is a second strike only when the immediately preceding attempt
+        # failed the same job. The first-attempt rules still distinguish named
+        # test cases from deterministic checks and failures whose logs name no case.
+        confirms = (
+            failure.job in (run.previous_failed_jobs or ())
+            if run.attempt > 1
+            else entry is not None or failure.kind in {FAILURE_UNNAMED, FAILURE_CHECK}
+        )
         if entry is None:
-            # meiva:note
-            # An unnameable red is confirmed on its first sighting: there is nothing to wait for a
-            # second time, because the doubt two strikes answer -- "is this case flaky?" -- does not
-            # exist when the doubt is "can the watch read this log at all". A red that survived a
-            # rerun (`attempt > 1`: the failed jobs of the same commit ran again and failed again)
-            # has been executed twice, so it is confirmed on first sight too. Every other class
-            # keeps the second sighting, which is what stops one bad runner from opening a card.
-            state = (
-                STATE_CONFIRMED
-                if failure.kind in {FAILURE_UNNAMED, FAILURE_CHECK}
-                or (failure.kind == FAILURE_TEST and run.attempt > 1)
-                else STATE_SUSPECTED
-            )
+            state = STATE_CONFIRMED if confirms else STATE_SUSPECTED
             created = Entry(
                 fingerprint=name,
                 state=state,
@@ -521,11 +521,9 @@ def apply_run(entries: dict[str, Entry], run: RunFacts, *, preserve_suspects: bo
             run_id=run.run_id,
         )
         # meiva:note
-        # Two red runs confirm, whatever commits they ran on. The round only reads runs newer than
-        # its watermark, so a second sighting is a second run -- the sha test added nothing there,
-        # and it kept a red invisible exactly when `main` stopped moving: an unchanged tree could
-        # red every night and stay `suspected` forever.
-        if entry.state == STATE_SUSPECTED:
+        # Separate first attempts can confirm even on an unchanged tree; the
+        # watch deduplicates their run IDs before applying this plan.
+        if entry.state == STATE_SUSPECTED and confirms:
             updated = replace(updated, state=STATE_CONFIRMED)
             confirmed.append(updated)
             notes.append(f"confirmed {name} after {updated.red_count} red runs")

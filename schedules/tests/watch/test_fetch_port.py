@@ -1,6 +1,5 @@
 # meiva:note
-# The fetch port has two halves in two files: `watch_once` calls `fetch(workflow, seen_at,
-# seen_attempt)` positionally, and the schedule entry composes the port with
+# The fetch port has two halves in two files: `watch_once` calls `fetch(workflow, seen)` positionally, and the schedule entry composes the port with
 # `partial(fetch_runs, run_process=..., scratch=...)`. #8677 put the watermark behind the two effect
 # parameters, so every call raised `TypeError: fetch_runs() got multiple values for argument
 # 'run_process'`, and the first wave carrying it reported four unreadable streams per round
@@ -31,10 +30,8 @@ def _function(path: Path, name: str) -> ast.FunctionDef:
 def test_the_fetch_signature_is_the_ports_shape() -> None:
     fetch_runs = _function(_ENTRY, "fetch_runs")
 
-    assert [arg.arg for arg in fetch_runs.args.args][:3] == ["workflow", "seen_at", "seen_attempt"]
+    assert [arg.arg for arg in fetch_runs.args.args] == ["workflow", "seen"]
     assert [arg.arg for arg in fetch_runs.args.kwonlyargs] == ["run_process", "scratch"]
-    defaults = [ast.unparse(item) for item in fetch_runs.args.defaults]
-    assert defaults == ["None", "None"], "the watermark must default to None for the first round"
 
 
 def test_the_loop_hands_the_watermark_positionally() -> None:
@@ -47,7 +44,7 @@ def test_the_loop_hands_the_watermark_positionally() -> None:
     ]
 
     assert len(calls) == 1
-    assert len(calls[0].args) == 3
+    assert len(calls[0].args) == 2
     assert calls[0].keywords == []
 
 

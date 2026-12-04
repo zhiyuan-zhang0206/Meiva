@@ -12,11 +12,15 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable, Mapping
+
 from base.clock import Timers
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from scripts.ci.pull_requests import runs_api
 from scripts.ci.pull_requests.gh_process import GhProcess
 
-__all__ = ["read_api"]
+__all__ = ["read_api", "read_attempt_jobs", "read_previous_failed_jobs"]
 
 
 def read_api(path: str, *, run_process: GhProcess, timers: Timers) -> str:
@@ -31,3 +35,29 @@ def read_api(path: str, *, run_process: GhProcess, timers: Timers) -> str:
     except runs_api.CiRunsError as exc:
         attempts = stats.retries + 1
         raise RuntimeError(f"{exc} (unreadable after {attempts} attempt(s))") from exc
+
+
+def read_attempt_jobs(
+    repo: str, run_id: int, attempt: int, read: Callable[[str], str]
+) -> tuple[Mapping[str, object], ...]:
+    payload: object = json.loads(
+        read(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+    )
+    jobs = payload.get("jobs") if is_object_dict(payload) else None
+    if not is_object_list(jobs):
+        raise ValueError(f"run {run_id} attempt {attempt} has no jobs array")
+    return tuple(job for job in jobs if is_object_dict(job))
+
+
+def read_previous_failed_jobs(
+    repo: str, run_id: int, attempt: int, read: Callable[[str], str]
+) -> tuple[str, ...] | None:
+    try:
+        jobs = read_attempt_jobs(repo, run_id, attempt - 1, read)
+    except (RuntimeError, ValueError):
+        return None
+    return tuple(
+        name
+        for job in jobs
+        if job.get("conclusion") == "failure" and isinstance(name := job.get("name"), str)
+    )

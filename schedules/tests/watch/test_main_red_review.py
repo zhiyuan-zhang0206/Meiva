@@ -47,7 +47,7 @@ def round_once(
     watch_once(
         state_path=tmp_path / STATE_FILE,
         now=FIRST + timedelta(days=1),
-        fetch=lambda _workflow, _when, _attempt: runs,
+        fetch=lambda _workflow, _seen: runs,
         last_start=lambda _workflow: FIRST,
         open_card=open_card,
         close_card=lambda issue_number, _why: closed.append(issue_number),
@@ -160,7 +160,7 @@ def test_phase_one_opportunity_is_backfilled_without_charging_or_replaying_runs(
         replace(
             state,
             entries={name: replace(state.entries[name], opportunities=1)},
-            watermarks={"ci.yml": later.created_at.isoformat() + "|1"},
+            read_attempts={"ci.yml": {11: 1}},
         ),
     )
     reads: list[int] = []
@@ -177,7 +177,7 @@ def test_phase_one_opportunity_is_backfilled_without_charging_or_replaying_runs(
         watch_once(
             state_path=tmp_path / STATE_FILE,
             now=FIRST + timedelta(days=1),
-            fetch=lambda _workflow, _when, _attempt: (),
+            fetch=lambda _workflow, _seen: (),
             last_start=lambda _: FIRST,
             open_card=open_card,
             close_card=lambda i, _: closed.append(i),
@@ -202,10 +202,9 @@ def test_unavailable_phase_one_history_still_exposes_one_review_card(
 
     name = "ci.yml::" + CASE
     entry = Entry(name, "suspected", "red", FIRST, "red", FIRST, 1, opportunities=1, run_id=10)
-    later = RunFacts("ci.yml", "new", FIRST + timedelta(hours=8), "failure", (), run_id=11)
     save_state(
         tmp_path / STATE_FILE,
-        WatchState({name: entry}, {"ci.yml": later.created_at.isoformat() + "|1"}, {}),
+        WatchState({name: entry}, {"ci.yml": {11: 1}}, {}),
     )
     cards: list[Card] = []
 
@@ -222,7 +221,7 @@ def test_unavailable_phase_one_history_still_exposes_one_review_card(
         watch_once(
             state_path=tmp_path / STATE_FILE,
             now=FIRST + timedelta(days=1),
-            fetch=lambda _workflow, _when, _attempt: (),
+            fetch=lambda _workflow, _seen: (),
             last_start=lambda _: FIRST,
             open_card=open_card,
             close_card=lambda _id, _why: None,

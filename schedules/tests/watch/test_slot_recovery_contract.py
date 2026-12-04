@@ -25,7 +25,7 @@ def seed(path: Path, gap: str | None = OLD.isoformat()) -> None:
                     "ci.yml::other", "confirmed", "old", OLD, "old", OLD, 2, issue_number=9000
                 )
             },
-            {"refresh-test-durations.yml": "independent"},
+            {"refresh-test-durations.yml": {42: 1}},
             {},
             slot=SlotLedger(gap_id=gap, issue_number=6817),
             greens={"ci.yml": "retained"},
@@ -72,7 +72,7 @@ def test_an_existing_gap_waits_without_new_scheduled_evidence(
     assert opened == closed == []
     assert state.slot.issue_number == 6817 and state.slot.gap_id == OLD.isoformat()
     assert state.greens == {"ci.yml": "retained"}
-    assert state.watermarks == {"refresh-test-durations.yml": "independent"}
+    assert state.read_attempts == {"refresh-test-durations.yml": {42: 1}}
 
 
 @pytest.mark.parametrize(
@@ -92,6 +92,7 @@ def test_a_verified_arrival_resolves_independently_of_its_result(
         "workflow_id": 400219585,
         "event": "schedule",
         "head_branch": "main",
+        "head_repository": {"full_name": "owner/repo"},
         "path": ".github/workflows/release-gate.yml",
         "created_at": (NOW - timedelta(minutes=1)).isoformat(),
         "status": status,
@@ -113,7 +114,7 @@ def test_a_verified_arrival_resolves_independently_of_its_result(
     state = load_state(path)
     assert state.slot.issue_number is None
     assert state.entries["ci.yml::other"].issue_number == 9000
-    assert state.watermarks == {"refresh-test-durations.yml": "independent"}
+    assert state.read_attempts == {"refresh-test-durations.yml": {42: 1}}
 
 
 @pytest.mark.parametrize("gap", [None, "", "unparseable", "2026-11-11T19:39:12"])
@@ -159,6 +160,7 @@ def test_retry_started_at_does_not_advance_a_scheduled_arrival(tmp_path: Path) -
         "workflow_id": 400219585,
         "event": "schedule",
         "head_branch": "main",
+        "head_repository": {"full_name": "owner/repo"},
         "path": ".github/workflows/release-gate.yml",
         "created_at": OLD.isoformat(),
         "run_started_at": NOW.isoformat(),

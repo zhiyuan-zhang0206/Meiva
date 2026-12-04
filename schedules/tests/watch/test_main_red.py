@@ -116,7 +116,12 @@ def test_the_same_red_twice_on_one_commit_confirms() -> None:
 
 
 def test_a_red_that_survived_a_rerun_confirms_on_its_first_sighting() -> None:
-    rerun = replace(_red(_GATE, "aaa111", "2026-12-04T08:00:00+00:00", _WATCH_WORK), attempt=2)
+    rerun = replace(
+        _red(_GATE, "aaa111", "2026-12-04T08:00:00+00:00"),
+        failures=(Failure(_WATCH_WORK, FAILURE_TEST, job="backend"),),
+        attempt=2,
+        previous_failed_jobs=("backend",),
+    )
 
     plan = apply_run({}, rerun)
 
@@ -135,8 +140,9 @@ def test_a_first_attempt_red_still_waits_for_its_second_sighting() -> None:
 def test_an_infrastructure_failure_on_a_rerun_is_still_never_confirmed() -> None:
     run = replace(
         _red(_GATE, "aaa111", "2026-12-04T08:00:00+00:00"),
-        failures=(Failure("runner shutdown", FAILURE_INFRA),),
+        failures=(Failure("runner shutdown", FAILURE_INFRA, job="backend"),),
         attempt=2,
+        previous_failed_jobs=("backend",),
     )
 
     plan = apply_run({}, run)

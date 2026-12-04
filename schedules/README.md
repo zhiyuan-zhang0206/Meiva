@@ -73,9 +73,10 @@ plus a nightly full run, so a merge starts no CI test; the `release-gate` verifi
 every push to `main` starts (read-only, one at a time), its six-hourly cron, the nightly verdict
 and that nightly full run are the evidence, and on
 2026-11-01 two scheduled gate runs went red on `main` with nobody watching. The
-full run's own listing is narrowed to `main`: `ci.yml` also runs on every pull
-request, and a red branch there is that pull request's business. Every five
-minutes it reads their newest runs and tracks each confirmed red via **one**
+release-gate and full CI listings accept push, schedule, and manual dispatch runs
+whose head repository is Meiva and whose head branch is `main`. Cron-slot history
+requires the schedule event. Every five minutes the watch reads the newest runs
+and tracks each confirmed red via **one**
 deduplicated GitHub Issue (label `main-red`, notifying the P0 lead with the Issue link on creation and auto-closing on recovery)
 that no green run of the same commit explains: a first named red with no later completed run of its workflow records
 "no re-check opportunity" and opens no card. The first later opportunity opens
@@ -89,9 +90,8 @@ closes it. A review card is reused if that case later confirms; its next exact
 case green can close it even inside an otherwise failed workflow. The latest
 round event and Grafana table show the bounded suspect list, age at the snapshot,
 opportunities and re-check evidence. Three classes skip that two-run wait and open a
-card on the **first** sighting: a test red that survived a rerun of the same commit (`attempt > 1`,
-the `release-gate` push verification is rerun once by `ci-rerun.yml`, so a red attempt 2 is two
-executions of the failed job), deterministic audit steps in `scheduled-audits.yml`
+card on the **first** sighting: a rerun red whose job also failed in the immediately
+preceding attempt, deterministic audit steps in `scheduled-audits.yml`
 (`AUDIT_CHECK_STEPS`, recorded as `FAILURE_CHECK` without incrementing `unnamed`,
 since a daily or weekly audit has no flaky test case to re-run), and a red the
 watch cannot name at all — when the log carries no failing case and the failing
@@ -99,6 +99,11 @@ step is no workflow's declared check, the run is reported at once, because the d
 case flaky? — does not exist when the doubt is whether the watch can read the log
 at all. Its fingerprint is the job plus the step names, so one unreadable shape is
 one card, and the step name it carries is the entry a mapping would have to gain.
+An unreadable previous attempt leaves the rerun red suspected and adds a round note.
+The watch retains the highest attempt read for each of the 100 newest observed run IDs
+per workflow. This covers the 30-row listing even when reruns complete out of creation
+order. On upgrade the old timestamp watermarks are discarded and the current pages
+are read once to populate the ledger.
 Failures that happen around the suite rather than in it — a container that never
 pulled, a disk that filled — are recognised by their own markers and counted,
 never becoming a card. Each round

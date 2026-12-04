@@ -91,11 +91,11 @@ jobs:
               exit 0
             fi
           fi
-          # Other workflows share HEAD_SHA with CI; filter to the triggering workflow only.
+          # Other workflows and events can share HEAD_SHA; compare within the same workflow and event.
           newest_run_id="$(
             # Double-quoted so ${WORKFLOW_NAME} expands; the escaped quotes keep
             # the jq string literal intact (the trigger whitelist pins the name).
-            gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${HEAD_SHA}&per_page=100" \
+            gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${HEAD_SHA}&event=${RUN_EVENT}&per_page=100" \
               --jq "[.workflow_runs[] | select(.name == \"${WORKFLOW_NAME}\") | .id] | max"
           )"
           if [ "$RUN_ID" != "$newest_run_id" ]; then

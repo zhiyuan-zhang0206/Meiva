@@ -210,6 +210,7 @@ def test_a_failed_verification_of_main_reruns_once_without_a_pull_request(tmp_pa
         ["api", "--method", "POST", f"repos/{REPO}/actions/runs/100/rerun-failed-jobs"]
     ]
     assert not any("/pulls/" in arg for call in calls for arg in call)
+    assert calls[0][1] == f"repos/{REPO}/actions/runs?head_sha={SHA}&event=push&per_page=100"
 
 
 @pytest.mark.parametrize(

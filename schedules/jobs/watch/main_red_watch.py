@@ -4,7 +4,7 @@
 # close the cards whose red ended, and leave a heartbeat every round.
 #
 # Nothing here decides whether a red is real; that is the plan's judgement. This file owns the two
-# things the plan cannot know: which runs were already read (a watermark per workflow, so a
+# things the plan cannot know: which runs were already read (a ledger per workflow, so a
 # five-minute cadence does not re-download logs), and the state ledger that maps open reds to
 # their GitHub Issues (`issue_number`).
 #
@@ -123,7 +123,7 @@ class SlotLedger:
 @dataclass(frozen=True)
 class WatchState:
     entries: Mapping[str, Entry]
-    watermarks: Mapping[str, str]
+    read_attempts: Mapping[str, Mapping[int, int]]
     first_seen: Mapping[str, str]
     slot: SlotLedger = SlotLedger()
     greens: Mapping[str, str] = field(default_factory=dict[str, str])
@@ -154,63 +154,13 @@ def _load_slot(raw: object) -> SlotLedger:
 
 
 # meiva:note
-# A watermark is "the newest `(created_at, attempt)` this watch has already read" for one workflow.
-# It used to be only the timestamp, which cannot see a re-run: GitHub keeps a run's id and
-# `created_at` and only advances `run_attempt`, so attempt 2 looked exactly like a run already read —
-# the red it cleared stayed on the books and the red it repeated was never counted (task #6488).
-# A ledger written before this encoding holds a bare ISO timestamp; it means "that run was read, at
-# whatever attempt it then had", which is recorded here as an unknown attempt. That choice is
-# deliberate: reading an old boundary run again would count one red twice and could confirm a card
-# from a single event, while treating it as read can at most miss one attempt of one run that was
-# already in flight when the encoding changed.
-_WATERMARK_SEPARATOR = "|"
+# The ledger keeps the highest read attempt per run. Retain more run IDs than a
+# listing page so a new run cannot hide the rerun of an older one still on that page.
+_RETAINED_RUNS = 100
 
 
-def _read_watermark(raw: str | None) -> tuple[datetime | None, int | None]:
-    if not raw:
-        return None, None
-    stamp, _separator, attempt = raw.partition(_WATERMARK_SEPARATOR)
-    try:
-        seen_at = datetime.fromisoformat(stamp)
-    except ValueError:
-        return None, None
-    if not attempt:
-        return seen_at, None
-    try:
-        return seen_at, int(attempt)
-    except ValueError:
-        return seen_at, None
-
-
-def _format_watermark(seen_at: datetime, attempt: int | None) -> str:
-    if attempt is None:
-        return seen_at.isoformat()
-    return f"{seen_at.isoformat()}{_WATERMARK_SEPARATOR}{attempt}"
-
-
-# meiva:note
-# Whether a run is at or behind the watermark. It takes the two facts rather than a `RunFacts`
-# because the same question is asked twice with different inputs: the round asks it of a run it has
-# already read, and the fetch asks it of a listing row *before* spending a jobs read and a log
-# download on it (task #6509). One judgement, two callers -- a second copy of this comparison is how
-# the two sides would drift apart.
-def already_read(
-    created_at: datetime,
-    attempt: int,
-    seen_at: datetime | None,
-    seen_attempt: int | None,
-) -> bool:
-    if seen_at is None:
-        return False
-    if created_at < seen_at:
-        return True
-    if created_at > seen_at:
-        return False
-    return seen_attempt is None or attempt <= seen_attempt
-
-
-def _already_read(run: RunFacts, seen_at: datetime | None, seen_attempt: int | None) -> bool:
-    return already_read(run.created_at, run.attempt, seen_at, seen_attempt)
+def already_read(run_id: int, attempt: int, seen: Mapping[int, int]) -> bool:
+    return attempt <= seen.get(run_id, 0)
 
 
 # meiva:note
@@ -307,7 +257,10 @@ def load_state(path: Path) -> WatchState:
     }
     return WatchState(
         entries=entries,
-        watermarks=dict(raw.get("watermarks", {})),
+        read_attempts={
+            workflow: {int(run_id): attempt for run_id, attempt in seen.items()}
+            for workflow, seen in raw.get("read_attempts", {}).items()
+        },
         first_seen=dict(raw.get("first_seen", {})),
         slot=_load_slot(raw.get("slot")),
         greens=dict(raw.get("greens", {})),
@@ -341,7 +294,7 @@ def save_state(path: Path, state: WatchState) -> None:
             }
             for name, entry in state.entries.items()
         },
-        "watermarks": dict(state.watermarks),
+        "read_attempts": {workflow: dict(seen) for workflow, seen in state.read_attempts.items()},
         "first_seen": dict(state.first_seen),
         "greens": dict(state.greens),
         "slot": {
@@ -535,6 +488,8 @@ def _apply_one_run(
     entries = dict(plan.entries)
     if run.conclusion == "success" and run.covers_full_suite and run.head_sha:
         greens[run.workflow] = run.head_sha
+    if run.attempt > 1 and run.conclusion == "failure" and run.previous_failed_jobs is None:
+        notes.append(f"run {run.run_id} attempt {run.attempt - 1}: failed jobs unreadable")
     infra = sum(1 for note in plan.notes if "infra on" in note)
     unnamed = sum(1 for failure in run.failures if failure.kind == FAILURE_UNNAMED)
     opened = 0
@@ -617,7 +572,7 @@ def watch_once(
     *,
     state_path: Path,
     now: datetime,
-    fetch: Callable[[str, datetime | None, int | None], tuple[RunFacts, ...]],
+    fetch: Callable[[str, Mapping[int, int]], tuple[RunFacts, ...]],
     last_start: Callable[[str], datetime | None],
     open_card: Callable[[Card], int],
     close_card: Callable[[int, str], None],
@@ -633,7 +588,7 @@ def watch_once(
     blind_stream_rounds: int = BLIND_STREAM_ROUNDS,
 ) -> str:
     state = load_state(state_path)
-    entries, watermarks = dict(state.entries), dict(state.watermarks)
+    entries, read_attempts = dict(state.entries), dict(state.read_attempts)
     first_seen, greens = dict(state.first_seen), dict(state.greens)
     for workflow in (*workflows, *(stream.workflow for stream in liveness)):
         first_seen.setdefault(workflow, now.isoformat())
@@ -647,23 +602,20 @@ def watch_once(
     failed: dict[str, str] = {}
     runs_read: dict[str, tuple[RunFacts, ...]] = {}
     for workflow in workflows:
-        seen_at, seen_attempt = _read_watermark(watermarks.get(workflow))
+        seen = dict(read_attempts.get(workflow, {}))
         try:
-            runs = fetch(workflow, seen_at, seen_attempt)
+            runs = fetch(workflow, seen)
         except Exception as exc:
             failed[workflow] = f"{type(exc).__name__}: {exc}"
             notes.append(f"stream {workflow} unreadable: {type(exc).__name__}: {exc}")
             stale += 1
             continue
-        runs_read[workflow] = runs
-        newest: tuple[datetime, int | None] | None = (
-            (seen_at, seen_attempt) if seen_at is not None else None
-        )
+        applied: list[RunFacts] = []
         for run in reversed(runs):
-            if _already_read(run, seen_at, seen_attempt):
+            if already_read(run.run_id, run.attempt, seen):
                 continue
-            if newest is None or (run.created_at, run.attempt) > (newest[0], newest[1] or 0):
-                newest = (run.created_at, run.attempt)
+            seen[run.run_id] = run.attempt
+            applied.append(run)
             before_run = dict(entries)
             entries, run_opened, run_infra, run_unnamed = _apply_one_run(
                 entries,
@@ -681,8 +633,9 @@ def watch_once(
             opened += run_opened
             infra += run_infra
             unnamed += run_unnamed
+        runs_read[workflow] = tuple(applied)
         if read_case is None:
-            _charge_opportunities(entries, workflow, runs)
+            _charge_opportunities(entries, workflow, tuple(applied))
         elif review_history is not None:
             backfill_reviews(
                 entries,
@@ -692,10 +645,11 @@ def watch_once(
                 open_card,
                 close_card,
                 notes,
-                seen_through=newest[0] if newest else None,
+                seen_attempts=seen,
             )
-        if newest is not None:
-            watermarks[workflow] = _format_watermark(newest[0], newest[1])
+        read_attempts[workflow] = {
+            run_id: seen[run_id] for run_id in sorted(seen, reverse=True)[:_RETAINED_RUNS]
+        }
     silent, silence = _silence_notes(liveness, last_start, now, first_seen)
     stale += silent
     notes.extend(silence)
@@ -737,7 +691,7 @@ def watch_once(
         replace(
             state,
             entries=entries,
-            watermarks=watermarks,
+            read_attempts=read_attempts,
             first_seen=first_seen,
             greens=greens,
             blind=blind,

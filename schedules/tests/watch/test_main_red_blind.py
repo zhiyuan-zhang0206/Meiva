@@ -37,9 +37,7 @@ def _round(
     blind_min_streams: int = 2,
     blind_stream_rounds: int = 6,
 ) -> str:
-    def fetch(
-        workflow: str, _seen_at: datetime | None, _seen_attempt: int | None
-    ) -> tuple[RunFacts, ...]:
+    def fetch(workflow: str, _seen: Mapping[int, int]) -> tuple[RunFacts, ...]:
         if workflow in failing:
             raise RuntimeError(failing[workflow])
         return tuple((runs or {}).get(workflow, ()))
@@ -304,7 +302,7 @@ def test_a_watch_round_keeps_the_slot_ledger(tmp_path: Path) -> None:
         tmp_path / STATE_FILE,
         WatchState(
             entries={entry.fingerprint: entry},
-            watermarks={},
+            read_attempts={},
             first_seen={},
             slot=SlotLedger(gap_id="gap-1", issue_number=799, unreadable_rounds=2),
         ),
