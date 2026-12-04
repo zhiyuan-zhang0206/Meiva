@@ -227,7 +227,7 @@ def _resolve_existing_source(
 ) -> _ResolvedSource | ActivationOutcome:
     binding, watermark = existing
     record_path = Path(watermark.locator)
-    if binding.session_id is None or not record_path.is_file():
+    if not record_path.is_file():
         return ActivationOutcome(
             target.id,
             target.harness,
