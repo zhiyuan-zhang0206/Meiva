@@ -1523,6 +1523,7 @@ jobs:
           --file-shard-runtime-report=tmp/file-shards/runtime-clock.json
           --clock-at=in:24h
           --clock-report=tmp/file-shards/clock-shift-failed-shard-${{ matrix.group }}.txt
+          --junit-xml=tmp/junit-clock-shard-${{ matrix.group }}.xml -o junit_family=xunit1
           -o faulthandler_timeout=300
 
       - name: Report executed test counts
@@ -1715,6 +1716,7 @@ jobs:
           --file-shard-runtime-report=tmp/file-shards/runtime-clock.json
           --clock-at=in:24h
           --clock-report=tmp/file-shards/clock-shift-failed-selected-${{ matrix.group }}.txt
+          --junit-xml=tmp/junit-clock-selected-${{ matrix.group }}.xml -o junit_family=xunit1
           -o faulthandler_timeout=300
 
       - name: Validate native test results
