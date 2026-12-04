@@ -1025,7 +1025,8 @@ jobs:
             --test-environment=static
             -q -n 4 --dist=loadfile
             -W error::pytest.PytestUnhandledThreadExceptionWarning
-            --clock-at=in:24h
+            --clock-at=next:America/Los_Angeles@00:30
+            --clock-baseline=tests/clock_shift_baseline.txt
             --clock-report=tmp/clock-shift-failed-static-${{ matrix.group }}.txt
           )
           if [[ "$IS_PR_SELECTED" == "true" ]]; then
@@ -1521,7 +1522,8 @@ jobs:
           --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }}
           --file-shard-report=tmp/file-shards/collection-clock.json
           --file-shard-runtime-report=tmp/file-shards/runtime-clock.json
-          --clock-at=in:24h
+          --clock-at=next:America/Los_Angeles@00:30
+          --clock-baseline=tests/clock_shift_baseline.txt
           --clock-report=tmp/file-shards/clock-shift-failed-shard-${{ matrix.group }}.txt
           --junit-xml=tmp/junit-clock-shard-${{ matrix.group }}.xml -o junit_family=xunit1
           -o faulthandler_timeout=300
@@ -1714,7 +1716,8 @@ jobs:
           --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }}
           --file-shard-report=tmp/file-shards/collection-clock.json
           --file-shard-runtime-report=tmp/file-shards/runtime-clock.json
-          --clock-at=in:24h
+          --clock-at=next:America/Los_Angeles@00:30
+          --clock-baseline=tests/clock_shift_baseline.txt
           --clock-report=tmp/file-shards/clock-shift-failed-selected-${{ matrix.group }}.txt
           --junit-xml=tmp/junit-clock-selected-${{ matrix.group }}.xml -o junit_family=xunit1
           -o faulthandler_timeout=300
