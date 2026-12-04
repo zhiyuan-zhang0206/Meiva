@@ -110,18 +110,58 @@ async def record_lifecycle_receipt(
     )
 
 
+async def record_lifecycle_failure(
+    conn: AsyncConnectionLike,
+    command_id: int,
+    incarnation: RuntimeIncarnation,
+    harness: str,
+    reason: str,
+) -> bool:
+    payload = {
+        **_release_identity(incarnation),
+        "lifecycle_receipt": {"outcome": "failed", "failure_reason": reason},
+    }
+    result = await conn.execute(
+        """
+        UPDATE inbound_messages i
+        SET status='done', payload=COALESCE(i.payload,'{}'::jsonb)||%s
+        FROM agents_meta a
+        WHERE i.id=%s AND i.agent_id=a.id AND a.id=%s AND i.status='claimed'
+          AND i.kind='restart' AND a.harness=%s AND a.status='running'
+          AND a.runtime_owner=%s AND a.runtime_generation=%s
+          AND NOT EXISTS (
+              SELECT 1 FROM inbound_messages older
+              WHERE older.agent_id=i.agent_id AND older.id<i.id
+                AND older.kind IN ('restart','terminate') AND older.status='claimed'
+          )
+        """,
+        (
+            Jsonb(payload),
+            command_id,
+            incarnation.agent_id,
+            harness,
+            incarnation.owner,
+            incarnation.generation,
+        ),
+    )
+    return result.rowcount == 1
+
+
 @dataclass(frozen=True)
 class _LifecycleReceipt:
     kind: str
     shell_cutoff: int | None
     previous_harness: str | None
     target_harness: str | None
+    failure_reason: str | None
 
     def applied(self, agent_id: int) -> AppliedLifecycle:
         switch = None
         if self.previous_harness is not None and self.target_harness is not None:
             switch = HarnessSwitch(self.previous_harness, self.target_harness)
-        return AppliedLifecycle(lifecycle_kind(self.kind), agent_id, self.shell_cutoff, switch)
+        return AppliedLifecycle(
+            lifecycle_kind(self.kind), agent_id, self.shell_cutoff, switch, self.failure_reason
+        )
 
 
 async def read_lifecycle_receipt(
@@ -133,7 +173,8 @@ async def read_lifecycle_receipt(
         _ = await cur.execute(
             "SELECT kind, (payload->'lifecycle_receipt'->>'shell_cutoff')::bigint AS shell_cutoff, "
             "payload->'lifecycle_receipt'->>'previous_harness' AS previous_harness, "
-            "payload->'lifecycle_receipt'->>'target_harness' AS target_harness "
+            "payload->'lifecycle_receipt'->>'target_harness' AS target_harness, "
+            "payload->'lifecycle_receipt'->>'failure_reason' AS failure_reason "
             "FROM inbound_messages WHERE id=%s AND agent_id=%s AND status='done' "
             "AND kind IN ('restart','terminate') "
             "AND payload ? 'lifecycle_receipt' AND payload @> %s",

@@ -303,7 +303,8 @@ psql -d "$FULL_DB" -v ON_ERROR_STOP=1 -q <<'SQL'
 DROP TABLE IF EXISTS runtime_record_usage_pending, runtime_harness_session_facts;
 DELETE FROM schema_migrations WHERE name IN (
     '20261204T125900_runtime-record-usage-pending',
-    '20261204T135300_runtime-harness-session-facts'
+    '20261204T135300_runtime-harness-session-facts',
+    '20261204T143800_runtime-harness-resume-release'
 );
 DROP TABLE agent_runtime_usage_receipts;
 DROP FUNCTION guard_runtime_usage_receipt();

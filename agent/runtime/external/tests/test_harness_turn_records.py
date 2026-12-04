@@ -276,10 +276,10 @@ async def test_restored_harness_generation_books_new_reports_once(
     class Session(BaseHarnessSession[_UsageSessionConfig]):
         harness = source
 
-        def first_report(self, session_id: str) -> TurnCompleted:
+        async def first_report(self, session_id: str) -> TurnCompleted:
             self._session_id = session_id
             generation = self._begin_generation()
-            self._bind()
+            await self._bind()
             event = completed(self._mint_turn_id(), "done", usage=Usage(100, 10))
             return replace(event, session_id=session_id, generation=generation)
 
@@ -299,8 +299,8 @@ async def test_restored_harness_generation_books_new_reports_once(
                 binding=SessionBinding(7, registry),
                 clock=system_clock(),
             )
-            provider_session = session._resume_from_registry() or "resumed-session"
-            event = session.first_report(provider_session)
+            provider_session = await session._resolve_resume(None) or "resumed-session"
+            event = await session.first_report(provider_session)
             assert event.turn_id == "turn-1"
             log_turn_usage(
                 ctx, 7, session.model, completed_turn(event, ""), receipts=receipts.submit

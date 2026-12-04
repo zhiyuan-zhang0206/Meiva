@@ -12,6 +12,7 @@ from uuid import UUID
 
 from psycopg import AsyncConnection
 from psycopg import Error as DatabaseError
+from psycopg.errors import LockNotAvailable, UndefinedTable
 from psycopg.rows import TupleRow, tuple_row
 from psycopg_pool import PoolTimeout
 
@@ -117,20 +118,21 @@ class SwitchWriter:
         *,
         abandon: Callable[[int], None] | None = None,
         force_exit: Callable[[int], Awaitable[bool]] | None = None,
+        retire: Callable[[int], None] | None = None,
     ) -> PreparedHarnessSwitch:
         agent = incarnation.agent_id
         if target is None:
+            if retire is not None:
+                retire(agent)
             await join(agent)
             return PreparedHarnessSwitch(SwitchExtents())
         lease = incarnation.write_lease
-        gaps: list[str] = []
-        graceful, stopped = await self._stop_departing(agent, join, force_exit, timeout)
-        if not stopped:
-            if not await self._launches.block_resume(incarnation, old):
-                reason = "old writer still unconfirmed and the session facts table is unavailable"
-                self._warn(agent, lease.epoch if lease is not None else None, command, [reason])
-                raise StaleSourceError(reason)
-            gaps.append("old writer did not confirm exit; its session cannot resume")
+        departure = await self._prepare_departure(
+            incarnation, old, timeout, command, join, retire, force_exit
+        )
+        if isinstance(departure, PreparedHarnessSwitch):
+            return departure
+        graceful, stopped, gaps = departure
         after_commit = partial(abandon, agent) if abandon is not None and not graceful else None
 
         if lease is None or lease.epoch is None:
@@ -180,6 +182,76 @@ class SwitchWriter:
                 after_commit()
 
         return PreparedHarnessSwitch(SwitchExtents(observed, arriving), commit, committed)
+
+    async def _prepare_departure(
+        self,
+        owner: RuntimeIncarnation,
+        harness: str,
+        timeout: float,
+        command: int,
+        join: Callable[[int], Awaitable[None]],
+        retire: Callable[[int], None] | None,
+        force_exit: Callable[[int], Awaitable[bool]] | None,
+    ) -> tuple[bool, bool, list[str]] | PreparedHarnessSwitch:
+        agent = owner.agent_id
+        installed: tuple[str, ...] = ()
+        if retire is not None:
+            guard = await self._install_resume_fence(owner, harness, timeout)
+            if isinstance(guard, str):
+                return self._failed_switch(owner, command, guard)
+            installed = guard
+            retire(agent)
+        graceful, stopped = await self._stop_departing(agent, join, force_exit, timeout)
+        if stopped:
+            gaps = await self._restore_resume_after_exit(owner, installed, timeout)
+            return graceful, stopped, gaps
+        if retire is None:
+            guard = await self._install_resume_fence(owner, harness, timeout)
+            if isinstance(guard, str):
+                return self._failed_switch(owner, command, guard)
+        return graceful, stopped, ["old writer did not confirm exit; its session cannot resume"]
+
+    async def _restore_resume_after_exit(
+        self, owner: RuntimeIncarnation, installed: tuple[str, ...], timeout: float
+    ) -> list[str]:
+        if not installed:
+            return []
+        try:
+            async with asyncio.timeout(timeout):
+                await self._launches.release_resume(owner, installed, timeout=timeout * 0.8)
+        except (TimeoutError, DatabaseError, PoolTimeout):
+            return ["old CLI exited but the resume fence could not be released"]
+        return []
+
+    def _failed_switch(
+        self, owner: RuntimeIncarnation, command: int, failure: str
+    ) -> PreparedHarnessSwitch:
+        lease = owner.write_lease
+        logger.warning(
+            "Harness switch failed for agent {}: {}",
+            owner.agent_id,
+            failure,
+            event="runtime_harness_switch_failed",
+            agent_id=owner.agent_id,
+            epoch=lease.epoch if lease is not None else None,
+            command_id=command,
+            reason=failure,
+        )
+        return PreparedHarnessSwitch(SwitchExtents(), failure=failure)
+
+    async def _install_resume_fence(
+        self, owner: RuntimeIncarnation, harness: str, timeout: float
+    ) -> tuple[str, ...] | str:
+        try:
+            async with asyncio.timeout(timeout):
+                fenced = await self._launches.block_resume(owner, harness, timeout=timeout * 0.8)
+        except (TimeoutError, LockNotAvailable, PoolTimeout):
+            return "the resume fence could not be secured before the lock deadline"
+        except UndefinedTable:
+            fenced = None
+        if fenced is None:
+            return "the session facts table is unavailable for a safe harness switch"
+        return fenced
 
     async def _prepare_target(
         self, agent: int, machine: str, epoch: int, target: str, timeout: float, gaps: list[str]

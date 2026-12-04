@@ -32,6 +32,7 @@ from agent.ownership.hosted_receipts import (
     admission_receipt_payload,
     read_admission_receipt,
     read_lifecycle_receipt,
+    record_lifecycle_failure,
     record_lifecycle_receipt,
 )
 from agent.ownership.inbound import LegacyClaims, close_admitted_native_inbounds
@@ -68,10 +69,12 @@ from base.agents.incarnation.write_lease import (
     matches_runtime_writer,
     read_write_lease,
 )
+from base.agents.runtime_events.boundaries import repair_turn_boundaries
 from base.api_contracts.agent_contract import AgentStatus
 from base.db.protocols import AsyncConnectionLike, AsyncPool, DatabaseLike
 from base.db.rows import IdRow
-from base.db.transaction import async_write_transaction
+from base.db.transaction import AsyncConnectionSource, async_write_transaction
+from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
 from base.events.live.announce import publish_agent_updated
 from base.events.live.bus import EventBus
 from base.lm.harness import sanitize_error_text
@@ -236,6 +239,42 @@ async def _apply_lifecycle_locked(
     return command.id, applied
 
 
+async def _apply_prepared_lifecycle(
+    conn: AsyncConnectionLike,
+    incarnation: RuntimeIncarnation,
+    attempt: LifecycleApplyAttempt,
+    *,
+    resume_turn: bool,
+    check_extents: bool,
+    sampled: tuple[LifecycleCommand, str, PreparedHarnessSwitch] | None,
+) -> tuple[int, AppliedLifecycle] | None:
+    command_id = attempt.command_id
+    if command_id is not None:
+        receipt = await read_lifecycle_receipt(conn, command_id, incarnation)
+        if receipt is not None:
+            return command_id, receipt
+    if sampled is not None and (reason := sampled[2].failure) is not None:
+        command, source, _ = sampled
+        if await record_lifecycle_failure(conn, command.id, incarnation, source, reason):
+            attempt.command_id = command.id
+            return command.id, AppliedLifecycle(
+                "restart", incarnation.agent_id, None, failure=reason
+            )
+        return None
+    prepared = await _apply_lifecycle_locked(
+        conn,
+        incarnation,
+        resume_turn=resume_turn,
+        check_extents=check_extents,
+        sampled=sampled,
+        command_id=command_id,
+    )
+    if prepared is not None:
+        attempt.command_id = prepared[0]
+        attempt.after_commit = sampled[2].after_commit if sampled is not None else None
+    return prepared
+
+
 async def apply_hosted_lifecycle(
     pool: AsyncPool,
     incarnation: RuntimeIncarnation,
@@ -254,28 +293,18 @@ async def apply_hosted_lifecycle(
     prepared: tuple[int, AppliedLifecycle] | None = None
     try:
         async with async_write_transaction(pool) as conn:
-            if command_id is not None:
-                _ = await lock_owner(conn, incarnation.agent_id)
-                receipt = await read_lifecycle_receipt(conn, command_id, incarnation)
-                if receipt is not None:
-                    prepared = command_id, receipt
-            if prepared is None:
-                prepared = await _apply_lifecycle_locked(
-                    conn,
-                    incarnation,
-                    resume_turn=resume_turn,
-                    check_extents=read_extent is not None or prepare is not None,
-                    sampled=sampled,
-                    command_id=command_id,
-                )
-                if prepared is not None:
-                    attempt.command_id = prepared[0]
-                    attempt.after_commit = sampled[2].after_commit if sampled is not None else None
+            prepared = await _apply_prepared_lifecycle(
+                conn,
+                incarnation,
+                attempt,
+                resume_turn=resume_turn,
+                check_extents=read_extent is not None or prepare is not None,
+                sampled=sampled,
+            )
     except OperationalError:
         if prepared is None:
             raise
         async with async_write_transaction(pool) as conn:
-            _ = await lock_owner(conn, incarnation.agent_id)
             receipt = await read_lifecycle_receipt(conn, prepared[0], incarnation)
         if receipt is None:
             raise
@@ -718,7 +747,7 @@ async def settle_and_stamp_turn(
 # Host start: this machine's `running` rows belong to a host that no longer exists
 # (one host per machine and home), so each becomes idling. The next wake admits
 # it under the new boot. This is the only place a stale row is settled.
-async def settle_running_rows_at_start(pool: AsyncPool, machine: str) -> list[int]:
+async def settle_running_rows_at_start(pool: AsyncConnectionSource, machine: str) -> list[int]:
     async with (
         async_write_transaction(pool) as conn,
         conn.cursor(row_factory=class_row(IdRow)) as cur,
@@ -729,6 +758,13 @@ async def settle_running_rows_at_start(pool: AsyncPool, machine: str) -> list[in
             (machine,),
         )
         settled = [row.id for row in await cur.fetchall()]
+        if settled:
+            schema = await conn.execute(
+                "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_TIMELINE_INDEX,)
+            )
+            if await schema.fetchone() is not None:
+                for agent in settled:
+                    _ = await repair_turn_boundaries(conn, agent)
     if settled:
         logger.info(
             "hosted start: settled {n} running row(s) {ids}",

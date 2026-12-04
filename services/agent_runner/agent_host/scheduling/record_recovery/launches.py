@@ -11,8 +11,9 @@ from psycopg import AsyncConnection, sql
 from agent.ownership.inbound import RuntimeOwnershipLostError
 from base.agents.epochs.model import RecordExtent
 from base.agents.epochs.session_facts import (
-    block_session_resume,
+    block_session_resumes,
     read_session_facts,
+    release_session_resumes,
     session_is_blocked,
 )
 from base.agents.history.transcript_timeline.record.fork_floor import fork_floor_path
@@ -81,18 +82,25 @@ class Launches:
     def set_timers(self, timers: Timers) -> None:
         self._backoff.set_timers(timers)
 
-    async def block_resume(self, owner: RuntimeIncarnation, harness: str) -> bool:
+    async def block_resume(
+        self, owner: RuntimeIncarnation, harness: str, *, timeout: float
+    ) -> tuple[str, ...] | None:
         lease = owner.write_lease
         if lease is None or lease.epoch is None or lease.harness != harness:
-            return True
+            return ()
         record = await asyncio.to_thread(self._registry.load, owner.agent_id, harness=harness)
         sessions = {lease.session_id, record.session_id if record is not None else None}
-        for session in sessions:
-            if session is not None and not await block_session_resume(
-                self._store.pool, owner, session
-            ):
-                return False
-        return True
+        return await block_session_resumes(
+            self._store.pool,
+            owner,
+            tuple(sorted(session for session in sessions if session is not None)),
+            lock_timeout=timeout,
+        )
+
+    async def release_resume(
+        self, owner: RuntimeIncarnation, sessions: tuple[str, ...], *, timeout: float
+    ) -> None:
+        await release_session_resumes(self._store.pool, owner, sessions, lock_timeout=timeout)
 
     async def _load_resumable(self, agent_id: int, harness: str) -> SessionRecord | None:
         stored = await asyncio.to_thread(self._registry.load, agent_id, harness=harness)
