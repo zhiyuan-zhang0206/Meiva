@@ -175,3 +175,55 @@ async def test_clean_retirement_releases_the_installed_guard_and_preserves_legac
     assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == [
         (0, recorded_reply(_CLAUDE))
     ]
+
+
+@pytest.mark.parametrize("force_needed", [False, True])
+async def test_final_switch_lock_timeout_finishes_the_command_while_owner_is_locked(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+    loguru_records: LogRecords,
+    force_needed: bool,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
+    owner = await admit(env, agent)
+    path, data = await stage_recording(env, owner, _CLAUDE)
+    retired: list[int] = []
+    abandoned: list[int] = []
+
+    async def confirm_forced_exit(agent_id: int) -> bool:
+        assert agent_id == agent
+        return True
+
+    with psycopg.connect(db_conn.info.dsn) as blocker:
+
+        def take_lock_after_preparation() -> None:
+            _ = blocker.execute("SELECT 1 FROM agents_meta WHERE id=%s FOR UPDATE", (agent,))
+
+        async with asyncio.timeout(2):
+            command = await switch_runtime(
+                env,
+                owner,
+                _AGY,
+                final_write=(path, data),
+                exit_timeout=force_needed,
+                force_exit=confirm_forced_exit if force_needed else None,
+                abandon=abandoned.append,
+                retire=retired.append,
+                succeeds=False,
+                stage_timeout=0.15,
+                after_sample=take_lock_after_preparation,
+            )
+        assert blocker.execute(
+            "SELECT status,payload->'lifecycle_receipt'->>'outcome' "
+            "FROM inbound_messages WHERE id=%s",
+            (command,),
+        ).fetchone() == ("done", "failed")
+    assert retired == [agent]
+    assert abandoned == ([agent] if force_needed else [])
+    [failure] = loguru_records.extras(level="WARNING", event="runtime_harness_switch_failed")
+    assert (failure["agent_id"], failure["command_id"]) == (agent, command)
+    await _assert_failed_switch(env, owner, command, "final harness switch transaction")

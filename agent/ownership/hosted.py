@@ -11,6 +11,7 @@ from uuid import UUID
 
 from loguru import logger
 from psycopg import OperationalError
+from psycopg.errors import LockNotAvailable
 from psycopg.rows import class_row
 
 from agent.ownership.audit_payloads import (
@@ -248,6 +249,8 @@ async def _apply_prepared_lifecycle(
     check_extents: bool,
     sampled: tuple[LifecycleCommand, str, PreparedHarnessSwitch] | None,
 ) -> tuple[int, AppliedLifecycle] | None:
+    if sampled is not None and (timeout := sampled[2].lock_timeout) is not None:
+        _ = await conn.execute("SELECT set_config('lock_timeout', %s, true)", (f"{timeout:g}s",))
     command_id = attempt.command_id
     if command_id is not None:
         receipt = await read_lifecycle_receipt(conn, command_id, incarnation)
@@ -300,6 +303,23 @@ async def apply_hosted_lifecycle(
                 resume_turn=resume_turn,
                 check_extents=read_extent is not None or prepare is not None,
                 sampled=sampled,
+            )
+    except LockNotAvailable:
+        if sampled is None or sampled[2].lock_timeout is None:
+            raise
+        command, source, _ = sampled
+        rejection = PreparedHarnessSwitch(
+            SwitchExtents(),
+            failure="the final harness switch transaction reached its lock deadline",
+        )
+        async with async_write_transaction(pool) as conn:
+            prepared = await _apply_prepared_lifecycle(
+                conn,
+                incarnation,
+                attempt,
+                resume_turn=False,
+                check_extents=True,
+                sampled=(command, source, rejection),
             )
     except OperationalError:
         if prepared is None:

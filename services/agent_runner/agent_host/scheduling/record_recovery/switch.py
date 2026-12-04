@@ -128,15 +128,20 @@ class SwitchWriter:
             return PreparedHarnessSwitch(SwitchExtents())
         lease = incarnation.write_lease
         departure = await self._prepare_departure(
-            incarnation, old, timeout, command, join, retire, force_exit
+            incarnation, old, timeout, join, retire, force_exit
         )
         if isinstance(departure, PreparedHarnessSwitch):
             return departure
         graceful, stopped, gaps = departure
         after_commit = partial(abandon, agent) if abandon is not None and not graceful else None
+        if stopped and after_commit is not None:
+            after_commit()
+            after_commit = None
 
         if lease is None or lease.epoch is None:
-            return PreparedHarnessSwitch(SwitchExtents(), after_commit=after_commit)
+            return PreparedHarnessSwitch(
+                SwitchExtents(), after_commit=after_commit, lock_timeout=timeout
+            )
         async with self._pool.connection() as conn:
             has_stream = await active_scope(conn, agent, self._mode) is not None
         if not has_stream:
@@ -148,6 +153,7 @@ class SwitchWriter:
                     await self._legacy_extent(agent, target, timeout),
                 ),
                 after_commit=after_commit,
+                lock_timeout=timeout,
             )
 
         observed, proof = await self._drain_old_tail(
@@ -181,14 +187,15 @@ class SwitchWriter:
             if after_commit is not None:
                 after_commit()
 
-        return PreparedHarnessSwitch(SwitchExtents(observed, arriving), commit, committed)
+        return PreparedHarnessSwitch(
+            SwitchExtents(observed, arriving), commit, committed, lock_timeout=timeout
+        )
 
     async def _prepare_departure(
         self,
         owner: RuntimeIncarnation,
         harness: str,
         timeout: float,
-        command: int,
         join: Callable[[int], Awaitable[None]],
         retire: Callable[[int], None] | None,
         force_exit: Callable[[int], Awaitable[bool]] | None,
@@ -198,7 +205,7 @@ class SwitchWriter:
         if retire is not None:
             guard = await self._install_resume_fence(owner, harness, timeout)
             if isinstance(guard, str):
-                return self._failed_switch(owner, command, guard)
+                return PreparedHarnessSwitch(SwitchExtents(), failure=guard)
             installed = guard
             retire(agent)
         graceful, stopped = await self._stop_departing(agent, join, force_exit, timeout)
@@ -208,7 +215,7 @@ class SwitchWriter:
         if retire is None:
             guard = await self._install_resume_fence(owner, harness, timeout)
             if isinstance(guard, str):
-                return self._failed_switch(owner, command, guard)
+                return PreparedHarnessSwitch(SwitchExtents(), failure=guard)
         return graceful, stopped, ["old writer did not confirm exit; its session cannot resume"]
 
     async def _restore_resume_after_exit(
@@ -222,22 +229,6 @@ class SwitchWriter:
         except (TimeoutError, DatabaseError, PoolTimeout):
             return ["old CLI exited but the resume fence could not be released"]
         return []
-
-    def _failed_switch(
-        self, owner: RuntimeIncarnation, command: int, failure: str
-    ) -> PreparedHarnessSwitch:
-        lease = owner.write_lease
-        logger.warning(
-            "Harness switch failed for agent {}: {}",
-            owner.agent_id,
-            failure,
-            event="runtime_harness_switch_failed",
-            agent_id=owner.agent_id,
-            epoch=lease.epoch if lease is not None else None,
-            command_id=command,
-            reason=failure,
-        )
-        return PreparedHarnessSwitch(SwitchExtents(), failure=failure)
 
     async def _install_resume_fence(
         self, owner: RuntimeIncarnation, harness: str, timeout: float
