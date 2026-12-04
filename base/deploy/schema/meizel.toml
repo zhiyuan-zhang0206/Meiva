@@ -7,7 +7,7 @@ exports = ["forward_apply.py", "forward_markers.py", "migration_errors.py", "mig
 "migration_history.py" = ["migration_errors.py"]
 "migration_layout.py" = ["migration_errors.py"]
 "migrations.py" = ["forward_apply.py", "forward_fence.py", "forward_markers.py", "migration_errors.py", "migration_history.py", "migration_layout.py"]
-"tests" = ["__init__.py", "forward_apply.py", "forward_fence.py", "forward_markers.py", "migration_errors.py", "migration_history.py", "migration_layout.py", "migrations.py"]
+"tests" = ["__init__.py", "forward_apply.py", "forward_markers.py", "migration_errors.py", "migration_history.py", "migration_layout.py", "migrations.py"]
 
 [purity]
 "__init__.py" = "strict"

@@ -539,7 +539,8 @@ def apply_forward_migration(
         )
         if name in applied:
             return
-        path = dict(list_migration_files(migrations_dir=migrations_dir)).get(name)
+        paths = dict(list_migration_files(migrations_dir=migrations_dir))
+        path = paths.get(name)
         if path is None:
             raise MigrationLayoutError(f"No tracked SQL for forward migration {name}")
         observed, target = require_fleet(marker)
@@ -552,4 +553,14 @@ def apply_forward_migration(
             unnamed_retry_delay_s=unnamed_retry_delay_s,
             sleep=sleep,
         )
-        apply_forward_sql(conn, marker, path)
+        grant_path = paths.get(RUNTIME_EFFECTS_GATEWAY_READ)
+        if (
+            name != RUNTIME_TIMELINE_INDEX
+            or RUNTIME_EFFECTS_GATEWAY_READ in applied
+            or grant_path is None
+        ):
+            apply_forward_sql(conn, marker, path)
+            return
+        with conn.transaction():
+            apply_forward_sql(conn, marker, path)
+            _apply_migration(conn, RUNTIME_EFFECTS_GATEWAY_READ, grant_path, set())

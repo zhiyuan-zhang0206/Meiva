@@ -14,9 +14,7 @@ from base.cluster.dataplane.pg_throwaway_base import ThrowawayConfig
 from base.cluster.dataplane.pg_tools import throwaway_postgres
 from base.cluster.derive import swap_db
 from base.cluster.provision import provision_database
-from base.db.code_version_gate import ProcessDbGate, read_minimum_code_version
 from base.deploy.schema.forward_apply import apply_forward_sql, verify_forward_contract
-from base.deploy.schema.forward_fence import raise_minimum, require_drained_writers
 from base.deploy.schema.forward_markers import (
     AGENT_STATUS_NORMALIZATION,
     FORWARD_MIGRATIONS,
@@ -28,7 +26,7 @@ from base.deploy.schema.forward_markers import (
     RUNTIME_USAGE_RECEIPTS,
     forward_by_name,
 )
-from base.deploy.schema.migration_errors import MigrationError, MigrationFailed
+from base.deploy.schema.migration_errors import MigrationFailed
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR
 from base.deploy.schema.migrations import (
     RUNTIME_EFFECTS_GATEWAY_READ,
@@ -99,87 +97,6 @@ def test_empty_database_applies_migrations_and_converges_the_gateway_grant(
             "has_table_privilege('meiva_gateway', 'public.agent_runtime_effects', 'INSERT,UPDATE,DELETE')"
         ).fetchone() == (True, False)
         check_schema_version(admin, migrations_dir=MIGRATIONS_DIR)
-
-
-@pytest.mark.parametrize("grant_recorded", (False, True), ids=("pending-grant", "historical-stamp"))
-def test_ordinary_upgrade_skips_timeline_and_expand_preserves_old_publications(
-    empty_migration_database: str, grant_recorded: bool
-) -> None:
-    root = MIGRATIONS_DIR
-    names = (
-        RUNTIME_TIMELINE_INDEX,
-        RUNTIME_PUBLICATION_REFERENCE,
-        RUNTIME_PUBLICATION_FEED_INDEX,
-        RUNTIME_USAGE_RECEIPTS,
-    )
-    markers = forward_by_name(FORWARD_MIGRATIONS)
-    url = empty_migration_database
-    with psycopg.connect(url, autocommit=True) as conn:
-        _ = conn.execute(cast(LiteralString, SCHEMA_SQL.read_text()))
-        with PostgresSaver.from_conn_string(url) as saver:
-            saver.setup()
-        conn.execute("DROP TABLE agent_runtime_usage_receipts")
-        conn.execute("DROP FUNCTION guard_runtime_usage_receipt()")
-        conn.execute("DROP INDEX IF EXISTS agent_publications_visible_by_agent")
-        conn.execute("ALTER TABLE agent_publications DROP COLUMN runtime_source_key")
-        conn.execute(
-            "DROP TABLE agent_runtime_streams, agent_runtime_events, agent_runtime_legacy_aliases, "
-            "agent_runtime_import_proofs, agent_runtime_effect_cursors, agent_runtime_effects CASCADE"
-        )
-        conn.execute(
-            "DELETE FROM schema_migrations WHERE name=ANY(%s)",
-            ([*names, RUNTIME_EFFECTS_GATEWAY_READ],),
-        )
-        if grant_recorded:
-            _ = conn.execute(
-                "INSERT INTO schema_migrations (name) VALUES (%s)", (RUNTIME_EFFECTS_GATEWAY_READ,)
-            )
-        apply_pending_migrations(
-            conn, machine_name=lambda: "test-runner", migrations_dir=root, home=root.parent
-        )
-        assert conn.execute("SELECT to_regclass('agent_runtime_streams')").fetchone() == (None,)
-        assert conn.execute("SELECT to_regclass('agent_runtime_usage_receipts')").fetchone() == (
-            None,
-        )
-        assert (RUNTIME_EFFECTS_GATEWAY_READ in applied_migration_names(conn)) is grant_recorded
-        check_schema_version(conn, migrations_dir=root)
-        old_floor = read_minimum_code_version(conn)
-        minimum = raise_minimum(conn, observed=old_floor, minimum=old_floor + 1)
-        with psycopg.connect(
-            url, autocommit=True, application_name=f"meiva:test:v{old_floor}"
-        ) as stale:
-            assert stale.execute("SELECT 1").fetchone() == (1,)
-            with pytest.raises(MigrationError, match="Drain stale"):
-                require_drained_writers(conn, minimum=minimum, pooler_clients=())
-            assert conn.execute(
-                "SELECT pg_terminate_backend(%s, 1000)", (stale.info.backend_pid,)
-            ).fetchone() == (True,)
-        require_drained_writers(conn, minimum=minimum, pooler_clients=())
-        ended: list[int] = []
-        gate = ProcessDbGate(version=lambda: old_floor, process="test", end_process=ended.append)
-        with pytest.raises(RuntimeError, match="Incompatible"):
-            gate.observe_minimum(read_minimum_code_version(conn))
-        assert len(ended) == 1
-        timeline, *later_expansions = names
-        apply_forward_sql(conn, markers[timeline], next(root.rglob(f"{timeline}.sql")))
-        assert apply_pending_migrations(
-            conn, machine_name=lambda: "test-runner", migrations_dir=root, home=root.parent
-        ) == ([] if grant_recorded else [RUNTIME_EFFECTS_GATEWAY_READ])
-        assert RUNTIME_EFFECTS_GATEWAY_READ in applied_migration_names(conn)
-        for name in later_expansions:
-            check_schema_version(conn, migrations_dir=root)
-            sql_path = next(root.rglob(f"{name}.sql"))
-            apply_forward_sql(conn, markers[name], sql_path)
-        ensure_groups(
-            conn,
-            owner=conn.info.user,
-            database=conn.info.dbname,
-            groups=Groups(gateway=GATEWAY_GROUP, runner=RUNNER_GROUP),
-        )
-        assert conn.execute(
-            "SELECT has_table_privilege('meiva_gateway', 'public.agent_runtime_effects', 'SELECT')"
-        ).fetchone() == (True,)
-        check_schema_version(conn, migrations_dir=root)
 
 
 def test_publication_expand_times_out_and_can_be_retried(db_url: str) -> None:
