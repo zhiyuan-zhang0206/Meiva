@@ -1,20 +1,26 @@
 from __future__ import annotations
 
 import base64
+from datetime import datetime
 from enum import StrEnum
 from hashlib import sha256
 from typing import Annotated, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from base.agents.history.runtime_locators import Digest, Position
-from base.api_contracts.runtime_event import Epoch, RuntimeEventKind, RuntimeProvenance, SourceKey
+from base.api_contracts.runtime_event import (
+    Epoch,
+    RuntimeEventKind,
+    RuntimeProvenance,
+    SourceKey,
+    truncate_utc_ms,
+)
 from base.api_contracts.user_delivery import UserDeliveryMode
 
 MAX_SEAL_EVENTS = 128
 MAX_SEAL_EFFECTS = 128
-PHASES = ("active_foreground", "waiting_background", "idle")
 GAP_REASONS = ("withdrawn", "expired", "unrecoverable")
 FAULTS = ("auth", "quota", "transport", "rejected", "delivery_unknown", "execution")
 
@@ -33,7 +39,17 @@ def publication_receipt_digest(business_key: str, source_key: bytes, mode: str) 
     ).digest()
 
 
-class IndexedEvent(BaseModel):
+class TurnAnchor(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    origin: str
+    process_generation: int = Field(ge=0)
+    input_keys: tuple[str, ...]
+    provider_turn_id: str | None
+    record_start: Position | None
+
+
+class _EventIndex(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     epoch: Epoch
@@ -57,6 +73,37 @@ class IndexedEvent(BaseModel):
     related_key: SourceKey | None = None
     member_from: Position | None = None
     member_to: Position | None = None
+    turn_anchor: TurnAnchor | None = None
+
+    @model_validator(mode="after")
+    def _check_turn_anchor_kind(self) -> Self:
+        if self.turn_anchor is not None and self.kind is not RuntimeEventKind.TURN_OPENED:
+            raise ValueError("Only a turn_opened event can carry a turn anchor")
+        return self
+
+
+class IndexedEvent(_EventIndex):
+    started_at: datetime
+    ended_at: datetime
+
+    @field_validator("started_at", "ended_at")
+    @classmethod
+    def _normalize_timestamp(cls, value: datetime) -> datetime:
+        return truncate_utc_ms(value)
+
+    @model_validator(mode="after")
+    def _check_time_order(self) -> Self:
+        if self.ended_at < self.started_at:
+            raise ValueError("IndexedEvent ended_at must not precede started_at")
+        return self
+
+
+class UntimedRecoveredEvent(_EventIndex):
+    started_at: None = None
+    ended_at: None = None
+
+
+type SealEvent = IndexedEvent | UntimedRecoveredEvent
 
 
 class EffectKind(StrEnum):
@@ -102,7 +149,7 @@ class SealBatch(BaseModel):
 
     epoch: Epoch
     context_id: UUID
-    events: tuple[IndexedEvent, ...] = Field(max_length=MAX_SEAL_EVENTS)
+    events: tuple[SealEvent, ...] = Field(max_length=MAX_SEAL_EVENTS)
     effects: tuple[EffectIntent, ...] = Field(default=(), max_length=MAX_SEAL_EFFECTS)
 
     @model_validator(mode="after")

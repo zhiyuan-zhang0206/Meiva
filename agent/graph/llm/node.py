@@ -48,6 +48,7 @@ from base.agents.context import MeivaContext, agent_id_from_config
 from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.agents.observation.ended_with import BUDGET
+from base.api_contracts.runtime_event import format_utc_ms
 from base.clock.ids import new_uuid
 from base.events.live.projection import TokenUsage
 from base.events.live.publisher import AgentEventPublisher
@@ -121,6 +122,11 @@ async def _finalize_turn_observability(
     if code_ms_by_block:
         kw["meiva_code_ms_by_block"] = {
             str(block_idx): ms for block_idx, ms in code_ms_by_block.items()
+        }
+    block_ended_at = handler.block_ended_at
+    if block_ended_at:
+        kw["meiva_block_ended_at"] = {
+            str(block_idx): format_utc_ms(ts) for block_idx, ts in block_ended_at.items()
         }
     await asyncio.to_thread(
         log_llm_usage,
@@ -265,6 +271,8 @@ async def llm_attempt(
         timeline_inputs=runtime.context.timestamp_policy(),
         timeline_limit=runtime.context.require_agent().read("display", "timeline_default_limit"),
         epoch_slice=runtime.context.native_epoch_slice,
+        native_turn=runtime.context.native_turn,
+        context_version=state.compact.version,
     ):
         try:
             _enforce_retry_budget(
@@ -383,6 +391,7 @@ async def _llm_node_impl(
         explicit_visibility=ctx.require_agent().prompt.user_delivery_mode == "prefix",
         delivery_mode=ctx.require_agent().prompt.user_delivery_mode,
         source_message_id=message_id,
+        now_utc=ctx.require_clock().now,
     )
 
     chunks: list[AIMessageChunk] = []

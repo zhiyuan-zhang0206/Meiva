@@ -32,6 +32,8 @@ def test_public_event_keeps_identity_during_body_unavailability() -> None:
         "turn_id": None,
         "block_id": None,
         "provenance": "provider",
+        "started_at": None,
+        "ended_at": None,
         "body_state": "revision_pending",
     }
     offline = RuntimeEventV2.model_validate(raw)

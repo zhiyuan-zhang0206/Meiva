@@ -7,10 +7,15 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.lm.harness.antigravity.acp import UnrecognisedError, classify_system_message
+from base.lm.harness.antigravity.acp import (
+    UnrecognisedError,
+    classify_system_message,
+    planner_block_key,
+)
 from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
 from base.lm.harness.antigravity.transcript.text import (
     background_notice,
+    completed_at_stamp,
     legacy_marker_digest,
     user_text,
     without_stamps,
@@ -103,14 +108,20 @@ class EntryParser:
         if kind in ("GENERIC", "USER_INPUT", "SYSTEM_MESSAGE") and not isinstance(content, str):
             return [_unknown(key, order, f"{kind}.content")]
         if kind == "GENERIC":
-            return self._generic(file, text, at)
+            return self._generic(file, text, stamp)
         if kind == "PLANNER_RESPONSE" and status in _PLANNER_NON_DONE_STATUSES:
             return []
         if status != "DONE":
             return [_unknown(key, order, f"{kind}.status")]
         return self._done(file, text, stamp, at)
 
-    def _done(self, file: FileRow, text: str, stamp: datetime, at: str) -> list[AnyEntry]:
+    def _done(
+        self,
+        file: FileRow,
+        text: str,
+        stamp: datetime,
+        at: str,
+    ) -> list[AnyEntry]:
         row = file.row
         kind = row.get("type")
         key, order = f"agy:{file.offset}", Order(file.offset)
@@ -136,7 +147,12 @@ class EntryParser:
             return [Failure(key=key, order=order, at=at, message=error)]
         return [_unknown(key, order, str(kind))]
 
-    def _generic(self, file: FileRow, text: str, at: str) -> list[AnyEntry]:
+    def _generic(
+        self,
+        file: FileRow,
+        text: str,
+        stamp: datetime,
+    ) -> list[AnyEntry]:
         row = file.row
         status = row.get("status")
         key, order = f"agy:{file.offset}", Order(file.offset)
@@ -154,11 +170,13 @@ class EntryParser:
         shown = background_notice(text) if status == "RUNNING" else without_stamps(text)
         if status in ("ERROR", "INVALID") and isinstance(error, str) and error not in shown:
             shown = f"{shown}\n{error}".strip()
+        completed = stamp_of(completed_at_stamp(text))
+        result_at = completed.isoformat() if completed is not None and completed >= stamp else None
         return [
             ToolResult(
                 key=key,
                 order=order,
-                at=at,
+                at=result_at,
                 call_id=call.id,
                 content=shown,
                 status=ToolStatus.ERROR if status in ("ERROR", "INVALID") else ToolStatus.OK,
@@ -166,9 +184,13 @@ class EntryParser:
         ]
 
     def _planner(
-        self, offset: int, row: Mapping[str, object], stamp: datetime, at: str
+        self,
+        offset: int,
+        row: Mapping[str, object],
+        stamp: datetime,
+        at: str,
     ) -> list[AnyEntry]:
-        key = f"agy:{offset}"
+        key = planner_block_key(offset, "content")
         found: list[AnyEntry] = []
         thinking, text = row.get("thinking"), row.get("content")
         if isinstance(thinking, str) and thinking.strip():
@@ -182,17 +204,21 @@ class EntryParser:
                 if duration_ms is not None
                 else at
             )
+            block = planner_block_key(offset, "thinking")
             found.append(
                 Reasoning(
-                    key=f"{key}:thinking",
+                    key=block,
                     order=Order(offset),
                     at=reasoning_at,
                     text=thinking.strip(),
                     duration_ms=duration_ms,
+                    block=block,
                 )
             )
         if isinstance(text, str) and text.strip():
-            found.append(AgentText(key=key, order=Order(offset, 1), at=at, text=text.strip()))
+            found.append(
+                AgentText(key=key, order=Order(offset, 1), at=at, text=text.strip(), block=key)
+            )
         raw = row.get("tool_calls", [])
         if not is_object_list(raw):
             return [*found, _unknown(key, Order(offset), "PLANNER_RESPONSE.tool_calls")]
@@ -203,13 +229,12 @@ class EntryParser:
             name, args = call.get("name"), call.get("args")
             if not isinstance(name, str) or not is_object_dict(args):
                 return [*found, _unknown(key, Order(offset), "PLANNER_RESPONSE.tool_call")]
-            call_id = f"{key}:call:{index}"
+            call_id = planner_block_key(offset, "tool", index)
             calls.append(Call(call_id))
             found.append(
                 ToolCall(
                     key=call_id,
                     order=Order(offset, index + 2),
-                    at=at,
                     call_id=call_id,
                     name=name,
                     tool_input=args,

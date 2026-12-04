@@ -3,36 +3,45 @@
 import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
-from psycopg import sql
+from psycopg import AsyncConnection, sql
 
+from agent.ownership.inbound import RuntimeOwnershipLostError
 from base.agents.history.transcript_timeline.record.fork_floor import fork_floor_path
 from base.api_contracts.agent_contract import Harness
+from base.clock import Timers
 from base.db.rows import aquery_all, aquery_one
 from base.db.transaction import async_write_transaction
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
-from base.lm.harness.session.transcript.record_file import RecordReadBudgetError
 from base.log import logger
-from base.native_process.runtime_incarnation import RuntimeIncarnation
-from services.agent_runner.agent_host.scheduling.record_recovery.catalog import available
-from services.agent_runner.agent_host.scheduling.record_recovery.files import (
-    ZERO_CUT,
-    ReadBudget,
-    pin_cut,
+from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
+from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
+    PriorRange,
+    available,
+    prior_range,
+    timeline_streams_available,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.files import ReadBudget
+from services.agent_runner.agent_host.scheduling.record_recovery.launch_sources import (
+    EndedLaunchRow,
+    EndedLaunchWakeRow,
+    LaunchBindingRow,
+    OpenEpochRow,
+    UnboundBackoff,
+    UnboundEpochRow,
+    build_launch_sources_safe,
+    log_registry_failure,
+    matches_launch,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.locators import (
+    LocalSessionSources,
     locate_session,
     validate_session_id,
 )
-from services.agent_runner.agent_host.scheduling.record_recovery.model import (
-    LEDGER,
-    RECORD,
-    TIMING,
-    BindingSpec,
-    SourceRegistration,
-)
+from services.agent_runner.agent_host.scheduling.record_recovery.model import BindingSpec
 from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
 
 _COLUMNS = """
@@ -51,6 +60,7 @@ class Launches:
         environ: Mapping[str, str],
         budget: ReadBudget,
         new_id: Callable[[], UUID],
+        timers: Timers | None = None,
     ) -> None:
         self._store = store
         self._registry = registry
@@ -58,6 +68,40 @@ class Launches:
         self._environ = environ
         self._budget = budget
         self._new_id = new_id
+        self._backoff = UnboundBackoff(timers)
+
+    def set_timers(self, timers: Timers) -> None:
+        self._backoff.set_timers(timers)
+
+    async def retire_ended_launches(self, incarnation: RuntimeIncarnation, machine: str) -> None:
+        async with self._store.pool.connection() as conn:
+            if not await available(conn):
+                return
+            ended = await aquery_all(
+                conn,
+                EndedLaunchRow,
+                sql.SQL("""
+                SELECT {}, e.source_end
+                FROM runtime_record_bindings b
+                JOIN agent_harness_epochs e ON (e.agent_id,e.seq)=(b.agent_id,b.epoch)
+                WHERE b.agent_id=%s AND b.machine=%s
+                  AND b.state='launch_pending'
+                  AND e.ended_at IS NOT NULL
+                ORDER BY b.epoch, b.binding_id
+                """).format(sql.SQL(_COLUMNS)),
+                (incarnation.agent_id, machine),
+            )
+        for row in ended:
+            if row.source_end is not None and row.source_end > 0:
+                logger.warning(
+                    "ended launch_pending binding for agent {} epoch {} (binding {}) "
+                    "had source_end={}; retiring without record attachment",
+                    row.agent_id,
+                    row.epoch,
+                    row.binding_id,
+                    row.source_end,
+                )
+            await self._store.retire_ended_launch(incarnation, row.spec())
 
     async def reserve(
         self,
@@ -67,59 +111,341 @@ class Launches:
     ) -> None:
         if harness is Harness.MEIVA:
             return
+        await self._ensure_open_binding(incarnation, machine, harness, reserve_fresh=True)
+
+    async def ensure_current(self, incarnation: RuntimeIncarnation, machine: str) -> None:
+        await self._ensure_open_binding(incarnation, machine, None, reserve_fresh=False)
+
+    async def _ensure_open_binding(
+        self,
+        incarnation: RuntimeIncarnation,
+        machine: str,
+        harness: Harness | None,
+        *,
+        reserve_fresh: bool,
+    ) -> None:
+        agent_id = incarnation.agent_id
         async with self._store.pool.connection() as conn:
             if not await available(conn):
                 return
-            row = await (
-                await conn.execute(
-                    """
-                    SELECT e.seq, m.fork_source_agent_id IS NOT NULL AS forked
-                    FROM agent_harness_epochs e JOIN agents_meta m ON m.id=e.agent_id
-                    WHERE e.agent_id=%s AND e.harness=%s AND e.ended_at IS NULL
-                      AND e.session_id IS NULL AND e.source_start IS NULL
-                      AND NOT EXISTS (SELECT 1 FROM runtime_record_bindings b
-                                      WHERE b.agent_id=e.agent_id AND b.epoch=e.seq)
-                      AND NOT EXISTS (SELECT 1 FROM agent_harness_epochs prior
-                                      WHERE prior.agent_id=e.agent_id AND prior.seq<>e.seq
-                                        AND prior.harness=e.harness)
-                    """,
-                    (incarnation.agent_id, harness.value),
+            row = await self._load_open_epoch(conn, agent_id, harness)
+        if row is None:
+            if harness is not None:
+                logger.warning(
+                    "record launch reserve skipped for agent {} harness {}: "
+                    "no open harness epoch found",
+                    agent_id,
+                    harness.value,
                 )
-            ).fetchone()
-        if row is None or not isinstance(row[0], int):
+            return
+        if row.harness == Harness.MEIVA.value or row.has_binding:
+            return
+        if not reserve_fresh and not row.stream_active:
             return
         try:
-            stored = await asyncio.to_thread(
-                self._registry.load, incarnation.agent_id, harness=harness.value
+            epoch_harness = Harness(row.harness)
+        except ValueError:
+            logger.warning(
+                "record binding skipped for agent {} epoch {}: unsupported harness {!r}",
+                agent_id,
+                row.seq,
+                row.harness,
             )
+            self._backoff.record(agent_id, row.seq)
+            return
+        try:
+            stored = await asyncio.to_thread(self._registry.load, agent_id, harness=row.harness)
         except (OSError, TypeError, ValueError) as exc:
-            _log_registry_failure(incarnation.agent_id, exc)
+            log_registry_failure(agent_id, exc)
+            self._backoff.record(agent_id, row.seq)
             return
-        if stored is not None:
+        if stored is None:
+            await self._reserve_when_no_registry(
+                incarnation, machine, row, epoch_harness, reserve_fresh=reserve_fresh
+            )
             return
-        ref = fork_floor_path(self._home, incarnation.agent_id, harness) if row[1] is True else None
+        if not row.stream_active:
+            return
+        await self._register_existing_session(
+            incarnation,
+            machine,
+            row,
+            epoch_harness,
+            stored,
+            reserve_fresh=reserve_fresh,
+        )
+
+    async def _reserve_when_no_registry(
+        self,
+        incarnation: RuntimeIncarnation,
+        machine: str,
+        row: OpenEpochRow,
+        epoch_harness: Harness,
+        *,
+        reserve_fresh: bool,
+    ) -> None:
+        agent_id = incarnation.agent_id
+        if row.session_id is not None:
+            logger.warning(
+                "record launch reserve deferred for agent {} epoch {} harness {}: "
+                "epoch expects session {} but local registry has no record",
+                agent_id,
+                row.seq,
+                row.harness,
+                row.session_id,
+            )
+            self._backoff.record(agent_id, row.seq)
+            return
+        if not reserve_fresh:
+            return
+        ref = fork_floor_path(self._home, agent_id, epoch_harness) if row.forked else None
         spec = BindingSpec(
             self._new_id(),
-            incarnation.agent_id,
-            row[0],
+            agent_id,
+            row.seq,
             None,
-            harness.value,
+            row.harness,
             machine,
             0,
             1,
             None if ref is None else str(ref),
         )
-        _ = await self._store.register(incarnation, spec, writer_closed=True)
+        try:
+            _ = await self._store.register(
+                incarnation, spec, writer_closed=True, seal_open_prior=True
+            )
+        except (RuntimeOwnershipLostError, StaleIncarnationError):
+            raise
+        except Exception:
+            self._backoff.record(agent_id, row.seq)
+            raise
+        self._backoff.clear(agent_id, row.seq)
+
+    async def _load_open_epoch(
+        self,
+        conn: AsyncConnection,
+        agent_id: int,
+        harness: Harness | None,
+    ) -> OpenEpochRow | None:
+        has_streams = await timeline_streams_available(conn)
+        stream_expr = (
+            "EXISTS (SELECT 1 FROM agent_runtime_streams s "
+            "WHERE s.agent_id=e.agent_id AND s.active)"
+            if has_streams
+            else "FALSE"
+        )
+        if harness is not None:
+            return await aquery_one(
+                conn,
+                OpenEpochRow,
+                sql.SQL("""
+                SELECT e.seq, e.harness, e.session_id, e.source_start, e.started_at,
+                       m.fork_source_agent_id IS NOT NULL AS forked,
+                       EXISTS (
+                           SELECT 1 FROM runtime_record_bindings b
+                           WHERE b.agent_id=e.agent_id AND b.epoch=e.seq
+                             AND b.state IN ('launch_pending', 'active', 'recovering')
+                       ) AS has_binding,
+                       {stream_active} AS stream_active
+                FROM agent_harness_epochs e JOIN agents_meta m ON m.id=e.agent_id
+                WHERE e.agent_id=%s AND e.harness=%s AND e.ended_at IS NULL
+                """).format(stream_active=sql.SQL(stream_expr)),
+                (agent_id, harness.value),
+            )
+        if not has_streams:
+            return None
+        return await aquery_one(
+            conn,
+            OpenEpochRow,
+            """
+            SELECT e.seq, e.harness, e.session_id, e.source_start, e.started_at,
+                   m.fork_source_agent_id IS NOT NULL AS forked,
+                   EXISTS (
+                       SELECT 1 FROM runtime_record_bindings b
+                       WHERE b.agent_id=e.agent_id AND b.epoch=e.seq
+                         AND b.state IN ('launch_pending', 'active', 'recovering')
+                   ) AS has_binding,
+                   TRUE AS stream_active
+            FROM agent_harness_epochs e
+            JOIN agents_meta m ON m.id=e.agent_id
+            JOIN agent_runtime_streams s ON s.agent_id=e.agent_id AND s.active
+            WHERE e.agent_id=%s AND e.ended_at IS NULL AND e.harness<>'meiva'
+            """,
+            (agent_id,),
+        )
+
+    def _session_created_in_epoch(
+        self,
+        created_at: str,
+        epoch_started_at: datetime | None,
+        prior: PriorRange | None,
+    ) -> bool:
+        if prior is not None or not created_at or epoch_started_at is None:
+            return False
+        try:
+            normalized = created_at[:-1] + "+00:00" if created_at.endswith("Z") else created_at
+            created = datetime.fromisoformat(normalized)
+        except ValueError:
+            return False
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=UTC)
+        started = (
+            epoch_started_at.replace(tzinfo=UTC)
+            if epoch_started_at.tzinfo is None
+            else epoch_started_at
+        )
+        return created >= started
+
+    def _validate_existing_session(
+        self, agent_id: int, row: OpenEpochRow, stored: SessionRecord
+    ) -> bool:
+        try:
+            if stored.agent_id != agent_id or stored.harness != row.harness:
+                logger.warning(
+                    "record launch reserve skipped for agent {} epoch {} harness {}: "
+                    "local registry record belongs to agent {} harness {}",
+                    agent_id,
+                    row.seq,
+                    row.harness,
+                    stored.agent_id,
+                    stored.harness,
+                )
+                return False
+            validate_session_id(stored.session_id)
+        except ValueError as exc:
+            log_registry_failure(agent_id, exc)
+            return False
+        if row.session_id is not None and stored.session_id != row.session_id:
+            logger.warning(
+                "record launch reserve skipped for agent {} epoch {} harness {}: "
+                "epoch session_id {} disagrees with local registry session_id {}",
+                agent_id,
+                row.seq,
+                row.harness,
+                row.session_id,
+                stored.session_id,
+            )
+            return False
+        return True
+
+    async def _reserve_pending_session(
+        self,
+        incarnation: RuntimeIncarnation,
+        machine: str,
+        row: OpenEpochRow,
+        epoch_harness: Harness,
+        stored: SessionRecord,
+    ) -> None:
+        agent_id = incarnation.agent_id
+        ref = fork_floor_path(self._home, agent_id, epoch_harness) if row.forked else None
+        pending = BindingSpec(
+            self._new_id(),
+            agent_id,
+            row.seq,
+            None,
+            row.harness,
+            machine,
+            0,
+            stored.generation,
+            None if ref is None else str(ref),
+        )
+        try:
+            _ = await self._store.register(
+                incarnation, pending, writer_closed=True, seal_open_prior=True
+            )
+            await self._store.identify_launch(
+                incarnation, replace(pending, session_id=stored.session_id)
+            )
+        except (RuntimeOwnershipLostError, StaleIncarnationError):
+            raise
+        except Exception:
+            self._backoff.record(agent_id, row.seq)
+            raise
+        self._backoff.clear(agent_id, row.seq)
+
+    async def _register_existing_session(
+        self,
+        incarnation: RuntimeIncarnation,
+        machine: str,
+        row: OpenEpochRow,
+        epoch_harness: Harness,
+        stored: SessionRecord,
+        *,
+        reserve_fresh: bool,
+    ) -> None:
+        agent_id = incarnation.agent_id
+        if not self._validate_existing_session(agent_id, row, stored):
+            self._backoff.record(agent_id, row.seq)
+            return
+        local = await asyncio.to_thread(self._locate_safe, agent_id, stored)
+        if local is None or not local.record.is_file():
+            if (row.source_start or 0) > 0:
+                logger.warning(
+                    "record launch reserve deferred for agent {} epoch {} harness {} session {}: "
+                    "record file missing on disk for source_start={}",
+                    agent_id,
+                    row.seq,
+                    row.harness,
+                    stored.session_id,
+                    row.source_start,
+                )
+                self._backoff.record(agent_id, row.seq)
+            elif reserve_fresh:
+                await self._reserve_pending_session(
+                    incarnation, machine, row, epoch_harness, stored
+                )
+            else:
+                self._backoff.record(agent_id, row.seq)
+            return
+        main_identity = f"{row.harness}:{stored.session_id}"
+        async with self._store.pool.connection() as conn:
+            prior = await prior_range(conn, agent_id, machine, main_identity, str(local.record))
+        session_new = self._session_created_in_epoch(stored.created_at, row.started_at, prior)
+        spec = BindingSpec(
+            self._new_id(),
+            agent_id,
+            row.seq,
+            stored.session_id,
+            row.harness,
+            machine,
+            0,
+            stored.generation,
+            None if local.fork_floor_ref is None else str(local.fork_floor_ref),
+        )
+        registration = await asyncio.to_thread(
+            build_launch_sources_safe,
+            spec,
+            stored,
+            local,
+            self._budget,
+            source_start=row.source_start,
+            prior=prior,
+            session_new_in_epoch=session_new,
+        )
+        if registration is None:
+            self._backoff.record(agent_id, row.seq)
+            return
+        attached, sources = registration
+        try:
+            _ = await self._store.register(
+                incarnation, attached, sources=sources, writer_closed=True, seal_open_prior=True
+            )
+        except (RuntimeOwnershipLostError, StaleIncarnationError):
+            raise
+        except Exception:
+            self._backoff.record(agent_id, row.seq)
+            raise
+        self._backoff.clear(agent_id, row.seq)
 
     async def attach(self, incarnation: RuntimeIncarnation, machine: str) -> None:
         async with self._store.pool.connection() as conn:
             if not await available(conn):
                 return
-            spec = await aquery_one(
+            row = await aquery_one(
                 conn,
-                BindingSpec,
+                LaunchBindingRow,
                 sql.SQL("""
-                SELECT {}
+                SELECT {}, e.source_start
                 FROM runtime_record_bindings b
                 JOIN agent_harness_epochs e ON (e.agent_id,e.seq)=(b.agent_id,b.epoch)
                 WHERE b.agent_id=%s AND b.machine=%s AND b.state='launch_pending'
@@ -127,20 +453,65 @@ class Launches:
                 """).format(sql.SQL(_COLUMNS)),
                 (incarnation.agent_id, machine),
             )
-        if spec is None:
+        if row is None:
             return
-        record = await asyncio.to_thread(self._matching_record, spec)
+        spec = row.spec()
+        if self._backoff.is_backed_off(spec.agent_id, spec.epoch):
+            return
+        record = await asyncio.to_thread(self._matching_record, spec, warn_mismatch=True)
         if record is None:
             return
         if spec.session_id is None:
             spec = replace(spec, session_id=record.session_id)
             await self._store.identify_launch(incarnation, spec)
-        registration = await asyncio.to_thread(self._proved_registration, spec, record)
-        if registration is not None:
-            attached, sources = registration
-            _ = await self._store.register(
-                incarnation, attached, sources=sources, writer_closed=True
+        local = await asyncio.to_thread(self._locate_safe, spec.agent_id, record)
+        if local is None or not local.record.is_file():
+            return
+        ref = None if local.fork_floor_ref is None else str(local.fork_floor_ref)
+        if spec.clone_floor_ref != ref:
+            logger.warning(
+                "record launch attach deferred for agent {} epoch {} harness {}: "
+                "clone_floor_ref mismatch ({!r} != {!r})",
+                spec.agent_id,
+                spec.epoch,
+                spec.harness,
+                spec.clone_floor_ref,
+                ref,
             )
+            return
+        main_identity = f"{spec.harness}:{record.session_id}"
+        async with self._store.pool.connection() as conn:
+            prior = await prior_range(
+                conn,
+                spec.agent_id,
+                spec.machine,
+                main_identity,
+                str(local.record),
+                exclude_binding_id=spec.binding_id,
+            )
+        registration = await asyncio.to_thread(
+            build_launch_sources_safe,
+            spec,
+            record,
+            local,
+            self._budget,
+            source_start=row.source_start,
+            prior=prior,
+            session_new_in_epoch=prior is None,
+        )
+        if registration is None:
+            return
+        attached, sources = registration
+        try:
+            _ = await self._store.register(
+                incarnation, attached, sources=sources, writer_closed=True, seal_open_prior=True
+            )
+        except (RuntimeOwnershipLostError, StaleIncarnationError):
+            raise
+        except Exception:
+            self._backoff.record(spec.agent_id, spec.epoch)
+            raise
+        self._backoff.clear(spec.agent_id, spec.epoch)
 
     async def wake_ids(self, machine: str, *, limit: int, interval_s: float) -> list[int]:
         async with async_write_transaction(self._store.pool) as conn:
@@ -148,7 +519,7 @@ class Launches:
                 return []
             due = await aquery_all(
                 conn,
-                BindingSpec,
+                LaunchBindingRow,
                 sql.SQL("""
                 WITH due AS (
                     SELECT b.binding_id FROM runtime_record_bindings b
@@ -162,92 +533,142 @@ class Launches:
                 )
                 UPDATE runtime_record_bindings b
                 SET next_check_at=statement_timestamp() + %s * interval '1 second'
-                FROM due WHERE b.binding_id=due.binding_id RETURNING {}
+                FROM due, agent_harness_epochs e
+                WHERE b.binding_id=due.binding_id AND (e.agent_id,e.seq)=(b.agent_id,b.epoch)
+                RETURNING {}, e.source_start
                 """).format(sql.SQL(_COLUMNS)),
                 (machine, limit, interval_s),
             )
-        return await asyncio.to_thread(self._ready, due)
+            ended_launches = await aquery_all(
+                conn,
+                EndedLaunchWakeRow,
+                """
+                WITH due AS (
+                    SELECT b.binding_id FROM runtime_record_bindings b
+                    JOIN agents_meta m ON m.id=b.agent_id
+                    JOIN agent_harness_epochs e ON (e.agent_id,e.seq)=(b.agent_id,b.epoch)
+                    WHERE b.machine=%s AND b.state='launch_pending'
+                      AND e.ended_at IS NOT NULL
+                      AND m.machine=b.machine AND m.status IN ('idling','running')
+                      AND b.next_check_at <= statement_timestamp()
+                    ORDER BY b.next_check_at,b.binding_id LIMIT %s
+                    FOR UPDATE OF b SKIP LOCKED
+                )
+                UPDATE runtime_record_bindings b
+                SET next_check_at=statement_timestamp() + %s * interval '1 second'
+                FROM due WHERE b.binding_id=due.binding_id RETURNING b.agent_id
+                """,
+                (machine, limit, interval_s),
+            )
+            unbound: list[UnboundEpochRow] = []
+            if await timeline_streams_available(conn):
+                skip_agents, skip_epochs = self._backoff.active_pairs()
+                unbound = await aquery_all(
+                    conn,
+                    UnboundEpochRow,
+                    """
+                    SELECT e.agent_id, e.seq, e.harness, e.session_id
+                    FROM agent_harness_epochs e
+                    JOIN agents_meta m ON m.id=e.agent_id
+                    JOIN agent_runtime_streams s ON s.agent_id=e.agent_id AND s.active
+                    WHERE m.machine=%s AND m.status IN ('idling','running')
+                      AND e.ended_at IS NULL AND e.harness<>'meiva'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM runtime_record_bindings b
+                          WHERE b.agent_id=e.agent_id AND b.epoch=e.seq
+                            AND b.state IN ('launch_pending', 'active', 'recovering')
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM unnest(%s::bigint[], %s::int[]) AS skipped(agent_id, seq)
+                          WHERE skipped.agent_id=e.agent_id AND skipped.seq=e.seq
+                      )
+                    ORDER BY e.agent_id LIMIT %s
+                    """,
+                    (machine, skip_agents, skip_epochs, limit),
+                )
+        ready_launches = await asyncio.to_thread(self._ready, due)
+        ready_unbound = await asyncio.to_thread(self._ready_unbound, unbound)
+        return list(
+            dict.fromkeys(
+                (*ready_launches, *(row.agent_id for row in ended_launches), *ready_unbound)
+            )
+        )
 
-    def _ready(self, due: list[BindingSpec]) -> list[int]:
+    def _ready(self, due: list[LaunchBindingRow]) -> list[int]:
         ready: list[int] = []
-        for spec in due:
-            record = self._matching_record(spec)
+        for row in due:
+            spec = row.spec()
+            if self._backoff.is_backed_off(spec.agent_id, spec.epoch):
+                continue
+            record = self._matching_record(spec, warn_mismatch=False)
             if record is not None and (
-                spec.session_id is None or self._proved_registration(spec, record) is not None
+                spec.session_id is None or self._locate_ready(spec, record, row.source_start)
             ):
                 ready.append(spec.agent_id)
         return ready
 
-    def _matching_record(self, spec: BindingSpec) -> SessionRecord | None:
-        try:
-            record = self._registry.load(spec.agent_id, harness=spec.harness)
-            if record is not None and _matches_launch(record, spec):
-                validate_session_id(record.session_id)
-                return record
-        except (OSError, TypeError, ValueError) as exc:
-            _log_registry_failure(spec.agent_id, exc)
-        return None
+    def _ready_unbound(self, epochs: list[UnboundEpochRow]) -> list[int]:
+        ready: list[int] = []
+        for epoch in epochs:
+            try:
+                record = self._registry.load(epoch.agent_id, harness=epoch.harness)
+                if record is None or (
+                    epoch.session_id is not None and record.session_id != epoch.session_id
+                ):
+                    self._backoff.record(epoch.agent_id, epoch.seq)
+                    continue
+                local = locate_session(record, environ=self._environ, meiva_home=self._home)
+                if local is not None and local.record.is_file():
+                    ready.append(epoch.agent_id)
+                else:
+                    self._backoff.record(epoch.agent_id, epoch.seq)
+            except (OSError, TypeError, ValueError) as exc:
+                log_registry_failure(epoch.agent_id, exc)
+                self._backoff.record(epoch.agent_id, epoch.seq)
+        return ready
 
-    def _proved_registration(
-        self,
-        spec: BindingSpec,
-        record: SessionRecord,
-    ) -> tuple[BindingSpec, tuple[SourceRegistration, ...]] | None:
-        try:
-            return self._prepare(spec, record)
-        except (OSError, TypeError, ValueError, RecordReadBudgetError) as exc:
-            _log_registry_failure(spec.agent_id, exc)
-            return None
-
-    def _prepare(
-        self,
-        spec: BindingSpec,
-        record: SessionRecord,
-    ) -> tuple[BindingSpec, tuple[SourceRegistration, ...]] | None:
-        local = locate_session(record, environ=self._environ, meiva_home=self._home)
-        if local is None:
-            return None
+    def _locate_ready(
+        self, spec: BindingSpec, record: SessionRecord, source_start: int | None
+    ) -> bool:
+        local = self._locate_safe(spec.agent_id, record)
+        if local is None or not local.record.is_file():
+            return False
         ref = None if local.fork_floor_ref is None else str(local.fork_floor_ref)
         if spec.clone_floor_ref != ref:
+            return False
+        try:
+            return local.record.stat().st_size >= max(local.fork_floor or 0, source_start or 0)
+        except OSError:
+            return False
+
+    def _locate_safe(self, agent_id: int, record: SessionRecord) -> LocalSessionSources | None:
+        try:
+            return locate_session(record, environ=self._environ, meiva_home=self._home)
+        except (OSError, TypeError, ValueError) as exc:
+            log_registry_failure(agent_id, exc)
             return None
-        start = (
-            ZERO_CUT
-            if local.fork_floor is None
-            else pin_cut(local.record, local.fork_floor, self._budget)
-        )
-        attached = replace(spec, session_id=record.session_id)
-        main = SourceRegistration(
-            RECORD,
-            f"{spec.harness}:{record.session_id}",
-            local.record,
-            record.session_id,
-            start,
-            start,
-            start,
-        )
-        sidecars = tuple(
-            SourceRegistration(
-                kind,
-                f"{main.identity}:{kind}",
-                path,
-                main.revision,
-                ZERO_CUT,
-                ZERO_CUT,
-                ZERO_CUT,
-            )
-            for kind, path in ((TIMING, local.timing), (LEDGER, local.input_ledger))
-            if path is not None
-        )
-        return attached, (main, *sidecars)
 
-
-def _matches_launch(record: SessionRecord, spec: BindingSpec) -> bool:
-    if record.agent_id != spec.agent_id or record.harness != spec.harness:
-        return False
-    if spec.session_id is None:
-        return record.generation == spec.process_generation
-    return record.session_id == spec.session_id and record.generation >= spec.process_generation
-
-
-def _log_registry_failure(agent_id: int, exc: Exception) -> None:
-    logger.warning("record launch registry deferred for agent {}: {}", agent_id, type(exc).__name__)
+    def _matching_record(self, spec: BindingSpec, *, warn_mismatch: bool) -> SessionRecord | None:
+        try:
+            record = self._registry.load(spec.agent_id, harness=spec.harness)
+            if record is None:
+                return None
+            if matches_launch(record, spec):
+                validate_session_id(record.session_id)
+                return record
+            if warn_mismatch:
+                logger.warning(
+                    "record launch attach deferred for agent {} epoch {} harness {}: "
+                    "registry record (session={}, gen={}) does not match pending launch "
+                    "(session={}, gen={})",
+                    spec.agent_id,
+                    spec.epoch,
+                    spec.harness,
+                    record.session_id,
+                    record.generation,
+                    spec.session_id,
+                    spec.process_generation,
+                )
+        except (OSError, TypeError, ValueError) as exc:
+            log_registry_failure(spec.agent_id, exc)
+        return None

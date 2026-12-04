@@ -1,15 +1,19 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import asyncio
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
 import psycopg
+import pytest
 from psycopg_pool import AsyncConnectionPool
+from pydantic import ValidationError
 
 from agent.ownership.hosted import admit_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
+from base.agents.history.runtime_locators import source_key
 from base.agents.messages.harness_input_key import row_input_key
 from base.agents.runtime_events.live_drafts import (
     LIVE_DRAFTS_TTL_S,
@@ -17,11 +21,15 @@ from base.agents.runtime_events.live_drafts import (
     MAX_SNAPSHOT_TOTAL_CHARS,
     RuntimeDraftSnapshot,
     bound_snapshot,
+    clear_live_drafts,
     read_live_drafts,
 )
-from base.api_contracts.runtime_event import ActiveDraftBlock
+from base.agents.runtime_events.model import IndexedEvent
+from base.api_contracts.runtime_event import ActiveDraftBlock, RuntimeEventV2, format_utc_ms
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
+from base.clock.tests.fakes import clock_over, system_clock
+from base.clock.tests.manual_timers import ManualTimers
 from base.db import Database, create_agent
 from base.events.live.bus import EventBus
 from base.events.live.projection import (
@@ -48,6 +56,7 @@ from base.lm.harness import (
     ToolResult,
     ToolUse,
     TurnCompleted,
+    TurnFaulted,
     TurnOrigin,
     TurnStarted,
     Usage,
@@ -63,10 +72,85 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
 from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts, NativeDrafts
+from services.agent_runner.agent_host.timeline.live_tracker import LiveBlockTracker
+
+
+@pytest.mark.parametrize("model", [ActiveDraftBlock, TimelineDraft, RuntimeEventV2, IndexedEvent])
+def test_runtime_timing_models_reject_inverted_timestamps(
+    model: type[ActiveDraftBlock | TimelineDraft | RuntimeEventV2 | IndexedEvent],
+) -> None:
+    at = datetime(2026, 12, 4, 5, 0, 0, 125000, tzinfo=UTC)
+    end = at - timedelta(milliseconds=125)
+    context_id, turn_id = uuid4(), uuid4()
+    fields: dict[str, object] = {
+        "kind": "reply",
+        "turn_id": str(turn_id),
+        "started_at": format_utc_ms(at),
+        "ended_at": format_utc_ms(end),
+    }
+    if model is TimelineDraft or model is ActiveDraftBlock:
+        fields.update(block_id="block", delta_seq="1", text="Reply", done=True)
+        if model is TimelineDraft:
+            fields.update(agent_id=1, epoch=0, context_id=str(context_id), op="replace")
+    else:
+        fields.update(
+            epoch=0,
+            context_id=str(context_id),
+            provenance="host",
+            source_key=source_key(1, "test", "event", "reply"),
+        )
+        if model is RuntimeEventV2:
+            fields.update(
+                agent_id=1, seq="1", schema_version=2, block_id=None, body_state="offline"
+            )
+        else:
+            fields.update(
+                semantic_digest="b" * 64,
+                visible=True,
+                quote_eligible=False,
+            )
+    with pytest.raises(ValidationError, match="ended_at must not precede started_at"):
+        _ = model.model_validate(fields)
+    fields["ended_at"] = format_utc_ms(at)
+    _ = model.model_validate(fields)
+    del fields["started_at"]
+    with pytest.raises(ValidationError, match="started_at"):
+        _ = model.model_validate(fields)
 
 
 async def _noop_stop(_verb: Literal["restart", "terminate"] | None) -> None:
     return None
+
+
+async def test_throttled_snapshot_flushes_the_last_delta_without_more_frames(
+    db_conn: psycopg.Connection, event_bus: EventBus
+) -> None:
+    agent = create_agent(db_conn)
+    timers = ManualTimers()
+    clock = clock_over(timers)
+    tracker = LiveBlockTracker(
+        agent_id=agent, epoch=0, context_id="context", turn_id="turn", turn_started_at=clock.now()
+    )
+    payloads: list[str] = []
+    try:
+        assert tracker.emit(
+            "block", "reasoning", "initial", replace=False, now=clock.now(), enqueue=payloads.append
+        )
+        await tracker.sync_snapshot(event_bus, force=True, clock=clock)
+        assert tracker.emit(
+            "block", "reasoning", " tail", replace=False, now=clock.now(), enqueue=payloads.append
+        )
+        await tracker.sync_snapshot(event_bus, force=False, clock=clock)
+        async with asyncio.timeout(2):
+            while True:
+                snapshot = await read_live_drafts(event_bus, agent)
+                if snapshot is not None and snapshot.blocks[0].delta_seq == "2":
+                    assert snapshot.blocks[0].text == "initial tail"
+                    break
+        assert timers.sleeps == [0.5]
+    finally:
+        await tracker.stop_snapshots()
+        _ = await clear_live_drafts(event_bus, agent)
 
 
 def _native_writer() -> tuple[NativeDrafts, int, str]:
@@ -82,8 +166,16 @@ def _native_writer() -> tuple[NativeDrafts, int, str]:
     scope = TimelineScope(
         epoch=0, context_id=uuid4(), mode=UserDeliveryMode.NAIVE.value, reference_ready=True
     )
-    resources = HostedTurnResources(native_turn=NativeTurn(agent, lease.id, 1, _noop_stop))
-    return NativeDrafts(scope, lease, resources), agent, str(timeline_id(str(lease.id), "1"))
+    t0 = datetime(2026, 12, 4, 5, 0, tzinfo=UTC)
+    resources = HostedTurnResources(
+        native_turn=NativeTurn(agent, lease.id, 1, _noop_stop, started_at=t0)
+    )
+    clock = Clock(ClockConfig("UTC", None, False), timers=SYSTEM_TIMERS, now=lambda: t0)
+    return (
+        NativeDrafts(scope, lease, resources, clock=clock),
+        agent,
+        str(timeline_id(str(lease.id), "1")),
+    )
 
 
 async def _setup_external_owner(
@@ -223,17 +315,22 @@ def test_native_drafts_emit_reasoning_code_exec_completion_and_reply_kinds() -> 
     assert [(d.kind, d.delta_seq, d.op, d.text, d.done, d.turn_id) for d in drafts] == [
         ("reasoning", "1", "append", "", None, turn),
         ("reasoning", "2", "append", "plan", None, turn),
+        ("reasoning", "3", "append", "", True, turn),
         ("tool_call", "1", "append", "", None, turn),
         ("tool_call", "2", "append", "x = 1", None, turn),
+        ("tool_call", "3", "append", "", True, turn),
         ("tool_result", "1", "append", "", None, turn),
         ("tool_result", "2", "append", "ok\n", None, turn),
         ("tool_result", "3", "replace", "final ok\n", True, turn),
         ("reply", "1", "append", "done", None, turn),
     ]
-    assert drafts[0].block_id == str(timeline_id(turn, "1.0"))
-    assert drafts[2].block_id == str(timeline_id(turn, "1.1"))
-    assert drafts[4].block_id == str(timeline_id(turn, "2.0"))
-    assert drafts[7].block_id == str(timeline_id(turn, "3.0"))
+    assert drafts[0].block_id == str(timeline_id(turn, "0/1.0"))
+    assert drafts[3].block_id == str(timeline_id(turn, "0/1.1"))
+    assert drafts[6].block_id == str(timeline_id(turn, "0/2.0"))
+    assert drafts[9].block_id == str(timeline_id(turn, "0/3.0"))
+    assert all(d.started_at for d in drafts)
+    assert all(d.ended_at is not None for d in drafts if d.done is True)
+    assert all(d.ended_at is None for d in drafts if not d.done)
 
 
 def test_native_drafts_keepalive_bootstraps_unseen_exec_without_spam() -> None:
@@ -273,6 +370,8 @@ def test_bound_snapshot_caps_block_count_and_text_size() -> None:
             delta_seq="1",
             text="x" * 2048,
             done=True,
+            started_at="2026-12-04T05:00:00.000Z",
+            ended_at="2026-12-04T05:00:01.000Z",
         )
         for idx in range(MAX_SNAPSHOT_BLOCKS + 20)
     )
@@ -395,7 +494,7 @@ async def test_external_drafts_codex_reasoning_text_tools_and_compaction(
     )
     await observer.observe(ToolResult("codex-1", "cmd-1", False, "1 passed"), session_id)
     await observer.observe(TextDelta("codex-1", "All green", "msg-9"), session_id)
-    await observer.observe(AssistantText("codex-1", "All green"), session_id)
+    await observer.observe(AssistantText("codex-1", "All green", block="msg-9"), session_id)
     await observer.observe(ContextCompacted(turn_id="codex-1"), session_id)
 
     parsed = [EVENT_ADAPTER.validate_json(raw) for raw in emitted]
@@ -427,10 +526,12 @@ async def test_external_drafts_claude_keyed_dedup_chunking_and_steered_input(
     )
     steered_id, steered_key = _insert_claimed_inbound(db_conn, agent, "Steered follow-up")
     emitted: list[str] = []
-    observer = ExternalDrafts(aops_pool, owner, UserDeliveryMode.NAIVE, emitted.append, None)
+    observer = ExternalDrafts(
+        aops_pool, owner, UserDeliveryMode.NAIVE, emitted.append, None, clock=system_clock()
+    )
     await observer.observe(TurnStarted("cl-1", TurnOrigin.INPUT, (), 1), session_id)
     await observer.observe(HarnessReasoningDelta("cl-1", "keyed think", "m1:0"), session_id)
-    await observer.observe(ReasoningText("cl-1", "keyed think"), session_id)
+    await observer.observe(ReasoningText("cl-1", "keyed think", block="m1:0"), session_id)
     await observer.observe(
         ToolUse("cl-1", "tu-big", "Bash", {"command": "cat big.log"}), session_id
     )
@@ -438,7 +539,7 @@ async def test_external_drafts_claude_keyed_dedup_chunking_and_steered_input(
     await observer.observe(ToolResult("cl-1", "tu-big", True, big_output), session_id)
     await observer.observe(InputInContext(steered_key, "cl-1", 1), session_id)
     await observer.observe(TextDelta("cl-1", "Done", "m2:0"), session_id)
-    await observer.observe(AssistantText("cl-1", "Done"), session_id)
+    await observer.observe(AssistantText("cl-1", "Done", block="m2:0"), session_id)
 
     drafts = [TimelineDraft.model_validate_json(raw) for raw in emitted]
     assert [d.text for d in _drafts_by_kind(drafts, "reasoning", nonempty=True)] == ["keyed think"]
@@ -467,6 +568,8 @@ def test_bound_snapshot_preserves_inputs_replies_and_newest_blocks_under_budget(
             delta_seq="1",
             text="Opening question",
             done=True,
+            started_at="2026-12-04T05:00:00.000Z",
+            ended_at="2026-12-04T05:00:00.000Z",
             source="user",
             inbound_id=1,
         )
@@ -480,6 +583,8 @@ def test_bound_snapshot_preserves_inputs_replies_and_newest_blocks_under_budget(
                 delta_seq="1",
                 text=f"out-{idx}:" + ("x" * 16000),
                 done=True,
+                started_at="2026-12-04T05:00:00.000Z",
+                ended_at="2026-12-04T05:00:01.000Z",
             )
         )
     blocks.extend(
@@ -491,6 +596,8 @@ def test_bound_snapshot_preserves_inputs_replies_and_newest_blocks_under_budget(
                 delta_seq="1",
                 text="Steered question",
                 done=True,
+                started_at="2026-12-04T05:00:01.000Z",
+                ended_at="2026-12-04T05:00:01.000Z",
                 source="user",
                 inbound_id=2,
             ),
@@ -501,6 +608,8 @@ def test_bound_snapshot_preserves_inputs_replies_and_newest_blocks_under_budget(
                 delta_seq="1",
                 text="MEIVA_DISPLAY_TO_USER\nCurrent progress looks good.",
                 done=True,
+                started_at="2026-12-04T05:00:01.000Z",
+                ended_at="2026-12-04T05:00:02.000Z",
             ),
         ]
     )
@@ -577,4 +686,102 @@ async def test_external_drafts_long_turn_evicts_old_tools_and_preserves_steered_
     assert [b.text for b in snapshot.blocks if b.kind == "reply"] == [
         "MEIVA_DISPLAY_TO_USER\nEval is running smoothly."
     ]
+
+
+async def test_spec_section3_next_block_after_visible_reply_and_mid_turn_input_live_and_persisted(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    agent, session_id, owner = await _setup_external_owner(
+        db_conn, aops_pool, database, tmp_path, harness="claude_code", sealed=False
+    )
+    _, opening_key = _insert_claimed_inbound(db_conn, agent, "Start")
+    _, steered_key = _insert_claimed_inbound(db_conn, agent, "Also check logs")
+    t0 = datetime(2026, 12, 4, 5, 0, 0, tzinfo=UTC)
+    now_box = [t0]
+    clock = Clock(ClockConfig("UTC", None, False), timers=SYSTEM_TIMERS, now=lambda: now_box[0])
+    emitted: list[str] = []
+    observer = ExternalDrafts(
+        aops_pool, owner, UserDeliveryMode.PREFIX, emitted.append, None, bus=event_bus, clock=clock
+    )
+    await observer.observe(TurnStarted("t-s3", TurnOrigin.INPUT, (opening_key,), 1), session_id)
+    now_box[0] = t0 + timedelta(seconds=2)
+    await observer.observe(ReasoningText("t-s3", "first plan"), session_id)
+    now_box[0] = t0 + timedelta(seconds=4)
+    await observer.observe(AssistantText("t-s3", "Visible progress reply"), session_id)
+    now_box[0] = t0 + timedelta(seconds=6)
+    await observer.observe(ReasoningText("t-s3", "continuing after visible reply"), session_id)
+    now_box[0] = t0 + timedelta(seconds=7)
+    await observer.observe(InputInContext(steered_key, "t-s3", 1), session_id)
+    now_box[0] = t0 + timedelta(seconds=9)
+    await observer.observe(AssistantText("t-s3", "Final reply after steer"), session_id)
+    await observer.observe(_completed("t-s3", session_id), session_id)
+
+    done_live = [d for d in (TimelineDraft.model_validate_json(r) for r in emitted) if d.done]
+    live_by_text = {d.text: d for d in done_live if d.text}
+    assert (
+        live_by_text["continuing after visible reply"].started_at
+        == live_by_text["Visible progress reply"].ended_at
+        == format_utc_ms(t0 + timedelta(seconds=4))
+    )
+    assert (
+        live_by_text["Also check logs"].started_at
+        == live_by_text["Also check logs"].ended_at
+        == format_utc_ms(t0 + timedelta(seconds=7))
+    )
+    assert (
+        live_by_text["Final reply after steer"].started_at
+        == live_by_text["Also check logs"].ended_at
+        == format_utc_ms(t0 + timedelta(seconds=7))
+    )
+
+
+async def test_spec_section4_turn_end_closes_all_open_blocks_before_finish(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    agent, session_id, owner = await _setup_external_owner(
+        db_conn, aops_pool, database, tmp_path, harness="codex", sealed=False
+    )
+    _, opening_key = _insert_claimed_inbound(db_conn, agent, "Run failing tool")
+    t0 = datetime(2026, 12, 4, 5, 10, 0, tzinfo=UTC)
+    now_box = [t0]
+    clock = Clock(ClockConfig("UTC", None, False), timers=SYSTEM_TIMERS, now=lambda: now_box[0])
+    emitted: list[str] = []
+    observer = ExternalDrafts(
+        aops_pool, owner, UserDeliveryMode.PREFIX, emitted.append, None, bus=event_bus, clock=clock
+    )
+    await observer.observe(TurnStarted("t-s4", TurnOrigin.INPUT, (opening_key,), 1), session_id)
+    now_box[0] = t0 + timedelta(seconds=1)
+    await observer.observe(ToolUse("t-s4", "tc-open", "bash", {"cmd": "sleep 60"}), session_id)
+    now_box[0] = t0 + timedelta(seconds=5)
+    await observer.observe(TurnFaulted("t-s4", "interrupted"), session_id)
+    drafts = [TimelineDraft.model_validate_json(r) for r in emitted]
+    tool_result_done = [d for d in drafts if d.kind == "tool_result" and d.done is True]
+    assert len(tool_result_done) == 1
+    assert tool_result_done[0].ended_at == format_utc_ms(t0 + timedelta(seconds=5))
+    turn_ended_before = db_conn.execute(
+        "SELECT COUNT(*) FROM agent_runtime_events WHERE agent_id=%s AND kind='turn_ended'",
+        (agent,),
+    ).fetchone()
+    assert turn_ended_before is not None and turn_ended_before[0] == 1
+    await observer.finish(force=True)
+    turn_ended_after = db_conn.execute(
+        "SELECT COUNT(*) FROM agent_runtime_events WHERE agent_id=%s AND kind='turn_ended'",
+        (agent,),
+    ).fetchone()
+    assert turn_ended_after is not None and turn_ended_after[0] == 1
+    _, next_key = _insert_claimed_inbound(db_conn, agent, "Continue later")
+    now_box[0] = t0 + timedelta(minutes=10)
+    await observer.observe(TurnStarted("t-next", TurnOrigin.INPUT, (next_key,), 2), session_id)
+    assert db_conn.execute(
+        "SELECT ended_at FROM agent_runtime_events WHERE agent_id=%s AND kind='turn_ended'",
+        (agent,),
+    ).fetchall() == [(t0 + timedelta(seconds=5),)]
     await observer.finish(force=True)

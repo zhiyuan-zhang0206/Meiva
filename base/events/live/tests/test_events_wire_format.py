@@ -179,6 +179,13 @@ def test_global_roles_is_low_frequency_subset_of_system_roles():
     } == GLOBAL_ROLES
 
 
+def test_exec_wire_preserves_explicit_call_item_identity() -> None:
+    start = ExecStart(agent_id=7, item_id="5.0", call_item_id="4.1")
+    done = ExecOutput(agent_id=7, item_id="5.0", content="stdout", call_item_id="4.1")
+    for event in (start, done):
+        assert json.loads(event.model_dump_json())["call_item_id"] == "4.1"
+
+
 @pytest.mark.parametrize(("cls", "expected_role", "extra"), FROZEN_WIRE)
 def test_role_and_wire_shape_frozen(cls: type, expected_role: str, extra: dict[str, Any]) -> None:
     instance = cls(agent_id=7, **extra)

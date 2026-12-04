@@ -395,9 +395,10 @@ def test_reference_keeps_identity_unread_and_outbox_contains_no_reply(
         )
         db_conn.execute(
             "INSERT INTO agent_runtime_events(agent_id,seq,epoch,context_id,kind,source_key,"
-            "semantic_digest,provenance,visible,quote_eligible,checkpoint_id,"
+            "semantic_digest,provenance,visible,quote_eligible,started_at,ended_at,checkpoint_id,"
             "start_pos,end_pos,block_pos,anchor_digest) "
-            "VALUES (%s,1,0,%s,'reply',%s,%s,'native',true,true,'receipt-key',0,1,0,%s)",
+            "VALUES (%s,1,0,%s,'reply',%s,%s,'native',true,true,"
+            "'2026-12-04T05:00:00.000Z','2026-12-04T05:00:00.000Z','receipt-key',0,1,0,%s)",
             (aid, context, key, bytes(32), bytes(32)),
         )
         now = datetime.now(UTC)

@@ -112,6 +112,7 @@ export interface ExecStartEvent extends BaseEvent {
   readonly role: "exec_start";
 
   readonly item_id: string;
+  readonly call_item_id?: string | null;
 }
 export interface ExecOutputChunkEvent extends BaseEvent {
   readonly role: "exec_output_chunk";
@@ -123,6 +124,7 @@ export interface ExecOutputEvent extends BaseEvent {
   readonly role: "exec_output";
   readonly item_id: string;
   readonly content: string;
+  readonly call_item_id?: string | null;
 }
 export interface ErrorEvent extends BaseEvent {
   readonly role: "error";
@@ -236,6 +238,8 @@ export interface TimelineDraftEvent extends BaseEvent {
   readonly delta_seq: string;
   readonly op: "append" | "clear" | "replace";
   readonly text: string;
+  readonly started_at: string;
+  readonly ended_at: string | null;
   readonly done?: boolean | null;
   readonly source?: string | null;
   readonly inbound_id?: number | null;

@@ -32,6 +32,7 @@ from base.agents.epochs.read import read_native_slice
 from base.agents.messages.timestamp_policy import TimestampSource
 from base.agents.observation.harness_background import AgentHarnessBackground
 from base.agents.observation.turn_progress import TurnProgress
+from base.agents.runtime_events.timing import MAX_TIMELINE_OBSERVATIONS, ObservationLedger
 from base.agents.runtime_events.usage import usage_schema
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.usage import ScheduledUsageReceipt
@@ -40,7 +41,6 @@ from base.config.agent_pins import resolve_agent_config_pins
 from base.db import Database
 from base.events.live.announce import publish_agent_updated
 from base.events.live.bus import EventBus
-from base.events.live.publisher import AgentEventPublisher
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.harness import HarnessBridge, UnsolicitedOutput, format_fatal_reason
@@ -50,7 +50,10 @@ from base.lm.harness.session.evidence.fork import PinnedFork
 from base.lm.harness.wiring import BridgeRootValues
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
-from base.native_process.turn_identity import HostedServiceResources, HostedTurnResources
+from base.native_process.turn_identity import (
+    HostedServiceResources,
+    HostedTurnResources,
+)
 from base.packages.composer_commands import CommandCatalog
 from base.packages.plugins.config_view import resolve_agent_plugin_pins
 from base.packages.plugins.extensions import EMPTY, ExtensionRegistry
@@ -105,7 +108,7 @@ from services.agent_runner.agent_host.settlement import (
     crash_halt_reason,
     wait_shielded_task,
 )
-from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts, NativeDrafts
+from services.agent_runner.agent_host.timeline.turn_wiring import build_turn_live_wiring
 from services.agent_runner.agent_host.timeline.usage import stage_external_usage
 
 
@@ -132,6 +135,7 @@ class AgentHost:
         clients: ClientSet | None = None,
         usage_receipts: ScheduledUsageReceipt | None = None,
         publish_timeline_head: Callable[[int, int], Awaitable[None]] | None = None,
+        observations: ObservationLedger | None = None,
         extensions: ExtensionRegistry = EMPTY,
         commands: CommandCatalog | None = None,
         plugin_configs: Mapping[str, BaseModel] | None = None,
@@ -166,6 +170,7 @@ class AgentHost:
         self._owner = runtime_owner
         self._runtimes: OrderedDict[int, AgentRuntime] = OrderedDict()
         self._harness_registry = FileSessionRegistry(harness_sessions_dir(home=home))
+        self._observations = observations or ObservationLedger(MAX_TIMELINE_OBSERVATIONS)
         self._record_recovery = HostRecordRecovery(
             self._control_pool,
             bus,
@@ -177,6 +182,7 @@ class AgentHost:
             runtime_owner=runtime_owner,
             delivery_mode=policy.user_delivery_mode,
             publish_head=publish_timeline_head,
+            observations=self._observations,
         )
         self._registrations = RegistrationStore(harness_registrations_dir(home=home))
         self._sessions = HarnessSessions(
@@ -616,16 +622,6 @@ class AgentHost:
             self._sessions, self._bus, self._machine, self._runtimes, force_clear=force_clear
         )
 
-    async def _timeline_drafts(
-        self, incarnation: RuntimeIncarnation, resources: HostedTurnResources | None
-    ) -> NativeDrafts | None:
-        lease = incarnation.write_lease
-        if resources is None or lease is None or lease.harness != "meiva":
-            return None
-        async with self._control_pool.connection() as conn:
-            scope = await active_scope(conn, incarnation.agent_id, self._policy.user_delivery_mode)
-        return NativeDrafts(scope, lease, resources) if scope is not None else None
-
     async def _drive_turns(
         self,
         agent_id: int,
@@ -641,25 +637,17 @@ class AgentHost:
                 and await usage_schema(conn)
                 and await active_scope(conn, agent_id, self._policy.user_delivery_mode) is not None
             )
-        event_publisher = AgentEventPublisher(
-            self._bus.async_redis(),
-            self._bus.channel,
-            agent_id=agent_id,
-            auth_retry=self._bus.auth_retry,
-            live_companion=await self._timeline_drafts(incarnation, resources),
-        )
-        external_drafts = (
-            ExternalDrafts(
-                self._control_pool,
-                incarnation,
-                self._policy.user_delivery_mode,
-                event_publisher.emit,
-                self._publish_timeline_head,
-                bus=self._bus,
-                clock=self._policy.clock_factory(),
-            )
-            if runtime.harness is not Harness.MEIVA
-            else None
+        live = await build_turn_live_wiring(
+            control_pool=self._control_pool,
+            incarnation=incarnation,
+            resources=resources,
+            harness=runtime.harness,
+            delivery_mode=self._policy.user_delivery_mode,
+            bus=self._bus,
+            clock=self._policy.clock_factory(),
+            publish_timeline_head=self._publish_timeline_head,
+            observations=self._observations,
+            recover=partial(self._record_recovery.recover, incarnation),
         )
         ctx = MeivaContext(
             machine=self._machine_identity,
@@ -672,8 +660,10 @@ class AgentHost:
             if runtime.harness is not Harness.MEIVA
             else None,
             provider_keys=self._policy.provider_keys,
-            event_publisher=event_publisher,
-            observe_external_timeline=external_drafts.observe if external_drafts else None,
+            event_publisher=live.publisher,
+            observe_external_timeline=(
+                live.external_drafts.observe if live.external_drafts else None
+            ),
             db=self._db,
             clock_factory=self._policy.clock_factory,
             meiva_home=self._home,
@@ -700,32 +690,31 @@ class AgentHost:
         )
         if not await self._record_recovery.before_turn(incarnation, runtime.harness):
             return TurnOutcome(exited=False, crashed=False)
-        if runtime.harness is Harness.MEIVA:
 
-            async def invoke_native(aid: int, context: MeivaContext) -> TurnOutcome:
-                res, retained = await self._run_native(aid, context, runtime.last_reconstruction)
-                runtime.last_reconstruction = retained
-                return res
-
-            outcome = await drive_context(agent_id, ctx, invoke_native)
-        else:
-            from services.agent_runner.agent_host.lifecycle.external_driver import drive_external
-
-            outcome = await drive_context(
-                agent_id,
-                ctx,
-                partial(
+        async def invoke(aid: int, context: MeivaContext) -> TurnOutcome:
+            try:
+                if runtime.harness is Harness.MEIVA:
+                    outcome, runtime.last_reconstruction = await self._run_native(
+                        aid, context, runtime.last_reconstruction
+                    )
+                    return outcome
+                from services.agent_runner.agent_host.lifecycle.external_driver import (
                     drive_external,
+                )
+
+                return await drive_external(
+                    aid,
+                    context,
                     control_pool=self._control_pool,
                     drop_agent=self.drop_agent,
                     wake_resumed=self._wake_resumed,
                     join_session=self._sessions.join,
-                ),
-            )
-        await self._record_recovery.recover(incarnation)
-        if external_drafts is not None:
-            await external_drafts.finish(force=True)
-        return outcome
+                )
+            finally:
+                live.close_open_blocks()
+
+        async with live.lifetime():
+            return await drive_context(agent_id, ctx, invoke)
 
     async def _get_native_factory(self) -> NativeSessionFactory:
         async with self._native_lock:
@@ -748,6 +737,7 @@ class AgentHost:
             drive_native_session,
             hosted_native_stops,
         )
+        from services.agent_runner.agent_host.timeline.native import NativeBoundaryWriter
 
         if ctx.hosted_resources is not None and ctx.ops_pool is not None:
             ctx = replace(
@@ -759,12 +749,21 @@ class AgentHost:
                     incarnation=ctx.original_incarnation,
                 ),
             )
-        factory = await self._get_native_factory()
+        write_boundary = NativeBoundaryWriter(
+            self._control_pool,
+            ctx.require_original_incarnation(agent_id),
+            self._policy.user_delivery_mode,
+            self._publish_timeline_head,
+            self._observations,
+        )
         return await drive_native_session(
             agent_id,
             ctx,
-            factory.session(
-                agent_id, ctx, self._policy.stall, stops=hosted_native_stops(ctx, agent_id)
+            (await self._get_native_factory()).session(
+                agent_id,
+                ctx,
+                self._policy.stall,
+                stops=hosted_native_stops(ctx, agent_id, write_boundary=write_boundary),
             ),
             resume=resume,
             pool=self._control_pool,
@@ -775,6 +774,7 @@ class AgentHost:
                 home=self._home,
                 read_extent=extent_reader_at(self._home, self._policy.environ),
                 join_session=self._sessions.join,
+                write_native_boundary=write_boundary,
             ),
         )
 

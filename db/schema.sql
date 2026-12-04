@@ -488,7 +488,7 @@ CREATE TABLE IF NOT EXISTS public.agent_runtime_events (
     kind TEXT NOT NULL CHECK (kind IN (
         'input', 'prompt', 'standing_note', 'system_return', 'reply', 'reasoning',
         'tool_call', 'tool_result', 'attachment', 'timing_amendment', 'compact', 'harness_switch',
-        'input_ack', 'turn_opened', 'turn_ended', 'phase_changed', 'context_membership',
+        'input_ack', 'turn_opened', 'turn_ended', 'context_membership',
         'fault', 'history_gap'
     )),
     source_key BYTEA NOT NULL CHECK (octet_length(source_key) = 32),
@@ -511,6 +511,9 @@ CREATE TABLE IF NOT EXISTS public.agent_runtime_events (
     related_key BYTEA CHECK (octet_length(related_key) = 32),
     member_from BIGINT,
     member_to BIGINT,
+    started_at TIMESTAMPTZ,
+    ended_at TIMESTAMPTZ,
+    turn_anchor JSONB,
     PRIMARY KEY (agent_id, seq),
     UNIQUE (agent_id, source_key),
     FOREIGN KEY (agent_id, epoch) REFERENCES public.agent_harness_epochs(agent_id, seq)
@@ -541,17 +544,32 @@ CREATE TABLE IF NOT EXISTS public.agent_runtime_events (
         END
     ),
     CHECK ((kind = 'timing_amendment') = (related_key IS NOT NULL)),
+    CONSTRAINT agent_runtime_events_turn_anchor_check CHECK (
+        turn_anchor IS NULL OR (kind = 'turn_opened' AND jsonb_typeof(turn_anchor) = 'object')
+    ),
     CHECK (
         CASE kind
-            WHEN 'phase_changed' THEN fact_code IS NOT NULL AND fact_code BETWEEN 0 AND 2
             WHEN 'history_gap' THEN fact_code IS NOT NULL AND fact_code BETWEEN 0 AND 2
             WHEN 'fault' THEN fact_code IS NOT NULL AND fact_code BETWEEN 0 AND 5
             ELSE fact_code IS NULL
         END
     ),
-    CHECK (kind NOT IN ('input_ack', 'timing_amendment', 'phase_changed', 'history_gap',
+    CHECK (kind NOT IN ('input_ack', 'timing_amendment', 'history_gap',
                        'fault', 'context_membership') OR (binding_id IS NULL AND checkpoint_id IS NULL))
 );
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_constraint
+                   WHERE conrelid = 'public.agent_runtime_events'::regclass
+                     AND conname = 'agent_runtime_events_time_order_check') THEN
+        ALTER TABLE public.agent_runtime_events
+            ADD CONSTRAINT agent_runtime_events_time_order_check
+            CHECK (
+                (started_at IS NULL AND ended_at IS NULL)
+                OR (started_at IS NOT NULL AND ended_at IS NOT NULL AND ended_at >= started_at)
+            );
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS agent_runtime_events_context ON public.agent_runtime_events (agent_id, context_id, seq);
 CREATE INDEX IF NOT EXISTS agent_runtime_events_turn ON public.agent_runtime_events (agent_id, turn_id, seq)
     WHERE block_id IS NOT NULL;
@@ -2498,3 +2516,23 @@ INSERT INTO schema_migrations (name) VALUES ('20261130T064808_runtime-timeline-i
 INSERT INTO schema_migrations (name) VALUES ('20261130T064809_runtime-publication-reference');
 INSERT INTO schema_migrations (name) VALUES ('20261130T064810_runtime-publication-reference-feed-index');
 INSERT INTO schema_migrations (name) VALUES ('20261130T113100_runtime-usage-receipts');
+
+-- The human user's attention, one row per change of what the web console shows them: the agent
+-- they are looking at while the page is visible, focused and not idle, or NULL when they look at
+-- no agent. A tab re-posts its current state as a heartbeat while it attends, so a stream whose
+-- rows stop (a closed laptop) ends by itself. Rows are permanent history: switching, glancing and
+-- late-night use are read back over days and weeks, and nothing expires them.
+CREATE TABLE user_attention_events (
+    id          BIGSERIAL PRIMARY KEY,
+    client_id   TEXT NOT NULL CHECK (char_length(client_id) BETWEEN 1 AND 64),
+    agent_id    BIGINT REFERENCES agents(id) ON DELETE CASCADE,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX user_attention_events_recorded_at_idx ON user_attention_events (recorded_at, id);
+
+-- The user's own chat messages by time, for the attention summaries that set looking against
+-- writing; the other inbound indexes are per agent or per pending status.
+CREATE INDEX inbound_messages_user_chat_created_at_idx
+    ON inbound_messages (created_at)
+    WHERE kind = 'chat' AND source = 'user';
+INSERT INTO schema_migrations (name) VALUES ('20261204T052113_runtime-event-timestamps');

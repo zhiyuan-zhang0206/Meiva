@@ -8,10 +8,12 @@ from typing import Protocol, TypeGuard
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.antigravity.acp import (
+    Evidence,
     PlannerRowCodec,
     UnrecognisedError,
     classify_system_message,
     content_text,
+    planner_block_key,
 )
 from base.lm.harness.antigravity.subagents import addressed_child
 from base.lm.harness.antigravity.transcript.input_store import row_input_key
@@ -281,6 +283,7 @@ class ProjectedFrame:
     notice: BackgroundNotice | None
     reply: str = ""
     text_finished: bool = False
+    evidence: Evidence | None = None
 
     def native_notice(
         self, session_id: str | None, subagents: ChildLookup | None = None
@@ -288,9 +291,6 @@ class ProjectedFrame:
         if self.reply and self.notice is not None and self.notice.belongs_to(session_id, subagents):
             return self.notice
         return None
-
-
-Evidence = tuple[int, str, int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -538,6 +538,7 @@ class OutputProjection:
             return None
         owner = self._owner(step, frame)
         if owner is not None:
+            owner = replace(owner, evidence=evidence)
             self.seen.add(evidence)
             self._native_echoes.discard(evidence)
             self._tool_owners[tool_id] = owner
@@ -579,7 +580,7 @@ class OutputProjection:
                 evidence = step.index, name, 0
                 self.seen.add(evidence)
                 self._native_echoes.discard(evidence)
-                return owner, indices
+                return replace(owner, evidence=evidence), indices
         return None
 
     def _same_text_lane(
@@ -706,7 +707,7 @@ class NativeReply:
                 record_start=self.record_start,
                 record_reply=self.record_reply,
             ),
-            AssistantText(turn_id, text),
+            AssistantText(turn_id, text, block=planner_block_key(self.record_reply, "content")),
             TurnCompleted(
                 turn_id=turn_id,
                 session_id=session_id,

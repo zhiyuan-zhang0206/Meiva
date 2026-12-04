@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +45,8 @@ class ReasoningDelta:
 class ReasoningText:
     turn_id: str
     text: str
+    block: str | None = None
+    already_streamed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,11 +57,20 @@ class TextDelta:
 
 
 @dataclass(frozen=True, slots=True)
+class TextBlockCompleted:
+    turn_id: str
+    block: str
+    kind: Literal["reasoning", "reply"]
+
+
+@dataclass(frozen=True, slots=True)
 class AssistantText:
     turn_id: str
     text: str
     input_keys: tuple[str, ...] = ()
     generation: int = 0
+    block: str | None = None
+    already_streamed: bool = False
 
 
 # meiva:note
@@ -72,6 +84,7 @@ class ToolUse:
     name: str
     tool_input: dict[str, object]
     parent_tool_use_id: str | None = None
+    block: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +94,7 @@ class ToolResult:
     is_error: bool
     content: str
     parent_tool_use_id: str | None = None
+    block: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,6 +343,7 @@ BridgeEvent = (
     | ReasoningDelta
     | ReasoningText
     | TextDelta
+    | TextBlockCompleted
     | AssistantText
     | ToolUse
     | ToolResult

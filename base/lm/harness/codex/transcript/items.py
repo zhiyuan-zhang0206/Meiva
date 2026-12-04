@@ -222,6 +222,7 @@ def _reasoning(item: Obj, place: _Place) -> list[AnyEntry]:
             **place.common("reasoning", at_ms=place.completed_ms),
             text="\n".join(readable),
             duration_ms=place.elapsed_ms(),
+            block=place.id,
         )
     ]
 

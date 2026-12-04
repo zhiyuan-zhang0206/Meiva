@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness.base_session import ActiveTurn, BaseHarnessSession, SessionBinding
@@ -34,6 +32,7 @@ from base.lm.harness.codex.mapping import (
     text_delta,
     usage_from,
 )
+from base.lm.harness.codex.probe import CodexAppServerProbe as CodexAppServerProbe
 from base.lm.harness.codex.probe import probe_account_and_models as probe_account_and_models
 from base.lm.harness.codex.reconciliation.rollout import codex_home, reconcile_inputs
 from base.lm.harness.codex.requests import (
@@ -112,26 +111,6 @@ def resolved_binary(
     config: CodexConfig, environ: Mapping[str, str], *, bin_dirs: Sequence[str] | None = None
 ) -> str:
     return resolve_harness_binary(config.binary, path_env=environ.get("PATH"), bin_dirs=bin_dirs)
-
-
-async def list_models(
-    binary: str, *, cwd: Path, environ: Mapping[str, str], timeout: float
-) -> JsonObject:
-    config = CodexConfig(cwd=cwd)
-    server = StdioAppServer(
-        config.command(binary),
-        cwd=config.cwd,
-        environ=build_env(environ),
-        stderr=subprocess.DEVNULL,
-    )
-    try:
-        async with asyncio.timeout(timeout):
-            await server.start()
-            _ = await server.request(*initialize_request())
-            await server.notify(INITIALIZED)
-            return await server.request("model/list", {})
-    finally:
-        await server.close()
 
 
 @dataclass(slots=True)
@@ -604,7 +583,8 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         if step.text is not None:
             record = self._turn_record(local).with_text(step.text, final=step.final)
             self._records[local] = record
-            self._emit(AssistantText(turn_id=local, text=step.text))
+            block = as_text(as_object(params.get("item")).get("id")) or None
+            self._emit(AssistantText(local, step.text, block=block))
         for event in item_event(params, phase=step.phase, turn_id=local):
             self._emit(event)
 

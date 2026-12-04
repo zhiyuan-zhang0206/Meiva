@@ -1,19 +1,24 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from hashlib import sha256
+from pathlib import Path
 from uuid import UUID
 
 from psycopg import AsyncConnection, sql
 
 from base.agents.runtime_events.model import SealBatch
 from base.agents.runtime_events.store import append_usage_effects
+from base.agents.runtime_events.timing import ObservationLedger
 from base.agents.runtime_events.usage import seal_external_receipts, usage_schema
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
+from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.runtime_timeline import SealTimeline
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
     RECOVERABLE_EPOCH_SCOPE,
+    PriorSealSummary,
     WriterGuard,
     available,
     close_range,
@@ -22,6 +27,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.catalog import 
     publish_binding,
     require_separate_range,
     require_writer,
+    seal_open_prior_bindings,
     sources_for,
     validate_epoch,
 )
@@ -40,6 +46,8 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     PreparedSource,
     SourceRegistration,
     SourceWatermark,
+    TimelinePending,
+    TimelineSeal,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.usage_records import (
     stage_usage_witnesses,
@@ -56,7 +64,7 @@ type Reducer = Callable[
 
 
 type ProduceTimeline = Callable[
-    [AsyncConnection, RuntimeIncarnation, PreparedSource], Awaitable[int | None]
+    [AsyncConnection, RuntimeIncarnation, PreparedSource], Awaitable[TimelineSeal]
 ]
 type PublishHead = Callable[[int, int], Awaitable[None]]
 
@@ -69,12 +77,14 @@ class RecordStore:
         writer_guard: WriterGuard = current_writer,
         timeline: SealTimeline | None = None,
         produce_timeline: ProduceTimeline | None = None,
+        observations: ObservationLedger | None = None,
         publish_head: PublishHead | None = None,
     ) -> None:
         self.pool = pool
         self._guard = writer_guard
         self._timeline = timeline
         self._produce_timeline = produce_timeline
+        self._observations = observations
         self._publish_head = publish_head
 
     async def register(
@@ -85,9 +95,12 @@ class RecordStore:
         sources: tuple[SourceRegistration, ...] = (),
         writer_closed: bool,
         verify_handoff: HandoffVerifier | None = None,
+        seal_open_prior: bool = False,
     ) -> bool:
         _ = incarnation.require_agent(spec.agent_id)
         active_sources = _approved_sources(spec, sources, writer_closed=writer_closed)
+        prior_summary: PriorSealSummary | None = None
+        registered = False
         async with async_write_transaction(self.pool) as conn:
             if not await available(conn):
                 return False
@@ -100,13 +113,45 @@ class RecordStore:
                 active_sources = ()
             main = next((source for source in active_sources if source.kind == RECORD), None)
             current = await validate_epoch(conn, spec, main)
+            if seal_open_prior:
+                prior_summary = await seal_open_prior_bindings(
+                    conn, spec.agent_id, spec.machine, spec.epoch
+                )
             if main is not None:
                 await require_separate_range(conn, spec, main)
             state = _binding_state(spec, current=current, proved=main is not None)
-            if not await publish_binding(conn, spec, state):
-                return await _registered(conn, spec, state, active_sources)
-            await insert_sources(conn, spec.binding_id, active_sources)
-            return True
+            if await publish_binding(conn, spec, state):
+                await insert_sources(conn, spec.binding_id, active_sources)
+                registered = True
+            else:
+                registered = await _registered(conn, spec, state, active_sources)
+        if prior_summary is not None:
+            await asyncio.to_thread(
+                _log_prior_seal_summary, spec.agent_id, spec.epoch, prior_summary
+            )
+        return registered
+
+    async def retire_ended_launch(
+        self,
+        incarnation: RuntimeIncarnation,
+        spec: BindingSpec,
+    ) -> None:
+        _ = incarnation.require_agent(spec.agent_id)
+        async with async_write_transaction(self.pool) as conn:
+            if not await available(conn):
+                return
+            await require_writer(conn, incarnation, spec.machine, self._guard)
+            _ = await conn.execute(
+                """
+                UPDATE runtime_record_bindings b
+                SET state='compatibility_read_only', interest=FALSE, revision=b.revision+1
+                FROM agent_harness_epochs e
+                WHERE b.binding_id=%s AND b.agent_id=%s AND b.epoch=%s AND b.machine=%s
+                  AND b.state='launch_pending' AND e.agent_id=b.agent_id AND e.seq=b.epoch
+                  AND e.ended_at IS NOT NULL
+                """,
+                (spec.binding_id, spec.agent_id, spec.epoch, spec.machine),
+            )
 
     async def identify_launch(
         self,
@@ -183,11 +228,26 @@ class RecordStore:
             ledger_pending = await reconcile_ledger(conn, prepared)
             fresh = await _stage_facts(conn, prepared)
             pending = await reduce(conn, prepared, fresh)
-            head = await self._append_timeline(conn, incarnation, prepared, timeline_batch)
+            timeline = await self._append_timeline(conn, incarnation, prepared, timeline_batch)
             await self._seal_usage(conn, prepared, seal_id)
+            if timeline.pending is not None:
+                pending = tuple(ref for ref in pending if not TimelinePending.is_ref(ref))
+                pending = (*pending, *timeline.pending)
             await _advance(conn, prepared, seal_id, digest, (*ledger_pending, *pending))
-        if head is not None and self._publish_head is not None:
-            await self._publish_head(incarnation.agent_id, head)
+        if self._observations is not None:
+            self._observations.note_file_timings(dict(timeline.file_derived))
+            self._observations.acknowledge(timeline.matched)
+        if timeline.untimed_rows:
+            logger.warning(
+                "Sealed {} runtime rows with unknown times",
+                timeline.untimed_rows,
+                event="runtime_timeline_untimed_record_rows",
+                agent_id=incarnation.agent_id,
+                harness=binding.harness,
+                count=timeline.untimed_rows,
+            )
+        if timeline.head is not None and self._publish_head is not None:
+            await self._publish_head(incarnation.agent_id, timeline.head)
         return True
 
     async def _seal_usage(
@@ -211,14 +271,60 @@ class RecordStore:
         incarnation: RuntimeIncarnation,
         prepared: PreparedSource,
         batch: SealBatch | None,
-    ) -> int | None:
+    ) -> TimelineSeal:
         if batch is not None:
             if self._timeline is None or batch.epoch != prepared.binding.epoch:
                 raise ValueError("Timeline batch needs the corresponding source seal port")
-            return await self._timeline(conn, incarnation, batch)
+            return TimelineSeal(head=await self._timeline(conn, incarnation, batch))
         if self._produce_timeline is None:
-            return None
+            return TimelineSeal()
         return await self._produce_timeline(conn, incarnation, prepared)
+
+
+def _log_prior_seal_summary(agent_id: int, current_epoch: int, summary: PriorSealSummary) -> None:
+    for item in summary.sealed:
+        if item.source_kind != RECORD:
+            continue
+        file_end: int | None = None
+        try:
+            file_end = Path(item.locator).stat().st_size
+        except OSError:
+            file_end = item.epoch_source_end
+        tail_end = max(
+            val for val in (item.range_end, item.epoch_source_end, file_end) if val is not None
+        )
+        if tail_end > item.range_end:
+            logger.warning(
+                "sealed prior binding {} for agent {} epoch {} ({}): "
+                "truncated record at {} with unprocessed byte range [{}, {}) "
+                "(epoch source_end={})",
+                item.binding_id,
+                agent_id,
+                item.epoch,
+                item.harness,
+                item.range_end,
+                item.range_end,
+                tail_end,
+                item.epoch_source_end,
+            )
+    if summary.cleared_inbound_ids:
+        logger.info(
+            "cleared external_timeline_pending for agent {} before epoch {} on inbound_messages {}",
+            agent_id,
+            current_epoch,
+            list(summary.cleared_inbound_ids),
+        )
+    if summary.skipped_unbound:
+        skipped_desc = [
+            f"epoch={ep.seq}({ep.harness}, [{ep.source_start}, {ep.source_end}))"
+            for ep in summary.skipped_unbound
+        ]
+        logger.info(
+            "agent {} epoch {} binding registration skipped ended unbound epochs: {}",
+            agent_id,
+            current_epoch,
+            ", ".join(skipped_desc),
+        )
 
 
 def _timeline_digest(prepared: PreparedSource, batch: SealBatch | None) -> str:
@@ -330,6 +436,7 @@ def _batch_digest(prepared: PreparedSource) -> str:
             (item.key, item.source_offset, item.content_digest) for item in prepared.ledger_entries
         ),
         tuple((item.key, item.main_offset, item.content_digest) for item in batch.candidates),
+        tuple(pending.ref() for pending, _ in prepared.timeline_pending),
     )
     digest = sha256(repr(observation).encode())
     if prepared.timeline_input_keys:

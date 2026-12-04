@@ -11,7 +11,7 @@ from psycopg.rows import class_row
 
 from base.agents.epochs.write import birth_epoch
 from base.agents.runtime_events import reader
-from base.agents.runtime_events.model import MAX_SEAL_EVENTS, IndexedEvent
+from base.agents.runtime_events.model import MAX_SEAL_EVENTS, SealEvent
 from base.agents.runtime_events.store import append_events
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_one
@@ -218,7 +218,7 @@ async def append_chunked(
     conn: psycopg.AsyncConnection,
     agent_id: int,
     head: int,
-    events: Sequence[IndexedEvent],
+    events: Sequence[SealEvent],
 ) -> int:
     for start in range(0, len(events), MAX_SEAL_EVENTS):
         head = await append_events(conn, agent_id, head, events[start : start + MAX_SEAL_EVENTS])
@@ -239,9 +239,10 @@ async def fetch_tail_rows(
             """
             SELECT * FROM (
                 SELECT e.agent_id, e.seq, e.epoch, e.context_id, e.kind, e.source_key,
-                       e.turn_id, e.block_id, e.provenance, e.quote_eligible, e.binding_id,
-                       e.checkpoint_id, e.start_pos, e.end_pos, e.block_pos, e.anchor_digest,
-                       e.fact_ref, e.fact_code, e.related_key, e.member_from, e.member_to
+                       e.turn_id, e.block_id, e.provenance, e.quote_eligible, e.started_at,
+                       e.ended_at, e.binding_id, e.checkpoint_id, e.start_pos, e.end_pos,
+                       e.block_pos, e.anchor_digest, e.fact_ref, e.fact_code, e.related_key,
+                       e.member_from, e.member_to
                 FROM agent_runtime_events e
                 WHERE e.agent_id = %s AND e.seq <= %s AND e.visible
                   AND e.kind NOT IN ('turn_opened', 'turn_ended')

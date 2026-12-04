@@ -311,6 +311,15 @@ EVENTS: dict[str, EventSpec] = {
         "on that timeline and is logged instead",
         tier="anomaly",
     ),
+    "runtime_timeline_timing_coverage": telemetry_event(
+        "runtime_timeline_timing_coverage",
+        "host runtime timeline coverage for one turn, including matched observations and file-derived times",
+    ),
+    "runtime_timeline_untimed_record_rows": telemetry_event(
+        "runtime_timeline_untimed_record_rows",
+        "sealed record rows for which neither host observations nor bounded file times are available",
+        tier="anomaly",
+    ),
     "harness_live_timeline_failed": telemetry_event(
         "harness_live_timeline_failed",
         "the live read of a harness's CLI record for the running turn failed; the next read tries again",
