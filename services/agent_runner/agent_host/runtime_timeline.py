@@ -1,30 +1,25 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
-from hashlib import sha256
-from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from psycopg import AsyncConnection
 
-from base.agents.history.runtime_locators import source_key
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.incarnation.write_lease import lock_runtime_writer
+from base.agents.runtime_events.boundaries import dangling_turns
 from base.agents.runtime_events.model import (
     MAX_SEAL_EVENTS,
     EffectIntent,
     EffectKind,
-    IndexedEvent,
     SealBatch,
     SealEvent,
-    TurnAnchor,
     key_bytes,
     publication_receipt_digest,
 )
 from base.agents.runtime_events.store import append_seal, append_under_owner_lock
 from base.agents.runtime_events.timing import ObservationLedger
-from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance
+from base.api_contracts.runtime_event import RuntimeEventKind
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_one
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
@@ -106,44 +101,6 @@ def item_kind(item: TimelineItem) -> RuntimeEventKind | None:
     return _ITEM_KINDS.get(item.kind)
 
 
-def turn_event(
-    agent: int,
-    epoch: int,
-    context: UUID,
-    turn: UUID,
-    *,
-    boundary: Literal["opened", "ended"],
-    at: datetime,
-    anchor: TurnAnchor | None = None,
-) -> IndexedEvent:
-    kind = RuntimeEventKind(f"turn_{boundary}")
-    key = source_key(agent, str(context), str(turn), kind.value)
-    return IndexedEvent(
-        epoch=epoch,
-        context_id=context,
-        turn_id=turn,
-        kind=kind,
-        source_key=key,
-        semantic_digest=sha256(key.encode()).hexdigest(),
-        visible=True,
-        provenance=RuntimeProvenance.HOST,
-        started_at=at,
-        ended_at=at,
-        turn_anchor=anchor,
-    )
-
-
-@dataclass(frozen=True)
-class _OpenBoundary:
-    turn_id: UUID
-    started_at: datetime | None
-
-
-@dataclass(frozen=True)
-class _LastKnownEnd:
-    ended_at: datetime | None
-
-
 async def close_dangling_turn(
     pool: AsyncConnectionSource, incarnation: RuntimeIncarnation, mode: UserDeliveryMode
 ) -> int | None:
@@ -156,51 +113,14 @@ async def close_dangling_turn(
         if scope is None or scope.epoch != lease.epoch:
             return None
         _ = await lock_runtime_writer(conn, incarnation)
-        opened = await aquery_one(
-            conn,
-            _OpenBoundary,
-            """
-            SELECT turn_id, started_at FROM agent_runtime_events
-            WHERE agent_id=%s AND context_id=%s AND kind='turn_opened' AND turn_id IS NOT NULL
-            ORDER BY seq DESC LIMIT 1
-            """,
-            (agent, scope.context_id),
-        )
-        if opened is None or opened.started_at is None:
+        turns = await dangling_turns(conn, agent_id=agent, include_running=True)
+        if not turns:
             return None
-        closing = turn_event(
-            agent,
-            scope.epoch,
-            scope.context_id,
-            opened.turn_id,
-            boundary="ended",
-            at=opened.started_at,
-        )
-        row = await aquery_one(
-            conn,
-            _LastKnownEnd,
-            """
-            SELECT (SELECT max(ended_at) FROM agent_runtime_events
-                    WHERE agent_id=%s AND turn_id=%s AND block_id IS NOT NULL) AS ended_at
-            WHERE NOT EXISTS (
-                SELECT 1 FROM agent_runtime_events WHERE agent_id=%s AND source_key=%s
-            )
-            """,
-            (agent, opened.turn_id, agent, key_bytes(closing.source_key)),
-        )
-        if row is None:
+        turn = turns[0]
+        if (turn.epoch, turn.context_id) != (scope.epoch, scope.context_id):
             return None
-        if row.ended_at is not None:
-            closing = turn_event(
-                agent,
-                scope.epoch,
-                scope.context_id,
-                opened.turn_id,
-                boundary="ended",
-                at=max(opened.started_at, row.ended_at),
-            )
         return await append_batches(
-            conn, incarnation, scope.epoch, scope.context_id, (closing,), ()
+            conn, incarnation, turn.epoch, turn.context_id, (turn.end_event(),), ()
         )
 
 

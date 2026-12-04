@@ -29,6 +29,7 @@ from base.agents.messages.kwargs import (
     read_meiva_kwargs,
 )
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.agents.runtime_events.boundaries import turn_event
 from base.agents.runtime_events.model import (
     EffectIntent,
     IndexedEvent,
@@ -58,7 +59,6 @@ from services.agent_runner.agent_host.runtime_timeline import (
     publication_intent,
     report_timing_coverage,
     timeline_id,
-    turn_event,
 )
 from services.agent_runner.agent_host.timeline.usage import seal_native_receipts
 

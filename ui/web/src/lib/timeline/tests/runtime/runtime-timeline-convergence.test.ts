@@ -430,6 +430,87 @@ describe("RuntimeTimelinePool + Store convergence (spec section 7 / invariant I8
     pool.dispose();
   });
 
+  it("converges within 8.5 seconds after a minute of unchanged snapshots", async () => {
+    const host = new SimulatedDraftHost(() => Date.now(), 1_000_000);
+    host.emit("block", "reasoning", "a");
+    const pool = new RuntimeTimelinePool(host.api(), () => Date.now());
+    pool.handleConnectionEvent({ type: "open" });
+    pool.select(1);
+    await vi.advanceTimersByTimeAsync(25);
+
+    host.emit("block", "reasoning", "b");
+    const final = host.emit("block", "reasoning", "c", { done: true });
+    pool.handleTimelineSignal(final);
+    await vi.advanceTimersByTimeAsync(65_000);
+    expect(host.snapshot.get("block")?.seq).toBe(1);
+    expect(pool.peekStore(1)?.hasUnresolvedDraftGap()).toBe(true);
+    expect(pool.getView(1).items.at(-1)?.payload).toBe("a");
+
+    host.flushSnapshot();
+    await vi.advanceTimersByTimeAsync(8_500);
+    expect(pool.getView(1).items.at(-1)).toMatchObject({
+      payload: "abc", partial: false, ended_at: final.ended_at,
+    });
+    expect(pool.peekStore(1)?.hasUnresolvedDraftGap()).toBe(false);
+    pool.dispose();
+  });
+
+  it("publishes a late frame that resolves the gap after an unchanged refresh", async () => {
+    const host = new SimulatedDraftHost(() => Date.now(), 1_000_000);
+    host.emit("block", "reasoning", "a");
+    const pool = new RuntimeTimelinePool(host.api(), () => Date.now());
+    pool.handleConnectionEvent({ type: "open" });
+    pool.select(1);
+    await vi.advanceTimersByTimeAsync(25);
+
+    const missing = host.emit("block", "reasoning", "b");
+    const final = host.emit("block", "reasoning", "c", { done: true });
+    const beforeRefresh = host.requests;
+    pool.handleTimelineSignal(final);
+    await vi.advanceTimersByTimeAsync(750);
+    expect(host.requests).toBeGreaterThan(beforeRefresh);
+    expect(pool.peekStore(1)?.hasUnresolvedDraftGap()).toBe(true);
+
+    const afterRefresh = host.requests;
+    pool.handleTimelineSignal(missing);
+    expect(pool.getView(1).items.at(-1)).toMatchObject({
+      payload: "abc", partial: false, ended_at: final.ended_at,
+    });
+    expect(pool.peekStore(1)?.hasUnresolvedDraftGap()).toBe(false);
+    await vi.advanceTimersByTimeAsync(8_500);
+    expect(host.requests).toBe(afterRefresh);
+    pool.dispose();
+  });
+
+  it("ingests incoming frames while hidden and defers gap recovery until visible", async () => {
+    const host = new SimulatedDraftHost(() => Date.now(), 1_000_000);
+    host.emit("block", "reasoning", "a");
+    const pool = new RuntimeTimelinePool(host.api(), () => Date.now());
+    pool.handleConnectionEvent({ type: "open" });
+    pool.select(1);
+    await vi.advanceTimersByTimeAsync(25);
+    pool.setDocumentVisible(false);
+    const beforeHiddenFrames = host.requests;
+
+    pool.handleTimelineSignal(host.emit("block", "reasoning", "b"));
+    host.emit("block", "reasoning", "c");
+    const final = host.emit("block", "reasoning", "d", { done: true });
+    pool.handleTimelineSignal(final);
+    host.flushSnapshot();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(host.requests).toBe(beforeHiddenFrames);
+    expect(pool.getView(1).items.at(-1)?.payload).toBe("ab");
+    expect(pool.peekStore(1)?.hasUnresolvedDraftGap()).toBe(true);
+
+    pool.setDocumentVisible(true);
+    await vi.advanceTimersByTimeAsync(8_500);
+    expect(pool.getView(1).items.at(-1)).toMatchObject({
+      payload: "abcd", partial: false, ended_at: final.ended_at,
+    });
+    expect(pool.peekStore(1)?.hasUnresolvedDraftGap()).toBe(false);
+    pool.dispose();
+  });
+
   it("converges across 30 randomized seeds with drops, duplicates, reordering, reconnects, and stale snapshots", async () => {
     for (let seed = 1; seed <= 30; seed += 1) {
       const rand = mulberry32(seed * 7919 + 17);

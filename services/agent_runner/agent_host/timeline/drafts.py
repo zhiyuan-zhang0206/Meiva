@@ -14,6 +14,7 @@ from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import format_tool_use
 from base.agents.history.transcript_timeline.sent import DELIVERABLE_KINDS, SentRow, row_item
 from base.agents.incarnation.write_lease import lock_runtime_writer
+from base.agents.runtime_events.boundaries import turn_event
 from base.agents.runtime_events.live_drafts import clear_live_drafts
 from base.agents.runtime_events.model import TurnAnchor
 from base.agents.runtime_events.timing import ObservationLedger
@@ -58,7 +59,6 @@ from services.agent_runner.agent_host.runtime_timeline import (
     external_timeline_origin,
     report_timing_coverage,
     timeline_id,
-    turn_event,
 )
 from services.agent_runner.agent_host.timeline.live_tracker import LiveBlockTracker
 from services.agent_runner.agent_host.timeline.live_tracker import now_utc as _now_utc

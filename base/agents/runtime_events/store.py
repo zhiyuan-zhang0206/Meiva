@@ -70,7 +70,12 @@ async def append_under_owner_lock[Row](
     lease = incarnation.write_lease
     if lease is None or lease.epoch != batch.epoch:
         raise StaleIncarnationError("Runtime timeline requires the current epoch lease")
-    agent_id = incarnation.agent_id
+    return await append_runtime_batch_locked(conn, incarnation.agent_id, batch)
+
+
+async def append_runtime_batch_locked[Row](
+    conn: AsyncConnection[Row], agent_id: int, batch: SealBatch
+) -> int | None:
     stream = await aquery_one(
         conn,
         _Head,
@@ -81,7 +86,7 @@ async def append_under_owner_lock[Row](
         return None
     head = await append_events(conn, agent_id, stream.last_seq, batch.events)
     if head != stream.last_seq:
-        await conn.execute(
+        _ = await conn.execute(
             "UPDATE agent_runtime_streams SET last_seq=%s, epoch=%s, context_id=%s WHERE agent_id=%s",
             (head, batch.epoch, batch.context_id, agent_id),
         )
