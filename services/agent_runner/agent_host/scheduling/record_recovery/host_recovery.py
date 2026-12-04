@@ -229,6 +229,7 @@ class HostRecordRecovery:
     ) -> bool:
         try:
             await self._launches.attach(incarnation, self._machine)
+            await self._launches.ensure_current(incarnation, self._machine)
             return await self._recovery.seal_live(incarnation, self._machine, settled)
         except (*_OWNERSHIP_ERRORS, *_STEP_ERRORS) as exc:
             logger.warning(

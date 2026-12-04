@@ -204,9 +204,11 @@ class ReadTimelineSink:
             return
         with self._log_projection_failure():
             if self._ctx.observe_external_timeline is not None:
-                await self._ctx.observe_external_timeline(event, self._session_id())
-            if self._ctx.flush_external_timeline is not None:
-                return
+                completed = await self._ctx.observe_external_timeline(event, self._session_id())
+                if self._ctx.flush_external_timeline is not None:
+                    if completed:
+                        self._dirty.set()
+                    return
             self._overlay.on_event(event)
         if isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS:
             await self._read_logged(anchor=event)
@@ -252,11 +254,17 @@ class ReadTimelineSink:
 
     async def _watch_host_record(self, flush: Callable[[], Awaitable[bool]]) -> None:
         while True:
-            await self._ctx.require_clock().asleep(self._poll_seconds)
+            try:
+                _ = await asyncio.wait_for(self._dirty.wait(), timeout=self._poll_seconds)
+            except TimeoutError:
+                requested = False
+            else:
+                self._dirty.clear()
+                requested = True
             with self._log_projection_failure():
                 signature = await asyncio.to_thread(self._watch_signature)
-                if signature is not None and signature != self._seen_stat and await flush():
-                    self._seen_stat = signature
+                if requested or (signature is not None and signature != self._seen_stat):
+                    self._seen_stat = signature if await flush() else None
 
     def _watch_signature(self) -> tuple[int, ...] | None:
         file = self._resolve()
@@ -287,7 +295,16 @@ class ReadTimelineSink:
         clock = self._ctx.require_clock()
         deadline = clock.monotonic() + END_WAIT_SECONDS
         if (flush := self._ctx.flush_external_timeline) is not None:
-            while not await flush() and (remaining := deadline - clock.monotonic()) > 0:
+            while (remaining := deadline - clock.monotonic()) > 0:
+                try:
+                    async with asyncio.timeout(remaining):
+                        if await flush():
+                            return
+                except TimeoutError:
+                    logger.warning(
+                        "Finished-turn record flush timed out for agent {}", self._agent_id
+                    )
+                    return
                 await clock.asleep(min(END_POLL_SECONDS, remaining))
             return
         wait = self._expects_closing_row(turns, interrupted=interrupted, error=error)

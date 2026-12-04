@@ -9,7 +9,6 @@ import psycopg
 import pytest
 
 from agent.ownership.tests.ownership_support import agent_row
-from agent.runtime.external.harness_interrupt import TIMELINE_DRAIN_SECONDS
 from agent.runtime.external.harness_read_sink import END_WAIT_SECONDS, ReadTimelineSink
 from agent.runtime.external.tests.harness_support import (
     FakeEngine,
@@ -20,6 +19,7 @@ from agent.runtime.external.tests.harness_support import (
     run_turn,
 )
 from agent.runtime.external.tests.harness_support import harness_runtime as harness_runtime
+from base.agents.runtime_events.timing import TIMELINE_DRAIN_SECONDS
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import clock_over
 from base.clock.tests.manual_timers import ManualTimers

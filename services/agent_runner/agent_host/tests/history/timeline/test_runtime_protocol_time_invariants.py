@@ -56,6 +56,9 @@ from services.agent_runner.agent_host.scheduling.record_recovery.owner import Ow
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline import RecordTimeline
+from services.agent_runner.agent_host.tests.history.timeline.recorded_live_replay import (
+    replay_before_terminal,
+)
 from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts, NativeDrafts
 from services.agent_runner.agent_host.timeline.native import NativeTimelineWriter
 from services.agent_runner.agent_host.timeline.runtime_timeline_effects import (
@@ -641,51 +644,28 @@ async def test_reply_is_published_before_an_unfinished_tool_closes(
         ingest=partial(recovery.seal_live, owner, machine),
         bus=event_bus,
     )
-    await _replay_before_terminal(
-        observer, events, clock, session, record_path, harness, observe_reply=observe_reply
+    await replay_before_terminal(
+        observer,
+        events,
+        clock,
+        session,
+        partial(_fill_record, record_path, harness),
+        lambda: not any(row[0] == "reply" for row in _load_persisted_rows(db_conn, agent)),
+        observe_reply=observe_reply,
     )
     await _assert_early_publication(db_conn, database, event_bus, agent, machine, clock)
-    reply = next(row for row in _load_persisted_rows(db_conn, agent) if row[0] == "reply")
-    if observe_reply:
-        snapshot = await read_live_drafts(event_bus, agent)
-        assert snapshot is not None and all(block.kind != "reply" for block in snapshot.blocks)
-    else:
-        assert parse_utc_ms(format_utc_ms(t0)) <= reply[2] <= reply[3] <= clock.now()
+    snapshot = await read_live_drafts(event_bus, agent)
+    assert snapshot is not None and all(block.kind != "reply" for block in snapshot.blocks)
     for _, event in events:
         if isinstance(event, (lh.ToolResult, lh.TurnCompleted)):
             clock.set(clock.now() + timedelta(seconds=1))
             await observer.observe(event, session)
+    _ = await observer.flush_completed()
     assert db_conn.execute(
         "SELECT count(*) FROM agent_runtime_events WHERE agent_id=%s AND kind='tool_result'",
         (agent,),
     ).fetchone() == (1,)
     await observer.finish(force=True)
-
-
-async def _replay_before_terminal(
-    observer: ExternalDrafts,
-    events: list[tuple[datetime, lh.BridgeEvent]],
-    clock: _SteppableClock,
-    session: str,
-    record_path: Path,
-    harness: str,
-    *,
-    observe_reply: bool,
-) -> None:
-    for at, event in events:
-        if isinstance(event, (lh.ToolResult, lh.TurnCompleted)):
-            continue
-        if not observe_reply and isinstance(
-            event, (lh.AssistantText, lh.TextBlockCompleted, lh.TextDelta)
-        ):
-            continue
-        clock.set(at)
-        if observe_reply and event is events[-2][1]:
-            _fill_record(record_path, harness)
-        await observer.observe(event, session)
-    if not observe_reply:
-        _fill_record(record_path, harness)
-        _ = await observer.flush_completed()
 
 
 async def _assert_early_publication(

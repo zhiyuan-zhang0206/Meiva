@@ -197,7 +197,6 @@ class RecordStore:
             fresh = await _stage_facts(conn, prepared)
             pending = await reduce(conn, prepared, fresh)
             timeline = await self._append_timeline(conn, incarnation, prepared, timeline_batch)
-            await self._seal_usage(conn, prepared, seal_id)
             if timeline.pending is not None:
                 pending = tuple(ref for ref in pending if not TimelinePending.is_ref(ref))
                 pending = (*pending, *timeline.pending)
@@ -218,16 +217,29 @@ class RecordStore:
             settled(timeline.matched)
         if timeline.head is not None and self._publish_head is not None:
             await self._publish_head(incarnation.agent_id, timeline.head)
+        await self._settle_usage_after_commit(incarnation, prepared, seal_id)
         return True
+
+    async def _settle_usage_after_commit(
+        self, owner: RuntimeIncarnation, source: PreparedSource, seal_id: UUID
+    ) -> None:
+        if source.watermark.source_kind != RECORD or source.batch.stamp is None:
+            return
+        try:
+            async with async_write_transaction(self.pool) as conn:
+                await require_writer(conn, owner, source.binding.machine, self._guard)
+                await self._seal_usage(conn, source, seal_id)
+        except Exception as exc:
+            logger.warning(
+                "Usage settlement deferred for agent {} after the record committed: {}",
+                owner.agent_id,
+                type(exc).__name__,
+            )
 
     async def _seal_usage(
         self, conn: AsyncConnection, source: PreparedSource, seal_id: UUID
     ) -> None:
-        if (
-            source.watermark.source_kind != RECORD
-            or source.batch.stamp is None
-            or not await usage_schema(conn)
-        ):
+        if not await usage_schema(conn):
             return
         await stage_usage_witnesses(conn, source)
         effects = await seal_external_receipts(

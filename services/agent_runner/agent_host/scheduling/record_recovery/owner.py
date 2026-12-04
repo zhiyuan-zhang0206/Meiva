@@ -13,7 +13,10 @@ from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import StaleSourceError
 from services.agent_runner.agent_host.scheduling.record_recovery.model import PreparedSource
-from services.agent_runner.agent_host.scheduling.record_recovery.scanner import FrozenSources, RecordRecovery
+from services.agent_runner.agent_host.scheduling.record_recovery.scanner import (
+    FrozenSources,
+    RecordRecovery,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.store import Reducer
 
 
@@ -50,7 +53,9 @@ class OwnerRecordRecovery:
     ) -> bool:
         while True:
             try:
-                prepared = await self.scanner.prepare(incarnation, machine, epoch=epoch, frozen=frozen)
+                prepared = await self.scanner.prepare(
+                    incarnation, machine, epoch=epoch, frozen=frozen
+                )
             except (DatabaseError, PoolTimeout) as exc:
                 logger.warning(
                     "record writer could not load the source cursor: {}", type(exc).__name__

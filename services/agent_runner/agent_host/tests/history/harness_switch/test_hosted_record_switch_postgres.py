@@ -34,13 +34,14 @@ from base.db import Database
 from base.db.protocols import AsyncConnectionLike
 from base.db.tests.lost_ack import AsyncLostAckPool
 from base.events.live.bus import EventBus
-from base.lm.harness import TurnStarted
+from base.lm.harness import TextBlockCompleted, TextDelta, TurnStarted
 from base.lm.harness.antigravity.transcript.input_store import inputs_path
 from base.lm.harness.process import HarnessProcessExit, PsutilChildProbe
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.log.tests.log_records import LogRecords
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.lifecycle.shells import apply_lifecycle_command
+from services.agent_runner.agent_host.scheduling.record_recovery.store import StaleSourceError
 from services.agent_runner.agent_host.tests.history.harness_switch.switch_recovery_support import (
     MACHINE,
     SwitchEnv,
@@ -700,3 +701,96 @@ async def test_previous_turn_end_survives_two_transient_failures(
         assert db_conn.execute(
             "SELECT kind FROM agent_runtime_events WHERE agent_id=%s ORDER BY seq", (agent,)
         ).fetchall() == [("turn_opened",), ("turn_ended",), ("turn_opened",), ("turn_ended",)]
+
+
+async def test_reserve_failure_and_usage_failure_do_not_prevent_live_delivery(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
+    owner = await _admit(env, agent)
+    launches = env.recovery._launches
+    reserve = launches.reserve
+    launches.reserve = AsyncMock(side_effect=StaleSourceError("first reserve failed"))
+    try:
+        assert await env.recovery.before_turn(owner, _CLAUDE)
+    finally:
+        launches.reserve = reserve
+    assert db_conn.execute(
+        "SELECT count(*) FROM runtime_record_bindings WHERE agent_id=%s", (agent,)
+    ).fetchone() == (0,)
+    db_conn.commit()
+    session, turn, frames = _write_record_after_reserve_failure(env, agent)
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "INSERT INTO inbound_messages(agent_id,content,kind,source,status,claimed_at,payload) "
+            "VALUES(%s,'Recorded timeline request','chat','user','claimed',now(),%s)",
+            (agent, Jsonb({INPUT_KEY_FIELD: turn.keys[0]})),
+        )
+        _ = db_conn.execute("CREATE SEQUENCE usage_witness_failures")
+        _ = db_conn.execute(
+            """
+            CREATE FUNCTION fail_usage_witness() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF NEW.fact_key LIKE 'usage:%' THEN
+                    PERFORM nextval('usage_witness_failures');
+                    RAISE EXCEPTION 'usage unavailable';
+                END IF;
+                RETURN NEW;
+            END
+            $$
+            """
+        )
+        _ = db_conn.execute(
+            "CREATE TRIGGER fail_usage_witness BEFORE INSERT ON runtime_source_facts "
+            "FOR EACH ROW EXECUTE FUNCTION fail_usage_witness()"
+        )
+    try:
+        observer = ExternalDrafts(
+            aops_pool,
+            owner,
+            UserDeliveryMode.NAIVE,
+            lambda _: None,
+            None,
+            clock=system_clock(),
+            ingest=partial(env.recovery.persist_live, owner),
+        )
+        _ = await observer.observe(turn, session)
+        for frame in frames:
+            if frame["kind"] == "TextDelta":
+                _ = await observer.observe(TextDelta(**frame["event"]), session)
+            if frame["kind"] == "TextBlockCompleted" and frame["event"]["kind"] == "reply":
+                _ = await observer.observe(TextBlockCompleted(**frame["event"]), session)
+        _ = await observer.flush_completed()
+        await env.settle_publications(agent)
+        assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == [
+            (0, _recorded_reply(_CLAUDE)),
+        ]
+        assert db_conn.execute("SELECT is_called FROM usage_witness_failures").fetchone() == (True,)
+    finally:
+        db_conn.rollback()
+        with db_conn.transaction():
+            _ = db_conn.execute("DROP TRIGGER fail_usage_witness ON runtime_source_facts")
+            _ = db_conn.execute("DROP FUNCTION fail_usage_witness()")
+            _ = db_conn.execute("DROP SEQUENCE usage_witness_failures")
+
+
+def _write_record_after_reserve_failure(env: SwitchEnv, agent: int):
+    source = _RECORDINGS / _CLAUDE.value
+    frames = [loads(line) for line in (source / "bridge.jsonl").read_text().splitlines()]
+    turn = TurnStarted(**frames[0]["event"])
+    session = frames[-1]["event"]["session_id"]
+    record = claude_path(env.home, env.workspace, session)
+    record.parent.mkdir(parents=True)
+    stamp = datetime.now(UTC).isoformat()
+    env.registry.save(
+        SessionRecord(
+            agent, session, str(env.workspace), "test-model", stamp, stamp, _CLAUDE.value, 1
+        )
+    )
+    _ = record.write_bytes((source / "record.jsonl").read_bytes())
+    return session, turn, frames
