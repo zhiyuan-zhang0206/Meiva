@@ -357,7 +357,7 @@ class ExternalDrafts:
             return
         if turn.bridge_id != event.turn_id:
             return
-        if isinstance(event, (ReasoningText, AssistantText)) and event.already_streamed:
+        if isinstance(event, ReasoningText) and event.already_streamed:
             return
         kind: TimelineDraftKind = (
             event.kind
@@ -365,14 +365,34 @@ class ExternalDrafts:
             else ("reasoning" if isinstance(event, ReasoningText) else "reply")
         )
         if event.block is None:
-            self._complete_unkeyed(event, tracker, kind=kind, now=now)
+            if not isinstance(event, AssistantText) or not event.already_streamed:
+                self._complete_unkeyed(event, tracker, kind=kind, now=now)
             return
         block_id = str(timeline_id(turn.origin, event.block))
+        self._complete_keyed(event, tracker, block_id, kind=kind, now=now)
+
+    def _complete_keyed(
+        self,
+        event: ReasoningText | AssistantText | TextBlockCompleted,
+        tracker: LiveBlockTracker,
+        block_id: str,
+        *,
+        kind: TimelineDraftKind,
+        now: datetime,
+    ) -> None:
         if tracker.has_block(block_id, kind):
             _ = tracker.mark_done(block_id, kind, now=now, enqueue=self._enqueue)
-        elif isinstance(event, (ReasoningText, AssistantText)) and event.text:
+        elif (
+            isinstance(event, (ReasoningText, AssistantText))
+            and event.text
+            and not event.already_streamed
+        ):
             _ = tracker.emit(
                 block_id, kind, event.text, replace=True, done=True, now=now, enqueue=self._enqueue
+            )
+        if kind == "reply":
+            tracker.confirm_reply(
+                block_id, event.text if isinstance(event, AssistantText) else None
             )
 
     def _complete_unkeyed(

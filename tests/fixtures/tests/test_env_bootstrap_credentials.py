@@ -54,6 +54,19 @@ def test_no_ambient_credential_value_survives_the_bootstrap() -> None:
     )
 
 
+def test_the_developer_timezone_does_not_survive_the_bootstrap() -> None:
+    name = "MEIVA_TIMEZONE"
+    result = run_bounded(
+        [sys.executable, str(_PROBE), name],
+        env={**os.environ, name: "America/Los_Angeles"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout)["outcome"] == {name: "absent"}
+
+
 # meiva:note
 # The delivered-login marker is not a credential and has its own reason to go (see the
 # `GENERATION_ENV` note in the bootstrap): a launcher's marker makes the delivery pass under

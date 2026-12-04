@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
-from base.agents.runtime_events.pending_publication import PendingPublication
 from base.agents.runtime_events.timing import BlockIdentity
 from base.lm.harness.session.transcript.record_file import FileRow
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
@@ -143,4 +142,3 @@ class TimelineSeal:
     pending: tuple[str, ...] | None = None
     file_derived: tuple[tuple[str, int], ...] = ()
     untimed_rows: int = 0
-    ambiguous_publications: tuple[PendingPublication, ...] = ()

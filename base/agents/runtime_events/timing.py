@@ -4,6 +4,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from hashlib import sha256
 
 from base.api_contracts.runtime_event import truncate_utc_ms
 from base.log import logger
@@ -41,6 +42,11 @@ class BlockIdentity:
 class BlockObservation:
     started_at: datetime
     ended_at: datetime | None
+    reply_digest: str | None = None
+
+
+def reply_text_digest(text: str) -> str:
+    return sha256(text.encode("utf-8")).hexdigest()
 
 
 @dataclass(slots=True)
@@ -135,7 +141,7 @@ class ObservationLedger:
         return self._blocks.get(identity)
 
     def match_reply(
-        self, agent_id: int, block_id: str, turn_id: str | None = None
+        self, agent_id: int, block_id: str, turn_id: str | None, digest: str
     ) -> tuple[BlockIdentity, BlockObservation] | None:
         if turn_id is not None:
             identity = BlockIdentity(turn_id, "reply", block_id)
@@ -144,6 +150,7 @@ class ObservationLedger:
                 coverage is not None
                 and coverage.agent_id == agent_id
                 and (reading := self.get(identity)) is not None
+                and reading.reply_digest == digest
             ):
                 return identity, reading
         matches = [
@@ -151,6 +158,7 @@ class ObservationLedger:
             for identity, reading in self._blocks.items()
             if identity.kind == "reply"
             and identity.block_id == block_id
+            and reading.reply_digest == digest
             and (coverage := self._turns.get(identity.turn_id)) is not None
             and coverage.agent_id == agent_id
         ]

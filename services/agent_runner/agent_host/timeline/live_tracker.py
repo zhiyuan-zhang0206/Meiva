@@ -15,6 +15,7 @@ from base.agents.runtime_events.timing import (
     BlockObservation,
     ObservationLedger,
     TurnTiming,
+    reply_text_digest,
 )
 from base.api_contracts.runtime_event import (
     ActiveDraftBlock,
@@ -50,6 +51,7 @@ class DraftState:
     ended_at: datetime | None = None
     seq: int = 0
     text: str = ""
+    confirmed_reply_text: str | None = None
     done: bool = False
     source: str | None = None
     inbound_id: int | None = None
@@ -180,7 +182,19 @@ class LiveBlockTracker:
             self._clear_streaming_refs(kind, block_id)
         return True
 
-    def _observe(self, state: DraftState, *, initial: bool) -> None:
+    def confirm_reply(self, block_id: str, text: str | None) -> None:
+        state = self._blocks.get((block_id, "reply"))
+        if state is None or state.ended_at is None:
+            return
+        completed_text = state.text if text is None else text
+        if state.confirmed_reply_text == completed_text:
+            return
+        state.confirmed_reply_text = completed_text
+        self._observe(state, initial=False, reply_digest=reply_text_digest(completed_text))
+
+    def _observe(
+        self, state: DraftState, *, initial: bool, reply_digest: str | None = None
+    ) -> None:
         if self._observations is None:
             return
         if state.block_id is None or state.block_id.startswith("live_"):
@@ -189,7 +203,7 @@ class LiveBlockTracker:
             return
         evicted = self._observations.observe(
             BlockIdentity(self.turn_id, state.kind, state.block_id),
-            BlockObservation(state.started_at, state.ended_at),
+            BlockObservation(state.started_at, state.ended_at, reply_digest),
             initial=initial,
         )
         if evicted is not None:
