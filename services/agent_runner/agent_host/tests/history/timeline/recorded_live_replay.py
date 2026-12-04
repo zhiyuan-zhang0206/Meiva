@@ -1,8 +1,13 @@
+import json
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Protocol
 
+from pydantic import TypeAdapter
+
 import base.lm.harness as lh
+from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts
 
 
@@ -54,3 +59,45 @@ async def _replay_late_frames(
             clock.set(clock.now() + timedelta(milliseconds=50))
             if await observer.observe(event, session):
                 _ = await observer.flush_completed()
+
+
+class SteppableClock:
+    def __init__(self, initial: datetime) -> None:
+        self._now = initial
+
+    def set(self, at: datetime) -> None:
+        self._now = at
+
+    def now(self) -> datetime:
+        return self._now
+
+    def clock(self) -> Clock:
+        return Clock(ClockConfig("UTC", None, False), timers=SYSTEM_TIMERS, now=self.now)
+
+
+RECORDINGS = Path(__file__).resolve().parents[6] / "tests/fixtures/runtime_timeline/recorded"
+RECORDED_HARNESSES = ("antigravity", "claude_code", "codex")
+_BRIDGE_TYPES = {
+    event.__name__: TypeAdapter(event)
+    for event in (
+        lh.TurnStarted,
+        lh.InputInContext,
+        lh.ReasoningDelta,
+        lh.ReasoningText,
+        lh.TextDelta,
+        lh.TextBlockCompleted,
+        lh.AssistantText,
+        lh.ToolUse,
+        lh.ToolResult,
+        lh.TurnCompleted,
+    )
+}
+
+
+def read_recording(harness: str) -> list[tuple[datetime, lh.BridgeEvent]]:
+    events: list[tuple[datetime, lh.BridgeEvent]] = []
+    for line in (RECORDINGS / harness / "bridge.jsonl").read_text().splitlines():
+        frame = json.loads(line)
+        event = _BRIDGE_TYPES[frame["kind"]].validate_python(frame["event"])
+        events.append((datetime.fromisoformat(frame["observed_at"]), event))
+    return events

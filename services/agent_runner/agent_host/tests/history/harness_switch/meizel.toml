@@ -2,6 +2,7 @@ exports = []
 
 [uses]
 "test_hosted_record_switch_postgres.py" = ["switch_recovery_support.py"]
+"test_hosted_record_usage_postgres.py" = ["switch_recovery_support.py", "test_hosted_record_switch_postgres.py"]
 "test_harness_switch_timeline_recovery_postgres.py" = ["switch_recovery_support.py"]
 "test_record_recovery_edge_cases_postgres.py" = ["switch_recovery_support.py"]
 "test_record_recovery_invariants_postgres.py" = ["switch_recovery_support.py"]

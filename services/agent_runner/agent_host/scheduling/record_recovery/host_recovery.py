@@ -249,6 +249,11 @@ class HostRecordRecovery:
         for step_name, run in steps:
             if not await self._run_step(agent_id, step_name, run):
                 return
+        _ = await self._run_step(
+            agent_id,
+            "usage",
+            lambda: self._recovery.scanner.store.retry_usage(incarnation, self._machine),
+        )
 
     async def _run_step(
         self,

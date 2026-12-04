@@ -60,6 +60,9 @@ from services.agent_runner.agent_host.scheduling.record_recovery.store import (
     HandoffVerifier,
     RecordStore,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.usage_records import (
+    pending_usage_agents,
+)
 
 _DEFERRAL_SUMMARY_SECONDS = 3600.0
 _MAX_TRACKED_DEFERRALS = 4096
@@ -140,13 +143,13 @@ class RecordRecovery:
 
     async def wake_ids(self, machine: str) -> list[int]:
         bindings = await due_bindings(self.store.pool, machine, self._limit, self._interval_s)
-        if not bindings:
-            return []
         async with self.store.pool.connection() as conn:
+            pending = await pending_usage_agents(conn, machine, self._limit)
             sources = await sources_for(conn, [binding.binding_id for binding in bindings])
             usage = await unsealed_bindings(conn, [binding.binding_id for binding in bindings])
         grouped = _group_sources(sources)
-        return await asyncio.to_thread(_changed_agents, bindings, grouped, usage)
+        changed = await asyncio.to_thread(_changed_agents, bindings, grouped, usage)
+        return list(dict.fromkeys((*pending, *changed)))
 
     async def prepare(
         self,

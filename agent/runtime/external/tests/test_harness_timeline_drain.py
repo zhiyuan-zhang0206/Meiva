@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Sequence
 from dataclasses import replace
@@ -34,6 +35,35 @@ def _append_jsonl(path: Path, rows: Sequence[dict[str, object]]) -> None:
     with path.open("a", encoding="utf-8") as handle:
         for row in rows:
             _ = handle.write(json.dumps(row) + "\n")
+
+
+async def test_finish_bounds_one_stalled_host_record_flush(
+    db_conn: psycopg.Connection,
+    harness_runtime: RuntimeFixture,
+) -> None:
+    agent_id = agent_row(db_conn)
+    ctx = harness_runtime(FakeEngine(), agent_id=agent_id)
+    publisher = ctx.event_publisher
+    assert publisher is not None
+    cancelled = asyncio.Event()
+
+    async def stalled_flush() -> bool:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+        return False
+
+    sink = ReadTimelineSink(
+        replace(ctx, flush_external_timeline=stalled_flush),
+        agent_id,
+        publisher,
+        non_human_wake=False,
+        session_id=lambda: None,
+    )
+    async with asyncio.timeout(3):
+        await sink.finish()
+    assert cancelled.is_set()
 
 
 @pytest.mark.parametrize("interrupted", [False, True])

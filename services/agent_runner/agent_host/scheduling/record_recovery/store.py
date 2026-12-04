@@ -6,7 +6,7 @@ from uuid import UUID
 
 from psycopg import AsyncConnection, sql
 
-from base.agents.runtime_events.model import SealBatch
+from base.agents.runtime_events.model import MAX_SEAL_EFFECTS, SealBatch
 from base.agents.runtime_events.store import append_usage_effects
 from base.agents.runtime_events.timing import BlockIdentity, ObservationLedger
 from base.agents.runtime_events.usage import seal_external_receipts, usage_schema
@@ -46,7 +46,12 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     TimelineSeal,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.usage_records import (
+    PendingRecordUsage,
+    claim_usage,
+    enqueue_usage,
+    pending_usage,
     stage_usage_witnesses,
+    usage_work,
 )
 
 type HandoffVerifier = Callable[
@@ -63,6 +68,7 @@ type ProduceTimeline = Callable[
     [AsyncConnection, RuntimeIncarnation, PreparedSource], Awaitable[TimelineSeal]
 ]
 type PublishHead = Callable[[int, int], Awaitable[None]]
+_USAGE_RETRY_BATCH = 32
 
 
 class RecordStore:
@@ -180,27 +186,16 @@ class RecordStore:
     ) -> bool:
         binding = prepared.binding
         _ = incarnation.require_agent(binding.agent_id)
-        async with async_write_transaction(self.pool) as conn:
-            if not await available(conn):
-                return False
-            await require_writer(conn, incarnation, binding.machine, self._guard)
-            check = prepared.batch.checkpoint
-            if check is not None and not check.complete:
-                await _require_current(conn, prepared)
-                await _persist_prefix_check(conn, prepared)
-                return False
-            digest = _timeline_digest(prepared, timeline_batch)
-            if await _already_sealed(conn, prepared, seal_id, digest):
-                return False
-            await _require_current(conn, prepared)
-            ledger_pending = await reconcile_ledger(conn, prepared)
-            fresh = await _stage_facts(conn, prepared)
-            pending = await reduce(conn, prepared, fresh)
-            timeline = await self._append_timeline(conn, incarnation, prepared, timeline_batch)
-            if timeline.pending is not None:
-                pending = tuple(ref for ref in pending if not TimelinePending.is_ref(ref))
-                pending = (*pending, *timeline.pending)
-            await _advance(conn, prepared, seal_id, digest, (*ledger_pending, *pending))
+        usage = (
+            pending_usage(prepared, seal_id)
+            if prepared.watermark.source_kind == RECORD and prepared.batch.stamp is not None
+            else None
+        )
+        timeline = await self._commit_record(
+            incarnation, prepared, seal_id, reduce, timeline_batch, usage
+        )
+        if timeline is None:
+            return False
         if self._observations is not None:
             self._observations.note_file_timings(dict(timeline.file_derived))
             self._observations.acknowledge(timeline.matched)
@@ -217,18 +212,60 @@ class RecordStore:
             settled(timeline.matched)
         if timeline.head is not None and self._publish_head is not None:
             await self._publish_head(incarnation.agent_id, timeline.head)
-        await self._settle_usage_after_commit(incarnation, prepared, seal_id)
+        if usage is not None:
+            await self._settle_usage_after_commit(incarnation, binding.machine, usage)
         return True
 
+    async def _commit_record(
+        self,
+        incarnation: RuntimeIncarnation,
+        prepared: PreparedSource,
+        seal_id: UUID,
+        reduce: Reducer,
+        timeline_batch: SealBatch | None,
+        usage: PendingRecordUsage | None,
+    ) -> TimelineSeal | None:
+        binding = prepared.binding
+        async with async_write_transaction(self.pool) as conn:
+            if not await available(conn):
+                return None
+            await require_writer(conn, incarnation, binding.machine, self._guard)
+            check = prepared.batch.checkpoint
+            if check is not None and not check.complete:
+                await _require_current(conn, prepared)
+                await _persist_prefix_check(conn, prepared)
+                return None
+            digest = _timeline_digest(prepared, timeline_batch)
+            if await _already_sealed(conn, prepared, seal_id, digest):
+                return None
+            await _require_current(conn, prepared)
+            ledger_pending = await reconcile_ledger(conn, prepared)
+            fresh = await _stage_facts(conn, prepared)
+            pending = await reduce(conn, prepared, fresh)
+            timeline = await self._append_timeline(conn, incarnation, prepared, timeline_batch)
+            if timeline.pending is not None:
+                pending = tuple(ref for ref in pending if not TimelinePending.is_ref(ref))
+                pending = (*pending, *timeline.pending)
+            await _advance(conn, prepared, seal_id, digest, (*ledger_pending, *pending))
+            if usage is not None:
+                await enqueue_usage(conn, usage)
+        return timeline
+
+    async def retry_usage(self, owner: RuntimeIncarnation, machine: str) -> None:
+        async with self.pool.connection() as conn:
+            work = await usage_work(conn, owner.agent_id, machine, _USAGE_RETRY_BATCH)
+        for item in work:
+            await self._settle_usage_after_commit(owner, machine, item)
+
     async def _settle_usage_after_commit(
-        self, owner: RuntimeIncarnation, source: PreparedSource, seal_id: UUID
+        self, owner: RuntimeIncarnation, machine: str, work: PendingRecordUsage
     ) -> None:
-        if source.watermark.source_kind != RECORD or source.batch.stamp is None:
-            return
         try:
             async with async_write_transaction(self.pool) as conn:
-                await require_writer(conn, owner, source.binding.machine, self._guard)
-                await self._seal_usage(conn, source, seal_id)
+                if await usage_schema(conn) and await claim_usage(
+                    conn, owner.agent_id, machine, work
+                ):
+                    await self._seal_usage(conn, owner.agent_id, work)
         except Exception as exc:
             logger.warning(
                 "Usage settlement deferred for agent {} after the record committed: {}",
@@ -237,15 +274,15 @@ class RecordStore:
             )
 
     async def _seal_usage(
-        self, conn: AsyncConnection, source: PreparedSource, seal_id: UUID
+        self, conn: AsyncConnection, agent: int, work: PendingRecordUsage
     ) -> None:
-        if not await usage_schema(conn):
-            return
-        await stage_usage_witnesses(conn, source)
+        await stage_usage_witnesses(conn, work)
         effects = await seal_external_receipts(
-            conn, source.binding.binding_id, seal_id, source.batch.cut.position
+            conn, work.binding_id, work.seal_id, work.cut_position
         )
-        await append_usage_effects(conn, source.binding.agent_id, effects)
+        await append_usage_effects(conn, agent, effects)
+        if len(effects) == MAX_SEAL_EFFECTS:
+            await enqueue_usage(conn, work)
 
     async def _append_timeline(
         self,
