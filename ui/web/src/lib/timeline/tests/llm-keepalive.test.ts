@@ -8,10 +8,10 @@ const beat = { role: "llm_keepalive", agent_id: 1, msg_idx: 5, content: "" } as 
 const waiting = () => applySystemEvent([], beat, 1000);
 
 describe("model waiting keepalives", () => {
-  it("creates a visible empty clock for a mid-request join, without appending or resetting it", () => {
+  it("creates a visible waiting placeholder for a mid-request join, without duplicating on repeat keepalives", () => {
     const first = waiting();
     expect(first).toHaveLength(1);
-    expect(first[0]).toMatchObject({ item_id: "5.0", payload: "", llmWaiting: true, reasoningStartedAt: 1000 });
+    expect(first[0]).toMatchObject({ item_id: "5.0", payload: "", llmWaiting: true });
     expect(applySystemEvent(first, beat, 5000)).toBe(first);
     expect(first[0].reasoning_ms).toBeUndefined();
     expect(first[0].reasoning_tokens).toBeUndefined();
@@ -46,7 +46,7 @@ describe("model waiting keepalives", () => {
     useTimelineStore.getState().switchThread(1, null, false);
     useTimelineStore.getState().processSseEvent(beat, 1000);
     expect(useTimelineStore.getState().items.some((item) => item.llmWaiting)).toBe(true);
-    useTimelineStore.getState().settleTurn(2000);
+    useTimelineStore.getState().settleTurn();
     expect(useTimelineStore.getState().items).toEqual([]);
   });
 
@@ -57,26 +57,5 @@ describe("model waiting keepalives", () => {
     expect(mergeSnapshotWithStreaming(items, [], 6)).toEqual([]);
     const real: BackendTimelineItem = { ...items[0], llmWaiting: undefined, kind: "agent_code", payload: "print(3)", partial: false };
     expect(mergeSnapshotWithStreaming(items, [real], 6)).toEqual([real]);
-  });
-
-  it("preserves the waiting clock anchor across repeat keepalives, reasoning_start, and chat_start", () => {
-    useTimelineStore.getState().switchThread(1, null, false);
-    useTimelineStore.getState().processSseEvent(beat, 1000);
-    expect(useTimelineStore.getState().liveAnchorAt).toBe(1000);
-
-    useTimelineStore.getState().processSseEvent(beat, 1500);
-    expect(useTimelineStore.getState().liveAnchorAt).toBe(1000);
-
-    useTimelineStore.getState().processSseEvent(
-      { role: "chat_start", agent_id: 1, item_id: "5.0", non_human_wake: false, explicit_visibility: true, delivery_mode: "prefix" },
-      4000,
-    );
-    expect(useTimelineStore.getState().liveAnchorAt).toBe(1000);
-
-    useTimelineStore.getState().processSseEvent(
-      { role: "chat_delta", agent_id: 1, item_id: "5.0", content: "MEIVA_HIDE_FROM_USER\nnote", non_human_wake: false, explicit_visibility: true, delivery_mode: "prefix" },
-      4040,
-    );
-    expect(useTimelineStore.getState().liveAnchorAt).toBe(1000);
   });
 });

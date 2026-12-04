@@ -1,78 +1,47 @@
-// Live "Thinking for Xs" clock behind the thinking toggle chip. A thinking
-// item is still streaming (this returns true) when it carries a frontend start
-// stamp (reasoningStartedAt — set only by the SSE stream handlers, never
-// present on snapshot-committed items) and no committed backend duration yet.
-// The clock stops the moment a later block starts or the turn ends:
-// freezeReasoningClocks drops reasoningStartedAt and stamps the block's elapsed
-// into reasoningElapsedMs, so the chip shows a frozen "Thought for Xs" until
-// the snapshot commits the authoritative reasoning_ms (which replaces the whole
-// item, dropping both frontend stamps). Each reasoning block times itself —
-// model-agnostic, no assumption that thinking precedes all text.
-//
-// Deliberately NOT gated on `partial`: that flag marks only the
-// delta-before-start bootstrap and interrupted paths, so a normally streamed
-// item never has it — requiring it would keep the clock from ever ticking on
-// the common path.
+// Pure server-timestamp clock helpers and the shared 100ms ticker for live
+// timeline items and work-block headers. All timestamps come from the server
+// (`started_at` / `ended_at` in RFC 3339 UTC); "now" is the local wall clock
+// shifted once by the offset computed from `TimelinePage.server_now`.
 
 import { createContext, useContext, useEffect, useState } from "react";
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { useWallNow } from "@/lib/transport/transport-context";
 
-export function itemLiveStartedAt(item: BackendTimelineItem): number | undefined {
-  if (item.kind === "agent_reasoning") {
-    return item.reasoningStartedAt;
-  }
-  if (item.kind === "agent_code") {
-    if (item.codeStartedAt != null) return item.codeStartedAt;
-    if (item.activity_pending === true && item.created_at != null) {
-      const parsed = Date.parse(item.created_at);
-      if (!Number.isNaN(parsed)) return parsed;
-    }
-    return undefined;
-  }
-  if (item.kind === "code_output") {
-    return item.execStartedAt;
-  }
-  return undefined;
+export function parseServerTimestampMs(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+
+export function itemStartedAtMs(item: BackendTimelineItem): number | null {
+  return parseServerTimestampMs(item.started_at);
+}
+
+function itemEndedAtMs(item: BackendTimelineItem): number | null {
+  return parseServerTimestampMs(item.ended_at);
+}
+
+export function itemDurationMs(item: BackendTimelineItem): number | null {
+  const start = itemStartedAtMs(item);
+  const end = itemEndedAtMs(item);
+  return start === null || end === null ? null : Math.max(0, end - start);
+}
+
+function isLiveTimedItem(item: BackendTimelineItem): boolean {
+  return Boolean(item.partial) && !item.interrupted && itemStartedAtMs(item) !== null;
 }
 
 export function isLiveReasoning(item: BackendTimelineItem): boolean {
-  return (
-    item.kind === "agent_reasoning" &&
-    itemLiveStartedAt(item) != null &&
-    item.reasoning_ms == null &&
-    // An interrupted stream never gets its reasoning_ms commit — without
-    // this the clock would tick forever on the dead item.
-    !item.interrupted
-  );
+  return item.kind === "agent_reasoning" && isLiveTimedItem(item);
 }
 
-/** True while an agent_code item is still being streamed — the frontend
- *  stamp `codeStartedAt` is set by code_start, and no committed duration
- *  exists yet. The code toggle chip uses this to show a live "writing code
- *  for Xs" clock. The stamp is cleared when exec_start fires (code →
- *  execution transition) or on turn end; the committed-duration guard keeps a
- *  block whose clearing event was missed from ticking once its
- *  code_elapsed_ms lands, mirroring the reasoning / execution predicates. */
 export function isLiveCode(item: BackendTimelineItem): boolean {
-  return (
-    item.kind === "agent_code" &&
-    itemLiveStartedAt(item) != null &&
-    item.code_elapsed_ms == null &&
-    !item.interrupted
-  );
+  return item.kind === "agent_code" && isLiveTimedItem(item);
 }
 
 export function isLiveExecution(item: BackendTimelineItem): boolean {
-  return (
-    item.kind === "code_output" &&
-    itemLiveStartedAt(item) != null &&
-    item.exec_ms == null &&
-    // An interrupted stream never gets its exec_ms commit — without
-    // this the clock would tick forever on the dead item.
-    !item.interrupted
-  );
+  return item.kind === "code_output" && isLiveTimedItem(item);
 }
 
 const LIVE_CLOCK_INTERVAL_MS = 100;
@@ -129,17 +98,23 @@ export function liveClockSubscriberCount(): number {
 // (no provider) leaves gating to the caller's own `active` flag.
 export const LiveClockGate = createContext(true);
 
+// Offset (in ms) added to the browser's wall clock to project into server time:
+// computed once from `Date.parse(page.server_now) - localWallNow`.
+export const ServerClockOffset = createContext(0);
+
 // Re-render on the shared ticker while `active` (and the agent is busy), so a
-// "Thinking for Xs" clock ticks; idle (committed / non-reasoning) callers pass
-// false and never subscribe.
+// live clock ticks in server time (`wallNow() + serverClockOffset`); idle
+// callers pass false and never subscribe.
 export function useNow(active: boolean): number {
   const gate = useContext(LiveClockGate);
+  const offsetMs = useContext(ServerClockOffset);
   const wallNow = useWallNow();
   const ticking = active && gate;
-  const [now, setNow] = useState(() => wallNow());
+  const [localNow, setLocalNow] = useState(() => wallNow());
   useEffect(() => {
     if (!ticking) return;
-    return subscribeTick(wallNow, setNow);
+    return subscribeTick(wallNow, setLocalNow);
   }, [ticking, wallNow]);
-  return ticking ? Math.max(now, wallNow()) : now;
+  const currentLocal = ticking ? Math.max(localNow, wallNow()) : localNow;
+  return currentLocal + offsetMs;
 }

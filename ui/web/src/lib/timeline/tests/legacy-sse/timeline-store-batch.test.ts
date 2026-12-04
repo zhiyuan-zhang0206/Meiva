@@ -352,35 +352,32 @@ describe("retained compact reading windows", () => {
   });
 });
 
-describe("live clock freezing and settleTurn", () => {
-  it("freezes execStartedAt into execElapsedMs on exec_output", () => {
+describe("pending flags and settleTurn", () => {
+  it("clears execPending and turnActive on exec_output", () => {
     const store = useTimelineStore.getState();
     store.switchThread(42, [], false);
     store.processSseEvent({ role: "exec_start", agent_id: 42, item_id: "2.0" });
-    expect(useTimelineStore.getState().items[0].execStartedAt).toEqual(expect.any(Number));
+    expect(useTimelineStore.getState().items[0].execPending).toBe(true);
     store.processSseEvent({ role: "exec_output", agent_id: 42, item_id: "2.0", content: "ok" });
     const out = useTimelineStore.getState().items[0];
-    expect(out.execStartedAt).toBeUndefined();
-    expect(out.execElapsedMs).toEqual(expect.any(Number));
+    expect(out.execPending).toBeUndefined();
     expect(useTimelineStore.getState().turnActive).toBe(false);
   });
 
-  it("keeps an earlier concurrent execStartedAt live when a second tool starts and finishes", () => {
+  it("keeps an earlier concurrent execPending live when a second tool starts and finishes", () => {
     const store = useTimelineStore.getState();
     store.switchThread(42, [], false);
     store.processSseEvent({ role: "exec_start", agent_id: 42, item_id: "7.0" });
-    const anchor = useTimelineStore.getState().items[0].execStartedAt;
-    expect(anchor).toEqual(expect.any(Number));
     store.processSseEvent({ role: "code_start", agent_id: 42, item_id: "8.0" });
     store.processSseEvent({ role: "exec_start", agent_id: 42, item_id: "9.0" });
     store.processSseEvent({ role: "exec_output", agent_id: 42, item_id: "9.0", content: "fast" });
     const state = useTimelineStore.getState();
     const firstExec = state.items.find((it) => it.item_id === "7.0");
-    expect(firstExec?.execStartedAt).toBe(anchor);
+    expect(firstExec?.execPending).toBe(true);
     expect(state.turnActive).toBe(true);
   });
 
-  it("settleTurn freezes live clocks, drops empty exec placeholders, and clears turnActive", () => {
+  it("settleTurn drops empty exec placeholders and clears turnActive", () => {
     const store = useTimelineStore.getState();
     store.switchThread(42, [], false);
     store.processSseEvent({ role: "code_start", agent_id: 42, item_id: "1.0" });
@@ -393,7 +390,5 @@ describe("live clock freezing and settleTurn", () => {
     expect(settled.streamingCode).toBe(false);
     expect(settled.streamingIds.size).toBe(0);
     expect(settled.items.map((it) => it.item_id)).toEqual(["1.0"]);
-    expect(settled.items[0].codeStartedAt).toBeUndefined();
-    expect(settled.items[0].codeElapsedMs).toEqual(expect.any(Number));
   });
 });

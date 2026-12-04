@@ -17,7 +17,8 @@ describe("Settled vs live expansion behavior", () => {
             item_id: "2.0",
             kind: "agent_reasoning",
             payload: "hidden thought",
-            reasoning_ms: 8200,
+            started_at: "2026-05-15T12:00:00.000Z",
+            ended_at: "2026-05-15T12:00:08.200Z",
             reasoning_tokens: 1234,
           }),
         ]}

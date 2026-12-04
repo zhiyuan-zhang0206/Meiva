@@ -24,6 +24,9 @@ import {
   useRuntimeTimelinePrewarm,
 } from "../../use-runtime-timeline";
 
+const POOL_T0 = "2026-12-04T05:00:00.000Z";
+const POOL_T0_MS = Date.parse(POOL_T0);
+
 function makeV2Page(
   agentId: number,
   seq: string,
@@ -58,8 +61,8 @@ function makeV2Page(
         turn_id: null,
         block_id: null,
         provenance: "native",
-        started_at: "2026-12-02T00:00:00.000Z",
-        ended_at: "2026-12-02T00:00:01.000Z",
+        started_at: POOL_T0,
+        ended_at: POOL_T0,
         body_state: "available",
         body: { type: "reply", text, user_facing: true },
       },
@@ -173,7 +176,7 @@ describe("RuntimeTimelinePool", () => {
       delta_seq: "1",
       op: "append",
       text: "Streaming in background...",
-      started_at: "2026-12-02T00:00:02.000Z",
+      started_at: POOL_T0,
       ended_at: null,
     };
     pool.handleTimelineSignal(draft);
@@ -477,6 +480,170 @@ describe("RuntimeTimelinePool", () => {
     expect(pool.getView(1).items[2]?.payload).toBe("Recovered reply");
 
     unselect();
+    pool.dispose();
+  });
+
+  it("refetches the agent page immediately on a delta_seq gap without blanking draft text (spec section 7)", async () => {
+    const requests: { agentId: number; selector: unknown }[] = [];
+    const refetchGate = deferred<RuntimeTimelineResponse>();
+    const api = {
+      getRuntimeTimeline: vi.fn((agentId: number, selector?: SelectorArg) => {
+        requests.push({ agentId, selector });
+        if (afterSeqOf(selector) === "10") return refetchGate.promise;
+        return Promise.resolve(
+          makeV2Page(agentId, "10", "Initial reply", {
+            active_turn_id: "turn-1",
+            active_turn_started_at: POOL_T0,
+          }),
+        );
+      }),
+    };
+
+    const pool = new RuntimeTimelinePool(api, () => POOL_T0_MS + 5_000);
+    pool.handleConnectionEvent({ type: "open" });
+    const unselect = pool.select(1, { isVisible: true });
+    await waitFor(() => expect(pool.getView(1).ready).toBe(true));
+    requests.length = 0;
+
+    pool.handleTimelineSignal({
+      role: "timeline_draft",
+      agent_id: 1,
+      epoch: 0,
+      context_id: "ctx-1",
+      turn_id: "turn-1",
+      block_id: "blk-gap",
+      kind: "reasoning",
+      delta_seq: "1",
+      op: "append",
+      text: "part-1 ",
+      started_at: POOL_T0,
+      ended_at: null,
+    });
+    expect(pool.getView(1).items.at(-1)?.payload).toBe("part-1 ");
+
+    pool.handleTimelineSignal({
+      role: "timeline_draft",
+      agent_id: 1,
+      epoch: 0,
+      context_id: "ctx-1",
+      turn_id: "turn-1",
+      block_id: "blk-gap",
+      kind: "reasoning",
+      delta_seq: "3",
+      op: "append",
+      text: "part-3 ",
+      started_at: POOL_T0,
+      ended_at: null,
+    });
+    expect(pool.getView(1).items.at(-1)?.payload).toBe("part-1 ");
+    expect(requests).toEqual([{ agentId: 1, selector: { after_seq: "10" } }]);
+
+    refetchGate.resolve(
+      makeV2Page(1, "10", "Initial reply", {
+        active_turn_id: "turn-1",
+        active_turn_started_at: POOL_T0,
+        active_drafts: [
+          {
+            turn_id: "turn-1",
+            block_id: "blk-gap",
+            kind: "reasoning",
+            delta_seq: "3",
+            text: "part-1 part-2 part-3 ",
+            started_at: POOL_T0,
+            ended_at: null,
+            done: false,
+          },
+        ],
+      }),
+    );
+    await waitFor(() => expect(pool.getView(1).items.at(-1)?.payload).toBe("part-1 part-2 part-3 "));
+
+    pool.handleTimelineSignal({
+      role: "timeline_draft",
+      agent_id: 1,
+      epoch: 0,
+      context_id: "ctx-1",
+      turn_id: "turn-1",
+      block_id: "blk-gap",
+      kind: "reasoning",
+      delta_seq: "4",
+      op: "append",
+      text: "part-4",
+      started_at: POOL_T0,
+      ended_at: null,
+    });
+    expect(pool.getView(1).items.at(-1)?.payload).toBe("part-1 part-2 part-3 part-4");
+    expect(pool.getView(1).items.at(-1)?.started_at).toBe(POOL_T0);
+
+    unselect();
+    pool.dispose();
+  });
+
+  it("computes serverClockOffsetMs once from server_now and preserves server draft timing across SSE reconnect and agent switch", async () => {
+    let localNow = POOL_T0_MS - 15_000;
+    const activePage = makeV2Page(1, "10", "Prompt reply", {
+      active_turn_id: "turn-1",
+      active_turn_started_at: POOL_T0,
+      server_now: new Date(POOL_T0_MS + 5_000).toISOString(),
+      active_drafts: [
+        {
+          turn_id: "turn-1",
+          block_id: "blk-1",
+          kind: "reasoning",
+          delta_seq: "1",
+          text: "working...",
+          started_at: POOL_T0,
+          ended_at: null,
+          done: false,
+        },
+      ],
+    });
+    const api = {
+      getRuntimeTimeline: vi.fn((agentId: number) =>
+        Promise.resolve(
+          agentId === 1
+            ? activePage
+            : makeV2Page(agentId, "5", "Other agent", {
+                server_now: new Date(POOL_T0_MS + 9_000).toISOString(),
+              }),
+        ),
+      ),
+    };
+
+    const pool = new RuntimeTimelinePool(api, () => localNow);
+    pool.setVisibleRoster([
+      { agent_id: 1, display_to_user: true, last_active_at: POOL_T0 },
+      { agent_id: 2, display_to_user: true, last_active_at: POOL_T0 },
+    ]);
+    pool.handleConnectionEvent({ type: "open" });
+
+    const un1 = pool.select(1, { isVisible: true });
+    await waitFor(() => expect(pool.getView(1).ready).toBe(true));
+    expect(pool.getView(1).serverClockOffsetMs).toBe(20_000);
+    expect(pool.getView(1).activeTurnStartedAt).toBe(POOL_T0);
+    expect(pool.getView(1).items.at(-1)?.started_at).toBe(POOL_T0);
+
+    localNow += 4_000;
+    un1();
+    const un2 = pool.select(2, { isVisible: true });
+    await waitFor(() => expect(pool.getView(2).ready).toBe(true));
+    expect(pool.getView(2).serverClockOffsetMs).toBe(20_000);
+    un2();
+    const back1 = pool.select(1, { isVisible: true });
+    expect(pool.getView(1).serverClockOffsetMs).toBe(20_000);
+    expect(pool.getView(1).items.at(-1)?.started_at).toBe(POOL_T0);
+
+    pool.handleConnectionEvent({ type: "reconnecting" });
+    expect(pool.getView(1).working).toBe(true);
+    expect(pool.getView(1).activeTurnStartedAt).toBe(POOL_T0);
+    expect(pool.getView(1).items.at(-1)?.payload).toBe("working...");
+    pool.handleConnectionEvent({ type: "open" });
+    expect(pool.getView(1).items.at(-1)?.payload).toBe("working...");
+    await waitFor(() => expect(pool.getView(1).items.at(-1)?.payload).toBe("working..."));
+    expect(pool.getView(1).items.at(-1)?.started_at).toBe(POOL_T0);
+    expect(pool.getView(1).serverClockOffsetMs).toBe(20_000);
+
+    back1();
     pool.dispose();
   });
 });

@@ -37,7 +37,8 @@ function reasoning(itemId: string, createdAt: string, reasoningMs: number): Back
     kind: "agent_reasoning",
     payload: "thinking",
     created_at: createdAt,
-    reasoning_ms: reasoningMs,
+    started_at: new Date(Date.parse(createdAt) - reasoningMs).toISOString(),
+    ended_at: createdAt,
   });
 }
 
@@ -47,7 +48,8 @@ function toolCall(itemId: string, createdAt: string): BackendTimelineItem {
     source: "Bash",
     payload: "ls",
     created_at: createdAt,
-    code_elapsed_ms: 50,
+    started_at: createdAt,
+    ended_at: createdAt,
   });
 }
 
@@ -78,7 +80,6 @@ beforeEach(() => {
     turnActive: false,
     turnRunning: false,
     arrivedInboundIds: [],
-    liveAnchorAt: 0,
     connectionState: "open",
     hasMoreOlder: false,
     loadingOlder: false,
@@ -196,9 +197,8 @@ describe("ephemeral _marker.* error anchoring across snapshots and subsequent tu
       "h14313000.0",
       "live.t4.msg:0",
     ]);
-    expect(activeTurn.summary.liveSegmentStartMs).toBe(turn3WorkStartMs);
-    expect(activeTurn.summary.priorActiveMs).toBe(0);
-    const liveClockMs = reportedAtMs - (activeTurn.summary.liveSegmentStartMs ?? 0);
+    expect(activeTurn.summary.startedAtMs).toBe(turn3WorkStartMs);
+    const liveClockMs = reportedAtMs - (activeTurn.summary.startedAtMs ?? 0);
     expect(liveClockMs).toBe(58_000);
 
     act(() => {

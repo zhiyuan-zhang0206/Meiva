@@ -225,17 +225,16 @@ describe("groupIntoTurns", () => {
     expect(formatTurnSummary(turn.summary)).toBe("1 turn · 2 system notes · 2 agent messages");
   });
 
-  it("summarizeTurn keeps the earliest item start when concurrent tools run", () => {
+  it("summarizeTurn records the first item's started_at and last item's ended_at across tools", () => {
     const items = [
-      { ...item("agent_code"), item_id: "6.0", created_at: "2026-11-21T10:00:00.010Z", code_elapsed_ms: 10 },
-      { ...item("code_output"), item_id: "7.0", payload: "", created_at: "2026-11-21T10:00:01.000Z", execStartedAt: Date.parse("2026-11-21T10:00:01.000Z") },
-      { ...item("agent_code"), item_id: "8.0", created_at: "2026-11-21T10:00:02.005Z", code_elapsed_ms: 5 },
-      { ...item("code_output"), item_id: "9.0", payload: "usage", created_at: "2026-11-21T10:00:03.000Z", exec_ms: 12 },
+      { ...item("agent_code"), item_id: "6.0", started_at: "2026-11-21T10:00:00.000Z", ended_at: "2026-11-21T10:00:00.010Z" },
+      { ...item("code_output"), item_id: "7.0", payload: "", started_at: "2026-11-21T10:00:01.000Z", ended_at: null },
+      { ...item("agent_code"), item_id: "8.0", started_at: "2026-11-21T10:00:02.000Z", ended_at: "2026-11-21T10:00:02.005Z" },
+      { ...item("code_output"), item_id: "9.0", payload: "usage", started_at: "2026-11-21T10:00:02.005Z", ended_at: "2026-11-21T10:00:03.000Z" },
     ];
     const summary = summarizeTurn(items);
-    expect(summary.settledActiveMs).toBe(3_000);
-    expect(summary.priorActiveMs).toBe(0);
-    expect(summary.liveSegmentStartMs).toBe(Date.parse("2026-11-21T10:00:00.000Z"));
+    expect(summary.startedAtMs).toBe(Date.parse("2026-11-21T10:00:00.000Z"));
+    expect(summary.endedAtMs).toBe(Date.parse("2026-11-21T10:00:03.000Z"));
   });
 
   it("skips ephemeral machinery markers and [files] companions without splitting turns", () => {

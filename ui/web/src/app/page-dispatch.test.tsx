@@ -154,7 +154,7 @@ describe("home loading presentation through the selected timeline reader", () =>
     await act(() => { read.resolve(response()); return read.promise; });
     await waitFor(() => expect(screen.queryByTestId("cold-load-spinner")).toBeNull());
     const pending = screen.getByTestId("pending-live-activity-window");
-    expect(pending.textContent).toMatch(/^Working for \d+s$/);
+    expect(pending.textContent).toBe("Working");
     expect(pending.querySelector("svg")).toBeTruthy();
     expect(view.container.querySelectorAll(".animate-spin")).toHaveLength(0);
     view.rerender(surface(<Reader running={false} />));
@@ -169,7 +169,7 @@ describe("home loading presentation through the selected timeline reader", () =>
     const view = renderWithBrowser(surface(<Reader fills />));
     await waitFor(() => expect(screen.queryByTestId("cold-load-spinner")).toBeNull());
     expect(transport.getTimeline).not.toHaveBeenCalled();
-    expect(screen.getByTestId("pending-live-activity-window").textContent).toMatch(/^Working for \d+s$/);
+    expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working");
     expect(view.container.querySelectorAll(".animate-spin")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
     await waitFor(() => expect(transport.getTimeline).toHaveBeenCalledOnce());
@@ -179,7 +179,7 @@ describe("home loading presentation through the selected timeline reader", () =>
     await act(async () => { read.reject(new Error("Older fixture failed")); await Promise.resolve(); });
     await waitFor(() => expect(screen.getByTestId("load-older-spinner").dataset.state).toBe("idle"));
     const pending = screen.getByTestId("pending-live-activity-window");
-    expect(pending.textContent).toMatch(/^Working for \d+s$/);
+    expect(pending.textContent).toBe("Working");
     expect(pending.querySelector(".animate-spin")).toBeNull();
     expect(screen.getByText("Selected prompt")).toBeTruthy();
   });
@@ -221,7 +221,20 @@ describe("home loading presentation through the selected timeline reader", () =>
     await act(() => { oldRead.resolve(response([{ ...human, payload: "Old source" }])); return oldRead.promise; });
     expect(screen.queryByText("Old source")).toBeNull();
     expect(screen.getByTestId("cold-load-ring")).toBeTruthy();
-    await act(() => { selectedRead.resolve(response([human, { ...human, item_id: "2.0", kind: "agent_reasoning", source: null, payload: "Selected work", created_at: new Date().toISOString(), reasoning_ms: 2000 }])); return selectedRead.promise; });
+    await act(() => {
+      const now = Date.now();
+      selectedRead.resolve(response([human, {
+        ...human,
+        item_id: "2.0",
+        kind: "agent_reasoning",
+        source: null,
+        payload: "Selected work",
+        created_at: new Date(now).toISOString(),
+        started_at: new Date(now - 2000).toISOString(),
+        ended_at: new Date(now).toISOString(),
+      }]));
+      return selectedRead.promise;
+    });
     await waitFor(() => expect(screen.queryByTestId("cold-load-spinner")).toBeNull());
     expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 2s");
     fireEvent.click(screen.getByTestId("turn-toggle"));
@@ -255,7 +268,7 @@ describe("home loading presentation through the selected timeline reader", () =>
 
   describe("a message still in the pending strip", () => {
     const priorHuman: BackendTimelineItem = { ...human, item_id: "1.0", inbound_id: 1, payload: "Earlier prompt", created_at: "2026-01-01T00:00:00Z" };
-    const priorWork: BackendTimelineItem = { item_id: "2.0", kind: "agent_reasoning", source: null, payload: "Earlier work", created_at: "2026-01-01T00:00:05Z", inbound_id: null, show_timestamp: false, reasoning_ms: 2000 };
+    const priorWork: BackendTimelineItem = { item_id: "2.0", kind: "agent_reasoning", source: null, payload: "Earlier work", created_at: "2026-01-01T00:00:05Z", started_at: "2026-01-01T00:00:03Z", ended_at: "2026-01-01T00:00:05Z", inbound_id: null, show_timestamp: false };
     const sent: BackendTimelineItem = { ...human, item_id: "3.0", inbound_id: 7, payload: "Fresh prompt", created_at: new Date().toISOString() };
     const send = (...events: Parameters<NonNullable<typeof streamHandlers.system>>[0][]) => {
       act(() => { for (const ev of events) streamHandlers.system!(ev); });
@@ -280,7 +293,7 @@ describe("home loading presentation through the selected timeline reader", () =>
       expect(workWindow()).toBeNull();
       expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("busy");
       send(picked([sent]));
-      expect(workWindow()?.textContent).toMatch(/^Working for [0-4]s$/);
+      expect(workWindow()?.textContent).toBe("Working");
     });
 
     it("a stale last human message does not anchor a Working row for the queued one", async () => {
@@ -288,7 +301,7 @@ describe("home loading presentation through the selected timeline reader", () =>
       send(arrived);
       expect(workWindow()).toBeNull();
       send(picked([priorHuman, sent]));
-      expect(workWindow()?.textContent).toMatch(/^Working for [0-4]s$/);
+      expect(workWindow()?.textContent).toBe("Working");
     });
 
     it("an earlier work block is not lit by a queued message", async () => {
@@ -1677,6 +1690,142 @@ describe("warm V2 agent switches without flash", () => {
       pool.dispose();
       client.clear();
       useStore.setState({ activeId: null });
+    }
+  });
+
+  it("stops showing Working and stops ticking when a V2 agent becomes idling despite an unclosed turn in store", async () => {
+    vi.useFakeTimers();
+    try {
+      const baseLocalMs = Date.parse("2026-12-04T05:10:00.000Z");
+      vi.setSystemTime(baseLocalMs);
+      const serverNow = "2026-12-04T05:10:15.000Z";
+      const page: RuntimeTimelinePage = {
+        route: "v2",
+        head_seq: "2",
+        scanned_through: "2",
+        retention_floor: "0",
+        active_context_id: "ctx-1",
+        active_epoch: 1,
+        active_turn_id: "turn-open",
+        active_turn_started_at: "2026-12-04T05:10:00.000Z",
+        server_now: serverNow,
+        fence: [],
+        fence_after_seq: null,
+        older_before_seq: null,
+        reset_window: false,
+        quote_eligible: [],
+        delivery_mode: "prefix",
+        active_drafts: [],
+        items: [
+          {
+            schema_version: 2,
+            agent_id: 501,
+            seq: "1",
+            epoch: 1,
+            context_id: "ctx-1",
+            kind: "input",
+            source_key: "sk-1",
+            turn_id: "turn-open",
+            block_id: null,
+            provenance: "native",
+            started_at: "2026-12-04T05:10:00.000Z",
+            ended_at: "2026-12-04T05:10:00.000Z",
+            body_state: "available",
+            body: { type: "input", text: "Do work", source: "user", inbound_id: 1, created_at: "2026-12-04T05:10:00.000Z" },
+          },
+          {
+            schema_version: 2,
+            agent_id: 501,
+            seq: "2",
+            epoch: 1,
+            context_id: "ctx-1",
+            kind: "reasoning",
+            source_key: "sk-2",
+            turn_id: "turn-open",
+            block_id: null,
+            provenance: "native",
+            started_at: "2026-12-04T05:10:02.000Z",
+            ended_at: "2026-12-04T05:10:10.000Z",
+            body_state: "available",
+            body: { type: "reasoning", text: "Thinking through it", created_at: "2026-12-04T05:10:10.000Z" },
+          },
+        ],
+      };
+
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+      client.setQueryData(["user-settings"], { ...USER_SETTING_DEFAULTS, "behavior.replySuggestions": false });
+      client.setQueryData(["config", null], { fields: [] });
+      transport.getConfig.mockResolvedValue({ fields: [] });
+      transport.getPendingMessages.mockResolvedValue([]);
+      transport.getAgentQuestions.mockResolvedValue([]);
+      transport.getToUser.mockResolvedValue({ content: null, version: null, modified_at: null, legacy_html: false });
+      transport.getUserMessages.mockResolvedValue({ mode: "prefix", seen_id: 0, items: [] });
+      transport.getRuntimeTimeline.mockResolvedValue(page);
+
+      const pool = new RuntimeTimelinePool(transport, () => Date.now());
+      pool.setVisibleRoster([{ agent_id: 501, display_to_user: true, last_active_at: serverNow }]);
+      pool.handleConnectionEvent({ type: "open" });
+      const un = pool.select(501, { isVisible: true });
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(pool.getView(501).fresh).toBe(true);
+      expect(pool.getView(501).working).toBe(true);
+      un();
+
+      const { hub } = fakeStreamHub();
+      function V2StatusHome({ status }: { status: "running" | "idling" }) {
+        const timeline = useRuntimeTimeline(501, { isVisible: true });
+        const props = homePageProps();
+        const agent = makeAgent({ agent_id: 501, status, has_unread_user_messages: false });
+        return (
+          <HomePageView
+            {...props}
+            bfcacheId="v2-idle-stops-working"
+            settings={{ settings: { ...USER_SETTING_DEFAULTS, "behavior.replySuggestions": false }, isLoading: false }}
+            agents={{ ...props.agents, activeId: 501, activeAgent: agent, agents: [agent] }}
+            timeline={timeline}
+            TimelineView={TimelineView}
+          />
+        );
+      }
+
+      const wrapStatus = (status: "running" | "idling") => (
+        <QueryClientProvider client={client}>
+          <WallClockProvider wallNow={() => Date.now()}>
+            <ApiProvider api={transport}>
+              <StreamHubProvider hub={hub}>
+                <RuntimeTimelinePoolProvider pool={pool}>
+                  <TestStreamProvider>
+                    <V2StatusHome status={status} />
+                  </TestStreamProvider>
+                </RuntimeTimelinePoolProvider>
+              </StreamHubProvider>
+            </ApiProvider>
+          </WallClockProvider>
+        </QueryClientProvider>
+      );
+
+      const view = renderWithBrowser(wrapStatus("running"));
+      try {
+        expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 13s");
+        act(() => { vi.advanceTimersByTime(3_000); });
+        expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 16s");
+
+        view.rerender(wrapStatus("idling"));
+        expect(pool.getView(501).working).toBe(true);
+        const toggleTextAfterIdle = screen.getByTestId("turn-toggle").textContent;
+        expect(toggleTextAfterIdle).not.toContain("Working");
+        expect(toggleTextAfterIdle).toContain("Worked for 8s");
+        expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+
+        act(() => { vi.advanceTimersByTime(5_000); });
+        expect(screen.getByTestId("turn-toggle").textContent).toBe(toggleTextAfterIdle);
+      } finally {
+        view.unmount();
+        pool.dispose();
+        client.clear();
+      }
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

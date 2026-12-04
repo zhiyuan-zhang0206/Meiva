@@ -25,7 +25,7 @@ import { InlineError } from "@/components/ui/inline-error";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { usePendingMessages, withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
 import { useAgentVisibility } from "@/lib/agents/use-agent-visibility";
-import type { useAgents } from "@/lib/agents/use-agents";
+import { isAgentRunning, type useAgents } from "@/lib/agents/use-agents";
 import type { useSidebarCollapsed } from "@/lib/agents/sidebar";
 import { useReplySuggestion } from "@/lib/composer/use-reply-suggestion";
 import { useToUser } from "@/lib/context/use-to-user";
@@ -84,13 +84,6 @@ type BreakpointView = Pick<ReturnType<typeof useBreakpoint>, "isNarrow" | "isLar
 type SidebarView = ReturnType<typeof useSidebarCollapsed>;
 type InspectorView = Pick<ReturnType<typeof useInspectorOpen>, "open" | "toggle">;
 type SettingsView = Pick<ReturnType<typeof useUserSettings>, "settings" | "isLoading">;
-interface TimelineStoreView {
-  // meiva:note
-  // Page-clock time of the last event the selected thread received (0 = none). Fallback anchor
-  // when a live work block or pending activity window has no timestamped items yet.
-  // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-  liveAnchorAt: number;
-}
 type TimelineViewState = Pick<
   UseTimelineResult,
   | "items"
@@ -110,7 +103,10 @@ type TimelineViewState = Pick<
   | "error"
   | "isFetching"
   | "retryTimeline"
-> & Partial<Pick<UseTimelineResult, "liveCompact" | "cancelBackgroundOlderLoad" | "sourceFresh">>;
+> & Partial<Pick<
+  UseTimelineResult,
+  "liveCompact" | "cancelBackgroundOlderLoad" | "sourceFresh" | "activeTurnStartedAt" | "serverClockOffsetMs"
+>>;
 
 // meiva:note
 // Every field is one source's value, read once by the route: a hook's result narrowed to what the
@@ -127,7 +123,6 @@ export interface HomePageProps {
   inspector: InspectorView;
   settings: SettingsView;
   timeline: TimelineViewState;
-  timelineStore: TimelineStoreView;
   bfcacheId: string;
   alerts: AlertsSignal;
   contextPanel: { open: boolean; setOpen: (open: boolean) => void };
@@ -159,7 +154,6 @@ export function HomePageView(props: HomePageProps) {
     store,
     TimelineView,
     timeline,
-    timelineStore,
     alerts,
     UploadButton,
   } = props;
@@ -257,7 +251,6 @@ export function HomePageView(props: HomePageProps) {
         settings={settings}
         store={store}
         timeline={timeline}
-        timelineStore={timelineStore}
         bfcacheId={bfcacheId}
         alerts={alerts}
         HeaderBar={HeaderBar}
@@ -333,7 +326,6 @@ interface HomeContentProps {
   settings: SettingsView;
   store: StoreView;
   timeline: TimelineViewState;
-  timelineStore: TimelineStoreView;
   bfcacheId: string;
   alerts: AlertsSignal;
   HeaderBar: HeaderBarSlot;
@@ -358,7 +350,6 @@ function HomeContent({
   settings,
   store,
   timeline,
-  timelineStore,
   bfcacheId,
   alerts,
   HeaderBar,
@@ -431,7 +422,9 @@ function HomeContent({
     () => withoutTimelineDuplicates(pendingMessages, items),
     [pendingMessages, items],
   );
-  const agentBusy = turnActive || activeAgent?.status === "running";
+  const activeAgentRunning = isAgentRunning(activeAgent);
+  const agentReportsRunning = activeAgent?.status === "running";
+  const agentBusy = agentReportsRunning || (!timeline.runtimeCoordinates && turnActive);
 
   const handleSend = useCallback(
     async (
@@ -486,8 +479,8 @@ function HomeContent({
     ? `Agent #${activeAgent.agent_id}${activeAgent.label ? ` \u00b7 ${activeAgent.label}` : ""}`
     : "\u2026";
   const timelineWorking = timeline.runtimeCoordinates
-    ? turnActive
-    : agentBusy && !awaitingPickup;
+    ? turnActive && activeAgentRunning
+    : (turnActive || activeAgentRunning) && !awaitingPickup;
   const composerMode: "disabled" | "idle" | "busy" =
     activeId == null ? "disabled" : agentBusy ? "busy" : "idle";
   const publications = useUserMessages(activeId);
@@ -605,7 +598,8 @@ function HomeContent({
             reloadRestore={reloadRestore}
             streamingCode={streamingCode}
             turnActive={timelineWorking}
-            lastEventAt={timelineStore.liveAnchorAt}
+            activeTurnStartedAt={timeline.activeTurnStartedAt}
+            serverClockOffsetMs={timeline.serverClockOffsetMs}
             hasMoreOlder={hasMoreOlder}
             loadingOlder={loadingOlder}
             readerLoadingOlder={readerLoadingOlder}

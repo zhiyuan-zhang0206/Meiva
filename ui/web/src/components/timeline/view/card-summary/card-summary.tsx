@@ -23,7 +23,13 @@ import {
 } from "@/lib/format/item-summary";
 import { cn } from "@/lib/format/utils";
 
-import { isLiveCode, isLiveExecution, itemLiveStartedAt } from "../../model/reasoning-clock";
+import {
+  isLiveCode,
+  isLiveExecution,
+  isLiveReasoning,
+  itemDurationMs,
+  itemStartedAtMs,
+} from "../../model/reasoning-clock";
 
 export const DISCLOSURE_TITLE_CLS =
   "truncate group-hover/disclosure:text-foreground group-focus-visible/disclosure:text-foreground";
@@ -130,9 +136,9 @@ export function Summary({
     case "agent_reasoning":
       return <ThinkingSummary item={item} now={now} live={live} />;
     case "agent_code":
-      return <CodeSummary item={item} now={now} />;
+      return <CodeSummary item={item} now={now} live={live} />;
     case "code_output":
-      return <OutputSummary item={item} now={now} />;
+      return <OutputSummary item={item} now={now} live={live} />;
     default:
       return null;
   }
@@ -150,13 +156,12 @@ function ThinkingSummary({
   const t = useTranslations("timeline");
 
   let label: string;
-  const startedAt = item.reasoningStartedAt ?? itemLiveStartedAt(item);
-  if (live && startedAt != null) {
-    label = t("thinkingFor", { duration: formatDuration(now - startedAt) });
-  } else if (item.reasoning_ms != null) {
-    label = t("thoughtFor", { duration: formatDuration(item.reasoning_ms) });
-  } else if (item.reasoningElapsedMs != null) {
-    label = t("thoughtFor", { duration: formatDuration(item.reasoningElapsedMs) });
+  const startedAt = itemStartedAtMs(item);
+  const duration = itemDurationMs(item);
+  if (live && isLiveReasoning(item) && startedAt !== null) {
+    label = t("thinkingFor", { duration: formatDuration(Math.max(0, now - startedAt)) });
+  } else if (duration !== null) {
+    label = t("thoughtFor", { duration: formatDuration(duration) });
   } else {
     label = t("thinking");
   }
@@ -172,22 +177,23 @@ function ThinkingSummary({
 function CodeSummary({
   item,
   now,
+  live,
 }: {
   item: BackendTimelineItem;
   now: number;
+  live: boolean;
 }) {
   const t = useTranslations("timeline");
   const isExternalTool = Boolean(item.source && item.source !== "execute_code");
   const { calls } = summarizeCode(isExternalTool ? null : item.sdk_calls);
 
   let timing: string | null = null;
-  const liveCode = isLiveCode(item);
-  const codeElapsed = item.code_elapsed_ms ?? item.codeElapsedMs;
-  const codeStartedAt = item.codeStartedAt ?? itemLiveStartedAt(item);
-  if (liveCode && codeStartedAt != null) {
-    timing = t("writingCodeFor", { duration: formatDuration(now - codeStartedAt) });
-  } else if (codeElapsed != null) {
-    timing = t("wroteCodeFor", { duration: formatDuration(codeElapsed) });
+  const startedAt = itemStartedAtMs(item);
+  const duration = itemDurationMs(item);
+  if (live && isLiveCode(item) && startedAt !== null) {
+    timing = t("writingCodeFor", { duration: formatDuration(Math.max(0, now - startedAt)) });
+  } else if (duration !== null) {
+    timing = t("wroteCodeFor", { duration: formatDuration(duration) });
   }
 
   if (isExternalTool) {
@@ -233,16 +239,23 @@ export function CallBadge({ call }: { call: SdkCall }) {
   );
 }
 
-function OutputSummary({ item, now }: { item: BackendTimelineItem; now: number }) {
+function OutputSummary({
+  item,
+  now,
+  live,
+}: {
+  item: BackendTimelineItem;
+  now: number;
+  live: boolean;
+}) {
   const t = useTranslations("timeline");
-  const liveExec = isLiveExecution(item);
-  const execMs = item.exec_ms ?? item.execElapsedMs;
-  const execStartedAt = item.execStartedAt ?? itemLiveStartedAt(item);
+  const startedAt = itemStartedAtMs(item);
+  const duration = itemDurationMs(item);
   let ran: string | null = null;
-  if (execMs != null) {
-    ran = t("ranIn", { duration: formatDuration(execMs) });
-  } else if (liveExec && execStartedAt != null) {
-    ran = t("runningFor", { duration: formatDuration(now - execStartedAt) });
+  if (duration !== null) {
+    ran = t("ranIn", { duration: formatDuration(duration) });
+  } else if (live && isLiveExecution(item) && startedAt !== null) {
+    ran = t("runningFor", { duration: formatDuration(Math.max(0, now - startedAt)) });
   }
   return (
     <>

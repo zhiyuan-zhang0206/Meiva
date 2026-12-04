@@ -75,10 +75,9 @@ describe("overlay rows stream like native rows", () => {
     expect(store().items[0]).toMatchObject({ item_id: TEXT_LIVE, payload: "Hello", user_facing: true });
   });
 
-  it("starts a reasoning clock on a live reasoning row", () => {
+  it("creates a live reasoning row on reasoning_start", () => {
     send({ role: "reasoning_start", agent_id: AGENT, item_id: THINK_LIVE });
-    expect(store().items[0].reasoningStartedAt).toBeDefined();
-    expect(store().items[0].reasoning_ms).toBeUndefined();
+    expect(store().items[0]).toMatchObject({ item_id: THINK_LIVE, kind: "agent_reasoning" });
   });
 });
 

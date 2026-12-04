@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveCompact } from "@/lib/timeline/timeline-store";
 import { useTimelineStore } from "@/lib/timeline/timeline-store";
 import { CompactingBlock } from "./compacting-block";
-import { liveClockSubscriberCount } from "./reasoning-clock";
+import { liveClockSubscriberCount, ServerClockOffset } from "./reasoning-clock";
 
 function renderWithQuery(ui: ReactElement) {
   const qc = new QueryClient({
@@ -138,6 +138,25 @@ describe("CompactingBlock", () => {
     expect(screen.getByTestId("compacting-block")).toBeTruthy();
     act(() => {
       useTimelineStore.setState({ liveCompact: null });
+    });
+    expect(screen.queryByTestId("compacting-block")).toBeNull();
+  });
+
+  it("evaluates grace deadline against server time using ServerClockOffset when browser clock is skewed", () => {
+    vi.setSystemTime(new Date("2026-09-14T04:00:12Z"));
+    setLive({ status: "success", finishedAt: "2026-09-14T03:00:10+00:00" });
+    renderWithQuery(
+      <ServerClockOffset.Provider value={-3_600_000}>
+        <CompactingBlock />
+      </ServerClockOffset.Provider>,
+    );
+    expect(screen.getByTestId("compacting-block")).toBeTruthy();
+    act(() => {
+      vi.advanceTimersByTime(5_500);
+    });
+    expect(screen.getByTestId("compacting-block")).toBeTruthy();
+    act(() => {
+      vi.advanceTimersByTime(1_000);
     });
     expect(screen.queryByTestId("compacting-block")).toBeNull();
   });

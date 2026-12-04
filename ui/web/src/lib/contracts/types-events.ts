@@ -9,25 +9,17 @@ export type BackendTimelineItem = Omit<
 > & {
   readonly source: string | null;
   readonly created_at: string | null;
+  readonly started_at?: string | null;
+  readonly ended_at?: string | null;
   readonly inbound_id: number | null;
   readonly user_facing?: boolean;
   readonly partial?: boolean;
   readonly runtimeSeq?: string;
+  readonly runtimeTurnBoundary?: "turn_opened" | "turn_ended";
   readonly runtimeQuoteEligible?: boolean;
   readonly llmWaiting?: boolean;
   readonly interrupted?: boolean;
-
-  readonly reasoningStartedAt?: number;
-
-  readonly reasoningElapsedMs?: number;
-
-  readonly codeStartedAt?: number;
-
-  readonly codeElapsedMs?: number;
-
   readonly execPending?: true;
-  readonly execStartedAt?: number;
-  readonly execElapsedMs?: number;
   readonly rawChatPayload?: string;
   readonly nonHumanWake?: boolean;
   readonly explicitVisibility?: boolean;

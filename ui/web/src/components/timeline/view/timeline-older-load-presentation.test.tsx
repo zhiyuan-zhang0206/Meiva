@@ -133,11 +133,12 @@ describe("timeline loading presentation", () => {
   });
 
   it("an older reader request owns the ring while a human prompt awaits its first step", () => {
-    const freshHuman = makeItem({ kind: "inbound_chat", source: "user", payload: "Please continue", created_at: new Date().toISOString() });
-    const { container, rerender } = render(<TimelineView items={[freshHuman]} readerLoadingOlder turnActive />);
+    const startedAt = new Date(Date.now() - 1_000).toISOString();
+    const freshHuman = makeItem({ kind: "inbound_chat", source: "user", payload: "Please continue", created_at: startedAt });
+    const { container, rerender } = render(<TimelineView items={[freshHuman]} readerLoadingOlder turnActive activeTurnStartedAt={startedAt} />);
     expect(container.querySelectorAll(".animate-spin")).toHaveLength(1);
     expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
-    rerender(<TimelineView items={[freshHuman]} turnActive />);
+    rerender(<TimelineView items={[freshHuman]} turnActive activeTurnStartedAt={startedAt} />);
     const pending = screen.getByTestId("pending-live-activity-window");
     expect(container.querySelectorAll(".animate-spin")).toHaveLength(0);
     expect(pending.querySelector("svg")).toBeTruthy();
@@ -158,7 +159,8 @@ describe("timeline loading presentation", () => {
   });
 
   it("real work remains expandable while a reader load is in progress", () => {
-    render(<TimelineView items={[human, makeItem({ item_id: "2.0", kind: "agent_reasoning", payload: "Actual reasoning", created_at: new Date().toISOString(), reasoning_ms: 2000 })]} readerLoadingOlder turnActive />);
+    const now = Date.now();
+    render(<TimelineView items={[human, makeItem({ item_id: "2.0", kind: "agent_reasoning", payload: "Actual reasoning", created_at: new Date(now).toISOString(), started_at: new Date(now - 2_000).toISOString(), ended_at: new Date(now).toISOString() })]} readerLoadingOlder turnActive />);
     const header = screen.getByTestId("turn-toggle");
     expect(header.textContent).toContain("Working for 2s");
     fireEvent.click(header);

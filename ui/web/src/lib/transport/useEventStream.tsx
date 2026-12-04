@@ -178,6 +178,12 @@ function useSseConnection(
       else bumpReconnect();
     });
 
+    const warnedMissingDraftStartedAt = new Set<number>();
+    const warnMissingDraftStartedAt = (agentId: number) => {
+      if (warnedMissingDraftStartedAt.has(agentId)) return;
+      warnedMissingDraftStartedAt.add(agentId);
+      hub.transport.diagnostics.warn(`[sse] dropping timeline_draft missing started_at (agent ${agentId})`);
+    };
     const handleOpen = () => {
       if (timers.isDisposed()) return;
       timers.resetBackoff();
@@ -216,7 +222,9 @@ function useSseConnection(
         ? selectedAgentEvents(allBusiness, currentActiveId)
         : allBusiness;
       const allSignals = timeline
-        ? frame.events.map(readTimelineSignal).filter((event) => event !== null)
+        ? frame.events
+            .map((event) => readTimelineSignal(event, warnMissingDraftStartedAt))
+            .filter((event) => event !== null)
         : [];
       const selectedSignals = transport && channel === "systemAll"
         ? allSignals.filter((event) => event.agent_id === currentActiveId)

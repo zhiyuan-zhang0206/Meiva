@@ -42,10 +42,8 @@ export function awaitingPickup(
 export function hasUnsettledClock(items: readonly BackendTimelineItem[]): boolean {
   for (const it of items) {
     if (
-      (it.reasoningStartedAt != null && it.reasoning_ms == null) ||
-      it.codeStartedAt != null ||
-      (it.kind === "agent_code" && it.activity_pending === true && it.code_elapsed_ms == null) ||
-      (it.execStartedAt != null && it.exec_ms == null) ||
+      it.activity_pending === true ||
+      it.execPending === true ||
       isLiveOverlayId(it.item_id)
     ) {
       return true;

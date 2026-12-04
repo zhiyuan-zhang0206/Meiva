@@ -127,7 +127,8 @@ describe("toggle chip: summary on expanded items", () => {
           makeItem({
             kind: "agent_reasoning",
             payload: "ponder",
-            reasoning_ms: 8200,
+            started_at: "2026-12-04T05:00:00.000Z",
+            ended_at: "2026-12-04T05:00:08.200Z",
             reasoning_tokens: 1234,
           }),
         ]}
@@ -147,21 +148,24 @@ describe("toggle chip: summary on expanded items", () => {
           makeItem({
             kind: "agent_reasoning",
             payload: "ponder",
-            reasoningStartedAt: Date.now() - 3000,
+            partial: true,
+            started_at: new Date(Date.now() - 3000).toISOString(),
+            ended_at: null,
           }),
         ]}
       />,
     );
     expect(screen.getByText(/Thinking for/)).toBeTruthy();
   });
-  it("frozen thinking chip (reasoningElapsedMs, no reasoning_ms yet) shows 'Thought for'", () => {
+  it("completed thinking chip shows 'Thought for'", () => {
     render(
       <TimelineView
         items={[
           makeItem({
             kind: "agent_reasoning",
             payload: "ponder",
-            reasoningElapsedMs: 4000,
+            started_at: "2026-12-04T05:00:00.000Z",
+            ended_at: "2026-12-04T05:00:04.000Z",
           }),
         ]}
       />,
@@ -179,7 +183,8 @@ describe("toggle chip: summary on expanded items", () => {
             payload: "ponder",
             partial: true,
             interrupted: true,
-            reasoningStartedAt: Date.now() - 3000,
+            started_at: new Date(Date.now() - 3000).toISOString(),
+            ended_at: null,
           }),
         ]}
       />,
@@ -222,14 +227,15 @@ describe("toggle chip: summary on expanded items", () => {
     revealCollapsedCards();
     expect(screen.queryByText(/×/)).toBeNull();
   });
-  it("code_output chip shows 'ran in Xs' without a line count when exec_ms present", () => {
+  it("code_output chip shows 'ran in Xs' without a line count when started_at and ended_at are present", () => {
     render(
       <TimelineView
         items={[
           makeItem({
             kind: "code_output",
             payload: "Code execution output [t]:\n\nstdout: hi",
-            exec_ms: 1300,
+            started_at: "2026-12-04T05:00:00.000Z",
+            ended_at: "2026-12-04T05:00:01.300Z",
           }),
         ]}
       />,
@@ -238,7 +244,7 @@ describe("toggle chip: summary on expanded items", () => {
     expect(screen.getByText(/Ran in 1s/)).toBeTruthy();
     expect(screen.queryByText(/lines?/)).toBeNull();
   });
-  it("code_output without exec_ms shows neutral 'Output' label and no 'ran in' meta", () => {
+  it("code_output without server timestamps shows neutral 'Output' label and no 'ran in' meta", () => {
     render(
       <TimelineView
         items={[makeItem({ kind: "code_output", payload: "stdout: hi" })]}
@@ -248,7 +254,7 @@ describe("toggle chip: summary on expanded items", () => {
     expect(screen.getByText("Output")).toBeTruthy();
     expect(screen.queryByText(/Ran in/)).toBeNull();
   });
-  it("streaming code_output chip shows live 'Running for' when execStartedAt is set", () => {
+  it("streaming code_output chip shows live 'Running for' when started_at is set and ended_at is null", () => {
     setUserSettings({ "display.expand_working_block": true });
     render(
       <TimelineView
@@ -257,21 +263,24 @@ describe("toggle chip: summary on expanded items", () => {
           makeItem({
             kind: "code_output",
             payload: "stdout: hi",
-            execStartedAt: Date.now() - 3000,
+            partial: true,
+            started_at: new Date(Date.now() - 3000).toISOString(),
+            ended_at: null,
           }),
         ]}
       />,
     );
     expect(screen.getByText(/Running for/)).toBeTruthy();
   });
-  it("code_output with execStartedAt but interrupted shows no live clock", () => {
+  it("code_output with started_at but interrupted shows no live clock", () => {
     render(
       <TimelineView
         items={[
           makeItem({
             kind: "code_output",
             payload: "stdout: hi",
-            execStartedAt: Date.now() - 3000,
+            started_at: new Date(Date.now() - 3000).toISOString(),
+            ended_at: null,
             interrupted: true,
           }),
         ]}

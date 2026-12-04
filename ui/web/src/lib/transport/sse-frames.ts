@@ -84,7 +84,10 @@ function isOptionalInt(value: unknown): value is number | null | undefined {
   );
 }
 
-export function readTimelineSignal(value: unknown): TimelineSignal | null {
+export function readTimelineSignal(
+  value: unknown,
+  onMissingStartedAt?: (agentId: number) => void,
+): TimelineSignal | null {
   if (typeof value !== "object" || value === null || !("role" in value) || !("agent_id" in value)) return null;
   const { agent_id } = value;
   if (typeof agent_id !== "number" || !Number.isSafeInteger(agent_id) || agent_id <= 0) return null;
@@ -99,8 +102,11 @@ export function readTimelineSignal(value: unknown): TimelineSignal | null {
       && (!("kind" in value) || isDraftKind(value.kind))
       && "delta_seq" in value && isSequence(value.delta_seq) && value.delta_seq !== "0"
       && "op" in value && (value.op === "append" || value.op === "clear" || value.op === "replace")
-      && "text" in value && typeof value.text === "string"
-      && "started_at" in value && typeof value.started_at === "string") {
+      && "text" in value && typeof value.text === "string") {
+    if (!("started_at" in value) || typeof value.started_at !== "string") {
+      onMissingStartedAt?.(agent_id);
+      return null;
+    }
     const endedAt = "ended_at" in value ? value.ended_at : null;
     const done = "done" in value ? value.done : undefined;
     const source = "source" in value ? value.source : undefined;

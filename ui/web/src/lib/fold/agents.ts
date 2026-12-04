@@ -1,12 +1,18 @@
 // Lifecycle events are invalidation hints, never unversioned cache snapshots.
 // Authoritative roster reads replace the whole visible tree.
-import { inspectLiveQueryKey, type SystemEvent } from "../contracts/types";
+import { inspectLiveQueryKey, type AgentRow, type SystemEvent } from "../contracts/types";
 import type { FoldOutcome } from "./types";
 import { NO_FOLD } from "./types";
 
 export const AGENTS_QUERY_KEY = ["agents", "roster"] as const;
 export const AGENT_DIRECTORY_QUERY_KEY = ["agent-directory"] as const;
 export const AGENT_DETAIL_QUERY_KEY = ["agent-detail"] as const;
+
+export function isAgentRunning(
+  agent: Pick<AgentRow, "status" | "liveness_state"> | null | undefined,
+): boolean {
+  return agent?.status === "running" && agent.liveness_state !== "offline";
+}
 
 export function foldAgents(ev: SystemEvent): FoldOutcome {
   // meiva:note

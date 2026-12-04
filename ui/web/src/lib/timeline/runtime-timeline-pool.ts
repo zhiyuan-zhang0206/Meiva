@@ -1,48 +1,35 @@
 import type {
-  AgentRow,
   ConnectionEvent,
   RuntimeTimelinePage,
   RuntimeTimelineResponse,
   SystemEvent,
   TimelineSignal,
 } from "../contracts/types";
+import {
+  computeServerClockOffsetMs,
+  runtimeTimelinePoolConfig,
+  selectLruEvictionVictim,
+  selectVisiblePrewarmCandidates,
+  type PrewarmRosterAgent,
+  type PrewarmRouteHooks,
+  type RuntimeTimelinePoolOptions,
+  type TimelineRouteKind,
+} from "../fold";
 import { ApiError, type Api } from "../transport/api";
 import {
   compareSeq,
+  EMPTY_RUNTIME_SNAPSHOT,
   RuntimeTimelineStore,
   type RuntimeTimelineSnapshot,
 } from "./runtime-timeline-store";
 import type { UseTimelineResult } from "./use-timeline";
 
-export const MAX_RETAINED_TIMELINE_STORES = 64;
-export const MAX_PREWARM_VISIBLE_AGENTS = 32;
-export const PREWARM_CONCURRENCY = 2;
-export const BACKGROUND_SYNC_CONCURRENCY = 2;
-export const CATCH_UP_RETRY_MS = 2_000;
+export type { PrewarmRosterAgent, PrewarmRouteHooks, TimelineRouteKind };
+
 const MAX_OBSERVED_HEADS = 512;
 
-export type TimelineRouteKind = "v2" | "legacy";
-
-export interface RuntimeTimelinePoolOptions {
-  readonly maxRetainedStores?: number;
-  readonly maxPrewarmVisible?: number;
-  readonly prewarmConcurrency?: number;
-  readonly backgroundSyncConcurrency?: number;
-  readonly catchUpRetryMs?: number;
-}
-
-export interface PrewarmRosterAgent {
-  readonly agent_id: AgentRow["agent_id"];
-  readonly display_to_user?: AgentRow["display_to_user"];
-  readonly last_active_at: AgentRow["last_active_at"];
-}
-
-export interface PrewarmRouteHooks {
-  readonly onRouteDiscovered?: (agentId: number, route: TimelineRouteKind) => void;
-  readonly getCachedRoute?: (agentId: number) => TimelineRouteKind | undefined;
-}
-
 export interface RuntimeTimelinePoolView extends RuntimeTimelineSnapshot {
+  readonly serverClockOffsetMs: number;
   readonly connectionState: UseTimelineResult["connectionState"];
   readonly error: Error | null;
   readonly loadingOlder: boolean;
@@ -51,20 +38,10 @@ export interface RuntimeTimelinePoolView extends RuntimeTimelineSnapshot {
 
 type ConnectionState = UseTimelineResult["connectionState"];
 
-const EMPTY_SNAPSHOT: RuntimeTimelineSnapshot = {
-  items: [],
-  compactBuffer: null,
-  streamingCode: false,
-  liveCompact: null,
-  working: false,
-  ready: false,
-  hasMoreOlder: false,
-};
-
 const EMPTY_VIEWS: Record<ConnectionState, RuntimeTimelinePoolView> = {
-  open: { ...EMPTY_SNAPSHOT, connectionState: "open", error: null, loadingOlder: false, fresh: false },
-  reconnecting: { ...EMPTY_SNAPSHOT, connectionState: "reconnecting", error: null, loadingOlder: false, fresh: false },
-  closed: { ...EMPTY_SNAPSHOT, connectionState: "closed", error: null, loadingOlder: false, fresh: false },
+  open: { ...EMPTY_RUNTIME_SNAPSHOT, serverClockOffsetMs: 0, connectionState: "open", error: null, loadingOlder: false, fresh: false },
+  reconnecting: { ...EMPTY_RUNTIME_SNAPSHOT, serverClockOffsetMs: 0, connectionState: "reconnecting", error: null, loadingOlder: false, fresh: false },
+  closed: { ...EMPTY_RUNTIME_SNAPSHOT, serverClockOffsetMs: 0, connectionState: "closed", error: null, loadingOlder: false, fresh: false },
 };
 
 interface PoolEntry {
@@ -79,24 +56,17 @@ interface PoolEntry {
   syncedSseEpoch: number;
   catchUpController: AbortController | null;
   retryTimer: ReturnType<typeof setTimeout> | null;
+  draftRefetchTimer: ReturnType<typeof setTimeout> | null;
+  lastDraftRefetchAt: number;
+  draftRefetchIntervalMs: number;
   olderController: AbortController | null;
   error: Error | null;
   loadingOlder: boolean;
   cachedView: RuntimeTimelinePoolView;
 }
 
-function parseTimestamp(value: string | null | undefined): number {
-  if (!value) return 0;
-  const parsed = Date.parse(value);
-  return Number.isNaN(parsed) ? 0 : parsed;
-}
-
 export class RuntimeTimelinePool {
-  private readonly maxRetainedStores: number;
-  private readonly maxPrewarmVisible: number;
-  private readonly prewarmConcurrency: number;
-  private readonly backgroundSyncConcurrency: number;
-  private readonly catchUpRetryMs: number;
+  private readonly config: Required<RuntimeTimelinePoolOptions>;
 
   private readonly entries = new Map<number, PoolEntry>();
   private readonly viewListeners = new Map<number | null, Set<() => void>>();
@@ -118,6 +88,7 @@ export class RuntimeTimelinePool {
   private accessTick = 0;
   private connectionState: ConnectionState = "reconnecting";
   private sseEpoch = 0;
+  private serverClockOffsetMs: number | null = null;
   private documentVisible = true;
   private disposed = false;
 
@@ -126,11 +97,7 @@ export class RuntimeTimelinePool {
     private readonly wallNow: () => number,
     options: RuntimeTimelinePoolOptions = {},
   ) {
-    this.maxRetainedStores = Math.max(1, options.maxRetainedStores ?? MAX_RETAINED_TIMELINE_STORES);
-    this.maxPrewarmVisible = Math.max(0, options.maxPrewarmVisible ?? MAX_PREWARM_VISIBLE_AGENTS);
-    this.prewarmConcurrency = Math.max(1, options.prewarmConcurrency ?? PREWARM_CONCURRENCY);
-    this.backgroundSyncConcurrency = Math.max(1, options.backgroundSyncConcurrency ?? BACKGROUND_SYNC_CONCURRENCY);
-    this.catchUpRetryMs = Math.max(0, options.catchUpRetryMs ?? CATCH_UP_RETRY_MS);
+    this.config = runtimeTimelinePoolConfig(options);
   }
 
   get size(): number { return this.entries.size; }
@@ -247,7 +214,8 @@ export class RuntimeTimelinePool {
     }
     const entry = this.entries.get(event.agent_id);
     if (entry === undefined) return;
-    entry.store.draft(event, this.wallNow());
+    const outcome = entry.store.draft(event);
+    if (outcome !== "ignored") this.scheduleDraftRefetch(entry);
   }
 
   handleActivityEvent(event: SystemEvent): void {
@@ -256,7 +224,10 @@ export class RuntimeTimelinePool {
     if (typeof agentId !== "number" || agentId <= 0) return;
     const entry = this.entries.get(agentId);
     if (entry === undefined) return;
-    if (event.role === "agent_updated" && entry.store.pending().length > 0) {
+    if (
+      event.role === "agent_updated" &&
+      (entry.store.pending().length > 0 || entry.store.working || entry.store.hasDrafts() || entry.store.hasUnresolvedDraftGap())
+    ) {
       this.markRehydrate(entry);
       this.scheduleSync(entry);
     } else if (event.role === "compact_started" || event.role === "compact_finished") {
@@ -278,7 +249,6 @@ export class RuntimeTimelinePool {
       this.sseEpoch += 1;
       this.prewarmFailed.clear();
       for (const entry of this.entries.values()) {
-        entry.store.clearDrafts();
         entry.rehydrateRequested += 1;
       }
       this.refreshAllViews();
@@ -302,9 +272,6 @@ export class RuntimeTimelinePool {
       this.pumpPrewarm();
       return;
     }
-    for (const entry of this.entries.values()) {
-      entry.store.clearDrafts();
-    }
     this.refreshAllViews();
     if (prev !== event.type) this.notifyConnectionListeners();
   }
@@ -314,30 +281,25 @@ export class RuntimeTimelinePool {
     this.documentVisible = visible;
     if (!visible) {
       this.abortPrewarms();
+      for (const entry of this.entries.values()) this.clearDraftRefetchTimer(entry);
       return;
     }
+    for (const entry of this.entries.values()) this.scheduleDraftRefetch(entry);
     this.pumpBackgroundSync();
     this.pumpPrewarm();
   }
 
   setVisibleRoster(agents: readonly PrewarmRosterAgent[]): void {
     if (this.disposed) return;
+    const { visibleIds, candidates } = selectVisiblePrewarmCandidates(agents, this.config.maxPrewarmVisible);
     this.visibleAgentIds.clear();
-    const visible: PrewarmRosterAgent[] = [];
-    for (const agent of agents) {
-      if (agent.display_to_user === false) continue;
-      this.visibleAgentIds.add(agent.agent_id);
-      visible.push(agent);
-    }
+    for (const id of visibleIds) this.visibleAgentIds.add(id);
     for (const queuedId of [...this.bgSyncQueue]) {
       if (!this.visibleAgentIds.has(queuedId)) {
         this.bgSyncQueue.delete(queuedId);
       }
     }
-    visible.sort(
-      (a, b) => parseTimestamp(b.last_active_at) - parseTimestamp(a.last_active_at) || b.agent_id - a.agent_id,
-    );
-    this.prewarmCandidates = visible.slice(0, this.maxPrewarmVisible).map((agent) => agent.agent_id);
+    this.prewarmCandidates = candidates;
     this.pumpPrewarm();
   }
 
@@ -366,6 +328,7 @@ export class RuntimeTimelinePool {
       clearTimeout(entry.retryTimer);
       entry.retryTimer = null;
     }
+    this.clearDraftRefetchTimer(entry);
     entry.catchUpController?.abort();
     entry.olderController?.abort();
   }
@@ -427,6 +390,9 @@ export class RuntimeTimelinePool {
       syncedSseEpoch: 0,
       catchUpController: null,
       retryTimer: null,
+      draftRefetchTimer: null,
+      lastDraftRefetchAt: -Infinity,
+      draftRefetchIntervalMs: this.config.draftRefetchMinIntervalMs,
       olderController: null,
       error: null,
       loadingOlder: false,
@@ -442,21 +408,8 @@ export class RuntimeTimelinePool {
   }
 
   private enforceLruLimit(): void {
-    while (this.entries.size > this.maxRetainedStores) {
-      let victim: PoolEntry | null = null;
-      let victimHidden = false;
-      for (const candidate of this.entries.values()) {
-        if (candidate.agentId === this.activeId) continue;
-        const candidateHidden = !this.visibleAgentIds.has(candidate.agentId);
-        if (
-          victim === null ||
-          (candidateHidden && !victimHidden) ||
-          (candidateHidden === victimHidden && candidate.lastAccessedAt < victim.lastAccessedAt)
-        ) {
-          victim = candidate;
-          victimHidden = candidateHidden;
-        }
-      }
+    while (this.entries.size > this.config.maxRetainedStores) {
+      const victim = selectLruEvictionVictim(this.entries.values(), this.activeId, this.visibleAgentIds);
       if (victim === null) break;
       this.evictEntry(victim);
     }
@@ -477,7 +430,7 @@ export class RuntimeTimelinePool {
   }
 
   private buildView(snapshot: RuntimeTimelineSnapshot, error: Error | null, loadingOlder: boolean, fresh: boolean): RuntimeTimelinePoolView {
-    return { ...snapshot, connectionState: this.connectionState, error, loadingOlder, fresh };
+    return { ...snapshot, serverClockOffsetMs: this.serverClockOffsetMs ?? 0, connectionState: this.connectionState, error, loadingOlder, fresh };
   }
 
   private viewForEntry(entry: PoolEntry): RuntimeTimelinePoolView {
@@ -560,7 +513,7 @@ export class RuntimeTimelinePool {
 
   private pumpBackgroundSync(): void {
     if (this.disposed || !this.documentVisible || this.isForegroundBusy()) return;
-    while (this.bgSyncActive < this.backgroundSyncConcurrency && this.bgSyncQueue.size > 0) {
+    while (this.bgSyncActive < this.config.backgroundSyncConcurrency && this.bgSyncQueue.size > 0) {
       const nextId = this.bgSyncQueue.values().next().value;
       if (nextId === undefined) break;
       this.bgSyncQueue.delete(nextId);
@@ -568,6 +521,40 @@ export class RuntimeTimelinePool {
       if (entry === undefined || entry.catchingUp || !this.entryNeedsSync(entry)) continue;
       void this.runCatchUp(entry, "background");
     }
+  }
+
+  private syncClockOffset(page: RuntimeTimelinePage): void {
+    const next = computeServerClockOffsetMs(this.serverClockOffsetMs, page.server_now, this.wallNow());
+    if (next === this.serverClockOffsetMs) return;
+    this.serverClockOffsetMs = next;
+    this.refreshAllViews();
+  }
+
+  private clearDraftRefetchTimer(entry: PoolEntry): void {
+    if (entry.draftRefetchTimer !== null) {
+      clearTimeout(entry.draftRefetchTimer);
+      entry.draftRefetchTimer = null;
+    }
+  }
+
+  private canRefetchDrafts(entry: PoolEntry): boolean {
+    return this.isEntryLive(entry) && this.documentVisible &&
+      (entry.agentId === this.activeId || this.visibleAgentIds.has(entry.agentId)) &&
+      entry.store.hasUnresolvedDraftGap();
+  }
+
+  private scheduleDraftRefetch(entry: PoolEntry): void {
+    if (entry.draftRefetchTimer !== null || entry.catchingUp || !this.canRefetchDrafts(entry)) return;
+    const delay = Math.max(0, entry.draftRefetchIntervalMs - (this.wallNow() - entry.lastDraftRefetchAt));
+    const refetch = () => {
+      entry.draftRefetchTimer = null;
+      if (!this.canRefetchDrafts(entry)) return;
+      entry.lastDraftRefetchAt = this.wallNow();
+      this.markRehydrate(entry);
+      this.scheduleSync(entry);
+    };
+    if (delay === 0) refetch();
+    else entry.draftRefetchTimer = setTimeout(refetch, delay);
   }
 
   private async fetchV2Page(
@@ -578,12 +565,13 @@ export class RuntimeTimelinePool {
     const result: RuntimeTimelineResponse = await this.api.getRuntimeTimeline(agentId, selector, signal);
     signal.throwIfAborted();
     if (result.route !== "v2") throw new Error("The runtime timeline is unavailable");
+    this.syncClockOffset(result);
     return result;
   }
 
   private async readTail(entry: PoolEntry, signal: AbortSignal): Promise<void> {
     const result = await this.fetchV2Page(entry.agentId, undefined, signal);
-    entry.store.acceptPage(result, "tail", this.wallNow());
+    entry.store.acceptPage(result, "tail");
     const observed = this.observedHeads.get(entry.agentId);
     if (observed !== undefined) {
       entry.store.observeHead(observed);
@@ -629,7 +617,7 @@ export class RuntimeTimelinePool {
       entry.retryTimer = null;
       if (this.disposed || this.entries.get(entry.agentId) !== entry) return;
       this.scheduleSync(entry);
-    }, this.catchUpRetryMs);
+    }, this.config.catchUpRetryMs);
   }
 
   private async runCatchUp(entry: PoolEntry, priority: "foreground" | "background"): Promise<void> {
@@ -638,12 +626,14 @@ export class RuntimeTimelinePool {
       clearTimeout(entry.retryTimer);
       entry.retryTimer = null;
     }
+    this.clearDraftRefetchTimer(entry);
     entry.catchingUp = true;
     const isBg = priority === "background";
     if (isBg) this.bgSyncActive += 1;
     const controller = new AbortController();
     entry.catchUpController = controller;
     const id = entry.agentId;
+    const beforeDraftSnapshot = entry.store.draftSnapshotRevision;
 
     try {
       const inFlightPrewarm = this.inFlightPrewarms.get(id);
@@ -665,8 +655,9 @@ export class RuntimeTimelinePool {
 
         if (rehydrateThisPass || compareSeq(entry.store.scan, entry.store.target) < 0) {
           const before = entry.store.scan;
+          entry.lastDraftRefetchAt = this.wallNow();
           const result = await this.fetchV2Page(id, { after_seq: before }, controller.signal);
-          if (!entry.store.acceptPage(result, "after", this.wallNow())) {
+          if (!entry.store.acceptPage(result, "after")) {
             await this.readTail(entry, controller.signal);
           }
           if (entry.store.scan === before && compareSeq(entry.store.scan, entry.store.target) < 0) {
@@ -703,6 +694,14 @@ export class RuntimeTimelinePool {
       entry.catchingUp = false;
       if (entry.catchUpController === controller) entry.catchUpController = null;
       if (isBg) this.bgSyncActive -= 1;
+      const hasOpenGap = entry.store.working && entry.store.hasUnresolvedDraftGap();
+      const snapshotAdvanced = entry.store.draftSnapshotRevision > beforeDraftSnapshot;
+      entry.draftRefetchIntervalMs = !hasOpenGap || snapshotAdvanced
+        ? this.config.draftRefetchMinIntervalMs
+        : Math.min(entry.draftRefetchIntervalMs * 2, this.config.draftRefetchMaxIntervalMs);
+      if (this.isEntryLive(entry, controller.signal) && entry.error === null && hasOpenGap) {
+        this.scheduleDraftRefetch(entry);
+      }
       if (this.isPoolLive()) {
         this.pumpBackgroundSync();
         this.pumpPrewarm();
@@ -781,7 +780,7 @@ export class RuntimeTimelinePool {
   private pumpPrewarm(): void {
     if (this.disposed || !this.prewarmEnabled || !this.documentVisible) return;
     if (this.isForegroundBusy() || this.bgSyncActive > 0 || this.bgSyncQueue.size > 0) return;
-    while (this.prewarmActive < this.prewarmConcurrency) {
+    while (this.prewarmActive < this.config.prewarmConcurrency) {
       const nextId = this.nextPrewarmCandidate();
       if (nextId === null) break;
       const promise = this.runPrewarm(nextId);
@@ -821,6 +820,7 @@ export class RuntimeTimelinePool {
         return;
       }
       this.prewarmHooks?.onRouteDiscovered?.(agentId, "v2");
+      this.syncClockOffset(response);
       const existing = this.entries.get(agentId);
       if (existing !== undefined && existing.store.contextId !== null) return;
       const entry = this.ensureEntry(agentId);

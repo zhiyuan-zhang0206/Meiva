@@ -16,6 +16,7 @@ import { ConnectionNotice } from "@/components/notifications/connection-notice";
 import { QuoteNavigation, QuoteSelection, QuoteTarget } from "./view/quote/quote";
 import { TimelineGroupList, useTimelineGroupWindow } from "./view/group-list";
 import { CompactingBlock } from "./model/compacting-block";
+import { ServerClockOffset } from "./model/reasoning-clock";
 import type { ReloadRestoreConfig } from "./model/reading-position";
 import { useOlderHistoryPull } from "./model/use-older-history-pull";
 import { useTimelineExpansion } from "./view/use-timeline-expansion";
@@ -69,14 +70,10 @@ interface Props {
   streamingCode?: boolean;
 
   turnActive?: boolean;
+  activeTurnStartedAt?: string | null;
+  serverClockOffsetMs?: number;
   runtimeCoordinates?: boolean;
   onLoadAround?: (seq: string) => void;
-
-  // meiva:note
-  // Page-clock fallback anchor when a live work block or pending activity window has no
-  // timestamped items yet (0 = unknown).
-  // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-  lastEventAt?: number;
 
   hasMoreOlder?: boolean;
   // meiva:note
@@ -115,9 +112,10 @@ export const TimelineView = memo(function TimelineView({
   viewportObserverFactory,
   streamingCode = false,
   turnActive = false,
+  activeTurnStartedAt = null,
+  serverClockOffsetMs = 0,
   runtimeCoordinates = false,
   onLoadAround,
-  lastEventAt = 0,
   hasMoreOlder = false,
   loadingOlder = false,
   readerLoadingOlder = false,
@@ -485,23 +483,25 @@ export const TimelineView = memo(function TimelineView({
                 {turnAnnouncement}
               </span>
             ) : null}
-            <TimelineGroupList
-              items={items}
-              compactBuffer={compactBuffer}
-              streamingCode={streamingCode}
-              turnActive={turnActive}
-              loading={showRing || readerLoadingOlder}
-              lastEventAt={lastEventAt}
-              overrides={overrides}
-              toggleExpanded={toggleExpanded}
-              toggleTurn={handleToggleTurn}
-              groups={groups}
-              groupEntries={groupEntries}
-              virtualEnabled={virtualEnabled}
-              virtualRange={virtualRange}
-              rowRange={rowRange}
-            />
-            <CompactingBlock compact={liveCompact} />
+            <ServerClockOffset.Provider value={serverClockOffsetMs}>
+              <TimelineGroupList
+                items={items}
+                compactBuffer={compactBuffer}
+                streamingCode={streamingCode}
+                turnActive={turnActive}
+                loading={showRing || readerLoadingOlder}
+                activeTurnStartedAt={activeTurnStartedAt}
+                overrides={overrides}
+                toggleExpanded={toggleExpanded}
+                toggleTurn={handleToggleTurn}
+                groups={groups}
+                groupEntries={groupEntries}
+                virtualEnabled={virtualEnabled}
+                virtualRange={virtualRange}
+                rowRange={rowRange}
+              />
+              <CompactingBlock compact={liveCompact} />
+            </ServerClockOffset.Provider>
             <div ref={endRef} />
           </div>
           <div ref={overlaySlackRef} data-timeline-overlay-slack aria-hidden="true" />
