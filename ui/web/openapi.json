@@ -6523,38 +6523,6 @@
         }
       }
     },
-    "/api/attention/focus": {
-      "post": {
-        "summary": "Post Attention Focus",
-        "description": "Record what the web console shows the user: the agent in view (or null) for one tab. 204 on success, 404 for an unknown agent, 422 for a malformed body.",
-        "operationId": "post_attention_focus_api_attention_focus_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AttentionFocusIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/grafana": {
       "get": {
         "summary": "Grafana Root",
@@ -8909,38 +8877,6 @@
           "open_questions"
         ],
         "title": "AttentionCounts"
-      },
-      "AttentionFocusIn": {
-        "properties": {
-          "client_id": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Client Id",
-            "description": "Per-tab random id."
-          },
-          "agent_id": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Agent Id",
-            "description": "The agent in view, or null when the user looks at no agent."
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "client_id",
-          "agent_id"
-        ],
-        "title": "AttentionFocusIn",
-        "description": "One change of what the console shows the user, or the same state again as a heartbeat. The unload beacon sends the same body as an application/json Blob."
       },
       "AvailabilityReason": {
         "type": "string",
@@ -17030,71 +16966,6 @@
         ],
         "title": "StatReset"
       },
-      "StatsAttention": {
-        "properties": {
-          "switches": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Switches"
-          },
-          "looks": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Looks"
-          },
-          "glances": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Glances"
-          },
-          "looks_without_message": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Looks Without Message"
-          },
-          "focused_seconds": {
-            "type": "number",
-            "minimum": 0.0,
-            "title": "Focused Seconds"
-          },
-          "mean_look_seconds": {
-            "anyOf": [
-              {
-                "type": "number",
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mean Look Seconds",
-            "description": "Null before the first look."
-          },
-          "quiet_seconds": {
-            "type": "number",
-            "minimum": 0.0,
-            "title": "Quiet Seconds"
-          },
-          "messages": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Messages"
-          }
-        },
-        "type": "object",
-        "required": [
-          "switches",
-          "looks",
-          "glances",
-          "looks_without_message",
-          "focused_seconds",
-          "mean_look_seconds",
-          "quiet_seconds",
-          "messages"
-        ],
-        "title": "StatsAttention",
-        "description": "The user's own attention over the dashboard window, from the console's focus history and the user's chat messages. A look is one span of looking at one agent; a switch is a look at another agent within 10 minutes of the look before it, across tabs; a glance is a look under 30 seconds; quiet time is looking inside the configured quiet hours."
-      },
       "StatsDashboard": {
         "properties": {
           "working_count": {
@@ -17187,9 +17058,6 @@
             "type": "array",
             "title": "Plugin Stats"
           },
-          "attention": {
-            "$ref": "#/components/schemas/StatsAttention"
-          },
           "as_of": {
             "anyOf": [
               {
@@ -17211,11 +17079,10 @@
           "cost_usd",
           "subscription_cost_usd",
           "alerts",
-          "plugin_stats",
-          "attention"
+          "plugin_stats"
         ],
         "title": "StatsDashboard",
-        "description": "GET /api/stats/dashboard response — the sidebar Status popover's data pulled in one shot.\n\nPoint-in-time fields (`working_count`, `alerts`, `plugin_stats`) report live cluster state.\nWindowed fields (`tokens`, cost slices, `attention`) aggregate over `applied_window_hours`.\n\n- `alerts`: alerts Grafana reports firing now (excluding the synthetic watchdog heartbeat and silenced or inhibited instances), the same answer as `/api/alerts/firing`; `state` says whether the counts are known."
+        "description": "GET /api/stats/dashboard response — the sidebar Status popover's data pulled in one shot.\n\nPoint-in-time fields (`working_count`, `alerts`, `plugin_stats`) report live cluster state.\nWindowed fields (`tokens`, cost slices) aggregate over `applied_window_hours`.\n\n- `alerts`: alerts Grafana reports firing now (excluding the synthetic watchdog heartbeat and silenced or inhibited instances), the same answer as `/api/alerts/firing`; `state` says whether the counts are known."
       },
       "StatsTokens": {
         "properties": {

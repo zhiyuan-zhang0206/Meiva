@@ -10,7 +10,6 @@ import { SharedContextPanel } from "@/components/context/shared-context-panel";
 import { Composer } from "@/components/conversation/composer";
 import { UploadButton } from "@/components/conversation/upload-button";
 import { HeaderBar } from "@/components/shell/header-bar";
-import { FocusReporter } from "@/lib/focus/focus-reporter";
 import { AgentEventStreamProvider } from "@/lib/transport/useEventStream";
 import { TimelineView } from "@/components/timeline";
 import { useAgent, useAgents } from "@/lib/agents/use-agents";
@@ -71,7 +70,6 @@ export function HomePageRoot({ bfcacheId }: { bfcacheId: string }) {
       pinnedAgentId={pinnedHiddenId}
     >
       <ViewportAnomalyDiagnostic />
-      <FocusReporter />
       <HomePageWiring bfcacheId={bfcacheId} capability={capability} timelineStreamActive={timeline} />
     </AgentEventStreamProvider>
   );
