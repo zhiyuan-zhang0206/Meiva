@@ -51,17 +51,20 @@ effects (`I6a`), active streams whose `last_seq` stayed flat while
 `last_active_at` advanced (`I6b`, using a two-phase watermark so seal-before-stamp
 ordering never false-alarms), and streams whose `epoch` lags behind the
 agent's latest `agent_harness_epochs` row after a turn ran or was admitted
-(`I7`). The first round (or any missing/corrupt state rebuild) records live
-pre-existing violations as baseline, emits a `runtime_invariant_state_reset`
-warning event, and sends a single consolidated summary to the lead agent;
-subsequent rounds require consecutive rounds
-(`MEIVA_RUNTIME_INVARIANT_WATCH_CONFIRM_ROUNDS`, default 2) before sending at
-most one aggregated message per recipient (`MEIVA_RUNTIME_INVARIANT_LEAD_AGENT`
-and `MEIVA_RUNTIME_INVARIANT_OPS_AGENT`) and emitting `runtime_invariant_violation`.
-`--once` runs in dry-run mode (prints only, no messages or state writes). Each
+(`I7`). One rule governs every round (no special baseline path): any live
+violation observed for `MEIVA_RUNTIME_INVARIANT_WATCH_CONFIRM_ROUNDS` (default 2)
+consecutive rounds is confirmed and delivered at-least-once as one
+per-invariant-sectioned aggregated message per recipient
+(`MEIVA_RUNTIME_INVARIANT_LEAD_AGENT` and `MEIVA_RUNTIME_INVARIANT_OPS_AGENT`),
+recording each attempt before sending and marking delivered only after send
+succeeds (capped by `MEIVA_RUNTIME_INVARIANT_WATCH_MAX_DELIVERY_ATTEMPTS`,
+emitting `runtime_invariant_delivery_exhausted` at error level when exhausted).
+Corrupt state files emit `runtime_invariant_state_reset` (`warning`) and flag the
+next alert message with a reset notice. `--once` runs in read-only dry-run mode
+(prints counts and findings only, no messages, events, or state writes). Each
 round emits `runtime_invariant_watch_round`, whose `rounds` counter drives
-`meiva-ops-runtime-invariant-silent` (15m absence) and whose per-invariant live
-count gauges drive `meiva-ops-runtime-invariant-violated`.
+`meiva-ops-runtime-invariant-silent` (`[10m]`, `for: 10m`) and whose
+`confirmed_*_count` gauges drive `meiva-ops-runtime-invariant-violated`.
 
 `main-red-watch` answers whether `main` is green, now that nothing verifies a
 merged tree. `ci.yml` runs on `pull_request`

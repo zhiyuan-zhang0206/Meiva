@@ -7,9 +7,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
-
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 from psycopg import Connection
 
@@ -26,23 +25,23 @@ from schedules.plans.watch.runtime_invariant_rule import (
     MonitorState,
     RoundDecision,
     RoundObservation,
-    StateResetReason,
     StreamReading,
     StreamWatermark,
     Violation,
     ViolationRecord,
-    apply_delivery_outcomes,
     evaluate_round,
     format_batch_violation_message,
 )
 
 __all__ = [
+    "DELIVERY_EXHAUSTED_EVENT_NAME",
     "PROCESS_NAME",
     "ROUND_EVENT_NAME",
     "STATE_RESET_EVENT_NAME",
     "VIOLATION_EVENT_NAME",
     "EmitEvent",
     "SendMessage",
+    "SystemEventWriter",
     "WatchConfig",
     "default_emitter",
     "observe_invariants",
@@ -57,6 +56,7 @@ PROCESS_NAME = "runtime-invariant-watch"
 ROUND_EVENT_NAME = "runtime_invariant_watch_round"
 VIOLATION_EVENT_NAME = "runtime_invariant_violation"
 STATE_RESET_EVENT_NAME = "runtime_invariant_state_reset"
+DELIVERY_EXHAUSTED_EVENT_NAME = "runtime_invariant_delivery_exhausted"
 
 SendMessage = Callable[[int, str], None]
 EmitEvent = Callable[[str, Mapping[str, object], EventLevel], None]
@@ -83,6 +83,8 @@ class WatchConfig:
     confirm_rounds: int = 2
     max_alerts_per_message: int = 20
     acked_check_window: int = 20
+    max_delivery_attempts: int = 5
+    send_timeout_seconds: float = 20.0
     lead_agent: int = 405
     ops_agent: int = 1818
 
@@ -380,6 +382,26 @@ def _parse_invariant(raw: object) -> InvariantCode | None:
             return None
 
 
+def _parse_int_tuple(raw: object) -> tuple[int, ...]:
+    if not is_object_list(raw):
+        return ()
+    return tuple(item for item in raw if isinstance(item, int) and not isinstance(item, bool))
+
+
+def _parse_attempts(raw: object) -> dict[int, int]:
+    attempts: dict[int, int] = {}
+    if not is_object_dict(raw):
+        return attempts
+    for key, val in raw.items():
+        if not isinstance(val, int) or isinstance(val, bool) or val < 0:
+            continue
+        try:
+            attempts[int(key)] = val
+        except ValueError:
+            continue
+    return attempts
+
+
 def _parse_violations(raw: object) -> dict[str, ViolationRecord]:
     violations: dict[str, ViolationRecord] = {}
     if not is_object_dict(raw):
@@ -392,7 +414,6 @@ def _parse_violations(raw: object) -> dict[str, ViolationRecord]:
         subject = item.get("subject")
         evidence = item.get("evidence")
         streak = item.get("streak")
-        reported = item.get("reported")
         if (
             invariant is None
             or not isinstance(agent_id, int)
@@ -401,24 +422,18 @@ def _parse_violations(raw: object) -> dict[str, ViolationRecord]:
             or not isinstance(evidence, str)
             or not isinstance(streak, int)
             or isinstance(streak, bool)
-            or not isinstance(reported, bool)
         ):
             continue
-        raw_targets = item.get("notified_targets")
-        notified_targets = (
-            tuple(t for t in raw_targets if isinstance(t, int) and not isinstance(t, bool))
-            if is_object_list(raw_targets)
-            else ()
-        )
         violations[key] = ViolationRecord(
             invariant=invariant,
             agent_id=agent_id,
             subject=subject,
             evidence=evidence,
             streak=streak,
-            reported=reported,
-            notified_targets=notified_targets,
-            event_emitted=bool(item.get("event_emitted", reported)),
+            notified_targets=_parse_int_tuple(item.get("notified_targets")),
+            delivery_attempts=_parse_attempts(item.get("delivery_attempts")),
+            exhausted_targets=_parse_int_tuple(item.get("exhausted_targets")),
+            event_emitted=bool(item.get("event_emitted", False)),
         )
     return violations
 
@@ -452,31 +467,28 @@ def _parse_watermarks(raw: object) -> dict[int, StreamWatermark]:
     return watermarks
 
 
-def read_state(path: Path) -> tuple[MonitorState, StateResetReason | None]:
+def read_state(path: Path) -> tuple[MonitorState, bool]:
     if not path.exists():
-        return MonitorState(), "missing"
+        return MonitorState(), False
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return MonitorState(), "corrupt"
-    if not is_object_dict(payload) or payload.get("version") != 1:
-        return MonitorState(), "corrupt"
-    initialized = payload.get("initialized")
-    if not isinstance(initialized, bool):
-        return MonitorState(), "corrupt"
+        return MonitorState(), True
+    if not is_object_dict(payload) or payload.get("version") != 2:
+        return MonitorState(), True
     state = MonitorState(
-        initialized=initialized,
         violations=_parse_violations(payload.get("violations")),
         watermarks=_parse_watermarks(payload.get("watermarks")),
+        pending_reset_notice_targets=_parse_int_tuple(payload.get("pending_reset_notice_targets")),
     )
-    return state, (None if initialized else "missing")
+    return state, False
 
 
 def write_state(path: Path, state: MonitorState) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
-        "version": 1,
-        "initialized": state.initialized,
+        "version": 2,
+        "pending_reset_notice_targets": list(state.pending_reset_notice_targets),
         "violations": {
             key: {
                 "invariant": record.invariant,
@@ -484,8 +496,11 @@ def write_state(path: Path, state: MonitorState) -> None:
                 "subject": record.subject,
                 "evidence": record.evidence,
                 "streak": record.streak,
-                "reported": record.reported,
                 "notified_targets": list(record.notified_targets),
+                "delivery_attempts": {
+                    str(target): count for target, count in sorted(record.delivery_attempts.items())
+                },
+                "exhausted_targets": list(record.exhausted_targets),
                 "event_emitted": record.event_emitted,
             }
             for key, record in sorted(state.violations.items())
@@ -532,73 +547,63 @@ class _DeliverySummary:
     notified: int = 0
     notify_failures: int = 0
     emit_failures: int = 0
-    baseline_failed: bool = False
-    failed_events: list[str] | None = None
-    failed_targets: dict[str, list[int]] | None = None
-
-
-def _deliver_baseline(
-    decision: RoundDecision,
-    *,
-    checked_streams: int,
-    lead_agent: int,
-    send: SendMessage,
-    emit: EmitEvent,
-    summary: _DeliverySummary,
-) -> None:
-    reason = decision.state_reset_reason or "missing"
-    try:
-        emit(
-            STATE_RESET_EVENT_NAME,
-            {
-                "reason": reason,
-                "checked_streams": checked_streams,
-                "live_violations": len(decision.live_observed),
-                "terminated_violations": len(decision.terminated_observed),
-            },
-            "warning",
-        )
-    except Exception as exc:
-        summary.emit_failures += 1
-        summary.notes.append(f"state_reset_emit_failed={type(exc).__name__}:{exc}")
-    if decision.baseline_summary is not None:
-        try:
-            send(lead_agent, decision.baseline_summary)
-            summary.notified += 1
-            summary.notes.append(f"baseline_summary({reason})->#{lead_agent}")
-        except Exception as exc:
-            summary.baseline_failed = True
-            summary.notify_failures += 1
-            summary.notes.append(
-                f"baseline_summary_failed=#{lead_agent}:{type(exc).__name__}:{exc}"
-            )
 
 
 def _deliver_round(
     decision: RoundDecision,
     *,
+    state_path: Path,
     checked_streams: int,
-    lead_agent: int,
-    notify_agents: Sequence[int],
-    max_alerts_per_message: int,
+    config: WatchConfig,
     send: SendMessage,
     emit: EmitEvent,
-) -> _DeliverySummary:
-    summary = _DeliverySummary(notes=[], failed_events=[], failed_targets={})
-    assert summary.failed_events is not None and summary.failed_targets is not None
-    if decision.baseline:
-        _deliver_baseline(
-            decision,
-            checked_streams=checked_streams,
-            lead_agent=lead_agent,
-            send=send,
-            emit=emit,
-            summary=summary,
-        )
-        return summary
+) -> tuple[MonitorState, _DeliverySummary]:
+    state = decision.next_state
+    summary = _DeliverySummary(notes=[])
 
-    by_target: dict[int, list[ConfirmedAlert]] = {t: [] for t in dict.fromkeys(notify_agents)}
-    for alert in decision.confirmed_new:
+    if decision.state_corrupt:
+        try:
+            emit(
+                STATE_RESET_EVENT_NAME,
+                {
+                    "reason": "corrupt",
+                    "checked_streams": checked_streams,
+                    "live_violations": len(decision.live_observed),
+                    "terminated_violations": len(decision.terminated_observed),
+                },
+                "warning",
+            )
+            summary.notes.append("state_reset(corrupt)")
+        except Exception as exc:
+            summary.emit_failures += 1
+            summary.notes.append(f"state_reset_emit_failed={type(exc).__name__}:{exc}")
+
+    write_state(state_path, state)
+
+    for exhausted in decision.exhausted_deliveries:
+        v = exhausted.violation
+        key = v.key()
+        try:
+            emit(
+                DELIVERY_EXHAUSTED_EVENT_NAME,
+                {
+                    "agent_id": v.agent_id,
+                    "invariant": v.invariant,
+                    "subject": v.subject,
+                    "target_agent_id": exhausted.target,
+                    "attempts": exhausted.attempts,
+                },
+                "error",
+            )
+            state = state.with_target_exhausted(key, exhausted.target)
+            write_state(state_path, state)
+            summary.notes.append(f"delivery_exhausted={key}->#{exhausted.target}")
+        except Exception as exc:
+            summary.emit_failures += 1
+            summary.notes.append(f"exhausted_emit_failed={key}:{type(exc).__name__}:{exc}")
+
+    by_target: dict[int, list[ConfirmedAlert]] = {t: [] for t in config.notify_agents}
+    for alert in decision.confirmed_alerts:
         v = alert.violation
         key = v.key()
         if alert.emit_event:
@@ -614,8 +619,9 @@ def _deliver_round(
                     },
                     "warning",
                 )
+                state = state.with_event_emitted(key)
+                write_state(state_path, state)
             except Exception as exc:
-                summary.failed_events.append(key)
                 summary.emit_failures += 1
                 summary.notes.append(f"violation_emit_failed={key}:{type(exc).__name__}:{exc}")
         for target in alert.pending_targets:
@@ -624,18 +630,27 @@ def _deliver_round(
     for target, target_alerts in by_target.items():
         if not target_alerts:
             continue
-        text = format_batch_violation_message(target_alerts, max_items=max_alerts_per_message)
+        keys = [alert.violation.key() for alert in target_alerts]
+        state = state.with_attempt_started(keys, target)
+        write_state(state_path, state)
+        text = format_batch_violation_message(
+            target_alerts,
+            max_per_invariant=config.max_alerts_per_message,
+            state_reset_notice=target in state.pending_reset_notice_targets,
+        )
         try:
             send(target, text)
-            summary.notified += 1
         except Exception as exc:
             summary.notify_failures += 1
-            for alert in target_alerts:
-                summary.failed_targets.setdefault(alert.violation.key(), []).append(target)
             summary.notes.append(
                 f"notify_failed=batch({len(target_alerts)})->#{target}:{type(exc).__name__}:{exc}"
             )
-    return summary
+            continue
+        state = state.with_target_delivered(keys, target)
+        write_state(state_path, state)
+        summary.notified += 1
+
+    return state, summary
 
 
 def _counts_by_invariant(violations: Sequence[Violation]) -> dict[InvariantCode, int]:
@@ -643,6 +658,30 @@ def _counts_by_invariant(violations: Sequence[Violation]) -> dict[InvariantCode,
     for item in violations:
         counts[item.invariant] += 1
     return counts
+
+
+def _format_dry_run(
+    observation: RoundObservation,
+    decision: RoundDecision,
+    raw_counts: Mapping[InvariantCode, int],
+) -> str:
+    header = (
+        f"dry_run=1 streams={len(observation.streams)} "
+        f"active={len(decision.live_observed)} terminated={len(decision.terminated_observed)} "
+        f"i4={raw_counts['I4']} i6a={raw_counts['I6a']} "
+        f"i6b={raw_counts['I6b']} i7={raw_counts['I7']} "
+        f"confirmed_i4={decision.confirmed_counts['I4']} "
+        f"confirmed_i6a={decision.confirmed_counts['I6a']} "
+        f"confirmed_i6b={decision.confirmed_counts['I6b']} "
+        f"confirmed_i7={decision.confirmed_counts['I7']}"
+    )
+    if not decision.live_observed:
+        return header
+    details = [
+        f"  {item.invariant} #{item.agent_id} [{item.subject}]: {item.evidence}"
+        for item in decision.live_observed
+    ]
+    return "\n".join([header, *details])
 
 
 def run_round(
@@ -655,7 +694,7 @@ def run_round(
     emit: EmitEvent,
     dry_run: bool = False,
 ) -> str:
-    state, reset_reason = read_state(state_path)
+    state, state_corrupt = read_state(state_path)
     observation = observe_invariants(
         conn,
         now=now,
@@ -667,51 +706,40 @@ def run_round(
         state,
         confirm_rounds=config.confirm_rounds,
         notify_targets=config.notify_agents,
-        state_reset_reason=reset_reason,
-        max_alerts_per_message=config.max_alerts_per_message,
+        max_delivery_attempts=config.max_delivery_attempts,
+        state_corrupt=state_corrupt,
     )
-    counts = _counts_by_invariant(decision.live_observed)
+    raw_counts = _counts_by_invariant(decision.live_observed)
     if dry_run:
-        return (
-            f"dry_run=1 baseline={int(decision.baseline)} streams={len(observation.streams)} "
-            f"active={len(decision.live_observed)} terminated={len(decision.terminated_observed)} "
-            f"i4={counts['I4']} i6a={counts['I6a']} i6b={counts['I6b']} i7={counts['I7']} "
-            f"would_confirm={len(decision.confirmed_new)}"
-        )
+        return _format_dry_run(observation, decision, raw_counts)
 
-    write_state(state_path, decision.next_state)
-    delivery = _deliver_round(
+    _final_state, delivery = _deliver_round(
         decision,
+        state_path=state_path,
         checked_streams=len(observation.streams),
-        lead_agent=config.lead_agent,
-        notify_agents=config.notify_agents,
-        max_alerts_per_message=config.max_alerts_per_message,
+        config=config,
         send=send,
         emit=emit,
     )
-    if delivery.baseline_failed or delivery.failed_events or delivery.failed_targets:
-        final_state = apply_delivery_outcomes(
-            decision.next_state,
-            baseline_failed=delivery.baseline_failed,
-            failed_events=delivery.failed_events or (),
-            failed_targets=delivery.failed_targets,
-        )
-        write_state(state_path, final_state)
 
     try:
         emit(
             ROUND_EVENT_NAME,
             {
                 "rounds": 1,
-                "baseline": decision.baseline,
                 "checked_streams": len(observation.streams),
                 "active_violations": len(decision.live_observed),
                 "terminated_count": len(decision.terminated_observed),
-                "confirmed_new": len(decision.confirmed_new),
-                "i4_count": counts["I4"],
-                "i6a_count": counts["I6a"],
-                "i6b_count": counts["I6b"],
-                "i7_count": counts["I7"],
+                "confirmed_i4_count": decision.confirmed_counts["I4"],
+                "confirmed_i6a_count": decision.confirmed_counts["I6a"],
+                "confirmed_i6b_count": decision.confirmed_counts["I6b"],
+                "confirmed_i7_count": decision.confirmed_counts["I7"],
+                "i4_count": raw_counts["I4"],
+                "i6a_count": raw_counts["I6a"],
+                "i6b_count": raw_counts["I6b"],
+                "i7_count": raw_counts["I7"],
+                "confirmed_new": len(decision.confirmed_alerts),
+                "delivery_exhausted": len(decision.exhausted_deliveries),
                 "notified": delivery.notified,
                 "notify_failures": delivery.notify_failures,
             },
@@ -722,15 +750,14 @@ def run_round(
         delivery.notes.append(f"round_emit_failed={type(exc).__name__}:{exc}")
 
     parts = [
-        f"round baseline={int(decision.baseline)}",
-        f"streams={len(observation.streams)}",
+        f"round streams={len(observation.streams)}",
         f"active={len(decision.live_observed)}",
         f"terminated={len(decision.terminated_observed)}",
-        f"i4={counts['I4']}",
-        f"i6a={counts['I6a']}",
-        f"i6b={counts['I6b']}",
-        f"i7={counts['I7']}",
-        f"confirmed_new={len(decision.confirmed_new)}",
+        f"i4={raw_counts['I4']}",
+        f"i6a={raw_counts['I6a']}",
+        f"i6b={raw_counts['I6b']}",
+        f"i7={raw_counts['I7']}",
+        f"confirmed=({decision.confirmed_counts['I4']},{decision.confirmed_counts['I6a']},{decision.confirmed_counts['I6b']},{decision.confirmed_counts['I7']})",
         f"recovered={len(decision.recovered_keys)}",
         f"notified={delivery.notified}",
     ]

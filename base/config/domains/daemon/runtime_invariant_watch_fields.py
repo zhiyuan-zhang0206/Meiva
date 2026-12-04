@@ -12,7 +12,7 @@ class RuntimeInvariantWatchFields:
         description=(
             "How many seconds after agents_meta.status_changed_at an inactive agent "
             "(status <> 'running') may still hold an unclosed turn_opened before the runtime "
-            "invariant watch records an I4 sighting. Default 30 seconds avoids transient "
+            "invariant watch counts an I4 sighting. Default 30 seconds avoids transient "
             "settlement races when a five-minute check samples right as a turn finishes, while "
             "still surfacing stuck unclosed turns on the next check."
         ),
@@ -48,15 +48,15 @@ class RuntimeInvariantWatchFields:
     )
 
     runtime_invariant_watch_max_alerts_per_message: int = Field(
-        title="Maximum violations listed per aggregated alert message",
+        title="Maximum violations listed per invariant section in an aggregated alert",
         default=20,
         ge=1,
         alias="MEIVA_RUNTIME_INVARIANT_WATCH_MAX_ALERTS_PER_MESSAGE",
         description=(
-            "Maximum number of violations rendered in detail inside one round's aggregated "
-            "message to each recipient (or one baseline summary); excess items are summarized "
-            "as 'and N more'. Default 20 keeps a single inbox message readable during a "
-            "cluster-wide outage while preventing per-violation message floods."
+            "Maximum number of violations rendered in detail per invariant section (I4, I6a, "
+            "I6b, I7) inside one round's aggregated message to each recipient; excess items in "
+            "that section are summarized as 'and N more' so one noisy invariant can never crowd "
+            "out another. Default 20 keeps each message readable during a widespread outage."
         ),
         json_schema_extra={
             "capability": "common",
@@ -88,15 +88,57 @@ class RuntimeInvariantWatchFields:
         },
     )
 
+    runtime_invariant_watch_max_delivery_attempts: int = Field(
+        title="Maximum delivery attempts per violation and recipient before error escalation",
+        default=5,
+        ge=1,
+        alias="MEIVA_RUNTIME_INVARIANT_WATCH_MAX_DELIVERY_ATTEMPTS",
+        description=(
+            "How many rounds runtime-invariant-watch may attempt to deliver a confirmed "
+            "violation to one recipient (at-least-once delivery across transient errors or "
+            "mid-send crashes) before emitting a runtime_invariant_delivery_exhausted error "
+            "event and stopping retries for that violation/recipient pair. Default 5 (~25 "
+            "minutes across 5-minute rounds) survives transient gateway restarts without "
+            "retrying forever."
+        ),
+        json_schema_extra={
+            "capability": "common",
+            "restart_required": "schedule",
+            "writable": True,
+            "sensitive": False,
+            "scope": "cluster-pinned",
+        },
+    )
+
+    runtime_invariant_watch_send_timeout_seconds: float = Field(
+        title="Per-recipient alert send HTTP timeout (seconds)",
+        default=20.0,
+        gt=0,
+        le=60.0,
+        alias="MEIVA_RUNTIME_INVARIANT_WATCH_SEND_TIMEOUT_SECONDS",
+        description=(
+            "HTTP timeout in seconds for each aggregated alert send_message call (paired with "
+            "max_retries=1). Default 20s caps one recipient at ~41s and both recipients at "
+            "~82s, well inside the schedule's 300s timeout so a slow gateway cannot cause "
+            "mid-send termination before state updates finish."
+        ),
+        json_schema_extra={
+            "capability": "common",
+            "restart_required": "schedule",
+            "writable": True,
+            "sensitive": False,
+            "scope": "cluster-pinned",
+        },
+    )
+
     runtime_invariant_watch_lead_agent_id: int = Field(
-        title="Lead agent receiving runtime invariant alerts and baseline summaries",
+        title="Lead agent receiving runtime invariant alerts",
         default=405,
         ge=1,
         alias="MEIVA_RUNTIME_INVARIANT_LEAD_AGENT",
         description=(
-            "Agent ID of the Meiva P0 lead who receives the first-run/rebuild baseline summary "
-            "and confirmed Runtime Protocol invariant alerts. Default 405 is the cluster's "
-            "standing Meiva P0 lead."
+            "Agent ID of the Meiva P0 lead who receives confirmed Runtime Protocol invariant "
+            "alerts. Default 405 is the cluster's standing Meiva P0 lead."
         ),
         json_schema_extra={
             "capability": "common",

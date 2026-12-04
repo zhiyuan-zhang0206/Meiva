@@ -5,11 +5,12 @@ from __future__ import annotations
 import os
 import sys
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
-import meiva
 from base.config import settings
 from base.paths.home import resolve_meiva_home
+from meiva import gateway_client
 from schedules.jobs.entry import open_schedule_entry
 from schedules.jobs.watch.runtime_invariant_watch import (
     WatchConfig,
@@ -28,8 +29,19 @@ def _config_from_settings() -> WatchConfig:
         confirm_rounds=daemon.runtime_invariant_watch_confirm_rounds,
         max_alerts_per_message=daemon.runtime_invariant_watch_max_alerts_per_message,
         acked_check_window=daemon.runtime_invariant_watch_acked_check_window,
+        max_delivery_attempts=daemon.runtime_invariant_watch_max_delivery_attempts,
+        send_timeout_seconds=daemon.runtime_invariant_watch_send_timeout_seconds,
         lead_agent=daemon.runtime_invariant_watch_lead_agent_id,
         ops_agent=daemon.runtime_invariant_watch_ops_agent_id,
+    )
+
+
+def _send_bounded(agent_id: int, content: str, *, timeout_seconds: float) -> None:
+    gateway_client.send_message(
+        agent_id,
+        content=content,
+        timeout_seconds=timeout_seconds,
+        max_retries=1,
     )
 
 
@@ -41,12 +53,13 @@ if __name__ == "__main__":
     ) as inputs:
         now = datetime.now(UTC)
         slot = now if once else parse_scheduled_for(os.environ.get("MEIVA_SCHEDULED_FOR"))
+        cfg = _config_from_settings()
         watch_once(
             slot,
             inputs=inputs,
             state_path=Path("state.json"),
             now=now,
-            config=_config_from_settings(),
-            send=meiva.agents.send_message,
+            config=cfg,
+            send=partial(_send_bounded, timeout_seconds=cfg.send_timeout_seconds),
             dry_run=once,
         )

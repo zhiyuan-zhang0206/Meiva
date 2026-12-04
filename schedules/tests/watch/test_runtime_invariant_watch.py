@@ -8,6 +8,7 @@ from typing import cast
 from uuid import UUID, uuid4
 
 import psycopg
+import pytest
 
 from base.cluster.machine import MachineIdentityReader
 from base.daemon.schedules.inputs import ScheduleInputs
@@ -16,6 +17,7 @@ from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry import EventPipeline
 from schedules.jobs.telemetry_event import EventLevel
 from schedules.jobs.watch.runtime_invariant_watch import (
+    DELIVERY_EXHAUSTED_EVENT_NAME,
     ROUND_EVENT_NAME,
     STATE_RESET_EVENT_NAME,
     VIOLATION_EVENT_NAME,
@@ -383,11 +385,11 @@ def test_i4_detects_unclosed_and_mismatched_turn_ended_on_non_running_agents(
     }
 
 
-def test_i4_does_not_realert_across_running_and_grace_until_turn_actually_recovers(
+def test_i4_pauses_on_running_and_grace_without_resetting_streak_or_realerting(
     db_conn: psycopg.Connection, tmp_path: Path
 ) -> None:
     state_path = tmp_path / "state.json"
-    agent = _create_agent(db_conn, status="running", status_changed_at=_T0 - timedelta(minutes=5))
+    agent = _create_agent(db_conn, status="idling", status_changed_at=_T0 - timedelta(minutes=5))
     _add_epoch(db_conn, agent, seq=0)
     ctx = _add_stream(db_conn, agent, epoch=0)
     turn1 = uuid4()
@@ -406,11 +408,13 @@ def test_i4_does_not_realert_across_running_and_grace_until_turn_actually_recove
         )
 
     _run(_T0)
-    sent.clear()
+    assert sent == []
 
-    _set_status(db_conn, agent, status="idling", status_changed_at=_T0 + timedelta(minutes=1))
+    _set_status(db_conn, agent, status="running", status_changed_at=_T0 + timedelta(minutes=2))
     _run(_T0 + timedelta(minutes=5))
     assert sent == []
+
+    _set_status(db_conn, agent, status="idling", status_changed_at=_T0 + timedelta(minutes=7))
     _run(_T0 + timedelta(minutes=10))
     assert [t for t, _ in sent] == [405, 1818]
     assert str(turn1) in sent[0][1]
@@ -423,16 +427,15 @@ def test_i4_does_not_realert_across_running_and_grace_until_turn_actually_recove
     )
     _run(_T0 + timedelta(minutes=20))
     _run(_T0 + timedelta(minutes=25))
-    _run(_T0 + timedelta(minutes=30))
     assert sent == []
 
     _add_event(db_conn, agent, seq=2, epoch=0, context_id=ctx, kind="turn_ended", turn_id=turn1)
-    _run(_T0 + timedelta(minutes=35))
+    _run(_T0 + timedelta(minutes=30))
     turn2 = uuid4()
     _add_event(db_conn, agent, seq=3, epoch=0, context_id=ctx, kind="turn_opened", turn_id=turn2)
-    _run(_T0 + timedelta(minutes=40))
+    _run(_T0 + timedelta(minutes=35))
     assert sent == []
-    _run(_T0 + timedelta(minutes=45))
+    _run(_T0 + timedelta(minutes=40))
     assert [t for t, _ in sent] == [405, 1818]
     assert str(turn2) in sent[0][1]
 
@@ -701,9 +704,6 @@ def test_i6b_does_not_false_positive_when_seal_precedes_persist_last_active(
 
     _run(_T0)
     _run(_T0 + timedelta(minutes=5))
-    sent.clear()
-    emitted.clear()
-
     with db_conn.cursor() as cur:
         cur.execute("UPDATE agent_runtime_streams SET last_seq = 14 WHERE agent_id = %s", (agent,))
     db_conn.commit()
@@ -749,8 +749,6 @@ def test_i6b_confirms_stalled_stream_after_two_rounds_and_dedups(
 
     _run(_T0)
     _run(_T0 + timedelta(minutes=5))
-    sent.clear()
-    emitted.clear()
 
     with db_conn.cursor() as cur:
         cur.execute(
@@ -766,12 +764,15 @@ def test_i6b_confirms_stalled_stream_after_two_rounds_and_dedups(
             "UPDATE agent_runtime_streams SET last_seq = 11 WHERE agent_id = %s", (transient,)
         )
     db_conn.commit()
+    emitted.clear()
     _run(_T0 + timedelta(minutes=15))
     assert [target for target, _ in sent] == [405, 1818]
     assert f"#{stalled}" in sent[0][1] and "I6b" in sent[0][1] and "last_seq=10" in sent[0][1]
     assert f"#{transient}" not in sent[0][1]
     v_events = [attrs for name, attrs, _ in emitted if name == VIOLATION_EVENT_NAME]
     assert len(v_events) == 1 and v_events[0]["agent_id"] == stalled
+    round_attrs = [attrs for name, attrs, _ in emitted if name == ROUND_EVENT_NAME][-1]
+    assert round_attrs["confirmed_i6b_count"] == 1
 
     sent.clear()
     emitted.clear()
@@ -801,8 +802,6 @@ def test_i6b_rearms_after_stream_recovers_and_stalls_again(
 
     _run(_T0)
     _run(_T0 + timedelta(minutes=5))
-    sent.clear()
-
     with db_conn.cursor() as cur:
         cur.execute(
             "UPDATE agents_meta SET last_active_at = %s WHERE id = %s",
@@ -836,61 +835,152 @@ def test_i6b_rearms_after_stream_recovers_and_stalls_again(
     assert "last_seq=14" in sent[0][1]
 
 
-def test_first_round_and_corrupt_state_rebuild_baseline_with_warning_and_summary(
+def test_crash_mid_send_redelivers_at_least_once_and_exhausts_at_cap(
     db_conn: psycopg.Connection, tmp_path: Path
 ) -> None:
     state_path = tmp_path / "state.json"
-    a_i4 = _create_agent(db_conn, status="idling", status_changed_at=_T0 - timedelta(minutes=5))
-    _add_epoch(db_conn, a_i4, seq=0)
-    ctx4 = _add_stream(db_conn, a_i4, epoch=0)
-    _add_event(db_conn, a_i4, seq=1, epoch=0, context_id=ctx4, kind="turn_opened", turn_id=uuid4())
-
-    sent: list[tuple[int, str]] = []
-    emitted: list[tuple[str, Mapping[str, object], EventLevel]] = []
+    cfg = WatchConfig(max_delivery_attempts=2)
+    agent = _create_agent(db_conn, status="idling", status_changed_at=_T0 - timedelta(minutes=5))
+    _add_epoch(db_conn, agent, seq=0)
+    ctx = _add_stream(db_conn, agent, epoch=0)
+    _add_event(db_conn, agent, seq=1, epoch=0, context_id=ctx, kind="turn_opened", turn_id=uuid4())
 
     run_round(
         conn=db_conn,
         state_path=state_path,
         now=_T0,
-        config=_CFG,
-        send=lambda target, text: sent.append((target, text)),
-        emit=lambda name, attrs, level: emitted.append((name, dict(attrs), level)),
+        config=cfg,
+        send=lambda _t, _m: None,
+        emit=lambda _n, _a, _l: None,
     )
-    assert [t for t, _ in sent] == [405]
-    assert "State file missing - initialized baseline" in sent[0][1]
-    assert f"#{a_i4}" in sent[0][1] and "I4=1" in sent[0][1]
-    resets = [(attrs, lvl) for name, attrs, lvl in emitted if name == STATE_RESET_EVENT_NAME]
-    assert resets == [
-        (
-            {
-                "reason": "missing",
-                "checked_streams": 1,
-                "live_violations": 1,
-                "terminated_violations": 0,
-            },
-            "warning",
-        )
-    ]
 
-    state_path.write_text("{broken-json", encoding="utf-8")
-    sent.clear()
-    emitted.clear()
+    def kill_in_send(target: int, _text: str) -> None:
+        if target == 405:
+            raise SystemExit(137)
+
+    with pytest.raises(SystemExit):
+        run_round(
+            conn=db_conn,
+            state_path=state_path,
+            now=_T0 + timedelta(minutes=5),
+            config=cfg,
+            send=kill_in_send,
+            emit=lambda _n, _a, _l: None,
+        )
+
+    after_crash, corrupt = read_state(state_path)
+    assert corrupt is False
+    record = next(iter(after_crash.violations.values()))
+    assert record.delivery_attempts == {405: 1}
+    assert 405 not in record.notified_targets
+
+    sent_r3: list[int] = []
+
+    def fail_1818(target: int, _text: str) -> None:
+        if target == 1818:
+            raise RuntimeError("gateway timeout")
+        sent_r3.append(target)
+
+    run_round(
+        conn=db_conn,
+        state_path=state_path,
+        now=_T0 + timedelta(minutes=10),
+        config=cfg,
+        send=fail_1818,
+        emit=lambda _n, _a, _l: None,
+    )
+    assert sent_r3 == [405]
+
+    run_round(
+        conn=db_conn,
+        state_path=state_path,
+        now=_T0 + timedelta(minutes=15),
+        config=cfg,
+        send=fail_1818,
+        emit=lambda _n, _a, _l: None,
+    )
+
+    exhausted_events: list[tuple[Mapping[str, object], EventLevel]] = []
+    sent_r5: list[int] = []
+    run_round(
+        conn=db_conn,
+        state_path=state_path,
+        now=_T0 + timedelta(minutes=20),
+        config=cfg,
+        send=lambda target, _text: sent_r5.append(target),
+        emit=lambda name, attrs, lvl: (
+            exhausted_events.append((dict(attrs), lvl))
+            if name == DELIVERY_EXHAUSTED_EVENT_NAME
+            else None
+        ),
+    )
+    assert sent_r5 == []
+    assert len(exhausted_events) == 1
+    assert exhausted_events[0][0]["target_agent_id"] == 1818
+    assert exhausted_events[0][0]["attempts"] == 2
+    assert exhausted_events[0][1] == "error"
+
+
+def test_per_invariant_sections_never_crowd_out_another_invariant(
+    db_conn: psycopg.Connection, tmp_path: Path
+) -> None:
+    state_path = tmp_path / "state.json"
+    cfg = WatchConfig(max_alerts_per_message=2)
+    for _ in range(4):
+        aid = _create_agent(db_conn, status="idling", status_changed_at=_T0 - timedelta(minutes=5))
+        _add_epoch(db_conn, aid, seq=0)
+        ctx = _add_stream(db_conn, aid, epoch=0)
+        _add_event(
+            db_conn, aid, seq=1, epoch=0, context_id=ctx, kind="turn_opened", turn_id=uuid4()
+        )
+
+    switched_at = _T0 - timedelta(minutes=20)
+    i7_agents: list[int] = []
+    for _ in range(2):
+        aid = _create_agent(
+            db_conn, status="idling", harness="codex", last_active_at=_T0 - timedelta(minutes=5)
+        )
+        _add_epoch(
+            db_conn,
+            aid,
+            seq=0,
+            harness="meiva",
+            started_at=_T0 - timedelta(hours=2),
+            ended_at=switched_at,
+        )
+        _add_epoch(db_conn, aid, seq=1, harness="codex", started_at=switched_at, ended_at=None)
+        _add_stream(db_conn, aid, epoch=0, last_seq=5)
+        i7_agents.append(aid)
+
+    sent: list[tuple[int, str]] = []
+    run_round(
+        conn=db_conn,
+        state_path=state_path,
+        now=_T0,
+        config=cfg,
+        send=lambda t, m: sent.append((t, m)),
+        emit=lambda _n, _a, _l: None,
+    )
+    assert sent == []
+
     run_round(
         conn=db_conn,
         state_path=state_path,
         now=_T0 + timedelta(minutes=5),
-        config=_CFG,
-        send=lambda target, text: sent.append((target, text)),
-        emit=lambda name, attrs, level: emitted.append((name, dict(attrs), level)),
+        config=cfg,
+        send=lambda t, m: sent.append((t, m)),
+        emit=lambda _n, _a, _l: None,
     )
-    assert [t for t, _ in sent] == [405]
-    assert "State file corrupted - rebuilt baseline" in sent[0][1]
-    assert f"#{a_i4}" in sent[0][1]
-    resets = [(attrs, lvl) for name, attrs, lvl in emitted if name == STATE_RESET_EVENT_NAME]
-    assert resets[0][0]["reason"] == "corrupt" and resets[0][1] == "warning"
+    assert [t for t, _ in sent] == [405, 1818]
+    for _t, body in sent:
+        assert "### I4 (4 total)" in body
+        assert "... and 2 more I4 violation(s) omitted" in body
+        assert "### I7 (2 total)" in body
+        for aid in i7_agents:
+            assert f"#{aid}" in body
 
 
-def test_baseline_send_failure_keeps_state_uninitialized_and_retries(
+def test_corrupt_state_emits_warning_and_marks_next_alert_as_possible_repeat(
     db_conn: psycopg.Connection, tmp_path: Path
 ) -> None:
     state_path = tmp_path / "state.json"
@@ -899,33 +989,100 @@ def test_baseline_send_failure_keeps_state_uninitialized_and_retries(
     ctx = _add_stream(db_conn, agent, epoch=0)
     _add_event(db_conn, agent, seq=1, epoch=0, context_id=ctx, kind="turn_opened", turn_id=uuid4())
 
-    def refuse(_target: int, _text: str) -> None:
-        raise RuntimeError("gateway down")
+    state_path.write_text("{corrupt-json", encoding="utf-8")
+    sent: list[tuple[int, str]] = []
+    emitted: list[tuple[str, Mapping[str, object], EventLevel]] = []
 
-    line = run_round(
+    run_round(
         conn=db_conn,
         state_path=state_path,
         now=_T0,
         config=_CFG,
-        send=refuse,
-        emit=lambda _n, _a, _l: None,
+        send=lambda t, m: sent.append((t, m)),
+        emit=lambda n, a, lvl: emitted.append((n, dict(a), lvl)),
     )
-    assert "notify_failures=1" in line
-    state_after_fail, reason = read_state(state_path)
-    assert state_after_fail.initialized is False and reason == "missing"
+    assert sent == []
+    resets = [(attrs, lvl) for n, attrs, lvl in emitted if n == STATE_RESET_EVENT_NAME]
+    assert resets == [
+        (
+            {
+                "reason": "corrupt",
+                "checked_streams": 1,
+                "live_violations": 1,
+                "terminated_violations": 0,
+            },
+            "warning",
+        )
+    ]
 
-    sent: list[tuple[int, str]] = []
     run_round(
         conn=db_conn,
         state_path=state_path,
         now=_T0 + timedelta(minutes=5),
         config=_CFG,
-        send=lambda target, text: sent.append((target, text)),
-        emit=lambda _n, _a, _l: None,
+        send=lambda t, m: sent.append((t, m)),
+        emit=lambda n, a, lvl: emitted.append((n, dict(a), lvl)),
     )
-    assert [t for t, _ in sent] == [405]
-    state_after_ok, reason_ok = read_state(state_path)
-    assert state_after_ok.initialized is True and reason_ok is None
+    assert [t for t, _ in sent] == [405, 1818]
+    for _t, body in sent:
+        assert "WARNING: state file was corrupted and reset" in body
+
+
+def test_busy_cluster_rotating_transient_pending_keeps_confirmed_gauge_zero(
+    db_conn: psycopg.Connection, tmp_path: Path
+) -> None:
+    state_path = tmp_path / "state.json"
+    agent = _create_agent(db_conn)
+    _add_epoch(db_conn, agent, seq=0)
+    ctx = _add_stream(db_conn, agent, epoch=0)
+
+    sent: list[tuple[int, str]] = []
+    emitted: list[tuple[str, Mapping[str, object], EventLevel]] = []
+
+    for idx in range(1, 5):
+        if idx > 1:
+            with db_conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE agent_runtime_effects SET state = 'acked' WHERE agent_id = %s AND effect_no = %s",
+                    (agent, idx - 1),
+                )
+            db_conn.commit()
+        src = _add_event(
+            db_conn,
+            agent,
+            seq=idx,
+            epoch=0,
+            context_id=ctx,
+            kind="reply",
+            provenance="native",
+            checkpoint_id=f"ckpt-{idx}",
+        )
+        _add_effect(
+            db_conn,
+            agent,
+            kind="publication",
+            effect_no=idx,
+            business_key=f"reply:{idx}",
+            state="pending",
+            source_key=src,
+        )
+        if idx > 1:
+            prev_key = f"reply:{idx - 1}"
+            _add_publication(db_conn, agent, business_key=prev_key, content="ok")
+        run_round(
+            conn=db_conn,
+            state_path=state_path,
+            now=_T0 + timedelta(minutes=5 * idx),
+            config=_CFG,
+            send=lambda t, m: sent.append((t, m)),
+            emit=lambda n, a, lvl: emitted.append((n, dict(a), lvl)),
+        )
+
+    assert sent == []
+    round_events = [attrs for n, attrs, _ in emitted if n == ROUND_EVENT_NAME]
+    assert len(round_events) == 4
+    assert all(attrs["i6a_count"] == 1 for attrs in round_events)
+    assert all(attrs["confirmed_i6a_count"] == 0 for attrs in round_events)
 
 
 def test_terminated_agents_count_in_round_but_never_notify_or_alert(
@@ -940,98 +1097,29 @@ def test_terminated_agents_count_in_round_but_never_notify_or_alert(
     sent: list[tuple[int, str]] = []
     emitted: list[tuple[str, Mapping[str, object], EventLevel]] = []
 
-    def _run(now: datetime) -> str:
-        return run_round(
+    for step in (0, 5, 10):
+        line = run_round(
             conn=db_conn,
             state_path=state_path,
-            now=now,
+            now=_T0 + timedelta(minutes=step),
             config=_CFG,
             send=lambda target, text: sent.append((target, text)),
             emit=lambda name, attrs, level: emitted.append((name, dict(attrs), level)),
         )
-
-    _run(_T0)
-    sent.clear()
-    emitted.clear()
-    _run(_T0 + timedelta(minutes=5))
-    line = _run(_T0 + timedelta(minutes=10))
 
     assert sent == []
     assert "terminated=1" in line
     assert [n for n, _, _ in emitted if n == VIOLATION_EVENT_NAME] == []
     round_attrs = [attrs for n, attrs, _ in emitted if n == ROUND_EVENT_NAME][-1]
     assert round_attrs["terminated_count"] == 1
-    assert round_attrs["i4_count"] == 0
-    assert round_attrs["active_violations"] == 0
-
-
-def test_batch_aggregation_caps_messages_and_persists_state_before_sending(
-    db_conn: psycopg.Connection, tmp_path: Path
-) -> None:
-    state_path = tmp_path / "state.json"
-    cfg = WatchConfig(max_alerts_per_message=2)
-    agents: list[int] = []
-    for _ in range(4):
-        aid = _create_agent(db_conn, status="running", status_changed_at=_T0 - timedelta(minutes=5))
-        _add_epoch(db_conn, aid, seq=0)
-        ctx = _add_stream(db_conn, aid, epoch=0)
-        _add_event(
-            db_conn, aid, seq=1, epoch=0, context_id=ctx, kind="turn_opened", turn_id=uuid4()
-        )
-        agents.append(aid)
-
-    run_round(
-        conn=db_conn,
-        state_path=state_path,
-        now=_T0,
-        config=cfg,
-        send=lambda _t, _m: None,
-        emit=lambda _n, _a, _l: None,
-    )
-    for aid in agents:
-        _set_status(db_conn, aid, status="idling", status_changed_at=_T0 + timedelta(minutes=1))
-
-    run_round(
-        conn=db_conn,
-        state_path=state_path,
-        now=_T0 + timedelta(minutes=5),
-        config=cfg,
-        send=lambda _t, _m: None,
-        emit=lambda _n, _a, _l: None,
-    )
-
-    sent: list[tuple[int, str]] = []
-    persisted_before_send: list[bool] = []
-
-    def inspect_and_send(target: int, text: str) -> None:
-        disk_state, _ = read_state(state_path)
-        persisted_before_send.append(
-            len(disk_state.violations) == 4
-            and all(r.reported for r in disk_state.violations.values())
-        )
-        sent.append((target, text))
-
-    run_round(
-        conn=db_conn,
-        state_path=state_path,
-        now=_T0 + timedelta(minutes=10),
-        config=cfg,
-        send=inspect_and_send,
-        emit=lambda _n, _a, _l: None,
-    )
-
-    assert [t for t, _ in sent] == [405, 1818]
-    assert persisted_before_send == [True, True]
-    for _t, body in sent:
-        assert "4 newly confirmed" in body
-        assert "... and 2 more violation(s) omitted" in body
+    assert round_attrs["confirmed_i4_count"] == 0
 
 
 def test_delivery_failures_retry_only_failed_recipient_without_duplicate_alerts(
     db_conn: psycopg.Connection, tmp_path: Path
 ) -> None:
     state_path = tmp_path / "state.json"
-    agent = _create_agent(db_conn, status="running", status_changed_at=_T0 - timedelta(minutes=5))
+    agent = _create_agent(db_conn, status="idling", status_changed_at=_T0 - timedelta(minutes=5))
     _add_epoch(db_conn, agent, seq=0)
     ctx = _add_stream(db_conn, agent, epoch=0)
     _add_event(db_conn, agent, seq=1, epoch=0, context_id=ctx, kind="turn_opened", turn_id=uuid4())
@@ -1044,48 +1132,39 @@ def test_delivery_failures_retry_only_failed_recipient_without_duplicate_alerts(
         send=lambda _t, _m: None,
         emit=lambda _n, _a, _l: None,
     )
-    _set_status(db_conn, agent, status="idling", status_changed_at=_T0 + timedelta(minutes=1))
-    run_round(
-        conn=db_conn,
-        state_path=state_path,
-        now=_T0 + timedelta(minutes=5),
-        config=_CFG,
-        send=lambda _t, _m: None,
-        emit=lambda _n, _a, _l: None,
-    )
 
-    delivered_r3: list[int] = []
-    events_r3: list[str] = []
+    delivered_r2: list[int] = []
+    events_r2: list[str] = []
 
     def flaky_send(target: int, _text: str) -> None:
         if target == 1818:
             raise RuntimeError("transient gateway error")
-        delivered_r3.append(target)
+        delivered_r2.append(target)
 
-    line_r3 = run_round(
+    line_r2 = run_round(
+        conn=db_conn,
+        state_path=state_path,
+        now=_T0 + timedelta(minutes=5),
+        config=_CFG,
+        send=flaky_send,
+        emit=lambda name, _attrs, _lvl: events_r2.append(name),
+    )
+    assert delivered_r2 == [405]
+    assert events_r2 == [VIOLATION_EVENT_NAME, ROUND_EVENT_NAME]
+    assert "notify_failures=1" in line_r2
+
+    delivered_r3: list[int] = []
+    events_r3: list[str] = []
+    run_round(
         conn=db_conn,
         state_path=state_path,
         now=_T0 + timedelta(minutes=10),
         config=_CFG,
-        send=flaky_send,
+        send=lambda target, _text: delivered_r3.append(target),
         emit=lambda name, _attrs, _lvl: events_r3.append(name),
     )
-    assert delivered_r3 == [405]
-    assert events_r3 == [VIOLATION_EVENT_NAME, ROUND_EVENT_NAME]
-    assert "notify_failures=1" in line_r3
-
-    delivered_r4: list[int] = []
-    events_r4: list[str] = []
-    run_round(
-        conn=db_conn,
-        state_path=state_path,
-        now=_T0 + timedelta(minutes=15),
-        config=_CFG,
-        send=lambda target, _text: delivered_r4.append(target),
-        emit=lambda name, _attrs, _lvl: events_r4.append(name),
-    )
-    assert delivered_r4 == [1818]
-    assert events_r4 == [ROUND_EVENT_NAME]
+    assert delivered_r3 == [1818]
+    assert events_r3 == [ROUND_EVENT_NAME]
 
 
 class _ConnContext:
@@ -1156,7 +1235,7 @@ def test_watch_once_dry_run_and_run_schedule_round(
         printer=printed.append,
         writer=fake_writer,
     )
-    assert "dry_run=1" in rendered and "i4=1" in rendered
+    assert "dry_run=1" in rendered and "i4=1" in rendered and f"#{agent}" in rendered
     assert printed == [rendered]
     assert not state_path.exists()
     assert sent == []
@@ -1171,10 +1250,10 @@ def test_watch_once_dry_run_and_run_schedule_round(
         send=lambda target, text: sent.append((target, text)),
         writer=fake_writer,
     )
-    assert "round baseline=1" in live_line
+    assert "round streams=1" in live_line
     assert state_path.exists()
-    assert [t for t, _ in sent] == [405]
-    assert [name for name, _, _ in emitted] == [STATE_RESET_EVENT_NAME, ROUND_EVENT_NAME]
+    assert sent == []
+    assert [name for name, _, _ in emitted] == [ROUND_EVENT_NAME]
 
 
 def test_default_emitter_forwards_level_and_schedule_metadata(
@@ -1228,15 +1307,12 @@ def test_default_emitter_forwards_level_and_schedule_metadata(
     assert calls[0]["home"] == tmp_path
 
 
-def test_state_file_round_trip_preserves_settled_and_detects_corrupt_or_missing(
-    tmp_path: Path,
-) -> None:
+def test_state_file_round_trip_preserves_attempts_and_detects_corrupt(tmp_path: Path) -> None:
     path = tmp_path / "state.json"
-    empty, missing_reason = read_state(path)
-    assert empty == MonitorState() and missing_reason == "missing"
+    empty, missing_corrupt = read_state(path)
+    assert empty == MonitorState() and missing_corrupt is False
 
     original = MonitorState(
-        initialized=True,
         violations={
             "I4:405:turn:abc": ViolationRecord(
                 invariant="I4",
@@ -1244,17 +1320,19 @@ def test_state_file_round_trip_preserves_settled_and_detects_corrupt_or_missing(
                 subject="turn:abc",
                 evidence="status=idling",
                 streak=2,
-                reported=True,
-                notified_targets=(405, 1818),
+                notified_targets=(405,),
+                delivery_attempts={405: 1, 1818: 2},
+                exhausted_targets=(1818,),
                 event_emitted=True,
             )
         },
         watermarks={405: StreamWatermark(last_seq=19019, baseline_active_at=_T0, settled=False)},
+        pending_reset_notice_targets=(1818,),
     )
     write_state(path, original)
-    loaded, ok_reason = read_state(path)
-    assert loaded == original and ok_reason is None
+    loaded, is_corrupt = read_state(path)
+    assert loaded == original and is_corrupt is False
 
     path.write_text("{corrupt json", encoding="utf-8")
-    corrupt_state, corrupt_reason = read_state(path)
-    assert corrupt_state == MonitorState() and corrupt_reason == "corrupt"
+    corrupt_state, corrupt_flag = read_state(path)
+    assert corrupt_state == MonitorState() and corrupt_flag is True

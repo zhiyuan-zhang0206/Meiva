@@ -98,12 +98,19 @@ def test_runtime_invariant_watch_round_counts_rounds() -> None:
     from base.telemetry.otlp.telemetry_otlp import METRIC_DISPOSITION
 
     keys = payload_keys("runtime_invariant_watch_round") or ()
-    for field in ("rounds", "i4_count", "i6a_count", "i6b_count", "i7_count", "terminated_count"):
+    for field in (
+        "rounds",
+        "confirmed_i4_count",
+        "confirmed_i6a_count",
+        "confirmed_i6b_count",
+        "confirmed_i7_count",
+        "terminated_count",
+    ):
         assert field in keys
     assert METRIC_DISPOSITION["runtime_invariant_watch_round"] == {
         "rounds": "counter",
-        "i4_count": "gauge",
-        "i6a_count": "gauge",
-        "i6b_count": "gauge",
-        "i7_count": "gauge",
+        "confirmed_i4_count": "gauge",
+        "confirmed_i6a_count": "gauge",
+        "confirmed_i6b_count": "gauge",
+        "confirmed_i7_count": "gauge",
     }

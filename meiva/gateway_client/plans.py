@@ -22,6 +22,7 @@ def _is_str_dict(val: object) -> TypeGuard[dict[str, object]]:
 
 __all__ = [
     "SEND_TIMEOUT_SECONDS",
+    "DeliveryPolicy",
     "NoteIntent",
     "Request",
     "SpawnIntent",
@@ -68,6 +69,12 @@ class NoteIntent:
 
 
 @dataclass(frozen=True, slots=True)
+class DeliveryPolicy:
+    timeout_seconds: float | None = None
+    max_retries: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class SpawnReceipt:
     agent_id: int
     withdrawn_model: tuple[object, object] | None
@@ -110,16 +117,24 @@ def message_request(
     source: str,
     completion_notice: bool,
     idempotency_key: str,
+    delivery: DeliveryPolicy | None = None,
 ) -> Request:
     body: dict[str, object] = {"content": content, "source": source}
     if completion_notice:
         body["completion_notice"] = True
+    timeout = (
+        SEND_TIMEOUT_SECONDS
+        if delivery is None or delivery.timeout_seconds is None
+        else delivery.timeout_seconds
+    )
+    retries = None if delivery is None else delivery.max_retries
     return Request(
         "POST",
         f"/api/agents/{agent_id}/messages",
         body=body,
-        timeout_seconds=SEND_TIMEOUT_SECONDS,
+        timeout_seconds=timeout,
         idempotency_key=idempotency_key,
+        max_retries=retries,
     )
 
 

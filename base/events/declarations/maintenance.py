@@ -180,15 +180,19 @@ class ClaudeAuthKeepaliveRound(TypedDict):
 
 class RuntimeInvariantWatchRound(TypedDict):
     rounds: int
-    baseline: bool
     checked_streams: int
     active_violations: int
     terminated_count: int
-    confirmed_new: int
+    confirmed_i4_count: int
+    confirmed_i6a_count: int
+    confirmed_i6b_count: int
+    confirmed_i7_count: int
     i4_count: int
     i6a_count: int
     i6b_count: int
     i7_count: int
+    confirmed_new: int
+    delivery_exhausted: int
     notified: int
     notify_failures: int
 
@@ -202,10 +206,18 @@ class RuntimeInvariantViolation(TypedDict):
 
 
 class RuntimeInvariantStateReset(TypedDict):
-    reason: Literal["missing", "corrupt"]
+    reason: Literal["corrupt"]
     checked_streams: int
     live_violations: int
     terminated_violations: int
+
+
+class RuntimeInvariantDeliveryExhausted(TypedDict):
+    agent_id: int
+    invariant: Literal["I4", "I6a", "I6b", "I7"]
+    subject: str
+    target_agent_id: int
+    attempts: int
 
 
 class PluginCollectorCycle(TypedDict):
@@ -265,10 +277,17 @@ EVENTS: dict[str, EventSpec] = {
     ),
     "runtime_invariant_state_reset": telemetry_event(
         "runtime_invariant_state_reset",
-        "runtime-invariant-watch state file was missing or corrupt and rebuilt baseline",
+        "runtime-invariant-watch state file was corrupt and reset",
         payload=RuntimeInvariantStateReset,
         tier="anomaly",
-        site="schedules/jobs/watch/runtime_invariant_watch.py:_deliver_baseline (via emit_system_event)",
+        site="schedules/jobs/watch/runtime_invariant_watch.py:_deliver_round (via emit_system_event)",
+    ),
+    "runtime_invariant_delivery_exhausted": telemetry_event(
+        "runtime_invariant_delivery_exhausted",
+        "runtime-invariant-watch exhausted delivery attempts for a confirmed violation and recipient",
+        payload=RuntimeInvariantDeliveryExhausted,
+        tier="anomaly",
+        site="schedules/jobs/watch/runtime_invariant_watch.py:_deliver_round (via emit_system_event)",
     ),
     "debt_sweep_daily": telemetry_event(
         "debt_sweep_daily",

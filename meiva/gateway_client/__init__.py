@@ -209,8 +209,10 @@ def send_message(
     agent_id: int,
     *,
     content: str | list[dict[str, object]],
-    source: str,
+    source: str | None = None,
     completion_notice: bool = False,
+    timeout_seconds: float | None = None,
+    max_retries: int | None = None,
 ) -> None:
     """Deliver with bounded same-key HTTP retries; failures return to the caller.
 
@@ -220,9 +222,13 @@ def send_message(
     plan = plans.message_request(
         agent_id,
         content=content,
-        source=source,
+        source=_actor_or(source),
         completion_notice=completion_notice,
         idempotency_key=str(uuid.uuid4()),
+        delivery=plans.DeliveryPolicy(
+            timeout_seconds=timeout_seconds,
+            max_retries=max_retries,
+        ),
     )
     _run(plan, _ctx(None))
 

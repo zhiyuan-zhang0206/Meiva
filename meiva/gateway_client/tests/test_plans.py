@@ -7,6 +7,7 @@ import pytest
 
 from meiva.gateway_client.plans import (
     SEND_TIMEOUT_SECONDS,
+    DeliveryPolicy,
     NoteIntent,
     Request,
     SpawnIntent,
@@ -85,6 +86,16 @@ def test_a_message_carries_the_long_timeout_its_key_and_the_notice_only_when_set
         7, content="hi", source="user", completion_notice=True, idempotency_key="k"
     )
     assert noticed.body == {"content": "hi", "source": "user", "completion_notice": True}
+    bounded = message_request(
+        7,
+        content="hi",
+        source="schedule:1",
+        completion_notice=False,
+        idempotency_key="k2",
+        delivery=DeliveryPolicy(timeout_seconds=20.0, max_retries=1),
+    )
+    assert bounded.timeout_seconds == 20.0
+    assert bounded.max_retries == 1
 
 
 def test_a_system_note_preserves_its_tag_and_delivery_policy() -> None:
