@@ -27,6 +27,7 @@ from base.events.live.bus import EventBus
 from base.lm.harness import TurnOrigin, TurnStarted
 from base.lm.harness.registry import SessionRecord
 from base.log import logger
+from base.log.tests.log_records import LogRecords
 from base.native_process.runtime_incarnation import StaleIncarnationError
 from services.agent_runner.agent_host.scheduling.record_recovery.files import ZERO_CUT
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
@@ -72,6 +73,7 @@ async def test_q3_preexisting_session_before_epoch_start_starts_at_eof(
     database: Database,
     event_bus: EventBus,
     tmp_path: Path,
+    loguru_records: LogRecords,
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
     agent = create_stream_agent(db_conn, harness=Harness.CLAUDE_CODE)
@@ -129,6 +131,11 @@ async def test_q3_preexisting_session_before_epoch_start_starts_at_eof(
         expected_replies_in_epoch=1,
         expected_pubs=((0, "Current reply only"),),
     )
+
+    event_name = "runtime_timeline_untimed_record_rows"
+    counts = loguru_records.extras(event=event_name, level="INFO")
+    assert [event["count"] for event in counts] == [1]
+    assert loguru_records.extras(event=event_name, level="WARNING") == []
 
 
 async def test_p2_seal_open_prior_preserves_current_epoch_pending(
