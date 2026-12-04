@@ -78,6 +78,7 @@ class HostRecordRecovery:
         return SessionAuthority(
             partial(session_is_blocked, self._pool, owner.agent_id, lease.harness),
             partial(record_session_creation, self._pool, owner),
+            lease.epoch,
         )
 
     def __init__(

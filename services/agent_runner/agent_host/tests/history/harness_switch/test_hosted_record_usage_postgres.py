@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from functools import partial
 from json import loads
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock
 
 import psycopg
@@ -159,7 +160,7 @@ async def _publish_recorded_reply(
     owner: RuntimeIncarnation,
     session: str,
     turn: TurnStarted,
-    frames: list,
+    frames: list[dict[str, Any]],
 ) -> None:
     observer = ExternalDrafts(
         env.aops_pool,

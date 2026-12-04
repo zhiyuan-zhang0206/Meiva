@@ -47,6 +47,7 @@ from base.lm.harness.session.evidence.fork import (
     CloneJournal,
     CloneUnknownError,
     PinnedFork,
+    read_clone_epoch,
     read_clone_evidence,
     verify_effect_floor,
     write_effect_floor,
@@ -114,7 +115,8 @@ class ActiveTurn:
 @dataclass(frozen=True)
 class SessionAuthority:
     is_blocked: Callable[[str], Awaitable[bool]]
-    record_creation: Callable[[str], Awaitable[None]]
+    record_creation: Callable[[str, int | None], Awaitable[None]]
+    epoch: int | None = None
 
 
 @dataclass(frozen=True)
@@ -446,9 +448,9 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
     async def _resume_blocked(self, session_id: str) -> bool:
         return self._authority is not None and await self._authority.is_blocked(session_id)
 
-    async def _record_creation(self, session_id: str) -> None:
+    async def _record_creation(self, session_id: str, epoch: int | None = None) -> None:
         if self._authority is not None:
-            await self._authority.record_creation(session_id)
+            await self._authority.record_creation(session_id, epoch)
 
     # meiva:note
     # A fork's first start. When this agent was born as a fork, has no session of its own on this
@@ -497,7 +499,9 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
             raise CloneUnknownError("a fork needs an owning agent")
         operation = str(self._pinned_fork.operation) if self._pinned_fork is not None else "legacy"
         return CloneJournal(
-            path, CloneIntent(operation, origin.session_id, self.agent_id, str(self.config.cwd))
+            path,
+            CloneIntent(operation, origin.session_id, self.agent_id, str(self.config.cwd)),
+            self._authority.epoch if self._authority is not None else None,
         )
 
     async def _known_clone(self, resume: str | None) -> CloneEvidence | None:
@@ -513,12 +517,21 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
             and evidence.context.child_session_id != resume
         ):
             raise CloneUnknownError("clone_unknown: registry and clone evidence disagree")
+        if evidence is not None and resume is not None:
+            await self._record_clone_creation(evidence)
         return evidence
+
+    async def _record_clone_creation(self, evidence: CloneEvidence) -> None:
+        if self._authority is not None:
+            epoch = await asyncio.to_thread(read_clone_epoch, self._clone_path())
+            if epoch is not None:
+                await self._record_creation(evidence.context.child_session_id, epoch)
 
     async def _bind_clone(self, evidence: CloneEvidence) -> str:
         if self._registry is None or self.agent_id is None:
             raise CloneUnknownError("a fork needs a local session registry")
         await asyncio.to_thread(verify_effect_floor, evidence.effect_floor)
+        await self._record_clone_creation(evidence)
         await asyncio.to_thread(
             write_effect_floor,
             self._registry.path(self.agent_id, self.harness).with_suffix(".floor"),

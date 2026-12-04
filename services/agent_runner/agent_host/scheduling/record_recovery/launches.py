@@ -81,15 +81,18 @@ class Launches:
     def set_timers(self, timers: Timers) -> None:
         self._backoff.set_timers(timers)
 
-    async def block_resume(self, owner: RuntimeIncarnation, harness: str) -> None:
+    async def block_resume(self, owner: RuntimeIncarnation, harness: str) -> bool:
         lease = owner.write_lease
         if lease is None or lease.epoch is None or lease.harness != harness:
-            return
+            return True
         record = await asyncio.to_thread(self._registry.load, owner.agent_id, harness=harness)
         sessions = {lease.session_id, record.session_id if record is not None else None}
         for session in sessions:
-            if session is not None:
-                await block_session_resume(self._store.pool, owner, session)
+            if session is not None and not await block_session_resume(
+                self._store.pool, owner, session
+            ):
+                return False
+        return True
 
     async def _load_resumable(self, agent_id: int, harness: str) -> SessionRecord | None:
         stored = await asyncio.to_thread(self._registry.load, agent_id, harness=harness)

@@ -226,7 +226,6 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
                 codex_home(self._home_environ),
                 origin,
                 version=version,
-                on_created=self._record_creation,
             )
         newly_bound = False
         if evidence is not None:

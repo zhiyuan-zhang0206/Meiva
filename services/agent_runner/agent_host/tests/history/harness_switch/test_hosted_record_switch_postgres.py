@@ -41,6 +41,7 @@ from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.log.tests.log_records import LogRecords
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.lifecycle.shells import apply_lifecycle_command
+from services.agent_runner.agent_host.scheduling.record_recovery.store import StaleSourceError
 from services.agent_runner.agent_host.tests.history.harness_switch.switch_recovery_support import (
     MACHINE,
     SwitchEnv,
@@ -329,6 +330,46 @@ async def test_exit_timeout_commits_switch_and_records_gap(
             "SELECT session_id,state FROM runtime_record_bindings WHERE agent_id=%s AND epoch=2",
             (agent,),
         ).fetchone() == (None, "launch_pending")
+
+
+@pytest.mark.parametrize("exit_timeout", [False, True])
+async def test_switch_before_the_session_facts_expansion(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+    exit_timeout: bool,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
+    owner = await admit(env, agent)
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "ALTER TABLE runtime_harness_session_facts RENAME TO hidden_session_facts"
+        )
+    try:
+        path, data = await stage_recording(env, owner, _CLAUDE)
+        _ = path.write_bytes(data)
+        session = env.registry.load(agent, harness=_CLAUDE.value)
+        assert session is not None
+        assert not await session_is_blocked(aops_pool, agent, _CLAUDE.value, session.session_id)
+        if exit_timeout:
+            with pytest.raises(StaleSourceError, match="session facts table is unavailable"):
+                _ = await _switch(env, owner, _AGY, exit_timeout=True)
+        else:
+            _ = await _switch(env, owner, _AGY)
+        with db_conn.transaction():
+            assert db_conn.execute(
+                "SELECT seq FROM agent_harness_epochs WHERE agent_id=%s AND ended_at IS NULL",
+                (agent,),
+            ).fetchone() == (0 if exit_timeout else 1,)
+    finally:
+        db_conn.rollback()
+        with db_conn.transaction():
+            _ = db_conn.execute(
+                "ALTER TABLE hidden_session_facts RENAME TO runtime_harness_session_facts"
+            )
 
 
 async def test_switch_confirms_forced_process_exit_before_draining(
