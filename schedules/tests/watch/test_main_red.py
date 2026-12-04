@@ -941,3 +941,18 @@ def test_an_ordinary_log_still_names_every_failed_line() -> None:
         "pkg/tests/test_old.py::test_known",
         "pkg/tests/test_new.py::test_fresh",
     ]
+
+
+def test_a_shifted_clock_failure_keeps_the_spaces_of_its_parameter_id() -> None:
+    log = (
+        "============ clock-shift baseline ============\n"
+        "NEW pkg/tests/test_a.py::test_x[word one]\n"
+        "2026-12-05T06:10:00.5Z NEW pkg/tests/test_a.py::test_x[word two]  \n"
+    )
+
+    parsed = parse_failures(log, job_name="utc-evening (1/8)", suite_step_failed=True)
+
+    assert [failure.test_id for failure in parsed] == [
+        "pkg/tests/test_a.py::test_x[word one]",
+        "pkg/tests/test_a.py::test_x[word two]",
+    ]

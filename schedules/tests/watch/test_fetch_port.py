@@ -279,3 +279,8 @@ def test_a_card_reaches_the_lead_and_the_cluster_operator_once_each() -> None:
 
 def test_the_push_gate_stream_is_gone() -> None:
     assert "main-push.yml" not in _ENTRY.read_text()
+
+
+def test_the_clock_shift_stream_reads_main_only() -> None:
+    narrowed = ast.unparse(_assigned(_ENTRY, "_PR_RUNNING_WORKFLOWS"))
+    assert "_CLOCK_SHIFT" in narrowed

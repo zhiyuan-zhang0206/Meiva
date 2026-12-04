@@ -90,7 +90,7 @@ _FAILED_LINE = re.compile(
 )
 
 _NEW_LINE = re.compile(
-    r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z\s+)?NEW\s+(?P<test_id>\S+)",
+    r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z\s+)?NEW\s+(?P<test_id>\S.*?)\s*$",
     re.MULTILINE,
 )
 _CLOCK_SHIFT_SECTION = "clock-shift baseline"

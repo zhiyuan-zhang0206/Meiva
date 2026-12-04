@@ -108,7 +108,7 @@ _REPO = "zhiyuan-zhang0206/Meiva"
 # `ci.yml` also runs on every pull request, so its runs must be narrowed to the default branch:
 # a red pull-request run is that pull request's business, and reading it here would open cards
 # against `main` for a branch nobody merged.
-_PR_RUNNING_WORKFLOWS = frozenset({_CI_NIGHTLY, _RELEASE_GATE})
+_PR_RUNNING_WORKFLOWS = frozenset({_CI_NIGHTLY, _RELEASE_GATE, _CLOCK_SHIFT})
 
 
 def _state_path(home: Path) -> Path:

@@ -244,3 +244,14 @@ def test_the_nightly_workflow_matrix_is_exactly_the_points_the_plugin_resolves()
     )
 
     assert workflow["jobs"]["shard"]["strategy"]["matrix"]["point"] == list(NIGHTLY_POINTS)
+
+
+def test_the_nightly_workflow_runs_only_on_main_and_takes_no_ref_override() -> None:
+    import yaml
+
+    workflow = yaml.safe_load(
+        (Path(__file__).resolve().parents[3] / ".github/workflows/clock-shift.yml").read_text()
+    )
+
+    assert workflow[True]["workflow_dispatch"] is None
+    assert workflow["jobs"]["plan"]["if"] == "${{ github.ref == 'refs/heads/main' }}"

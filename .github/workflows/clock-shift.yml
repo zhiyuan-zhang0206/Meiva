@@ -31,11 +31,6 @@ on:
   schedule:
     - cron: '30 22 * * *'  # UTC -- GitHub Actions schedule cron is always UTC (06:30 +08)
   workflow_dispatch:
-    inputs:
-      ref:
-        description: Branch, tag, or commit to run (default the commit that triggered the run)
-        required: false
-        default: ''
 
 permissions:
   contents: read
@@ -51,6 +46,7 @@ concurrency:
 jobs:
   plan:
     name: pin the commit and the clock points
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -63,7 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Pin the commit every job checks out
         id: pin
