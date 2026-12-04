@@ -38,10 +38,16 @@ directory. The manifest is the single expression of the built-in policy
 | `model-update-tracker` | cron `0 6 * * *` | product | **enabled** |
 | `harness-cli-update` | cron `30 4 * * *` per machine | product | **enabled** |
 | `claude-auth-keepalive` | cron `10 0,6,12,18 * * *` per machine | product | **enabled** |
+| `attention-report` | cron `0 * * * *` | product | **enabled** |
 | `sched-dry-import-weekly` | cron `0 9 * * 1` | operator | disabled |
 | `log-cred-mask-monthly` | cron `0 10 15 * *` | operator | disabled |
 | `qa-keepalive` | every 600 s | operator | disabled |
 | `agent-watch` | cron `*/10 * * * *` | operator | disabled |
+
+`attention-report` sends the user's attention over the past hour (switches between agents,
+glances, looks without a message, time in quiet hours), set against their quotas and their
+previous seven days, to the agents listed in `MEIVA_ATTENTION_REPORT_AGENTS`. It ships enabled
+but sends nothing until that list names an agent; see [`base/agents/inbox/attention`](../base/agents/inbox/attention/README.md).
 
 `main-red-watch` answers whether `main` is green, now that nothing verifies a
 merged tree. `ci.yml` runs on `pull_request`

@@ -39,6 +39,7 @@ class TestLoadManifest:
             "model-update-tracker": "product",
             "harness-cli-update": "product",
             "claude-auth-keepalive": "product",
+            "attention-report": "product",
             "sched-dry-import-weekly": "operator",
             "log-cred-mask-monthly": "operator",
             "qa-keepalive": "operator",
@@ -54,6 +55,7 @@ class TestLoadManifest:
             "model-update-tracker",
             "harness-cli-update",
             "claude-auth-keepalive",
+            "attention-report",
             "main-red-watch",
         }
 

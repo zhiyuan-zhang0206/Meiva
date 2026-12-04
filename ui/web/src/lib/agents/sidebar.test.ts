@@ -111,6 +111,7 @@ describe("useStatsDashboard shared polling", () => {
       google_cost_usd: 0,
       alerts: { state: "ok" as const, firing: 0, critical: 0, error: 0, warning: 0 },
       plugin_stats: [],
+      attention: { switches: 0, looks: 0, glances: 0, looks_without_message: 0, focused_seconds: 0, mean_look_seconds: null, quiet_seconds: 0, messages: 0 },
     });
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -194,6 +195,7 @@ describe("useStatsDashboard shared polling", () => {
       google_cost_usd: 0,
       alerts: { state: "ok" as const, firing: 0, critical: 0, error: 0, warning: 0 },
       plugin_stats: [],
+      attention: { switches: 0, looks: 0, glances: 0, looks_without_message: 0, focused_seconds: 0, mean_look_seconds: null, quiet_seconds: 0, messages: 0 },
     });
     await tick(240_000);
     const afterSuccess = getStatsDashboard.mock.calls.length;
