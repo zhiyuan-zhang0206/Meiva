@@ -164,11 +164,11 @@ async def test_slow_usage_transaction_does_not_hold_the_reply_commit(
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def stall_usage(
-        conn: psycopg.AsyncConnection, agent_id: int, work: PendingRecordUsage
+        conn: psycopg.AsyncConnection, agent: int, work: PendingRecordUsage
     ) -> None:
         entered.set()
         await release.wait()
-        await seal_usage(conn, agent_id, work)
+        await seal_usage(conn, agent, work)
 
     store._seal_usage = stall_usage
     recovery = asyncio.create_task(env.recovery.recover(owner))
