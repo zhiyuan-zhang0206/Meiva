@@ -121,6 +121,8 @@ class RecordStore:
         self,
         incarnation: RuntimeIncarnation,
         spec: BindingSpec,
+        *,
+        reserved_generation: int | None = None,
     ) -> None:
         _ = incarnation.require_agent(spec.agent_id)
         if spec.session_id is None:
@@ -132,20 +134,21 @@ class RecordStore:
             result = await conn.execute(
                 """
                 UPDATE runtime_record_bindings
-                SET session_id=%s,revision=revision+1
+                SET session_id=%s,process_generation=%s,revision=revision+1
                 WHERE binding_id=%s AND agent_id=%s AND epoch=%s AND machine=%s
                   AND harness=%s AND placement_revision=%s AND process_generation=%s
                   AND state='launch_pending' AND session_id IS NULL
                 """,
                 (
                     spec.session_id,
+                    spec.process_generation,
                     spec.binding_id,
                     spec.agent_id,
                     spec.epoch,
                     spec.machine,
                     spec.harness,
                     spec.placement_revision,
-                    spec.process_generation,
+                    spec.process_generation if reserved_generation is None else reserved_generation,
                 ),
             )
             if result.rowcount != 1:

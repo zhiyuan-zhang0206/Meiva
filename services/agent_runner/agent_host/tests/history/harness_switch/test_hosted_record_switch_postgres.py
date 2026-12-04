@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from functools import partial
 from json import loads
 from pathlib import Path
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import psycopg
@@ -321,3 +322,46 @@ async def test_codex_to_native_preserves_the_recorded_reply_without_allocating_a
         assert db_conn.execute(
             "SELECT epoch,state FROM runtime_record_bindings WHERE agent_id=%s", (agent,)
         ).fetchall() == [(0, "sealed")]
+
+
+async def test_target_registry_timeout_resumes_an_existing_generation_at_eof(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    agent = create_stream_agent(db_conn, harness=Harness.MEIVA, mode=UserDeliveryMode.NAIVE)
+    source = _RECORDINGS / _CLAUDE.value
+    session = loads((source / "bridge.jsonl").read_text().splitlines()[-1])["event"]["session_id"]
+    record = claude_path(env.home, env.workspace, session)
+    record.parent.mkdir(parents=True)
+    start = record.write_bytes((source / "record.jsonl").read_bytes())
+    stamp = "2026-12-03T00:00:00+00:00"
+    env.registry.save(
+        SessionRecord(
+            agent, session, str(env.workspace), "test-model", stamp, stamp, _CLAUDE.value, 3
+        )
+    )
+    owner = await _admit(env, agent)
+    launches = env.recovery._launches
+    resolve = launches.resolve_switch_session
+    launches.resolve_switch_session = AsyncMock(side_effect=TimeoutError)
+    try:
+        _ = await _switch(env, owner, _CLAUDE)
+    finally:
+        launches.resolve_switch_session = resolve
+    owner = await _admit(env, agent)
+    assert await env.recovery.before_turn(owner, _CLAUDE)
+    with db_conn.transaction():
+        assert db_conn.execute(
+            "SELECT b.session_id,b.process_generation,b.state,w.epoch_start "
+            "FROM runtime_record_bindings b JOIN runtime_source_watermarks w USING (binding_id) "
+            "WHERE b.agent_id=%s AND b.epoch=1 AND w.source_kind='record'",
+            (agent,),
+        ).fetchone() == (session, 3, "active", start)
+        assert db_conn.execute(
+            "SELECT kind FROM agent_runtime_events WHERE agent_id=%s ORDER BY seq",
+            (agent,),
+        ).fetchall() == [("harness_switch",), ("history_gap",)]

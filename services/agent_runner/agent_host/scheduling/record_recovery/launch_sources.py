@@ -56,6 +56,7 @@ class LaunchBindingRow:
     clone_floor_ref: str | None
     source_start: int | None
     started_at: datetime | None = None
+    switched: bool = False
 
     def spec(self) -> BindingSpec:
         return BindingSpec(
@@ -126,11 +127,15 @@ class UnboundBackoff:
             return agents, epochs
 
 
-def matches_launch(record: SessionRecord, spec: BindingSpec) -> bool:
+def matches_launch(record: SessionRecord, spec: BindingSpec, *, switched: bool = False) -> bool:
     if record.agent_id != spec.agent_id or record.harness != spec.harness:
         return False
     if spec.session_id is None:
-        return record.generation == spec.process_generation
+        return (
+            record.generation >= spec.process_generation
+            if switched
+            else record.generation == spec.process_generation
+        )
     return record.session_id == spec.session_id and record.generation >= spec.process_generation
 
 

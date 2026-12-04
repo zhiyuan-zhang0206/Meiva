@@ -469,7 +469,7 @@ class Launches:
                 conn,
                 LaunchBindingRow,
                 sql.SQL("""
-                SELECT {}, e.source_start, e.started_at
+                SELECT {}, e.source_start, e.started_at, e.switched_by <> 'birth' AS switched
                 FROM runtime_record_bindings b
                 JOIN agent_harness_epochs e ON (e.agent_id,e.seq)=(b.agent_id,b.epoch)
                 WHERE b.agent_id=%s AND b.machine=%s AND b.state='launch_pending'
@@ -482,12 +482,17 @@ class Launches:
         spec = row.spec()
         if self._backoff.is_backed_off(spec.agent_id, spec.epoch):
             return
-        record = await asyncio.to_thread(self._matching_record, spec, warn_mismatch=True)
+        record = await asyncio.to_thread(
+            self._matching_record, spec, warn_mismatch=True, switched=row.switched
+        )
         if record is None:
             return
         if spec.session_id is None:
-            spec = replace(spec, session_id=record.session_id)
-            await self._store.identify_launch(incarnation, spec)
+            reserved_generation = spec.process_generation
+            spec = replace(spec, session_id=record.session_id, process_generation=record.generation)
+            await self._store.identify_launch(
+                incarnation, spec, reserved_generation=reserved_generation
+            )
         local = await asyncio.to_thread(self._locate_safe, spec.agent_id, record)
         if local is None or not local.record.is_file():
             return
@@ -561,7 +566,7 @@ class Launches:
                 SET next_check_at=statement_timestamp() + %s * interval '1 second'
                 FROM due, agent_harness_epochs e
                 WHERE b.binding_id=due.binding_id AND (e.agent_id,e.seq)=(b.agent_id,b.epoch)
-                RETURNING {}, e.source_start
+                RETURNING {}, e.source_start, e.switched_by <> 'birth' AS switched
                 """).format(sql.SQL(_COLUMNS)),
                 (machine, limit, interval_s),
             )
@@ -601,7 +606,7 @@ class Launches:
             spec = row.spec()
             if self._backoff.is_backed_off(spec.agent_id, spec.epoch):
                 continue
-            record = self._matching_record(spec, warn_mismatch=False)
+            record = self._matching_record(spec, warn_mismatch=False, switched=row.switched)
             if record is not None and (
                 spec.session_id is None or self._locate_ready(spec, record, row.source_start)
             ):
@@ -649,12 +654,14 @@ class Launches:
             log_registry_failure(agent_id, exc)
             return None
 
-    def _matching_record(self, spec: BindingSpec, *, warn_mismatch: bool) -> SessionRecord | None:
+    def _matching_record(
+        self, spec: BindingSpec, *, warn_mismatch: bool, switched: bool
+    ) -> SessionRecord | None:
         try:
             record = self._registry.load(spec.agent_id, harness=spec.harness)
             if record is None:
                 return None
-            if matches_launch(record, spec):
+            if matches_launch(record, spec, switched=switched):
                 validate_session_id(record.session_id)
                 return record
             if warn_mismatch:
