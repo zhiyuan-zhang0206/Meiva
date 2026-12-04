@@ -24,7 +24,13 @@ METRIC_DISPOSITION: dict[str, dict[str, Literal["counter", "histogram", "gauge"]
     "recovery_drill_status": {"last_run_ok": "gauge"},
     "root_health_expected": {"expected_since_timestamp_seconds": "gauge"},
     "root_health_tick": {"last_tick_timestamp_seconds": "gauge"},
-    "runtime_invariant_watch_round": {"rounds": "counter"},
+    "runtime_invariant_watch_round": {
+        "rounds": "counter",
+        "i4_count": "gauge",
+        "i6a_count": "gauge",
+        "i6b_count": "gauge",
+        "i7_count": "gauge",
+    },
     "schedule_manager_state": {
         "convergence_abandoned": "gauge",
         "process_lost": "gauge",

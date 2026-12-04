@@ -47,6 +47,7 @@ _EXPECTED_UIDS = {
     "meiva-ops-gateway-metrics-silent",
     "meiva-ops-main-red-watch-silent",
     "meiva-ops-runtime-invariant-silent",
+    "meiva-ops-runtime-invariant-violated",
     "meiva-ops-root-health-stale",
     "meiva-ops-checkpoint-blobs-freshness",
     "meiva-ops-checkpoint-blobs-growth",
@@ -266,18 +267,18 @@ def test_main_red_watch_silence_rule_waits_for_two_missed_rounds() -> None:
     }
 
 
-def test_runtime_invariant_watch_silence_rule_waits_for_two_missed_rounds() -> None:
+def test_runtime_invariant_watch_silence_rule_fires_after_15m_without_prior_guard() -> None:
     rules = {r["uid"]: r for r in load_rules()}
     rule = rules["meiva-ops-runtime-invariant-silent"]
     (expr,) = rule_query_exprs(rule, "prometheus")
     assert rule_query_exprs(rule, "loki") == []
     metric = "meiva_runtime_invariant_watch_round_rounds_total"
-    window = re.match(rf"absent_over_time\({metric}\[(\d+)m\]\) and on\(\) ", expr)
+    window = re.fullmatch(rf"absent_over_time\({metric}\[(\d+)m\]\)", expr.strip())
     assert window, expr
-    assert int(window.group(1)) == 2 * _manifest_cron_interval_minutes("runtime-invariant-watch")
-    assert f"count(last_over_time({metric}[6d])) > 0" in expr, "a never-seen watch must not alert"
+    assert int(window.group(1)) == 3 * _manifest_cron_interval_minutes("runtime-invariant-watch")
+    assert "last_over_time" not in expr
     assert threshold_params(rule) == [[0]]
-    assert rule["for"] == "5m"
+    assert rule["for"] == "0m"
     assert rule["noDataState"] == "OK"
     assert rule["execErrState"] == "OK"
     assert rule["labels"] == {
@@ -285,6 +286,39 @@ def test_runtime_invariant_watch_silence_rule_waits_for_two_missed_rounds() -> N
         "ruleUID": "meiva-ops-runtime-invariant-silent",
         "metric": "runtime_invariant_watch_silence",
         "team": "meiva-ops",
+    }
+
+
+def test_runtime_invariant_violation_rule_tracks_live_counts_over_two_rounds() -> None:
+    rules = {r["uid"]: r for r in load_rules()}
+    rule = rules["meiva-ops-runtime-invariant-violated"]
+    (expr,) = rule_query_exprs(rule, "prometheus")
+    assert rule_query_exprs(rule, "loki") == []
+    for code, field in (
+        ("I4", "i4_count"),
+        ("I6a", "i6a_count"),
+        ("I6b", "i6b_count"),
+        ("I7", "i7_count"),
+    ):
+        metric = f"meiva_runtime_invariant_watch_round_{field}_ratio"
+        assert f"min(last_over_time({metric}[10m]))" in expr
+        assert f"count(last_over_time({metric}[10m])) >= 2" in expr
+        assert f'"invariant", "{code}"' in expr
+    assert "{{ $labels.invariant }}" in rule["annotations"]["summary"]
+    assert threshold_params(rule) == [[0]]
+    assert rule["for"] == "0m"
+    assert rule["labels"] == {
+        "severity": "error",
+        "ruleUID": "meiva-ops-runtime-invariant-violated",
+        "metric": "runtime_invariant_violation",
+        "team": "meiva-ops",
+    }
+    assert set(payload_keys("runtime_invariant_violation") or ()) >= {
+        "agent_id",
+        "invariant",
+        "subject",
+        "evidence",
+        "streak",
     }
 
 

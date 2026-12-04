@@ -2182,14 +2182,14 @@ groups:
                   query:
                     params: [C]
 
-      # ── Runtime invariant watch silent (runtime_invariant_watch_round counter absent 10m) ──
+      # ── Runtime invariant watch silent (runtime_invariant_watch_round counter absent 15m) ──
       # The watch runs every 5 minutes and adds 1 to meiva_runtime_invariant_watch_round_rounds_total
-      # at the end of every round, so 10 minutes without a sample is two missed slots: the check
-      # stopped reporting and runtime protocol regressions (I4/I6a/I6b/I7) are going unseen.
+      # at the end of every round, so 15 minutes without a sample is three missed slots. No
+      # prior-sample guard: a watch that never started or stayed silent for over 6 days still alerts.
       - uid: meiva-ops-runtime-invariant-silent
         title: "Runtime invariant watch stopped reporting"
         condition: D
-        for: 5m
+        for: 0m
         keepFiringFor: *recovery-window
         missing_series_evals_to_resolve: *missing-evals
         noDataState: OK
@@ -2200,10 +2200,10 @@ groups:
           metric: runtime_invariant_watch_silence
           team: meiva-ops
         annotations:
-          summary: "The runtime invariant watch has recorded no round for 10 minutes"
+          summary: "Runtime invariant watch has recorded no round for 15 minutes"
           description: >-
-            No runtime_invariant_watch_round has reached Prometheus for 10 minutes
-            (meiva_runtime_invariant_watch_round_rounds_total has no sample), two missed
+            No runtime_invariant_watch_round has reached Prometheus for 15 minutes
+            (meiva_runtime_invariant_watch_round_rounds_total has no sample), three missed
             five-minute slots. While it is silent, Runtime Protocol production invariants
             (I4, I6a, I6b, I7) are not being checked. Inspect `meiva schedules runs <id>`
             and `meiva schedules logs <id>` for runtime-invariant-watch, plus OTLP delivery
@@ -2219,12 +2219,11 @@ groups:
                 uid: prometheus
               editorMode: code
               expr: >-
-                absent_over_time(meiva_runtime_invariant_watch_round_rounds_total[10m])
-                and on() (count(last_over_time(meiva_runtime_invariant_watch_round_rounds_total[6d])) > 0)
+                absent_over_time(meiva_runtime_invariant_watch_round_rounds_total[15m])
               instant: true
               range: false
             relativeTimeRange:
-              from: 300
+              from: 900
               to: 0
           - refId: C
             datasourceUid: __expr__
@@ -4181,9 +4180,11 @@ groups:
                   query:
                     params: [C]
 
-      # ── Runtime Protocol invariant violation (confirmed by runtime-invariant-watch) ──
-      # Emitted once per confirmed violation after two consecutive 5-minute rounds; grouped by
-      # agent_id and invariant code so the alert summary names the exact affected agent and check.
+      # ── Runtime Protocol invariant violation (live round gauges > 0 for 2 consecutive rounds) ──
+      # Reads per-invariant active live violation gauges emitted by runtime-invariant-watch every
+      # 5 minutes so ongoing violations (including pre-existing baseline ones) stay firing until
+      # resolved instead of expiring after a one-shot Loki window. One-shot
+      # runtime_invariant_violation events remain in Loki for per-agent ids and evidence.
       - uid: meiva-ops-runtime-invariant-violated
         title: "Runtime Protocol invariant violated"
         condition: D
@@ -4198,30 +4199,35 @@ groups:
           metric: runtime_invariant_violation
           team: meiva-ops
         annotations:
-          summary: "agent #{{ $labels.attributes_agent_id }} violated runtime invariant {{ $labels.attributes_invariant }}"
+          summary: "Runtime invariant {{ $labels.invariant }} has {{ $values.C }} active violation(s) for 2+ consecutive rounds"
           description: >-
-            runtime-invariant-watch confirmed a Runtime Protocol production invariant violation
-            (I4 unclosed turn while not running, I6a unsettled/missing publication, I6b active
-            stream last_seq stalled while last_active_at advanced, or I7 stream epoch lagging
-            behind latest harness epoch after a turn). Inspect the runtime_invariant_violation
-            event in Loki for attributes_subject and attributes_evidence, or the alert message
-            sent to #405 and #1818.
+            runtime-invariant-watch reported {{ $values.C }} live violation(s) of Runtime Protocol
+            invariant {{ $labels.invariant }} across two consecutive five-minute rounds (I4 unclosed
+            turn on non-running agent, I6a unsettled/missing publication, I6b active stream last_seq
+            stalled while last_active_at advanced, or I7 stream epoch lagging behind latest harness
+            epoch after a turn). Inspect runtime_invariant_violation events in Loki (carrying
+            attributes_agent_id, attributes_invariant, attributes_subject, attributes_evidence) or
+            the aggregated alert message sent to #405 and #1818. Auto-resolves when the count drops
+            to zero.
         data:
           - refId: A
-            datasourceUid: loki
+            datasourceUid: prometheus
             queryType: ""
             model:
               refId: A
               datasource:
-                type: loki
-                uid: loki
+                type: prometheus
+                uid: prometheus
               editorMode: code
               expr: >-
-                sum by (attributes_agent_id, attributes_invariant)
-                (count_over_time({event_name="runtime_invariant_violation"}
-                | json | cluster=".meiva" | category="telemetry" [10m]))
+                max by (invariant) (
+                  label_replace((min(last_over_time(meiva_runtime_invariant_watch_round_i4_count_ratio[10m])) and count(last_over_time(meiva_runtime_invariant_watch_round_i4_count_ratio[10m])) >= 2), "invariant", "I4", "", "")
+                  or label_replace((min(last_over_time(meiva_runtime_invariant_watch_round_i6a_count_ratio[10m])) and count(last_over_time(meiva_runtime_invariant_watch_round_i6a_count_ratio[10m])) >= 2), "invariant", "I6a", "", "")
+                  or label_replace((min(last_over_time(meiva_runtime_invariant_watch_round_i6b_count_ratio[10m])) and count(last_over_time(meiva_runtime_invariant_watch_round_i6b_count_ratio[10m])) >= 2), "invariant", "I6b", "", "")
+                  or label_replace((min(last_over_time(meiva_runtime_invariant_watch_round_i7_count_ratio[10m])) and count(last_over_time(meiva_runtime_invariant_watch_round_i7_count_ratio[10m])) >= 2), "invariant", "I7", "", "")
+                )
               instant: true
-              queryType: instant
+              range: false
             relativeTimeRange:
               from: 600
               to: 0

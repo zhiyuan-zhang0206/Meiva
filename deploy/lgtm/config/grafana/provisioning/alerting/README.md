@@ -178,8 +178,8 @@ Application layer — the Loki event stream plus the LLM latency histogram:
 | `meiva-ops-root-health-stale` | root health round freshness | a machine+home+process expecting rounds within 24h has its last completed round >3m stale, or none since startup (Prometheus) | 0m | error |
 | `meiva-ops-gateway-metrics-silent` | gateway_latency heartbeat | no samples in Prometheus for 5m (absent_over_time) | 5m | error |
 | `meiva-ops-main-red-watch-silent` | main-red watch round heartbeat | no `meiva_main_red_watch_round_rounds_total` sample for 1h (two missed half-hour rounds) while one was seen in the last 6d (Prometheus, absent_over_time) | 5m | error |
-| `meiva-ops-runtime-invariant-silent` | runtime-invariant-watch round heartbeat | no `meiva_runtime_invariant_watch_round_rounds_total` sample for 10m (two missed 5-minute rounds) while one was seen in the last 6d (Prometheus, absent_over_time) | 5m | error |
-| `meiva-ops-runtime-invariant-violated` | Runtime Protocol invariant violation | confirmed `runtime_invariant_violation` by `(attributes_agent_id, attributes_invariant)` in 10m > 0 (Loki) | 0m | error |
+| `meiva-ops-runtime-invariant-silent` | runtime-invariant-watch round heartbeat | no `meiva_runtime_invariant_watch_round_rounds_total` sample for 15m (three missed 5-minute rounds, no prior-sample guard) (Prometheus, absent_over_time) | 0m | error |
+| `meiva-ops-runtime-invariant-violated` | Runtime Protocol invariant violation | per-invariant live count gauge (`i4_count`, `i6a_count`, `i6b_count`, `i7_count`) > 0 across 2+ consecutive rounds in 10m (Prometheus; per-agent detail in Loki `runtime_invariant_violation`) | 0m | error |
 | `meiva-ops-llm-billing-quota` | LLM key out of credit / quota | llm_provider_error with billing=true in 15m > 0 (Loki) | 0m | critical |
 | `meiva-ops-gateway-latency-route-warning` | Gateway latency: fast route p95 | p95 > 3s for 5m (Loki, LLM-bound + inherently-slow routes excluded) | 5m | warning |
 | `meiva-ops-gateway-latency-route-error` | Gateway latency: fast route p95 | p95 > 10s for 5m (same route filter) | 5m | error |

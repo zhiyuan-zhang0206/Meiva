@@ -8,12 +8,13 @@ from datetime import datetime
 from typing import Literal
 
 InvariantCode = Literal["I4", "I6a", "I6b", "I7"]
+StateResetReason = Literal["missing", "corrupt"]
 
 INVARIANT_ORDER: tuple[InvariantCode, ...] = ("I4", "I6a", "I6b", "I7")
 
 _INVARIANT_TITLES: dict[InvariantCode, str] = {
     "I4": "non-running agent still has an unclosed turn_opened (no matching turn_ended)",
-    "I6a": "publication effect is not acked or lacks a matching agent_publications row",
+    "I6a": "publication effect is pending or terminal without an agent_publications row",
     "I6b": "agent completed a turn (last_active_at advanced) while stream last_seq did not move",
     "I7": "stream epoch lags behind latest harness epoch after a turn ran or was admitted",
 }
@@ -25,6 +26,7 @@ class Violation:
     agent_id: int
     subject: str
     evidence: str
+    terminated: bool = False
 
     def key(self) -> str:
         return f"{self.invariant}:{self.agent_id}:{self.subject}"
@@ -43,6 +45,7 @@ class StreamReading:
 class StreamWatermark:
     last_seq: int
     baseline_active_at: datetime
+    settled: bool = True
 
 
 @dataclass(frozen=True)
@@ -67,6 +70,7 @@ class MonitorState:
 @dataclass(frozen=True)
 class RoundObservation:
     i4: tuple[Violation, ...] = ()
+    i4_suspended_keys: frozenset[str] = frozenset()
     i6a: tuple[Violation, ...] = ()
     i7: tuple[Violation, ...] = ()
     streams: tuple[StreamReading, ...] = ()
@@ -83,7 +87,9 @@ class ConfirmedAlert:
 @dataclass(frozen=True)
 class RoundDecision:
     baseline: bool
-    all_observed: tuple[Violation, ...]
+    state_reset_reason: StateResetReason | None
+    live_observed: tuple[Violation, ...]
+    terminated_observed: tuple[Violation, ...]
     baseline_summary: str | None
     confirmed_new: tuple[ConfirmedAlert, ...]
     recovered_keys: tuple[str, ...]
@@ -102,6 +108,14 @@ def detect_stream_stalls(
             next_watermarks[reading.agent_id] = StreamWatermark(
                 last_seq=reading.last_seq,
                 baseline_active_at=reading.last_active_at,
+                settled=False,
+            )
+            continue
+        if not prior.settled:
+            next_watermarks[reading.agent_id] = StreamWatermark(
+                last_seq=reading.last_seq,
+                baseline_active_at=max(prior.baseline_active_at, reading.last_active_at),
+                settled=True,
             )
             continue
         if reading.last_active_at > prior.baseline_active_at:
@@ -115,6 +129,7 @@ def detect_stream_stalls(
                         f"{prior.baseline_active_at.isoformat()} -> {reading.last_active_at.isoformat()} "
                         f"(epoch={reading.epoch}, status={reading.status})"
                     ),
+                    terminated=reading.status == "terminated",
                 )
             )
         next_watermarks[reading.agent_id] = prior
@@ -131,17 +146,25 @@ def evaluate_round(
     *,
     confirm_rounds: int,
     notify_targets: Sequence[int],
+    state_reset_reason: StateResetReason | None = None,
+    max_alerts_per_message: int = 20,
 ) -> RoundDecision:
     if confirm_rounds < 1:
         raise ValueError("confirm_rounds must be at least 1")
+    if max_alerts_per_message < 1:
+        raise ValueError("max_alerts_per_message must be at least 1")
     targets = tuple(dict.fromkeys(notify_targets))
     i6b, next_watermarks = detect_stream_stalls(observation.streams, state.watermarks)
+
     unique_observed: dict[str, Violation] = {}
     for item in (*observation.i4, *observation.i6a, *i6b, *observation.i7):
         unique_observed[item.key()] = item
-    all_observed = tuple(sorted(unique_observed.values(), key=_sort_key))
+    sorted_all = tuple(sorted(unique_observed.values(), key=_sort_key))
+    live_observed = tuple(item for item in sorted_all if not item.terminated)
+    terminated_observed = tuple(item for item in sorted_all if item.terminated)
 
     if not state.initialized:
+        reason: StateResetReason = state_reset_reason or "missing"
         baseline_records = {
             item.key(): ViolationRecord(
                 invariant=item.invariant,
@@ -153,16 +176,20 @@ def evaluate_round(
                 notified_targets=targets,
                 event_emitted=True,
             )
-            for item in all_observed
+            for item in live_observed
         }
-        summary = (
-            format_baseline_summary(all_observed, checked_streams=len(observation.streams))
-            if all_observed
-            else None
+        summary = format_baseline_summary(
+            live_observed,
+            checked_streams=len(observation.streams),
+            terminated_count=len(terminated_observed),
+            reason=reason,
+            max_items=max_alerts_per_message,
         )
         return RoundDecision(
             baseline=True,
-            all_observed=all_observed,
+            state_reset_reason=reason,
+            live_observed=live_observed,
+            terminated_observed=terminated_observed,
             baseline_summary=summary,
             confirmed_new=(),
             recovered_keys=(),
@@ -175,7 +202,7 @@ def evaluate_round(
 
     next_violations: dict[str, ViolationRecord] = {}
     confirmed_new: list[ConfirmedAlert] = []
-    for item in all_observed:
+    for item in live_observed:
         key = item.key()
         prior = state.violations.get(key)
         streak = 1 if prior is None else prior.streak + 1
@@ -216,13 +243,23 @@ def evaluate_round(
                 event_emitted=event_emitted,
             )
 
-    recovered = tuple(sorted(key for key in state.violations if key not in next_violations))
+    recovered: list[str] = []
+    for key, prior in state.violations.items():
+        if key in next_violations:
+            continue
+        if key in observation.i4_suspended_keys and prior.reported:
+            next_violations[key] = prior
+            continue
+        recovered.append(key)
+
     return RoundDecision(
         baseline=False,
-        all_observed=all_observed,
+        state_reset_reason=None,
+        live_observed=live_observed,
+        terminated_observed=terminated_observed,
         baseline_summary=None,
         confirmed_new=tuple(confirmed_new),
-        recovered_keys=recovered,
+        recovered_keys=tuple(sorted(recovered)),
         next_state=MonitorState(
             initialized=True,
             violations=next_violations,
@@ -273,38 +310,63 @@ def apply_delivery_outcomes(
     )
 
 
-def format_violation_message(alert: ConfirmedAlert) -> str:
-    v = alert.violation
-    title = _INVARIANT_TITLES[v.invariant]
-    return (
-        f"[runtime-invariant-watch] Violated {v.invariant} (confirmed for {alert.streak} consecutive rounds)\n"
-        f"- agent_id: #{v.agent_id}\n"
-        f"- invariant: {v.invariant} - {title}\n"
-        f"- subject: {v.subject}\n"
-        f"- evidence: {v.evidence}"
-    )
+def format_batch_violation_message(
+    alerts: Sequence[ConfirmedAlert],
+    *,
+    max_items: int,
+) -> str:
+    if not alerts:
+        raise ValueError("alerts must be non-empty")
+    counts = dict.fromkeys(INVARIANT_ORDER, 0)
+    for alert in alerts:
+        counts[alert.violation.invariant] += 1
+    breakdown = ", ".join(f"{code}={counts[code]}" for code in INVARIANT_ORDER if counts[code])
+    lines = [
+        f"[runtime-invariant-watch] {len(alerts)} newly confirmed Runtime Protocol violation(s) ({breakdown})"
+    ]
+    shown = alerts[:max_items]
+    for alert in shown:
+        v = alert.violation
+        lines.append(
+            f"- {v.invariant} agent #{v.agent_id} [{v.subject}] (streak={alert.streak}): "
+            f"{_INVARIANT_TITLES[v.invariant]} | {v.evidence}"
+        )
+    remaining = len(alerts) - len(shown)
+    if remaining > 0:
+        lines.append(
+            f"... and {remaining} more violation(s) omitted (inspect runtime_invariant_violation events in Loki)."
+        )
+    return "\n".join(lines)
 
 
 def format_baseline_summary(
     violations: Sequence[Violation],
     *,
     checked_streams: int,
+    terminated_count: int,
+    reason: StateResetReason,
+    max_items: int,
 ) -> str:
     counts = dict.fromkeys(INVARIANT_ORDER, 0)
-    grouped: dict[InvariantCode, list[Violation]] = {code: [] for code in INVARIANT_ORDER}
     for item in violations:
         counts[item.invariant] += 1
-        grouped[item.invariant].append(item)
     summary_parts = ", ".join(f"{code}={counts[code]}" for code in INVARIANT_ORDER)
+    action = (
+        "State file corrupted - rebuilt baseline"
+        if reason == "corrupt"
+        else "State file missing - initialized baseline"
+    )
     lines = [
-        f"[runtime-invariant-watch] Baseline summary (scanned {checked_streams} active streams, {len(violations)} pre-existing violations: {summary_parts})",
-        "Pre-existing violations above are recorded as baseline and will not be alerted individually; recurrences after recovery or newly confirmed violations will alert #405 and #1818.",
+        f"[runtime-invariant-watch] {action} (scanned {checked_streams} active streams, "
+        f"{len(violations)} live pre-existing violations: {summary_parts}; "
+        f"terminated_violations={terminated_count})",
+        "Pre-existing live violations are recorded as baseline and will not be alerted individually; "
+        "recurrences after recovery or newly confirmed violations will alert lead and ops agents.",
     ]
-    for code in INVARIANT_ORDER:
-        items = grouped[code]
-        if not items:
-            continue
-        lines.append(f"\n### {code} ({len(items)}) - {_INVARIANT_TITLES[code]}")
-        for item in items:
-            lines.append(f"- #{item.agent_id} [{item.subject}]: {item.evidence}")
+    shown = violations[:max_items]
+    for item in shown:
+        lines.append(f"- {item.invariant} agent #{item.agent_id} [{item.subject}]: {item.evidence}")
+    remaining = len(violations) - len(shown)
+    if remaining > 0:
+        lines.append(f"... and {remaining} more pre-existing violation(s) omitted.")
     return "\n".join(lines)

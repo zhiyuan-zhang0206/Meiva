@@ -46,17 +46,22 @@ directory. The manifest is the single expression of the built-in policy
 
 `runtime-invariant-watch` checks the Runtime Protocol production invariants
 every five minutes against PostgreSQL: inactive agents holding an unclosed
-`turn_opened` past the idle grace (`I4`), unsettled or missing publication
+`turn_opened` past the idle grace (`I4`), pending or terminal-without-publication
 effects (`I6a`), active streams whose `last_seq` stayed flat while
-`last_active_at` advanced (`I6b`), and streams whose `epoch` lags behind the
+`last_active_at` advanced (`I6b`, using a two-phase watermark so seal-before-stamp
+ordering never false-alarms), and streams whose `epoch` lags behind the
 agent's latest `agent_harness_epochs` row after a turn ran or was admitted
-(`I7`). The first round records pre-existing violations as baseline and sends a
-single consolidated summary to `#405`; subsequent rounds require consecutive
-rounds (`MEIVA_RUNTIME_INVARIANT_WATCH_CONFIRM_ROUNDS`, default 2) before
-alerting `#405` and `#1818` once per violation (re-arming after recovery) and
-emitting `runtime_invariant_violation`. Each round emits
-`runtime_invariant_watch_round`, whose `rounds` counter drives
-`meiva-ops-runtime-invariant-silent`.
+(`I7`). The first round (or any missing/corrupt state rebuild) records live
+pre-existing violations as baseline, emits a `runtime_invariant_state_reset`
+warning event, and sends a single consolidated summary to the lead agent;
+subsequent rounds require consecutive rounds
+(`MEIVA_RUNTIME_INVARIANT_WATCH_CONFIRM_ROUNDS`, default 2) before sending at
+most one aggregated message per recipient (`MEIVA_RUNTIME_INVARIANT_LEAD_AGENT`
+and `MEIVA_RUNTIME_INVARIANT_OPS_AGENT`) and emitting `runtime_invariant_violation`.
+`--once` runs in dry-run mode (prints only, no messages or state writes). Each
+round emits `runtime_invariant_watch_round`, whose `rounds` counter drives
+`meiva-ops-runtime-invariant-silent` (15m absence) and whose per-invariant live
+count gauges drive `meiva-ops-runtime-invariant-violated`.
 
 `main-red-watch` answers whether `main` is green, now that nothing verifies a
 merged tree. `ci.yml` runs on `pull_request`

@@ -183,6 +183,7 @@ class RuntimeInvariantWatchRound(TypedDict):
     baseline: bool
     checked_streams: int
     active_violations: int
+    terminated_count: int
     confirmed_new: int
     i4_count: int
     i6a_count: int
@@ -198,6 +199,13 @@ class RuntimeInvariantViolation(TypedDict):
     subject: str
     evidence: str
     streak: int
+
+
+class RuntimeInvariantStateReset(TypedDict):
+    reason: Literal["missing", "corrupt"]
+    checked_streams: int
+    live_violations: int
+    terminated_violations: int
 
 
 class PluginCollectorCycle(TypedDict):
@@ -254,6 +262,13 @@ EVENTS: dict[str, EventSpec] = {
         payload=RuntimeInvariantViolation,
         tier="anomaly",
         site="schedules/jobs/watch/runtime_invariant_watch.py:run_round (via emit_system_event)",
+    ),
+    "runtime_invariant_state_reset": telemetry_event(
+        "runtime_invariant_state_reset",
+        "runtime-invariant-watch state file was missing or corrupt and rebuilt baseline",
+        payload=RuntimeInvariantStateReset,
+        tier="anomaly",
+        site="schedules/jobs/watch/runtime_invariant_watch.py:_deliver_baseline (via emit_system_event)",
     ),
     "debt_sweep_daily": telemetry_event(
         "debt_sweep_daily",
