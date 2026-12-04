@@ -53,12 +53,6 @@ below:
   statement about two billing modes, and dropping a zero half would make it read
   as the single total it replaced. The Inspector keeps the opposite rule (a zero
   block disappears) because there each block is a claim about one agent's spend.
-  Below the grid, under `Your attention`, a second 2-column grid shows the
-  user's own attention over the same window: `Switches`, `Glances`,
-  `Mean look` and `Quiet-hours looking` (`StatsDashboard.attention`; see the
-  [attention README](../../../../../base/agents/inbox/attention/README.md)).
-  These are facts beside the usage numbers, not a quota meter: the attention
-  limits act through the reminder an agent receives and the hourly report.
 
 The popover clips (`overflow-hidden`) and its content sits in a `ScrollArea` whose
 viewport is capped at the popover's available height, so a short panel hugs its

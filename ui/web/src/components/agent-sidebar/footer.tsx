@@ -16,7 +16,6 @@ import { Spinner } from "@/components/ui/spinner";
 import { WindowSelect } from "@/components/agents/window-select";
 import { errMsg as formatErrMsg } from "@/lib/contracts/errors";
 import { formatTokensCompact } from "@/lib/format/format-number";
-import { formatDuration } from "@/lib/format/item-summary";
 import { formatResetCountdown } from "@/lib/format/time";
 import {
   formatRelativeTime,
@@ -185,42 +184,6 @@ export function StatusCards({
         : placeholder,
     title: windowedTitle ?? errMsg ?? detail ?? title,
   }));
-  // meiva:link base/agents/inbox/attention/README.md
-  const attention = stats?.attention;
-  const attentionCards: { label: string; value: string; title?: string }[] = [
-    {
-      label: t("attentionSwitches"),
-      value: attention ? String(attention.switches) : placeholder,
-      title: attention
-        ? t("attentionSwitchesTitleDetail", {
-            win,
-            looks: attention.looks,
-            without: attention.looks_without_message,
-          })
-        : t("attentionSwitchesTitle", { win }),
-    },
-    {
-      label: t("attentionGlances"),
-      value: attention ? String(attention.glances) : placeholder,
-      title: t("attentionGlancesTitle", { win }),
-    },
-    {
-      label: t("attentionMeanLook"),
-      value: attention
-        ? attention.mean_look_seconds === null ? "—" : formatDuration(attention.mean_look_seconds * 1000)
-        : placeholder,
-      title: t("attentionMeanLookTitle", { win }),
-    },
-    {
-      label: t("attentionQuietHours"),
-      value: attention ? `${Math.round(attention.quiet_seconds / 60)}m` : placeholder,
-      title: t("attentionQuietHoursTitle", { win }),
-    },
-  ].map((card) => ({
-    ...card,
-    value: windowMismatch ? windowedPlaceholder : card.value,
-    title: windowedTitle ?? errMsg ?? card.title,
-  }));
   const valueClass = failedWithoutData
     ? "font-mono tabular-nums text-sm text-destructive"
     : "font-mono tabular-nums text-sm";
@@ -304,12 +267,6 @@ export function StatusCards({
         <div className="grid grid-cols-2 gap-1 px-3 pb-2.5">
           {coreCards.map(renderUsageCard)}
           {providerCards.map(renderUsageCard)}
-        </div>
-        <div className="px-3 pb-2.5" data-testid="status-attention">
-          <div className="pb-1 text-[10px] tracking-wide text-muted-foreground">
-            {t("attentionSection")}
-          </div>
-          <div className="grid grid-cols-2 gap-1">{attentionCards.map(renderUsageCard)}</div>
         </div>
       </div>
     </div>
