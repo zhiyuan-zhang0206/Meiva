@@ -71,13 +71,10 @@ async def run(dsn: str, agent: int, reviewed: object | None) -> None:
             return
         if owner is None or reviewed != {"agent": agent, "bindings": rows} or not rows:
             raise SystemExit("The reviewed selection changed")
-        cursor = await conn.execute(
-            "SELECT seq FROM agent_harness_epochs WHERE agent_id=%s AND ended_at IS NULL", (agent,)
-        )
-        current = await cursor.fetchone()
-        if current is None:
-            raise SystemExit("The agent has no current epoch")
-        summary = await seal_open_prior_bindings(conn, agent, owner.machine, current[0])
+        current_epoch = rows[0]["current_epoch"]
+        if not isinstance(current_epoch, int):
+            raise SystemExit("The reviewed epoch is invalid")
+        summary = await seal_open_prior_bindings(conn, agent, owner.machine, current_epoch)
         print(json.dumps(asdict(summary), default=str, indent=2))
 
 

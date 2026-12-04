@@ -43,7 +43,8 @@ from services.agent_runner.agent_host.scheduling.record_recovery.store import St
 
 
 def _is_host_connection(conn: AsyncConnectionLike) -> TypeGuard[AsyncConnection[TupleRow]]:
-    return isinstance(conn, AsyncConnection) and conn.row_factory is tuple_row
+    row_factory: object = getattr(conn, "row_factory", None)
+    return isinstance(conn, AsyncConnection) and row_factory is tuple_row
 
 
 class SwitchWriter:
