@@ -198,10 +198,25 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
                 FROM pg_attribute
                 WHERE attrelid = to_regclass('public.runtime_harness_session_facts')
                   AND attnum > 0 AND NOT attisdropped
+                  AND attname <> 'released_at'
             ) IS NOT DISTINCT FROM ARRAY[
                 'agent_id:bigint!', 'harness:text!', 'session_id:text!',
                 'created_epoch:integer', 'blocked_epoch:integer'
             ]
+        """,
+    ),
+    ForwardMigration(
+        name="20261204T143800_runtime-harness-resume-release",
+        dependencies=frozenset({"20261204T135300_runtime-harness-session-facts"}),
+        sql_sha256="35da92095f509778a0a4a4da8027af3e106345f2385f5a6518a4cbc1f55840e1",
+        compatible_release=None,
+        verify="""
+            SELECT EXISTS (
+                SELECT FROM pg_attribute
+                WHERE attrelid = to_regclass('public.runtime_harness_session_facts')
+                  AND attname = 'released_at' AND atttypid = 'timestamptz'::regtype
+                  AND NOT attnotnull AND NOT atthasdef AND NOT attisdropped
+            )
         """,
     ),
     ForwardMigration(

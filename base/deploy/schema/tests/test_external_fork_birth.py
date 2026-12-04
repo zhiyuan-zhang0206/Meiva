@@ -83,6 +83,9 @@ def test_runtime_forward_markers_keep_the_compatibility_release_startable(
     with db_conn.transaction(force_rollback=True):
         _ = db_conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
         _ = db_conn.execute("DELETE FROM schema_migrations WHERE name=%s", (name,))
+        if table == "runtime_harness_session_facts":
+            _ = db_conn.execute("DELETE FROM schema_migrations WHERE name=%s", (_RESUME_RELEASE,))
+
         agent = query_one(db_conn, IdRow, "INSERT INTO agents DEFAULT VALUES RETURNING id")
         assert agent is not None
         _ = db_conn.execute(
@@ -114,3 +117,40 @@ def test_runtime_forward_markers_keep_the_compatibility_release_startable(
         _ = db_conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (unknown,))
         with pytest.raises(CodeBehindSchema, match=unknown):
             check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)
+
+
+_RESUME_RELEASE = "20261204T143800_runtime-harness-resume-release"
+
+
+def test_resume_release_expansion_preserves_compatibility_and_prior_facts(
+    db_conn: psycopg.Connection,
+) -> None:
+    db_conn.commit()
+    with db_conn.transaction(force_rollback=True):
+        paths = dict(list_migration_files(migrations_dir=MIGRATIONS_DIR))
+        facts = next(
+            entry
+            for entry in FORWARD_MIGRATIONS
+            if entry.name.endswith("_runtime-harness-session-facts")
+        )
+        release = next(entry for entry in FORWARD_MIGRATIONS if entry.name == _RESUME_RELEASE)
+        if facts.name not in applied_migration_names(db_conn):
+            apply_forward_sql(db_conn, facts, paths[facts.name])
+        _ = db_conn.execute(
+            "ALTER TABLE runtime_harness_session_facts DROP COLUMN IF EXISTS released_at"
+        )
+        _ = db_conn.execute("DELETE FROM schema_migrations WHERE name=%s", (_RESUME_RELEASE,))
+        agent = query_one(db_conn, IdRow, "INSERT INTO agents DEFAULT VALUES RETURNING id")
+        assert agent is not None
+        _ = db_conn.execute(
+            "INSERT INTO runtime_harness_session_facts (agent_id,harness,session_id,blocked_epoch) "
+            "VALUES (%s,'codex','old-thread',0)",
+            (agent.id,),
+        )
+        check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)
+        apply_forward_sql(db_conn, release, paths[release.name])
+        check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)
+        assert db_conn.execute(
+            "SELECT blocked_epoch,released_at FROM runtime_harness_session_facts WHERE agent_id=%s",
+            (agent.id,),
+        ).fetchall() == [(0, None)]
