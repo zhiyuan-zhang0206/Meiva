@@ -236,6 +236,13 @@ class TurnState:
 
 
 def turn_state(conn: Connection, agent_id: int, stream: Stream) -> tuple[UUID | None, str]:
+    if (
+        conn.execute(
+            "SELECT 1 FROM agents_meta WHERE id=%s AND status='running'", (agent_id,)
+        ).fetchone()
+        is None
+    ):
+        return None, "idle"
     with conn.cursor(row_factory=class_row(TurnState)) as cur:
         cur.execute(
             """
