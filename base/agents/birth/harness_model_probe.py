@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import subprocess
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from pathlib import Path
 from typing import TypeGuard
 
@@ -28,7 +28,7 @@ from base.lm.harness.codex.session import (
     probe_account_and_models as probe_codex_account_and_models,
 )
 
-CodexSession = Callable[..., Awaitable[CodexAppServerProbe]]
+CodexSession = Callable[..., Coroutine[object, object, CodexAppServerProbe]]
 StdinRunner = Callable[..., "subprocess.CompletedProcess[str]"]
 ModelProber = Callable[..., CatalogProbeResult]
 
