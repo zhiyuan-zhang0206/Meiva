@@ -57,6 +57,7 @@ from services.agent_runner.agent_host.runtime_timeline import (
     append_batches,
     external_input_turn_id,
     external_timeline_origin,
+    reconcile_record_publications,
     timeline_id,
 )
 from services.agent_runner.agent_host.timeline.live_tracker import LiveBlockTracker
@@ -132,8 +133,15 @@ class ExternalDrafts:
         force_sync = self._apply_turn_event(event)
         if force_sync is not None and self._tracker is not None:
             await self._tracker.sync_snapshot(self._bus, force=force_sync, clock=self._clock)
+        await self._recover_observed(event)
+
+    async def _recover_observed(self, event: BridgeEvent) -> None:
         if self._recover is not None and _may_have_sealed_body(event):
             await self._recover()
+        if isinstance(event, AssistantText) or (
+            isinstance(event, TextBlockCompleted) and event.kind == "reply"
+        ):
+            await self._reconcile_publications(turn_ended=False)
 
     def _eligible_lease(
         self, event: BridgeEvent, session_id: str | None
@@ -505,6 +513,28 @@ class ExternalDrafts:
     async def _recover_after_end(self) -> None:
         if self._recover is not None:
             await self._recover()
+        await self._reconcile_publications(turn_ended=True)
+
+    async def _reconcile_publications(self, *, turn_ended: bool) -> None:
+        turn = self._turn
+        if turn is None or self._observations is None:
+            return
+        try:
+            await reconcile_record_publications(
+                self._pool,
+                self._incarnation,
+                turn.scope,
+                turn.origin,
+                turn.event_id,
+                self._observations,
+                turn_ended=turn_ended,
+            )
+        except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
+            logger.warning(
+                "Runtime publication attribution deferred for agent {}: {}",
+                self._incarnation.agent_id,
+                type(exc).__name__,
+            )
 
     async def _end_turn(self, now: datetime) -> None:
         turn = self._turn

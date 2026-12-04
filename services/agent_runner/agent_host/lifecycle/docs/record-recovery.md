@@ -128,3 +128,20 @@ worker, and a recorded Codex parent return. They assert that the stable notice
 and its test effect intent survive rollback and unknown commit outcomes exactly
 once. Production source activation and live provider cutover require the
 lease-backed External Host reducer.
+
+## Reply attribution at admission
+
+For an existing session's first V2 admission, the verified record end separates
+the indexed historical prefix from the suffix that recovery can still read.
+A completed host reply observation can establish ownership of a suffix row by
+its provider block identity. A submitted input key found in the source also
+establishes a publication boundary and can confirm earlier replies carrying the
+same explicit provider turn identifier.
+
+Recovery indexes visible replies whose ownership is unresolved and records each
+publication candidate in the same transaction. Later evidence can register its
+publication effect using the existing event's source key. The publication
+worker reconciles that effect through the normal durable idempotency key. At
+turn end a warning records the distinct row count and byte range of newly
+reported candidates. The stored report flag deduplicates warnings and lets a
+later observation still resolve the candidate.

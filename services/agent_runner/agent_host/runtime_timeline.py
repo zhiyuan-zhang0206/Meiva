@@ -17,6 +17,12 @@ from base.agents.runtime_events.model import (
     key_bytes,
     publication_receipt_digest,
 )
+from base.agents.runtime_events.pending_publication import (
+    PendingPublication,
+    mark_unattributed_publications,
+    pending_publications,
+    warn_unattributed_publications,
+)
 from base.agents.runtime_events.store import append_seal, append_under_owner_lock
 from base.agents.runtime_events.timing import BlockIdentity, BlockObservation, ObservationLedger
 from base.api_contracts.runtime_event import RuntimeEventKind
@@ -199,6 +205,69 @@ async def append_batches[Row](
             ),
         )
     return head
+
+
+@dataclass(frozen=True)
+class _ActiveRecordBinding:
+    binding_id: UUID
+
+
+async def reconcile_record_publications(
+    pool: AsyncConnectionSource,
+    incarnation: RuntimeIncarnation,
+    scope: TimelineScope,
+    origin: str,
+    turn_id: UUID,
+    observations: ObservationLedger,
+    *,
+    turn_ended: bool,
+) -> None:
+    agent_id = incarnation.agent_id
+    mode = UserDeliveryMode(scope.mode)
+    if not scope.reference_ready or mode is UserDeliveryMode.SDK:
+        return
+    async with async_write_transaction(pool) as conn:
+        _ = await lock_runtime_writer(conn, incarnation)
+        binding = await aquery_one(
+            conn,
+            _ActiveRecordBinding,
+            """
+            SELECT b.binding_id FROM runtime_record_bindings b
+            WHERE b.agent_id=%s AND b.epoch=%s AND b.state='active'
+              AND concat(b.epoch, '/', b.harness, '/', b.session_id)=%s
+              AND EXISTS (
+                  SELECT 1 FROM runtime_source_facts f
+                  WHERE f.binding_id=b.binding_id AND f.source_kind='record'
+                    AND f.fact_key LIKE 'timeline-publication-pending:%%'
+              )
+            """,
+            (agent_id, scope.epoch, origin),
+        )
+        if binding is None:
+            return
+        binding_id = binding.binding_id
+        pending = await pending_publications(conn, binding_id)
+        ready: list[PendingPublication] = []
+        waiting: list[PendingPublication] = []
+        for row in pending:
+            observation = observations.get(BlockIdentity(str(turn_id), "reply", str(row.block_id)))
+            if observation is not None and observation.ended_at is not None:
+                ready.append(row)
+            else:
+                waiting.append(row)
+        if ready:
+            _ = await append_batches(
+                conn,
+                incarnation,
+                scope.epoch,
+                scope.context_id,
+                (),
+                [row.effect(mode) for row in ready],
+            )
+        reported = (
+            await mark_unattributed_publications(conn, binding_id, waiting) if turn_ended else []
+        )
+    warn_unattributed_publications(agent_id, reported)
 
 
 class PostCommitHeads:

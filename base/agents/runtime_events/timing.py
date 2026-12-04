@@ -134,6 +134,28 @@ class ObservationLedger:
     def get(self, identity: BlockIdentity) -> BlockObservation | None:
         return self._blocks.get(identity)
 
+    def match_reply(
+        self, agent_id: int, block_id: str, turn_id: str | None = None
+    ) -> tuple[BlockIdentity, BlockObservation] | None:
+        if turn_id is not None:
+            identity = BlockIdentity(turn_id, "reply", block_id)
+            coverage = self._turns.get(turn_id)
+            if (
+                coverage is not None
+                and coverage.agent_id == agent_id
+                and (reading := self.get(identity)) is not None
+            ):
+                return identity, reading
+        matches = [
+            (identity, reading)
+            for identity, reading in self._blocks.items()
+            if identity.kind == "reply"
+            and identity.block_id == block_id
+            and (coverage := self._turns.get(identity.turn_id)) is not None
+            and coverage.agent_id == agent_id
+        ]
+        return matches[0] if len(matches) == 1 else None
+
     def acknowledge(self, identities: Iterable[BlockIdentity]) -> None:
         for identity in identities:
             if self._blocks.pop(identity, None) is not None:

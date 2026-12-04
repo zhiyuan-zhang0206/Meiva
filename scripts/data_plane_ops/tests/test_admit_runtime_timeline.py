@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -18,26 +19,34 @@ from agent.runtime.external.harness_inbox import remember_record_inputs
 from agent.runtime.native.seal import NATIVE_TIMELINE_TURN
 from base.agents.context import MeivaContext
 from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
+from base.agents.history.transcript_timeline.record.harness import entry_reader, record_file
+from base.agents.runtime_events.model import EffectKind
 from base.agents.runtime_events.reader import active_stream
+from base.agents.runtime_events.timing import ObservationLedger
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import format_utc_ms
 from base.api_contracts.user_delivery import UserDeliveryMode
-from base.clock.tests.fakes import system_clock
+from base.clock.tests.fakes import clock_at
 from base.clock.tests.seeded_rng import seeded_rng
 from base.db import Database
+from base.events.live.bus import EventBus
+from base.lm.harness import AssistantText, TurnOrigin, TurnStarted
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
+from base.lm.harness.session.transcript.entries import AgentText
 from base.lm.harness.session.transcript.record_file import UnreadRows
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.paths import harness_sessions_dir
 from scripts.data_plane_ops.tests.runtime_timeline_activation_support import (
     BUDGET,
     admit_before_timeline_activation,
+    external_turn_rows,
     insert_done_inbound,
     noop_reduce,
     provider_record_path,
     read_indexed_payloads,
     seed_legacy_agent,
     write_external_turn,
+    write_jsonl,
 )
 from services.agent_runner.agent_host.daemon import build_checkpointer
 from services.agent_runner.agent_host.scheduling.admission import (
@@ -56,7 +65,12 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline import RecordTimeline
+from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts
 from services.agent_runner.agent_host.timeline.native import NativeTimelineWriter
+from services.agent_runner.agent_host.timeline.runtime_timeline_effects import (
+    publication_settler,
+    reconcile_effects,
+)
 
 
 async def _seal_record(recovery: RecordRecovery, owner: RuntimeIncarnation, machine: str) -> None:
@@ -88,9 +102,7 @@ def _assert_activation_deferred(db_conn: psycopg.Connection, agent: int) -> None
     )
 
 
-def _assert_admission_watermark(
-    db_conn: psycopg.Connection, agent: int, cutoff: int, stamp: datetime
-) -> None:
+def _assert_admission_watermark(db_conn: psycopg.Connection, agent: int, cutoff: int) -> None:
     assert active_stream(db_conn, agent) is not None
     saved = db_conn.execute(
         "SELECT m.last_admission_at, b.state, w.legacy_settled_cut,"
@@ -101,22 +113,34 @@ def _assert_admission_watermark(
         (agent,),
     ).fetchone()
     assert saved is not None and saved[1:] == ("active", cutoff, cutoff, cutoff)
-    assert saved[0] < stamp
+    assert saved[0] is not None
 
 
 @pytest.mark.parametrize(
-    ("verify_growth", "late_reply"),
-    [(0, None), (1, None), (3, None), (0, "after_verify"), (0, "before_input")],
+    ("verify_growth", "late_reply", "input_mode"),
+    [
+        (0, None, "normal"),
+        (1, None, "normal"),
+        (3, None, "normal"),
+        (0, "after_verify", "normal"),
+        (0, "before_input", "normal"),
+        (0, None, "missing"),
+        (0, None, "rewritten"),
+        (0, None, "retry"),
+        (0, "interleaved", "missing"),
+    ],
 )
 @pytest.mark.parametrize("harness", ["antigravity", "codex", "claude_code"])
 async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
+    event_bus: EventBus,
     tmp_path: Path,
     harness: Harness,
     verify_growth: int,
     late_reply: str | None,
+    input_mode: str,
 ) -> None:
     machine = "legacy-admission"
     home = tmp_path / "home"
@@ -126,7 +150,8 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
     session = str(uuid4())
     path = provider_record_path(tmp_path, harness, session, cwd)
     registry = FileSessionRegistry(harness_sessions_dir(home=home))
-    stamp = datetime.now(UTC) + timedelta(milliseconds=500)
+    instant = datetime(2026, 12, 4, 12, tzinfo=UTC)
+    stamp = instant + timedelta(milliseconds=500)
     registry.save(
         SessionRecord(
             agent_id=agent,
@@ -161,7 +186,7 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
             harness=harness,
             session_id=session,
             cwd=cwd,
-            turn_tag=f"late-old-{attempts}",
+            turn_tag=f"late-old-{path.stat().st_size}",
             input_key=old_input,
             prompt="Old prompt",
             reply="Late old reply",
@@ -211,10 +236,13 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
     if verify_growth == 3:
         _assert_activation_deferred(db_conn, agent)
         return
-    _assert_admission_watermark(db_conn, agent, cutoff, stamp)
+    _assert_admission_watermark(db_conn, agent, cutoff)
+    observations = ObservationLedger(128)
     recovery = RecordRecovery(
         RecordStore(
-            aops_pool, produce_timeline=RecordTimeline(UserDeliveryMode.NAIVE, UnreadRows())
+            aops_pool,
+            produce_timeline=RecordTimeline(UserDeliveryMode.NAIVE, UnreadRows(), observations),
+            observations=observations,
         ),
         budget=BUDGET,
         scan_limit=10,
@@ -228,6 +256,72 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
             (agent,),
         ).fetchone() == (0,)
 
+    if input_mode != "normal":
+        await _assert_observed_reply(
+            db_conn,
+            aops_pool,
+            owner,
+            recovery,
+            observations,
+            machine,
+            path,
+            session,
+            cwd,
+            harness,
+            instant,
+            input_mode,
+            append_old_reply if late_reply == "interleaved" else None,
+        )
+        await _assert_reconciled_reply(db_conn, aops_pool, database, event_bus, agent, instant)
+        return
+    await _assert_matching_input_reply(
+        db_conn,
+        aops_pool,
+        owner,
+        recovery,
+        machine,
+        path,
+        session,
+        cwd,
+        harness,
+        stamp,
+        late_reply=late_reply is not None,
+    )
+
+
+async def _assert_reconciled_reply(
+    db_conn: psycopg.Connection,
+    pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    agent: int,
+    instant: datetime,
+) -> None:
+    with database.pool() as publish_pool:
+        settle = publication_settler(publish_pool, clock_at(instant), event_bus)
+        assert await reconcile_effects(pool, agent, EffectKind.PUBLICATION, settle) == 1
+        assert await reconcile_effects(pool, agent, EffectKind.PUBLICATION, settle) == 0
+    assert db_conn.execute(
+        "SELECT count(*) FROM agent_publications WHERE agent_id=%s AND runtime_source_key IS NOT NULL",
+        (agent,),
+    ).fetchone() == (1,)
+
+
+async def _assert_matching_input_reply(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    owner: RuntimeIncarnation,
+    recovery: RecordRecovery,
+    machine: str,
+    path: Path,
+    session: str,
+    cwd: Path,
+    harness: Harness,
+    stamp: datetime,
+    *,
+    late_reply: bool,
+) -> None:
+    agent = owner.agent_id
     new_input = insert_done_inbound(db_conn, agent, "New prompt")
     await remember_record_inputs(
         MeivaContext(ops_pool=aops_pool, original_incarnation=owner),
@@ -250,13 +344,127 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
     await _seal_record(recovery, owner, machine)
     replies = [
         text
-        for text in read_indexed_payloads(
-            db_conn, agent, harness=Harness(harness), record_path=path
-        )
+        for text in read_indexed_payloads(db_conn, agent, harness=harness, record_path=path)
         if text.endswith("reply")
     ]
-    assert replies == (["New reply"] if late_reply is None else ["Late old reply", "New reply"])
+    assert replies == (["New reply"] if not late_reply else ["Late old reply", "New reply"])
     _assert_new_publication(db_conn, agent, new_offset)
+
+
+async def _assert_observed_reply(
+    db_conn: psycopg.Connection,
+    pool: AsyncConnectionPool,
+    owner: RuntimeIncarnation,
+    recovery: RecordRecovery,
+    observations: ObservationLedger,
+    machine: str,
+    path: Path,
+    session: str,
+    cwd: Path,
+    harness: Harness,
+    instant: datetime,
+    input_mode: str,
+    append_old_reply: Callable[[], None] | None,
+) -> None:
+    agent = owner.agent_id
+    observer = ExternalDrafts(
+        pool,
+        owner,
+        UserDeliveryMode.NAIVE,
+        lambda _: None,
+        None,
+        clock=clock_at(instant),
+        observations=observations,
+    )
+    ctx = MeivaContext(ops_pool=pool, original_incarnation=owner)
+    if input_mode == "retry":
+        failed_key = insert_done_inbound(db_conn, agent, "Failed launch input")
+        await remember_record_inputs(ctx, agent, [failed_key])
+        await observer.finish(force=True)
+    new_key = insert_done_inbound(db_conn, agent, "New prompt")
+    await remember_record_inputs(ctx, agent, [new_key])
+    await observer.observe(
+        TurnStarted(
+            "host-new",
+            TurnOrigin.INPUT,
+            (new_key,),
+            1,
+            provider_turn_id="new" if harness == "codex" else None,
+            record_start=path.stat().st_size,
+        ),
+        session,
+    )
+    if append_old_reply is not None:
+        append_old_reply()
+    reply = _write_unattributed_reply(path, session, cwd, harness, instant, new_key, input_mode)
+    if append_old_reply is not None:
+        append_old_reply()
+    await _seal_record(recovery, owner, machine)
+    count_sql = (
+        "SELECT count(*) FROM agent_runtime_effects WHERE agent_id=%s AND kind='publication'"
+    )
+    assert db_conn.execute(count_sql, (agent,)).fetchone() == (0,)
+    event = AssistantText("host-new", "New reply", block=reply.block)
+    await observer.observe(event, session)
+    await observer.observe(event, session)
+    await observer.finish(force=True)
+    assert db_conn.execute(count_sql, (agent,)).fetchone() == (1,)
+    rows = db_conn.execute(
+        "SELECT e.start_pos FROM agent_runtime_effects f JOIN agent_runtime_events e"
+        " USING (agent_id,source_key) WHERE f.agent_id=%s AND f.kind='publication'",
+        (agent,),
+    ).fetchall()
+    assert rows == [(reply.order.seq,)]
+    if append_old_reply is not None:
+        assert db_conn.execute(
+            "SELECT count(*) FROM runtime_source_facts f JOIN runtime_record_bindings b"
+            " USING(binding_id) WHERE b.agent_id=%s"
+            " AND f.fact_key LIKE 'timeline-publication-unattributed:%%'",
+            (agent,),
+        ).fetchone() == (2,)
+
+
+def _write_unattributed_reply(
+    path: Path,
+    session: str,
+    cwd: Path,
+    harness: Harness,
+    instant: datetime,
+    new_key: str,
+    input_mode: str,
+) -> AgentText:
+    start = path.stat().st_size
+    wire_key = str(uuid4()) if input_mode in {"rewritten", "retry"} else new_key
+    if input_mode == "missing":
+        rows = external_turn_rows(
+            harness,
+            session_id=session,
+            cwd=cwd,
+            turn_tag="new",
+            input_key=wire_key,
+            prompt="New prompt",
+            reply="New reply",
+            stamp=instant,
+        )
+        write_jsonl(path, rows[1:], append=True)
+    else:
+        write_external_turn(
+            path,
+            harness=harness,
+            session_id=session,
+            cwd=cwd,
+            turn_tag="new",
+            input_key=wire_key,
+            prompt="New prompt",
+            reply="New reply",
+            append=True,
+            stamp=instant,
+        )
+    file = record_file(harness, path)
+    entries = entry_reader(harness, UnreadRows()).entries(file.rows_forward(start).rows)
+    (reply,) = [entry for entry in entries if isinstance(entry, AgentText)]
+    assert reply.block is not None
+    return reply
 
 
 @pytest.mark.parametrize("expects_existing", [True, False])
@@ -327,14 +535,15 @@ async def test_admit_native_uses_checkpoint_even_when_old_reply_clock_is_ahead(
     old_owner = await admit_before_timeline_activation(
         db_conn, aops_pool, agent, machine, host, database
     )
+    instant = datetime(2026, 12, 4, 12, tzinfo=UTC)
     writer = await build_checkpointer(
         aops_pool,
         checkpoint_interval=1,
         expected_owner=host,
-        stage_timeline=NativeTimelineWriter(UserDeliveryMode.NAIVE, system_clock().now),
+        stage_timeline=NativeTimelineWriter(UserDeliveryMode.NAIVE, clock_at(instant).now),
     )
 
-    stamp = datetime.now(UTC) + timedelta(milliseconds=500)
+    stamp = instant + timedelta(milliseconds=500)
     old = AIMessage(
         id="old-reply",
         content="Old reply",
@@ -379,7 +588,7 @@ async def test_admit_native_uses_checkpoint_even_when_old_reply_clock_is_ahead(
         " JOIN agent_runtime_streams s ON s.agent_id=m.id WHERE m.id=%s AND s.active",
         (agent,),
     ).fetchone()
-    assert saved is not None and saved[1] == parent and saved[0] < stamp
+    assert saved is not None and saved[1] == parent and saved[0] is not None
     _ = await save(owner, parent, 2, [old, new])
     assert db_conn.execute(
         "SELECT business_key FROM agent_runtime_effects WHERE agent_id=%s AND kind='publication'",

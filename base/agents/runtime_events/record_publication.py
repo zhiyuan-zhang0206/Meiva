@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from dataclasses import dataclass
 from uuid import UUID
 
 from base.agents.history.transcript_timeline.record.harness import wire_id
@@ -81,33 +82,42 @@ async def _record_boundaries(
     )
 
 
+@dataclass(frozen=True)
+class RecordPublicationBoundary:
+    offset: int | None
+    admission: bool
+    provider_turn: str | None = None
+
+
 async def record_publication_start(
     conn: AsyncConnectionLike,
     binding_id: UUID,
     legacy_cut: int,
-    record_inputs: Sequence[tuple[int, str, str]],
-) -> int | None:
+    record_inputs: Sequence[tuple[int, str, str, str | None]],
+) -> RecordPublicationBoundary:
     required, recorded = await _record_boundaries(conn, binding_id)
     if required is None:
-        return legacy_cut
+        return RecordPublicationBoundary(legacy_cut, admission=False)
     if recorded is not None:
-        return max(legacy_cut, recorded)
+        return RecordPublicationBoundary(max(legacy_cut, recorded), admission=True)
     inputs = {
-        pos: (_SENT_PREFIX + key, digest) for pos, key, digest in record_inputs if pos >= required
+        pos: (_SENT_PREFIX + key, digest, turn)
+        for pos, key, digest, turn in record_inputs
+        if pos >= required
     }
     if not inputs:
-        return None
+        return RecordPublicationBoundary(None, admission=True)
     result = await conn.execute(
         """
         SELECT fact_key FROM runtime_source_facts
         WHERE binding_id=%s AND source_kind='record' AND fact_key=ANY(%s)
         """,
-        (binding_id, [key for key, _ in inputs.values()]),
+        (binding_id, [key for key, _, _ in inputs.values()]),
     )
     sent = {row[0] for row in await result.fetchall()}
-    matched = min((pos for pos, (key, _) in inputs.items() if key in sent), default=None)
+    matched = min((pos for pos, (key, _, _) in inputs.items() if key in sent), default=None)
     if matched is None:
-        return None
+        return RecordPublicationBoundary(None, admission=True)
     _ = await conn.execute(
         """
         INSERT INTO runtime_source_facts
@@ -117,4 +127,6 @@ async def record_publication_start(
         """,
         (binding_id, _RECORDED, inputs[matched][1], matched),
     )
-    return max(legacy_cut, matched)
+    return RecordPublicationBoundary(
+        max(legacy_cut, matched), admission=True, provider_turn=inputs[matched][2]
+    )

@@ -246,10 +246,10 @@ class RecordStore:
                 harness=binding.harness,
                 count=timeline.untimed_rows,
             )
-        if timeline.historical_rows:
+        if timeline.unattributed_rows:
             logger.info(
-                "Indexed {} historical record rows before the first admitted provider input",
-                timeline.historical_rows,
+                "Indexed {} record rows awaiting publication attribution",
+                timeline.unattributed_rows,
                 event="runtime_timeline_admission_history",
                 agent_id=incarnation.agent_id,
             )

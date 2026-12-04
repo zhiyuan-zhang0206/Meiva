@@ -385,9 +385,11 @@ def _items_of(
     )
 
 
-def _record_input_positions(entries: Sequence[AnyEntry]) -> tuple[tuple[int, str], ...]:
+def _record_input_positions(
+    entries: Sequence[AnyEntry],
+) -> tuple[tuple[int, str, str | None], ...]:
     return tuple(
-        (entry.order.seq, entry.wire_id)
+        (entry.order.seq, entry.wire_id, entry.turn)
         for entry in entries
         if isinstance(entry, HumanInput)
         and entry.wire_id is not None

@@ -23,7 +23,14 @@ from base.agents.runtime_events.model import (
     UntimedRecoveredEvent,
     key_bytes,
 )
-from base.agents.runtime_events.record_publication import record_publication_start
+from base.agents.runtime_events.pending_publication import (
+    pending_publications,
+    remember_pending_publication,
+)
+from base.agents.runtime_events.record_publication import (
+    RecordPublicationBoundary,
+    record_publication_start,
+)
 from base.agents.runtime_events.timing import (
     BlockIdentity,
     BlockObservation,
@@ -195,15 +202,16 @@ class RecordTimeline:
             {c.main_offset: c.content_digest for c in source.batch.candidates}
             | {pending.start: pending.digest for pending, _ in source.timeline_pending}
         )
-        publication_start = await record_publication_start(
+        boundary = await record_publication_start(
             conn,
             binding.binding_id,
             source.watermark.legacy_settled_cut,
             _verified_inputs(projected, settlement.row_digests),
         )
+        settlement.configure_publication(boundary, source.watermark.legacy_settled_cut)
         events, effects = index_record_rows(
             binding,
-            publication_start,
+            boundary.offset,
             scope,
             context,
             turns,
@@ -213,7 +221,9 @@ class RecordTimeline:
             observations=self.observations,
             settlement=settlement,
         )
+        effects.extend(await _confirmed_publications(conn, binding, scope, boundary))
         head = await append_batches(conn, incarnation, binding.epoch, context, events, effects)
+        await settlement.remember_publications(conn, binding.binding_id)
         await clear_external_timeline_pending(conn, binding.agent_id, projected)
         return TimelineSeal(
             head,
@@ -221,7 +231,7 @@ class RecordTimeline:
             tuple(sorted(settlement.pending)),
             tuple(settlement.file_derived.items()),
             sum(isinstance(event, UntimedRecoveredEvent) for event in events),
-            _historical_rows(events, source.watermark.legacy_settled_cut, publication_start),
+            len({row.offset for _, row, _ in settlement.unattributed}),
         )
 
     async def _project(
@@ -257,22 +267,30 @@ class RecordTimeline:
         return rows, projected
 
 
+async def _confirmed_publications(
+    conn: AsyncConnection,
+    binding: RecoveryBinding,
+    scope: TimelineScope,
+    boundary: RecordPublicationBoundary,
+) -> list[EffectIntent]:
+    mode = UserDeliveryMode(scope.mode)
+    if not boundary.admission or boundary.offset is None or mode is UserDeliveryMode.SDK:
+        return []
+    offset, turn = boundary.offset, boundary.provider_turn
+    return [
+        row.effect(mode)
+        for row in await pending_publications(conn, binding.binding_id)
+        if row.start_pos >= offset or (turn is not None and row.matches_turn(turn))
+    ]
+
+
 def _verified_inputs(
     projected: Projected, row_digests: Mapping[int | None, str]
-) -> tuple[tuple[int, str, str], ...]:
+) -> tuple[tuple[int, str, str, str | None], ...]:
     return tuple(
-        (offset, key, digest)
-        for offset, key in projected.input_positions
+        (offset, key, digest, turn)
+        for offset, key, turn in projected.input_positions
         if (digest := row_digests.get(offset)) is not None
-    )
-
-
-def _historical_rows(events: Sequence[SealEvent], floor: int, publication_start: int | None) -> int:
-    return sum(
-        event.start_pos is not None
-        and event.start_pos >= floor
-        and (publication_start is None or event.start_pos < publication_start)
-        for event in events
     )
 
 
@@ -395,6 +413,44 @@ class _RecordSettlement:
     matched: set[BlockIdentity] = field(default_factory=set)
     pending: set[str] = field(default_factory=set)
     file_derived: dict[str, int] = field(default_factory=dict)
+    publication_floor: int | None = None
+    verified_provider_turn: str | None = None
+    unattributed: list[tuple[EffectIntent, FileRow, str | None]] = field(default_factory=list)
+
+    def configure_publication(self, boundary: RecordPublicationBoundary, floor: int) -> None:
+        if boundary.admission:
+            self.publication_floor = floor
+            self.verified_provider_turn = boundary.provider_turn
+
+    async def remember_publications(self, conn: AsyncConnection, binding_id: UUID) -> None:
+        for intent, row, provider_turn in self.unattributed:
+            if intent.source_key is not None:
+                await remember_pending_publication(
+                    conn,
+                    binding_id,
+                    intent.source_key,
+                    intent.business_key,
+                    row.offset,
+                    self.row_digests[row.offset],
+                    provider_turn,
+                )
+
+    def attribute_reply(
+        self,
+        intent: EffectIntent,
+        row: FileRow,
+        provider_turn: str | None,
+        publication_start: int | None,
+        *,
+        observed: bool,
+    ) -> bool:
+        if observed or _after_publication_boundary(row.offset, publication_start):
+            return True
+        if self.verified_provider_turn is not None and provider_turn == self.verified_provider_turn:
+            return True
+        if self.publication_floor is not None and row.offset >= self.publication_floor:
+            self.unattributed.append((intent, row, provider_turn))
+        return False
 
     def admit(
         self,
@@ -520,7 +576,13 @@ def index_record_rows(
             continue
         turn = turns.id_for(entry.turn, entry.offset)
         block, block_id, identity = _block_identity(entry, kind, turns.origin, turn)
-        reading = observations.get(identity) if observations is not None and identity else None
+        reading = _observation(identity, observations)
+        match = _admission_reply_observation(
+            settlement, observations, binding.agent_id, kind, row.offset, block_id, turn
+        )
+        if match is not None:
+            identity, reading = match
+            turn = UUID(identity.turn_id)
         if settlement is not None and not settlement.admit(row, identity, reading, observations):
             continue
         timing = times.for_entry(entry, row, turn, kind, block_id, reading)
@@ -539,21 +601,77 @@ def index_record_rows(
             times=timing,
         )
         events.append(event)
-        if _can_publish_reply(kind, row.offset, publication_start):
-            business_key = reply_key(binding.harness, entry.key, binding.session_id)
-            intent = publication_intent(
-                entry.item,
-                event.source_key,
-                business_key,
-                scope,
-            )
-            if intent is not None:
-                effects.append(intent)
+        intent = _reply_intent(
+            entry,
+            binding,
+            scope,
+            event,
+            row,
+            settlement,
+            publication_start,
+            observed=match is not None,
+        )
+        if intent is not None:
+            effects.append(intent)
     return events, effects
 
 
-def _can_publish_reply(kind: RuntimeEventKind, offset: int, start: int | None) -> bool:
-    return kind is RuntimeEventKind.REPLY and start is not None and offset >= start
+def _reply_intent(
+    entry: ProjectedItem,
+    binding: RecoveryBinding,
+    scope: TimelineScope,
+    event: SealEvent,
+    row: FileRow,
+    settlement: _RecordSettlement | None,
+    publication_start: int | None,
+    *,
+    observed: bool,
+) -> EffectIntent | None:
+    if event.kind is not RuntimeEventKind.REPLY:
+        return None
+    business_key = reply_key(binding.harness, entry.key, binding.session_id)
+    intent = publication_intent(entry.item, event.source_key, business_key, scope)
+    if intent is None:
+        return None
+    if settlement is None:
+        return intent if _after_publication_boundary(row.offset, publication_start) else None
+    return (
+        intent
+        if settlement.attribute_reply(intent, row, entry.turn, publication_start, observed=observed)
+        else None
+    )
+
+
+def _after_publication_boundary(offset: int, start: int | None) -> bool:
+    return start is not None and offset >= start
+
+
+def _observation(
+    identity: BlockIdentity | None, observations: ObservationLedger | None
+) -> BlockObservation | None:
+    if identity is None or observations is None:
+        return None
+    return observations.get(identity)
+
+
+def _admission_reply_observation(
+    settlement: _RecordSettlement | None,
+    observations: ObservationLedger | None,
+    agent: int,
+    kind: RuntimeEventKind,
+    offset: int,
+    block: UUID,
+    turn: UUID | None,
+) -> tuple[BlockIdentity, BlockObservation] | None:
+    floor = settlement.publication_floor if settlement is not None else None
+    if (
+        kind is not RuntimeEventKind.REPLY
+        or observations is None
+        or floor is None
+        or offset < floor
+    ):
+        return None
+    return observations.match_reply(agent, str(block), str(turn) if turn is not None else None)
 
 
 def _located_event(
