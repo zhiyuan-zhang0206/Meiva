@@ -1,0 +1,5 @@
+exports = []
+
+[uses]
+"test_harness_switch_timeline_recovery_postgres.py" = ["switch_recovery_support.py"]
+"test_record_recovery_edge_cases_postgres.py" = ["switch_recovery_support.py"]

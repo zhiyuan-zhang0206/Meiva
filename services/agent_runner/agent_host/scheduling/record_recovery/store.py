@@ -1,7 +1,9 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from hashlib import sha256
+from pathlib import Path
 from uuid import UUID
 
 from psycopg import AsyncConnection, sql
@@ -10,10 +12,12 @@ from base.agents.runtime_events.model import SealBatch
 from base.agents.runtime_events.store import append_usage_effects
 from base.agents.runtime_events.usage import seal_external_receipts, usage_schema
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
+from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.runtime_timeline import SealTimeline
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
     RECOVERABLE_EPOCH_SCOPE,
+    PriorSealSummary,
     WriterGuard,
     available,
     close_range,
@@ -22,6 +26,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.catalog import 
     publish_binding,
     require_separate_range,
     require_writer,
+    seal_open_prior_bindings,
     sources_for,
     validate_epoch,
 )
@@ -85,9 +90,12 @@ class RecordStore:
         sources: tuple[SourceRegistration, ...] = (),
         writer_closed: bool,
         verify_handoff: HandoffVerifier | None = None,
+        seal_open_prior: bool = False,
     ) -> bool:
         _ = incarnation.require_agent(spec.agent_id)
         active_sources = _approved_sources(spec, sources, writer_closed=writer_closed)
+        prior_summary: PriorSealSummary | None = None
+        registered = False
         async with async_write_transaction(self.pool) as conn:
             if not await available(conn):
                 return False
@@ -100,13 +108,45 @@ class RecordStore:
                 active_sources = ()
             main = next((source for source in active_sources if source.kind == RECORD), None)
             current = await validate_epoch(conn, spec, main)
+            if seal_open_prior:
+                prior_summary = await seal_open_prior_bindings(
+                    conn, spec.agent_id, spec.machine, spec.epoch
+                )
             if main is not None:
                 await require_separate_range(conn, spec, main)
             state = _binding_state(spec, current=current, proved=main is not None)
-            if not await publish_binding(conn, spec, state):
-                return await _registered(conn, spec, state, active_sources)
-            await insert_sources(conn, spec.binding_id, active_sources)
-            return True
+            if await publish_binding(conn, spec, state):
+                await insert_sources(conn, spec.binding_id, active_sources)
+                registered = True
+            else:
+                registered = await _registered(conn, spec, state, active_sources)
+        if prior_summary is not None:
+            await asyncio.to_thread(
+                _log_prior_seal_summary, spec.agent_id, spec.epoch, prior_summary
+            )
+        return registered
+
+    async def retire_ended_launch(
+        self,
+        incarnation: RuntimeIncarnation,
+        spec: BindingSpec,
+    ) -> None:
+        _ = incarnation.require_agent(spec.agent_id)
+        async with async_write_transaction(self.pool) as conn:
+            if not await available(conn):
+                return
+            await require_writer(conn, incarnation, spec.machine, self._guard)
+            _ = await conn.execute(
+                """
+                UPDATE runtime_record_bindings b
+                SET state='compatibility_read_only', interest=FALSE, revision=b.revision+1
+                FROM agent_harness_epochs e
+                WHERE b.binding_id=%s AND b.agent_id=%s AND b.epoch=%s AND b.machine=%s
+                  AND b.state='launch_pending' AND e.agent_id=b.agent_id AND e.seq=b.epoch
+                  AND e.ended_at IS NOT NULL
+                """,
+                (spec.binding_id, spec.agent_id, spec.epoch, spec.machine),
+            )
 
     async def identify_launch(
         self,
@@ -219,6 +259,52 @@ class RecordStore:
         if self._produce_timeline is None:
             return None
         return await self._produce_timeline(conn, incarnation, prepared)
+
+
+def _log_prior_seal_summary(agent_id: int, current_epoch: int, summary: PriorSealSummary) -> None:
+    for item in summary.sealed:
+        if item.source_kind != RECORD:
+            continue
+        file_end: int | None = None
+        try:
+            file_end = Path(item.locator).stat().st_size
+        except OSError:
+            file_end = item.epoch_source_end
+        tail_end = max(
+            val for val in (item.range_end, item.epoch_source_end, file_end) if val is not None
+        )
+        if tail_end > item.range_end:
+            logger.warning(
+                "sealed prior binding {} for agent {} epoch {} ({}): "
+                "truncated record at {} with unprocessed byte range [{}, {}) "
+                "(epoch source_end={})",
+                item.binding_id,
+                agent_id,
+                item.epoch,
+                item.harness,
+                item.range_end,
+                item.range_end,
+                tail_end,
+                item.epoch_source_end,
+            )
+    if summary.cleared_inbound_ids:
+        logger.info(
+            "cleared external_timeline_pending for agent {} before epoch {} on inbound_messages {}",
+            agent_id,
+            current_epoch,
+            list(summary.cleared_inbound_ids),
+        )
+    if summary.skipped_unbound:
+        skipped_desc = [
+            f"epoch={ep.seq}({ep.harness}, [{ep.source_start}, {ep.source_end}))"
+            for ep in summary.skipped_unbound
+        ]
+        logger.info(
+            "agent {} epoch {} binding registration skipped ended unbound epochs: {}",
+            agent_id,
+            current_epoch,
+            ", ".join(skipped_desc),
+        )
 
 
 def _timeline_digest(prepared: PreparedSource, batch: SealBatch | None) -> str:

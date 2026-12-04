@@ -8,7 +8,6 @@ from uuid import UUID
 from psycopg import AsyncConnection
 from psycopg import Error as DatabaseError
 from psycopg_pool import PoolTimeout
-from pydantic import ValidationError
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import format_tool_use
@@ -27,20 +26,10 @@ from base.db.rows import aquery_all, aquery_one
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.events.live.bus import EventBus
 from base.events.live.projection import (
-    EVENT_ADAPTER,
-    ChatDelta,
-    ChatStart,
-    CodeDelta,
-    CodeStart,
     CompactFinished,
     CompactionMode,
     CompactionStatus,
     CompactStarted,
-    ExecOutput,
-    ExecOutputChunk,
-    ExecStart,
-    ReasoningDelta,
-    ReasoningStart,
     TimelineDraft,
 )
 from base.lm.harness import (
@@ -63,7 +52,6 @@ from base.native_process.runtime_incarnation import (
     RuntimeWriteLease,
     StaleIncarnationError,
 )
-from base.native_process.turn_identity import HostedTurnResources
 from services.agent_runner.agent_host.runtime_timeline import (
     TimelineScope,
     active_scope,
@@ -73,183 +61,18 @@ from services.agent_runner.agent_host.runtime_timeline import (
     timeline_id,
     turn_event,
 )
+from services.agent_runner.agent_host.timeline.native_drafts import (
+    MAX_DRAFT_BLOCKS as _MAX_DRAFT_BLOCKS,
+)
+from services.agent_runner.agent_host.timeline.native_drafts import (
+    NativeDrafts as NativeDrafts,
+)
+from services.agent_runner.agent_host.timeline.native_drafts import (
+    chunk_text as _chunk_text,
+)
 
-_MAX_DRAFT_BLOCKS = 512
-_CHUNK_SIZE = 16384
 _SNAPSHOT_INTERVAL_S = 0.5
 _INBOUND_LOOKUP_LIMIT = 50
-
-
-def _chunk_text(text: str) -> list[str]:
-    if not text:
-        return [""]
-    return [text[start : start + _CHUNK_SIZE] for start in range(0, len(text), _CHUNK_SIZE)]
-
-
-_NATIVE_START_KINDS: dict[type, TimelineDraftKind] = {
-    ReasoningStart: "reasoning",
-    CodeStart: "tool_call",
-    ExecStart: "tool_result",
-}
-_NATIVE_DELTA_KINDS: dict[type, TimelineDraftKind] = {
-    ChatDelta: "reply",
-    ReasoningDelta: "reasoning",
-    CodeDelta: "tool_call",
-}
-
-
-class NativeDrafts:
-    def __init__(
-        self, scope: TimelineScope, lease: RuntimeWriteLease, resources: HostedTurnResources
-    ) -> None:
-        self._scope = scope
-        self._lease = lease
-        self._resources = resources
-        self._turn: int | None = None
-        self._deltas: dict[str, tuple[TimelineDraftKind, int]] = {}
-
-    def __call__(self, payload: str, enqueue: Callable[[str], None]) -> None:
-        current = self._resources.native_turn
-        if current is None:
-            return
-        if self._turn != current.turn:
-            self._turn = current.turn
-            self._deltas.clear()
-        try:
-            event = EVENT_ADAPTER.validate_json(payload)
-        except ValidationError:
-            return
-        turn = timeline_id(str(self._lease.id), str(current.turn))
-        self._dispatch(event, turn, enqueue)
-
-    def _dispatch(self, event: object, turn: UUID, enqueue: Callable[[str], None]) -> None:
-        if isinstance(event, ChatStart):
-            _ = self._register(event.item_id, "reply")
-        elif isinstance(event, (ReasoningStart, CodeStart, ExecStart)):
-            self._start_block(
-                event.agent_id, turn, event.item_id, _NATIVE_START_KINDS[type(event)], enqueue
-            )
-        elif isinstance(event, (ChatDelta, ReasoningDelta, CodeDelta)):
-            self._emit_text(
-                event.agent_id,
-                turn,
-                event.item_id,
-                _NATIVE_DELTA_KINDS[type(event)],
-                event.content,
-                enqueue,
-            )
-        elif isinstance(event, ExecOutputChunk):
-            self._emit_exec_chunk(event, turn, enqueue)
-        elif isinstance(event, ExecOutput):
-            self._finish_exec(event.agent_id, turn, event.item_id, event.content, enqueue)
-
-    def _emit_exec_chunk(
-        self, event: ExecOutputChunk, turn: UUID, enqueue: Callable[[str], None]
-    ) -> None:
-        if event.keepalive:
-            if event.item_id not in self._deltas:
-                self._start_block(event.agent_id, turn, event.item_id, "tool_result", enqueue)
-            return
-        self._emit_text(event.agent_id, turn, event.item_id, "tool_result", event.content, enqueue)
-
-    def _register(self, item_id: str, kind: TimelineDraftKind) -> bool:
-        if item_id in self._deltas:
-            return False
-        if len(self._deltas) >= _MAX_DRAFT_BLOCKS:
-            return False
-        self._deltas[item_id] = (kind, 0)
-        return True
-
-    def _start_block(
-        self,
-        agent_id: int,
-        turn: UUID,
-        item_id: str,
-        kind: TimelineDraftKind,
-        enqueue: Callable[[str], None],
-    ) -> None:
-        if not self._register(item_id, kind):
-            return
-        self._deltas[item_id] = (kind, 1)
-        signal = TimelineDraft(
-            agent_id=agent_id,
-            epoch=self._scope.epoch,
-            context_id=str(self._scope.context_id),
-            turn_id=str(turn),
-            block_id=str(timeline_id(str(turn), item_id)),
-            kind=kind,
-            delta_seq="1",
-            op="append",
-            text="",
-        )
-        enqueue(signal.model_dump_json())
-
-    def _emit_text(
-        self,
-        agent_id: int,
-        turn: UUID,
-        item_id: str,
-        kind: TimelineDraftKind,
-        content: str,
-        enqueue: Callable[[str], None],
-    ) -> None:
-        entry = self._deltas.get(item_id)
-        if entry is None:
-            return
-        recorded_kind, sequence = entry
-        if recorded_kind != kind:
-            return
-        for start in range(0, len(content), _CHUNK_SIZE):
-            sequence += 1
-            signal = TimelineDraft(
-                agent_id=agent_id,
-                epoch=self._scope.epoch,
-                context_id=str(self._scope.context_id),
-                turn_id=str(turn),
-                block_id=str(timeline_id(str(turn), item_id)),
-                kind=kind,
-                delta_seq=str(sequence),
-                op="append",
-                text=content[start : start + _CHUNK_SIZE],
-            )
-            enqueue(signal.model_dump_json())
-        self._deltas[item_id] = (kind, sequence)
-
-    def _finish_exec(
-        self,
-        agent_id: int,
-        turn: UUID,
-        item_id: str,
-        content: str,
-        enqueue: Callable[[str], None],
-    ) -> None:
-        entry = self._deltas.get(item_id)
-        if entry is None:
-            if not self._register(item_id, "tool_result"):
-                return
-            sequence = 0
-        else:
-            recorded_kind, sequence = entry
-            if recorded_kind != "tool_result":
-                return
-        chunks = _chunk_text(content)
-        last_idx = len(chunks) - 1
-        for idx, chunk in enumerate(chunks):
-            sequence += 1
-            signal = TimelineDraft(
-                agent_id=agent_id,
-                epoch=self._scope.epoch,
-                context_id=str(self._scope.context_id),
-                turn_id=str(turn),
-                block_id=str(timeline_id(str(turn), item_id)),
-                kind="tool_result",
-                delta_seq=str(sequence),
-                op="replace" if idx == 0 else "append",
-                text=chunk,
-                done=True if idx == last_idx else None,
-            )
-            enqueue(signal.model_dump_json())
-        self._deltas[item_id] = ("tool_result", sequence)
 
 
 @dataclass(frozen=True)
@@ -321,14 +144,8 @@ class ExternalDrafts:
         self._last_snapshot_at = 0.0
 
     async def observe(self, event: BridgeEvent, session_id: str | None) -> None:
-        lease = self._incarnation.write_lease
-        if (
-            lease is None
-            or lease.epoch is None
-            or lease.harness == "meiva"
-            or not session_id
-            or (lease.session_id is not None and lease.session_id != session_id)
-        ):
+        lease = self._eligible_lease(event, session_id)
+        if lease is None or not session_id:
             return
         if isinstance(event, TurnStarted):
             await self._open(lease, event, session_id)
@@ -342,6 +159,24 @@ class ExternalDrafts:
         force_sync = self._apply_turn_event(event)
         if force_sync is not None:
             await self._sync_snapshot(force=force_sync)
+
+    def _eligible_lease(
+        self, event: BridgeEvent, session_id: str | None
+    ) -> RuntimeWriteLease | None:
+        lease = self._incarnation.write_lease
+        if lease is not None and lease.harness == "meiva":
+            return None
+        reason = _ineligible_reason(lease, session_id)
+        if reason is None:
+            return lease
+        if isinstance(event, TurnStarted):
+            logger.warning(
+                "External timeline turn open skipped for agent {} epoch {}: {}",
+                self._incarnation.agent_id,
+                None if lease is None else lease.epoch,
+                reason,
+            )
+        return None
 
     def _apply_turn_event(self, event: BridgeEvent) -> bool | None:
         if isinstance(event, TextDelta):
@@ -375,22 +210,50 @@ class ExternalDrafts:
     async def _open(self, lease: RuntimeWriteLease, event: TurnStarted, session_id: str) -> None:
         if self._turn is not None and self._turn.bridge_id == event.turn_id:
             return
+        if lease.epoch is None:
+            logger.warning(
+                "External timeline turn open skipped for agent {}: lease has no epoch",
+                self._incarnation.agent_id,
+            )
+            return
         agent = self._incarnation.agent_id
         previous = self._turn
         try:
             async with async_write_transaction(self._pool) as conn:
-                scope = await active_scope(conn, agent, self._mode)
-                if scope is None or scope.epoch != lease.epoch:
-                    return
                 _ = await lock_runtime_writer(conn, self._incarnation)
-                if await active_scope(conn, agent, self._mode) != scope:
+                scope = await active_scope(conn, agent, self._mode)
+                if scope is None:
                     return
-                origin = external_timeline_origin(scope.epoch, lease.harness, session_id)
+                if scope.epoch > lease.epoch:
+                    logger.warning(
+                        "External timeline turn open skipped for agent {} epoch {}: "
+                        "active stream epoch {} is ahead of lease",
+                        agent,
+                        lease.epoch,
+                        scope.epoch,
+                    )
+                    return
+                origin = external_timeline_origin(lease.epoch, lease.harness, session_id)
+                target_scope = (
+                    scope
+                    if scope.epoch == lease.epoch
+                    else TimelineScope(
+                        lease.epoch,
+                        timeline_id(origin, "context"),
+                        scope.mode,
+                        scope.reference_ready,
+                    )
+                )
                 generation = await _binding_generation(
-                    conn, agent, scope.epoch, lease.harness, session_id, fallback=event.generation
+                    conn,
+                    agent,
+                    target_scope.epoch,
+                    lease.harness,
+                    session_id,
+                    fallback=event.generation,
                 )
                 turn_id = _live_turn_id(lease.harness, event, origin, generation)
-                turn = _ExternalTurn(event.turn_id, scope, turn_id, origin)
+                turn = _ExternalTurn(event.turn_id, target_scope, turn_id, origin)
                 head = await self._stage(conn, turn, boundary="opened", previous=previous)
                 input_items = await _load_input_items(conn, agent, event.keys) if event.keys else []
             self._reset_turn(turn)
@@ -399,7 +262,12 @@ class ExternalDrafts:
             await self._sync_snapshot(force=True)
             await self._publish(head)
         except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
-            logger.debug("External timeline turn open deferred: {}", type(exc).__name__)
+            logger.warning(
+                "External timeline turn open deferred for agent {} epoch {}: {}",
+                agent,
+                lease.epoch,
+                type(exc).__name__,
+            )
 
     def _reset_turn(self, turn: _ExternalTurn | None) -> None:
         self._turn = turn
@@ -702,12 +570,29 @@ class ExternalDrafts:
         try:
             async with async_write_transaction(self._pool) as conn:
                 _ = await lock_runtime_writer(conn, self._incarnation)
-                if await active_scope(conn, self._incarnation.agent_id, self._mode) != turn.scope:
+                scope = await active_scope(conn, self._incarnation.agent_id, self._mode)
+                if scope is None:
+                    return
+                if scope != turn.scope:
+                    logger.warning(
+                        "External timeline turn end skipped for agent {} epoch {} turn {}: "
+                        "active stream scope moved to epoch {}",
+                        self._incarnation.agent_id,
+                        turn.scope.epoch,
+                        turn.event_id,
+                        scope.epoch,
+                    )
                     return
                 head = await self._stage(conn, turn, boundary="ended")
             await self._publish(head)
         except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
-            logger.debug("External timeline turn end deferred: {}", type(exc).__name__)
+            logger.warning(
+                "External timeline turn end deferred for agent {} epoch {} turn {}: {}",
+                self._incarnation.agent_id,
+                turn.scope.epoch,
+                turn.event_id,
+                type(exc).__name__,
+            )
         finally:
             self._reset_turn(None)
 
@@ -737,6 +622,16 @@ class ExternalDrafts:
     async def _publish(self, head: int | None) -> None:
         if head is not None and self._hint is not None:
             await self._hint(self._incarnation.agent_id, head)
+
+
+def _ineligible_reason(lease: RuntimeWriteLease | None, session_id: str | None) -> str | None:
+    if lease is None or lease.epoch is None:
+        return "missing write lease or epoch"
+    if not session_id:
+        return "missing session_id"
+    if lease.session_id is not None and lease.session_id != session_id:
+        return f"session_id mismatch ({session_id!r} != {lease.session_id!r})"
+    return None
 
 
 async def _binding_generation(

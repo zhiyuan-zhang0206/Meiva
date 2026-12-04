@@ -7,8 +7,10 @@ from uuid import UUID
 from psycopg import AsyncConnection, sql
 
 from agent.ownership.inbound import lock_inbound_owner
-from base.db.rows import aquery_all, aquery_one
+from base.agents.messages.inbound import EXTERNAL_TIMELINE_PENDING
+from base.db.rows import IdRow, aquery_all, aquery_one
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
+from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.scheduling.record_recovery.files import SourceCut
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
@@ -65,6 +67,15 @@ async def require_writer(
 async def available(conn: AsyncConnection) -> bool:
     result = await (
         await conn.execute("SELECT 1 FROM schema_migrations WHERE name=%s", (_MARKER,))
+    ).fetchone()
+    return result is not None
+
+
+async def timeline_streams_available(conn: AsyncConnection) -> bool:
+    result = await (
+        await conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_TIMELINE_INDEX,)
+        )
     ).fetchone()
     return result is not None
 
@@ -155,20 +166,93 @@ async def validate_epoch(
     return epoch[4] is None
 
 
+@dataclass(frozen=True)
+class PriorRange:
+    binding_id: UUID
+    epoch: int
+    state: str
+    record_revision: str
+    range_end: int | None
+    end_anchor_digest: str | None
+    complete_position: int
+    handoff_end: int
+    anchor_digest: str
+    handoff_anchor_digest: str
+    epoch_ended: bool
+
+    @property
+    def effective_end(self) -> int:
+        if self.range_end is not None:
+            return self.range_end
+        return max(self.complete_position, self.handoff_end)
+
+    @property
+    def effective_end_anchor(self) -> str:
+        if self.range_end is not None and self.end_anchor_digest is not None:
+            return self.end_anchor_digest
+        return (
+            self.anchor_digest
+            if self.complete_position >= self.handoff_end
+            else self.handoff_anchor_digest
+        )
+
+
+async def prior_range(
+    conn: AsyncConnection,
+    agent_id: int,
+    machine: str,
+    identity: str,
+    locator: str,
+    *,
+    exclude_binding_id: UUID | None = None,
+) -> PriorRange | None:
+    if exclude_binding_id is None:
+        return await aquery_one(
+            conn,
+            PriorRange,
+            """
+            SELECT b.binding_id, b.epoch, b.state, s.record_revision, s.range_end,
+                   s.end_anchor_digest, s.complete_position, s.handoff_end,
+                   s.anchor_digest, s.handoff_anchor_digest,
+                   e.ended_at IS NOT NULL AS epoch_ended
+            FROM runtime_source_watermarks s
+            JOIN runtime_record_bindings b USING (binding_id)
+            JOIN agent_harness_epochs e ON (e.agent_id, e.seq) = (b.agent_id, b.epoch)
+            WHERE s.source_kind='record' AND b.agent_id=%s AND b.machine=%s
+              AND (s.source_identity=%s OR s.locator=%s)
+            ORDER BY s.range_end DESC NULLS FIRST, b.epoch DESC LIMIT 1
+            """,
+            (agent_id, machine, identity, locator),
+        )
+    return await aquery_one(
+        conn,
+        PriorRange,
+        """
+        SELECT b.binding_id, b.epoch, b.state, s.record_revision, s.range_end,
+               s.end_anchor_digest, s.complete_position, s.handoff_end,
+               s.anchor_digest, s.handoff_anchor_digest,
+               e.ended_at IS NOT NULL AS epoch_ended
+        FROM runtime_source_watermarks s
+        JOIN runtime_record_bindings b USING (binding_id)
+        JOIN agent_harness_epochs e ON (e.agent_id, e.seq) = (b.agent_id, b.epoch)
+        WHERE s.source_kind='record' AND b.agent_id=%s AND b.machine=%s
+          AND (s.source_identity=%s OR s.locator=%s) AND b.binding_id<>%s
+        ORDER BY s.range_end DESC NULLS FIRST, b.epoch DESC LIMIT 1
+        """,
+        (agent_id, machine, identity, locator, exclude_binding_id),
+    )
+
+
 async def require_separate_range(
     conn: AsyncConnection, spec: BindingSpec, main: SourceRegistration
 ) -> None:
-    prior = await aquery_one(
+    prior = await prior_range(
         conn,
-        _PriorRange,
-        """
-        SELECT s.record_revision,s.range_end,s.end_anchor_digest
-        FROM runtime_source_watermarks s JOIN runtime_record_bindings b USING (binding_id)
-        WHERE s.source_kind='record' AND b.agent_id=%s AND b.machine=%s
-          AND (s.source_identity=%s OR s.locator=%s) AND b.binding_id<>%s
-        ORDER BY s.range_end DESC NULLS FIRST LIMIT 1
-        """,
-        (spec.agent_id, spec.machine, main.identity, str(main.path), spec.binding_id),
+        spec.agent_id,
+        spec.machine,
+        main.identity,
+        str(main.path),
+        exclude_binding_id=spec.binding_id,
     )
     if prior is None:
         return
@@ -182,11 +266,131 @@ async def require_separate_range(
         )
 
 
-@dataclass(frozen=True)
-class _PriorRange:
-    record_revision: str
-    range_end: int | None
-    end_anchor_digest: str | None
+@dataclass(frozen=True, slots=True)
+class SealedPriorWatermark:
+    binding_id: UUID
+    epoch: int
+    harness: str
+    source_kind: str
+    locator: str
+    range_end: int
+    epoch_source_end: int | None
+    pending_refs: list[str]
+
+
+@dataclass(frozen=True, slots=True)
+class SkippedUnboundEpoch:
+    seq: int
+    harness: str
+    source_start: int | None
+    source_end: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class PriorSealSummary:
+    sealed: tuple[SealedPriorWatermark, ...]
+    skipped_unbound: tuple[SkippedUnboundEpoch, ...]
+    cleared_inbound_ids: tuple[int, ...]
+
+
+def _pending_inbound_ids(rows: list[SealedPriorWatermark]) -> list[int]:
+    ids: list[int] = []
+    for row in rows:
+        for ref in row.pending_refs:
+            fields = ref.split(":", 3)
+            if len(fields) == 4 and fields[0] == "ledger" and fields[3].startswith("sent:inbound-"):
+                raw = fields[3].removeprefix("sent:inbound-").split("-", 1)[0].partition(":")[0]
+                if raw.isascii() and raw.isdecimal():
+                    ids.append(int(raw))
+    return list(dict.fromkeys(ids))
+
+
+async def seal_open_prior_bindings(
+    conn: AsyncConnection, agent_id: int, machine: str, current_epoch: int
+) -> PriorSealSummary:
+    _ = await conn.execute(
+        """
+        UPDATE runtime_record_bindings b
+        SET state='compatibility_read_only', interest=FALSE, revision=b.revision+1
+        WHERE b.agent_id=%s AND b.machine=%s AND b.epoch<%s AND b.state='launch_pending'
+        """,
+        (agent_id, machine, current_epoch),
+    )
+    sealed = await aquery_all(
+        conn,
+        SealedPriorWatermark,
+        """
+        WITH closed AS (
+            UPDATE runtime_record_bindings b
+            SET state='sealed', interest=FALSE, revision=b.revision+1
+            WHERE b.agent_id=%s AND b.machine=%s AND b.epoch<%s AND b.state='active'
+            RETURNING b.binding_id, b.agent_id, b.epoch, b.harness
+        ),
+        truncated AS (
+            UPDATE runtime_source_watermarks w
+            SET range_end=GREATEST(w.complete_position, w.handoff_end),
+                end_anchor_digest=CASE
+                    WHEN w.complete_position >= w.handoff_end THEN w.anchor_digest
+                    ELSE w.handoff_anchor_digest
+                END
+            FROM closed c
+            WHERE w.binding_id=c.binding_id AND w.range_end IS NULL
+            RETURNING c.binding_id, c.agent_id, c.epoch, c.harness,
+                      w.source_kind, w.locator, w.range_end, w.pending_refs
+        )
+        SELECT t.binding_id, t.epoch, t.harness, t.source_kind, t.locator,
+               t.range_end, e.source_end AS epoch_source_end, t.pending_refs
+        FROM truncated t
+        LEFT JOIN agent_harness_epochs e ON (e.agent_id, e.seq) = (t.agent_id, t.epoch)
+        ORDER BY t.epoch, t.source_kind
+        """,
+        (agent_id, machine, current_epoch),
+    )
+    skipped_unbound = await aquery_all(
+        conn,
+        SkippedUnboundEpoch,
+        """
+        SELECT e.seq, e.harness, e.source_start, e.source_end
+        FROM agent_harness_epochs e
+        WHERE e.agent_id=%s AND e.seq<%s AND e.ended_at IS NOT NULL AND e.harness<>'meiva'
+          AND (e.session_id IS NOT NULL OR e.source_end IS NOT NULL)
+          AND NOT EXISTS (
+              SELECT 1 FROM runtime_record_bindings b
+              WHERE b.agent_id=e.agent_id AND b.epoch=e.seq
+          )
+        ORDER BY e.seq
+        """,
+        (agent_id, current_epoch),
+    )
+    cleared_ids: list[int] = []
+    if sealed:
+        inbound_ids = _pending_inbound_ids(sealed)
+        cleared_rows = await aquery_all(
+            conn,
+            IdRow,
+            """
+            UPDATE inbound_messages
+            SET payload = payload - %s
+            WHERE agent_id = %s
+              AND status = 'done'
+              AND (payload ? %s)
+              AND (
+                  (payload->>'external_attempt_epoch' IS NOT NULL
+                   AND (payload->>'external_attempt_epoch')::int < %s)
+                  OR id = ANY(%s)
+              )
+            RETURNING id
+            """,
+            (
+                EXTERNAL_TIMELINE_PENDING,
+                agent_id,
+                EXTERNAL_TIMELINE_PENDING,
+                current_epoch,
+                inbound_ids,
+            ),
+        )
+        cleared_ids = [row.id for row in cleared_rows]
+    return PriorSealSummary(tuple(sealed), tuple(skipped_unbound), tuple(cleared_ids))
 
 
 async def publish_binding(conn: AsyncConnection, spec: BindingSpec, state: str) -> bool:

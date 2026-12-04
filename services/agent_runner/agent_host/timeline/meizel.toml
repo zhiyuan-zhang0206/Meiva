@@ -4,6 +4,7 @@ exports = ["drafts.py", "native.py", "runtime_timeline_effects.py", "usage.py", 
 "__init__.py" = "strict"
 
 [uses]
+"drafts.py" = ["native_drafts.py"]
 "native.py" = ["usage.py"]
 "usage_effects.py" = ["usage_recovery.py"]
 "usage_recovery.py" = ["usage.py", "usage_provider.py"]
