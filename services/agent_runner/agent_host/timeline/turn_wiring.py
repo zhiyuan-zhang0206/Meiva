@@ -13,7 +13,7 @@ from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.turn_identity import HostedTurnResources
-from services.agent_runner.agent_host.runtime_timeline import active_scope
+from services.agent_runner.agent_host.runtime_timeline import PendingTurnEnds, active_scope
 from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts, NativeDrafts
 
 
@@ -52,6 +52,7 @@ async def build_turn_live_wiring(
     bus: EventBus,
     clock: Clock,
     observations: ObservationLedger,
+    pending_ends: PendingTurnEnds,
     recover: Callable[[], Awaitable[None]],
     publish_timeline_head: Callable[[int, int], Awaitable[None]] | None,
 ) -> TurnLiveWiring:
@@ -88,6 +89,7 @@ async def build_turn_live_wiring(
             bus=bus,
             clock=clock,
             observations=observations,
+            pending_ends=pending_ends,
             recover=recover,
         )
         if harness is not Harness.MEIVA

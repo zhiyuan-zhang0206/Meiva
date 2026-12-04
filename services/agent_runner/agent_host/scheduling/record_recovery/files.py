@@ -282,6 +282,11 @@ def _complete_line_end_at_or_before(handle: BufferedReader, limit: int) -> int:
     return 0
 
 
+def complete_end_position(path: Path) -> int:
+    with file_snapshot(path) as (handle, stamp):
+        return _complete_line_end_at_or_before(handle, stamp[2])
+
+
 def pin_complete_end(path: Path, budget: ReadBudget) -> SourceCut:
     with file_snapshot(path) as (handle, stamp):
         aligned = _complete_line_end_at_or_before(handle, stamp[2])

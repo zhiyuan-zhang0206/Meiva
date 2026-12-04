@@ -1,4 +1,5 @@
 import asyncio
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -7,7 +8,7 @@ from psycopg import AsyncConnection
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.incarnation.write_lease import lock_runtime_writer
-from base.agents.runtime_events.boundaries import dangling_turns
+from base.agents.runtime_events.boundaries import repair_turn_boundaries
 from base.agents.runtime_events.model import (
     MAX_SEAL_EVENTS,
     EffectIntent,
@@ -17,7 +18,11 @@ from base.agents.runtime_events.model import (
     key_bytes,
     publication_receipt_digest,
 )
-from base.agents.runtime_events.store import append_seal, append_under_owner_lock
+from base.agents.runtime_events.store import (
+    append_seal,
+    append_under_owner_lock,
+)
+from base.agents.runtime_events.timing import MAX_TIMELINE_OBSERVATIONS
 from base.api_contracts.runtime_event import RuntimeEventKind
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_one
@@ -25,6 +30,7 @@ from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.deploy.schema.forward_markers import RUNTIME_PUBLICATION_REFERENCE, RUNTIME_TIMELINE_INDEX
 from base.events.live.bus import EventBus
 from base.events.live.projection import TimelineHead
+from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 
 type SealTimeline = Callable[
@@ -111,19 +117,11 @@ async def close_dangling_turn(
         return None
     agent = incarnation.agent_id
     async with async_write_transaction(pool) as conn:
+        _ = await lock_runtime_writer(conn, incarnation)
         scope = await active_scope(conn, agent, mode)
         if scope is None or scope.epoch != lease.epoch:
             return None
-        _ = await lock_runtime_writer(conn, incarnation)
-        turns = await dangling_turns(conn, agent_id=agent, include_running=True)
-        if not turns:
-            return None
-        turn = turns[0]
-        if (turn.epoch, turn.context_id) != (scope.epoch, scope.context_id):
-            return None
-        return await append_batches(
-            conn, incarnation, turn.epoch, turn.context_id, (turn.end_event(),), ()
-        )
+        return await repair_turn_boundaries(conn, agent)
 
 
 def publication_intent(
@@ -192,6 +190,37 @@ async def append_batches[Row](
             ),
         )
     return head
+
+
+class PendingTurnEnds:
+    def __init__(self) -> None:
+        self._events: OrderedDict[tuple[int, str], SealEvent] = OrderedDict()
+
+    def remember(self, agent: int, event: SealEvent) -> None:
+        self._events.setdefault((agent, event.source_key), event)
+        if len(self._events) > MAX_TIMELINE_OBSERVATIONS:
+            (evicted_agent, _), evicted = self._events.popitem(last=False)
+            logger.warning(
+                "Could not retain a pending turn end for agent {} turn {}",
+                evicted_agent,
+                evicted.turn_id,
+            )
+
+    async def flush_locked[Row](
+        self, conn: AsyncConnection[Row], owner: RuntimeIncarnation, scope: TimelineScope
+    ) -> tuple[int | None, tuple[SealEvent, ...]]:
+        agent = owner.agent_id
+        pending = tuple(
+            event
+            for (aid, _), event in self._events.items()
+            if aid == agent and event.epoch == scope.epoch
+        )
+        head = await append_batches(conn, owner, scope.epoch, scope.context_id, pending, ())
+        return head, pending
+
+    def committed(self, agent: int, events: Sequence[SealEvent]) -> None:
+        for event in events:
+            self._events.pop((agent, event.source_key), None)
 
 
 class PostCommitHeads:

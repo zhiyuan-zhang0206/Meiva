@@ -38,6 +38,7 @@ from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_all
 from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
+from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.runtime_timeline import (
     TimelineScope,
@@ -48,6 +49,7 @@ from services.agent_runner.agent_host.runtime_timeline import (
     publication_intent,
     timeline_id,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.catalog import StaleSourceError
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     PreparedSource,
@@ -178,11 +180,17 @@ class RecordTimeline:
         scope = await active_scope(conn, incarnation.agent_id, self.mode)
         if scope is None:
             return TimelineSeal()
+        if scope.epoch != binding.epoch:
+            logger.warning(
+                "Record binding for agent {} epoch {} cannot write to stream epoch {}",
+                binding.agent_id,
+                binding.epoch,
+                scope.epoch,
+            )
+            raise StaleSourceError("the runtime stream and active record binding epochs differ")
         rows, projected = await self._project(conn, source, scope)
         origin = external_timeline_origin(binding.epoch, binding.harness, binding.session_id)
-        context = (
-            scope.context_id if scope.epoch == binding.epoch else timeline_id(origin, "context")
-        )
+        context = scope.context_id
         pending_turns = {pending.start: pending.turn_id for pending, _ in source.timeline_pending}
         turns = await record_turn_ids(conn, source, origin, context, projected)
         turns = replace(turns, fixed_positions=pending_turns)

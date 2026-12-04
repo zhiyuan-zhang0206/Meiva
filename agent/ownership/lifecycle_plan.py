@@ -50,6 +50,7 @@ class AppliedLifecycle:
     agent_id: int
     shell_cutoff: int | None
     switch: HarnessSwitch | None = None
+    failure: str | None = None
 
 
 # meiva:note

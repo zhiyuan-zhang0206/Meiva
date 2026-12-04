@@ -2,19 +2,20 @@
 
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Literal
 
+from agent.db import claim_inbound_batch
 from agent.db.native_stop import (
     claim_stall_request,
     claim_stop_request,
     fence_retired_stops,
     seal_unwound_stop,
 )
-from agent.ownership.hosted import LifecycleApplyAttempt
+from agent.ownership.hosted import LifecycleApplyAttempt, PrepareLifecycle
 from agent.runtime.native_contract import (
     NativeCompletion,
     NativeResume,
@@ -37,6 +38,17 @@ from .completion_decisions import lifecycle_follow_up
 type WriteNativeBoundary = Callable[
     [NativeTurn, Literal["opened", "ended"], datetime], Awaitable[None]
 ]
+
+
+def prepare_native_inbox(ctx: MeivaContext, agent_id: int) -> MeivaContext:
+    if ctx.hosted_resources is None or ctx.ops_pool is None:
+        return ctx
+    return replace(
+        ctx,
+        claim_native_inbox=partial(
+            claim_inbound_batch, ctx.ops_pool, agent_id, incarnation=ctx.original_incarnation
+        ),
+    )
 
 
 def hosted_native_stops(
@@ -79,6 +91,7 @@ class InvocationHooks:
     read_extent: RecordExtentReader | None = None
     join_session: Callable[[int], Awaitable[None]] | None = None
     write_native_boundary: WriteNativeBoundary | None = None
+    prepare_lifecycle: PrepareLifecycle | None = None
 
 
 async def drive_native_session(
@@ -161,7 +174,7 @@ async def settle_native_lifecycle(
 ) -> TurnOutcome:
     incarnation = ctx.require_original_incarnation(agent_id)
     hooks.drop_agent(agent_id)
-    if hooks.join_session is not None:
+    if hooks.join_session is not None and hooks.prepare_lifecycle is None:
         await hooks.join_session(agent_id)
     bus = hooks.bus or ctx.require_bus()
     async with database_phase():
@@ -173,6 +186,7 @@ async def settle_native_lifecycle(
             home=hooks.home,
             read_extent=hooks.read_extent,
             attempt=LifecycleApplyAttempt(),
+            prepare=hooks.prepare_lifecycle,
         )
     logger.info(
         "hosted lifecycle return settled",

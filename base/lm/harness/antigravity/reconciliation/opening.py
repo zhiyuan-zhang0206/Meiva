@@ -63,7 +63,7 @@ class AgyOpening:
         *,
         agent_id: int | None,
         current: Callable[[], bool],
-        install: Callable[[AgyTransport, str, RecordPrefix | None], None],
+        install: Callable[[AgyTransport, str, RecordPrefix | None], Awaitable[None]],
         retire: Callable[[AgyTransport], Awaitable[None]],
     ) -> AgyTransport:
         if self._task is not None:
@@ -104,7 +104,7 @@ class AgyOpening:
         *,
         agent_id: int | None,
         current: Callable[[], bool],
-        install: Callable[[AgyTransport, str, RecordPrefix | None], None],
+        install: Callable[[AgyTransport, str, RecordPrefix | None], Awaitable[None]],
         retire: Callable[[AgyTransport], Awaitable[None]],
     ) -> AgyTransport:
         def check() -> None:
@@ -121,10 +121,10 @@ class AgyOpening:
             if prefix is None:
                 prefix = await read_startup_prefix(self._read, session_id, self._home)
             check()
+            await install(transport, session_id, prefix)
         except BaseException:
             await retire(transport)
             raise
-        install(transport, session_id, prefix)
         return transport
 
     async def close(self) -> None:

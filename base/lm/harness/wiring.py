@@ -28,7 +28,12 @@ from base.lm.harness.antigravity import (
     resolve_antigravity_cli_model,
 )
 from base.lm.harness.antigravity import build_handoff as antigravity_handoff
-from base.lm.harness.base_session import ForkSourceUnavailableError, SessionBinding, SessionClock
+from base.lm.harness.base_session import (
+    ForkSourceUnavailableError,
+    SessionAuthority,
+    SessionBinding,
+    SessionClock,
+)
 from base.lm.harness.bridge import HarnessBridge, HarnessSession
 from base.lm.harness.claude import BridgeConfig
 from base.lm.harness.claude.session import ClaudeSession
@@ -143,6 +148,7 @@ def open_session(
     otlp_endpoint: str | None = None,
     trace_enabled: bool = False,
     oom_score_adj: int | None = None,
+    session_authority: SessionAuthority | None = None,
 ) -> HarnessSession:
     if harness is Harness.CLAUDE_CODE:
         environ = {**dict.fromkeys(process_environment(), ""), **session_environ(environ)}
@@ -155,7 +161,13 @@ def open_session(
         else:
             environ = bypass
     binding = SessionBinding(
-        agent_id, registry, unsolicited, fork_source_agent_id, pinned_fork, machine=machine
+        agent_id,
+        registry,
+        unsolicited,
+        fork_source_agent_id,
+        pinned_fork,
+        machine=machine,
+        authority=session_authority,
     )
     if harness is Harness.CLAUDE_CODE:
         claude_config = BridgeConfig(
@@ -317,6 +329,7 @@ class BridgeRootValues:
     timestamp_prefix: Callable[[], str]
     caller_registry: CallerRegistry | None = None
     telemetry: HarnessOtlp | None = None
+    session_authority: SessionAuthority | None = None
 
 
 # meiva:note
@@ -385,6 +398,7 @@ def bridge_for(
             otlp_endpoint=telemetry.endpoint if telemetry is not None else None,
             trace_enabled=telemetry is not None and telemetry.traces,
             oom_score_adj=oom_score_adj,
+            session_authority=root.session_authority,
         )
 
     return HarnessBridge(

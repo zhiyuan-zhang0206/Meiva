@@ -29,7 +29,7 @@ from base.agents.messages.kwargs import (
     read_meiva_kwargs,
 )
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.agents.runtime_events.boundaries import turn_event
+from base.agents.runtime_events.boundaries import repair_turn_boundaries, turn_event
 from base.agents.runtime_events.model import (
     EffectIntent,
     IndexedEvent,
@@ -85,12 +85,14 @@ class NativeBoundaryWriter:
                 scope = await active_scope(conn, agent, self.mode)
                 if scope is None:
                     return
-                origin = f"{agent}/{lease.epoch}/native"
-                context = (
-                    scope.context_id
-                    if scope.epoch == lease.epoch
-                    else timeline_id(origin, "context")
-                )
+                if scope.epoch != lease.epoch:
+                    logger.warning(
+                        "Native timeline epoch differs from the lease for agent {}", agent
+                    )
+                    return
+                if boundary == "opened":
+                    _ = await repair_turn_boundaries(conn, agent, exclude=turn_id)
+                context = scope.context_id
                 event = turn_event(agent, lease.epoch, context, turn_id, boundary=boundary, at=at)
                 head = await append_batches(
                     conn, self.incarnation, lease.epoch, context, (event,), ()
@@ -208,9 +210,14 @@ class NativeTimelineWriter:
         scope = await active_scope(conn, incarnation.agent_id, self.mode)
         if scope is None:
             return TimelineCommit()
+        if scope.epoch != lease.epoch:
+            logger.warning(
+                "Native timeline epoch differs from the lease for agent {}", incarnation.agent_id
+            )
+            return TimelineCommit()
         messages = await load_messages()
         origin = f"{incarnation.agent_id}/{lease.epoch}/native"
-        context = scope.context_id if scope.epoch == lease.epoch else timeline_id(origin, "context")
+        context = scope.context_id
         previous = await aquery_one(
             conn,
             _PreviousBody,

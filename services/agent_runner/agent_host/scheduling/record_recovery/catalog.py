@@ -2,6 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 from uuid import UUID
 
 from psycopg import AsyncConnection, sql
@@ -11,9 +12,11 @@ from base.agents.messages.inbound import EXTERNAL_TIMELINE_PENDING
 from base.db.rows import IdRow, aquery_all, aquery_one
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
+from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.scheduling.record_recovery.files import SourceCut
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
+    RECORD,
     BindingSpec,
     RecoveryBinding,
     SourceRegistration,
@@ -293,21 +296,70 @@ class PriorSealSummary:
     cleared_inbound_ids: tuple[int, ...]
 
 
-def _pending_inbound_ids(rows: list[SealedPriorWatermark]) -> list[int]:
+def _pending_inbound_ids(pending_refs: list[str]) -> list[int]:
     ids: list[int] = []
-    for row in rows:
-        for ref in row.pending_refs:
-            fields = ref.split(":", 3)
-            if len(fields) == 4 and fields[0] == "ledger" and fields[3].startswith("sent:inbound-"):
-                raw = fields[3].removeprefix("sent:inbound-").split("-", 1)[0].partition(":")[0]
-                if raw.isascii() and raw.isdecimal():
-                    ids.append(int(raw))
+    for ref in pending_refs:
+        fields = ref.split(":", 3)
+        if len(fields) == 4 and fields[0] == "ledger" and fields[3].startswith("sent:inbound-"):
+            raw = fields[3].removeprefix("sent:inbound-").split("-", 1)[0].partition(":")[0]
+            if raw.isascii() and raw.isdecimal():
+                ids.append(int(raw))
     return list(dict.fromkeys(ids))
 
 
+@dataclass(frozen=True)
+class _PendingRefs:
+    pending_refs: list[str]
+
+
+_PENDING_FILTER = sql.SQL("""
+    agent_id=%s AND status='done' AND payload ? %s
+    AND ((payload->>'external_attempt_epoch')::int < %s OR id = ANY(%s))
+""")
+
+
+async def prior_inbound_ids(
+    conn: AsyncConnection,
+    agent_id: int,
+    machine: str,
+    current_epoch: int,
+) -> tuple[int, ...]:
+    rows = await aquery_all(
+        conn,
+        _PendingRefs,
+        """
+        SELECT w.pending_refs FROM runtime_record_bindings b
+        JOIN runtime_source_watermarks w USING (binding_id)
+        WHERE b.agent_id=%s AND b.machine=%s AND b.epoch<%s AND b.state='active'
+          AND w.range_end IS NULL
+        """,
+        (agent_id, machine, current_epoch),
+    )
+    if not rows:
+        return ()
+    ids = _pending_inbound_ids([ref for row in rows for ref in row.pending_refs])
+    eligible = await aquery_all(
+        conn,
+        IdRow,
+        sql.SQL("SELECT id FROM inbound_messages WHERE {} ORDER BY id").format(_PENDING_FILTER),
+        (agent_id, EXTERNAL_TIMELINE_PENDING, current_epoch, ids),
+    )
+    return tuple(row.id for row in eligible)
+
+
 async def seal_open_prior_bindings(
-    conn: AsyncConnection, agent_id: int, machine: str, current_epoch: int
+    conn: AsyncConnection,
+    agent_id: int,
+    machine: str,
+    current_epoch: int,
+    *,
+    reviewed_ids: tuple[int, ...] | None = None,
 ) -> PriorSealSummary:
+    if (
+        reviewed_ids is not None
+        and await prior_inbound_ids(conn, agent_id, machine, current_epoch) != reviewed_ids
+    ):
+        raise StaleSourceError("the reviewed set of inbound rows changed")
     _ = await conn.execute(
         """
         UPDATE runtime_record_bindings b
@@ -376,33 +428,75 @@ async def seal_open_prior_bindings(
     )
     cleared_ids: list[int] = []
     if sealed:
-        inbound_ids = _pending_inbound_ids(sealed)
+        inbound_ids = _pending_inbound_ids([ref for row in sealed for ref in row.pending_refs])
+        limit_clause = sql.SQL(" AND id=ANY(%s)") if reviewed_ids is not None else sql.SQL("")
+        params: tuple[object, ...] = (
+            EXTERNAL_TIMELINE_PENDING,
+            agent_id,
+            EXTERNAL_TIMELINE_PENDING,
+            current_epoch,
+            inbound_ids,
+        )
+        if reviewed_ids is not None:
+            params = (*params, list(reviewed_ids))
         cleared_rows = await aquery_all(
             conn,
             IdRow,
-            """
-            UPDATE inbound_messages
-            SET payload = payload - %s
-            WHERE agent_id = %s
-              AND status = 'done'
-              AND (payload ? %s)
-              AND (
-                  (payload->>'external_attempt_epoch' IS NOT NULL
-                   AND (payload->>'external_attempt_epoch')::int < %s)
-                  OR id = ANY(%s)
-              )
-            RETURNING id
-            """,
-            (
-                EXTERNAL_TIMELINE_PENDING,
-                agent_id,
-                EXTERNAL_TIMELINE_PENDING,
-                current_epoch,
-                inbound_ids,
-            ),
+            sql.SQL(
+                "UPDATE inbound_messages SET payload=payload-%s WHERE {}{} RETURNING id"
+            ).format(_PENDING_FILTER, limit_clause),
+            params,
         )
-        cleared_ids = [row.id for row in cleared_rows]
+        cleared_ids = sorted(row.id for row in cleared_rows)
+    if reviewed_ids is not None and tuple(cleared_ids) != reviewed_ids:
+        raise StaleSourceError("the reviewed inbound rows changed before they could be cleared")
     return PriorSealSummary(tuple(sealed), tuple(skipped_unbound), tuple(cleared_ids))
+
+
+def log_prior_seal_summary(agent_id: int, current_epoch: int, summary: PriorSealSummary) -> None:
+    for item in summary.sealed:
+        if item.source_kind != RECORD:
+            continue
+        file_end: int | None = None
+        try:
+            file_end = Path(item.locator).stat().st_size
+        except OSError:
+            file_end = item.epoch_source_end
+        tail_end = max(
+            val for val in (item.range_end, item.epoch_source_end, file_end) if val is not None
+        )
+        if tail_end > item.range_end:
+            logger.warning(
+                "sealed prior binding {} for agent {} epoch {} ({}): "
+                "truncated record at {} with unprocessed byte range [{}, {}) "
+                "(epoch source_end={})",
+                item.binding_id,
+                agent_id,
+                item.epoch,
+                item.harness,
+                item.range_end,
+                item.range_end,
+                tail_end,
+                item.epoch_source_end,
+            )
+    if summary.cleared_inbound_ids:
+        logger.info(
+            "cleared external_timeline_pending for agent {} before epoch {} on inbound_messages {}",
+            agent_id,
+            current_epoch,
+            list(summary.cleared_inbound_ids),
+        )
+    if summary.skipped_unbound:
+        skipped_desc = [
+            f"epoch={ep.seq}({ep.harness}, [{ep.source_start}, {ep.source_end}))"
+            for ep in summary.skipped_unbound
+        ]
+        logger.info(
+            "agent {} epoch {} binding registration skipped ended unbound epochs: {}",
+            agent_id,
+            current_epoch,
+            ", ".join(skipped_desc),
+        )
 
 
 async def publish_binding(conn: AsyncConnection, spec: BindingSpec, state: str) -> bool:

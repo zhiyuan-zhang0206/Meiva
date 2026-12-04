@@ -8,7 +8,7 @@ from typing import Any, cast
 
 from base.clock import Clock
 from base.clock.tests.fakes import system_clock
-from base.lm.harness.base_session import SessionBinding
+from base.lm.harness.base_session import SessionAuthority, SessionBinding
 from base.lm.harness.claude.config import BridgeConfig
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.session import ClaudeSession
@@ -161,6 +161,7 @@ async def start(
     fork_source_agent_id: int | None = None,
     sdk: FakeSDK | None = None,
     clock: Clock | None = None,
+    authority: SessionAuthority | None = None,
     **config_overrides: Any,
 ) -> Harness:
     sdk = sdk if sdk is not None else FakeSDK(scripts, cli_pid=CLI_PID)
@@ -184,7 +185,9 @@ async def start(
     session = ClaudeSession(
         config(tmp_path, **config_overrides),
         environ=environ if environ is not None else {},
-        binding=SessionBinding(agent_id, registry, unsolicited, fork_source_agent_id),
+        binding=SessionBinding(
+            agent_id, registry, unsolicited, fork_source_agent_id, authority=authority
+        ),
         sdk=sdk,
         probe=scripted_probe,
         clock=clock if clock is not None else system_clock(),

@@ -221,6 +221,34 @@ def process_proven_gone(pid: int, started_at: float | None = None) -> bool:
         return False
 
 
+class HarnessProcessExit:
+    def __init__(self, pid: int, probe: ChildProbe) -> None:
+        self._pid = pid
+        self._probe = probe
+        self._started_at = probe.started_at(pid)
+        self._children = (
+            {child: probe.started_at(child) for child in probe.descendants(pid)}
+            if self._started_at is not None
+            else {}
+        )
+
+    def force(self) -> None:
+        if self._started_at is not None and self._probe.started_at(self._pid) == self._started_at:
+            for child in self._probe.descendants(self._pid):
+                _ = self._children.setdefault(child, self._probe.started_at(child))
+            with contextlib.suppress(PermissionError):
+                self._probe.kill(self._pid, SIGKILL)
+        for child, started_at in self._children.items():
+            if started_at is not None and self._probe.started_at(child) == started_at:
+                with contextlib.suppress(PermissionError):
+                    self._probe.kill(child, SIGKILL)
+
+    def confirmed(self) -> bool:
+        return process_proven_gone(self._pid, self._started_at) and all(
+            process_proven_gone(child, started) for child, started in self._children.items()
+        )
+
+
 def _command(process: psutil.Process) -> str:
     try:
         parts = process.cmdline()
@@ -332,6 +360,33 @@ class WaitClock(Protocol):
     def monotonic(self) -> float: ...
 
     def asleep(self, seconds: float) -> Coroutine[object, object, None]: ...
+
+
+class RetiringProcesses:
+    def __init__(self, clock: WaitClock) -> None:
+        self._clock = clock
+        self._exits: dict[int, HarnessProcessExit] = {}
+
+    def watch(self, agent: int, proof: HarnessProcessExit | None) -> None:
+        if proof is not None:
+            self._exits[agent] = proof
+
+    def release(self, agent: int) -> None:
+        _ = self._exits.pop(agent, None)
+
+    async def verify(self, agent: int) -> None:
+        proof = self._exits.get(agent)
+        if proof is not None and not await asyncio.to_thread(proof.confirmed):
+            raise RuntimeError("the retired harness process has not exited")
+
+    async def force_exit(self, agent: int) -> bool:
+        proof = self._exits.get(agent)
+        if proof is None:
+            return False
+        await asyncio.to_thread(proof.force)
+        while not await asyncio.to_thread(proof.confirmed):
+            await self._clock.asleep(0.05)
+        return True
 
 
 async def wait_gone(

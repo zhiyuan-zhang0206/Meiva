@@ -247,8 +247,25 @@ def without_write_lease(conn: psycopg.Connection) -> Generator[None]:
         entry for entry in FORWARD_MIGRATIONS if entry.name == EXTERNAL_PREPARATION_MARKER
     )
     migrations = dict(list_migration_files(migrations_dir=MIGRATIONS_DIR))
+    facts = [
+        entry
+        for entry in FORWARD_MIGRATIONS
+        if entry.name.endswith(
+            ("_runtime-harness-session-facts", "_runtime-harness-resume-release")
+        )
+    ]
     with conn.transaction():
-        restore_preparation = preparation.name in applied_migration_names(conn)
+        applied = applied_migration_names(conn)
+        restore_facts = sorted(
+            (entry for entry in facts if entry.name in applied), key=lambda entry: entry.name
+        )
+        if restore_facts:
+            _ = conn.execute(
+                "DELETE FROM schema_migrations WHERE name=ANY(%s)",
+                ([entry.name for entry in restore_facts],),
+            )
+            _ = conn.execute("DROP TABLE runtime_harness_session_facts")
+        restore_preparation = preparation.name in applied
         if restore_preparation:
             _ = conn.execute("DELETE FROM schema_migrations WHERE name=%s", (preparation.name,))
             _ = conn.execute("DROP TABLE runtime_external_preparation")
@@ -269,4 +286,6 @@ def without_write_lease(conn: psycopg.Connection) -> Generator[None]:
             apply_forward_sql(conn, marker, migrations[marker.name])
             if restore_preparation:
                 apply_forward_sql(conn, preparation, migrations[preparation.name])
+            for entry in restore_facts:
+                apply_forward_sql(conn, entry, migrations[entry.name])
             check_schema_version(conn, migrations_dir=MIGRATIONS_DIR)

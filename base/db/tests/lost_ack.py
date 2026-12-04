@@ -34,8 +34,10 @@ class LostAckPool:
 
 
 class AsyncLostAckPool:
-    def __init__(self, pool: AsyncPool, *, fail_readback: bool = False) -> None:
+    def __init__(self, pool: AsyncPool, *, fail_readback: bool = False, lose_on: int = 1) -> None:
         self._pool = pool
+        self._lose_on = lose_on
+        self._lent = 0
         self.lost = False
         self.fail_readback = fail_readback
         self.readback_failed = False
@@ -45,8 +47,10 @@ class AsyncLostAckPool:
         if self.lost and self.fail_readback and not self.readback_failed:
             self.readback_failed = True
             raise psycopg.OperationalError("receipt connection temporarily unavailable")
+        self._lent += 1
+        this = self._lent
         async with self._pool.connection(timeout=timeout) as conn:
             yield conn
-        if not self.lost:
+        if this == self._lose_on:
             self.lost = True
             raise psycopg.OperationalError("lost acknowledgement after commit")

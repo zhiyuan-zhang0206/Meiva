@@ -115,6 +115,12 @@ class CloseIsolationReporting(Protocol):
 
 
 @runtime_checkable
+class CliProcessReporting(Protocol):
+    @property
+    def cli_pid(self) -> int | None: ...
+
+
+@runtime_checkable
 class DeferredInputDelivery(Protocol):
     def deliver_with_opening(
         self, inputs: Sequence[HarnessInput], prepare: InputPreparation

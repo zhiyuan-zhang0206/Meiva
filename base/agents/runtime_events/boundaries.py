@@ -3,18 +3,21 @@ from hashlib import sha256
 from typing import Literal
 from uuid import UUID
 
-from psycopg import AsyncConnection, sql
+from psycopg import AsyncConnection
+from psycopg.rows import TupleRow, class_row
 from pydantic import BaseModel, ConfigDict
 
 from base.agents.history.runtime_locators import source_key
 from base.agents.runtime_events.model import (
     IndexedEvent,
+    SealBatch,
     SealEvent,
     TurnAnchor,
     UntimedRecoveredEvent,
 )
+from base.agents.runtime_events.store import append_runtime_batch_locked
 from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance
-from base.db.rows import aquery_all
+from base.db.protocols import AsyncConnectionLike
 
 
 class DanglingTurn(BaseModel):
@@ -53,20 +56,35 @@ class DanglingTurn(BaseModel):
         )
 
 
-async def dangling_turns[Row](
-    conn: AsyncConnection[Row], *, agent_id: int | None = None, include_running: bool = False
-) -> list[DanglingTurn]:
-    return await aquery_all(
+async def repair_turn_boundaries(
+    conn: AsyncConnection[TupleRow], agent_id: int, *, exclude: UUID | None = None
+) -> int | None:
+    turns = await dangling_turns(conn, agent_id=agent_id, include_running=True)
+    if not turns or turns[0].turn_id == exclude:
+        return None
+    turn = turns[0]
+    return await append_runtime_batch_locked(
         conn,
-        DanglingTurn,
-        sql.SQL("""
-        SELECT s.agent_id, s.epoch, s.context_id, opened.turn_id, opened.seq AS opened_seq,
+        agent_id,
+        SealBatch(epoch=turn.epoch, context_id=turn.context_id, events=(turn.end_event(),)),
+    )
+
+
+async def dangling_turns(
+    conn: AsyncConnectionLike, *, agent_id: int | None = None, include_running: bool = False
+) -> list[DanglingTurn]:
+    status_filter = "" if include_running else "AND a.status <> 'running'"
+    agent_filter = "" if agent_id is None else "AND s.agent_id = %s"
+    async with conn.cursor(row_factory=class_row(DanglingTurn)) as cur:
+        _ = await cur.execute(
+            f"""
+        SELECT s.agent_id, opened.epoch, opened.context_id, opened.turn_id, opened.seq AS opened_seq,
                last_event.seq AS last_event_seq, last_event.ended_at AS last_event_ended_at,
                last_event.ended_at AS planned_ended_at
         FROM agent_runtime_streams s
         JOIN agents_meta a ON a.id = s.agent_id
         CROSS JOIN LATERAL (
-            SELECT e.turn_id, e.seq FROM agent_runtime_events e
+            SELECT e.epoch, e.context_id, e.turn_id, e.seq FROM agent_runtime_events e
             WHERE e.agent_id = s.agent_id AND e.context_id = s.context_id AND e.epoch = s.epoch
               AND e.kind = 'turn_opened' AND e.turn_id IS NOT NULL
             ORDER BY e.seq DESC LIMIT 1
@@ -74,21 +92,23 @@ async def dangling_turns[Row](
         CROSS JOIN LATERAL (
             SELECT e.seq, (to_jsonb(e)->>'ended_at')::timestamptz AS ended_at
             FROM agent_runtime_events e
-            WHERE e.agent_id = s.agent_id AND e.context_id = s.context_id AND e.epoch = s.epoch
+            WHERE e.agent_id = s.agent_id AND e.context_id = opened.context_id
+              AND e.epoch = opened.epoch
               AND e.turn_id = opened.turn_id AND e.seq >= opened.seq
             ORDER BY ended_at DESC NULLS LAST, e.seq DESC LIMIT 1
         ) last_event
-        WHERE s.active {status_filter}
-          AND (%s::bigint IS NULL OR s.agent_id = %s)
+        WHERE s.active {status_filter} {agent_filter}
           AND NOT EXISTS (
-            SELECT 1 FROM agent_runtime_events e
-            WHERE e.agent_id = s.agent_id AND e.context_id = s.context_id AND e.epoch = s.epoch
-              AND e.turn_id = opened.turn_id AND e.kind = 'turn_ended' AND e.seq > opened.seq
+            SELECT 1 FROM agent_runtime_events closed
+            WHERE closed.agent_id = s.agent_id AND closed.context_id = opened.context_id
+              AND closed.epoch = opened.epoch AND closed.turn_id = opened.turn_id
+              AND closed.kind = 'turn_ended' AND closed.seq > opened.seq
           )
-        ORDER BY s.agent_id
-        """).format(status_filter=sql.SQL("" if include_running else "AND a.status <> 'running'")),
-        (agent_id, agent_id),
-    )
+        ORDER BY s.agent_id, opened.seq
+        """,  # noqa: S608
+            () if agent_id is None else (agent_id,),
+        )
+        return await cur.fetchall()
 
 
 def turn_event(
