@@ -197,6 +197,10 @@ class RunFacts:
     green_jobs: tuple[str, ...] | None = None
     previous_failed_jobs: tuple[str, ...] | None = None
 
+    @property
+    def position(self) -> tuple[datetime, int]:
+        return self.created_at, self.run_id
+
     # meiva:link docs/history/2026-11-15/scheduled-audits-gitleaks-watch.md
     @staticmethod
     def green_job_names(jobs: Sequence[Mapping[str, object]]) -> tuple[str, ...]:
@@ -276,6 +280,10 @@ class Entry:
     # The workflow this entry belongs to, read back out of the fingerprint that encodes it. A
     # property rather than another module-level function: `main_red` is at its public surface
     # budget, and the separator has exactly one owner (`fingerprint`).
+    @property
+    def last_red_position(self) -> tuple[datetime, int]:
+        return self.last_red_at, self.run_id
+
     @property
     def workflow(self) -> str:
         return self.fingerprint.partition(_SEPARATOR)[0]
@@ -439,7 +447,7 @@ def _resolve_green(
             preserve_suspects and (entry.state == STATE_SUSPECTED or entry.review_run_id)
         ):
             continue
-        if run.created_at < entry.last_red_at:
+        if run.position < entry.last_red_position:
             continue
         if not _green_ran_the_red(run, entry):
             continue
@@ -512,14 +520,15 @@ def apply_run(entries: dict[str, Entry], run: RunFacts, *, preserve_suspects: bo
         # meiva:note
         # The job and the run move with the red: a later sighting may come from another job of the
         # same fingerprint, and the question asked of a re-run is what the newest evidence named.
-        updated = replace(
-            entry,
-            last_red_sha=run.head_sha,
-            last_red_at=run.created_at,
-            red_count=entry.red_count + 1,
-            job=failure.job,
-            run_id=run.run_id,
-        )
+        updated = replace(entry, red_count=entry.red_count + 1)
+        if run.position >= entry.last_red_position:
+            updated = replace(
+                updated,
+                last_red_sha=run.head_sha,
+                last_red_at=run.created_at,
+                job=failure.job,
+                run_id=run.run_id,
+            )
         # meiva:note
         # Separate first attempts can confirm even on an unchanged tree; the
         # watch deduplicates their run IDs before applying this plan.

@@ -144,6 +144,24 @@ def test_case_failed_in_junit_is_a_second_red_not_an_opportunity_card(tmp_path: 
     assert load_state(tmp_path / STATE_FILE).entries["ci.yml::" + CASE].state == STATE_CONFIRMED
 
 
+def test_late_exact_case_green_does_not_close_a_newer_red(tmp_path: Path) -> None:
+    cards: list[Card] = []
+    closed: list[int] = []
+    events: list[Mapping[str, object]] = []
+    later = RunFacts("ci.yml", "review", FIRST + timedelta(hours=1), "failure", (), run_id=11)
+    middle = RunFacts("ci.yml", "middle", FIRST + timedelta(hours=2), "success", (), run_id=12)
+    newest = replace(red(), head_sha="latest", created_at=FIRST + timedelta(hours=3), run_id=13)
+    round_once(tmp_path, (red(),), CaseOutcome.UNREADABLE, cards, closed, events)
+    round_once(tmp_path, (later,), CaseOutcome.SKIPPED, cards, closed, events)
+    round_once(tmp_path, (newest,), CaseOutcome.SKIPPED, cards, closed, events)
+    round_once(tmp_path, (middle,), CaseOutcome.PASSED, cards, closed, events)
+
+    assert len(cards) == 1 and not closed
+    entry = load_state(tmp_path / STATE_FILE).entries["ci.yml::" + CASE]
+    assert entry.state == STATE_CONFIRMED and entry.issue_number == 101
+    assert entry.last_red_position == newest.position
+
+
 def test_phase_one_opportunity_is_backfilled_without_charging_or_replaying_runs(
     tmp_path: Path,
 ) -> None:

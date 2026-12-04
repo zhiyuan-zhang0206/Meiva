@@ -23,6 +23,7 @@ from schedules.jobs.watch.main_red_watch import (
     ATTEMPT_PENDING,
     AttemptOf,
     LivenessStream,
+    GreenRun,
     already_read,
     job_attempt_verdict,
     listing_attempt,
@@ -795,7 +796,9 @@ def test_an_unreadable_slot_leg_reports_itself_instead_of_going_quiet(tmp_path: 
 # written, so a schedule that collected a range correctly could still find it gone next round.
 def test_a_slot_round_keeps_the_memory_of_the_last_green(tmp_path: Path) -> None:
     path = tmp_path / STATE_FILE
-    save_state(path, WatchState({}, {}, {}, greens={"release-gate.yml": "a" * 40}))
+    now = datetime(2026, 11, 2, 12, tzinfo=UTC)
+    green = GreenRun("a" * 40, (now, 100))
+    save_state(path, WatchState({}, {}, {}, greens={"release-gate.yml": green}))
 
     slot_round(
         state_path=path,
@@ -806,7 +809,7 @@ def test_a_slot_round_keeps_the_memory_of_the_last_green(tmp_path: Path) -> None
         unreadable="RuntimeError: 502",
     )
 
-    assert load_state(path).greens == {"release-gate.yml": "a" * 40}
+    assert load_state(path).greens == {"release-gate.yml": green}
 
 
 # meiva:note
@@ -840,21 +843,81 @@ def test_an_older_runs_second_attempt_is_read_once_after_a_newer_run(tmp_path: P
     assert len(opened) == 1, "the older run's rerun confirms exactly once"
 
 
+@pytest.mark.parametrize("newer_attempt", [1, 2])
+def test_late_red_rerun_does_not_let_an_intermediate_green_close_the_newer_card(
+    tmp_path: Path,
+    newer_attempt: int,
+) -> None:
+    when = datetime(2026, 11, 2, 10, tzinfo=UTC)
+    workflow = "release-gate.yml"
+    older = replace(
+        _red(workflow, "a" * 40, when, job="backend"),
+        run_id=701,
+        attempt=2,
+        previous_failed_jobs=("backend",),
+    )
+    middle = replace(_green(workflow, "m" * 40, when + timedelta(minutes=5)), run_id=702)
+    newer = replace(
+        older,
+        head_sha="b" * 40,
+        created_at=when + timedelta(minutes=10),
+        run_id=703,
+        attempt=newer_attempt,
+    )
+    opened: list[Card] = []
+    closed: list[tuple[int, str]] = []
+    for run in (newer, older, middle):
+        _ = _watch(tmp_path, [run], opened=opened, closed=closed, heartbeats=[])
+    state = load_state(tmp_path / STATE_FILE)
+    (entry,) = state.entries.values()
+    assert len(opened) == 1 and closed == []
+    assert entry.issue_number == 900
+    assert f"Latest red: `{newer.head_sha}`" in opened[0].body
+    assert (entry.last_red_at, entry.run_id, entry.last_red_sha) == (
+        newer.created_at,
+        newer.run_id,
+        newer.head_sha,
+    )
+    assert entry.red_count == 2
+
+
+def test_late_green_rerun_does_not_move_the_candidate_range_base_back(
+    tmp_path: Path,
+) -> None:
+    when = datetime(2026, 11, 2, 10, tzinfo=UTC)
+    workflow = "release-gate.yml"
+    older = replace(_green(workflow, "a" * 40, when), run_id=701, attempt=2)
+    newer = replace(_green(workflow, "b" * 40, when), run_id=702)
+    red = replace(
+        _red(workflow, "c" * 40, when + timedelta(minutes=5), job="backend"),
+        run_id=703,
+        attempt=2,
+        previous_failed_jobs=("backend",),
+    )
+    opened: list[Card] = []
+    for run in (newer, older, red):
+        _ = _watch(tmp_path, [run], opened=opened, closed=[], heartbeats=[])
+    (card,) = opened
+    assert f"Last green: `{newer.head_sha}`" in card.body
+
+
 # meiva:note
-# Only the attempt ledger changes format; the other state survives a rollout.
-def test_old_watermarks_are_discarded(tmp_path: Path) -> None:
+# The old cursors and SHA-only greens lack run order. The other state survives a rollout.
+def test_old_watermarks_and_unordered_greens_are_discarded(tmp_path: Path) -> None:
     path = tmp_path / STATE_FILE
     path.write_text(
         json.dumps(
             {
                 "watermarks": {"release-gate.yml": "2026-12-04T08:00:00+00:00|1"},
                 "greens": {"release-gate.yml": "previous-green"},
+                "first_seen": {"release-gate.yml": "2026-12-04T08:00:00+00:00"},
             }
         )
     )
     state = load_state(path)
     assert state.read_attempts == {}
-    assert state.greens == {"release-gate.yml": "previous-green"}
+    assert state.greens == {}
+    assert state.first_seen == {"release-gate.yml": "2026-12-04T08:00:00+00:00"}
 
 
 @pytest.mark.parametrize("previous_failed_jobs", [("different job",), None])

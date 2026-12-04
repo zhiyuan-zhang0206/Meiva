@@ -64,6 +64,7 @@ __all__ = [
     "STATE_FILE",
     "AttemptOf",
     "Compare",
+    "GreenRun",
     "LivenessStream",
     "SlotLedger",
     "WatchState",
@@ -120,13 +121,18 @@ class SlotLedger:
 # `greens` is the newest successful full-suite run read per workflow, which is the base a card's
 # candidate range starts from. It cannot live on an `Entry`: a green run deletes the entry it
 # resolves, so the sha would be dropped at exactly the moment it becomes the one a later red needs.
+class GreenRun(NamedTuple):
+    head_sha: str
+    position: tuple[datetime, int]
+
+
 @dataclass(frozen=True)
 class WatchState:
     entries: Mapping[str, Entry]
     read_attempts: Mapping[str, Mapping[int, int]]
     first_seen: Mapping[str, str]
     slot: SlotLedger = SlotLedger()
-    greens: Mapping[str, str] = field(default_factory=dict[str, str])
+    greens: Mapping[str, GreenRun] = field(default_factory=dict[str, GreenRun])
     # meiva:note
     # The window of blindness this watch is inside, if any. It lives here rather than in `slot`
     # because the two answer different questions: `slot` is about a schedule that stopped running,
@@ -263,7 +269,12 @@ def load_state(path: Path) -> WatchState:
         },
         first_seen=dict(raw.get("first_seen", {})),
         slot=_load_slot(raw.get("slot")),
-        greens=dict(raw.get("greens", {})),
+        greens={
+            workflow: GreenRun(
+                value["head_sha"], (datetime.fromisoformat(value["created_at"]), value["run_id"])
+            )
+            for workflow, value in raw.get("green_runs", {}).items()
+        },
         blind=load_blind(raw.get("blind")),
     )
 
@@ -296,7 +307,14 @@ def save_state(path: Path, state: WatchState) -> None:
         },
         "read_attempts": {workflow: dict(seen) for workflow, seen in state.read_attempts.items()},
         "first_seen": dict(state.first_seen),
-        "greens": dict(state.greens),
+        "green_runs": {
+            workflow: {
+                "head_sha": run.head_sha,
+                "created_at": run.position[0].isoformat(),
+                "run_id": run.position[1],
+            }
+            for workflow, run in state.greens.items()
+        },
         "slot": {
             "gap_id": state.slot.gap_id,
             "issue_number": state.slot.issue_number,
@@ -313,11 +331,11 @@ def save_state(path: Path, state: WatchState) -> None:
 # meiva:note
 # The commit a card points at, subject first: a reader of the card has to know which merge to look
 # at, and a sha alone sends them to `git log` before they can tell whether it is theirs.
-def _commit_line(run: RunFacts) -> tuple[str, ...]:
-    if not run.head_sha:
+def _commit_line(head: str, title: str) -> tuple[str, ...]:
+    if not head:
         return ()
-    short = run.head_sha[:10]
-    return (f"{short} {run.head_title}" if run.head_title else short,)
+    short = head[:10]
+    return (f"{short} {title}" if title else short,)
 
 
 # meiva:note
@@ -327,18 +345,17 @@ def _commit_line(run: RunFacts) -> tuple[str, ...]:
 # A range that could not be read is reported as that, in the round's notes; it is never filled in
 # from what the round happens to hold.
 def _candidate_commits(
-    run: RunFacts, compare: Compare | None, base: str | None
+    head: str, title: str, compare: Compare | None, base: str | None
 ) -> tuple[tuple[str, ...], str | None]:
-    head = run.head_sha
     if compare is None or not base or not head:
-        return _commit_line(run), None
+        return _commit_line(head, title), None
     span = f"{base[:10]}..{head[:10]}"
     try:
         commits = compare(base, head)
     except Exception as exc:
-        return _commit_line(run), f"compare {span} unreadable: {type(exc).__name__}: {exc}"
+        return _commit_line(head, title), f"compare {span} unreadable: {type(exc).__name__}: {exc}"
     if not commits:
-        return _commit_line(run), f"compare {span} named no commit"
+        return _commit_line(head, title), f"compare {span} named no commit"
     return commits, None
 
 
@@ -347,18 +364,30 @@ def _candidate_commits(
 # `base` is the newest green the watch has seen for the workflow; naming it on the entry is what
 # turns the card's "Last green" line from a dash into the commit the range starts at.
 def _confirmed_card(
-    entry: Entry, run: RunFacts, compare: Compare | None, base: str | None
+    entry: Entry, run: RunFacts, compare: Compare | None, green: GreenRun | None
 ) -> tuple[Card, str | None]:
-    candidates, note = _candidate_commits(run, compare, base)
-    named = replace(entry, last_green_sha=base) if base else entry
+    base = green if green is not None and green.position < entry.last_red_position else None
+    same_run = run.position == entry.last_red_position
+    candidates, note = _candidate_commits(
+        entry.last_red_sha,
+        run.head_title if same_run else "",
+        compare,
+        base.head_sha if base else None,
+    )
+    named = (
+        replace(entry, last_green_sha=base.head_sha, last_green_at=base.position[0])
+        if base
+        else entry
+    )
+    job_names = (entry.job,) if entry.job else ()
     return (
         Card(
             named.fingerprint,
             card_title(named),
             card_body(
                 named,
-                latest_url=run.html_url,
-                job_names=run.job_names,
+                latest_url=run.html_url if same_run else None,
+                job_names=run.job_names if same_run else job_names,
                 candidate_commits=candidates,
             ),
             # meiva:note
@@ -399,15 +428,13 @@ AttemptOf = Callable[[int], tuple[int, tuple[Mapping[str, object], ...]]]
 # id, or an attempt that could not be read -- so the one thing able to suppress a card is a green
 # somebody actually read. The round line carries the decision either way, so a gate that never runs
 # (an entry from a ledger that predates the field) is visible rather than silently absent.
-def _attempt_decision(
-    entry: Entry, run: RunFacts, attempt_of: AttemptOf | None, notes: list[str]
-) -> str:
-    if attempt_of is None or not entry.job or not run.run_id:
+def _attempt_decision(entry: Entry, attempt_of: AttemptOf | None, notes: list[str]) -> str:
+    if attempt_of is None or not entry.job or not entry.run_id:
         return ATTEMPT_HOLDS
     try:
-        attempt, jobs = attempt_of(run.run_id)
+        attempt, jobs = attempt_of(entry.run_id)
     except Exception as exc:
-        notes.append(f"attempt of run {run.run_id} unreadable: {type(exc).__name__}: {exc}")
+        notes.append(f"attempt of run {entry.run_id} unreadable: {type(exc).__name__}: {exc}")
         return ATTEMPT_HOLDS
     verdict, seen = job_attempt_verdict(jobs, entry.job)
     if verdict == ATTEMPT_HOLDS:
@@ -476,7 +503,7 @@ def _apply_one_run(
     entries: dict[str, Entry],
     run: RunFacts,
     *,
-    greens: dict[str, str],
+    greens: dict[str, GreenRun],
     compare: Compare | None,
     open_card: Callable[[Card], int],
     close_card: Callable[[int, str], None],
@@ -486,8 +513,14 @@ def _apply_one_run(
 ) -> tuple[dict[str, Entry], int, int, int]:
     plan = apply_run(entries, run, preserve_suspects=preserve_suspects)
     entries = dict(plan.entries)
-    if run.conclusion == "success" and run.covers_full_suite and run.head_sha:
-        greens[run.workflow] = run.head_sha
+    green = greens.get(run.workflow)
+    if (
+        run.conclusion == "success"
+        and run.covers_full_suite
+        and run.head_sha
+        and (green is None or run.position > green.position)
+    ):
+        greens[run.workflow] = GreenRun(run.head_sha, run.position)
     if run.attempt > 1 and run.conclusion == "failure" and run.previous_failed_jobs is None:
         notes.append(f"run {run.run_id} attempt {run.attempt - 1}: failed jobs unreadable")
     infra = sum(1 for note in plan.notes if "infra on" in note)
@@ -496,7 +529,7 @@ def _apply_one_run(
     for entry in plan.confirmed:
         if entry.issue_number is not None:
             continue
-        decision = _attempt_decision(entry, run, attempt_of, notes)
+        decision = _attempt_decision(entry, attempt_of, notes)
         if decision == ATTEMPT_PENDING:
             continue
         if decision == ATTEMPT_GREEN:
@@ -506,7 +539,7 @@ def _apply_one_run(
             # run whose own re-run said it passed.
             entries.pop(entry.fingerprint, None)
             continue
-        card, candidate_note = _confirmed_card(entry, run, compare, greens.get(run.workflow))
+        card, candidate_note = _confirmed_card(entry, run, compare, green)
         if candidate_note is not None:
             notes.append(candidate_note)
         issue_number = open_card(card)

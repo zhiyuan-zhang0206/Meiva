@@ -41,6 +41,7 @@ def review_run(
             or (current.state != STATE_SUSPECTED and not old.review_run_id)
             or old.workflow != run.workflow
             or run.created_at <= old.first_seen_at
+            or run.position < old.last_red_position
         ):
             continue
         if any(failure.test_id == name.partition("::")[2] for failure in run.failures):
