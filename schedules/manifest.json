@@ -111,6 +111,17 @@
       "placement": "per_machine"
     },
     {
+      "name": "attention-report",
+      "class": "product",
+      "default_enabled": true,
+      "description": "Hourly report of the user's own attention (switches between agents, glances, looks without a message, time in quiet hours) set against their configured quotas and their previous seven days, sent to the agents listed in MEIVA_ATTENTION_REPORT_AGENTS (for example an agent that looks after planning or wellbeing). Sends nothing when the list is empty or the user was inactive in the past hour.",
+      "script": "jobs/attention/attention-report-schedule.py",
+      "command": "python jobs/attention/attention-report-schedule.py",
+      "trigger_kind": "cron",
+      "cron_expr": "0 * * * *",
+      "timeout_seconds": 300
+    },
+    {
       "name": "sched-dry-import-weekly",
       "class": "operator",
       "default_enabled": false,
