@@ -19,6 +19,7 @@ from agent.runtime.native.seal import NATIVE_TIMELINE_TURN
 from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
 from base.agents.history.transcript_timeline.record.harness import wire_id
 from base.agents.messages.harness_input_key import row_input_key
+from base.agents.runtime_events.boundaries import turn_event
 from base.agents.runtime_events.model import SealBatch
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock.tests.fakes import clock_at, system_clock
@@ -53,7 +54,6 @@ from services.agent_runner.agent_host.runtime_timeline import (
     NativeTimelineSeal,
     active_scope,
     timeline_id,
-    turn_event,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
