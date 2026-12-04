@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from functools import partial
 from json import loads
 from pathlib import Path
+from typing import LiteralString
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -142,7 +143,7 @@ async def _switch(
     abandon: Callable[[int], None] | None = None,
     lost_commit_ack: bool = False,
     force_exit: Callable[[int], Awaitable[bool]] | None = None,
-    stage_timeout: float = 10.0,
+    stage_timeout: float | None = None,
     after_sample: Callable[[], None] | None = None,
 ) -> int:
     if enqueue:
@@ -173,7 +174,7 @@ async def _switch(
         env.recovery.switch_writer.prepare,
         owner,
         join,
-        0.05 if exit_timeout else stage_timeout,
+        stage_timeout if stage_timeout is not None else (0.05 if exit_timeout else 10.0),
         system_clock().now,
         abandon=abandon,
         force_exit=force_exit,
@@ -341,7 +342,9 @@ async def test_switch_confirms_forced_process_exit_before_draining(
         return await asyncio.to_thread(exit_proof.confirmed)
 
     try:
-        _ = await _switch(env, owner, _AGY, exit_timeout=True, force_exit=force_exit)
+        _ = await _switch(
+            env, owner, _AGY, exit_timeout=True, force_exit=force_exit, stage_timeout=0.5
+        )
         assert process.returncode is not None
     finally:
         if process.returncode is None:
@@ -415,7 +418,7 @@ async def test_switch_detects_source_changes_after_sampling(
     database: Database,
     event_bus: EventBus,
     tmp_path: Path,
-    change: str,
+    change: LiteralString,
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
     agent = create_stream_agent(db_conn, harness=_AGY, mode=UserDeliveryMode.NAIVE)
