@@ -18,7 +18,6 @@ from base.agents.runtime_events.model import (
     publication_receipt_digest,
 )
 from base.agents.runtime_events.store import append_seal, append_under_owner_lock
-from base.agents.runtime_events.timing import ObservationLedger
 from base.api_contracts.runtime_event import RuntimeEventKind
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_one
@@ -26,7 +25,6 @@ from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.deploy.schema.forward_markers import RUNTIME_PUBLICATION_REFERENCE, RUNTIME_TIMELINE_INDEX
 from base.events.live.bus import EventBus
 from base.events.live.projection import TimelineHead
-from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 
 type SealTimeline = Callable[
@@ -93,6 +91,10 @@ def timeline_id(source: str, entity: str) -> UUID:
     return uuid5(NAMESPACE_URL, f"meiva:runtime:{source}:{entity}")
 
 
+def native_block_id(turn_id: str, context_version: int, item_id: str) -> UUID:
+    return timeline_id(turn_id, f"{context_version}/{item_id}")
+
+
 def external_input_turn_id(origin: str, generation: int, input_key: str) -> UUID:
     return timeline_id(origin, f"input/{generation}/{input_key}")
 
@@ -122,26 +124,6 @@ async def close_dangling_turn(
         return await append_batches(
             conn, incarnation, turn.epoch, turn.context_id, (turn.end_event(),), ()
         )
-
-
-def report_timing_coverage(
-    observations: ObservationLedger, agent_id: int, harness: str, turn_id: UUID
-) -> None:
-    coverage = observations.take_coverage(str(turn_id))
-    log = logger.warning if coverage.unmatched else logger.info
-    log(
-        "Runtime timeline timing coverage for agent {} on {}",
-        agent_id,
-        harness,
-        event="runtime_timeline_timing_coverage",
-        agent_id=agent_id,
-        harness=harness,
-        turn_id=str(turn_id),
-        observed=coverage.observed,
-        matched=coverage.matched,
-        file_derived=coverage.file_derived,
-        unmatched=coverage.unmatched,
-    )
 
 
 def publication_intent(

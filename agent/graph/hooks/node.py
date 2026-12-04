@@ -54,6 +54,8 @@ def hook_node(
             ),
             publish_timeline=True,
             epoch_slice=runtime.context.native_epoch_slice,
+            native_turn=runtime.context.native_turn,
+            context_version=state.compact.version,
         ):
             return await runner(state, runtime, config)
 

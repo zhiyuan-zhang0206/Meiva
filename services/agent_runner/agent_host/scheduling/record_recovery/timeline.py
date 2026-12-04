@@ -70,9 +70,6 @@ _CONTENT_BLOCK_KINDS = frozenset(
 )
 
 
-_OBSERVED_CONTENT = frozenset(kind.value for kind in _CONTENT_BLOCK_KINDS)
-
-
 @dataclass(frozen=True)
 class ExistingTurnTiming:
     opened_at: datetime | None
@@ -384,11 +381,7 @@ class _RecordSettlement:
         if reading is not None and reading.ended_at is not None:
             self.matched.add(identity)
             return True
-        if reading is not None or (
-            identity.kind in _OBSERVED_CONTENT
-            and identity.kind != RuntimeEventKind.REPLY.value
-            and observations.waits_for_observation(identity)
-        ):
+        if reading is not None:
             self.defer(row, UUID(identity.turn_id))
             return False
         return True
@@ -460,10 +453,11 @@ class _RecordTimes:
         end: datetime,
         key: str,
     ) -> tuple[datetime, datetime] | None:
+        if upper is None and self.observations is not None:
+            upper = self.observations.active_upper_bound(str(turn))
         if upper is None:
-            if self.observations is not None and self.observations.is_active(str(turn)):
-                return _timestamp_without_span(kind, end)
             return clock.complete(kind.value, end, call_key=key)
+        upper = max(clock.turn_started_at, upper)
         if clock.cursor > upper:
             return None
         return clock.complete(kind.value, min(end, upper), call_key=key)

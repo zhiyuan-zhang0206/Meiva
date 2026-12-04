@@ -142,6 +142,8 @@ async def exec_node(
         timeline_inputs=runtime.context.timestamp_policy(),
         timeline_limit=runtime.context.require_agent().read("display", "timeline_default_limit"),
         epoch_slice=runtime.context.native_epoch_slice,
+        native_turn=runtime.context.native_turn,
+        context_version=state.compact.version,
     ):
         return await exec_node_impl(state, runtime, config, process=process)
 

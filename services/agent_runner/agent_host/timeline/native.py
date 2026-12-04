@@ -56,8 +56,8 @@ from services.agent_runner.agent_host.runtime_timeline import (
     active_scope,
     append_batches,
     item_kind,
+    native_block_id,
     publication_intent,
-    report_timing_coverage,
     timeline_id,
 )
 from services.agent_runner.agent_host.timeline.usage import seal_native_receipts
@@ -100,8 +100,10 @@ class NativeBoundaryWriter:
         except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
             logger.warning("Native timeline turn {} deferred: {}", boundary, type(exc).__name__)
         finally:
-            if boundary == "ended":
-                report_timing_coverage(self.observations, agent, lease.harness, turn_id)
+            if boundary == "opened":
+                self.observations.open_turn(str(turn_id), agent_id=agent, harness=lease.harness)
+            else:
+                self.observations.end_turn(str(turn_id))
 
 
 @dataclass(frozen=True)
@@ -198,6 +200,7 @@ class NativeTimelineWriter:
         *,
         final: bool,
         turn_started_at: datetime | None = None,
+        context_version: int = 0,
     ) -> TimelineCommit:
         lease = incarnation.write_lease
         if lease is None or lease.epoch is None or lease.harness != "meiva":
@@ -253,6 +256,7 @@ class NativeTimelineWriter:
             timing=timing,
             observations=self.observations,
             matched=matched,
+            context_version=context_version,
         )
         body_events, effects = await reuse_native_bodies(
             conn, incarnation.agent_id, lease.epoch, context, body_events, effects, at=now
@@ -339,7 +343,6 @@ def _native_item_end_ts(
     message: BaseMessage,
     block: int,
     item_created_at: str | None,
-    fallback: datetime | None,
 ) -> datetime | None:
     kwargs = read_meiva_kwargs(message)
     block_ended = kwargs.get("meiva_block_ended_at")
@@ -351,7 +354,7 @@ def _native_item_end_ts(
         parsed = _parse_optional_ts(raw)
         if parsed is not None:
             return parsed
-    return fallback
+    return None
 
 
 def _native_entity(message: BaseMessage, context: UUID, position: int) -> tuple[str, str | None]:
@@ -382,8 +385,7 @@ def _native_block_times(
         if matched is not None:
             matched.add(identity)
         return reading.started_at, reading.ended_at
-    fallback = timing.cursor if timing is not None else None
-    stamp = _native_item_end_ts(message, block, item.created_at, fallback)
+    stamp = _native_item_end_ts(message, block, item.created_at)
     if stamp is None or timing is None:
         return None
     return timing.complete(kind.value, stamp, call_key=call_key)
@@ -406,6 +408,7 @@ def _project_native_item(
     emit_publications: bool,
     observations: ObservationLedger | None,
     matched: set[BlockIdentity] | None,
+    context_version: int,
 ) -> tuple[SealEvent, EffectIntent | None] | None:
     position, block = (int(piece) for piece in item.item_id.split("."))
     kind = (
@@ -420,13 +423,17 @@ def _project_native_item(
     anchor = anchor_digest(message.model_dump(mode="json"))
     key = source_key(agent, f"{epoch}/native", f"{entity}/{block}", kind.value)
     inherited = position < inherited_end
-    block_id = timeline_id(str(turn), item.item_id)
+    block_id = native_block_id(str(turn), context_version, item.item_id)
     call_item = (
         native_tool_call_item(messages, position, message.tool_call_id)
         if isinstance(message, ToolMessage) and kind is RuntimeEventKind.TOOL_RESULT
         else item.item_id
     )
-    call_key = str(timeline_id(str(turn), call_item)) if call_item is not None else None
+    call_key = (
+        str(native_block_id(str(turn), context_version, call_item))
+        if call_item is not None
+        else None
+    )
     identity = BlockIdentity(str(turn), kind.value, str(block_id))
     times = _native_block_times(
         message,
@@ -481,6 +488,7 @@ def project_native_messages(
     timing: TurnTiming | None = None,
     observations: ObservationLedger | None = None,
     matched: set[BlockIdentity] | None = None,
+    context_version: int = 0,
 ) -> tuple[list[SealEvent], list[EffectIntent]]:
     projected, end = build_timeline_items(
         messages,
@@ -509,6 +517,7 @@ def project_native_messages(
             emit_publications=emit_publications,
             observations=observations,
             matched=matched,
+            context_version=context_version,
         )
         if pair is None:
             continue

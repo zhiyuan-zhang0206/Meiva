@@ -271,6 +271,8 @@ async def llm_attempt(
         timeline_inputs=runtime.context.timestamp_policy(),
         timeline_limit=runtime.context.require_agent().read("display", "timeline_default_limit"),
         epoch_slice=runtime.context.native_epoch_slice,
+        native_turn=runtime.context.native_turn,
+        context_version=state.compact.version,
     ):
         try:
             _enforce_retry_budget(

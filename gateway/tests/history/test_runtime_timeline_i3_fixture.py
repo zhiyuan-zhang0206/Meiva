@@ -50,7 +50,11 @@ from gateway.tests.auth.gateway_config import (
 )
 from gateway.tests.events.test_questions_endpoint import seed_agent
 from services.agent_runner.agent_host.lifecycle.native_checkpoints import build_checkpointer
-from services.agent_runner.agent_host.runtime_timeline import TimelineScope, timeline_id
+from services.agent_runner.agent_host.runtime_timeline import (
+    TimelineScope,
+    native_block_id,
+    timeline_id,
+)
 from services.agent_runner.agent_host.timeline.drafts import NativeDrafts
 from services.agent_runner.agent_host.timeline.native import (
     NativeBoundaryWriter,
@@ -141,7 +145,7 @@ class _Scenario:
             "5.0": "blk-input-2",
             "6.0": "blk-reply-2",
         }.items():
-            self.identities[str(timeline_id(self.turn_id, position))] = label
+            self.identities[str(native_block_id(self.turn_id, 0, position))] = label
 
     def emit(self, offset: int, event: str) -> None:
         self.clock.step(offset)

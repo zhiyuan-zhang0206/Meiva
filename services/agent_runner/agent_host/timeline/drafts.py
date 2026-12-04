@@ -57,7 +57,6 @@ from services.agent_runner.agent_host.runtime_timeline import (
     append_batches,
     external_input_turn_id,
     external_timeline_origin,
-    report_timing_coverage,
     timeline_id,
 )
 from services.agent_runner.agent_host.timeline.live_tracker import LiveBlockTracker
@@ -108,7 +107,6 @@ class ExternalDrafts:
         self._tracker: LiveBlockTracker | None = None
         self._ended_at: datetime | None = None
         self._end_written = False
-        self._reported = False
         self._unkeyed_streamed: set[TimelineDraftKind] = set()
         self._emitted_inbounds: set[int] = set()
         self._compact_counter = 0
@@ -129,7 +127,7 @@ class ExternalDrafts:
         if isinstance(event, (TurnCompleted, TurnFaulted)):
             if self._turn is not None and self._turn.bridge_id == event.turn_id:
                 await self._end_turn(_now_utc(self._clock))
-                await self._recover_and_report()
+                await self._recover_after_end()
             return
         force_sync = self._apply_turn_event(event)
         if force_sync is not None and self._tracker is not None:
@@ -239,8 +237,14 @@ class ExternalDrafts:
 
     def _reset_turn(self, turn: _ExternalTurn | None) -> None:
         self._turn = turn
-        if turn is not None and self._observations is not None:
-            self._observations.open_turn(str(turn.event_id))
+        lease = self._incarnation.write_lease
+        if turn is not None and self._observations is not None and lease is not None:
+            self._observations.open_turn(
+                str(turn.event_id),
+                agent_id=self._incarnation.agent_id,
+                harness=lease.harness,
+                now=self._clock.now,
+            )
         self._tracker = (
             LiveBlockTracker(
                 agent_id=self._incarnation.agent_id,
@@ -255,7 +259,6 @@ class ExternalDrafts:
         )
         self._ended_at = None
         self._end_written = False
-        self._reported = False
         self._unkeyed_streamed.clear()
         self._emitted_inbounds.clear()
         self._compact_counter = 0
@@ -356,7 +359,7 @@ class ExternalDrafts:
             else ("reasoning" if isinstance(event, ReasoningText) else "reply")
         )
         if event.block is None:
-            self._complete_unkeyed(event, turn, tracker, kind=kind, now=now)
+            self._complete_unkeyed(event, tracker, kind=kind, now=now)
             return
         block_id = str(timeline_id(turn.origin, event.block))
         if tracker.has_block(block_id, kind):
@@ -369,14 +372,11 @@ class ExternalDrafts:
     def _complete_unkeyed(
         self,
         event: ReasoningText | AssistantText | TextBlockCompleted,
-        turn: _ExternalTurn,
         tracker: LiveBlockTracker,
         *,
         kind: TimelineDraftKind,
         now: datetime,
     ) -> None:
-        if self._observations is not None:
-            self._observations.note_unkeyed(str(turn.event_id), kind)
         _ = tracker.close_open(kind, now=now, enqueue=self._enqueue)
         if kind in self._unkeyed_streamed:
             self._unkeyed_streamed.discard(kind)
@@ -497,24 +497,16 @@ class ExternalDrafts:
             return
         if self._turn is not None:
             await self._end_turn(_now_utc(self._clock))
-            await self._recover_and_report()
+            await self._recover_after_end()
         if self._tracker is not None:
             await self._tracker.stop_snapshots()
         if self._bus is not None:
             _ = await clear_live_drafts(self._bus, self._incarnation.agent_id)
         self._reset_turn(None)
 
-    async def _recover_and_report(self) -> None:
-        if self._recover is None or self._reported:
-            return
-        await self._recover()
-        turn, lease = self._turn, self._incarnation.write_lease
-        if turn is None or lease is None or self._observations is None:
-            return
-        report_timing_coverage(
-            self._observations, self._incarnation.agent_id, lease.harness, turn.event_id
-        )
-        self._reported = True
+    async def _recover_after_end(self) -> None:
+        if self._recover is not None:
+            await self._recover()
 
     async def _end_turn(self, now: datetime) -> None:
         turn = self._turn
@@ -526,8 +518,6 @@ class ExternalDrafts:
                 _ = tracker.close_all(now=now, enqueue=self._enqueue)
                 await tracker.sync_snapshot(self._bus, force=True, clock=self._clock)
             self._ended_at = max(turn.started_at, now, tracker.timing.cursor if tracker else now)
-            if self._observations is not None:
-                self._observations.end_turn(str(turn.event_id))
         try:
             async with async_write_transaction(self._pool) as conn:
                 _ = await lock_runtime_writer(conn, self._incarnation)
@@ -539,6 +529,8 @@ class ExternalDrafts:
                     return
                 head = await self._stage(conn, turn, boundary="ended", at=self._ended_at)
             self._end_written = True
+            if self._observations is not None:
+                self._observations.end_turn(str(turn.event_id))
             await self._publish(head)
         except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
             logger.warning(
