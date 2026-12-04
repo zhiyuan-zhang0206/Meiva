@@ -89,6 +89,7 @@ class LiveBlockTracker:
         self.timing = TurnTiming(turn_started_at)
         self._observations = observations
         self._blocks: dict[tuple[str | None, TimelineDraftKind], DraftState] = {}
+        self._committed: dict[tuple[str | None, TimelineDraftKind], None] = {}
         self._open_unkeyed: dict[TimelineDraftKind, str] = {}
         self._active_streaming: dict[TimelineDraftKind, str | None] = {}
         self._unkeyed_counter = 0
@@ -99,12 +100,30 @@ class LiveBlockTracker:
         self._snapshot_tasks: asyncio.TaskGroup | None = None
         self._trailing_snapshot: asyncio.Task[None] | None = None
 
+    def has_unsealed_completed(self) -> bool:
+        return any(
+            state.done and state.block_id is not None and not state.block_id.startswith("live_")
+            for state in self._blocks.values()
+        )
+
+    def retire_sealed(self, identities: tuple[BlockIdentity, ...]) -> None:
+        if not identities:
+            return
+        sealed = {(item.block_id, item.kind) for item in identities if item.turn_id == self.turn_id}
+        for key, state in tuple(self._blocks.items()):
+            if state.done and key in sealed:
+                del self._blocks[key]
+                self._committed[key] = None
+                if len(self._committed) > _MAX_DRAFT_BLOCKS:
+                    del self._committed[next(iter(self._committed))]
+
     def next_unkeyed_id(self, prefix: str) -> str:
         self._unkeyed_counter += 1
         return f"{prefix}_{self._unkeyed_counter}"
 
     def has_block(self, block_id: str | None, kind: TimelineDraftKind) -> bool:
-        return (block_id, kind) in self._blocks
+        key = (block_id, kind)
+        return key in self._blocks or key in self._committed
 
     def open_unkeyed_id(self, kind: TimelineDraftKind) -> str:
         block_id = self._open_unkeyed.get(kind)
@@ -441,6 +460,8 @@ class LiveBlockTracker:
         call_key: str | None = None,
     ) -> DraftState | None:
         key = (block_id, kind)
+        if key in self._committed:
+            return None
         state = self._blocks.get(key)
         if state is not None:
             return state

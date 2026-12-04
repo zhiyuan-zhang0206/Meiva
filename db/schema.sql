@@ -390,6 +390,18 @@ CREATE TABLE runtime_source_facts (
         REFERENCES public.runtime_source_watermarks (binding_id, source_kind) ON DELETE CASCADE
 );
 
+CREATE TABLE runtime_record_usage_pending (
+    binding_id UUID NOT NULL REFERENCES public.runtime_record_bindings(binding_id) ON DELETE CASCADE,
+    seal_id UUID NOT NULL,
+    cut_position BIGINT NOT NULL CHECK (cut_position >= 0),
+    fact_keys TEXT[] NOT NULL,
+    fact_offsets BIGINT[] NOT NULL,
+    fact_digests TEXT[] NOT NULL,
+    PRIMARY KEY (binding_id, seal_id),
+    CHECK (cardinality(fact_keys) = cardinality(fact_offsets)
+           AND cardinality(fact_keys) = cardinality(fact_digests))
+);
+
 CREATE TABLE runtime_record_refresh_intents (
     binding_id UUID NOT NULL,
     source_kind TEXT NOT NULL,
@@ -411,6 +423,7 @@ BEGIN
             public.runtime_record_bindings, public.runtime_source_watermarks TO meiva_runner;
         GRANT SELECT, INSERT ON public.runtime_source_seals, public.runtime_source_facts TO meiva_runner;
         GRANT UPDATE (content_digest) ON public.runtime_source_facts TO meiva_runner;
+        GRANT SELECT, INSERT, DELETE ON public.runtime_record_usage_pending TO meiva_runner;
         GRANT SELECT, INSERT, UPDATE ON public.runtime_record_refresh_intents TO meiva_runner;
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'meiva_gateway') THEN
@@ -418,6 +431,7 @@ BEGIN
             public.runtime_record_bindings, public.runtime_source_watermarks,
             public.runtime_source_seals, public.runtime_source_facts,
             public.runtime_record_refresh_intents TO meiva_gateway;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON public.runtime_record_usage_pending TO meiva_gateway;
     END IF;
 END $$;
 
@@ -2555,5 +2569,6 @@ BEGIN
 END $$;
 
 INSERT INTO schema_migrations (name) VALUES ('20261204T135300_runtime-harness-session-facts');
+INSERT INTO schema_migrations (name) VALUES ('20261204T125900_runtime-record-usage-pending');
 ALTER TABLE public.runtime_harness_session_facts ADD COLUMN released_at TIMESTAMPTZ;
 INSERT INTO schema_migrations (name) VALUES ('20261204T143800_runtime-harness-resume-release');

@@ -20,6 +20,7 @@ from agent.runtime.control import interruptible_model, subscribe_interrupt
 from agent.runtime.external.stop import ExternalStop, record_stop, request_stop
 from base.agents.context import MeivaContext
 from base.agents.messages.inbound import InterruptScope
+from base.agents.runtime_events.timing import TIMELINE_DRAIN_SECONDS
 from base.events.live.projection import Cancelled
 from base.lm.harness import (
     BackgroundWaitReporting,
@@ -63,7 +64,6 @@ class HarnessTimeline(Protocol):
     ) -> None: ...
 
 
-TIMELINE_DRAIN_SECONDS = 2.5
 TimelineEffect = Callable[[], Awaitable[None] | None]
 
 

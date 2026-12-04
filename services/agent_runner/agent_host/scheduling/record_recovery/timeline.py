@@ -389,7 +389,10 @@ class _RecordSettlement:
         if reading is not None and reading.ended_at is not None:
             self.matched.add(identity)
             return True
-        if reading is not None:
+        if reading is not None or (
+            identity.kind in _CONTENT_BLOCK_KINDS
+            and observations.active_upper_bound(identity.turn_id) is not None
+        ):
             self.defer(row, UUID(identity.turn_id))
             return False
         return True
