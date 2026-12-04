@@ -115,6 +115,7 @@ def _grant_gateway(conn: Conn, owner: str, gateway: str) -> None:
             "agent_runtime_effects",
         ):
             _grant(conn, "REVOKE ALL ON {} FROM {}", table, gateway)
+        _grant(conn, "GRANT SELECT ON {} TO {}", "agent_runtime_effects", gateway)
     if _usage_receipts_exist(conn):
         _grant(conn, "REVOKE ALL ON {} FROM {}", "agent_runtime_usage_receipts", gateway)
     default = "ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA public GRANT "
