@@ -143,6 +143,7 @@ def open_session(
     otlp_endpoint: str | None = None,
     trace_enabled: bool = False,
     oom_score_adj: int | None = None,
+    creation_epoch: int | None = None,
 ) -> HarnessSession:
     if harness is Harness.CLAUDE_CODE:
         environ = {**dict.fromkeys(process_environment(), ""), **session_environ(environ)}
@@ -155,7 +156,13 @@ def open_session(
         else:
             environ = bypass
     binding = SessionBinding(
-        agent_id, registry, unsolicited, fork_source_agent_id, pinned_fork, machine=machine
+        agent_id,
+        registry,
+        unsolicited,
+        fork_source_agent_id,
+        pinned_fork,
+        machine=machine,
+        creation_epoch=creation_epoch,
     )
     if harness is Harness.CLAUDE_CODE:
         claude_config = BridgeConfig(
@@ -317,6 +324,7 @@ class BridgeRootValues:
     timestamp_prefix: Callable[[], str]
     caller_registry: CallerRegistry | None = None
     telemetry: HarnessOtlp | None = None
+    creation_epoch: int | None = None
 
 
 # meiva:note
@@ -385,6 +393,7 @@ def bridge_for(
             otlp_endpoint=telemetry.endpoint if telemetry is not None else None,
             trace_enabled=telemetry is not None and telemetry.traces,
             oom_score_adj=oom_score_adj,
+            creation_epoch=root.creation_epoch,
         )
 
     return HarnessBridge(

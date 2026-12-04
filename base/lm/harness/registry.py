@@ -5,11 +5,12 @@ import os
 import re
 import tempfile
 from collections.abc import Collection
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
+from threading import Lock
 from typing import Protocol
 
-from base.host.boundary.fields import int_field, str_field
+from base.host.boundary.fields import int_field, optional_int_field, optional_str_field, str_field
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.harness.session import BackgroundItem, decode_items, encode_items
@@ -28,7 +29,7 @@ _REQUIRED_FIELDS = frozenset(
         "context_digests",
     }
 )
-_FIELDS = _REQUIRED_FIELDS | {"resumes"}
+_FIELDS = _REQUIRED_FIELDS | {"resumes", "created_epoch", "blocked_session_id"}
 _PRE_FIELD_HARNESS = "meiva"
 _SINGLE_SLOT = re.compile(r"\d+\.json")
 _HARNESS_NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -68,6 +69,8 @@ class SessionRecord:
     # resumed one reads it back. Required: `backfill_record_fields` completes older records with {}.
     # meiva:link base/lm/harness/docs/harness.md
     context_digests: dict[str, str] = field(default_factory=dict)
+    created_epoch: int | None = None
+    blocked_session_id: str | None = None
 
 
 class SessionRegistry(Protocol):
@@ -99,6 +102,7 @@ class SessionRegistry(Protocol):
 class FileSessionRegistry:
     def __init__(self, root: Path) -> None:
         self._root = Path(root)
+        self._writes = Lock()
 
     @property
     def root(self) -> Path:
@@ -161,6 +165,17 @@ class FileSessionRegistry:
         return record_from_payload(raw, source=str(path))
 
     def save(self, record: SessionRecord) -> None:
+        with self._writes:
+            current = self._read(self.path(record.agent_id, record.harness))
+            if current is not None and current.blocked_session_id is not None:
+                blocked = current.blocked_session_id
+                if current.session_id != record.session_id == blocked:
+                    return
+                if record.blocked_session_id is None:
+                    record = replace(record, blocked_session_id=blocked)
+            self._save(record)
+
+    def _save(self, record: SessionRecord) -> None:
         path = self.path(record.agent_id, record.harness)
         path.parent.mkdir(parents=True, exist_ok=True)
         document: dict[str, object] = {
@@ -169,28 +184,23 @@ class FileSessionRegistry:
         }
         _write_document(path, document)
 
-    def block_resume(self, agent_id: int, harness: str, session_id: str | None) -> None:
-        record = self.load(agent_id, harness=harness)
-        if session_id is None:
-            if record is None:
-                return
-            session_id = record.session_id
-        path = _resume_block_path(self, agent_id, harness)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        _write_document(path, {"session_id": session_id})
-        self.path(agent_id, harness).with_suffix(".floor").unlink(missing_ok=True)
+    def block_resume(self, agent_id: int, harness: str) -> None:
+        with self._writes:
+            record = self.load(agent_id, harness=harness)
+            if record is not None:
+                self._save(replace(record, blocked_session_id=record.session_id))
+                self.path(agent_id, harness).with_suffix(".floor").unlink(missing_ok=True)
 
     def delete_harnesses(self, agent_id: int, harnesses: Collection[str]) -> None:
         for harness in harnesses:
             self.path(agent_id, harness).unlink(missing_ok=True)
             self._root.joinpath(f"{agent_id}.{harness}.floor").unlink(missing_ok=True)
-            _resume_block_path(self, agent_id, harness).unlink(missing_ok=True)
 
     def delete(self, agent_id: int) -> bool:
         _check_agent(agent_id)
         doomed = [self._legacy_path(agent_id)]
         if self._root.is_dir():
-            pattern = re.compile(rf"{agent_id}\.[a-z][a-z0-9_]*\.(json|floor|resume-blocked)")
+            pattern = re.compile(rf"{agent_id}\.[a-z][a-z0-9_]*\.(json|floor)")
             doomed += [entry for entry in self._root.iterdir() if pattern.fullmatch(entry.name)]
         removed = False
         for entry in doomed:
@@ -200,22 +210,6 @@ class FileSessionRegistry:
                 continue
             removed = True
         return removed
-
-
-def _resume_block_path(registry: SessionRegistry, agent_id: int, harness: str) -> Path:
-    return registry.path(agent_id, harness).with_suffix(".resume-blocked")
-
-
-def resume_blocked(
-    registry: SessionRegistry, agent_id: int, harness: str, session_id: str | None
-) -> bool:
-    try:
-        raw = object_of(json.loads, _resume_block_path(registry, agent_id, harness).read_text())
-    except FileNotFoundError:
-        return False
-    if not is_object_dict(raw):
-        raise ValueError("invalid harness resume block")
-    return session_id is None or str_field(raw, "session_id") == session_id
 
 
 # meiva:note
@@ -313,7 +307,7 @@ def backfill_record_fields(root: Path) -> list[Path]:
             **raw,
         }
         record = record_from_payload(completed, source=str(entry))
-        FileSessionRegistry(root).save(record)
+        FileSessionRegistry(root)._save(record)
         changed.append(entry)
     return changed
 
@@ -357,6 +351,8 @@ def record_from_payload(payload: dict[str, object], *, source: str) -> SessionRe
             context_digests=(
                 _digests_field(payload, "context_digests") if "context_digests" in payload else {}
             ),
+            created_epoch=optional_int_field(payload, "created_epoch"),
+            blocked_session_id=optional_str_field(payload, "blocked_session_id"),
         )
     except (TypeError, ValueError) as exc:
         raise ValueError(f"session record at {source} has invalid values: {exc}") from exc

@@ -2,7 +2,6 @@
 
 import threading
 from dataclasses import dataclass, replace
-from datetime import datetime
 from uuid import UUID
 
 from base.clock import Timers
@@ -37,7 +36,6 @@ class OpenEpochRow:
     harness: str
     session_id: str | None
     source_start: int | None
-    started_at: datetime | None
     forked: bool
     has_binding: bool
     stream_active: bool
@@ -55,7 +53,6 @@ class LaunchBindingRow:
     process_generation: int
     clone_floor_ref: str | None
     source_start: int | None
-    started_at: datetime | None = None
     switched: bool = False
 
     def spec(self) -> BindingSpec:

@@ -145,6 +145,7 @@ async def start(
     fork_source_agent_id: int | None = None,
     pinned_fork: PinnedFork | None = None,
     machine: str | None = None,
+    creation_epoch: int | None = None,
     **config_overrides: Any,
 ) -> Harness:
     fake = server if server is not None else FakeAppServer(pid=CODEX_PID if observe_pid else None)
@@ -156,7 +157,13 @@ async def start(
         config(tmp_path, **config_overrides),
         environ={"CODEX_HOME": str(tmp_path / ".codex")},
         binding=SessionBinding(
-            agent_id, registry, unsolicited, fork_source_agent_id, pinned_fork, machine=machine
+            agent_id,
+            registry,
+            unsolicited,
+            fork_source_agent_id,
+            pinned_fork,
+            machine=machine,
+            creation_epoch=creation_epoch,
         ),
         transport=fake,
         probe=scripted_probe,

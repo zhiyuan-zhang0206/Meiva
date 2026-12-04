@@ -31,7 +31,7 @@ from base.lm.harness.events import (
     is_droppable,
 )
 from base.lm.harness.process import ChildProbe, ExitStatus, PsutilChildProbe
-from base.lm.harness.registry import SessionRecord, SessionRegistry, resume_blocked
+from base.lm.harness.registry import SessionRecord, SessionRegistry
 from base.lm.harness.session import (
     EVENT_STREAM_END,
     BackgroundItem,
@@ -119,6 +119,7 @@ class SessionBinding:
     fork_source_agent_id: int | None = None
     pinned_fork: PinnedFork | None = None
     machine: str | None = None
+    creation_epoch: int | None = None
 
 
 class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
@@ -141,6 +142,7 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         self.agent_id: int | None = binding.agent_id
         self._probe: ChildProbe = probe or PsutilChildProbe()
         self._registry: SessionRegistry | None = binding.registry
+        self._creation_epoch = binding.creation_epoch
         self._clock: SessionClock = clock
         self._events: asyncio.Queue[BridgeEvent | object] = asyncio.Queue()
         self._active: ActiveTurn | None = None
@@ -425,11 +427,12 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         return resolved
 
     def _resume_blocked(self, session_id: str | None) -> bool:
-        return (
-            self._registry is not None
-            and self.agent_id is not None
-            and resume_blocked(self._registry, self.agent_id, self.harness, session_id)
-        )
+        if self._registry is None or self.agent_id is None:
+            return False
+        record = self._registry.load(self.agent_id, harness=self.harness)
+        if record is None or record.blocked_session_id is None:
+            return False
+        return session_id is None or record.blocked_session_id == session_id
 
     # meiva:note
     # A fork's first start. When this agent was born as a fork, has no session of its own on this
@@ -513,7 +516,7 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         if self._registry is None or self.agent_id is None:
             return None
         record = self._registry.load(self.agent_id, harness=self.harness)
-        if record is None or self._resume_blocked(record.session_id):
+        if record is None or record.blocked_session_id == record.session_id:
             return None
         self._resumed_existing = True
         self._record = record
@@ -528,14 +531,14 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         if previous is not None and previous.session_id != self._session_id:
             previous = None
         now = self._now_iso()
+        creation_epoch = None if self._resumed_existing else self._creation_epoch
         self._record = SessionRecord(
             agent_id=self.agent_id,
             session_id=self._session_id,
             cwd=str(self.config.cwd),
             model=self._model or self.config.model or "",
-            created_at=previous.created_at
-            if previous is not None
-            else self._clock.now().isoformat(),
+            created_at=previous.created_at if previous is not None else now,
+            created_epoch=previous.created_epoch if previous is not None else creation_epoch,
             updated_at=now,
             resumes=(previous.resumes if previous is not None else 0)
             + (1 if self._resumed_existing else 0),

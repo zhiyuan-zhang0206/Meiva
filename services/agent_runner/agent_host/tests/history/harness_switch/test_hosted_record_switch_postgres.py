@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from json import loads
 from pathlib import Path
@@ -36,7 +36,7 @@ from base.events.live.bus import EventBus
 from base.lm.harness import TurnStarted
 from base.lm.harness.antigravity.transcript.input_store import inputs_path
 from base.lm.harness.process import HarnessProcessExit, PsutilChildProbe
-from base.lm.harness.registry import FileSessionRegistry, SessionRecord, resume_blocked
+from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.log.tests.log_records import LogRecords
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.lifecycle.shells import apply_lifecycle_command
@@ -79,9 +79,18 @@ async def _stage_recording(
     session_id = frames[-1]["event"]["session_id"]
     agent = owner.agent_id
     stamp = datetime.now(UTC).isoformat()
+    assert owner.write_lease is not None
     env.registry.save(
         SessionRecord(
-            agent, session_id, str(env.workspace), "test-model", stamp, stamp, harness.value, 1
+            agent,
+            session_id,
+            str(env.workspace),
+            "test-model",
+            stamp,
+            stamp,
+            harness.value,
+            1,
+            created_epoch=owner.write_lease.epoch,
         )
     )
     match harness:
@@ -311,7 +320,8 @@ async def test_exit_timeout_commits_switch_and_records_gap(
     session = env.registry.load(agent, harness=_CLAUDE.value)
     assert session is not None
     registry_after_restart = FileSessionRegistry(env.registry.root)
-    assert resume_blocked(registry_after_restart, agent, _CLAUDE.value, session.session_id)
+    reopened = registry_after_restart.load(agent, harness=_CLAUDE.value)
+    assert reopened is not None and reopened.blocked_session_id == session.session_id
     _ = await _switch(env, replacement, _CLAUDE)
     with db_conn.transaction():
         assert db_conn.execute(
@@ -544,14 +554,16 @@ async def test_target_registry_timeout_resumes_an_existing_generation_at_eof(
         ).fetchall() == [("harness_switch",), ("history_gap",)]
 
 
-@pytest.mark.parametrize("existing_session", [False, True])
+@pytest.mark.parametrize("created_epoch", [None, 0, 1])
+@pytest.mark.parametrize("offset_ms", [-800, 800])
 async def test_late_file_uses_epoch_creation_to_choose_its_start(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
     event_bus: EventBus,
     tmp_path: Path,
-    existing_session: bool,
+    created_epoch: int | None,
+    offset_ms: int,
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
     agent = create_stream_agent(db_conn, harness=Harness.MEIVA, mode=UserDeliveryMode.NAIVE)
@@ -564,20 +576,29 @@ async def test_late_file_uses_epoch_creation_to_choose_its_start(
     def register_session(stamp: str) -> None:
         env.registry.save(
             SessionRecord(
-                agent, session, str(env.workspace), "test-model", stamp, stamp, _CLAUDE.value, 1
+                agent,
+                session,
+                str(env.workspace),
+                "test-model",
+                stamp,
+                stamp,
+                _CLAUDE.value,
+                1,
+                created_epoch=created_epoch,
             )
         )
 
+    existing_session = created_epoch != 1
     if existing_session:
         register_session("2026-12-03T00:00:00+00:00")
     _ = await _switch(env, await _admit(env, agent), _CLAUDE)
-    assert db_conn.execute(
-        "SELECT session_id,source_start FROM agent_harness_epochs WHERE agent_id=%s AND seq=1",
+    epoch = db_conn.execute(
+        "SELECT session_id,source_start,started_at FROM agent_harness_epochs WHERE agent_id=%s AND seq=1",
         (agent,),
-    ).fetchone() == (None, None)
+    ).fetchone()
+    assert epoch is not None and epoch[:2] == (None, None)
     db_conn.commit()
-    if not existing_session:
-        register_session(system_clock().now().isoformat())
+    register_session((epoch[2] + timedelta(milliseconds=offset_ms)).isoformat())
     owner = await _admit(env, agent)
     turn = TurnStarted(**frames[0]["event"])
     with db_conn.transaction():

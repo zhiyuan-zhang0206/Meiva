@@ -17,6 +17,8 @@ import pytest
 
 from base import paths
 from base.lm.harness import BackgroundItem, BackgroundKind
+from base.lm.harness.codex.tests.fake_app_server import FakeAppServer
+from base.lm.harness.codex.tests.support import start as start_codex
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from ops.agent_transfer.agy_protobuf import path_to_file_uri
 from ops.agent_transfer.archive_io import pack_workspace
@@ -325,6 +327,71 @@ def test_codex_transfer_collect_and_apply(tmp_path: Path) -> None:
     _assert_codex_requires_declared_store(tmp_path, agent_id, payload)
     _assert_codex_index_lock(dst_home, dst_user, payload)
     _assert_codex_refuses_foreign_history_row(dst_home, dst_user, payload)
+
+
+async def test_transferred_blocked_codex_session_opens_a_fresh_thread(tmp_path: Path) -> None:
+    source_home, target_home = tmp_path / "source-home", tmp_path / "target-home"
+    source_user, target_user = tmp_path / "source-user", tmp_path / "target-user"
+    agent = 7181
+    original = "01a182a6-b411-7c73-a6b1-02647427ab48"
+    replacement = "01a182a6-b411-7c73-a6b1-02647427ab49"
+    cwd = str(paths.workspace_path(source_home, agent))
+    _write_record(source_home, agent, "codex", original, cwd)
+    source = FileSessionRegistry(paths.harness_sessions_dir(home=source_home))
+    record = source.load(agent, harness="codex")
+    assert record is not None
+    source.save(replace(record, created_epoch=2))
+    source.block_resume(agent, "codex")
+    source.save(replace(record, created_epoch=2, generation=3))
+    rollout = (
+        source_user
+        / ".codex"
+        / "sessions"
+        / "2026"
+        / "10"
+        / "28"
+        / f"rollout-2026-10-28T21-15-27-{original}.jsonl"
+    )
+    rollout.parent.mkdir(parents=True)
+    _ = rollout.write_text(
+        json.dumps({"type": "session_meta", "payload": {"id": original, "cwd": cwd}}) + "\n"
+    )
+    (payloads, left_behind) = collect_harness_transfers(
+        home=source_home, agent_id=agent, user_home=source_user
+    )
+    assert not left_behind
+    [payload] = payloads
+    apply_harness_transfer(
+        home=target_home, payload=payload, to_machine="target", user_home=target_user
+    )
+    target = FileSessionRegistry(paths.harness_sessions_dir(home=target_home))
+    moved = target.load(agent, harness="codex")
+    assert moved is not None
+    assert (moved.session_id, moved.blocked_session_id, moved.created_epoch) == (
+        original,
+        original,
+        2,
+    )
+    engine = await start_codex(
+        target_user,
+        server=FakeAppServer(thread_id=replacement),
+        agent_id=agent,
+        registry=target,
+        creation_epoch=9,
+    )
+    try:
+        assert "thread/start" in engine.server.methods()
+        assert "thread/resume" not in engine.server.methods()
+        target.save(moved)
+        fresh = target.load(agent, harness="codex")
+        assert fresh is not None
+        assert (fresh.session_id, fresh.blocked_session_id, fresh.created_epoch) == (
+            replacement,
+            original,
+            9,
+        )
+    finally:
+        await engine.stop()
 
 
 def _seed_codex_projection(home: Path, rows: list[tuple[str, int]]) -> None:

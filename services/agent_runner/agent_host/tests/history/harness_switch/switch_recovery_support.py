@@ -463,6 +463,9 @@ class SwitchEnv:
                 now_iso,
                 harness.value,
                 generation,
+                created_epoch=incarnation.write_lease.epoch
+                if stored is None
+                else stored.created_epoch,
             )
         )
 

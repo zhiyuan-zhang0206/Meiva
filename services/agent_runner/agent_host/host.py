@@ -297,13 +297,11 @@ class AgentHost:
             except asyncio.CancelledError:
                 # meiva:note
                 # A cancelled turn (stale-turn scan, cancel route, force terminate, shutdown)
-                # must not keep its runtime either: the next wake re-runs the
-                # startup reconcile. External cancellation is not a corpse.
+                # drops its runtime so the next wake re-runs startup reconciliation.
                 self.drop_agent(agent_id)
                 raise
             except Exception as exc:
-                # The scheduler logs and drops the task; dropping the runtime
-                # ensures the next admission re-runs startup reconciliation.
+                # Dropping the runtime makes the next admission reconcile from startup.
                 self.drop_agent(agent_id)
                 outcome = TurnOutcome(
                     exited=False,
@@ -463,6 +461,7 @@ class AgentHost:
             await consume_claimed_inbounds(
                 self._pool, agent_id, incarnation=incarnation, unknown_execution=True
             )
+        lease = incarnation.write_lease if incarnation is not None else None
         return await build_runtime(
             agent_id,
             fingerprint,
@@ -481,6 +480,7 @@ class AgentHost:
             harness_environ=self._policy.harness_environ,
             harness_root=BridgeRootValues(
                 clock=self._policy.clock_factory(),
+                creation_epoch=lease.epoch if lease is not None else None,
                 controller_pid=self._policy.pid,
                 caller_registry=self._policy.browser_authority,
                 telemetry=self._policy.harness_otlp,

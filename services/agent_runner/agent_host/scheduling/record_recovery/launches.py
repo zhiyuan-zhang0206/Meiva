@@ -3,7 +3,6 @@
 import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -16,11 +15,10 @@ from base.api_contracts.agent_contract import Harness
 from base.clock import Timers
 from base.db.rows import aquery_all, aquery_one
 from base.db.transaction import async_write_transaction
-from base.lm.harness.registry import FileSessionRegistry, SessionRecord, resume_blocked
+from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
-    PriorRange,
     available,
     prior_range,
     timeline_streams_available,
@@ -78,14 +76,12 @@ class Launches:
     def set_timers(self, timers: Timers) -> None:
         self._backoff.set_timers(timers)
 
-    async def block_resume(self, agent: int, harness: str, session: str | None) -> None:
-        await asyncio.to_thread(self._registry.block_resume, agent, harness, session)
+    async def block_resume(self, agent: int, harness: str) -> None:
+        await asyncio.to_thread(self._registry.block_resume, agent, harness)
 
     def _load_session(self, agent_id: int, harness: str) -> SessionRecord | None:
         stored = self._registry.load(agent_id, harness=harness)
-        if stored is not None and resume_blocked(
-            self._registry, agent_id, harness, stored.session_id
-        ):
+        if stored is not None and stored.blocked_session_id == stored.session_id:
             return None
         return stored
 
@@ -292,7 +288,7 @@ class Launches:
                 conn,
                 OpenEpochRow,
                 sql.SQL("""
-                SELECT e.seq, e.harness, e.session_id, e.source_start, e.started_at,
+                SELECT e.seq, e.harness, e.session_id, e.source_start,
                        m.fork_source_agent_id IS NOT NULL AS forked,
                        EXISTS (
                            SELECT 1 FROM runtime_record_bindings b
@@ -311,7 +307,7 @@ class Launches:
             conn,
             OpenEpochRow,
             """
-            SELECT e.seq, e.harness, e.session_id, e.source_start, e.started_at,
+            SELECT e.seq, e.harness, e.session_id, e.source_start,
                    m.fork_source_agent_id IS NOT NULL AS forked,
                    EXISTS (
                        SELECT 1 FROM runtime_record_bindings b
@@ -326,28 +322,6 @@ class Launches:
             """,
             (agent_id,),
         )
-
-    def _session_created_in_epoch(
-        self,
-        created_at: str,
-        epoch_started_at: datetime | None,
-        prior: PriorRange | None,
-    ) -> bool:
-        if prior is not None or not created_at or epoch_started_at is None:
-            return False
-        try:
-            normalized = created_at[:-1] + "+00:00" if created_at.endswith("Z") else created_at
-            created = datetime.fromisoformat(normalized)
-        except ValueError:
-            return False
-        if created.tzinfo is None:
-            created = created.replace(tzinfo=UTC)
-        started = (
-            epoch_started_at.replace(tzinfo=UTC)
-            if epoch_started_at.tzinfo is None
-            else epoch_started_at
-        )
-        return created >= started
 
     def _validate_existing_session(
         self, agent_id: int, row: OpenEpochRow, stored: SessionRecord
@@ -451,7 +425,7 @@ class Launches:
         main_identity = f"{row.harness}:{stored.session_id}"
         async with self._store.pool.connection() as conn:
             prior = await prior_range(conn, agent_id, machine, main_identity, str(local.record))
-        session_new = self._session_created_in_epoch(stored.created_at, row.started_at, prior)
+        session_new = prior is None and stored.created_epoch == row.seq
         spec = BindingSpec(
             self._new_id(),
             agent_id,
@@ -496,7 +470,7 @@ class Launches:
                 conn,
                 LaunchBindingRow,
                 sql.SQL("""
-                SELECT {}, e.source_start, e.started_at, e.switched_by <> 'birth' AS switched
+                SELECT {}, e.source_start, e.switched_by <> 'birth' AS switched
                 FROM runtime_record_bindings b
                 JOIN agent_harness_epochs e ON (e.agent_id,e.seq)=(b.agent_id,b.epoch)
                 WHERE b.agent_id=%s AND b.machine=%s AND b.state='launch_pending'
@@ -553,9 +527,7 @@ class Launches:
             self._budget,
             source_start=row.source_start,
             prior=prior,
-            session_new_in_epoch=self._session_created_in_epoch(
-                record.created_at, row.started_at, prior
-            ),
+            session_new_in_epoch=prior is None and record.created_epoch == spec.epoch,
         )
         if registration is None:
             return

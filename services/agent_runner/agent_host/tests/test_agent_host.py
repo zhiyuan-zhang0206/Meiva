@@ -305,10 +305,12 @@ async def _provider_generation(
         server=FakeAppServer(thread_id=session),
         registry=registry,
         agent_id=agent_id,
+        creation_epoch=0,
     )
     await provider.stop()
     record = registry.load(agent_id, harness="codex")
     assert record is not None and (record.session_id, record.generation) == (session, generation)
+    assert record.created_epoch == 0
 
 
 def _assert_identified_launch(conn: psycopg.Connection, binding_id: object, session: str) -> None:
