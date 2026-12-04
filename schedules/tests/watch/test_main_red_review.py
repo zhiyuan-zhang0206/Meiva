@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -12,10 +12,27 @@ from schedules.jobs.watch.main_red_watch import (
     WatchState,
     load_state,
     save_state,
-    watch_once,
 )
+from schedules.jobs.watch.main_red_watch import watch_once as _watch_once
+
 from schedules.plans.watch.junit_cases import CaseObservation, CaseOutcome
 from schedules.plans.watch.main_red import Card, Entry, Failure, RunFacts, STATE_CONFIRMED
+
+
+def _primed[**P](run: Callable[P, str]) -> Callable[P, str]:
+    def call(*args: P.args, **kwargs: P.kwargs) -> str:
+        state_path = kwargs["state_path"]
+        assert isinstance(state_path, Path)
+        state = load_state(state_path)
+        if state.started_at is None:
+            save_state(state_path, replace(state, started_at="1970-01-01T00:00:00+00:00"))
+        return run(*args, **kwargs)
+
+    return call
+
+
+watch_once = _primed(_watch_once)
+
 
 FIRST = datetime(2026, 11, 10, 23, 1, tzinfo=UTC)
 CASE = "tests/integration/test_schedule_runner_cleanup.py::test_runner_hard_exit_child_ownership[complete]"
@@ -256,3 +273,95 @@ def test_unavailable_phase_one_history_still_exposes_one_review_card(
     assert state.entries[name].review_outcome == CaseOutcome.UNREADABLE
     assert "opportunities: 1" in cards[0].body
     assert "unreadable" in cards[0].body
+
+
+def test_a_suspect_older_than_the_window_is_dropped_before_a_new_run_can_review_it(
+    tmp_path: Path,
+) -> None:
+    cards: list[Card] = []
+    events: list[Mapping[str, object]] = []
+    round_once(tmp_path, (red(),), CaseOutcome.UNREADABLE, cards, [], events)
+    state = load_state(tmp_path / STATE_FILE)
+    name = "ci.yml::" + CASE
+    save_state(
+        tmp_path / STATE_FILE,
+        replace(state, entries={name: replace(state.entries[name], opportunities=1)}),
+    )
+    later = RunFacts("ci.yml", "new", FIRST + timedelta(days=20), "success", (), run_id=11)
+    reads: list[int] = []
+
+    def read_case(_entry: object, run: RunFacts) -> CaseObservation:
+        reads.append(run.run_id)
+        return CaseObservation(CaseOutcome.PASSED, "real case")
+
+    line = _watch_once(
+        state_path=tmp_path / STATE_FILE,
+        now=FIRST + timedelta(days=21),
+        fetch=lambda _workflow, _seen: (later,),
+        last_start=lambda _: FIRST,
+        open_card=lambda card: cards.append(card) or 101,
+        close_card=lambda _i, _why: None,
+        emit=events.append,
+        workflows=("ci.yml",),
+        liveness=(),
+        notify=None,
+        read_case=read_case,
+        review_history=lambda _: (later, red()),
+    )
+
+    assert cards == [] and reads == []
+    assert name not in load_state(tmp_path / STATE_FILE).entries
+    assert "dropped stale suspect" in line
+
+
+def test_the_suspect_window_default_is_the_configured_default() -> None:
+    from base.config.domains.daemon.settings import DaemonSettings
+    from schedules.jobs.watch.main_red_review import SUSPECT_WINDOW
+
+    hours = DaemonSettings.model_fields["main_red_watch_suspect_window_hours"].default
+    assert timedelta(hours=hours) == SUSPECT_WINDOW
+
+
+def test_a_suspect_from_before_the_ledger_started_is_not_backfilled_into_a_card(
+    tmp_path: Path,
+) -> None:
+    cards: list[Card] = []
+    events: list[Mapping[str, object]] = []
+    round_once(tmp_path, (red(),), CaseOutcome.UNREADABLE, cards, [], events)
+    state = load_state(tmp_path / STATE_FILE)
+    name = "ci.yml::" + CASE
+    started = FIRST + timedelta(hours=19)
+    save_state(
+        tmp_path / STATE_FILE,
+        replace(
+            state,
+            entries={name: replace(state.entries[name], opportunities=1)},
+            read_attempts={"ci.yml": {11: 1}},
+            started_at=started.isoformat(),
+        ),
+    )
+    before_start = RunFacts("ci.yml", "old", FIRST + timedelta(hours=8), "success", (), run_id=11)
+    reads: list[int] = []
+
+    def read_case(_entry: object, run: RunFacts) -> CaseObservation:
+        reads.append(run.run_id)
+        return CaseObservation(CaseOutcome.PASSED, "real case")
+
+    for _ in range(2):
+        _watch_once(
+            state_path=tmp_path / STATE_FILE,
+            now=FIRST + timedelta(hours=20),
+            fetch=lambda _workflow, _seen: (),
+            last_start=lambda _: FIRST,
+            open_card=lambda card: cards.append(card) or 101,
+            close_card=lambda _i, _why: None,
+            emit=events.append,
+            workflows=("ci.yml",),
+            liveness=(),
+            notify=None,
+            read_case=read_case,
+            review_history=lambda _: (before_start, red()),
+        )
+
+    assert cards == [] and reads == []
+    assert name in load_state(tmp_path / STATE_FILE).entries

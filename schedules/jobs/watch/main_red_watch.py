@@ -26,6 +26,7 @@ from typing import NamedTuple
 from base.host.boundary.json_values import is_object_dict
 from schedules.plans.watch.junit_cases import CaseOutcome
 from schedules.jobs.watch.main_red_review import (
+    SUSPECT_WINDOW,
     CaseReader,
     backfill_reviews,
     review_run,
@@ -127,6 +128,7 @@ class WatchState:
     entries: Mapping[str, Entry]
     read_attempts: Mapping[str, Mapping[int, int]]
     first_seen: Mapping[str, str]
+    started_at: str | None = None
     slot: SlotLedger = SlotLedger()
     greens: Mapping[str, tuple[RunFacts, ...]] = field(
         default_factory=dict[str, tuple[RunFacts, ...]]
@@ -266,6 +268,7 @@ def load_state(path: Path) -> WatchState:
             for workflow, seen in raw.get("read_attempts", {}).items()
         },
         first_seen=dict(raw.get("first_seen", {})),
+        started_at=raw.get("started_at"),
         slot=_load_slot(raw.get("slot")),
         greens={
             workflow: tuple(
@@ -316,6 +319,7 @@ def save_state(path: Path, state: WatchState) -> None:
         },
         "read_attempts": {workflow: dict(seen) for workflow, seen in state.read_attempts.items()},
         "first_seen": dict(state.first_seen),
+        "started_at": state.started_at,
         "successful_runs": {
             workflow: [
                 {
@@ -640,6 +644,50 @@ def _silence_notes(
     return silent, tuple(notes)
 
 
+def _retained(seen: Mapping[int, int]) -> dict[int, int]:
+    return {run_id: seen[run_id] for run_id in sorted(seen, reverse=True)[:_RETAINED_RUNS]}
+
+
+def _open_ledger(
+    state: WatchState, now: datetime, window: timedelta, notes: list[str]
+) -> tuple[dict[str, Entry], datetime]:
+    entries = dict(state.entries)
+    for name, entry in state.entries.items():
+        if (
+            entry.state == STATE_SUSPECTED
+            and entry.issue_number is None
+            and entry.first_seen_at < now - window
+        ):
+            del entries[name]
+            notes.append(
+                f"dropped stale suspect {name} (first seen {entry.first_seen_at.isoformat()}, "
+                f"older than {window}): no card, a red that is still there is suspected afresh"
+            )
+    return entries, datetime.fromisoformat(state.started_at) if state.started_at else now
+
+
+def _settle_history(
+    workflow: str,
+    seen: dict[int, int],
+    runs: Sequence[RunFacts],
+    started: datetime,
+    notes: list[str],
+) -> tuple[RunFacts, ...]:
+    history = [
+        run
+        for run in runs
+        if run.created_at < started and not already_read(run.run_id, run.attempt, seen)
+    ]
+    for run in history:
+        seen[run.run_id] = max(seen.get(run.run_id, 0), run.attempt)
+    if history:
+        notes.append(
+            f"stream {workflow}: {len(history)} runs older than this ledger ({started.isoformat()}) "
+            "recorded as read, none judged"
+        )
+    return tuple(run for run in runs if run.created_at >= started)
+
+
 def watch_once(
     *,
     state_path: Path,
@@ -658,13 +706,16 @@ def watch_once(
     review_history: Callable[[str], tuple[RunFacts, ...]] | None = None,
     blind_min_streams: int = BLIND_STREAMS,
     blind_stream_rounds: int = BLIND_STREAM_ROUNDS,
+    suspect_window: timedelta = SUSPECT_WINDOW,
 ) -> str:
     state = load_state(state_path)
-    entries, read_attempts = dict(state.entries), dict(state.read_attempts)
-    first_seen, greens = dict(state.first_seen), dict(state.greens)
-    for workflow in (*workflows, *(stream.workflow for stream in liveness)):
-        first_seen.setdefault(workflow, now.isoformat())
     notes: list[str] = []
+    entries, started = _open_ledger(state, now, suspect_window, notes)
+    read_attempts, greens = dict(state.read_attempts), dict(state.greens)
+    first_seen = {
+        **dict.fromkeys((*workflows, *(stream.workflow for stream in liveness)), now.isoformat()),
+        **state.first_seen,
+    }
     stale = 0
     opened = infra = unnamed = 0
     # meiva:note
@@ -682,6 +733,7 @@ def watch_once(
             notes.append(f"stream {workflow} unreadable: {type(exc).__name__}: {exc}")
             stale += 1
             continue
+        runs = _settle_history(workflow, seen, runs, started, notes)
         applied: list[RunFacts] = []
         for run in reversed(runs):
             if already_read(run.run_id, run.attempt, seen):
@@ -712,6 +764,7 @@ def watch_once(
             backfill_reviews(
                 entries,
                 workflow,
+                started,
                 review_history,
                 read_case,
                 open_card,
@@ -719,9 +772,7 @@ def watch_once(
                 notes,
                 seen_attempts=seen,
             )
-        read_attempts[workflow] = {
-            run_id: seen[run_id] for run_id in sorted(seen, reverse=True)[:_RETAINED_RUNS]
-        }
+        read_attempts[workflow] = _retained(seen)
     silent, silence = _silence_notes(liveness, last_start, now, first_seen)
     stale += silent
     notes.extend(silence)
@@ -765,6 +816,7 @@ def watch_once(
             entries=entries,
             read_attempts=read_attempts,
             first_seen=first_seen,
+            started_at=started.isoformat(),
             greens=greens,
             blind=blind,
         ),

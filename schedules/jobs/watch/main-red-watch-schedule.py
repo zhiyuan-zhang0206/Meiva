@@ -19,7 +19,7 @@ import subprocess
 import zipfile
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 
@@ -634,6 +634,7 @@ def watch_round(*, inputs: ScheduleInputs, home: Path, report_agent: int) -> Non
         attempt_of=partial(latest_attempt_jobs, run_process=run_process),
         blind_min_streams=settings.daemon.main_red_watch_blind_streams,
         blind_stream_rounds=settings.daemon.main_red_watch_blind_stream_rounds,
+        suspect_window=timedelta(hours=settings.daemon.main_red_watch_suspect_window_hours),
         liveness=(
             LivenessStream("nightly", _NIGHTLY, NIGHTLY_STALE_AFTER),
             LivenessStream(

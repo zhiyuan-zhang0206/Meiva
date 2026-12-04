@@ -8,13 +8,31 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from dataclasses import replace
 from pathlib import Path
 
-from schedules.jobs.watch.main_red_watch import STATE_FILE, load_state, save_state, watch_once
+from schedules.jobs.watch.main_red_watch import STATE_FILE, load_state, save_state
+from schedules.jobs.watch.main_red_watch import watch_once as _watch_once
 from schedules.plans.watch.main_red import Card, RunFacts, STATE_CONFIRMED, Entry
 from schedules.jobs.watch.main_red_watch import SlotLedger, WatchState
+
+
+def _primed[**P](run: Callable[P, str]) -> Callable[P, str]:
+    def call(*args: P.args, **kwargs: P.kwargs) -> str:
+        state_path = kwargs["state_path"]
+        assert isinstance(state_path, Path)
+        state = load_state(state_path)
+        if state.started_at is None:
+            save_state(state_path, replace(state, started_at="1970-01-01T00:00:00+00:00"))
+        return run(*args, **kwargs)
+
+    return call
+
+
+watch_once = _primed(_watch_once)
+
 
 _STREAMS = ("release-gate.yml", "scheduled-audits.yml", "ci.yml", "refresh-test-durations.yml")
 _START = datetime(2026, 11, 8, 5, tzinfo=UTC)
