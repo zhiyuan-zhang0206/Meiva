@@ -64,11 +64,6 @@ def _insert_event(
 ) -> str:
     skey = source_key(agent, "backfill-test", f"seq-{seq}", kind)
     with conn.transaction():
-        if started_at is None or ended_at is None:
-            _ = conn.execute(
-                "ALTER TABLE public.agent_runtime_events "
-                "DROP CONSTRAINT IF EXISTS agent_runtime_events_time_order_check"
-            )
         _ = conn.execute(
             """
             INSERT INTO agent_runtime_events(
@@ -103,13 +98,6 @@ def _insert_event(
                 sha256(b"anchor").digest() if (checkpoint_id or binding_id) else None,
             ),
         )
-        if started_at is None or ended_at is None:
-            _ = conn.execute(
-                "ALTER TABLE public.agent_runtime_events "
-                "ADD CONSTRAINT agent_runtime_events_time_order_check "
-                "CHECK (started_at IS NOT NULL AND ended_at IS NOT NULL AND ended_at >= started_at) "
-                "NOT VALID"
-            )
     return skey
 
 
