@@ -34,6 +34,15 @@ leave process-global state behind and pass only in the fixed order. Informationa
 required by any gate; a red run is the alert, and its summary lists the failed tests and the seed
 to reproduce with (`gh workflow run random-order.yml -f seed=<seed>`).
 
+### `workflows/clock-shift.yml` — nightly clock-shift backend run
+
+Runs the native shards and static groups of the full suite at six wall-clock points (UTC,
+Asia/Shanghai and America/Los_Angeles, each at 23:30 and 00:30, `pytest --clock-at`), judged by
+`tests/clock_shift_baseline.txt`: a failure outside the baseline turns the job red. It finds
+behaviour that depends on the time of day and was not in a pull request's own shifted rerun
+(`tests/fixtures/docs/clock-shift.md`). Informational: not a required check; a red run is the alert,
+read by `main-red-watch`.
+
 ### `workflows/ci-app.yml` — path-filtered native app gate
 
 Changes under `ui/app/` or the app release/test tooling run Rust format,

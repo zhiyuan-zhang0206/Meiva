@@ -73,6 +73,7 @@ _SCHEDULED_AUDITS = "scheduled-audits.yml"
 _MODEL_PRICING = "update-model-pricing.yml"
 _BRANCH_PROTECTION = "audit-branch-protection.yml"
 _RANDOM_ORDER = "random-order.yml"
+_CLOCK_SHIFT = "clock-shift.yml"
 # meiva:note
 # The workflows that exist only to raise an alarm: no pull request waits on them and nothing else
 # reads their result, so a red run is already the finding and the watch is its only reader. Every
@@ -81,7 +82,9 @@ _RANDOM_ORDER = "random-order.yml"
 # order run is the one that finds order-dependent tests, which by nature do not fail twice under
 # two seeds. They stay out of `_FULL_SUITE_WORKFLOWS`: a green random-order run must not close a
 # card for a test that fails only in some order, and each card closes on its own job's green.
-_ALARM_WORKFLOWS = frozenset({_SCHEDULED_AUDITS, _MODEL_PRICING, _BRANCH_PROTECTION, _RANDOM_ORDER})
+_ALARM_WORKFLOWS = frozenset(
+    {_SCHEDULED_AUDITS, _MODEL_PRICING, _BRANCH_PROTECTION, _RANDOM_ORDER, _CLOCK_SHIFT}
+)
 # meiva:note
 # The jobs inside a workflow that run part of the tree rather than the population. A failure they
 # report is not full-suite evidence even though the run it arrived in is: `ci.yml`'s nightly verdict
@@ -105,7 +108,7 @@ _REPO = "zhiyuan-zhang0206/Meiva"
 # `ci.yml` also runs on every pull request, so its runs must be narrowed to the default branch:
 # a red pull-request run is that pull request's business, and reading it here would open cards
 # against `main` for a branch nobody merged.
-_PR_RUNNING_WORKFLOWS = frozenset({_CI_NIGHTLY, _RELEASE_GATE})
+_PR_RUNNING_WORKFLOWS = frozenset({_CI_NIGHTLY, _RELEASE_GATE, _CLOCK_SHIFT})
 
 
 def _state_path(home: Path) -> Path:
@@ -625,6 +628,7 @@ def watch_round(*, inputs: ScheduleInputs, home: Path, report_agent: int) -> Non
             _MODEL_PRICING,
             _BRANCH_PROTECTION,
             _RANDOM_ORDER,
+            _CLOCK_SHIFT,
         ),
         compare=partial(compare_commits, run_process=run_process),
         attempt_of=partial(latest_attempt_jobs, run_process=run_process),
@@ -644,6 +648,7 @@ def watch_round(*, inputs: ScheduleInputs, home: Path, report_agent: int) -> Non
             LivenessStream("scheduled-audits", _SCHEDULED_AUDITS, NIGHTLY_STALE_AFTER),
             LivenessStream("model-pricing", _MODEL_PRICING, NIGHTLY_STALE_AFTER),
             LivenessStream("random-order", _RANDOM_ORDER, NIGHTLY_STALE_AFTER),
+            LivenessStream("clock-shift", _CLOCK_SHIFT, NIGHTLY_STALE_AFTER),
             LivenessStream("branch-protection-audit", _BRANCH_PROTECTION, WEEKLY_STALE_AFTER),
         ),
     )
