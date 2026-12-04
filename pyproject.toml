@@ -148,6 +148,7 @@ dev = [
     "pytest-cov>=7.0",
     "mutmut>=3.5.0",
     "pytest-split",
+    "time-machine>=3.6",  # the clock-shift lane: `pytest --clock-at` (tests/fixtures/clock_shift.py)
     "pytest-random-order>=1.2.0",  # opt-in only (--random-order): the nightly random-order run, .github/workflows/random-order.yml
     "beautifulsoup4>=4.12.3",  # HTML parsing for scripts/model_registry/update_model_pricing.py
     "lxml>=6.0",  # the "lxml" tree builder that update_model_pricing.py asks BeautifulSoup for by name

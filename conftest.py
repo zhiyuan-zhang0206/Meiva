@@ -104,6 +104,7 @@ pytest_plugins = [
     "tests.fixtures.process_clock",
     "tests.fixtures.plugin_registrations",
     "tests.fixtures.static_environment",
+    "tests.fixtures.clock_shift",
     "tests.fixtures.provisioning",
     "tests.fixtures.guards",
     # Directory-level fixtures that follow their tests (`PATH_SCOPES`), not a conftest.

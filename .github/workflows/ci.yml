@@ -1019,6 +1019,22 @@ jobs:
               --cov=agent --cov=meiva --cov=cli --cov=gateway --cov=base --cov=ui \
               --cov=ops --cov=services --cov=meiva_builtins
           fi
+          # The same population again under the shifted clock, judged by the baseline ratchet
+          # (tests/fixtures/docs/clock-shift.md).
+          clock_args=(
+            --test-environment=static
+            -q -n 4 --dist=loadfile
+            -W error::pytest.PytestUnhandledThreadExceptionWarning
+            --clock-at=next:America/Los_Angeles@00:30
+            --clock-baseline=tests/clock_shift_baseline.txt
+            --clock-report=tmp/clock-shift-failed-static-${{ matrix.group }}.txt
+          )
+          if [[ "$IS_PR_SELECTED" == "true" ]]; then
+            uv run pytest "${clock_args[@]}" -- "${static_targets[@]}"
+          else
+            uv run pytest "${clock_args[@]}" \
+              --splits ${{ strategy.job-total }} --group ${{ matrix.group }} --splitting-algorithm least_duration
+          fi
 
       - name: Report executed test counts
         if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' && !(needs.classify.outputs.mode == 'enforce' && needs.classify.outputs.decision == 'SELECTED') }}
@@ -1035,6 +1051,15 @@ jobs:
         with:
           name: shard-counts-static-${{ matrix.group }}
           path: tmp/shard-counts-static-${{ matrix.group }}.json
+          if-no-files-found: ignore
+
+      - name: Upload the shifted-clock failures
+        if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clock-shift-failed-static-${{ matrix.group }}
+          path: tmp/clock-shift-failed-static-${{ matrix.group }}.txt
           if-no-files-found: ignore
 
       - name: Validate static test results
@@ -1160,6 +1185,18 @@ jobs:
             refs/heads/main:refs/remotes/origin/main
           base="$(git merge-base -- HEAD refs/remotes/origin/main)"
           echo "LINT_STRUCTURE_BASELINE_BASE=$base" >> "$GITHUB_ENV"
+
+      - name: The shifted-clock baseline only shrinks
+        run: |
+          base="${LINT_STRUCTURE_BASELINE_BASE:?the structure guard names no base revision}"
+          git rev-parse --verify --quiet "$base^{commit}" > /dev/null
+          if [ -z "$(git ls-tree "$base" -- tests/clock_shift_baseline.txt)" ]; then
+            echo "Revision $base has no shifted-clock baseline: this change introduces it."
+            exit 0
+          fi
+          base_file="$RUNNER_TEMP/clock-shift-baseline-base.txt"
+          git show "$base:tests/clock_shift_baseline.txt" > "$base_file"
+          env -u VIRTUAL_ENV uv run python -m tests.fixtures.clock_shift ratchet "$base_file" tests/clock_shift_baseline.txt
 
       - name: Install Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -1487,6 +1524,22 @@ jobs:
           fi
           exit "$status"
 
+      - name: Rerun the shard under the shifted clock (baseline ratchet)
+        id: clock-shard
+        if: ${{ success() }}
+        run: >
+          uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests --ignore=tests/e2e
+          -m "not flaky" -n 4 --dist=loadfile
+          -p scripts.ci.file_shard_shadow --file-shard-execute
+          --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }}
+          --file-shard-report=tmp/file-shards/collection-clock.json
+          --file-shard-runtime-report=tmp/file-shards/runtime-clock.json
+          --clock-at=next:America/Los_Angeles@00:30
+          --clock-baseline=tests/clock_shift_baseline.txt
+          --clock-report=tmp/file-shards/clock-shift-failed-shard-${{ matrix.group }}.txt
+          --junit-xml=tmp/junit-clock-shard-${{ matrix.group }}.xml -o junit_family=xunit1
+          -o faulthandler_timeout=300
+
       - name: Report executed test counts
         if: ${{ !cancelled() }}
         run: >
@@ -1664,6 +1717,22 @@ jobs:
             2>&1 | tee tmp/test-selection-subset-${{ matrix.group }}.log
           status=$?
           exit "$status"
+
+      - name: Rerun the selected subset under the shifted clock (baseline ratchet)
+        id: clock-subset
+        if: ${{ success() }}
+        run: >
+          uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests --ignore=tests/e2e
+          -m "not flaky" -n 4 --dist=loadfile
+          -p scripts.ci.file_shard_shadow --file-shard-execute
+          --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }}
+          --file-shard-report=tmp/file-shards/collection-clock.json
+          --file-shard-runtime-report=tmp/file-shards/runtime-clock.json
+          --clock-at=next:America/Los_Angeles@00:30
+          --clock-baseline=tests/clock_shift_baseline.txt
+          --clock-report=tmp/file-shards/clock-shift-failed-selected-${{ matrix.group }}.txt
+          --junit-xml=tmp/junit-clock-selected-${{ matrix.group }}.xml -o junit_family=xunit1
+          -o faulthandler_timeout=300
 
       - name: Validate native test results
         if: ${{ !cancelled() }}
