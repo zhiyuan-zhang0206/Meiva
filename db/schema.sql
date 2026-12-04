@@ -2517,4 +2517,3 @@ CREATE INDEX user_attention_events_recorded_at_idx ON user_attention_events (rec
 CREATE INDEX inbound_messages_user_chat_created_at_idx
     ON inbound_messages (created_at)
     WHERE kind = 'chat' AND source = 'user';
-INSERT INTO schema_migrations (name) VALUES ('20261204T063649_user-attention-events');
