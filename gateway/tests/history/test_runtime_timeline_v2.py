@@ -354,7 +354,7 @@ def test_runtime_timeline_v2_hydrates_active_drafts_and_respects_fence(
     )
     from base.api_contracts.runtime_event import ActiveDraftBlock
 
-    agent = seed_agent(db_conn)
+    agent = seed_agent(db_conn, status="running")
     ctx = uuid4()
     turn = uuid4()
     fenced_block = uuid4()
@@ -418,6 +418,8 @@ def test_runtime_timeline_v2_hydrates_active_drafts_and_respects_fence(
             resp = client.get(path)
             assert resp.is_success, resp.text
             body = resp.json()
+            assert body["active_turn_id"] == str(turn)
+            assert body["phase"] == "active_foreground"
             assert [b["block_id"] for b in body["active_drafts"]] == [
                 "live_input_88",
                 str(fenced_block),
@@ -475,3 +477,165 @@ def test_runtime_timeline_page_exposes_agent_delivery_mode(
         resp = client.get(f"/api/agents/{agent}/timeline/v2")
         assert resp.is_success, resp.text
         assert resp.json()["delivery_mode"] == mode
+
+
+def _seed_unclosed_turn_stream(
+    db_conn: psycopg.Connection, *, status: str
+) -> tuple[int, object, object, object, object]:
+    from hashlib import sha256
+
+    agent = seed_agent(db_conn, status=status)
+    ctx, open_turn, other_turn = uuid4(), uuid4(), uuid4()
+    fenced_block = uuid4()
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "INSERT INTO agent_harness_epochs(agent_id, seq, harness, source_start, switched_by) "
+            "VALUES (%s, 0, 'antigravity', 0, 'birth')",
+            (agent,),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_streams(agent_id, epoch, context_id, last_seq, active) "
+            "VALUES (%s, 0, %s, 4, true)",
+            (agent, ctx),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_events(agent_id, seq, epoch, context_id, kind, source_key, "
+            "semantic_digest, turn_id, provenance, visible, quote_eligible) "
+            "VALUES (%s, 1, 0, %s, 'turn_opened', %s, %s, %s, 'host', false, false)",
+            (agent, ctx, sha256(b"idle-open").digest(), sha256(b"idle-open").digest(), open_turn),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_events(agent_id, seq, epoch, context_id, kind, source_key, "
+            "semantic_digest, provenance, visible, quote_eligible, fact_code) "
+            "VALUES (%s, 2, 0, %s, 'phase_changed', %s, %s, 'host', false, false, 0)",
+            (agent, ctx, sha256(b"idle-phase").digest(), sha256(b"idle-phase").digest()),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_events(agent_id, seq, epoch, context_id, kind, source_key, "
+            "semantic_digest, turn_id, provenance, visible, quote_eligible) "
+            "VALUES (%s, 3, 0, %s, 'turn_ended', %s, %s, %s, 'host', false, false)",
+            (agent, ctx, sha256(b"other-end").digest(), sha256(b"other-end").digest(), other_turn),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_events(agent_id, seq, epoch, context_id, kind, source_key, "
+            "semantic_digest, turn_id, block_id, provenance, visible, quote_eligible) "
+            "VALUES (%s, 4, 0, %s, 'tool_call', %s, %s, %s, %s, 'provider', true, false)",
+            (
+                agent,
+                ctx,
+                sha256(b"idle-tool").digest(),
+                sha256(b"idle-tool").digest(),
+                open_turn,
+                fenced_block,
+            ),
+        )
+    return agent, ctx, open_turn, fenced_block, uuid4()
+
+
+def test_idle_agent_with_unclosed_turn_reports_idle_without_active_drafts(
+    db_conn: psycopg.Connection,
+    event_bus: EventBus,
+) -> None:
+    import asyncio
+
+    from base.agents.runtime_events import reader
+    from base.agents.runtime_events.live_drafts import (
+        RuntimeDraftSnapshot,
+        clear_live_drafts,
+        write_live_drafts,
+    )
+    from base.api_contracts.runtime_event import ActiveDraftBlock
+
+    agent, ctx, open_turn, _fenced_block, draft_block = _seed_unclosed_turn_stream(
+        db_conn, status="idling"
+    )
+    snapshot = RuntimeDraftSnapshot(
+        epoch=0,
+        context_id=str(ctx),
+        turn_id=str(open_turn),
+        blocks=(
+            ActiveDraftBlock(
+                turn_id=str(open_turn),
+                block_id=str(draft_block),
+                kind="reply",
+                delta_seq="1",
+                text="stale draft",
+                done=False,
+            ),
+        ),
+    )
+    assert asyncio.run(write_live_drafts(event_bus, agent, snapshot))
+    try:
+        stream = reader.active_stream(db_conn, agent)
+        assert stream is not None
+        assert reader.turn_state(db_conn, agent, stream) == (None, "idle")
+
+        with gateway_test_client() as client:
+            resp = client.get(f"/api/agents/{agent}/timeline/v2")
+            assert resp.is_success, resp.text
+            body = resp.json()
+            assert (
+                body["active_turn_id"],
+                body["phase"],
+                body["fence"],
+                body["active_drafts"],
+            ) == (
+                None,
+                "idle",
+                [],
+                [],
+            )
+    finally:
+        _ = asyncio.run(clear_live_drafts(event_bus, agent))
+
+
+def test_running_agent_with_unclosed_turn_preserves_turn_fence_and_drafts(
+    db_conn: psycopg.Connection,
+    event_bus: EventBus,
+) -> None:
+    import asyncio
+
+    from base.agents.runtime_events import reader
+    from base.agents.runtime_events.live_drafts import (
+        RuntimeDraftSnapshot,
+        clear_live_drafts,
+        write_live_drafts,
+    )
+    from base.api_contracts.runtime_event import ActiveDraftBlock
+
+    agent, ctx, open_turn, fenced_block, draft_block = _seed_unclosed_turn_stream(
+        db_conn, status="running"
+    )
+    snapshot = RuntimeDraftSnapshot(
+        epoch=0,
+        context_id=str(ctx),
+        turn_id=str(open_turn),
+        blocks=(
+            ActiveDraftBlock(
+                turn_id=str(open_turn),
+                block_id=str(draft_block),
+                kind="reply",
+                delta_seq="1",
+                text="live draft",
+                done=False,
+            ),
+        ),
+    )
+    assert asyncio.run(write_live_drafts(event_bus, agent, snapshot))
+    try:
+        stream = reader.active_stream(db_conn, agent)
+        assert stream is not None
+        assert reader.turn_state(db_conn, agent, stream) == (open_turn, "active_foreground")
+
+        with gateway_test_client() as client:
+            resp = client.get(f"/api/agents/{agent}/timeline/v2")
+            assert resp.is_success, resp.text
+            body = resp.json()
+            assert (body["active_turn_id"], body["phase"], body["fence"]) == (
+                str(open_turn),
+                "active_foreground",
+                [str(fenced_block)],
+            )
+            assert [b["block_id"] for b in body["active_drafts"]] == [str(draft_block)]
+    finally:
+        _ = asyncio.run(clear_live_drafts(event_bus, agent))
