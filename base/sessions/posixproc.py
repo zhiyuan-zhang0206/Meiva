@@ -403,7 +403,16 @@ def scan_process_group(
     process_control: ProcessControl = SYSTEM_PROCESS_CONTROL,
     processes: Iterable[psutil.Process] | None = None,
 ) -> GroupScan:
-    live = 0
+    members, unreadable = _live_group_members(pgid, process_control, processes)
+    return GroupScan(live=len(members), unreadable=unreadable)
+
+
+def _live_group_members(
+    pgid: int,
+    process_control: ProcessControl,
+    processes: Iterable[psutil.Process] | None,
+) -> tuple[list[psutil.Process], int]:
+    members: list[psutil.Process] = []
     unreadable = 0
     candidates = psutil.process_iter() if processes is None else processes
     for process in candidates:
@@ -411,12 +420,12 @@ def scan_process_group(
             if process_control.getpgid(process.pid) != pgid:
                 continue
             if process.status() != psutil.STATUS_ZOMBIE:
-                live += 1
+                members.append(process)
         except (psutil.NoSuchProcess, ProcessLookupError):
             continue
         except (psutil.Error, OSError):
             unreadable += 1
-    return GroupScan(live=live, unreadable=unreadable)
+    return members, unreadable
 
 
 # meiva:note
@@ -441,6 +450,16 @@ def process_group_has_live_members(
     except OSError:  # noqa: S110 - macOS EPERM for a zombie-only group falls through to the member scan.
         pass
     return scan_process_group(pgid, process_control=process_control, processes=processes).live > 0
+
+
+def wait_for_process_group_exit(
+    pgid: int, *, timeout: float, process_control: ProcessControl = SYSTEM_PROCESS_CONTROL
+) -> bool:
+    if not process_group_has_live_members(pgid, process_control=process_control):
+        return True
+    members, _ = _live_group_members(pgid, process_control, None)
+    _ = psutil.wait_procs(members, timeout=timeout)
+    return not process_group_has_live_members(pgid, process_control=process_control)
 
 
 def terminate_tree(
