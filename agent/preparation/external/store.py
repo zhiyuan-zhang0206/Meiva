@@ -44,8 +44,18 @@ class Store:
         self.postgres = postgres
         self.local = local / str(agent_id) / str(epoch)
 
-    def _path(self, key: str) -> Path:
-        return self.local / (sha256(key.encode()).hexdigest() + ".json")
+    def _path(self, key: str, *, epoch: int | None = None) -> Path:
+        root = self.local if epoch is None else self.local.parent / str(epoch)
+        return root / (sha256(key.encode()).hexdigest() + ".json")
+
+    def _read_local[T](
+        self, key: str, codec: TypeAdapter[T], *, epoch: int | None = None
+    ) -> T | None:
+        try:
+            content = self._path(key, epoch=epoch).read_bytes()
+        except FileNotFoundError:
+            return None
+        return codec.validate_json(content)
 
     async def _read[T](self, key: str, codec: TypeAdapter[T]) -> T | None:
         if self.postgres:
@@ -59,11 +69,7 @@ class Store:
             row = await cur.fetchone()
             if row is not None:
                 return codec.validate_python(row[0])
-        try:
-            content = self._path(key).read_bytes()
-        except FileNotFoundError:
-            return None
-        return codec.validate_json(content)
+        return self._read_local(key, codec)
 
     async def _write[T](self, key: str, value: T, codec: TypeAdapter[T]) -> None:
         if self.postgres:
@@ -142,31 +148,70 @@ class Store:
             for row, payload, claimed_at in rows.validate_python(await cur.fetchall())
         )
 
-    async def previous_state(self) -> tuple[int, State | None] | None:
+    async def _prior_epoch_states(self) -> tuple[tuple[int, bool, State | None], ...]:
         if self.conn is None or not self.epoch:
-            return None
+            return ()
+        if self.postgres:
+            cur = await self.conn.execute(
+                "SELECT previous.seq, "
+                "previous.harness = current.harness "
+                "AND current.session_id IS NOT NULL "
+                "AND previous.session_id IS NOT DISTINCT FROM current.session_id, "
+                "prep.document "
+                "FROM agent_harness_epochs current "
+                "JOIN agent_harness_epochs previous "
+                "ON current.agent_id = previous.agent_id "
+                "LEFT JOIN runtime_external_preparation prep "
+                "ON prep.agent_id = previous.agent_id "
+                "AND prep.epoch = previous.seq "
+                "AND prep.record_key = 'state' "
+                "WHERE current.agent_id=%s AND current.seq=%s AND previous.seq < current.seq "
+                "ORDER BY previous.seq DESC",
+                (self.agent_id, self.epoch),
+            )
+            pg_rows = TypeAdapter(
+                tuple[tuple[int, bool, dict[str, object] | None], ...]
+            ).validate_python(await cur.fetchall())
+            return tuple(
+                (
+                    epoch,
+                    same_session,
+                    _STATE.validate_python(document)
+                    if document is not None
+                    else self._read_local("state", _STATE, epoch=epoch),
+                )
+                for epoch, same_session, document in pg_rows
+            )
         cur = await self.conn.execute(
-            "SELECT previous.seq, previous.session_id IS NOT DISTINCT FROM current.session_id "
-            "FROM agent_harness_epochs current JOIN agent_harness_epochs previous "
-            "ON current.agent_id = previous.agent_id AND current.harness = previous.harness "
+            "SELECT previous.seq, "
+            "previous.harness = current.harness "
+            "AND current.session_id IS NOT NULL "
+            "AND previous.session_id IS NOT DISTINCT FROM current.session_id "
+            "FROM agent_harness_epochs current "
+            "JOIN agent_harness_epochs previous "
+            "ON current.agent_id = previous.agent_id "
             "WHERE current.agent_id=%s AND current.seq=%s AND previous.seq < current.seq "
-            "ORDER BY previous.seq DESC LIMIT 1",
+            "ORDER BY previous.seq DESC",
             (self.agent_id, self.epoch),
         )
-        row = await cur.fetchone()
-        if row is None:
-            return None
-        epoch, same_session = TypeAdapter(tuple[int, bool]).validate_python(row)
-        if not same_session:
-            return epoch, None
-        prior = Store(
-            self.conn,
-            agent_id=self.agent_id,
-            epoch=epoch,
-            postgres=self.postgres,
-            local=self.local.parent.parent,
+        epoch_rows = TypeAdapter(tuple[tuple[int, bool], ...]).validate_python(await cur.fetchall())
+        return tuple(
+            (epoch, same_session, self._read_local("state", _STATE, epoch=epoch))
+            for epoch, same_session in epoch_rows
         )
-        return epoch, await prior.state()
+
+    async def previous_state(self) -> tuple[int, State] | None:
+        latest_activated: int | None = None
+        for epoch, same_session, state in await self._prior_epoch_states():
+            if state is None or state.activation is None:
+                continue
+            if same_session:
+                return epoch, state
+            if latest_activated is None:
+                latest_activated = epoch
+        if latest_activated is not None:
+            return latest_activated, State()
+        return None
 
     async def attempt(self, attempt_id: str) -> Attempt | None:
         return await self._read("attempt:" + attempt_id, _ATTEMPT)
