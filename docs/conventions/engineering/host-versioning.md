@@ -55,7 +55,7 @@ it". The two never mix, and neither replaces the other; see the
 - **Release verification.** Dispatch `release-gate.yml` on `main` with `verify_only=true` to run
   the full release suite early with read-only permissions. The release gate can reuse a successful first
   attempt started in the preceding 24 hours when GitHub identifies it as this repository's
-  `main` verify-only dispatch of the reviewed workflow. The source and target must be on
+  `main` verify-only run of the reviewed workflow: a manual `verify_only` dispatch, or the run every push to `main` starts on its own (`Verify release tree <sha>`, read-only, one at a time with at most one queued). A release that starts while that push run is still going waits for it, at most 15 minutes, before deciding to run the matrix itself. The source and target must be on
   `main` and have the same Git tree. This binds their locks, test scope, local actions and
   pinned runner image to the evidence. A miss runs the same full suite in the release gate.
   The certificate still names the target commit and the issuing gate run, whose summary

@@ -16,7 +16,7 @@ from typing import Literal
 import pytest
 
 from base.clock.tests.manual_timers import ManualTimers
-from schedules.jobs.watch.api_read import read_api
+from schedules.jobs.watch.api_read import read_api, read_previous_failed_jobs
 
 _PATH = "repos/o/r/actions/runs/42/jobs?per_page=100"
 
@@ -139,3 +139,23 @@ def test_a_status_digit_run_inside_an_id_is_not_a_status() -> None:
         read_api(_PATH, run_process=gh, timers=timers)
 
     assert "after 1 attempt(s)" in str(caught.value)
+
+
+def test_previous_failed_jobs_lists_the_exact_attempt_and_ignores_green_jobs() -> None:
+    calls: list[str] = []
+
+    def read(path: str) -> str:
+        calls.append(path)
+        return '{"jobs":[{"name":"backend","conclusion":"success"},{"name":"e2e","conclusion":"failure"}]}'
+
+    assert read_previous_failed_jobs("o/r", 42, 2, read) == ("e2e",)
+    assert calls == ["repos/o/r/actions/runs/42/attempts/1/jobs?per_page=100"]
+
+
+def test_unreadable_previous_jobs_are_unknown() -> None:
+    gh = _Gh(_answer("404 Not Found"))
+
+    def read(path: str) -> str:
+        return read_api(path, run_process=gh, timers=ManualTimers())
+
+    assert read_previous_failed_jobs("o/r", 42, 2, read) is None

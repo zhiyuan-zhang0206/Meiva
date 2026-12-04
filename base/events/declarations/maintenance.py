@@ -126,7 +126,7 @@ class AgentWatchRound(TypedDict):
 # rounds looks exactly like a schedule with nothing to report, so a missing round has to be visible
 # as a missing metric sample rather than as silence: `rounds` is always 1, the field
 # `METRIC_DISPOSITION` maps to the counter `meiva_main_red_watch_round_rounds_total`, and the Grafana
-# rule `meiva-ops-main-red-watch-silent` fires when that counter has no sample for an hour.
+# rule `meiva-ops-main-red-watch-silent` fires when that counter has no sample for ten minutes.
 # meiva:link base/events/docs/maintenance-payloads.md
 class TrunkRedWatchRound(TypedDict):
     rounds: int
