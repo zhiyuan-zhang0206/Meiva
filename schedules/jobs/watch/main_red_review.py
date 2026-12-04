@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from schedules.plans.watch.junit_cases import CaseObservation, CaseOutcome
 from schedules.plans.watch.main_red import (
@@ -101,6 +101,7 @@ def review_run(
         entries[name] = updated
 
 
+SUSPECT_WINDOW = timedelta(hours=72)
 _SUSPECT_LIMIT = 10
 _SUSPECT_NOTE_LIMIT = 3
 

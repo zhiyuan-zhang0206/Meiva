@@ -73,6 +73,14 @@ glances, looks without a message, time in quiet hours), set against their quotas
 previous seven days, to the agents listed in `MEIVA_ATTENTION_REPORT_AGENTS`. It ships enabled
 and requires both an explicit `MEIVA_TIMEZONE` and at least one recipient; see [`base/agents/inbox/attention`](../base/agents/inbox/attention/README.md).
 
+The watch's ledger records the moment it started (`started_at`, set the first round a ledger exists, so
+also the first round after an upgrade from a ledger without it). A run created before that moment is
+recorded as read and never judged, whenever its stream is first read; a run created after it is judged
+as usual. No old red opens a card and no old green closes one (2026-12-05: fifteen cards, the oldest
+from 2026-08-31). At the start of every round a suspect without a card that is older than
+`MEIVA_MAIN_RED_WATCH_SUSPECT_WINDOW_HOURS` (72) is dropped with a round note, before any run is
+judged, so a new run's JUnit cannot review it into a card.
+
 `main-red-watch` answers whether `main` is green, now that nothing queues a
 merged tree. `ci.yml` runs on `pull_request`
 plus a nightly full run, so a merge starts no CI test; the `release-gate` verification that

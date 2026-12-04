@@ -5,12 +5,16 @@ from __future__ import annotations
 import json
 import subprocess
 from datetime import UTC, datetime, timedelta
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from schedules.jobs.watch.main_red_issues import GithubIssueTracker
-from schedules.jobs.watch.main_red_watch import STATE_FILE, load_state, watch_once
+from schedules.jobs.watch.main_red_watch import STATE_FILE, load_state, save_state
+from schedules.jobs.watch.main_red_watch import watch_once as _watch_once
+
 from schedules.plans.watch.main_red import (
     FAILURE_TEST,
     Card,
@@ -27,6 +31,22 @@ from schedules.plans.watch.main_red_issues import (
     parse_open_issues,
     plan_open_issue,
 )
+
+
+def _primed[**P](run: Callable[P, str]) -> Callable[P, str]:
+    def call(*args: P.args, **kwargs: P.kwargs) -> str:
+        state_path = kwargs["state_path"]
+        assert isinstance(state_path, Path)
+        state = load_state(state_path)
+        if state.started_at is None:
+            save_state(state_path, replace(state, started_at="1970-01-01T00:00:00+00:00"))
+        return run(*args, **kwargs)
+
+    return call
+
+
+watch_once = _primed(_watch_once)
+
 
 _REPO = "zhiyuan-zhang0206/Meiva"
 
