@@ -370,7 +370,7 @@ async def test_i1_and_i2_native_live_snapshot_and_persisted_equal(
 
 
 _RECORDINGS = Path(__file__).resolve().parents[6] / "tests/fixtures/runtime_timeline/recorded"
-_RECORDED_HARNESSES = ("antigravity", "claude_code")
+_RECORDED_HARNESSES = ("antigravity", "claude_code", "codex")
 _BRIDGE_TYPES = {
     event.__name__: TypeAdapter(event)
     for event in (

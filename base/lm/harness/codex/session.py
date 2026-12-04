@@ -604,7 +604,8 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         if step.text is not None:
             record = self._turn_record(local).with_text(step.text, final=step.final)
             self._records[local] = record
-            self._emit(AssistantText(turn_id=local, text=step.text))
+            block = as_text(as_object(params.get("item")).get("id")) or None
+            self._emit(AssistantText(local, step.text, block=block))
         for event in item_event(params, phase=step.phase, turn_id=local):
             self._emit(event)
 
