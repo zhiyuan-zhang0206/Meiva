@@ -104,8 +104,8 @@ pulled, a disk that filled — are recognised by their own markers and counted,
 never becoming a card. Each round
 emits `main_red_watch_round`, whose `rounds` field is mapped to the Prometheus
 counter `meiva_main_red_watch_round_rounds_total`; the Grafana rule
-`meiva-ops-main-red-watch-silent` fires when that counter has no sample for an
-hour (two missed slots), so a watch that stopped reporting reaches the alert
+`meiva-ops-main-red-watch-silent` fires when that counter has no sample for ten
+minutes (two missed slots), so a watch that stopped reporting reaches the alert
 inbox rather than silence. The suspect table on the Grafana dashboard reads the
 same event from Loki. A stream the
 watch has only just started reading gets one threshold of grace before its
