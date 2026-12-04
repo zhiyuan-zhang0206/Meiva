@@ -145,7 +145,10 @@ WITH objects AS (
 SELECT encode(sha256(convert_to(
     string_agg(relname || ':' || part || ':' || value, E'\n' ORDER BY relname, part, value COLLATE "C"),
     'UTF8'
-)), 'hex') = 'fdde388202b3b2f28ca5e61f7b8f2a7f113e6d098f5d1da7d8908133256e4e60'
+)), 'hex') IN (
+    'fdde388202b3b2f28ca5e61f7b8f2a7f113e6d098f5d1da7d8908133256e4e60',
+    'd5469b7265f94ed9fafee663b8b961bd1b11638d7c324c5def4c199638b85acc'
+)
 FROM definition
 """
 _RUNTIME_PUBLICATION_CONTRACT: LiteralString = """

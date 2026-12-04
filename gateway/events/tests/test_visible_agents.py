@@ -207,6 +207,7 @@ async def test_timeline_feed_dynamic_remove_prunes_queued_frame_and_blocks_draft
         delta_seq="1",
         op="append",
         text="hello",
+        started_at="2026-12-04T05:00:00.000Z",
     )
     async with reader.running(), feed.running():
         while feed.frames.empty():
@@ -245,6 +246,7 @@ async def test_timeline_feed_ignores_in_flight_probe_result_for_removed_agent() 
         delta_seq="1",
         op="append",
         text="should drop",
+        started_at="2026-12-04T05:00:00.000Z",
     )
     async with reader.running(), feed.running():
         await asyncio.wait_for(started.wait(), timeout=1.0)

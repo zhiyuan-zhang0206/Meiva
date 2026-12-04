@@ -7,6 +7,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequen
 from contextlib import asynccontextmanager
 from copy import copy
 from dataclasses import dataclass
+from datetime import datetime
 from typing import LiteralString, Protocol, TypeGuard
 from uuid import UUID
 
@@ -29,6 +30,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.runtime.native.seal import (
     NATIVE_TIMELINE_TURN,
+    NATIVE_TIMELINE_TURN_STARTED_AT,
     final_checkpoint_writes,
     native_checkpoint_seal,
     save_with_native_seal,
@@ -364,6 +366,7 @@ class StageTimeline(Protocol):
         load_messages: Callable[[], Awaitable[list[BaseMessage]]],
         *,
         final: bool,
+        turn_started_at: datetime | None = None,
     ) -> int | None: ...
 
 
@@ -637,6 +640,10 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
                     conn, lease, config, checkpoint, metadata, new_versions, seal
                 )
             )
+            raw_turn_started_at = configurable.get(NATIVE_TIMELINE_TURN_STARTED_AT)
+            turn_started_at = (
+                raw_turn_started_at if isinstance(raw_turn_started_at, datetime) else None
+            )
             head = await self._save_timeline(
                 conn,
                 saved_config,
@@ -644,6 +651,7 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
                 incarnation,
                 configurable.get(NATIVE_TIMELINE_TURN),
                 final=seal is not None and seal.final,
+                turn_started_at=turn_started_at,
             )
         if head is not None and self._publish_timeline is not None and incarnation is not None:
             await self._publish_timeline(incarnation.agent_id, head)
@@ -658,6 +666,7 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
         turn: object,
         *,
         final: bool,
+        turn_started_at: datetime | None = None,
     ) -> int | None:
         if self._stage_timeline is None or incarnation is None or not isinstance(turn, int):
             return None
@@ -672,7 +681,15 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
                 object_mapping(checkpoint.checkpoint["channel_values"]).get("messages", [])
             )
 
-        return await self._stage_timeline(conn, incarnation, checkpoint_id, turn, load, final=final)
+        return await self._stage_timeline(
+            conn,
+            incarnation,
+            checkpoint_id,
+            turn,
+            load,
+            final=final,
+            turn_started_at=turn_started_at,
+        )
 
     async def aput_writes(
         self,

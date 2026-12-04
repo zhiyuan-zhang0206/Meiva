@@ -46,6 +46,7 @@ HOOKS = (
     "events-registry-fresh",
     "config-lite-table-fresh",
     "lint-pyright-test-environments",
+    "lint-runtime-timeline-fixtures",
     "check-doc-references",
 )
 

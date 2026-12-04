@@ -236,6 +236,8 @@ export interface TimelineDraftEvent extends BaseEvent {
   readonly delta_seq: string;
   readonly op: "append" | "clear" | "replace";
   readonly text: string;
+  readonly started_at: string;
+  readonly ended_at: string | null;
   readonly done?: boolean | null;
   readonly source?: string | null;
   readonly inbound_id?: number | null;

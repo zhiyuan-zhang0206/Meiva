@@ -40,7 +40,6 @@ from base.config.agent_pins import resolve_agent_config_pins
 from base.db import Database
 from base.events.live.announce import publish_agent_updated
 from base.events.live.bus import EventBus
-from base.events.live.publisher import AgentEventPublisher
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.harness import HarnessBridge, UnsolicitedOutput, format_fatal_reason
@@ -105,7 +104,7 @@ from services.agent_runner.agent_host.settlement import (
     crash_halt_reason,
     wait_shielded_task,
 )
-from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts, NativeDrafts
+from services.agent_runner.agent_host.timeline.turn_wiring import build_turn_live_wiring
 from services.agent_runner.agent_host.timeline.usage import stage_external_usage
 
 
@@ -616,16 +615,6 @@ class AgentHost:
             self._sessions, self._bus, self._machine, self._runtimes, force_clear=force_clear
         )
 
-    async def _timeline_drafts(
-        self, incarnation: RuntimeIncarnation, resources: HostedTurnResources | None
-    ) -> NativeDrafts | None:
-        lease = incarnation.write_lease
-        if resources is None or lease is None or lease.harness != "meiva":
-            return None
-        async with self._control_pool.connection() as conn:
-            scope = await active_scope(conn, incarnation.agent_id, self._policy.user_delivery_mode)
-        return NativeDrafts(scope, lease, resources) if scope is not None else None
-
     async def _drive_turns(
         self,
         agent_id: int,
@@ -641,25 +630,15 @@ class AgentHost:
                 and await usage_schema(conn)
                 and await active_scope(conn, agent_id, self._policy.user_delivery_mode) is not None
             )
-        event_publisher = AgentEventPublisher(
-            self._bus.async_redis(),
-            self._bus.channel,
-            agent_id=agent_id,
-            auth_retry=self._bus.auth_retry,
-            live_companion=await self._timeline_drafts(incarnation, resources),
-        )
-        external_drafts = (
-            ExternalDrafts(
-                self._control_pool,
-                incarnation,
-                self._policy.user_delivery_mode,
-                event_publisher.emit,
-                self._publish_timeline_head,
-                bus=self._bus,
-                clock=self._policy.clock_factory(),
-            )
-            if runtime.harness is not Harness.MEIVA
-            else None
+        live = await build_turn_live_wiring(
+            control_pool=self._control_pool,
+            incarnation=incarnation,
+            resources=resources,
+            harness=runtime.harness,
+            delivery_mode=self._policy.user_delivery_mode,
+            bus=self._bus,
+            clock=self._policy.clock_factory(),
+            publish_timeline_head=self._publish_timeline_head,
         )
         ctx = MeivaContext(
             machine=self._machine_identity,
@@ -672,8 +651,10 @@ class AgentHost:
             if runtime.harness is not Harness.MEIVA
             else None,
             provider_keys=self._policy.provider_keys,
-            event_publisher=event_publisher,
-            observe_external_timeline=external_drafts.observe if external_drafts else None,
+            event_publisher=live.publisher,
+            observe_external_timeline=(
+                live.external_drafts.observe if live.external_drafts else None
+            ),
             db=self._db,
             clock_factory=self._policy.clock_factory,
             meiva_home=self._home,
@@ -703,28 +684,35 @@ class AgentHost:
         if runtime.harness is Harness.MEIVA:
 
             async def invoke_native(aid: int, context: MeivaContext) -> TurnOutcome:
-                res, retained = await self._run_native(aid, context, runtime.last_reconstruction)
-                runtime.last_reconstruction = retained
-                return res
+                try:
+                    res, retained = await self._run_native(
+                        aid, context, runtime.last_reconstruction
+                    )
+                    runtime.last_reconstruction = retained
+                    return res
+                finally:
+                    live.close_open_blocks()
 
             outcome = await drive_context(agent_id, ctx, invoke_native)
         else:
             from services.agent_runner.agent_host.lifecycle.external_driver import drive_external
 
-            outcome = await drive_context(
-                agent_id,
-                ctx,
-                partial(
-                    drive_external,
-                    control_pool=self._control_pool,
-                    drop_agent=self.drop_agent,
-                    wake_resumed=self._wake_resumed,
-                    join_session=self._sessions.join,
-                ),
-            )
+            async def invoke_external(aid: int, context: MeivaContext) -> TurnOutcome:
+                try:
+                    return await drive_external(
+                        aid,
+                        context,
+                        control_pool=self._control_pool,
+                        drop_agent=self.drop_agent,
+                        wake_resumed=self._wake_resumed,
+                        join_session=self._sessions.join,
+                    )
+                finally:
+                    live.close_open_blocks()
+
+            outcome = await drive_context(agent_id, ctx, invoke_external)
         await self._record_recovery.recover(incarnation)
-        if external_drafts is not None:
-            await external_drafts.finish(force=True)
+        await live.finish()
         return outcome
 
     async def _get_native_factory(self) -> NativeSessionFactory:

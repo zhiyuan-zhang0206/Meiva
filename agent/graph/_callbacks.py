@@ -44,7 +44,8 @@ Redis. `process_chunk` / `finish` are therefore synchronous.
 """
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from typing import TypeGuard
 
 from langchain_core.messages import AIMessageChunk
@@ -107,6 +108,7 @@ class RedisStreamHandler:
         explicit_visibility: bool = False,
         delivery_mode: str | None = None,
         source_message_id: str | None = None,
+        now_utc: Callable[[], datetime] | None = None,
     ) -> None:
         self._publisher = event_publisher
         self._agent_id = agent_id
@@ -116,6 +118,9 @@ class RedisStreamHandler:
         self._explicit_visibility = explicit_visibility
         self.delivery_mode = UserDeliveryMode(delivery_mode) if delivery_mode is not None else None
         self.source_message_id = source_message_id
+        self._now_utc: Callable[[], datetime] | None = now_utc
+        self._active_block_idx: int | None = None
+        self._block_ended_at: dict[int, datetime] = {}
         # *_started flags: per content_block_index, only emit *Start on the first
         # real delta, avoiding empty blocks (signature_delta only / boundary
         # chunks etc.) creating empty chat/reasoning items.
@@ -277,6 +282,9 @@ class RedisStreamHandler:
         for block_idx in list(self._args_bufs.keys()):
             self._publish_code_increment(block_idx, now)
         self._coalescer.flush()
+        if self._active_block_idx is not None and self._now_utc is not None:
+            self._block_ended_at[self._active_block_idx] = self._now_utc()
+            self._active_block_idx = None
         self._publisher.emit(LLMDone(agent_id=self._agent_id).model_dump_json())
 
     def reset(self) -> None:
@@ -303,6 +311,8 @@ class RedisStreamHandler:
         self._code_published.clear()
         self._code_first_ts.clear()
         self._code_last_ts.clear()
+        self._active_block_idx = None
+        self._block_ended_at.clear()
         self._coalescer.flush()
 
     def flush_deltas(self) -> None:
@@ -378,7 +388,21 @@ class RedisStreamHandler:
                 if isinstance(thinking, str) and thinking:
                     self._publish_reasoning_delta(block_idx, thinking, now)
 
+    def _touch_block(self, block_idx: int) -> None:
+        if (
+            self._active_block_idx is not None
+            and self._active_block_idx != block_idx
+            and self._now_utc is not None
+        ):
+            self._block_ended_at[self._active_block_idx] = self._now_utc()
+        self._active_block_idx = block_idx
+
+    @property
+    def block_ended_at(self) -> dict[int, datetime]:
+        return dict(self._block_ended_at)
+
     def _publish_chat_delta(self, block_idx: int, frag: str) -> None:
+        self._touch_block(block_idx)
         item_id = self._block_id(block_idx)
         if block_idx not in self._chat_started:
             self._publisher.emit(
@@ -443,6 +467,7 @@ class RedisStreamHandler:
         return self._total_reasoning_chars
 
     def _publish_reasoning_delta(self, block_idx: int, frag: str, now: float) -> None:
+        self._touch_block(block_idx)
         if block_idx not in self._reasoning_first_ts:
             self._reasoning_first_ts[block_idx] = now
         self._reasoning_last_ts[block_idx] = now
@@ -479,6 +504,7 @@ class RedisStreamHandler:
         delta = code_so_far[published:]
         if not delta:
             return
+        self._touch_block(block_idx)
         if block_idx not in self._code_first_ts:
             self._code_first_ts[block_idx] = now
         self._code_last_ts[block_idx] = now

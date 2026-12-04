@@ -1,4 +1,4 @@
-exports = ["contracts.py", "external.py", "native.py"]
+exports = ["contracts.py", "external.py", "native.py", "time_derivation.py"]
 
 [uses]
 "external.py" = ["contracts.py", "external_verify.py"]

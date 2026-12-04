@@ -31,8 +31,8 @@ def test_active_timeline_scans_hidden_events_and_resets_outside_floor(
 ) -> None:
     agent = seed_agent(db_conn)
     context = uuid4()
-    hidden_key = key_bytes(source_key(agent, "source", "hidden", "phase"))
-    visible_key = key_bytes(source_key(agent, "source", "visible", "phase"))
+    hidden_key = key_bytes(source_key(agent, "source", "hidden", "gap"))
+    visible_key = key_bytes(source_key(agent, "source", "visible", "gap"))
     head = 2**53 + 1
     with db_conn.transaction():
         db_conn.execute(
@@ -48,19 +48,24 @@ def test_active_timeline_scans_hidden_events_and_resets_outside_floor(
         for seq, key, visible in ((head - 1, hidden_key, False), (head, visible_key, True)):
             db_conn.execute(
                 "INSERT INTO agent_runtime_events(agent_id,seq,epoch,context_id,kind,source_key,"
-                "semantic_digest,provenance,visible,quote_eligible,fact_code) "
-                "VALUES (%s,%s,0,%s,'phase_changed',%s,%s,'host',%s,false,2)",
+                "semantic_digest,provenance,visible,quote_eligible,fact_code,started_at,ended_at) "
+                "VALUES (%s,%s,0,%s,'history_gap',%s,%s,'host',%s,false,1,"
+                "'2026-12-04T05:00:00.000Z','2026-12-04T05:00:00.000Z')",
                 (agent, seq, context, key, bytes(32), visible),
             )
     path = f"/api/agents/{agent}/timeline/v2"
     with gateway_test_client() as client:
         reset = client.get(path + "?after_seq=0").json()
         assert reset["reset_window"] and reset["retention_floor"] == str(head - 2)
+        assert "phase" not in reset and "server_now" in reset
+        assert reset["active_turn_started_at"] is None
         hidden = client.get(path + f"?after_seq={head - 2}&limit=1").json()
         assert hidden["items"] == [] and hidden["scanned_through"] == str(head - 1)
         visible = client.get(path + f"?after_seq={head - 1}").json()
         assert visible["head_seq"] == str(head)
-        assert visible["items"][0]["body"] == {"type": "phase_changed", "phase": "idle"}
+        assert visible["items"][0]["body"] == {"type": "history_gap", "reason": "expired"}
+        assert visible["items"][0]["started_at"] == "2026-12-04T05:00:00.000Z"
+        assert visible["items"][0]["ended_at"] == "2026-12-04T05:00:00.000Z"
 
 
 def test_old_schema_without_the_index_keeps_the_legacy_route(db_conn: psycopg.Connection) -> None:
@@ -291,8 +296,10 @@ def test_cross_compaction_pagination_walks_older_contexts_and_deduplicates_stand
         key = key_bytes(source_key(agent, "cross-compact", f"ev-{seq}", kind))
         db_conn.execute(
             "INSERT INTO agent_runtime_events(agent_id,seq,epoch,context_id,kind,source_key,"
-            "semantic_digest,provenance,visible,quote_eligible,fact_code,member_from,member_to) "
-            "VALUES (%s,%s,0,%s,%s,%s,%s,'host',%s,false,%s,%s,%s)",
+            "semantic_digest,provenance,visible,quote_eligible,fact_code,member_from,member_to,"
+            "started_at,ended_at) "
+            "VALUES (%s,%s,0,%s,%s,%s,%s,'host',%s,false,%s,%s,%s,"
+            "'2026-12-04T05:00:00.000Z','2026-12-04T05:00:00.000Z')",
             (agent, seq, ctx, kind, key, bytes(32), visible, fact_code, member_from, member_to),
         )
 
@@ -316,7 +323,7 @@ def test_cross_compaction_pagination_walks_older_contexts_and_deduplicates_stand
         _insert_event(7, ctx2, "context_membership", visible=False, member_from=4, member_to=4)
         _insert_event(8, ctx2, "history_gap", fact_code=2)
         _insert_event(9, ctx3, "context_membership", visible=False, member_from=5, member_to=6)
-        _insert_event(10, ctx3, "phase_changed", fact_code=2)
+        _insert_event(10, ctx3, "fault", fact_code=0)
         _insert_event(11, ctx3, "history_gap", fact_code=0)
 
     path = f"/api/agents/{agent}/timeline/v2"
@@ -372,8 +379,9 @@ def test_runtime_timeline_v2_hydrates_active_drafts_and_respects_fence(
         )
         _ = db_conn.execute(
             "INSERT INTO agent_runtime_events(agent_id, seq, epoch, context_id, kind, source_key, "
-            "semantic_digest, turn_id, provenance, visible, quote_eligible) "
-            "VALUES (%s, 1, 0, %s, 'turn_opened', %s, %s, %s, 'host', false, false)",
+            "semantic_digest, turn_id, provenance, visible, quote_eligible, started_at, ended_at) "
+            "VALUES (%s, 1, 0, %s, 'turn_opened', %s, %s, %s, 'host', false, false, "
+            "'2026-12-04T05:00:00.000Z', '2026-12-04T05:00:00.000Z')",
             (agent, ctx, sha256(b"turn-open").digest(), sha256(b"turn-open").digest(), turn),
         )
 
@@ -389,6 +397,8 @@ def test_runtime_timeline_v2_hydrates_active_drafts_and_respects_fence(
                 delta_seq="1",
                 text="Mid-turn reload prompt",
                 done=True,
+                started_at="2026-12-04T05:00:00.000Z",
+                ended_at="2026-12-04T05:00:00.000Z",
                 source="user",
                 inbound_id=88,
             ),
@@ -399,6 +409,8 @@ def test_runtime_timeline_v2_hydrates_active_drafts_and_respects_fence(
                 delta_seq="1",
                 text="ls -la",
                 done=True,
+                started_at="2026-12-04T05:00:00.000Z",
+                ended_at="2026-12-04T05:00:01.000Z",
                 source="run_command",
             ),
             ActiveDraftBlock(
@@ -408,6 +420,7 @@ def test_runtime_timeline_v2_hydrates_active_drafts_and_respects_fence(
                 delta_seq="1",
                 text="running...",
                 done=False,
+                started_at="2026-12-04T05:00:01.000Z",
             ),
         ),
     )
@@ -419,7 +432,8 @@ def test_runtime_timeline_v2_hydrates_active_drafts_and_respects_fence(
             assert resp.is_success, resp.text
             body = resp.json()
             assert body["active_turn_id"] == str(turn)
-            assert body["phase"] == "active_foreground"
+            assert body["active_turn_started_at"] == "2026-12-04T05:00:00.000Z"
+            assert "phase" not in body
             assert [b["block_id"] for b in body["active_drafts"]] == [
                 "live_input_88",
                 str(fenced_block),
@@ -431,8 +445,10 @@ def test_runtime_timeline_v2_hydrates_active_drafts_and_respects_fence(
                 )
                 _ = db_conn.execute(
                     "INSERT INTO agent_runtime_events(agent_id, seq, epoch, context_id, kind, "
-                    "source_key, semantic_digest, turn_id, block_id, provenance, visible, quote_eligible) "
-                    "VALUES (%s, 2, 0, %s, 'tool_call', %s, %s, %s, %s, 'provider', true, false)",
+                    "source_key, semantic_digest, turn_id, block_id, provenance, visible, quote_eligible, "
+                    "started_at, ended_at) "
+                    "VALUES (%s, 2, 0, %s, 'tool_call', %s, %s, %s, %s, 'provider', true, false, "
+                    "'2026-12-04T05:00:00.000Z', '2026-12-04T05:00:01.000Z')",
                     (
                         agent,
                         ctx,
@@ -495,31 +511,29 @@ def _seed_unclosed_turn_stream(
         )
         _ = db_conn.execute(
             "INSERT INTO agent_runtime_streams(agent_id, epoch, context_id, last_seq, active) "
-            "VALUES (%s, 0, %s, 4, true)",
+            "VALUES (%s, 0, %s, 3, true)",
             (agent, ctx),
         )
         _ = db_conn.execute(
             "INSERT INTO agent_runtime_events(agent_id, seq, epoch, context_id, kind, source_key, "
-            "semantic_digest, turn_id, provenance, visible, quote_eligible) "
-            "VALUES (%s, 1, 0, %s, 'turn_opened', %s, %s, %s, 'host', false, false)",
+            "semantic_digest, turn_id, provenance, visible, quote_eligible, started_at, ended_at) "
+            "VALUES (%s, 1, 0, %s, 'turn_opened', %s, %s, %s, 'host', false, false, "
+            "'2026-12-04T05:00:00.000Z', '2026-12-04T05:00:00.000Z')",
             (agent, ctx, sha256(b"idle-open").digest(), sha256(b"idle-open").digest(), open_turn),
         )
         _ = db_conn.execute(
             "INSERT INTO agent_runtime_events(agent_id, seq, epoch, context_id, kind, source_key, "
-            "semantic_digest, provenance, visible, quote_eligible, fact_code) "
-            "VALUES (%s, 2, 0, %s, 'phase_changed', %s, %s, 'host', false, false, 0)",
-            (agent, ctx, sha256(b"idle-phase").digest(), sha256(b"idle-phase").digest()),
-        )
-        _ = db_conn.execute(
-            "INSERT INTO agent_runtime_events(agent_id, seq, epoch, context_id, kind, source_key, "
-            "semantic_digest, turn_id, provenance, visible, quote_eligible) "
-            "VALUES (%s, 3, 0, %s, 'turn_ended', %s, %s, %s, 'host', false, false)",
+            "semantic_digest, turn_id, provenance, visible, quote_eligible, started_at, ended_at) "
+            "VALUES (%s, 2, 0, %s, 'turn_ended', %s, %s, %s, 'host', false, false, "
+            "'2026-12-04T05:00:00.500Z', '2026-12-04T05:00:00.500Z')",
             (agent, ctx, sha256(b"other-end").digest(), sha256(b"other-end").digest(), other_turn),
         )
         _ = db_conn.execute(
             "INSERT INTO agent_runtime_events(agent_id, seq, epoch, context_id, kind, source_key, "
-            "semantic_digest, turn_id, block_id, provenance, visible, quote_eligible) "
-            "VALUES (%s, 4, 0, %s, 'tool_call', %s, %s, %s, %s, 'provider', true, false)",
+            "semantic_digest, turn_id, block_id, provenance, visible, quote_eligible, "
+            "started_at, ended_at) "
+            "VALUES (%s, 3, 0, %s, 'tool_call', %s, %s, %s, %s, 'provider', true, false, "
+            "'2026-12-04T05:00:00.000Z', '2026-12-04T05:00:01.000Z')",
             (
                 agent,
                 ctx,
@@ -561,6 +575,7 @@ def test_idle_agent_with_unclosed_turn_reports_idle_without_active_drafts(
                 delta_seq="1",
                 text="stale draft",
                 done=False,
+                started_at="2026-12-04T05:00:01.000Z",
             ),
         ),
     )
@@ -568,20 +583,21 @@ def test_idle_agent_with_unclosed_turn_reports_idle_without_active_drafts(
     try:
         stream = reader.active_stream(db_conn, agent)
         assert stream is not None
-        assert reader.turn_state(db_conn, agent, stream) == (None, "idle")
+        assert reader.turn_state(db_conn, agent, stream) == (None, None)
 
         with gateway_test_client() as client:
             resp = client.get(f"/api/agents/{agent}/timeline/v2")
             assert resp.is_success, resp.text
             body = resp.json()
+            assert "phase" not in body
             assert (
                 body["active_turn_id"],
-                body["phase"],
+                body["active_turn_started_at"],
                 body["fence"],
                 body["active_drafts"],
             ) == (
                 None,
-                "idle",
+                None,
                 [],
                 [],
             )
@@ -594,6 +610,7 @@ def test_running_agent_with_unclosed_turn_preserves_turn_fence_and_drafts(
     event_bus: EventBus,
 ) -> None:
     import asyncio
+    from datetime import UTC, datetime
 
     from base.agents.runtime_events import reader
     from base.agents.runtime_events.live_drafts import (
@@ -618,6 +635,7 @@ def test_running_agent_with_unclosed_turn_preserves_turn_fence_and_drafts(
                 delta_seq="1",
                 text="live draft",
                 done=False,
+                started_at="2026-12-04T05:00:01.000Z",
             ),
         ),
     )
@@ -625,15 +643,23 @@ def test_running_agent_with_unclosed_turn_preserves_turn_fence_and_drafts(
     try:
         stream = reader.active_stream(db_conn, agent)
         assert stream is not None
-        assert reader.turn_state(db_conn, agent, stream) == (open_turn, "active_foreground")
+        assert reader.turn_state(db_conn, agent, stream) == (
+            open_turn,
+            datetime(2026, 12, 4, 5, 0, tzinfo=UTC),
+        )
 
         with gateway_test_client() as client:
             resp = client.get(f"/api/agents/{agent}/timeline/v2")
             assert resp.is_success, resp.text
             body = resp.json()
-            assert (body["active_turn_id"], body["phase"], body["fence"]) == (
+            assert "phase" not in body
+            assert (
+                body["active_turn_id"],
+                body["active_turn_started_at"],
+                body["fence"],
+            ) == (
                 str(open_turn),
-                "active_foreground",
+                "2026-12-04T05:00:00.000Z",
                 [str(fenced_block)],
             )
             assert [b["block_id"] for b in body["active_drafts"]] == [str(draft_block)]
