@@ -37,12 +37,11 @@ class OpenEpochRow:
     session_id: str | None
     source_start: int | None
     forked: bool
-    placement_revision: int
     has_binding: bool
 
 
 @dataclass(frozen=True, slots=True)
-class EndedBindingRow:
+class EndedLaunchRow:
     binding_id: UUID
     agent_id: int
     epoch: int
@@ -52,11 +51,7 @@ class EndedBindingRow:
     placement_revision: int
     process_generation: int
     clone_floor_ref: str | None
-    state: str
     source_end: int | None
-    locator: str | None
-    complete_position: int | None
-    handoff_end: int | None
 
     def spec(self) -> BindingSpec:
         return BindingSpec(
@@ -108,43 +103,32 @@ class UnboundEpochRow:
 
 
 @dataclass(frozen=True, slots=True)
-class EndedWakeRow:
+class EndedLaunchWakeRow:
     agent_id: int
-    epoch: int
 
 
-@dataclass(frozen=True, slots=True)
-class SkippedEndedEpochRow:
-    seq: int
-    harness: str
-    source_start: int
-    source_end: int
-
-
-class RetryBackoff:
+class UnboundBackoff:
     def __init__(self, timers: Timers | None = None) -> None:
         self._timers = timers
         self._lock = threading.Lock()
-        self._entries: dict[tuple[str, int, int], tuple[float, float]] = {}
+        self._entries: dict[tuple[int, int], tuple[float, float]] = {}
 
     def set_timers(self, timers: Timers) -> None:
         with self._lock:
             self._timers = timers
 
-    def is_backed_off(self, kind: str, agent_id: int, epoch: int) -> bool:
+    def is_backed_off(self, agent_id: int, epoch: int) -> bool:
         with self._lock:
             if self._timers is None:
                 return False
-            entry = self._entries.get((kind, agent_id, epoch))
-            if entry is None:
-                return False
-            return self._timers.monotonic() < entry[0]
+            entry = self._entries.get((agent_id, epoch))
+            return entry is not None and self._timers.monotonic() < entry[0]
 
-    def record(self, kind: str, agent_id: int, epoch: int) -> None:
+    def record(self, agent_id: int, epoch: int) -> None:
         with self._lock:
             if self._timers is None:
                 return
-            key = (kind, agent_id, epoch)
+            key = (agent_id, epoch)
             now = self._timers.monotonic()
             prev = self._entries.get(key)
             delay = _BACKOFF_INITIAL_S if prev is None else min(prev[1] * 2.0, _BACKOFF_MAX_S)
@@ -152,9 +136,9 @@ class RetryBackoff:
                 del self._entries[next(iter(self._entries))]
             self._entries[key] = (now + delay, delay)
 
-    def clear(self, kind: str, agent_id: int, epoch: int) -> None:
+    def clear(self, agent_id: int, epoch: int) -> None:
         with self._lock:
-            _ = self._entries.pop((kind, agent_id, epoch), None)
+            _ = self._entries.pop((agent_id, epoch), None)
 
 
 def matches_launch(record: SessionRecord, spec: BindingSpec) -> bool:
@@ -177,7 +161,7 @@ def build_launch_sources_safe(
     *,
     source_start: int | None,
     prior: PriorRange | None,
-    existing_session: bool,
+    session_new_in_epoch: bool,
 ) -> tuple[BindingSpec, tuple[SourceRegistration, ...]] | None:
     try:
         return build_launch_sources(
@@ -187,7 +171,7 @@ def build_launch_sources_safe(
             budget,
             source_start=source_start,
             prior=prior,
-            existing_session=existing_session,
+            session_new_in_epoch=session_new_in_epoch,
         )
     except (OSError, TypeError, ValueError, SourceUnprovenError, RecordReadBudgetError) as exc:
         logger.warning(
@@ -200,6 +184,25 @@ def build_launch_sources_safe(
         return None
 
 
+def _prior_end_position(spec: BindingSpec, record: SessionRecord, prior: PriorRange) -> int | None:
+    if prior.range_end is not None:
+        return prior.range_end
+    if prior.state == "active" and prior.epoch < spec.epoch and prior.epoch_ended:
+        return prior.effective_end
+    logger.warning(
+        "record binding registration blocked for agent {} epoch {} harness {} "
+        "session {}: prior binding {} (epoch {}, state={}) has no range_end",
+        spec.agent_id,
+        spec.epoch,
+        spec.harness,
+        record.session_id,
+        prior.binding_id,
+        prior.epoch,
+        prior.state,
+    )
+    return None
+
+
 def _resolve_start_offset(
     spec: BindingSpec,
     record: SessionRecord,
@@ -208,63 +211,61 @@ def _resolve_start_offset(
     *,
     source_start: int | None,
     prior: PriorRange | None,
-    existing_session: bool,
+    session_new_in_epoch: bool,
 ) -> tuple[int, int | None] | None:
     floor = local.fork_floor or 0
-    if prior is not None:
-        if prior.range_end is None:
+    if source_start is not None:
+        start_offset = max(floor, source_start)
+    elif session_new_in_epoch:
+        start_offset = floor
+    else:
+        eof_cut = pin_complete_end(local.record, budget)
+        start_offset = max(floor, eof_cut.position)
+        if start_offset > floor:
             logger.warning(
-                "record binding registration blocked for agent {} epoch {} harness {} "
-                "session {}: prior binding on same file has no range_end",
-                spec.agent_id,
-                spec.epoch,
-                spec.harness,
-                record.session_id,
-            )
-            return None
-        if source_start is not None and prior.range_end > max(floor, source_start):
-            logger.warning(
-                "record binding registration blocked for agent {} epoch {} harness {} "
-                "session {}: source_start={} precedes prior range_end={}",
-                spec.agent_id,
-                spec.epoch,
-                spec.harness,
-                record.session_id,
-                source_start,
-                prior.range_end,
-            )
-            return None
-        start_offset = max(floor, prior.range_end)
-        if source_start is not None and start_offset < source_start:
-            logger.warning(
-                "record binding for agent {} epoch {} harness {} session {} absorbs "
-                "gap [{}, {}) from prior range_end to epoch source_start",
+                "record binding for agent {} epoch {} harness {} session {} has unknown "
+                "source_start on existing session; starting at current EOF={} with "
+                "unprocessed byte range [{}, {})",
                 spec.agent_id,
                 spec.epoch,
                 spec.harness,
                 record.session_id,
                 start_offset,
-                source_start,
-            )
-        prior_end_offset = prior.range_end if prior.range_end < start_offset else None
-        return start_offset, prior_end_offset
-    if source_start is None and existing_session:
-        eof_cut = pin_complete_end(local.record, budget)
-        if eof_cut.position > floor:
-            logger.warning(
-                "record binding for agent {} epoch {} harness {} session {} has unknown "
-                "source_start; starting at current EOF={} so earlier bytes [{}, {}) are not imported",
-                spec.agent_id,
-                spec.epoch,
-                spec.harness,
-                record.session_id,
-                eof_cut.position,
                 floor,
-                eof_cut.position,
+                start_offset,
             )
-            return eof_cut.position, None
-        return floor, None
-    return max(floor, source_start or 0), None
+    if prior is None:
+        return start_offset, None
+    prior_end = _prior_end_position(spec, record, prior)
+    if prior_end is None:
+        return None
+    if start_offset < prior_end:
+        logger.warning(
+            "record binding registration blocked for agent {} epoch {} harness {} "
+            "session {}: start_offset={} precedes prior committed position={}",
+            spec.agent_id,
+            spec.epoch,
+            spec.harness,
+            record.session_id,
+            start_offset,
+            prior_end,
+        )
+        return None
+    if start_offset > prior_end:
+        logger.warning(
+            "record binding for agent {} epoch {} harness {} session {} leaves "
+            "unprocessed byte range [{}, {}) before source_start after prior binding {} epoch {}",
+            spec.agent_id,
+            spec.epoch,
+            spec.harness,
+            record.session_id,
+            prior_end,
+            start_offset,
+            prior.binding_id,
+            prior.epoch,
+        )
+        return start_offset, prior_end
+    return start_offset, None
 
 
 def build_launch_sources(
@@ -275,7 +276,7 @@ def build_launch_sources(
     *,
     source_start: int | None,
     prior: PriorRange | None,
-    existing_session: bool,
+    session_new_in_epoch: bool,
 ) -> tuple[BindingSpec, tuple[SourceRegistration, ...]] | None:
     if not local.record.is_file():
         return None
@@ -286,7 +287,7 @@ def build_launch_sources(
         budget,
         source_start=source_start,
         prior=prior,
-        existing_session=existing_session,
+        session_new_in_epoch=session_new_in_epoch,
     )
     if resolved is None:
         return None

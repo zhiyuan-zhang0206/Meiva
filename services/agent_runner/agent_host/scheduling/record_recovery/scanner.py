@@ -297,7 +297,7 @@ class RecordRecovery:
         timeline_input_keys = (
             _agy_timeline_inputs(source, batch)
             if source.source_kind == RECORD
-            and binding.state in ("active", "recovering")
+            and binding.state == "active"
             and binding.harness == "antigravity"
             else ()
         )

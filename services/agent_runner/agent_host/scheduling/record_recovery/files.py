@@ -282,14 +282,6 @@ def _complete_line_end_at_or_before(handle: BufferedReader, limit: int) -> int:
     return 0
 
 
-def pin_cut_at_or_before(path: Path, limit: int, budget: ReadBudget) -> SourceCut:
-    with file_snapshot(path) as (handle, stamp):
-        if not 0 <= limit <= stamp[2]:
-            raise SourceUnprovenError("the source does not cover the requested cut")
-        aligned = _complete_line_end_at_or_before(handle, limit)
-        return _verify_to(handle, ZERO_CUT, aligned, budget, None)
-
-
 def pin_complete_end(path: Path, budget: ReadBudget) -> SourceCut:
     with file_snapshot(path) as (handle, stamp):
         aligned = _complete_line_end_at_or_before(handle, stamp[2])

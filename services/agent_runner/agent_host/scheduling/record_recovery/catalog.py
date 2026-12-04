@@ -7,6 +7,7 @@ from uuid import UUID
 from psycopg import AsyncConnection, sql
 
 from agent.ownership.inbound import lock_inbound_owner
+from base.agents.messages.inbound import EXTERNAL_TIMELINE_PENDING
 from base.db.rows import aquery_all, aquery_one
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
@@ -28,11 +29,10 @@ RECOVERABLE_EPOCH_SCOPE = sql.SQL("""
     AND (
         (b.state='active' AND e.ended_at IS NULL)
         OR (
-            b.state='recovering' AND e.ended_at IS NOT NULL AND e.source_end IS NOT NULL
-            AND EXISTS (
+            b.state='recovering' AND e.ended_at IS NOT NULL AND EXISTS (
                 SELECT 1 FROM runtime_source_watermarks parent
                 WHERE parent.binding_id=b.binding_id AND parent.source_kind='record'
-                  AND parent.range_end IS NOT NULL AND parent.range_end<=e.source_end
+                  AND parent.range_end=e.source_end
             )
         )
     )
@@ -135,31 +135,8 @@ async def sources_for(conn: AsyncConnection, binding_ids: list[UUID]) -> list[So
     )
 
 
-def _check_record_extent(
-    main: SourceRegistration,
-    *,
-    source_start: int | None,
-    source_end: int | None,
-    ended: bool,
-    prior_range_end: int | None,
-) -> None:
-    min_start = source_start
-    if min_start is not None and prior_range_end is not None and prior_range_end < min_start:
-        min_start = prior_range_end
-    if min_start is not None and main.start.position < min_start:
-        raise StaleSourceError("record range does not match its epoch extent")
-    if ended and (source_end is None or main.range_end != source_end):
-        raise StaleSourceError("record range does not match its epoch extent")
-    if not ended and main.range_end is not None:
-        raise StaleSourceError("record range does not match its epoch extent")
-
-
 async def validate_epoch(
-    conn: AsyncConnection,
-    spec: BindingSpec,
-    main: SourceRegistration | None,
-    *,
-    prior_range_end: int | None = None,
+    conn: AsyncConnection, spec: BindingSpec, main: SourceRegistration | None
 ) -> bool:
     epoch = await (
         await conn.execute(
@@ -170,23 +147,44 @@ async def validate_epoch(
     ).fetchone()
     if epoch is None or epoch[0] != spec.harness or epoch[1] not in (None, spec.session_id):
         raise StaleSourceError("binding does not match its harness epoch")
-    ended = epoch[4] is not None
-    if main is not None:
-        _check_record_extent(
-            main,
-            source_start=epoch[2] if isinstance(epoch[2], int) else None,
-            source_end=epoch[3] if isinstance(epoch[3], int) else None,
-            ended=ended,
-            prior_range_end=prior_range_end,
-        )
-    return not ended
+    if main is not None and (
+        (epoch[2] is not None and main.start.position < epoch[2])
+        or (epoch[4] is not None and (epoch[3] is None or main.range_end != epoch[3]))
+        or (epoch[4] is None and main.range_end is not None)
+    ):
+        raise StaleSourceError("record range does not match its epoch extent")
+    return epoch[4] is None
 
 
 @dataclass(frozen=True)
 class PriorRange:
+    binding_id: UUID
+    epoch: int
+    state: str
     record_revision: str
     range_end: int | None
     end_anchor_digest: str | None
+    complete_position: int
+    handoff_end: int
+    anchor_digest: str
+    handoff_anchor_digest: str
+    epoch_ended: bool
+
+    @property
+    def effective_end(self) -> int:
+        if self.range_end is not None:
+            return self.range_end
+        return max(self.complete_position, self.handoff_end)
+
+    @property
+    def effective_end_anchor(self) -> str:
+        if self.range_end is not None and self.end_anchor_digest is not None:
+            return self.end_anchor_digest
+        return (
+            self.anchor_digest
+            if self.complete_position >= self.handoff_end
+            else self.handoff_anchor_digest
+        )
 
 
 async def prior_range(
@@ -203,12 +201,16 @@ async def prior_range(
             conn,
             PriorRange,
             """
-            SELECT s.record_revision,s.range_end,s.end_anchor_digest
-            FROM runtime_source_watermarks s JOIN runtime_record_bindings b USING (binding_id)
+            SELECT b.binding_id, b.epoch, b.state, s.record_revision, s.range_end,
+                   s.end_anchor_digest, s.complete_position, s.handoff_end,
+                   s.anchor_digest, s.handoff_anchor_digest,
+                   e.ended_at IS NOT NULL AS epoch_ended
+            FROM runtime_source_watermarks s
+            JOIN runtime_record_bindings b USING (binding_id)
+            JOIN agent_harness_epochs e ON (e.agent_id, e.seq) = (b.agent_id, b.epoch)
             WHERE s.source_kind='record' AND b.agent_id=%s AND b.machine=%s
-              AND b.state<>'compatibility_read_only'
               AND (s.source_identity=%s OR s.locator=%s)
-            ORDER BY s.range_end DESC NULLS FIRST LIMIT 1
+            ORDER BY s.range_end DESC NULLS FIRST, b.epoch DESC LIMIT 1
             """,
             (agent_id, machine, identity, locator),
         )
@@ -216,12 +218,16 @@ async def prior_range(
         conn,
         PriorRange,
         """
-        SELECT s.record_revision,s.range_end,s.end_anchor_digest
-        FROM runtime_source_watermarks s JOIN runtime_record_bindings b USING (binding_id)
+        SELECT b.binding_id, b.epoch, b.state, s.record_revision, s.range_end,
+               s.end_anchor_digest, s.complete_position, s.handoff_end,
+               s.anchor_digest, s.handoff_anchor_digest,
+               e.ended_at IS NOT NULL AS epoch_ended
+        FROM runtime_source_watermarks s
+        JOIN runtime_record_bindings b USING (binding_id)
+        JOIN agent_harness_epochs e ON (e.agent_id, e.seq) = (b.agent_id, b.epoch)
         WHERE s.source_kind='record' AND b.agent_id=%s AND b.machine=%s
-          AND b.state<>'compatibility_read_only'
           AND (s.source_identity=%s OR s.locator=%s) AND b.binding_id<>%s
-        ORDER BY s.range_end DESC NULLS FIRST LIMIT 1
+        ORDER BY s.range_end DESC NULLS FIRST, b.epoch DESC LIMIT 1
         """,
         (agent_id, machine, identity, locator, exclude_binding_id),
     )
@@ -248,6 +254,96 @@ async def require_separate_range(
         raise StaleSourceError(
             "old prefix must be verified before opening the next source interval"
         )
+
+
+@dataclass(frozen=True, slots=True)
+class SealedPriorWatermark:
+    binding_id: UUID
+    epoch: int
+    harness: str
+    source_kind: str
+    locator: str
+    range_end: int
+    epoch_source_end: int | None
+    pending_refs: list[str]
+
+
+def _pending_inbound_ids(rows: list[SealedPriorWatermark]) -> list[int]:
+    ids: list[int] = []
+    for row in rows:
+        for ref in row.pending_refs:
+            fields = ref.split(":", 3)
+            if len(fields) == 4 and fields[0] == "ledger" and fields[3].startswith("sent:inbound-"):
+                raw = fields[3].removeprefix("sent:inbound-").partition(":")[0]
+                if raw.isascii() and raw.isdecimal():
+                    ids.append(int(raw))
+    return list(dict.fromkeys(ids))
+
+
+async def seal_open_prior_bindings(
+    conn: AsyncConnection, agent_id: int, machine: str, current_epoch: int
+) -> list[SealedPriorWatermark]:
+    _ = await conn.execute(
+        """
+        UPDATE runtime_record_bindings b
+        SET state='compatibility_read_only', interest=FALSE, revision=b.revision+1
+        WHERE b.agent_id=%s AND b.machine=%s AND b.epoch<%s AND b.state='launch_pending'
+        """,
+        (agent_id, machine, current_epoch),
+    )
+    sealed = await aquery_all(
+        conn,
+        SealedPriorWatermark,
+        """
+        WITH closed AS (
+            UPDATE runtime_record_bindings b
+            SET state='sealed', interest=FALSE, revision=b.revision+1
+            WHERE b.agent_id=%s AND b.machine=%s AND b.epoch<%s AND b.state='active'
+            RETURNING b.binding_id, b.agent_id, b.epoch, b.harness
+        ),
+        truncated AS (
+            UPDATE runtime_source_watermarks w
+            SET range_end=GREATEST(w.complete_position, w.handoff_end),
+                end_anchor_digest=CASE
+                    WHEN w.complete_position >= w.handoff_end THEN w.anchor_digest
+                    ELSE w.handoff_anchor_digest
+                END
+            FROM closed c
+            WHERE w.binding_id=c.binding_id AND w.range_end IS NULL
+            RETURNING c.binding_id, c.agent_id, c.epoch, c.harness,
+                      w.source_kind, w.locator, w.range_end, w.pending_refs
+        )
+        SELECT t.binding_id, t.epoch, t.harness, t.source_kind, t.locator,
+               t.range_end, e.source_end AS epoch_source_end, t.pending_refs
+        FROM truncated t
+        LEFT JOIN agent_harness_epochs e ON (e.agent_id, e.seq) = (t.agent_id, t.epoch)
+        ORDER BY t.epoch, t.source_kind
+        """,
+        (agent_id, machine, current_epoch),
+    )
+    if sealed:
+        inbound_ids = _pending_inbound_ids(sealed)
+        _ = await conn.execute(
+            """
+            UPDATE inbound_messages
+            SET payload = payload - %s
+            WHERE agent_id = %s
+              AND (payload ? %s)
+              AND (
+                  (payload->>'external_attempt_epoch' IS NOT NULL
+                   AND (payload->>'external_attempt_epoch')::int < %s)
+                  OR id = ANY(%s)
+              )
+            """,
+            (
+                EXTERNAL_TIMELINE_PENDING,
+                agent_id,
+                EXTERNAL_TIMELINE_PENDING,
+                current_epoch,
+                inbound_ids,
+            ),
+        )
+    return sealed
 
 
 async def publish_binding(conn: AsyncConnection, spec: BindingSpec, state: str) -> bool:
@@ -332,7 +428,7 @@ async def close_range(conn: AsyncConnection, spec: BindingSpec, end: SourceCut) 
           AND b.process_generation=%s AND b.placement_revision=%s
           AND e.agent_id=b.agent_id AND e.seq=b.epoch AND e.harness=b.harness
           AND (e.session_id IS NULL OR e.session_id=b.session_id)
-          AND (e.ended_at IS NULL OR (e.source_end IS NOT NULL AND %s<=e.source_end))
+          AND (e.ended_at IS NULL OR e.source_end=%s)
         """,
         (
             spec.binding_id,
@@ -358,43 +454,3 @@ async def close_range(conn: AsyncConnection, spec: BindingSpec, end: SourceCut) 
     )
     if cut.rowcount != 1:
         raise StaleSourceError("record closure crossed a committed source cut")
-
-
-async def close_unlocatable_range(
-    conn: AsyncConnection, spec: BindingSpec, *, observation: str
-) -> None:
-    state = await conn.execute(
-        """
-        UPDATE runtime_record_bindings b
-        SET state='compatibility_read_only', interest=FALSE, revision=b.revision+1
-        FROM agent_harness_epochs e
-        WHERE b.binding_id=%s AND b.agent_id=%s AND b.epoch=%s AND b.machine=%s
-          AND b.state='active' AND b.harness=%s
-          AND b.process_generation=%s AND b.placement_revision=%s
-          AND e.agent_id=b.agent_id AND e.seq=b.epoch AND e.ended_at IS NOT NULL
-        """,
-        (
-            spec.binding_id,
-            spec.agent_id,
-            spec.epoch,
-            spec.machine,
-            spec.harness,
-            spec.process_generation,
-            spec.placement_revision,
-        ),
-    )
-    if state.rowcount != 1:
-        raise StaleSourceError("record binding changed before unlocatable closure")
-    _ = await conn.execute(
-        """
-        UPDATE runtime_source_watermarks
-        SET range_end=GREATEST(complete_position, handoff_end),
-            end_anchor_digest=CASE
-                WHEN complete_position >= handoff_end THEN anchor_digest
-                ELSE handoff_anchor_digest
-            END,
-            observation=%s
-        WHERE binding_id=%s AND source_kind='record' AND range_end IS NULL
-        """,
-        (observation, spec.binding_id),
-    )

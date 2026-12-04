@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from json import dumps
 from pathlib import Path
 from random import SystemRandom
-from uuid import uuid4
+from typing import Literal, cast
+from uuid import UUID, uuid4
 
 import psycopg
 from psycopg_pool import AsyncConnectionPool
@@ -15,10 +17,16 @@ from agent.ownership.hosted import admit_hosted_runtime, settle_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
 from base.agents.epochs.extent import extent_reader_at
 from base.agents.epochs.write import SwitchFacts, harness_switch
+from base.agents.history.runtime_locators import (
+    RecordBodyBatch,
+    RecordBodyLocator,
+)
 from base.agents.history.transcript_timeline.record.harness import wire_id
 from base.agents.messages.harness_input_key import row_input_key
-from base.agents.runtime_events.model import EffectKind
+from base.agents.runtime_events import reader
+from base.agents.runtime_events.model import EffectKind, wire_key
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime_event import RuntimeBodyState
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig, Timers
 from base.db import Database, create_agent
@@ -32,8 +40,11 @@ from base.lm.harness.antigravity.transcript.input_store import (
 )
 from base.lm.harness.registration import SecureRandom
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
+from base.lm.harness.session.transcript.record_file import UnreadRows
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.paths import harness_sessions_dir
+from ops.harness_timeline import read_harness_body_batch
+from ops.rpc_schemas import HarnessTimelineReadRequest
 from services.agent_runner.agent_host.scheduling.record_recovery.host_recovery import (
     HostRecordRecovery,
 )
@@ -211,6 +222,46 @@ def create_stream_agent(
     return agent
 
 
+def _body_request_for_binding(
+    agent: int, binding: reader.RecordBinding, group: list[reader.EventRow]
+) -> HarnessTimelineReadRequest:
+    locators = tuple(
+        RecordBodyLocator(
+            seq=str(event.seq),
+            source_key=wire_key(event.source_key),
+            start=event.start_pos or 0,
+            end=event.end_pos or 0,
+            block=event.block_pos or 0,
+            anchor=event.anchor_digest.hex() if event.anchor_digest else "",
+        )
+        for event in group
+    )
+    harness = cast(Literal["claude_code", "codex", "antigravity"], binding.harness)
+    batch = RecordBodyBatch(
+        wire_version=1,
+        agent_id=binding.agent_id,
+        epoch=binding.epoch,
+        harness=harness,
+        session_id=binding.session_id,
+        binding_id=binding.binding_id,
+        binding_revision=binding.binding_revision,
+        placement_revision=binding.placement_revision,
+        record_revision=binding.record_revision,
+        floor=binding.floor,
+        sealed_end=binding.sealed_end,
+        seal_anchor=binding.seal_anchor,
+        locators=locators,
+    )
+    return HarnessTimelineReadRequest(
+        agent_id=agent,
+        harness=harness,
+        limit=len(locators),
+        explicit_visibility=True,
+        delivery_mode="prefix",
+        body_batch=batch,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class SwitchEnv:
     db_conn: psycopg.Connection
@@ -275,7 +326,14 @@ class SwitchEnv:
     def session_for(self, harness: Harness) -> str:
         return self.claude_session if harness is Harness.CLAUDE_CODE else self.agy_session
 
-    def switch(self, agent_id: int, old_harness: Harness, new_harness: Harness) -> None:
+    def switch(
+        self,
+        agent_id: int,
+        old_harness: Harness,
+        new_harness: Harness,
+        *,
+        use_extent_reader: bool = True,
+    ) -> None:
         read_extent = extent_reader_at(self.meiva_home, self.environ)
         stmts = harness_switch(
             agent_id,
@@ -284,8 +342,8 @@ class SwitchEnv:
                 model=None,
                 by="operator",
                 message=f"switch {old_harness.value} -> {new_harness.value}",
-                leaving=read_extent(agent_id, old_harness.value),
-                arriving=read_extent(agent_id, new_harness.value),
+                leaving=read_extent(agent_id, old_harness.value) if use_extent_reader else None,
+                arriving=read_extent(agent_id, new_harness.value) if use_extent_reader else None,
             ),
         )
         with self.db_conn.transaction():
@@ -398,13 +456,48 @@ class SwitchEnv:
         assert await self.recovery.before_turn(incarnation, harness)
         assert await settle_hosted_runtime(self.aops_pool, incarnation, bus=self.event_bus)
 
+    def read_publications_via_prod_reader(self, agent: int) -> list[tuple[int, str]]:
+        raw_keys = self.db_conn.execute(
+            "SELECT runtime_source_key FROM agent_publications WHERE agent_id=%s ORDER BY id",
+            (agent,),
+        ).fetchall()
+        keys = [row[0] for row in raw_keys if isinstance(row[0], bytes)]
+        self.db_conn.commit()
+        if not keys:
+            return []
+        with self.database.pool(min_size=1, max_size=1) as sync_pool:
+            with sync_pool.connection() as conn:
+                events_by_key = reader.publication_events(conn, agent, keys)
+                bindings = reader.record_bindings(conn, list(events_by_key.values()))
+            ordered_events = [events_by_key[key] for key in keys]
+            by_binding: dict[UUID, list[reader.EventRow]] = defaultdict(list)
+            for event in ordered_events:
+                assert event.binding_id is not None
+                by_binding[event.binding_id].append(event)
+            payload_by_seq: dict[int, str] = {}
+            for binding_id, group in by_binding.items():
+                req = _body_request_for_binding(agent, bindings[binding_id], group)
+                result = read_harness_body_batch(
+                    req,
+                    pool=sync_pool,
+                    home=self.meiva_home,
+                    environ=self.environ,
+                    machine=MACHINE,
+                    unread=UnreadRows(),
+                )
+                for body in result.bodies:
+                    assert body.body_state is RuntimeBodyState.AVAILABLE
+                    assert body.item is not None and body.item.user_facing
+                    payload_by_seq[int(body.seq)] = body.item.payload.strip()
+        return [(event.epoch, payload_by_seq[event.seq]) for event in ordered_events]
+
     def assert_epoch_sealed(
         self,
         agent: int,
         *,
         expected_epoch: int,
         expected_replies_in_epoch: int,
-        expected_pub_bodies: tuple[str, ...],
+        expected_pubs: tuple[tuple[int, str], ...],
     ) -> None:
         stream = self.db_conn.execute(
             "SELECT epoch, last_seq FROM agent_runtime_streams WHERE agent_id=%s", (agent,)
@@ -421,25 +514,7 @@ class SwitchEnv:
             "WHERE agent_id=%s AND kind='publication' ORDER BY effect_no",
             (agent,),
         ).fetchall()
-        assert [row[0] for row in effects] == ["acked"] * len(expected_pub_bodies)
-        pubs = self.db_conn.execute(
-            """
-            SELECT e.epoch, w.locator, e.start_pos, e.end_pos
-            FROM agent_publications p
-            JOIN agent_runtime_events e
-              ON e.agent_id = p.agent_id AND e.source_key = p.runtime_source_key
-            JOIN runtime_source_watermarks w
-              ON w.binding_id = e.binding_id AND w.source_kind = 'record'
-            WHERE p.agent_id = %s
-            ORDER BY p.id
-            """,
-            (agent,),
-        ).fetchall()
-        assert len(pubs) == len(expected_pub_bodies)
-        for row, expected_body in zip(pubs, expected_pub_bodies, strict=True):
-            assert isinstance(row[1], str) and isinstance(row[2], int) and isinstance(row[3], int)
-            with Path(row[1]).open("rb") as handle:
-                _ = handle.seek(row[2])
-                raw = handle.read(row[3] - row[2]).decode("utf-8")
-            assert expected_body in raw
+        assert [row[0] for row in effects] == ["acked"] * len(expected_pubs)
         self.db_conn.commit()
+        hydrated = self.read_publications_via_prod_reader(agent)
+        assert hydrated == list(expected_pubs)

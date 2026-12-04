@@ -20,7 +20,7 @@ class RecordTurnIds:
 
 
 async def record_turn_ids(
-    conn: AsyncConnection, source: PreparedSource, origin: str, context: UUID, projected: Projected
+    conn: AsyncConnection, source: PreparedSource, origin: str, projected: Projected
 ) -> RecordTurnIds:
     binding = source.binding
     aliases: dict[str, UUID] = {}
@@ -31,7 +31,7 @@ async def record_turn_ids(
             _ = aliases.setdefault(
                 turn, external_input_turn_id(origin, binding.process_generation, input_key)
             )
-    if (prior := await _preceding_turn(conn, source, context)) is not None:
+    if (prior := await _preceding_turn(conn, source)) is not None:
         aliases[_IMPLICIT_TURN] = prior
     if (
         projected.active_turn is not None
@@ -55,17 +55,16 @@ async def record_turn_ids(
 
 
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
-async def _preceding_turn(
-    conn: AsyncConnection, source: PreparedSource, context: UUID
-) -> UUID | None:
+async def _preceding_turn(conn: AsyncConnection, source: PreparedSource) -> UUID | None:
     result = await conn.execute(
         """
         SELECT head.turn_id
         FROM runtime_source_facts f
+        JOIN agent_runtime_streams s ON s.agent_id=%s
         CROSS JOIN LATERAL (
             SELECT e.turn_id,e.kind
             FROM agent_runtime_events e
-            WHERE e.agent_id=%s AND e.context_id=%s
+            WHERE e.agent_id=s.agent_id AND e.context_id=s.context_id
               AND e.kind IN ('turn_opened','turn_ended')
             ORDER BY e.seq DESC LIMIT 1
         ) head
@@ -74,7 +73,6 @@ async def _preceding_turn(
         """,
         (
             source.binding.agent_id,
-            context,
             source.binding.binding_id,
             RECORD,
             _cut_key_prefix(source.watermark.complete_position),

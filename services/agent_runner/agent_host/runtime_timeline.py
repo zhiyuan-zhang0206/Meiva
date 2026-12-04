@@ -154,8 +154,6 @@ async def append_batches[Row](
     context: UUID,
     events: Sequence[IndexedEvent],
     effects: Sequence[EffectIntent],
-    *,
-    allow_prior_epoch: bool = False,
 ) -> int | None:
     if not events and not effects:
         return None
@@ -167,7 +165,6 @@ async def append_batches[Row](
             SealBatch(
                 epoch=epoch, context_id=context, events=tuple(events), effects=tuple(effects)
             ),
-            allow_prior_epoch=allow_prior_epoch,
         )
     for start in range(0, len(events), MAX_SEAL_EVENTS):
         head = await append_under_owner_lock(
@@ -178,7 +175,6 @@ async def append_batches[Row](
                 context_id=context,
                 events=tuple(events[start : start + MAX_SEAL_EVENTS]),
             ),
-            allow_prior_epoch=allow_prior_epoch,
         )
     for start in range(0, len(effects), MAX_SEAL_EVENTS):
         head = await append_under_owner_lock(
@@ -190,7 +186,6 @@ async def append_batches[Row](
                 events=(),
                 effects=tuple(effects[start : start + MAX_SEAL_EVENTS]),
             ),
-            allow_prior_epoch=allow_prior_epoch,
         )
     return head
 

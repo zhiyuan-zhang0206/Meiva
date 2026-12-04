@@ -1,23 +1,41 @@
 from __future__ import annotations
 
+from itertools import pairwise
+from json import dumps
 from pathlib import Path
-from uuid import UUID, uuid4
+from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import psycopg
 import pytest
 from psycopg_pool import AsyncConnectionPool
 
-from agent.ownership.hosted import admit_hosted_runtime
+from agent.ownership.hosted import admit_hosted_runtime, settle_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
+from base.agents.epochs.extent import extent_reader_at
+from base.agents.epochs.model import RecordExtent
+from base.agents.epochs.write import SwitchFacts, harness_switch
+from base.agents.history.transcript_timeline.record.harness import wire_id
+from base.agents.inbox.rows import list_pending_inbounds
+from base.agents.messages.inbound import EXTERNAL_TIMELINE_PENDING
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db import Database
 from base.events.live.bus import EventBus
-from base.lm.harness import TurnOrigin, TurnStarted
+from base.lm.harness.antigravity.transcript.input_store import (
+    inputs_path,
+    record_sent_input,
+    text_sha256,
+)
 from base.lm.harness.registry import SessionRecord
 from base.log import logger
+from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
+    bindings_for,
+    due_bindings,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.store import StaleSourceError
 from services.agent_runner.agent_host.tests.history.harness_switch.switch_recovery_support import (
     MACHINE,
+    STAMP,
     SwitchEnv,
     agy_path,
     append_agy_turn,
@@ -26,10 +44,93 @@ from services.agent_runner.agent_host.tests.history.harness_switch.switch_recove
     create_stream_agent,
     insert_claimed_chat,
 )
-from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts
 
 
-async def test_harness_switch_a_b_a_b_a_three_returns_seals_exact_publications(
+async def test_t1_same_file_return_a_b_a_seals_prior_and_keeps_bodies_available(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    agent = create_stream_agent(db_conn, harness=Harness.ANTIGRAVITY)
+
+    inc0, emitted0 = await env.run_visible_turn(
+        agent, Harness.ANTIGRAVITY, turn_tag="e0", reply_body="Agy epoch 0"
+    )
+    assert emitted0 and inc0.write_lease is not None and inc0.write_lease.epoch == 0
+    env.assert_epoch_sealed(
+        agent,
+        expected_epoch=0,
+        expected_replies_in_epoch=1,
+        expected_pubs=((0, "Agy epoch 0"),),
+    )
+
+    env.switch(agent, Harness.ANTIGRAVITY, Harness.CLAUDE_CODE)
+    inc1, emitted1 = await env.run_visible_turn(
+        agent, Harness.CLAUDE_CODE, turn_tag="e1", reply_body="Claude epoch 1"
+    )
+    assert emitted1 and inc1.write_lease is not None and inc1.write_lease.epoch == 1
+    env.assert_epoch_sealed(
+        agent,
+        expected_epoch=1,
+        expected_replies_in_epoch=1,
+        expected_pubs=((0, "Agy epoch 0"), (1, "Claude epoch 1")),
+    )
+
+    env.switch(agent, Harness.CLAUDE_CODE, Harness.ANTIGRAVITY)
+    e2_start_row = db_conn.execute(
+        "SELECT source_start FROM agent_harness_epochs WHERE agent_id=%s AND seq=2", (agent,)
+    ).fetchone()
+    assert e2_start_row is not None and isinstance(e2_start_row[0], int)
+    e2_source_start = e2_start_row[0]
+    db_conn.commit()
+
+    inc2, emitted2 = await env.run_visible_turn(
+        agent, Harness.ANTIGRAVITY, turn_tag="e2", reply_body="Agy epoch 2 return"
+    )
+    assert emitted2 and inc2.write_lease is not None and inc2.write_lease.epoch == 2
+    env.assert_epoch_sealed(
+        agent,
+        expected_epoch=2,
+        expected_replies_in_epoch=1,
+        expected_pubs=((0, "Agy epoch 0"), (1, "Claude epoch 1"), (2, "Agy epoch 2 return")),
+    )
+
+    states = db_conn.execute(
+        "SELECT epoch, state, interest FROM runtime_record_bindings "
+        "WHERE agent_id=%s ORDER BY epoch",
+        (agent,),
+    ).fetchall()
+    assert states == [(0, "sealed", False), (1, "sealed", False), (2, "active", True)]
+
+    e0_wms = db_conn.execute(
+        "SELECT source_kind, complete_position, range_end FROM runtime_source_watermarks w "
+        "JOIN runtime_record_bindings b USING (binding_id) "
+        "WHERE b.agent_id=%s AND b.epoch=0 ORDER BY source_kind",
+        (agent,),
+    ).fetchall()
+    assert len(e0_wms) == 3
+    assert all(row[2] is not None and row[2] >= row[1] for row in e0_wms)
+
+    e2_wm = db_conn.execute(
+        "SELECT epoch_start FROM runtime_source_watermarks w "
+        "JOIN runtime_record_bindings b USING (binding_id) "
+        "WHERE b.agent_id=%s AND b.epoch=2 AND w.source_kind='record'",
+        (agent,),
+    ).fetchone()
+    assert e2_wm == (e2_source_start,)
+    db_conn.commit()
+
+    due = await due_bindings(aops_pool, MACHINE, limit=64, interval_s=1.0)
+    assert all(b.epoch == 2 for b in due if b.agent_id == agent)
+    async with aops_pool.connection() as conn:
+        active_bindings = await bindings_for(conn, agent, MACHINE)
+    assert [b.epoch for b in active_bindings] == [2]
+
+
+async def test_t2_five_epoch_a_b_a_b_a_no_duplicate_sealed_bytes(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
@@ -43,9 +144,9 @@ async def test_harness_switch_a_b_a_b_a_three_returns_seals_exact_publications(
         (1, Harness.CLAUDE_CODE, "Claude epoch 1"),
         (2, Harness.ANTIGRAVITY, "Agy epoch 2"),
         (3, Harness.CLAUDE_CODE, "Claude epoch 3"),
-        (4, Harness.ANTIGRAVITY, "Agy epoch 4 third return"),
+        (4, Harness.ANTIGRAVITY, "Agy epoch 4"),
     )
-    seen_bodies: list[str] = []
+    expected_pubs: list[tuple[int, str]] = []
     prev_harness: Harness | None = None
     for epoch, harness, body in sequence:
         if prev_harness is not None:
@@ -54,380 +155,142 @@ async def test_harness_switch_a_b_a_b_a_three_returns_seals_exact_publications(
             agent, harness, turn_tag=f"e{epoch}", reply_body=body
         )
         assert emitted and inc.write_lease is not None and inc.write_lease.epoch == epoch
-        seen_bodies.append(body)
+        expected_pubs.append((epoch, body))
         env.assert_epoch_sealed(
             agent,
             expected_epoch=epoch,
             expected_replies_in_epoch=1,
-            expected_pub_bodies=tuple(seen_bodies),
+            expected_pubs=tuple(expected_pubs),
         )
         prev_harness = harness
 
-
-@pytest.mark.parametrize("preseed_historical_b", [True, False], ids=["existing-session", "fresh-b"])
-async def test_harness_switch_after_failed_activation_retires_launch_and_seals(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    event_bus: EventBus,
-    tmp_path: Path,
-    preseed_historical_b: bool,
-) -> None:
-    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
-    agent = create_stream_agent(db_conn, harness=Harness.ANTIGRAVITY)
-
-    if preseed_historical_b:
-        pre_key = insert_claimed_chat(db_conn, agent, "Old pre-switch prompt")
-        append_claude_turn(
-            claude_path(env.home, env.workspace, env.claude_session),
-            input_key=pre_key,
-            input_text="Old pre-switch prompt",
-            reply_text="MEIVA_DISPLAY_TO_USER\nHistorical pre-switch reply",
-            turn_tag="legacy-pre",
-        )
-        env.registry.save(
-            SessionRecord(
-                agent,
-                env.claude_session,
-                str(env.workspace),
-                "claude-opus",
-                "",
-                "",
-                "claude_code",
-                5,
-            )
-        )
-
-    _, emitted0 = await env.run_visible_turn(
-        agent, Harness.ANTIGRAVITY, turn_tag="e0", reply_body="Agy epoch 0"
-    )
-    assert emitted0
-    env.assert_epoch_sealed(
-        agent,
-        expected_epoch=0,
-        expected_replies_in_epoch=1,
-        expected_pub_bodies=("Agy epoch 0",),
-    )
-
-    env.switch(agent, Harness.ANTIGRAVITY, Harness.CLAUDE_CODE)
-    await env.run_failed_activation(agent, Harness.CLAUDE_CODE)
-
-    env.switch(agent, Harness.CLAUDE_CODE, Harness.ANTIGRAVITY)
-    inc2, emitted2 = await env.run_visible_turn(
-        agent, Harness.ANTIGRAVITY, turn_tag="e2", reply_body="Agy epoch 2 after failed B"
-    )
-    assert emitted2 and inc2.write_lease is not None and inc2.write_lease.epoch == 2
-    env.assert_epoch_sealed(
-        agent,
-        expected_epoch=2,
-        expected_replies_in_epoch=1,
-        expected_pub_bodies=("Agy epoch 0", "Agy epoch 2 after failed B"),
-    )
-    if not preseed_historical_b:
-        e1_binding = db_conn.execute(
-            "SELECT state, interest FROM runtime_record_bindings WHERE agent_id=%s AND epoch=1",
-            (agent,),
-        ).fetchone()
-        assert e1_binding == ("compatibility_read_only", False)
-        db_conn.commit()
-
-    env.switch(agent, Harness.ANTIGRAVITY, Harness.CLAUDE_CODE)
-    inc3, emitted3 = await env.run_visible_turn(
-        agent, Harness.CLAUDE_CODE, turn_tag="e3", reply_body="Claude epoch 3"
-    )
-    assert emitted3 and inc3.write_lease is not None and inc3.write_lease.epoch == 3
-    env.assert_epoch_sealed(
-        agent,
-        expected_epoch=3,
-        expected_replies_in_epoch=1,
-        expected_pub_bodies=("Agy epoch 0", "Agy epoch 2 after failed B", "Claude epoch 3"),
-    )
-
-
-async def test_same_session_file_return_absorbs_visible_reply_in_gap(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    event_bus: EventBus,
-    tmp_path: Path,
-) -> None:
-    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
-    agent = create_stream_agent(db_conn, harness=Harness.CLAUDE_CODE)
-
-    _, emitted0 = await env.run_visible_turn(
-        agent, Harness.CLAUDE_CODE, turn_tag="e0", reply_body="Claude epoch 0"
-    )
-    assert emitted0
-    env.assert_epoch_sealed(
-        agent,
-        expected_epoch=0,
-        expected_replies_in_epoch=1,
-        expected_pub_bodies=("Claude epoch 0",),
-    )
-
-    env.switch(agent, Harness.CLAUDE_CODE, Harness.ANTIGRAVITY)
-    _, emitted1 = await env.run_visible_turn(
-        agent, Harness.ANTIGRAVITY, turn_tag="e1", reply_body="Agy epoch 1"
-    )
-    assert emitted1
-    env.assert_epoch_sealed(
-        agent,
-        expected_epoch=1,
-        expected_replies_in_epoch=1,
-        expected_pub_bodies=("Claude epoch 0", "Agy epoch 1"),
-    )
-
-    gap_key = insert_claimed_chat(db_conn, agent, "Late gap prompt")
-    append_claude_turn(
-        claude_path(env.home, env.workspace, env.claude_session),
-        input_key=gap_key,
-        input_text="Late gap prompt",
-        reply_text="MEIVA_DISPLAY_TO_USER\nLate gap reply",
-        turn_tag="gap-late",
-    )
-
-    env.switch(agent, Harness.ANTIGRAVITY, Harness.CLAUDE_CODE)
-    inc2, emitted2 = await env.run_visible_turn(
-        agent, Harness.CLAUDE_CODE, turn_tag="e2", reply_body="Claude epoch 2 after gap"
-    )
-    assert emitted2 and inc2.write_lease is not None and inc2.write_lease.epoch == 2
-    env.assert_epoch_sealed(
-        agent,
-        expected_epoch=2,
-        expected_replies_in_epoch=2,
-        expected_pub_bodies=(
-            "Claude epoch 0",
-            "Agy epoch 1",
-            "Late gap reply",
-            "Claude epoch 2 after gap",
-        ),
-    )
-
-
-async def test_in_flight_turn_at_switch_and_return_hop_seals_tails_and_warns_on_finish(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    event_bus: EventBus,
-    tmp_path: Path,
-) -> None:
-    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
-    agent = create_stream_agent(db_conn, harness=Harness.ANTIGRAVITY)
-
-    _, _ = await env.run_visible_turn(
-        agent, Harness.ANTIGRAVITY, turn_tag="e0-t1", reply_body="First reply"
-    )
-    env.assert_epoch_sealed(
-        agent,
-        expected_epoch=0,
-        expected_replies_in_epoch=1,
-        expected_pub_bodies=("First reply",),
-    )
-
-    _ = insert(db_conn, agent)
-    inc0 = await admit_hosted_runtime(
-        aops_pool, agent, MACHINE, uuid4(), db=database, home=env.meiva_home
-    )
-    assert inc0 is not None
-    assert await env.recovery.before_turn(inc0, Harness.ANTIGRAVITY)
-    input_key = insert_claimed_chat(db_conn, agent, "Switch yourself to Claude")
-    drafts = ExternalDrafts(
-        aops_pool, inc0, UserDeliveryMode.PREFIX, lambda _payload: None, None, bus=event_bus
-    )
-    await drafts.observe(
-        TurnStarted("live-switch", TurnOrigin.INPUT, (input_key,), 1), env.agy_session
-    )
-    append_agy_turn(
-        agy_path(env.home, env.agy_session),
-        input_key=input_key,
-        input_text="Switch yourself to Claude",
-        reply_text="MEIVA_DISPLAY_TO_USER\nSwitching now",
-    )
-    env.switch(agent, Harness.ANTIGRAVITY, Harness.CLAUDE_CODE)
-
-    warnings: list[str] = []
-    sink_id = logger.add(warnings.append, level="WARNING", format="{message}")
-    try:
-        await drafts.finish(force=True)
-    finally:
-        logger.remove(sink_id)
-    assert any("External timeline turn end deferred" in msg for msg in warnings)
-
-    _ = db_conn.execute(
-        "UPDATE runtime_record_bindings SET next_check_at='-infinity' WHERE agent_id=%s", (agent,)
-    )
-    db_conn.commit()
-    await env.recovery.recover_once()
-    await env.settle_publications(agent)
-    env.assert_epoch_sealed(
-        agent,
-        expected_epoch=0,
-        expected_replies_in_epoch=2,
-        expected_pub_bodies=("First reply", "Switching now"),
-    )
-
-    _, _ = await env.run_visible_turn(
-        agent, Harness.CLAUDE_CODE, turn_tag="e1-b", reply_body="Claude middle reply"
-    )
-    env.switch(agent, Harness.CLAUDE_CODE, Harness.ANTIGRAVITY)
-    _, _ = await env.run_visible_turn(
-        agent, Harness.ANTIGRAVITY, turn_tag="e2-ret", reply_body="Agy return reply"
-    )
-
-    _ = insert(db_conn, agent)
-    inc2 = await admit_hosted_runtime(
-        aops_pool, agent, MACHINE, uuid4(), db=database, home=env.meiva_home
-    )
-    assert inc2 is not None
-    assert await env.recovery.before_turn(inc2, Harness.ANTIGRAVITY)
-    ret_key = insert_claimed_chat(db_conn, agent, "Switch back again")
-    ret_drafts = ExternalDrafts(
-        aops_pool, inc2, UserDeliveryMode.PREFIX, lambda _payload: None, None, bus=event_bus
-    )
-    await ret_drafts.observe(
-        TurnStarted("live-ret-switch", TurnOrigin.INPUT, (ret_key,), 2), env.agy_session
-    )
-    append_agy_turn(
-        agy_path(env.home, env.agy_session),
-        input_key=ret_key,
-        input_text="Switch back again",
-        reply_text="MEIVA_DISPLAY_TO_USER\nReturn hop tail reply",
-    )
-    env.switch(agent, Harness.ANTIGRAVITY, Harness.CLAUDE_CODE)
-    await ret_drafts.finish(force=True)
-
-    _, _ = await env.run_visible_turn(
-        agent, Harness.CLAUDE_CODE, turn_tag="e3-final", reply_body="Claude final reply"
-    )
-    env.assert_epoch_sealed(
-        agent,
-        expected_epoch=3,
-        expected_replies_in_epoch=1,
-        expected_pub_bodies=(
-            "First reply",
-            "Switching now",
-            "Claude middle reply",
-            "Agy return reply",
-            "Return hop tail reply",
-            "Claude final reply",
-        ),
-    )
-
-
-async def test_late_prior_epoch_tail_seal_never_rewinds_stream_epoch_or_context(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    event_bus: EventBus,
-    tmp_path: Path,
-) -> None:
-    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
-    agent = create_stream_agent(db_conn, harness=Harness.ANTIGRAVITY)
-
-    _, _ = await env.run_visible_turn(
-        agent, Harness.ANTIGRAVITY, turn_tag="e0-t1", reply_body="Agy initial"
-    )
-    e0_ctx_row = db_conn.execute(
-        "SELECT context_id FROM agent_runtime_streams WHERE agent_id=%s", (agent,)
-    ).fetchone()
-    assert e0_ctx_row is not None and isinstance(e0_ctx_row[0], UUID)
-    e0_ctx = e0_ctx_row[0]
-
-    tail_key = insert_claimed_chat(db_conn, agent, "Late tail prompt")
-    agy_file = agy_path(env.home, env.agy_session)
-    append_agy_turn(
-        agy_file,
-        input_key=tail_key,
-        input_text="Late tail prompt",
-        reply_text="MEIVA_DISPLAY_TO_USER\nAgy delayed tail",
-    )
-    env.switch(agent, Harness.ANTIGRAVITY, Harness.CLAUDE_CODE)
-
-    _ = db_conn.execute(
-        "UPDATE runtime_record_bindings SET state='recovering' WHERE agent_id=%s AND epoch=0",
+    binding_rows = db_conn.execute(
+        "SELECT b.epoch, b.harness, b.state, b.interest, w.epoch_start, w.complete_position, w.range_end "
+        "FROM runtime_record_bindings b "
+        "JOIN runtime_source_watermarks w ON w.binding_id=b.binding_id AND w.source_kind='record' "
+        "WHERE b.agent_id=%s ORDER BY b.epoch",
         (agent,),
-    )
-    db_conn.commit()
-    hidden = agy_file.with_suffix(".hidden")
-    _ = agy_file.rename(hidden)
-
-    _, _ = await env.run_visible_turn(
-        agent, Harness.CLAUDE_CODE, turn_tag="e1-b", reply_body="Claude active turn"
-    )
-    e1_stream = db_conn.execute(
-        "SELECT epoch, context_id, last_seq FROM agent_runtime_streams WHERE agent_id=%s",
-        (agent,),
-    ).fetchone()
-    assert e1_stream is not None and e1_stream[0] == 1 and isinstance(e1_stream[1], UUID)
-    assert isinstance(e1_stream[2], int)
-    e1_ctx = e1_stream[1]
-    e1_seq = e1_stream[2]
-    assert e1_ctx != e0_ctx
-    db_conn.commit()
-
-    _ = hidden.rename(agy_file)
-    _ = db_conn.execute(
-        "UPDATE runtime_record_bindings SET state='active', next_check_at='-infinity' "
-        "WHERE agent_id=%s AND epoch=0",
-        (agent,),
-    )
-    db_conn.commit()
-    await env.recovery.recover_once()
-    await env.settle_publications(agent)
-
-    after_stream = db_conn.execute(
-        "SELECT epoch, context_id, last_seq FROM agent_runtime_streams WHERE agent_id=%s",
-        (agent,),
-    ).fetchone()
-    assert after_stream is not None and isinstance(after_stream[2], int)
-    assert after_stream[0] == 1
-    assert after_stream[1] == e1_ctx
-    assert after_stream[2] > e1_seq
-
-    late_events = db_conn.execute(
-        "SELECT epoch, context_id, kind FROM agent_runtime_events "
-        "WHERE agent_id=%s AND seq > %s ORDER BY seq",
-        (agent, e1_seq),
     ).fetchall()
-    assert any(row[2] == "reply" for row in late_events)
-    assert all(row[0] == 0 and row[1] == e0_ctx for row in late_events)
-    env.assert_epoch_sealed(
-        agent,
-        expected_epoch=1,
-        expected_replies_in_epoch=1,
-        expected_pub_bodies=("Agy initial", "Claude active turn", "Agy delayed tail"),
-    )
+    assert [(r[0], r[2], r[3]) for r in binding_rows] == [
+        (0, "sealed", False),
+        (1, "sealed", False),
+        (2, "sealed", False),
+        (3, "sealed", False),
+        (4, "active", True),
+    ]
+    for harness_name in ("antigravity", "claude_code"):
+        same = [r for r in binding_rows if r[1] == harness_name]
+        for earlier, later in pairwise(same):
+            assert earlier[6] is not None and earlier[6] <= later[4]
+    db_conn.commit()
 
 
-async def test_incident_405_isomorphic_online_recovery_without_backfill(
+def _seed_405_isomorphic_db(
     db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    event_bus: EventBus,
-    tmp_path: Path,
+    agent: int,
+    *,
+    agy_session: str,
+    claude_session: str,
+    e0_end: int,
+    e2_end: int,
+    claude_start: int,
+    pending_inbound_id: int,
 ) -> None:
-    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
-    agent = create_stream_agent(db_conn, harness=Harness.ANTIGRAVITY)
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "UPDATE runtime_source_watermarks w SET pending_refs=%s "
+            "FROM runtime_record_bindings b "
+            "WHERE w.binding_id=b.binding_id AND b.agent_id=%s AND b.epoch=0 "
+            "AND w.source_kind='input_ledger'",
+            ([f"ledger:100:{'a' * 64}:sent:inbound-{pending_inbound_id}"], agent),
+        )
+        _ = db_conn.execute(
+            "UPDATE agent_harness_epochs SET ended_at=clock_timestamp(), source_end=%s "
+            "WHERE agent_id=%s AND seq=0",
+            (e0_end, agent),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_harness_epochs "
+            "(agent_id,seq,harness,session_id,source_start,source_end,ended_at,switched_by) "
+            "VALUES (%s,1,'claude_code',%s,%s,%s,clock_timestamp(),'user')",
+            (agent, claude_session, claude_start, claude_start),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO runtime_record_bindings "
+            "(binding_id,agent_id,epoch,session_id,harness,machine,placement_revision,"
+            "process_generation,state,interest) "
+            "VALUES (%s,%s,1,NULL,'claude_code',%s,0,1,'launch_pending',FALSE)",
+            (uuid4(), agent, MACHINE),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_harness_epochs "
+            "(agent_id,seq,harness,session_id,source_start,source_end,ended_at,switched_by) "
+            "VALUES (%s,2,'antigravity',%s,%s,%s,clock_timestamp(),'user')",
+            (agent, agy_session, e0_end, e2_end),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_harness_epochs "
+            "(agent_id,seq,harness,session_id,source_start,switched_by) "
+            "VALUES (%s,3,'claude_code',%s,%s,'user')",
+            (agent, claude_session, claude_start),
+        )
+        _ = db_conn.execute(
+            "UPDATE agents_meta SET harness='claude_code', status='idling', "
+            "runtime_generation=NULL, runtime_owner=NULL WHERE id=%s",
+            (agent,),
+        )
 
+
+def _insert_pending_done_inbound(db_conn: psycopg.Connection, agent: int, content: str) -> int:
+    with db_conn.transaction():
+        row = db_conn.execute(
+            "INSERT INTO inbound_messages (agent_id, content, kind, source, status, payload, created_at) "
+            "VALUES (%s, %s, 'chat', 'user', 'done', jsonb_build_object(%s::text, true), %s) RETURNING id",
+            (agent, content, EXTERNAL_TIMELINE_PENDING, STAMP),
+        ).fetchone()
+    assert row is not None and isinstance(row[0], int)
+    return row[0]
+
+
+async def _prepare_405_isomorphic_agent(
+    env: SwitchEnv, db_conn: psycopg.Connection
+) -> tuple[int, int, int, int]:
+    agent = create_stream_agent(db_conn, harness=Harness.ANTIGRAVITY)
     _, _ = await env.run_visible_turn(
-        agent, Harness.ANTIGRAVITY, turn_tag="e0-t1", reply_body="Epoch 0 baseline"
+        agent, Harness.ANTIGRAVITY, turn_tag="e0-base", reply_body="Epoch 0 baseline"
     )
-    e0_tail_key = insert_claimed_chat(db_conn, agent, "Epoch 0 tail")
+    e0_committed_row = db_conn.execute(
+        "SELECT w.complete_position FROM runtime_source_watermarks w "
+        "JOIN runtime_record_bindings b USING (binding_id) "
+        "WHERE b.agent_id=%s AND b.epoch=0 AND w.source_kind='record'",
+        (agent,),
+    ).fetchone()
+    assert e0_committed_row is not None and isinstance(e0_committed_row[0], int)
+    e0_committed = e0_committed_row[0]
+
+    pending_id = _insert_pending_done_inbound(db_conn, agent, "Unconfirmed switch prompt")
     agy_file = agy_path(env.home, env.agy_session)
+    record_sent_input(
+        inputs_path(agy_file),
+        key=f"inbound-{pending_id}",
+        min_offset=e0_committed,
+        text_sha256=text_sha256("Unconfirmed switch prompt"),
+        image_count=0,
+    )
     append_agy_turn(
         agy_file,
-        input_key=e0_tail_key,
-        input_text="Epoch 0 tail",
+        input_key=f"inbound-{pending_id}",
+        input_text="Unconfirmed switch prompt",
         reply_text="MEIVA_DISPLAY_TO_USER\nEpoch 0 unsealed tail",
     )
     e0_end = agy_file.stat().st_size
 
-    pre_claude_key = insert_claimed_chat(db_conn, agent, "Pre-existing Claude turn")
+    pre_claude_key = insert_claimed_chat(db_conn, agent, "Pre-existing Claude")
     claude_file = claude_path(env.home, env.workspace, env.claude_session)
     append_claude_turn(
         claude_file,
         input_key=pre_claude_key,
-        input_text="Pre-existing Claude turn",
+        input_text="Pre-existing Claude",
         reply_text="MEIVA_DISPLAY_TO_USER\nPre-existing Claude historical",
         turn_tag="pre-claude",
     )
@@ -445,73 +308,350 @@ async def test_incident_405_isomorphic_online_recovery_without_backfill(
         )
     )
 
-    e2_key = insert_claimed_chat(db_conn, agent, "Middle epoch 2 prompt")
+    e2_key = insert_claimed_chat(db_conn, agent, "Middle epoch 2")
     append_agy_turn(
         agy_file,
         input_key=e2_key,
-        input_text="Middle epoch 2 prompt",
+        input_text="Middle epoch 2",
         reply_text="MEIVA_DISPLAY_TO_USER\nMiddle epoch 2 reply",
     )
     e2_end = agy_file.stat().st_size
 
-    with db_conn.transaction():
-        _ = db_conn.execute(
-            "UPDATE agent_harness_epochs SET ended_at=clock_timestamp(), source_end=%s "
-            "WHERE agent_id=%s AND seq=0",
-            (e0_end, agent),
-        )
-        _ = db_conn.execute(
-            "INSERT INTO agent_harness_epochs "
-            "(agent_id,seq,harness,session_id,source_start,source_end,ended_at,switched_by) "
-            "VALUES (%s,1,'claude_code',%s,%s,%s,clock_timestamp(),'user')",
-            (agent, env.claude_session, claude_start, claude_start),
-        )
-        _ = db_conn.execute(
-            "INSERT INTO agent_harness_epochs "
-            "(agent_id,seq,harness,session_id,source_start,source_end,ended_at,switched_by) "
-            "VALUES (%s,2,'antigravity',%s,%s,%s,clock_timestamp(),'user')",
-            (agent, env.agy_session, e0_end, e2_end),
-        )
-        _ = db_conn.execute(
-            "INSERT INTO agent_harness_epochs "
-            "(agent_id,seq,harness,session_id,source_start,switched_by) "
-            "VALUES (%s,3,'claude_code',%s,%s,'user')",
-            (agent, env.claude_session, claude_start),
-        )
-        _ = db_conn.execute(
-            "UPDATE agents_meta SET harness='claude_code', status='idling', "
-            "runtime_generation=NULL, runtime_owner=NULL WHERE id=%s",
-            (agent,),
-        )
+    _seed_405_isomorphic_db(
+        db_conn,
+        agent,
+        agy_session=env.agy_session,
+        claude_session=env.claude_session,
+        e0_end=e0_end,
+        e2_end=e2_end,
+        claude_start=claude_start,
+        pending_inbound_id=pending_id,
+    )
+    assert pending_id in [row.id for row in list_pending_inbounds(db_conn, agent)]
+    db_conn.commit()
+    return agent, e0_committed, e2_end, pending_id
 
-    warnings: list[str] = []
-    sink_id = logger.add(warnings.append, level="WARNING", format="{message}")
+
+async def test_t3_incident_405_isomorphic_seals_prior_clears_pending_and_skips_unprocessed(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    agent, e0_committed, e2_end, pending_id = await _prepare_405_isomorphic_agent(env, db_conn)
+
+    warnings_e3: list[str] = []
+    sink = logger.add(warnings_e3.append, level="WARNING", format="{message}")
     try:
-        inc3, emitted3 = await env.run_visible_turn(
+        inc3, _ = await env.run_visible_turn(
             agent, Harness.CLAUDE_CODE, turn_tag="e3-live", reply_body="Epoch 3 online reply"
         )
     finally:
-        logger.remove(sink_id)
+        logger.remove(sink)
+    assert inc3.write_lease is not None and inc3.write_lease.epoch == 3
     assert any(
-        f"skipping ended unbound external epoch 2 for agent {agent}" in msg for msg in warnings
+        f"agent {agent}" in msg and f"[{e0_committed}, {e2_end})" in msg for msg in warnings_e3
     )
-    assert emitted3 and inc3.write_lease is not None and inc3.write_lease.epoch == 3
+
     env.assert_epoch_sealed(
         agent,
         expected_epoch=3,
         expected_replies_in_epoch=1,
-        expected_pub_bodies=(
-            "Epoch 0 baseline",
-            "Epoch 0 unsealed tail",
-            "Epoch 3 online reply",
-        ),
+        expected_pubs=((0, "Epoch 0 baseline"), (3, "Epoch 3 online reply")),
     )
-    e0_binding = db_conn.execute(
-        "SELECT b.state, w.complete_position, w.range_end "
-        "FROM runtime_record_bindings b "
-        "JOIN runtime_source_watermarks w ON w.binding_id=b.binding_id AND w.source_kind='record' "
-        "WHERE b.agent_id=%s AND b.epoch=0",
+    assert pending_id not in [row.id for row in list_pending_inbounds(db_conn, agent)]
+    still_pending = db_conn.execute(
+        "SELECT payload ? %s FROM inbound_messages WHERE id=%s",
+        (EXTERNAL_TIMELINE_PENDING, pending_id),
+    ).fetchone()
+    assert still_pending == (False,)
+    bindings_e3 = db_conn.execute(
+        "SELECT epoch, state, interest FROM runtime_record_bindings "
+        "WHERE agent_id=%s ORDER BY epoch",
+        (agent,),
+    ).fetchall()
+    assert bindings_e3 == [
+        (0, "sealed", False),
+        (1, "compatibility_read_only", False),
+        (3, "active", True),
+    ]
+    e0_record = db_conn.execute(
+        "SELECT complete_position, range_end FROM runtime_source_watermarks w "
+        "JOIN runtime_record_bindings b USING (binding_id) "
+        "WHERE b.agent_id=%s AND b.epoch=0 AND w.source_kind='record'",
         (agent,),
     ).fetchone()
-    assert e0_binding == ("recovering", e0_end, e0_end)
+    assert e0_record == (e0_committed, e0_committed)
     db_conn.commit()
+
+    quiet_warnings: list[str] = []
+    sink_q = logger.add(quiet_warnings.append, level="WARNING", format="{message}")
+    try:
+        await env.recovery.recover_once()
+    finally:
+        logger.remove(sink_q)
+    assert quiet_warnings == []
+
+    env.switch(agent, Harness.CLAUDE_CODE, Harness.ANTIGRAVITY)
+    warnings_e4: list[str] = []
+    sink4 = logger.add(warnings_e4.append, level="WARNING", format="{message}")
+    try:
+        inc4, _ = await env.run_visible_turn(
+            agent, Harness.ANTIGRAVITY, turn_tag="e4-ret", reply_body="Epoch 4 return to X"
+        )
+    finally:
+        logger.remove(sink4)
+    assert inc4.write_lease is not None and inc4.write_lease.epoch == 4
+    assert any(
+        f"agent {agent}" in msg and f"[{e0_committed}, {e2_end})" in msg for msg in warnings_e4
+    )
+    e4_wm = db_conn.execute(
+        "SELECT epoch_start FROM runtime_source_watermarks w "
+        "JOIN runtime_record_bindings b USING (binding_id) "
+        "WHERE b.agent_id=%s AND b.epoch=4 AND w.source_kind='record'",
+        (agent,),
+    ).fetchone()
+    assert e4_wm == (e2_end,)
+    db_conn.commit()
+    env.assert_epoch_sealed(
+        agent,
+        expected_epoch=4,
+        expected_replies_in_epoch=1,
+        expected_pubs=(
+            (0, "Epoch 0 baseline"),
+            (3, "Epoch 3 online reply"),
+            (4, "Epoch 4 return to X"),
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "origin",
+    ["birth_epoch", "first_switch_to_new_harness"],
+)
+async def test_t4_fresh_session_with_failed_reserve_seals_and_publishes_first_turn(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+    origin: str,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    if origin == "birth_epoch":
+        agent = create_stream_agent(db_conn, harness=Harness.CLAUDE_CODE)
+        expected_epoch = 0
+    else:
+        agent = create_stream_agent(db_conn, harness=Harness.MEIVA)
+        env.switch(agent, Harness.MEIVA, Harness.CLAUDE_CODE)
+        expected_epoch = 1
+
+    original_reserve = env.recovery._launches.reserve
+    env.recovery._launches.reserve = AsyncMock(
+        side_effect=StaleSourceError("transient reserve failure")
+    )
+    warnings: list[str] = []
+    sink = logger.add(warnings.append, level="WARNING", format="{message}")
+    try:
+        inc, _ = await env.run_visible_turn(
+            agent,
+            Harness.CLAUDE_CODE,
+            turn_tag="t4-first",
+            reply_body="First turn must not be lost",
+        )
+    finally:
+        logger.remove(sink)
+        env.recovery._launches.reserve = original_reserve
+
+    assert inc.write_lease is not None and inc.write_lease.epoch == expected_epoch
+    assert any(
+        f"agent {agent}" in msg and "record launch reserve failed" in msg for msg in warnings
+    )
+    env.assert_epoch_sealed(
+        agent,
+        expected_epoch=expected_epoch,
+        expected_replies_in_epoch=1,
+        expected_pubs=((expected_epoch, "First turn must not be lost"),),
+    )
+
+
+def _apply_switch_with_arriving(
+    db_conn: psycopg.Connection,
+    agent: int,
+    new_harness: Harness,
+    arriving: RecordExtent | None,
+) -> None:
+    stmts = harness_switch(
+        agent,
+        SwitchFacts(
+            new_harness=new_harness.value,
+            model=None,
+            by="operator",
+            message="switch without byte start",
+            leaving=None,
+            arriving=arriving,
+        ),
+    )
+    with db_conn.transaction():
+        for query, params in stmts:
+            _ = db_conn.execute(query, params)
+        _ = db_conn.execute(
+            "UPDATE agents_meta SET status='idling', runtime_generation=NULL, "
+            "runtime_owner=NULL WHERE id=%s",
+            (agent,),
+        )
+
+
+def _switch_back_without_source_start(
+    env: SwitchEnv, db_conn: psycopg.Connection, agent: int, cl_file: Path, cause: str
+) -> None:
+    if cause == "compressed_only":
+        codex_session = str(uuid4())
+        zst_path = (
+            env.home
+            / ".codex"
+            / "sessions"
+            / "2026"
+            / "12"
+            / "04"
+            / f"rollout-{codex_session}.jsonl.zst"
+        )
+        zst_path.parent.mkdir(parents=True, exist_ok=True)
+        _ = zst_path.write_bytes(b"zstd-placeholder")
+        env.registry.save(
+            SessionRecord(agent, codex_session, str(env.workspace), "codex", "", "", "codex", 1)
+        )
+        arriving = extent_reader_at(env.meiva_home, env.environ)(agent, Harness.CODEX.value)
+        assert arriving is None
+        _apply_switch_with_arriving(db_conn, agent, Harness.CLAUDE_CODE, arriving)
+        return
+    if cause == "extent_read_error":
+        reader_fn = extent_reader_at(env.meiva_home, env.environ)
+        orig_mode = cl_file.parent.stat().st_mode
+        cl_file.parent.chmod(0)
+        try:
+            arriving = reader_fn(agent, Harness.CLAUDE_CODE.value)
+        finally:
+            cl_file.parent.chmod(orig_mode)
+        assert arriving is None
+        _apply_switch_with_arriving(db_conn, agent, Harness.CLAUDE_CODE, arriving)
+        return
+    env.switch(agent, Harness.MEIVA, Harness.CLAUDE_CODE, use_extent_reader=False)
+
+
+def _encoded_partial_claude_turn(input_key: str) -> tuple[bytes, bytes]:
+    user_line = (
+        dumps(
+            {
+                "type": "user",
+                "uuid": wire_id("claude_code", input_key),
+                "timestamp": STAMP,
+                "promptId": "prompt-partial",
+                "message": {"role": "user", "content": "New prompt after partial"},
+            }
+        )
+        + "\n"
+    ).encode("utf-8")
+    reply_line = (
+        dumps(
+            {
+                "type": "assistant",
+                "uuid": "asst-partial",
+                "timestamp": STAMP,
+                "apiBlockIndex": 0,
+                "message": {
+                    "id": "msg-partial",
+                    "role": "assistant",
+                    "model": "claude-fable-5-2",
+                    "content": [
+                        {"type": "text", "text": "MEIVA_DISPLAY_TO_USER\nCompleted partial reply"}
+                    ],
+                },
+            }
+        )
+        + "\n"
+    ).encode("utf-8")
+    return user_line, reply_line
+
+
+@pytest.mark.parametrize(
+    "cause",
+    ["compressed_only", "extent_read_error", "no_extent_reader"],
+)
+async def test_t6_existing_session_unknown_source_start_starts_at_complete_eof(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+    cause: str,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    agent = create_stream_agent(db_conn, harness=Harness.CLAUDE_CODE)
+    cl_file = claude_path(env.home, env.workspace, env.claude_session)
+    old_key = insert_claimed_chat(db_conn, agent, "Old historical prompt")
+    append_claude_turn(
+        cl_file,
+        input_key=old_key,
+        input_text="Old historical prompt",
+        reply_text="MEIVA_DISPLAY_TO_USER\nHistorical reply must not publish",
+        turn_tag="hist-old",
+    )
+    complete_eof = cl_file.stat().st_size
+    env.registry.save(
+        SessionRecord(
+            agent, env.claude_session, str(env.workspace), "claude", "", "", "claude_code", 3
+        )
+    )
+
+    env.switch(agent, Harness.CLAUDE_CODE, Harness.MEIVA)
+    _switch_back_without_source_start(env, db_conn, agent, cl_file, cause)
+
+    next_key = insert_claimed_chat(db_conn, agent, "New prompt after partial")
+    next_user, next_reply = _encoded_partial_claude_turn(next_key)
+    split_at = len(next_user) // 2
+    with cl_file.open("ab") as handle:
+        _ = handle.write(next_user[:split_at])
+
+    warnings: list[str] = []
+    sink = logger.add(warnings.append, level="WARNING", format="{message}")
+    try:
+        await env.recovery.recover_once()
+    finally:
+        logger.remove(sink)
+    assert any(
+        f"agent {agent}" in msg
+        and f"starting at current EOF={complete_eof}" in msg
+        and f"[0, {complete_eof})" in msg
+        for msg in warnings
+    )
+    await env.settle_publications(agent)
+    assert env.read_publications_via_prod_reader(agent) == []
+
+    wm = db_conn.execute(
+        "SELECT epoch_start, complete_position FROM runtime_source_watermarks w "
+        "JOIN runtime_record_bindings b USING (binding_id) "
+        "WHERE b.agent_id=%s AND b.epoch=2 AND w.source_kind='record'",
+        (agent,),
+    ).fetchone()
+    assert wm == (complete_eof, complete_eof)
+    db_conn.commit()
+
+    with cl_file.open("ab") as handle:
+        _ = handle.write(next_user[split_at:] + next_reply)
+    _ = insert(db_conn, agent)
+    inc = await admit_hosted_runtime(
+        aops_pool, agent, MACHINE, uuid4(), db=database, home=env.meiva_home
+    )
+    assert inc is not None
+    await env.recovery.recover(inc)
+    assert await settle_hosted_runtime(aops_pool, inc, bus=event_bus)
+    await env.settle_publications(agent)
+    env.assert_epoch_sealed(
+        agent,
+        expected_epoch=2,
+        expected_replies_in_epoch=1,
+        expected_pubs=((2, "Completed partial reply"),),
+    )

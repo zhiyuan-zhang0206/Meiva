@@ -1,13 +1,11 @@
-exports = ["activate_runtime_timeline.py", "backfill_ended_epoch_binding.py", "rotate_cluster_secret.py", "tests"]
+exports = ["activate_runtime_timeline.py", "rotate_cluster_secret.py", "tests"]
 
 [uses]
 "activate_runtime_timeline.py" = ["runtime_timeline_activation"]
-"backfill_ended_epoch_binding.py" = ["_backlog_estimate.py"]
-"tests" = ["activate_runtime_timeline.py", "backfill_ended_epoch_binding.py", "rotate_data_plane_secrets.py", "stage_runtime_timeline.py"]
+"tests" = ["activate_runtime_timeline.py", "rotate_data_plane_secrets.py", "stage_runtime_timeline.py"]
 
 [roots]
 "activate_runtime_timeline.py" = { kinds = ["argv", "environ", "home", "random"], why = "CLI reads target selection flags, DB DSN, provider environment, Meiva home, and mints activation seal/binding UUIDs at its entry point" }
-"backfill_ended_epoch_binding.py" = { kinds = ["argv", "environ", "home", "random"], why = "CLI reads target agent/epoch flags, DB DSN, provider environment, Meiva home, and mints a recovering binding UUID at its entry point" }
 "stage_runtime_timeline.py" = { kinds = ["argv", "environ"], why = "CLI reads the proof path and the isolated staging DSN at its entry point" }
 "rotate_cluster_secret.py" = { kinds = ["home", "random", "pid", "argv"], why = "emergency bearer rotation CLI resolves the home it operates once in main(), mints a replacement cryptographic cluster secret and reads the operator's typed confirmation from standard input (`input()` in main()); the __main__ guard reads argv[1:] once and hands it to main" }
 "rotate_data_plane_secrets.py" = { kinds = ["clock", "home", "random", "settings", "argv"], why = "gateway Redis credential rotation CLI reads the active data-plane configuration, resolves the home it operates once in main(), timestamps the rotation journal, and mints replacement passwords; the __main__ guard reads argv[1:] once and hands it to main" }
