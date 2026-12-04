@@ -1,0 +1,2 @@
+# Tests that fail under the shifted clock on main (see tests/fixtures/docs/clock-shift.md).
+# Remove an entry when its test no longer depends on the current time; never add one.
