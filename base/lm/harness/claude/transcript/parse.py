@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TypedDict
@@ -293,9 +293,9 @@ def _assistant(
     aborted = raw.get("isAbortedMidStream") is True
     entries: list[AnyEntry] = []
     call_ms = dict(state.call_ms)
-    stream_block = _stream_block(ref, raw, blocks)
     for index, block in enumerate(blocks):
         key = f"claude:{row.uuid}" if len(blocks) == 1 else f"claude:{row.uuid}:{index}"
+        stream_block = f"{ref}:{index}" if len(blocks) > 1 else _stream_block(ref, raw)
         entry = _block(row, key, index, block, raw, stream_block=stream_block)
         if isinstance(entry, ToolCall):
             call_ms[entry.call_id] = row.ms
@@ -310,9 +310,9 @@ def _assistant(
     return ParseState(call_ms), tuple(entries)
 
 
-def _stream_block(ref: str, raw: Mapping[str, object], blocks: Sequence[object]) -> str | None:
+def _stream_block(ref: str, raw: Mapping[str, object]) -> str | None:
     index = raw.get("apiBlockIndex")
-    if len(blocks) != 1 or not isinstance(index, int) or isinstance(index, bool):
+    if not isinstance(index, int) or isinstance(index, bool):
         return None
     return f"{ref}:{index}"
 

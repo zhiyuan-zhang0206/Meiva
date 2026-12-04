@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from uuid import uuid4
 
+import psycopg
 import pytest
 
 from agent.ownership.hosted import admit_hosted_runtime, settle_hosted_runtime
@@ -20,6 +21,7 @@ from services.agent_runner.agent_host.tests.runtime.host_support import (
     Row,
     ScriptedGraph,
 )
+from services.agent_runner.agent_host.tests.runtime.hosted_resources import hosted_scope
 
 TURN_TIMEOUT_S = 10
 
@@ -120,3 +122,64 @@ async def test_host_takes_over_a_row_last_owned_by_another_instance(
     owner, generation = stored.runtime_ownership(1)
     assert owner == host.runtime_owner != original.owner
     assert generation != original.generation
+
+
+@pytest.mark.parametrize("cancelled", [True, False])
+async def test_turn_end_commits_before_host_status_leaves_running(
+    wired: Build, db_conn: psycopg.Connection, cancelled: bool
+) -> None:
+    host, graph, stored = wired(
+        {1: Row(status="idling", pending_chat="Start work")},
+        {1: [RuntimeError("scripted turn failed")]},
+    )
+    gate = graph.gate(1)
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by,started_at) "
+            "VALUES (1,0,'meiva','birth',CURRENT_TIMESTAMP)"
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active,last_seq) "
+            "VALUES (1,0,%s,true,0)",
+            (uuid4(),),
+        )
+        _ = db_conn.execute(
+            """
+            CREATE FUNCTION test_turn_end_before_idle() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM agent_runtime_events
+                               WHERE agent_id=NEW.id AND kind='turn_ended') THEN
+                    RAISE EXCEPTION 'runtime status changed before turn_ended';
+                END IF;
+                RETURN NEW;
+            END $$;
+            CREATE TRIGGER test_turn_end_before_idle BEFORE UPDATE OF status ON agents_meta
+                FOR EACH ROW WHEN (OLD.id=1 AND OLD.status='running' AND NEW.status<>'running')
+                EXECUTE FUNCTION test_turn_end_before_idle();
+            """
+        )
+    try:
+        async with hosted_scope(expected_error=None if cancelled else RuntimeError) as resources:
+            task = asyncio.create_task(host._run_turn(1, resources=resources))
+            try:
+                await asyncio.wait_for(graph.arrival(1).wait(), timeout=TURN_TIMEOUT_S)
+                assert stored.status(1) == "running"
+                if cancelled:
+                    _ = task.cancel()
+                else:
+                    gate.set()
+                with pytest.raises(asyncio.CancelledError if cancelled else RuntimeError):
+                    await asyncio.wait_for(task, timeout=TURN_TIMEOUT_S)
+                assert stored.status(1) == "idling"
+                assert db_conn.execute(
+                    "SELECT kind FROM agent_runtime_events WHERE agent_id=1 ORDER BY seq"
+                ).fetchall() == [("turn_opened",), ("turn_ended",)]
+            finally:
+                if not task.done():
+                    _ = task.cancel()
+                    _ = await asyncio.gather(task, return_exceptions=True)
+    finally:
+        db_conn.rollback()
+        with db_conn.transaction():
+            _ = db_conn.execute("DROP TRIGGER test_turn_end_before_idle ON agents_meta")
+            _ = db_conn.execute("DROP FUNCTION test_turn_end_before_idle()")

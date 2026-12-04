@@ -28,6 +28,7 @@ from base.api_contracts.usage import (
     UsageLedgerEntry,
 )
 from base.api_contracts.user_delivery import UserDeliveryMode
+from base.clock.tests.fakes import system_clock
 from base.db import Database, create_agent
 from base.db.usage_ledger import read_usage_row, usage_writer
 from base.lm.usage.receipt import encode_receipt
@@ -175,7 +176,7 @@ async def seal_native_usage_fixture(
         pool,
         checkpoint_interval=1,
         expected_owner=owner.owner,
-        stage_timeline=NativeTimelineWriter(UserDeliveryMode.NAIVE),
+        stage_timeline=NativeTimelineWriter(UserDeliveryMode.NAIVE, system_clock().now),
     )
     checkpoint = empty_checkpoint()
     versions: ChannelVersions = {"messages": "1"}

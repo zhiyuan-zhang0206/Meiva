@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -13,13 +14,11 @@ from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import format_tool_use
 from base.agents.history.transcript_timeline.sent import DELIVERABLE_KINDS, SentRow, row_item
 from base.agents.incarnation.write_lease import lock_runtime_writer
-from base.agents.runtime_events.live_drafts import (
-    RuntimeDraftSnapshot,
-    clear_live_drafts,
-    select_eviction_key,
-    write_live_drafts,
-)
-from base.api_contracts.runtime_event import ActiveDraftBlock, TimelineDraftKind
+from base.agents.runtime_events.boundaries import turn_event
+from base.agents.runtime_events.live_drafts import clear_live_drafts
+from base.agents.runtime_events.model import TurnAnchor
+from base.agents.runtime_events.timing import ObservationLedger
+from base.api_contracts.runtime_event import TimelineDraftKind
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Clock
 from base.db.rows import aquery_all, aquery_one
@@ -30,7 +29,6 @@ from base.events.live.projection import (
     CompactionMode,
     CompactionStatus,
     CompactStarted,
-    TimelineDraft,
 )
 from base.lm.harness import (
     AssistantText,
@@ -38,6 +36,7 @@ from base.lm.harness import (
     ContextCompacted,
     InputInContext,
     ReasoningText,
+    TextBlockCompleted,
     TextDelta,
     ToolResult,
     ToolUse,
@@ -59,19 +58,11 @@ from services.agent_runner.agent_host.runtime_timeline import (
     external_input_turn_id,
     external_timeline_origin,
     timeline_id,
-    turn_event,
 )
-from services.agent_runner.agent_host.timeline.native_drafts import (
-    MAX_DRAFT_BLOCKS as _MAX_DRAFT_BLOCKS,
-)
-from services.agent_runner.agent_host.timeline.native_drafts import (
-    NativeDrafts as NativeDrafts,
-)
-from services.agent_runner.agent_host.timeline.native_drafts import (
-    chunk_text as _chunk_text,
-)
+from services.agent_runner.agent_host.timeline.live_tracker import LiveBlockTracker
+from services.agent_runner.agent_host.timeline.live_tracker import now_utc as _now_utc
+from services.agent_runner.agent_host.timeline.native_drafts import NativeDrafts as NativeDrafts
 
-_SNAPSHOT_INTERVAL_S = 0.5
 _INBOUND_LOOKUP_LIMIT = 50
 
 
@@ -86,31 +77,7 @@ class _ExternalTurn:
     scope: TimelineScope
     event_id: UUID
     origin: str
-
-
-@dataclass(slots=True)
-class _DraftState:
-    block_id: str | None
-    kind: TimelineDraftKind
-    seq: int = 0
-    text: str = ""
-    done: bool = False
-    source: str | None = None
-    inbound_id: int | None = None
-    is_error: bool | None = None
-
-    def snapshot_block(self, turn_id: str) -> ActiveDraftBlock:
-        return ActiveDraftBlock(
-            turn_id=turn_id,
-            block_id=self.block_id,
-            kind=self.kind,
-            delta_seq=str(self.seq),
-            text=self.text,
-            done=self.done,
-            source=self.source,
-            inbound_id=self.inbound_id,
-            is_error=self.is_error,
-        )
+    started_at: datetime
 
 
 class ExternalDrafts:
@@ -123,7 +90,9 @@ class ExternalDrafts:
         hint: Callable[[int, int], Awaitable[None]] | None,
         *,
         bus: EventBus | None = None,
-        clock: Clock | None = None,
+        clock: Clock,
+        observations: ObservationLedger | None = None,
+        recover: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._pool = pool
         self._incarnation = incarnation
@@ -132,16 +101,15 @@ class ExternalDrafts:
         self._hint = hint
         self._bus = bus
         self._clock = clock
+        self._observations = observations
+        self._recover = recover
         self._turn: _ExternalTurn | None = None
-        self._ended = False
-        self._blocks: dict[tuple[str | None, TimelineDraftKind], _DraftState] = {}
-        self._open_unkeyed: dict[TimelineDraftKind, str] = {}
-        self._active_streaming: dict[TimelineDraftKind, str | None] = {}
-        self._streamed_blocks: dict[TimelineDraftKind, set[str]] = {}
+        self._tracker: LiveBlockTracker | None = None
+        self._ended_at: datetime | None = None
+        self._end_written = False
+        self._unkeyed_streamed: set[TimelineDraftKind] = set()
         self._emitted_inbounds: set[int] = set()
-        self._unkeyed_counter = 0
         self._compact_counter = 0
-        self._last_snapshot_at = 0.0
 
     async def observe(self, event: BridgeEvent, session_id: str | None) -> None:
         lease = self._eligible_lease(event, session_id)
@@ -156,9 +124,16 @@ class ExternalDrafts:
         if isinstance(event, ContextCompacted):
             self._on_compacted(event)
             return
+        if isinstance(event, (TurnCompleted, TurnFaulted)):
+            if self._turn is not None and self._turn.bridge_id == event.turn_id:
+                await self._end_turn(_now_utc(self._clock))
+                await self._recover_after_end()
+            return
         force_sync = self._apply_turn_event(event)
-        if force_sync is not None:
-            await self._sync_snapshot(force=force_sync)
+        if force_sync is not None and self._tracker is not None:
+            await self._tracker.sync_snapshot(self._bus, force=force_sync, clock=self._clock)
+        if self._recover is not None and _may_have_sealed_body(event):
+            await self._recover()
 
     def _eligible_lease(
         self, event: BridgeEvent, session_id: str | None
@@ -179,142 +154,158 @@ class ExternalDrafts:
         return None
 
     def _apply_turn_event(self, event: BridgeEvent) -> bool | None:
+        now = _now_utc(self._clock)
         if isinstance(event, TextDelta):
-            self._on_delta(event, kind="reply")
+            self._on_delta(event, kind="reply", now=now)
             return False
         if isinstance(event, HarnessReasoningDelta):
-            self._on_delta(event, kind="reasoning")
+            self._on_delta(event, kind="reasoning", now=now)
             return False
-        if isinstance(event, ReasoningText):
-            self._on_complete_text(event.turn_id, event.text, kind="reasoning")
-            return True
-        if isinstance(event, AssistantText):
-            self._on_complete_text(event.turn_id, event.text, kind="reply")
+        if isinstance(event, (ReasoningText, AssistantText, TextBlockCompleted)):
+            self._on_complete_text(event, now=now)
             return True
         if isinstance(event, ToolUse):
-            self._on_tool_use(event)
+            self._on_tool_use(event, now=now)
             return True
         if isinstance(event, ToolResult):
-            self._on_tool_result(event)
-            return True
-        if (
-            isinstance(event, (TurnCompleted, TurnFaulted))
-            and self._turn is not None
-            and self._turn.bridge_id == event.turn_id
-        ):
-            self._close_open_unkeyed("reasoning", "reply")
-            self._ended = True
+            self._on_tool_result(event, now=now)
             return True
         return None
+
+    async def _stage_opened_turn(
+        self,
+        lease: RuntimeWriteLease,
+        event: TurnStarted,
+        session_id: str,
+        *,
+        opened_at: datetime,
+    ) -> tuple[_ExternalTurn, int | None, list[TimelineItem]] | None:
+        agent = self._incarnation.agent_id
+        async with async_write_transaction(self._pool) as conn:
+            _ = await lock_runtime_writer(conn, self._incarnation)
+            scope = await active_scope(conn, agent, self._mode)
+            if scope is None or lease.epoch is None:
+                return None
+            if scope.epoch > lease.epoch:
+                logger.warning(
+                    "External timeline turn open skipped for agent {} epoch {}: active stream epoch {} is ahead of lease",
+                    agent,
+                    lease.epoch,
+                    scope.epoch,
+                )
+                return None
+            origin = external_timeline_origin(lease.epoch, lease.harness, session_id)
+            if scope.epoch != lease.epoch:
+                scope = TimelineScope(
+                    lease.epoch, timeline_id(origin, "context"), scope.mode, scope.reference_ready
+                )
+            generation = await _binding_generation(
+                conn, agent, scope.epoch, lease.harness, session_id, fallback=event.generation
+            )
+            turn_id = _live_turn_id(lease.harness, event, origin, generation)
+            turn = _ExternalTurn(event.turn_id, scope, turn_id, origin, opened_at)
+            anchor = TurnAnchor(
+                origin=origin,
+                process_generation=generation,
+                input_keys=event.keys,
+                provider_turn_id=event.provider_turn_id,
+                record_start=event.record_start,
+            )
+            head = await self._stage(conn, turn, boundary="opened", at=opened_at, anchor=anchor)
+            input_items = await _load_input_items(conn, agent, event.keys) if event.keys else []
+        return turn, head, input_items
 
     async def _open(self, lease: RuntimeWriteLease, event: TurnStarted, session_id: str) -> None:
         if self._turn is not None and self._turn.bridge_id == event.turn_id:
             return
-        if lease.epoch is None:
-            logger.warning(
-                "External timeline turn open skipped for agent {}: lease has no epoch",
-                self._incarnation.agent_id,
-            )
-            return
-        agent = self._incarnation.agent_id
-        previous = self._turn
+        opened_at = _now_utc(self._clock)
         try:
-            async with async_write_transaction(self._pool) as conn:
-                _ = await lock_runtime_writer(conn, self._incarnation)
-                scope = await active_scope(conn, agent, self._mode)
-                if scope is None:
-                    return
-                if scope.epoch > lease.epoch:
-                    logger.warning(
-                        "External timeline turn open skipped for agent {} epoch {}: "
-                        "active stream epoch {} is ahead of lease",
-                        agent,
-                        lease.epoch,
-                        scope.epoch,
-                    )
-                    return
-                origin = external_timeline_origin(lease.epoch, lease.harness, session_id)
-                target_scope = (
-                    scope
-                    if scope.epoch == lease.epoch
-                    else TimelineScope(
-                        lease.epoch,
-                        timeline_id(origin, "context"),
-                        scope.mode,
-                        scope.reference_ready,
-                    )
-                )
-                generation = await _binding_generation(
-                    conn,
-                    agent,
-                    target_scope.epoch,
-                    lease.harness,
-                    session_id,
-                    fallback=event.generation,
-                )
-                turn_id = _live_turn_id(lease.harness, event, origin, generation)
-                turn = _ExternalTurn(event.turn_id, target_scope, turn_id, origin)
-                head = await self._stage(conn, turn, boundary="opened", previous=previous)
-                input_items = await _load_input_items(conn, agent, event.keys) if event.keys else []
+            if self._turn is not None:
+                await self.finish(force=True)
+            staged = await self._stage_opened_turn(lease, event, session_id, opened_at=opened_at)
+            if staged is None:
+                return
+            turn, head, input_items = staged
             self._reset_turn(turn)
             for item in input_items:
-                _ = self._emit_input(turn, item)
-            await self._sync_snapshot(force=True)
+                _ = self._emit_input(item, now=opened_at)
+            if self._tracker is not None:
+                await self._tracker.sync_snapshot(self._bus, force=True, clock=self._clock)
             await self._publish(head)
         except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
-            logger.warning(
-                "External timeline turn open deferred for agent {} epoch {}: {}",
-                agent,
-                lease.epoch,
-                type(exc).__name__,
-            )
+            logger.warning("External timeline turn open deferred: {}", type(exc).__name__)
 
     def _reset_turn(self, turn: _ExternalTurn | None) -> None:
         self._turn = turn
-        self._ended = False
-        self._blocks.clear()
-        self._open_unkeyed.clear()
-        self._active_streaming.clear()
-        self._streamed_blocks.clear()
+        lease = self._incarnation.write_lease
+        if turn is not None and self._observations is not None and lease is not None:
+            self._observations.open_turn(
+                str(turn.event_id),
+                agent_id=self._incarnation.agent_id,
+                harness=lease.harness,
+                now=self._clock.now,
+            )
+        self._tracker = (
+            LiveBlockTracker(
+                agent_id=self._incarnation.agent_id,
+                epoch=turn.scope.epoch,
+                context_id=str(turn.scope.context_id),
+                turn_id=str(turn.event_id),
+                turn_started_at=turn.started_at,
+                observations=self._observations,
+            )
+            if turn is not None
+            else None
+        )
+        self._ended_at = None
+        self._end_written = False
+        self._unkeyed_streamed.clear()
         self._emitted_inbounds.clear()
-        self._unkeyed_counter = 0
         self._compact_counter = 0
-        self._last_snapshot_at = 0.0
 
     async def _on_input_in_context(self, event: InputInContext) -> None:
         turn = self._turn
-        if turn is None or self._ended or turn.bridge_id != event.turn_id:
+        tracker = self._tracker
+        if (
+            turn is None
+            or tracker is None
+            or self._ended_at is not None
+            or turn.bridge_id != event.turn_id
+        ):
             return
         try:
             async with self._pool.connection() as conn:
                 items = await _load_input_items(conn, self._incarnation.agent_id, (event.key,))
         except (DatabaseError, PoolTimeout):
             return
+        now = _now_utc(self._clock)
         changed = False
         for item in items:
-            if self._emit_input(turn, item):
+            if self._emit_input(item, now=now):
                 changed = True
         if changed:
-            await self._sync_snapshot(force=True)
+            await tracker.sync_snapshot(self._bus, force=True, clock=self._clock)
 
-    def _emit_input(self, turn: _ExternalTurn, item: TimelineItem) -> bool:
-        if item.kind != "inbound_chat" or not item.payload:
+    def _emit_input(self, item: TimelineItem, *, now: datetime) -> bool:
+        tracker, turn = self._tracker, self._turn
+        if tracker is None or turn is None or item.kind != "inbound_chat" or not item.payload:
             return False
         if item.inbound_id is not None and item.inbound_id in self._emitted_inbounds:
             return False
-        self._close_open_unkeyed("reasoning", "reply")
+        _ = tracker.close_open("reasoning", "reply", now=now, enqueue=self._enqueue)
         block_id = (
-            f"live_input_{item.inbound_id}"
+            str(timeline_id(turn.origin, f"input/{item.inbound_id}"))
             if item.inbound_id is not None
-            else self._next_unkeyed_id("live_input")
+            else tracker.next_unkeyed_id("live_input")
         )
-        emitted = self._emit_draft(
-            turn,
+        emitted = tracker.emit(
             block_id,
             "input",
             item.payload,
             replace=True,
             done=True,
+            now=now,
+            enqueue=self._enqueue,
             source=item.source,
             inbound_id=item.inbound_id,
         )
@@ -327,104 +318,156 @@ class ExternalDrafts:
         event: TextDelta | HarnessReasoningDelta,
         *,
         kind: TimelineDraftKind,
+        now: datetime,
     ) -> None:
         turn = self._turn
-        if turn is None or self._ended or turn.bridge_id != event.turn_id or not event.text:
-            return
-        other: TimelineDraftKind = "reply" if kind == "reasoning" else "reasoning"
-        self._close_open_unkeyed(other)
-        if event.block is not None:
-            block_id = str(timeline_id(turn.origin, event.block))
-        elif (block_id := self._open_unkeyed.get(kind)) is None:
-            block_id = self._next_unkeyed_id("live")
-            self._open_unkeyed[kind] = block_id
-        previous = self._active_streaming.get(kind)
-        if previous is not None and previous != block_id:
-            self._mark_done(turn, previous, kind)
-        self._active_streaming[kind] = block_id
-        self._streamed_blocks.setdefault(kind, set()).add(block_id)
-        _ = self._emit_draft(turn, block_id, kind, event.text, replace=False)
-
-    def _on_complete_text(
-        self,
-        bridge_turn_id: str,
-        text: str,
-        *,
-        kind: TimelineDraftKind,
-    ) -> None:
-        turn = self._turn
-        if turn is None or self._ended or turn.bridge_id != bridge_turn_id:
-            return
-        self._close_open_unkeyed(kind)
-        streamed = self._streamed_blocks.get(kind)
-        if streamed:
-            _ = streamed.pop()
-            return
-        if not text:
-            return
-        block_id = self._next_unkeyed_id("live")
-        _ = self._emit_draft(turn, block_id, kind, text, replace=True, done=True)
-
-    def _on_tool_use(self, event: ToolUse) -> None:
-        turn = self._turn
+        tracker = self._tracker
         if (
             turn is None
-            or self._ended
+            or tracker is None
+            or self._ended_at is not None
+            or turn.bridge_id != event.turn_id
+            or not event.text
+        ):
+            return
+        other: TimelineDraftKind = "reply" if kind == "reasoning" else "reasoning"
+        _ = tracker.close_open(other, now=now, enqueue=self._enqueue)
+        block_id = (
+            str(timeline_id(turn.origin, event.block))
+            if event.block is not None
+            else tracker.open_unkeyed_id(kind)
+        )
+        tracker.activate_streaming(block_id, kind, now=now, enqueue=self._enqueue)
+        if event.block is None:
+            self._unkeyed_streamed.add(kind)
+        _ = tracker.emit(block_id, kind, event.text, replace=False, now=now, enqueue=self._enqueue)
+
+    def _on_complete_text(
+        self, event: ReasoningText | AssistantText | TextBlockCompleted, *, now: datetime
+    ) -> None:
+        turn = self._turn
+        tracker = self._tracker
+        if turn is None or tracker is None or self._ended_at is not None:
+            return
+        if turn.bridge_id != event.turn_id:
+            return
+        if isinstance(event, (ReasoningText, AssistantText)) and event.already_streamed:
+            return
+        kind: TimelineDraftKind = (
+            event.kind
+            if isinstance(event, TextBlockCompleted)
+            else ("reasoning" if isinstance(event, ReasoningText) else "reply")
+        )
+        if event.block is None:
+            self._complete_unkeyed(event, tracker, kind=kind, now=now)
+            return
+        block_id = str(timeline_id(turn.origin, event.block))
+        if tracker.has_block(block_id, kind):
+            _ = tracker.mark_done(block_id, kind, now=now, enqueue=self._enqueue)
+        elif isinstance(event, (ReasoningText, AssistantText)) and event.text:
+            _ = tracker.emit(
+                block_id, kind, event.text, replace=True, done=True, now=now, enqueue=self._enqueue
+            )
+
+    def _complete_unkeyed(
+        self,
+        event: ReasoningText | AssistantText | TextBlockCompleted,
+        tracker: LiveBlockTracker,
+        *,
+        kind: TimelineDraftKind,
+        now: datetime,
+    ) -> None:
+        _ = tracker.close_open(kind, now=now, enqueue=self._enqueue)
+        if kind in self._unkeyed_streamed:
+            self._unkeyed_streamed.discard(kind)
+        elif isinstance(event, (ReasoningText, AssistantText)) and event.text:
+            _ = tracker.emit(
+                tracker.next_unkeyed_id("live"),
+                kind,
+                event.text,
+                replace=True,
+                done=True,
+                now=now,
+                enqueue=self._enqueue,
+            )
+
+    def _on_tool_use(self, event: ToolUse, *, now: datetime) -> None:
+        turn = self._turn
+        tracker = self._tracker
+        if (
+            turn is None
+            or tracker is None
+            or self._ended_at is not None
             or turn.bridge_id != event.turn_id
             or event.parent_tool_use_id is not None
         ):
             return
-        self._close_open_unkeyed("reasoning", "reply")
-        self._streamed_blocks.clear()
+        _ = tracker.close_open("reasoning", "reply", now=now, enqueue=self._enqueue)
+        self._unkeyed_streamed.clear()
+        key = event.block or event.tool_use_id
         block_id = (
-            str(timeline_id(turn.origin, event.tool_use_id))
-            if event.tool_use_id
-            else self._next_unkeyed_id("live_tool")
+            str(timeline_id(turn.origin, key)) if key else tracker.next_unkeyed_id("live_tool")
         )
         source = event.name if event.name and event.name != "execute_code" else None
         rendered = format_tool_use(event.name, event.tool_input)
-        _ = self._emit_draft(
-            turn, block_id, "tool_call", rendered, replace=True, done=True, source=source
+        _ = tracker.emit(
+            block_id,
+            "tool_call",
+            rendered,
+            replace=True,
+            done=True,
+            now=now,
+            enqueue=self._enqueue,
+            call_key=block_id,
+            source=source,
         )
-        _ = self._emit_draft(turn, block_id, "tool_result", "", replace=False, done=False)
+        _ = tracker.emit(
+            block_id,
+            "tool_result",
+            "",
+            replace=False,
+            done=False,
+            now=now,
+            enqueue=self._enqueue,
+            call_key=block_id,
+        )
 
-    def _on_tool_result(self, event: ToolResult) -> None:
+    def _on_tool_result(self, event: ToolResult, *, now: datetime) -> None:
         turn = self._turn
+        tracker = self._tracker
         if (
             turn is None
-            or self._ended
+            or tracker is None
+            or self._ended_at is not None
             or turn.bridge_id != event.turn_id
             or event.parent_tool_use_id is not None
         ):
             return
+        key = event.block or event.tool_use_id
         block_id = (
-            str(timeline_id(turn.origin, event.tool_use_id))
-            if event.tool_use_id
-            else self._next_unkeyed_id("live_tool")
+            str(timeline_id(turn.origin, key)) if key else tracker.next_unkeyed_id("live_tool")
         )
-        _ = self._emit_draft(
-            turn,
+        _ = tracker.emit(
             block_id,
             "tool_result",
             event.content,
             replace=True,
             done=True,
+            now=now,
+            enqueue=self._enqueue,
+            call_key=block_id,
             is_error=event.is_error,
         )
 
     def _on_compacted(self, event: ContextCompacted) -> None:
         turn = self._turn
-        if turn is None or self._ended:
+        if turn is None or self._ended_at is not None:
             return
         if event.turn_id is not None and event.turn_id != turn.bridge_id:
             return
         self._compact_counter += 1
         compact_id = f"external:{turn.event_id}:{self._compact_counter}"
-        stamp = (
-            self._clock.now().isoformat()
-            if self._clock is not None
-            else "1970-01-01T00:00:00+00:00"
-        )
+        stamp = self._clock.now().isoformat()
         agent = self._incarnation.agent_id
         self._enqueue(
             CompactStarted(
@@ -443,158 +486,58 @@ class ExternalDrafts:
             ).model_dump_json()
         )
 
-    def _close_open_unkeyed(self, *kinds: TimelineDraftKind) -> None:
-        turn = self._turn
-        if turn is None:
-            return
-        for kind in kinds:
-            unkeyed_id = self._open_unkeyed.pop(kind, None)
-            active_id = self._active_streaming.pop(kind, None)
-            for block_id in dict.fromkeys(
-                bid for bid in (unkeyed_id, active_id) if bid is not None
-            ):
-                self._mark_done(turn, block_id, kind)
-
-    def _mark_done(self, turn: _ExternalTurn, block_id: str, kind: TimelineDraftKind) -> None:
-        state = self._blocks.get((block_id, kind))
-        if state is not None and not state.done:
-            _ = self._emit_draft(turn, block_id, kind, "", replace=False, done=True)
-
-    def _next_unkeyed_id(self, prefix: str) -> str:
-        self._unkeyed_counter += 1
-        return f"{prefix}_{self._unkeyed_counter}"
-
-    def _evict_for(self, kind: TimelineDraftKind) -> bool:
-        victim = select_eviction_key(
-            ((key, state.kind, state.done) for key, state in self._blocks.items()), kind
-        )
-        if victim is None:
+    def close_open_blocks(self) -> bool:
+        tracker = self._tracker
+        if tracker is None:
             return False
-        _ = self._blocks.pop(victim, None)
-        evicted_id, evicted_kind = victim
-        if evicted_id is not None and self._open_unkeyed.get(evicted_kind) == evicted_id:
-            _ = self._open_unkeyed.pop(evicted_kind, None)
-        if evicted_id is not None and self._active_streaming.get(evicted_kind) == evicted_id:
-            _ = self._active_streaming.pop(evicted_kind, None)
-        return True
-
-    def _state_for(self, block_id: str | None, kind: TimelineDraftKind) -> _DraftState | None:
-        key = (block_id, kind)
-        state = self._blocks.get(key)
-        if state is not None:
-            return state
-        if len(self._blocks) >= _MAX_DRAFT_BLOCKS and not self._evict_for(kind):
-            return None
-        state = _DraftState(block_id=block_id, kind=kind)
-        self._blocks[key] = state
-        return state
-
-    def _emit_draft(
-        self,
-        turn: _ExternalTurn,
-        block_id: str | None,
-        kind: TimelineDraftKind,
-        text: str,
-        *,
-        replace: bool,
-        done: bool | None = None,
-        source: str | None = None,
-        inbound_id: int | None = None,
-        is_error: bool | None = None,
-    ) -> bool:
-        state = self._state_for(block_id, kind)
-        if state is None:
-            return False
-        if source is not None:
-            state.source = source
-        if inbound_id is not None:
-            state.inbound_id = inbound_id
-        if is_error is not None:
-            state.is_error = is_error
-        chunks = _chunk_text(text)
-        last_idx = len(chunks) - 1
-        state.text = text if replace else state.text + text
-        for idx, chunk in enumerate(chunks):
-            state.seq += 1
-            chunk_done = done if idx == last_idx else None
-            if chunk_done is not None:
-                state.done = chunk_done
-            draft = TimelineDraft(
-                agent_id=self._incarnation.agent_id,
-                epoch=turn.scope.epoch,
-                context_id=str(turn.scope.context_id),
-                turn_id=str(turn.event_id),
-                block_id=block_id,
-                kind=kind,
-                delta_seq=str(state.seq),
-                op="replace" if replace and idx == 0 else "append",
-                text=chunk,
-                done=chunk_done,
-                source=source if idx == 0 else None,
-                inbound_id=inbound_id if idx == 0 else None,
-                is_error=is_error if idx == last_idx else None,
-            )
-            self._enqueue(draft.model_dump_json())
-        return True
-
-    async def _sync_snapshot(self, *, force: bool) -> None:
-        if self._bus is None or self._turn is None:
-            return
-        if not force and self._clock is not None:
-            now = self._clock.monotonic()
-            if now - self._last_snapshot_at < _SNAPSHOT_INTERVAL_S:
-                return
-            self._last_snapshot_at = now
-        elif self._clock is not None:
-            self._last_snapshot_at = self._clock.monotonic()
-        turn = self._turn
-        turn_id = str(turn.event_id)
-        snapshot = RuntimeDraftSnapshot(
-            epoch=turn.scope.epoch,
-            context_id=str(turn.scope.context_id),
-            turn_id=turn_id,
-            blocks=tuple(
-                state.snapshot_block(turn_id) for state in self._blocks.values() if state.seq > 0
-            ),
-        )
-        _ = await write_live_drafts(self._bus, self._incarnation.agent_id, snapshot)
+        return tracker.close_all(now=_now_utc(self._clock), enqueue=self._enqueue)
 
     async def finish(self, *, force: bool = False) -> None:
-        turn = self._turn
-        if turn is not None and not self._ended and not force:
+        if self._turn is not None and self._ended_at is None and not force:
             return
+        if self._turn is not None:
+            await self._end_turn(_now_utc(self._clock))
+            await self._recover_after_end()
+        if self._tracker is not None:
+            await self._tracker.stop_snapshots()
         if self._bus is not None:
             _ = await clear_live_drafts(self._bus, self._incarnation.agent_id)
-        if turn is None:
+        self._reset_turn(None)
+
+    async def _recover_after_end(self) -> None:
+        if self._recover is not None:
+            await self._recover()
+
+    async def _end_turn(self, now: datetime) -> None:
+        turn = self._turn
+        if turn is None or self._end_written:
             return
+        if self._ended_at is None:
+            tracker = self._tracker
+            if tracker is not None:
+                _ = tracker.close_all(now=now, enqueue=self._enqueue)
+                await tracker.sync_snapshot(self._bus, force=True, clock=self._clock)
+            self._ended_at = max(turn.started_at, now, tracker.timing.cursor if tracker else now)
         try:
             async with async_write_transaction(self._pool) as conn:
                 _ = await lock_runtime_writer(conn, self._incarnation)
-                scope = await active_scope(conn, self._incarnation.agent_id, self._mode)
-                if scope is None:
-                    return
-                if scope != turn.scope:
+                if await active_scope(conn, self._incarnation.agent_id, self._mode) != turn.scope:
                     logger.warning(
-                        "External timeline turn end skipped for agent {} epoch {} turn {}: "
-                        "active stream scope moved to epoch {}",
+                        "External timeline turn end skipped for agent {}: scope changed",
                         self._incarnation.agent_id,
-                        turn.scope.epoch,
-                        turn.event_id,
-                        scope.epoch,
                     )
                     return
-                head = await self._stage(conn, turn, boundary="ended")
+                head = await self._stage(conn, turn, boundary="ended", at=self._ended_at)
+            self._end_written = True
+            if self._observations is not None:
+                self._observations.end_turn(str(turn.event_id))
             await self._publish(head)
         except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
             logger.warning(
-                "External timeline turn end deferred for agent {} epoch {} turn {}: {}",
+                "External timeline turn end deferred for agent {}: {}",
                 self._incarnation.agent_id,
-                turn.scope.epoch,
-                turn.event_id,
                 type(exc).__name__,
             )
-        finally:
-            self._reset_turn(None)
 
     async def _stage(
         self,
@@ -602,26 +545,26 @@ class ExternalDrafts:
         turn: _ExternalTurn,
         *,
         boundary: Literal["opened", "ended"],
-        previous: _ExternalTurn | None = None,
+        at: datetime,
+        anchor: TurnAnchor | None = None,
     ) -> int | None:
         agent, epoch, ctx = self._incarnation.agent_id, turn.scope.epoch, turn.scope.context_id
-        current = turn_event(agent, epoch, ctx, turn.event_id, boundary=boundary)
-        close_prev = (
-            boundary == "opened"
-            and previous is not None
-            and previous.scope == turn.scope
-            and previous.event_id != turn.event_id
+        event = turn_event(
+            agent, epoch, ctx, turn.event_id, boundary=boundary, at=at, anchor=anchor
         )
-        events = (
-            (turn_event(agent, epoch, ctx, previous.event_id, boundary="ended"), current)
-            if close_prev and previous is not None
-            else (current,)
-        )
-        return await append_batches(conn, self._incarnation, epoch, ctx, events, ())
+        return await append_batches(conn, self._incarnation, epoch, ctx, (event,), ())
 
     async def _publish(self, head: int | None) -> None:
         if head is not None and self._hint is not None:
             await self._hint(self._incarnation.agent_id, head)
+
+
+def _may_have_sealed_body(event: BridgeEvent) -> bool:
+    if isinstance(event, TextBlockCompleted):
+        return event.kind == "reply"
+    if isinstance(event, AssistantText):
+        return not event.already_streamed
+    return isinstance(event, ToolResult)
 
 
 def _ineligible_reason(lease: RuntimeWriteLease | None, session_id: str | None) -> str | None:

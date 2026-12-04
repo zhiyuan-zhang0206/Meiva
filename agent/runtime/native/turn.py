@@ -9,6 +9,7 @@ from psycopg_pool import PoolTimeout
 
 from agent.runtime.native.seal import (
     NATIVE_TIMELINE_TURN,
+    NATIVE_TIMELINE_TURN_STARTED_AT,
     with_final_checkpoint_writes,
 )
 from agent.runtime.native_contract import NativeStopAuthority
@@ -47,7 +48,11 @@ async def bind_native_turn(
         native_checkpoint_config(
             {
                 **config,
-                "configurable": {**config.get("configurable", {}), NATIVE_TIMELINE_TURN: number},
+                "configurable": {
+                    **config.get("configurable", {}),
+                    NATIVE_TIMELINE_TURN: number,
+                    NATIVE_TIMELINE_TURN_STARTED_AT: scope.native_turn.started_at,
+                },
             }
         ),
         {**input_update, NATIVE_CHECKPOINT_CHANNEL: None},

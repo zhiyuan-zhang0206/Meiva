@@ -42,9 +42,10 @@ def _seed_quote_event(db_conn: psycopg.Connection, *, seq: int = 42) -> tuple[in
         )
         _ = db_conn.execute(
             "INSERT INTO agent_runtime_events(agent_id,seq,epoch,context_id,kind,source_key,"
-            "semantic_digest,provenance,visible,quote_eligible,checkpoint_id,start_pos,end_pos,"
-            "block_pos,anchor_digest) "
-            "VALUES (%s,%s,0,%s,'reply',%s,%s,'native',true,true,'chk-1',0,1,0,%s)",
+            "semantic_digest,provenance,visible,quote_eligible,started_at,ended_at,"
+            "checkpoint_id,start_pos,end_pos,block_pos,anchor_digest) "
+            "VALUES (%s,%s,0,%s,'reply',%s,%s,'native',true,true,"
+            "'2026-12-04T05:00:00.000Z','2026-12-04T05:00:00.000Z','chk-1',0,1,0,%s)",
             (agent, seq, context, key_bytes(key), bytes(32), bytes(32)),
         )
     return agent, key

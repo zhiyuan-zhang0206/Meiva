@@ -153,10 +153,12 @@ def _insert_external_reply_event(
         """
         INSERT INTO agent_runtime_events(
             agent_id,seq,epoch,context_id,kind,source_key,semantic_digest,
-            provenance,visible,quote_eligible,binding_id,
+            provenance,visible,quote_eligible,started_at,ended_at,binding_id,
             start_pos,end_pos,block_pos,anchor_digest
         )
-        VALUES (%s,%s,0,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0,%s)
+        VALUES (%s,%s,0,%s,%s,%s,%s,%s,%s,%s,
+                '2026-12-04T05:00:00.000Z','2026-12-04T05:00:00.000Z',
+                %s,%s,%s,0,%s)
         """,
         (
             agent_id,
@@ -434,6 +436,9 @@ def test_get_user_messages_newest_limit_hydrates_only_bounded_tail(
 def test_resolve_rows_chunks_over_max_body_batch_for_native_events() -> None:
     total = 300
     context_id = uuid4()
+    from datetime import UTC, datetime
+
+    ts = datetime(2026, 12, 4, 5, 0, tzinfo=UTC)
     rows = [
         reader.EventRow(
             agent_id=42,
@@ -446,6 +451,8 @@ def test_resolve_rows_chunks_over_max_body_batch_for_native_events() -> None:
             block_id=None,
             provenance="native",
             quote_eligible=True,
+            started_at=ts,
+            ended_at=ts,
             binding_id=None,
             checkpoint_id="cp-1",
             start_pos=seq - 1,

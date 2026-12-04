@@ -3,6 +3,7 @@ import uuid
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal, Self, cast
@@ -135,6 +136,7 @@ def gateway_test_process(
     process: GatewayProcess | None = None,
     host: Host | None = None,
     observe: Callable[[Path], start_serving.RootBirth] = start_serving.observe_root,
+    now: Callable[[], datetime] | None = None,
 ) -> Generator[GatewayProcess]:
     owned = process is None
     if owned:
@@ -143,7 +145,7 @@ def gateway_test_process(
             ConfiguredMachineIdentity(resolved_config) if machine is None else machine
         )
         process = GatewayProcess(
-            now=system_clock().now,
+            now=system_clock().now if now is None else now,
             rng=seeded_rng(0),
             home=paths.meiva_home() if home is None else home,
             config=resolved_config,

@@ -73,14 +73,15 @@ def item_event(params: RequestParams, *, phase: str, turn_id: str) -> list[Bridg
 def _reasoning(item: RequestParams, phase: str, turn_id: str) -> list[BridgeEvent]:
     if phase != "completed":
         return []
+    block = _as_text(item.get("id")) or None
     for field in ("summary", "content"):
         raw = item.get(field)
         if is_object_list(raw):
             parts = [s.strip() for s in raw if isinstance(s, str) and s.strip()]
             if parts:
-                return [ReasoningText(turn_id=turn_id, text="\n\n".join(parts))]
+                return [ReasoningText(turn_id=turn_id, text="\n\n".join(parts), block=block)]
         elif isinstance(raw, str) and raw.strip():
-            return [ReasoningText(turn_id=turn_id, text=raw.strip())]
+            return [ReasoningText(turn_id=turn_id, text=raw.strip(), block=block)]
     return []
 
 

@@ -7269,6 +7269,23 @@
             "type": "string",
             "title": "Text"
           },
+          "started_at": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "title": "Started At"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
           "done": {
             "type": "boolean",
             "title": "Done",
@@ -7314,7 +7331,9 @@
           "turn_id",
           "kind",
           "delta_seq",
-          "text"
+          "text",
+          "started_at",
+          "ended_at"
         ],
         "title": "ActiveDraftBlock"
       },
@@ -14678,7 +14697,6 @@
           "input_ack",
           "turn_opened",
           "turn_ended",
-          "phase_changed",
           "context_membership",
           "fault",
           "history_gap"
@@ -14749,6 +14767,32 @@
           "provenance": {
             "$ref": "#/components/schemas/RuntimeProvenance"
           },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At",
+            "description": "UTC RFC 3339 millisecond timestamp; null when timing is unknown for a historical or recovered row"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At",
+            "description": "UTC RFC 3339 millisecond timestamp; null when timing is unknown for a historical or recovered row"
+          },
           "body_state": {
             "$ref": "#/components/schemas/RuntimeBodyState"
           },
@@ -14784,9 +14828,6 @@
                     "$ref": "#/components/schemas/RuntimeInputAckBody"
                   },
                   {
-                    "$ref": "#/components/schemas/RuntimePhaseBody"
-                  },
-                  {
                     "$ref": "#/components/schemas/RuntimeMembershipBody"
                   },
                   {
@@ -14809,7 +14850,6 @@
                     "history_gap": "#/components/schemas/RuntimeGapBody",
                     "input": "#/components/schemas/RuntimeInputBody",
                     "input_ack": "#/components/schemas/RuntimeInputAckBody",
-                    "phase_changed": "#/components/schemas/RuntimePhaseBody",
                     "reasoning": "#/components/schemas/RuntimeReasoningBody",
                     "reply": "#/components/schemas/RuntimeReplyBody",
                     "text": "#/components/schemas/RuntimeTextBody",
@@ -14839,6 +14879,8 @@
           "turn_id",
           "block_id",
           "provenance",
+          "started_at",
+          "ended_at",
           "body_state"
         ],
         "title": "RuntimeEventV2"
@@ -15056,31 +15098,6 @@
           "last_seq"
         ],
         "title": "RuntimeMembershipBody"
-      },
-      "RuntimePhaseBody": {
-        "properties": {
-          "type": {
-            "type": "string",
-            "const": "phase_changed",
-            "title": "Type",
-            "default": "phase_changed"
-          },
-          "phase": {
-            "type": "string",
-            "enum": [
-              "active_foreground",
-              "waiting_background",
-              "idle"
-            ],
-            "title": "Phase"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "phase"
-        ],
-        "title": "RuntimePhaseBody"
       },
       "RuntimeProvenance": {
         "type": "string",
@@ -17589,9 +17606,17 @@
             ],
             "title": "Active Turn Id"
           },
-          "phase": {
-            "type": "string",
-            "title": "Phase"
+          "active_turn_started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Turn Started At"
           },
           "older_before_seq": {
             "anyOf": [
@@ -17662,6 +17687,11 @@
           "delivery_mode": {
             "$ref": "#/components/schemas/UserDeliveryMode",
             "default": "prefix"
+          },
+          "server_now": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "title": "Server Now"
           }
         },
         "type": "object",
@@ -17672,12 +17702,13 @@
           "active_epoch",
           "active_context_id",
           "active_turn_id",
-          "phase",
+          "active_turn_started_at",
           "older_before_seq",
           "fence",
           "fence_after_seq",
           "quote_eligible",
-          "items"
+          "items",
+          "server_now"
         ],
         "title": "TimelinePage"
       },

@@ -484,11 +484,12 @@ async def test_exec_node_publishes_exec_start_and_output(
     events = await typed_events(live_events)
     exec_starts = [e for e in events if isinstance(e, ExecStart)]
     # item_id = f"{exec_msg_idx}.0" where exec_msg_idx = len(state.messages) = 1
-    assert exec_starts == [ExecStart(agent_id=7, item_id="1.0")]
+    assert exec_starts == [ExecStart(agent_id=7, item_id="1.0", call_item_id="0.0")]
 
     exec_outputs = [e for e in events if isinstance(e, ExecOutput)]
     assert len(exec_outputs) == 1
     assert exec_outputs[0].agent_id == 7
+    assert exec_outputs[0].call_item_id == "0.0"
     assert "ok" in exec_outputs[0].content
 
 

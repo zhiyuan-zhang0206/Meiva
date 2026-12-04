@@ -1,28 +1,27 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from hashlib import sha256
-from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from psycopg import AsyncConnection
 
-from base.agents.history.runtime_locators import source_key
 from base.agents.history.timeline_item import TimelineItem
+from base.agents.incarnation.write_lease import lock_runtime_writer
+from base.agents.runtime_events.boundaries import dangling_turns
 from base.agents.runtime_events.model import (
     MAX_SEAL_EVENTS,
     EffectIntent,
     EffectKind,
-    IndexedEvent,
     SealBatch,
+    SealEvent,
     key_bytes,
     publication_receipt_digest,
 )
 from base.agents.runtime_events.store import append_seal, append_under_owner_lock
-from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance
+from base.api_contracts.runtime_event import RuntimeEventKind
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_one
-from base.db.transaction import AsyncConnectionSource
+from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.deploy.schema.forward_markers import RUNTIME_PUBLICATION_REFERENCE, RUNTIME_TIMELINE_INDEX
 from base.events.live.bus import EventBus
 from base.events.live.projection import TimelineHead
@@ -92,6 +91,10 @@ def timeline_id(source: str, entity: str) -> UUID:
     return uuid5(NAMESPACE_URL, f"meiva:runtime:{source}:{entity}")
 
 
+def native_block_id(turn_id: str, context_version: int, item_id: str) -> UUID:
+    return timeline_id(turn_id, f"{context_version}/{item_id}")
+
+
 def external_input_turn_id(origin: str, generation: int, input_key: str) -> UUID:
     return timeline_id(origin, f"input/{generation}/{input_key}")
 
@@ -100,26 +103,27 @@ def item_kind(item: TimelineItem) -> RuntimeEventKind | None:
     return _ITEM_KINDS.get(item.kind)
 
 
-def turn_event(
-    agent: int,
-    epoch: int,
-    context: UUID,
-    turn: UUID,
-    *,
-    boundary: Literal["opened", "ended"],
-) -> IndexedEvent:
-    kind = RuntimeEventKind(f"turn_{boundary}")
-    key = source_key(agent, str(context), str(turn), kind.value)
-    return IndexedEvent(
-        epoch=epoch,
-        context_id=context,
-        turn_id=turn,
-        kind=kind,
-        source_key=key,
-        semantic_digest=sha256(key.encode()).hexdigest(),
-        visible=True,
-        provenance=RuntimeProvenance.HOST,
-    )
+async def close_dangling_turn(
+    pool: AsyncConnectionSource, incarnation: RuntimeIncarnation, mode: UserDeliveryMode
+) -> int | None:
+    lease = incarnation.write_lease
+    if lease is None or lease.epoch is None:
+        return None
+    agent = incarnation.agent_id
+    async with async_write_transaction(pool) as conn:
+        scope = await active_scope(conn, agent, mode)
+        if scope is None or scope.epoch != lease.epoch:
+            return None
+        _ = await lock_runtime_writer(conn, incarnation)
+        turns = await dangling_turns(conn, agent_id=agent, include_running=True)
+        if not turns:
+            return None
+        turn = turns[0]
+        if (turn.epoch, turn.context_id) != (scope.epoch, scope.context_id):
+            return None
+        return await append_batches(
+            conn, incarnation, turn.epoch, turn.context_id, (turn.end_event(),), ()
+        )
 
 
 def publication_intent(
@@ -152,7 +156,7 @@ async def append_batches[Row](
     incarnation: RuntimeIncarnation,
     epoch: int,
     context: UUID,
-    events: Sequence[IndexedEvent],
+    events: Sequence[SealEvent],
     effects: Sequence[EffectIntent],
 ) -> int | None:
     if not events and not effects:
