@@ -181,7 +181,7 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
             {RUNTIME_WRITE_LEASE_MARKER, "20261125T062000_agent-harness-epochs"}
         ),
         sql_sha256="30628ecef4e43a4c2fe22e1c9576d82ba37e58b82698b59675658f326d3861a0",
-        compatible_release=None,
+        compatible_release="1857ff97e1c952477e7422ffc4c33d276b4f38a6",
         verify="""
             SELECT EXISTS (
                 SELECT FROM pg_constraint
@@ -209,7 +209,7 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
         name="20261204T143800_runtime-harness-resume-release",
         dependencies=frozenset({"20261204T135300_runtime-harness-session-facts"}),
         sql_sha256="35da92095f509778a0a4a4da8027af3e106345f2385f5a6518a4cbc1f55840e1",
-        compatible_release=None,
+        compatible_release="1857ff97e1c952477e7422ffc4c33d276b4f38a6",
         verify="""
             SELECT EXISTS (
                 SELECT FROM pg_attribute
@@ -223,7 +223,7 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
         name="20261204T125900_runtime-record-usage-pending",
         dependencies=frozenset({RUNTIME_USAGE_RECEIPTS, "20261129T225515_runtime-record-bindings"}),
         sql_sha256="28bb92999490628576d35d696f5ae25def1a26724d5859a3fae5592e26ea725b",
-        compatible_release=None,
+        compatible_release="1857ff97e1c952477e7422ffc4c33d276b4f38a6",
         verify="""
             SELECT EXISTS (
                 SELECT FROM pg_constraint
