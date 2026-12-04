@@ -197,7 +197,7 @@ def test_stale_or_unverified_event_never_posts(tmp_path: Path, overrides: dict[s
 
 _PUSH = {
     "RUN_EVENT": "push",
-    "WORKFLOW_NAME": "Release gate",
+    "WORKFLOW_NAME": f"Verify release tree {SHA}",
     "HEAD_BRANCH": "main",
     "PR_NUMBER": "",
 }
@@ -305,8 +305,23 @@ def test_dispatcher_prefilter_mirrors_the_first_guard_clauses() -> None:
                   github.event.workflow_run.conclusion)
         && github.event.workflow_run.run_attempt == 1
         && ((github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.name == 'CI')
-            || (github.event.workflow_run.event == 'push' && github.event.workflow_run.name == 'Release gate'
+            || (github.event.workflow_run.event == 'push'
+                && startsWith(github.event.workflow_run.path, '.github/workflows/release-gate.yml')
                 && github.event.workflow_run.conclusion != 'cancelled'
                 && github.event.workflow_run.head_branch == 'main'))"""
     assert condition == " ".join(expected.split())
     assert "does not need a rerun" in retry_script()
+
+
+def test_a_push_verification_is_recognised_by_its_workflow_file_not_by_its_run_name() -> None:
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci-rerun.yml").read_text())
+    condition = " ".join(str(workflow["jobs"]["rerun-failed-jobs"]["if"]).split())
+    gate = yaml.safe_load((ROOT / ".github/workflows/release-gate.yml").read_text())
+
+    assert "workflow_run.name == 'Release gate'" not in condition
+    assert (
+        "startsWith(github.event.workflow_run.path, '.github/workflows/release-gate.yml')"
+        in condition
+    )
+    assert "Verify release tree" in str(gate["run-name"])
+    assert gate["name"] == "Release gate"
