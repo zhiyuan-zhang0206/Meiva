@@ -215,8 +215,11 @@ if os.environ.get("MEIVA_HARNESS_HANDLE"):
 # The suite owns its identities. Inheriting a native id or external registration handle
 # would attach SDK reads to the launcher rather than the test's isolated home. A test
 # that exercises attachment supplies its own launch markers after this bootstrap.
+# Tests that need a time zone also supply it explicitly. An inherited zone can
+# activate quiet-hour behavior in tests that expect an ordinary chat.
 os.environ.pop("MEIVA_AGENT_ID", None)
 os.environ.pop("MEIVA_HARNESS_HANDLE", None)
+os.environ.pop("MEIVA_TIMEZONE", None)
 
 # meiva:note
 # Credentials the launching process carries do not reach the suite. Two ways one arrives
