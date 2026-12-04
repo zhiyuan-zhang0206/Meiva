@@ -6,7 +6,30 @@
   "turn_id": "turn-i3-scenario",
   "turn_started_at": "2026-12-04T05:00:00.000Z",
   "turn_ended_at": "2026-12-04T05:00:18.000Z",
+  "agent_updated": {
+    "agent_id": 101,
+    "role": "agent_updated"
+  },
   "pages": {
+    "other_agent": {
+      "route": "v2",
+      "server_now": "2026-12-04T05:00:01.000Z",
+      "head_seq": "0",
+      "retention_floor": "0",
+      "scanned_through": "0",
+      "active_epoch": 0,
+      "active_context_id": "ctx-i3-scenario",
+      "active_turn_id": null,
+      "active_turn_started_at": null,
+      "older_before_seq": null,
+      "fence": [],
+      "fence_after_seq": null,
+      "reset_window": false,
+      "quote_eligible": [],
+      "items": [],
+      "active_drafts": [],
+      "delivery_mode": "prefix"
+    },
     "initial_empty_block": {
       "route": "v2",
       "server_now": "2026-12-04T05:00:01.000Z",
@@ -152,7 +175,7 @@
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-reason-1",
           "kind": "reasoning",
-          "delta_seq": "2",
+          "delta_seq": "3",
           "text": "Checking service health first.",
           "started_at": "2026-12-04T05:00:00.000Z",
           "ended_at": "2026-12-04T05:00:04.000Z",
@@ -856,7 +879,25 @@
       "kind": "reasoning",
       "delta_seq": "2",
       "op": "append",
-      "text": "health first.",
+      "text": "health ",
+      "started_at": "2026-12-04T05:00:00.000Z",
+      "ended_at": null,
+      "done": null,
+      "source": null,
+      "inbound_id": null,
+      "is_error": null
+    },
+    {
+      "agent_id": 101,
+      "role": "timeline_draft",
+      "epoch": 0,
+      "context_id": "ctx-i3-scenario",
+      "turn_id": "turn-i3-scenario",
+      "block_id": "blk-reason-1",
+      "kind": "reasoning",
+      "delta_seq": "3",
+      "op": "append",
+      "text": "first.",
       "started_at": "2026-12-04T05:00:00.000Z",
       "ended_at": "2026-12-04T05:00:04.000Z",
       "done": true,
@@ -953,6 +994,12 @@
       "source": null,
       "inbound_id": null,
       "is_error": null
+    },
+    {
+      "agent_id": 101,
+      "role": "timeline_head",
+      "head_seq": "6",
+      "freshness": "fresh"
     },
     {
       "agent_id": 101,

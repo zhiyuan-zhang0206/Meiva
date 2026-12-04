@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-from datetime import timedelta
 
 import pytest
 from playwright.sync_api import Browser, Locator, Page, expect
@@ -9,19 +8,18 @@ from playwright.sync_api import Browser, Locator, Page, expect
 from tests.e2e._ports import FRONTEND_URL
 from tests.e2e.visual.stubbed_home import OVERRIDE_BASE_URL
 from tests.e2e.visual.v2_clock_harness import (
+    I3Scenario,
     V2BackendState,
     drain_clock_trace,
     emit_sse,
-    fmt_iso,
+    load_i3_scenario,
     open_v2_page,
-    server_now,
 )
 
 WORKING_ROW = '[data-testid="pending-live-activity-window"]'
 TURN_TITLE = '[data-testid="turn-toggle"]'
 WORKING_TEXT = re.compile(r"^Working for (?=\d)(?:(\d+)m)? ?(?:(\d+)s)?$")
 WORKED_TEXT = re.compile(r"^Worked for (?=\d)(?:(\d+)m)? ?(?:(\d+)s)?$")
-TICK_WAIT_MS = 2_300
 
 
 @pytest.fixture(scope="session")
@@ -77,28 +75,28 @@ def _assert_clock_trace(
 
 
 def _assert_monotonic_across_reload_switch_reconnect(
-    page: Page, baseline: int, trace: list[dict[str, str]]
+    page: Page, baseline: int, trace: list[dict[str, str]], scenario: I3Scenario
 ) -> int:
     drain_clock_trace(page, trace)
-    page.reload(wait_until="domcontentloaded")
-    page.wait_for_function(
+    _ = page.reload(wait_until="domcontentloaded")
+    _ = page.wait_for_function(
         "() => window.__meivaV2Sse && window.__meivaV2Sse.ready()", timeout=15_000
     )
     title = page.locator(TURN_TITLE).last
     after_reload = _read_working(title)
     assert after_reload >= baseline, f"regressed across reload: {baseline}s -> {after_reload}s"
 
-    _sidebar_agent(page, 2).click()
-    expect(page.get_by_text("Agent 2 standing by")).to_be_visible(timeout=5_000)
-    _sidebar_agent(page, 1).click()
+    _sidebar_agent(page, scenario.other_agent_id).click()
+    expect(page.locator(TURN_TITLE)).to_have_count(0, timeout=5_000)
+    _sidebar_agent(page, scenario.agent_id).click()
     after_switch = _read_working(title)
     assert after_switch >= after_reload, (
         f"regressed across switch: {after_reload}s -> {after_switch}s"
     )
 
-    prev_opens: int = page.evaluate("() => window.__meivaV2Sse.openCount()")
-    assert page.evaluate("() => window.__meivaV2Sse.disconnect()") >= 1
-    page.wait_for_function(
+    prev_opens = int(str(page.evaluate("() => window.__meivaV2Sse.openCount()")))
+    assert int(str(page.evaluate("() => window.__meivaV2Sse.disconnect()"))) >= 1
+    _ = page.wait_for_function(
         "prev => window.__meivaV2Sse.openCount() > prev && window.__meivaV2Sse.ready()",
         arg=prev_opens,
         timeout=15_000,
@@ -110,436 +108,158 @@ def _assert_monotonic_across_reload_switch_reconnect(
     return after_reconnect
 
 
-def test_i3_working_and_worked_clock_never_regress_or_reset_on_v2_frames(
+def test_i3_clock_survives_reload_switch_reconnect_and_block_completion(
     playwright_browser: Browser,
     frontend_target: str,
 ) -> None:
-    turn_start = fmt_iso(server_now(-12.0))
-    state = V2BackendState(
-        agent1_status="running",
-        active_turn_id="turn-1",
-        active_turn_started_at=turn_start,
-        items=[
-            V2BackendState.event(
-                agent_id=1,
-                seq=1,
-                kind="input",
-                started_at=turn_start,
-                ended_at=turn_start,
-                body={
-                    "type": "input",
-                    "text": "Run invariant I3",
-                    "source": "user",
-                    "inbound_id": 1,
-                },
-            )
-        ],
-        agent2_items=[
-            V2BackendState.event(
-                agent_id=2,
-                seq=1,
-                kind="reply",
-                started_at=turn_start,
-                ended_at=turn_start,
-                turn_id=None,
-                body={"type": "reply", "text": "Agent 2 standing by", "user_facing": True},
-            )
-        ],
-    )
+    scenario = load_i3_scenario()
+    state = V2BackendState(scenario)
     page = open_v2_page(playwright_browser, frontend_target, state)
     trace: list[dict[str, str]] = []
     try:
         pending = page.locator(WORKING_ROW)
-        pending_t0 = _read_working(pending)
-        assert pending_t0 >= 10, f"expected >=10s from skewed server clock, got {pending_t0}s"
-        page.wait_for_timeout(TICK_WAIT_MS)
-        pending_t1 = _read_working(pending)
-        assert pending_t1 >= pending_t0 + 1, (
-            f"pending clock stalled: {pending_t0}s -> {pending_t1}s"
-        )
+        assert _read_working(pending) == 1
+        scenario.set_browser_clock(page, state.stage, seconds=1)
+        expect(pending).to_have_text("Working for 2s", timeout=5_000)
 
-        state.active_drafts = [
-            V2BackendState.draft_block(
-                block_id="blk-reason-1",
-                kind="reasoning",
-                text="Analyzing the invariant...",
-                delta_seq="1",
-                started_at=turn_start,
-            )
-        ]
-        assert (
-            emit_sse(
-                page,
-                "all",
-                V2BackendState.draft_event(
-                    block_id="blk-reason-1",
-                    kind="reasoning",
-                    delta_seq="1",
-                    op="replace",
-                    text="Analyzing the invariant...",
-                    started_at=turn_start,
-                ),
-            )
-            >= 1
-        )
-        title = page.locator(TURN_TITLE).last
-        after_draft = _read_working(title)
-        assert after_draft >= pending_t1, (
-            f"regressed on first draft: {pending_t1}s -> {after_draft}s"
-        )
+        state.stage = "mid_reasoning"
+        scenario.set_browser_clock(page, state.stage)
+        initial, *remaining = scenario.block_frames("blk-reason-1")
+        assert emit_sse(page, "all", initial) >= 1
+        title = page.locator(TURN_TITLE).first
+        expect(title).to_have_text("Working for 3s", timeout=5_000)
+        after_reconnect = _assert_monotonic_across_reload_switch_reconnect(page, 3, trace, scenario)
+        assert after_reconnect == 3
 
-        after_reconnect = _assert_monotonic_across_reload_switch_reconnect(page, after_draft, trace)
+        state.stage = "after_tool_result"
+        scenario.set_browser_clock(page, state.stage)
+        assert emit_sse(page, "all", [*remaining, *scenario.block_frames("blk-tool-1")]) >= 1
+        expect(title).to_have_text("Working for 8s", timeout=5_000)
 
-        block1_end = fmt_iso(server_now())
-        state.items.append(
-            V2BackendState.event(
-                agent_id=1,
-                seq=2,
-                kind="reasoning",
-                started_at=turn_start,
-                ended_at=block1_end,
-                block_id="blk-reason-1",
-                body={"type": "reasoning", "text": "Analyzing the invariant..."},
-            )
-        )
-        state.active_drafts = [
-            V2BackendState.draft_block(
-                block_id="blk-code-2",
-                kind="tool_call",
-                text="print('ok')",
-                delta_seq="1",
-                started_at=block1_end,
-            )
-        ]
-        emit_sse(
-            page,
-            "all",
-            [
-                V2BackendState.draft_event(
-                    block_id="blk-reason-1",
-                    kind="reasoning",
-                    delta_seq="2",
-                    op="append",
-                    text="",
-                    started_at=turn_start,
-                    ended_at=block1_end,
-                    done=True,
-                ),
-                {"role": "timeline_head", "agent_id": 1, "head_seq": "2", "freshness": "fresh"},
-            ],
-        )
-        page.wait_for_timeout(400)
-        after_block_end = _read_working(title)
-        assert after_block_end >= after_reconnect, (
-            f"regressed when block completed: {after_reconnect}s -> {after_block_end}s"
-        )
-
-        turn_end = fmt_iso(server_now(1.0))
-        state.items.append(
-            V2BackendState.event(
-                agent_id=1,
-                seq=3,
-                kind="tool_call",
-                started_at=block1_end,
-                ended_at=turn_end,
-                block_id="blk-code-2",
-                body={"type": "tool_call", "text": "print('ok')", "tool": "python"},
-            )
-        )
-        state.active_turn_id = None
-        state.active_turn_started_at = None
-        state.active_drafts = []
-        state.agent1_status = "idling"
-        emit_sse(
-            page,
-            "all",
-            {"role": "timeline_head", "agent_id": 1, "head_seq": "3", "freshness": "fresh"},
-        )
-        emit_sse(page, "global", {"role": "agent_updated", "agent_id": 1})
-        expect(title).to_have_text(WORKED_TEXT, timeout=5_000)
-        worked_seconds = _parse_seconds(title.inner_text(), WORKED_TEXT)
-        assert worked_seconds >= after_block_end, (
-            f"Worked for regressed below last Working for: {after_block_end}s -> {worked_seconds}s"
-        )
+        state.stage = "after_visible_reply_empty_next_block"
+        assert emit_sse(page, "all", scenario.head(state.stage)) >= 1
+        expect(title).to_have_text("Worked for 8s", timeout=5_000)
         drain_clock_trace(page, trace)
         _assert_clock_trace(trace)
     finally:
         page.context.close()
 
 
-def test_i3_continue_working_after_mid_turn_visible_reply_never_jumps(
+def test_i3_work_after_visible_reply_counts_from_previous_end_and_settles(
     playwright_browser: Browser,
     frontend_target: str,
 ) -> None:
-    t0_dt = server_now(-300.0)
-    t0 = fmt_iso(t0_dt)
-    t1 = fmt_iso(t0_dt + timedelta(seconds=15))
-    reply_end = fmt_iso(server_now(-3.0))
-    state = V2BackendState(
-        agent1_status="running",
-        active_turn_id="turn-1",
-        active_turn_started_at=t0,
-        items=[
-            V2BackendState.event(
-                agent_id=1,
-                seq=1,
-                kind="input",
-                started_at=t0,
-                ended_at=t0,
-                body={
-                    "type": "input",
-                    "text": "Send update then keep working",
-                    "source": "user",
-                    "inbound_id": 1,
-                },
-            ),
-            V2BackendState.event(
-                agent_id=1,
-                seq=2,
-                kind="reasoning",
-                started_at=t0,
-                ended_at=t1,
-                block_id="blk-1",
-                body={"type": "reasoning", "text": "Initial analysis"},
-            ),
-            V2BackendState.event(
-                agent_id=1,
-                seq=3,
-                kind="reply",
-                started_at=t1,
-                ended_at=reply_end,
-                block_id="blk-reply",
-                body={"type": "reply", "text": "Interim progress update", "user_facing": True},
-            ),
-        ],
-    )
+    scenario = load_i3_scenario()
+    state = V2BackendState(scenario, stage="after_visible_reply_empty_next_block")
     page = open_v2_page(playwright_browser, frontend_target, state)
     trace: list[dict[str, str]] = []
+    continued_header_ids: list[str] = []
     try:
-        first_toggle = page.locator(TURN_TITLE).first
-        expect(first_toggle).to_have_text("Worked for 15s", timeout=5_000)
+        first = page.locator(TURN_TITLE).first
+        second = page.locator(TURN_TITLE).nth(1)
+        expect(first).to_have_text("Worked for 8s", timeout=5_000)
+        expect(
+            page.get_by_text("Initial health check passed; running verification next.")
+        ).to_be_visible()
+        drain_clock_trace(page, trace)
+        _assert_clock_trace(trace)
+        trace.clear()
 
-        state.active_drafts = [
-            V2BackendState.draft_block(
-                block_id="blk-after-reply",
-                kind="reasoning",
-                text="Continuing after visible reply...",
-                delta_seq="1",
-                started_at=reply_end,
-            )
-        ]
-        assert (
-            emit_sse(
-                page,
-                "all",
-                V2BackendState.draft_event(
-                    block_id="blk-after-reply",
-                    kind="reasoning",
-                    delta_seq="1",
-                    op="replace",
-                    text="Continuing after visible reply...",
-                    started_at=reply_end,
-                ),
-            )
-            >= 1
+        state.stage = "continuing_after_visible_reply"
+        scenario.set_browser_clock(page, state.stage)
+        start, finish = scenario.block_frames("blk-reason-2")
+        assert emit_sse(page, "all", start) >= 1
+        expect(second).to_have_text("Working for 2s", timeout=5_000)
+        live_id = second.locator("xpath=ancestor::*[@data-turn-id][1]").get_attribute(
+            "data-turn-id"
         )
-        second_toggle = page.locator(TURN_TITLE).nth(1)
-        block2_t0 = _read_working(second_toggle)
-        assert block2_t0 < 30, f"post-reply block jumped to turn start: {block2_t0}s"
-        page.wait_for_timeout(TICK_WAIT_MS)
-        block2_t1 = _read_working(second_toggle)
-        assert block2_t1 >= block2_t0 + 1
+        assert live_id is not None
+        continued_header_ids.append(live_id)
+        drain_clock_trace(page, trace)
+        _ = page.reload(wait_until="domcontentloaded")
+        expect(second).to_have_text("Working for 2s", timeout=5_000)
+
+        scenario.set_browser_clock(page, state.stage, seconds=1)
+        expect(second).to_have_text("Working for 3s", timeout=5_000)
+        state.stage = "mid_turn_steered_input"
+        steered_input = scenario.block_frames("blk-input-2")
+        reply_start, reply_finish = scenario.block_frames("blk-reply-2")
+        assert emit_sse(page, "all", [finish, *steered_input, reply_start]) >= 1
+        expect(page.get_by_text("Also include disk usage summary")).to_be_visible()
+        expect(second).to_have_text("Worked for 3s", timeout=5_000)
+
+        state.stage = "turn_ended_settled"
+        assert emit_sse(page, "all", [reply_finish, scenario.head(state.stage)]) >= 1
+        expect(page.get_by_text("Verification complete and disk usage is nominal.")).to_be_visible()
+        scenario.set_browser_clock(page, state.stage)
+        state.status = "idling"
+        assert emit_sse(page, "global", scenario.agent_updated) >= 1
+        expect(second).to_have_text("Worked for 3s", timeout=5_000)
 
         drain_clock_trace(page, trace)
-        page.reload(wait_until="domcontentloaded")
-        page.wait_for_function(
-            "() => window.__meivaV2Sse && window.__meivaV2Sse.ready()", timeout=15_000
+        settled_id = second.locator("xpath=ancestor::*[@data-turn-id][1]").get_attribute(
+            "data-turn-id"
         )
-        second_toggle = page.locator(TURN_TITLE).nth(1)
-        block2_after_reload = _read_working(second_toggle)
-        assert block2_after_reload >= block2_t1
-
-        block2_end = fmt_iso(server_now(1.0))
-        state.items.append(
-            V2BackendState.event(
-                agent_id=1,
-                seq=4,
-                kind="reasoning",
-                started_at=reply_end,
-                ended_at=block2_end,
-                block_id="blk-after-reply",
-                body={"type": "reasoning", "text": "Continuing after visible reply..."},
-            )
-        )
-        state.active_turn_id = None
-        state.active_turn_started_at = None
-        state.active_drafts = []
-        state.agent1_status = "idling"
-        emit_sse(
-            page,
-            "all",
-            {"role": "timeline_head", "agent_id": 1, "head_seq": "4", "freshness": "fresh"},
-        )
-        emit_sse(page, "global", {"role": "agent_updated", "agent_id": 1})
-        expect(second_toggle).to_have_text(WORKED_TEXT, timeout=5_000)
-        worked2 = _parse_seconds(second_toggle.inner_text(), WORKED_TEXT)
-        assert worked2 >= block2_after_reload
-        assert worked2 < 60
-        drain_clock_trace(page, trace)
+        assert settled_id is not None
+        continued_header_ids.append(settled_id)
         _assert_clock_trace(
-            trace,
-            group_by={
-                "sk-1-2": "block1",
-                "runtime.draft.1.turn-1.reasoning.blk-after-reply": "block2",
-                "sk-1-4": "block2",
-            },
+            trace, group_by=dict.fromkeys(continued_header_ids, "after-visible-reply")
         )
     finally:
         page.context.close()
 
 
-def test_i3_idle_agent_stops_working_and_ticking_even_when_store_has_unclosed_turn(
+def test_idle_agent_freezes_clock_even_with_an_open_turn_snapshot(
     playwright_browser: Browser,
     frontend_target: str,
 ) -> None:
-    t0_dt = server_now(-15.0)
-    t0 = fmt_iso(t0_dt)
-    t1 = fmt_iso(t0_dt + timedelta(seconds=6))
-    state = V2BackendState(
-        agent1_status="running",
-        active_turn_id="turn-open",
-        active_turn_started_at=t0,
-        items=[
-            V2BackendState.event(
-                agent_id=1,
-                seq=1,
-                kind="input",
-                started_at=t0,
-                ended_at=t0,
-                turn_id="turn-open",
-                body={
-                    "type": "input",
-                    "text": "Check idle gate",
-                    "source": "user",
-                    "inbound_id": 1,
-                },
-            ),
-            V2BackendState.event(
-                agent_id=1,
-                seq=2,
-                kind="reasoning",
-                started_at=t0,
-                ended_at=t1,
-                turn_id="turn-open",
-                body={"type": "reasoning", "text": "Finished thinking"},
-            ),
-        ],
-    )
+    scenario = load_i3_scenario()
+    state = V2BackendState(scenario, stage="after_tool_result")
     page = open_v2_page(playwright_browser, frontend_target, state)
-    trace: list[dict[str, str]] = []
     try:
-        title = page.locator(TURN_TITLE).last
-        running_s = _read_working(title)
-        assert running_s >= 13
-
-        state.agent1_status = "idling"
-        assert emit_sse(page, "global", {"role": "agent_updated", "agent_id": 1}) >= 1
-        expect(title).to_have_text(WORKED_TEXT, timeout=5_000)
-        settled_label = title.inner_text().strip()
-        assert settled_label == "Worked for 6s"
-        page.wait_for_timeout(TICK_WAIT_MS)
-        assert title.inner_text().strip() == settled_label, (
-            "clock kept ticking after agent went idling"
-        )
-        drain_clock_trace(page, trace)
-        assert trace and all(e["text"].strip() not in {"Working", "Worked"} for e in trace)
+        title = page.locator(TURN_TITLE).first
+        expect(title).to_have_text("Working for 8s", timeout=5_000)
+        state.status = "idling"
+        assert emit_sse(page, "global", scenario.agent_updated) >= 1
+        expect(title).to_have_text("Worked for 8s", timeout=5_000)
+        scenario.set_browser_clock(page, state.stage, seconds=4)
+        page.wait_for_timeout(1_200)
+        expect(title).to_have_text("Worked for 8s")
     finally:
         page.context.close()
 
 
-def test_delta_seq_gap_refetches_immediately_without_blanking_draft(
+def test_delta_seq_gap_refetches_generated_snapshot_without_blanking_draft(
     playwright_browser: Browser,
     frontend_target: str,
 ) -> None:
-    t0 = fmt_iso(server_now(-5.0))
-    state = V2BackendState(
-        agent1_status="running",
-        active_turn_id="turn-1",
-        active_turn_started_at=t0,
-        delivery_mode="naive",
-        items=[
-            V2BackendState.event(
-                agent_id=1,
-                seq=1,
-                kind="input",
-                started_at=t0,
-                ended_at=t0,
-                body={
-                    "type": "input",
-                    "text": "Stream with gap",
-                    "source": "user",
-                    "inbound_id": 1,
-                },
-            )
-        ],
-        active_drafts=[
-            V2BackendState.draft_block(
-                block_id="blk-reply-gap",
-                kind="reply",
-                text="Visible before gap",
-                delta_seq="1",
-                started_at=t0,
-            )
-        ],
-    )
+    scenario = load_i3_scenario()
+    state = V2BackendState(scenario, stage="mid_reasoning")
     page = open_v2_page(playwright_browser, frontend_target, state)
     try:
-        expect(page.get_by_text("Visible before gap")).to_be_visible(timeout=5_000)
+        page.locator(TURN_TITLE).first.click()
+        page.get_by_role("button", name=re.compile(r"^Thinking for")).click()
+        draft_text = page.get_by_text(re.compile(r"^Checking service"))
+        expect(draft_text).to_be_visible(timeout=5_000)
         before_refetches = len(state.after_seq_requests)
-
-        state.active_drafts = [
-            V2BackendState.draft_block(
-                block_id="blk-reply-gap",
-                kind="reply",
-                text="Visible before gap and recovered cleanly",
-                delta_seq="3",
-                started_at=t0,
-            )
-        ]
-        page.evaluate(
+        _ = page.evaluate(
             """() => {
-              window.__sawBlankDraft = false;
+              const workingText = 'Checking service';
+              let disappeared = false;
               const check = () => {
-                const prose = document.querySelector('[data-testid="agent-message-prose"]');
-                if (!prose || prose.textContent.trim().length === 0) window.__sawBlankDraft = true;
+                if (!document.body.textContent.includes(workingText)) disappeared = true;
               };
               const obs = new MutationObserver(check);
               obs.observe(document.body, { subtree: true, childList: true, characterData: true });
-              window.__stopBlankObs = () => { obs.disconnect(); return window.__sawBlankDraft; };
+              window.__stopBlankObs = () => { obs.disconnect(); return disappeared; };
             }"""
         )
-        assert (
-            emit_sse(
-                page,
-                "all",
-                V2BackendState.draft_event(
-                    block_id="blk-reply-gap",
-                    kind="reply",
-                    delta_seq="3",
-                    op="append",
-                    text=" skipped-frame",
-                    started_at=t0,
-                ),
-            )
-            >= 1
-        )
-        expect(page.get_by_text("Visible before gap and recovered cleanly")).to_be_visible(
-            timeout=5_000
-        )
-        saw_blank: bool = page.evaluate("() => window.__stopBlankObs()")
-        assert not saw_blank, "draft text blanked out on delta_seq gap"
-        assert len(state.after_seq_requests) > before_refetches, (
-            "client did not immediately refetch /timeline/v2?after_seq= on delta_seq gap"
-        )
+
+        state.stage = "after_tool_result"
+        _, _, final_frame = scenario.block_frames("blk-reason-1")
+        assert emit_sse(page, "all", final_frame) >= 1
+        expect(page.get_by_text("Checking service health first.")).to_be_visible(timeout=5_000)
+        assert page.evaluate("() => window.__stopBlankObs()") is False
+        assert len(state.after_seq_requests) > before_refetches
     finally:
         page.context.close()

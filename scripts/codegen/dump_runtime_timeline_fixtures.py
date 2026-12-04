@@ -31,7 +31,7 @@ from base.api_contracts.runtime_event import (  # noqa: E402
     format_utc_ms,
 )
 from base.api_contracts.user_delivery import UserDeliveryMode  # noqa: E402
-from base.events.live.projection import TimelineDraft, TimelineHead  # noqa: E402
+from base.events.live.projection import AgentUpdated, TimelineDraft, TimelineHead  # noqa: E402
 from gateway.agents.history.runtime_timeline import TimelinePage  # noqa: E402
 from services.agent_runner.agent_host.timeline.live_tracker import LiveBlockTracker  # noqa: E402
 
@@ -255,6 +255,14 @@ def build_i3_working_clock_scenario() -> dict[str, object]:
     raw_frames: list[str] = []
     pages: dict[str, dict[str, object]] = {}
 
+    pages["other_agent"] = _page_snapshot(
+        server_now=_ts(1),
+        head_seq=0,
+        active_turn_id=None,
+        active_turn_started_at=None,
+        items=[],
+        active_drafts=[],
+    )
     pages["initial_empty_block"] = _page_snapshot(
         server_now=_ts(1),
         head_seq=2,
@@ -285,7 +293,15 @@ def build_i3_working_clock_scenario() -> dict[str, object]:
     _ = tracker.emit(
         "blk-reason-1",
         "reasoning",
-        "health first.",
+        "health ",
+        replace=False,
+        now=_ts(3),
+        enqueue=raw_frames.append,
+    )
+    _ = tracker.emit(
+        "blk-reason-1",
+        "reasoning",
+        "first.",
         replace=False,
         done=True,
         now=_ts(4),
@@ -349,6 +365,7 @@ def build_i3_working_clock_scenario() -> dict[str, object]:
         now=_ts(10),
         enqueue=raw_frames.append,
     )
+    delivered_reply_index = len(raw_frames)
     pages["after_visible_reply_empty_next_block"] = _page_snapshot(
         server_now=_ts(11),
         head_seq=6,
@@ -433,6 +450,10 @@ def build_i3_working_clock_scenario() -> dict[str, object]:
     sse_frames: list[dict[str, object]] = [
         TimelineDraft.model_validate_json(raw).model_dump(mode="json") for raw in raw_frames
     ]
+    sse_frames.insert(
+        delivered_reply_index,
+        TimelineHead(agent_id=_AGENT_ID, head_seq="6", freshness="fresh").model_dump(mode="json"),
+    )
     sse_frames.append(
         TimelineHead(agent_id=_AGENT_ID, head_seq="10", freshness="fresh").model_dump(mode="json")
     )
@@ -452,6 +473,7 @@ def build_i3_working_clock_scenario() -> dict[str, object]:
         "turn_id": _TURN_ID,
         "turn_started_at": format_utc_ms(_T0),
         "turn_ended_at": format_utc_ms(_ts(18)),
+        "agent_updated": AgentUpdated(agent_id=_AGENT_ID).model_dump(mode="json"),
         "pages": pages,
         "sse_frames": sse_frames,
     }

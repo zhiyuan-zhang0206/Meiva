@@ -356,24 +356,19 @@ def event_body(kind: RuntimeEventKind, item: TimelineItem) -> RuntimeEventBody:
                 created_at=item.created_at,
                 user_facing=item.user_facing,
                 publication_key=_reply_publication_key(item),
-                model_call_ms=item.model_call_ms,
                 activity_pending=item.activity_pending,
             )
         case RuntimeEventKind.REASONING:
             return RuntimeReasoningBody(
                 text=item.payload,
                 created_at=item.created_at,
-                reasoning_ms=item.reasoning_ms,
                 reasoning_tokens=item.reasoning_tokens,
-                model_call_ms=item.model_call_ms,
             )
         case RuntimeEventKind.TOOL_CALL:
             return RuntimeToolCallBody(
                 text=item.payload,
                 created_at=item.created_at,
                 source=item.source,
-                code_elapsed_ms=item.code_elapsed_ms,
-                model_call_ms=item.model_call_ms,
                 activity_pending=item.activity_pending,
                 sdk_calls=item.sdk_calls,
             )
@@ -381,7 +376,6 @@ def event_body(kind: RuntimeEventKind, item: TimelineItem) -> RuntimeEventBody:
             return RuntimeToolResultBody(
                 text=item.payload,
                 created_at=item.created_at,
-                exec_ms=item.exec_ms,
             )
         case RuntimeEventKind.ATTACHMENT:
             return RuntimeAttachmentBody(

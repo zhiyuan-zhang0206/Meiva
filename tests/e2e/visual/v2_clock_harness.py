@@ -2,15 +2,24 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import Browser, Page, Route
+from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import harness_capabilities
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from tests.e2e.visual.stubbed_home import new_context
 
-SERVER_CLOCK_SKEW_SECONDS = 180.0
+BROWSER_CLOCK_SKEW = timedelta(minutes=3)
+SCENARIO_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "fixtures"
+    / "runtime_timeline"
+    / "i3_working_clock_scenario.json"
+)
 
 _SCRIPTED_V2_SSE_JS = """
 (() => {
@@ -141,24 +150,6 @@ _EMPTY_TOKEN_USAGE: dict[str, int] = {
 _STATIC_API_STUBS: dict[str, object] = {
     "/api/auth/check": {"authenticated": True},
     "/api/settings": {"settings": [{"key": "behavior.replySuggestions", "value": False}]},
-    "/api/agents/1/token-usage": _EMPTY_TOKEN_USAGE,
-    "/api/agents/2/token-usage": _EMPTY_TOKEN_USAGE,
-    "/api/agents/1/pending": [],
-    "/api/agents/2/pending": [],
-    "/api/agents/1/user-messages": {"mode": "prefix", "seen_id": 0, "items": []},
-    "/api/agents/2/user-messages": {"mode": "prefix", "seen_id": 0, "items": []},
-    "/api/agents/1/to-user": {
-        "content": None,
-        "version": None,
-        "modified_at": None,
-        "legacy_html": False,
-    },
-    "/api/agents/2/to-user": {
-        "content": None,
-        "version": None,
-        "modified_at": None,
-        "legacy_html": False,
-    },
     "/api/questions/open": [],
     "/api/alerts/firing": {"alerts": [], "count": 0},
     "/api/config": {"fields": []},
@@ -166,12 +157,17 @@ _STATIC_API_STUBS: dict[str, object] = {
 }
 
 
-def fmt_iso(dt: datetime) -> str:
-    return dt.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
-def server_now(offset_seconds: float = 0.0) -> datetime:
-    return datetime.now(UTC) + timedelta(seconds=SERVER_CLOCK_SKEW_SECONDS + offset_seconds)
+_AGENT_API_STUBS: dict[str, object] = {
+    "token-usage": _EMPTY_TOKEN_USAGE,
+    "pending": [],
+    "user-messages": {"mode": "prefix", "seen_id": 0, "items": []},
+    "to-user": {
+        "content": None,
+        "version": None,
+        "modified_at": None,
+        "legacy_html": False,
+    },
+}
 
 
 def _agent_row(agent_id: int, label: str, status: str) -> dict[str, object]:
@@ -199,151 +195,57 @@ def _agent_row(agent_id: int, label: str, status: str) -> dict[str, object]:
     }
 
 
+@dataclass(frozen=True)
+class I3Scenario:
+    agent_id: int
+    pages: dict[str, dict[str, object]]
+    sse_frames: list[dict[str, object]]
+    agent_updated: dict[str, object]
+
+    @property
+    def other_agent_id(self) -> int:
+        return self.agent_id + 1
+
+    def block_frames(self, block_id: str) -> list[dict[str, object]]:
+        return [frame for frame in self.sse_frames if frame.get("block_id") == block_id]
+
+    def head(self, stage: str) -> dict[str, object]:
+        head_seq = self.pages[stage]["head_seq"]
+        [frame] = [frame for frame in self.sse_frames if frame.get("head_seq") == head_seq]
+        return frame
+
+    def set_browser_clock(self, page: Page, stage: str, *, seconds: int = 0) -> None:
+        snapshot_now = datetime.fromisoformat(str(self.pages[stage]["server_now"]))
+        page.clock.set_fixed_time(snapshot_now - BROWSER_CLOCK_SKEW + timedelta(seconds=seconds))
+
+
+def load_i3_scenario() -> I3Scenario:
+    return TypeAdapter(I3Scenario).validate_json(SCENARIO_PATH.read_bytes())
+
+
 @dataclass
 class V2BackendState:
-    agent1_status: str = "running"
-    active_turn_id: str | None = "turn-1"
-    active_turn_started_at: str | None = None
-    delivery_mode: str = "prefix"
-    items: list[dict[str, object]] = field(default_factory=list)
-    active_drafts: list[dict[str, object]] = field(default_factory=list)
-    agent2_items: list[dict[str, object]] = field(default_factory=list)
+    scenario: I3Scenario
+    stage: str = "initial_empty_block"
+    status: str = "running"
     after_seq_requests: list[str] = field(default_factory=list)
 
-    @staticmethod
-    def event(
-        *,
-        agent_id: int,
-        seq: int,
-        kind: str,
-        started_at: str,
-        ended_at: str,
-        body: dict[str, object],
-        turn_id: str | None = "turn-1",
-        block_id: str | None = None,
-    ) -> dict[str, object]:
-        return {
-            "schema_version": 2,
-            "agent_id": agent_id,
-            "seq": str(seq),
-            "epoch": 1,
-            "context_id": f"ctx-{agent_id}",
-            "kind": kind,
-            "source_key": f"sk-{agent_id}-{seq}",
-            "turn_id": turn_id,
-            "block_id": block_id,
-            "provenance": "native",
-            "started_at": started_at,
-            "ended_at": ended_at,
-            "body_state": "available",
-            "body": body,
-        }
-
-    @staticmethod
-    def draft_block(
-        *,
-        block_id: str,
-        kind: str,
-        text: str,
-        delta_seq: str,
-        started_at: str,
-        ended_at: str | None = None,
-        done: bool = False,
-    ) -> dict[str, object]:
-        return {
-            "turn_id": "turn-1",
-            "block_id": block_id,
-            "kind": kind,
-            "text": text,
-            "delta_seq": delta_seq,
-            "done": done,
-            "started_at": started_at,
-            "ended_at": ended_at,
-        }
-
-    @staticmethod
-    def draft_event(
-        *,
-        block_id: str,
-        kind: str,
-        delta_seq: str,
-        op: str,
-        text: str,
-        started_at: str,
-        ended_at: str | None = None,
-        done: bool = False,
-    ) -> dict[str, object]:
-        return {
-            "role": "timeline_draft",
-            "agent_id": 1,
-            "epoch": 1,
-            "context_id": "ctx-1",
-            "turn_id": "turn-1",
-            "block_id": block_id,
-            "kind": kind,
-            "delta_seq": delta_seq,
-            "op": op,
-            "text": text,
-            "done": done,
-            "started_at": started_at,
-            "ended_at": ended_at,
-        }
-
-    def head_seq(self) -> str:
-        return str(max((int(str(it["seq"])) for it in self.items), default=0))
-
     def timeline_page_for(self, agent_id: int, after_seq: str | None) -> dict[str, object]:
-        now_iso = fmt_iso(server_now())
-        if agent_id == 2:
-            head = str(max((int(str(it["seq"])) for it in self.agent2_items), default=0))
-            items = (
-                [it for it in self.agent2_items if int(str(it["seq"])) > int(after_seq)]
-                if after_seq is not None
-                else list(self.agent2_items)
-            )
-            return {
-                "route": "v2",
-                "head_seq": head,
-                "scanned_through": head,
-                "retention_floor": "0",
-                "active_context_id": "ctx-2",
-                "active_epoch": 1,
-                "active_turn_id": None,
-                "active_turn_started_at": None,
-                "server_now": now_iso,
-                "fence": [],
-                "fence_after_seq": None,
-                "older_before_seq": None,
-                "reset_window": False,
-                "quote_eligible": [],
-                "delivery_mode": "prefix",
-                "active_drafts": [],
-                "items": items,
-            }
-        head = self.head_seq()
-        if after_seq is not None:
+        stage = self.stage if agent_id == self.scenario.agent_id else "other_agent"
+        snapshot = self.scenario.pages[stage]
+        if after_seq is None:
+            return snapshot
+        if agent_id == self.scenario.agent_id:
             self.after_seq_requests.append(after_seq)
-            items = [it for it in self.items if int(str(it["seq"])) > int(after_seq)]
-        else:
-            items = list(self.items)
+        items = snapshot["items"]
+        assert is_object_list(items)
         return {
-            "route": "v2",
-            "head_seq": head,
-            "scanned_through": head,
-            "retention_floor": "0",
-            "active_context_id": "ctx-1",
-            "active_epoch": 1,
-            "active_turn_id": self.active_turn_id,
-            "active_turn_started_at": self.active_turn_started_at,
-            "server_now": now_iso,
-            "fence": [],
-            "fence_after_seq": None,
-            "older_before_seq": None,
-            "reset_window": False,
-            "quote_eligible": [],
-            "delivery_mode": self.delivery_mode,
-            "active_drafts": list(self.active_drafts),
-            "items": items,
+            **snapshot,
+            "items": [
+                item
+                for item in items
+                if is_object_dict(item) and int(str(item["seq"])) > int(after_seq)
+            ],
         }
 
 
@@ -360,39 +262,47 @@ def _stub_response(
         return {"agents": [a1, a2], "ancestors": []}
     if path == "/api/agents":
         return {"agents": [a1, a2], "next_cursor": None}
-    if path in {"/api/agents/1", "/api/agents/2"}:
-        row = a1 if path.endswith("/1") else a2
+    primary = f"/api/agents/{state.scenario.agent_id}"
+    secondary = f"/api/agents/{state.scenario.other_agent_id}"
+    if path in {primary, secondary}:
+        row = a1 if path == primary else a2
         return {
             **row,
             "questions_awaiting_response": [],
             "fork_source_checkpoint_id": None,
             "last_probe_at": None,
         }
-    if path in {"/api/agents/1/timeline/v2", "/api/agents/2/timeline/v2"}:
-        agent_id = 1 if "/1/" in path else 2
+    if path in {f"{primary}/timeline/v2", f"{secondary}/timeline/v2"}:
+        agent_id = (
+            state.scenario.agent_id
+            if path.startswith(f"{primary}/")
+            else state.scenario.other_agent_id
+        )
         return state.timeline_page_for(agent_id, qs.get("after_seq", [None])[0])
-    return None
+    parent, _, resource = path.rpartition("/")
+    return _AGENT_API_STUBS.get(resource) if parent in {primary, secondary} else None
 
 
 def open_v2_page(browser: Browser, base_url: str, state: V2BackendState) -> Page:
     ctx = new_context(browser, 1280)
     page = ctx.new_page()
-    page.add_init_script(_SCRIPTED_V2_SSE_JS)
-    page.add_init_script(_CLOCK_OBSERVER_JS)
+    state.scenario.set_browser_clock(page, state.stage)
+    _ = page.add_init_script(_SCRIPTED_V2_SSE_JS)
+    _ = page.add_init_script(_CLOCK_OBSERVER_JS)
 
     def _route(route: Route) -> None:
         parsed = urlsplit(route.request.url)
-        a1 = _agent_row(1, "worker-one", state.agent1_status)
-        a2 = _agent_row(2, "worker-two", "idling")
+        a1 = _agent_row(state.scenario.agent_id, "worker-one", state.status)
+        a2 = _agent_row(state.scenario.other_agent_id, "worker-two", "idling")
         body = _stub_response(parsed.path, parse_qs(parsed.query), a1, a2, state)
         if body is not None:
             route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
         else:
             route.fulfill(status=404, body='{"detail": "stub: unknown endpoint"}')
 
-    page.route("**/api/**", _route)
-    page.goto(f"{base_url}/?agent_id=1", wait_until="domcontentloaded")
-    page.wait_for_function(
+    _ = page.route("**/api/**", _route)
+    _ = page.goto(f"{base_url}/?agent_id={state.scenario.agent_id}", wait_until="domcontentloaded")
+    _ = page.wait_for_function(
         "() => window.__meivaV2Sse && window.__meivaV2Sse.ready()", timeout=15_000
     )
     return page

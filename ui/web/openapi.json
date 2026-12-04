@@ -15131,17 +15131,6 @@
             ],
             "title": "Created At"
           },
-          "reasoning_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reasoning Ms"
-          },
           "reasoning_tokens": {
             "anyOf": [
               {
@@ -15152,17 +15141,6 @@
               }
             ],
             "title": "Reasoning Tokens"
-          },
-          "model_call_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model Call Ms"
           }
         },
         "additionalProperties": false,
@@ -15210,17 +15188,6 @@
               }
             ],
             "title": "Publication Key"
-          },
-          "model_call_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model Call Ms"
           },
           "activity_pending": {
             "anyOf": [
@@ -15350,28 +15317,6 @@
             ],
             "title": "Source"
           },
-          "code_elapsed_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Code Elapsed Ms"
-          },
-          "model_call_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model Call Ms"
-          },
           "activity_pending": {
             "anyOf": [
               {
@@ -15427,17 +15372,6 @@
               }
             ],
             "title": "Created At"
-          },
-          "exec_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Exec Ms"
           }
         },
         "additionalProperties": false,

@@ -193,7 +193,6 @@ class RuntimeReplyBody(BaseModel):
     created_at: str | None = Field(default=None, exclude_if=_omitted_when_none)
     user_facing: bool = True
     publication_key: str | None = Field(default=None, exclude_if=_omitted_when_none)
-    model_call_ms: int | None = Field(default=None, exclude_if=_omitted_when_none)
     activity_pending: bool | None = Field(default=None, exclude_if=_omitted_when_none)
 
 
@@ -203,9 +202,7 @@ class RuntimeReasoningBody(BaseModel):
     type: Literal["reasoning"] = "reasoning"
     text: str
     created_at: str | None = Field(default=None, exclude_if=_omitted_when_none)
-    reasoning_ms: int | None = Field(default=None, exclude_if=_omitted_when_none)
     reasoning_tokens: int | None = Field(default=None, exclude_if=_omitted_when_none)
-    model_call_ms: int | None = Field(default=None, exclude_if=_omitted_when_none)
 
 
 class RuntimeToolCallBody(BaseModel):
@@ -215,8 +212,6 @@ class RuntimeToolCallBody(BaseModel):
     text: str
     created_at: str | None = Field(default=None, exclude_if=_omitted_when_none)
     source: str | None = Field(default=None, exclude_if=_omitted_when_none)
-    code_elapsed_ms: int | None = Field(default=None, exclude_if=_omitted_when_none)
-    model_call_ms: int | None = Field(default=None, exclude_if=_omitted_when_none)
     activity_pending: bool | None = Field(default=None, exclude_if=_omitted_when_none)
     sdk_calls: list[SdkCall] | None = Field(default=None, exclude_if=_omitted_when_none)
 
@@ -227,7 +222,6 @@ class RuntimeToolResultBody(BaseModel):
     type: Literal["tool_result"] = "tool_result"
     text: str
     created_at: str | None = Field(default=None, exclude_if=_omitted_when_none)
-    exec_ms: int | None = Field(default=None, exclude_if=_omitted_when_none)
 
 
 class RuntimeAttachmentBody(BaseModel):
