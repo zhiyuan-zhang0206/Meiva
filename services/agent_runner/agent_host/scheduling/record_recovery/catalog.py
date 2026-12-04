@@ -155,12 +155,38 @@ async def validate_epoch(
     return epoch[4] is None
 
 
-async def require_separate_range(
-    conn: AsyncConnection, spec: BindingSpec, main: SourceRegistration
-) -> None:
-    prior = await aquery_one(
+@dataclass(frozen=True)
+class PriorRange:
+    record_revision: str
+    range_end: int | None
+    end_anchor_digest: str | None
+
+
+async def prior_range(
+    conn: AsyncConnection,
+    agent_id: int,
+    machine: str,
+    identity: str,
+    locator: str,
+    *,
+    exclude_binding_id: UUID | None = None,
+) -> PriorRange | None:
+    if exclude_binding_id is None:
+        return await aquery_one(
+            conn,
+            PriorRange,
+            """
+            SELECT s.record_revision,s.range_end,s.end_anchor_digest
+            FROM runtime_source_watermarks s JOIN runtime_record_bindings b USING (binding_id)
+            WHERE s.source_kind='record' AND b.agent_id=%s AND b.machine=%s
+              AND (s.source_identity=%s OR s.locator=%s)
+            ORDER BY s.range_end DESC NULLS FIRST LIMIT 1
+            """,
+            (agent_id, machine, identity, locator),
+        )
+    return await aquery_one(
         conn,
-        _PriorRange,
+        PriorRange,
         """
         SELECT s.record_revision,s.range_end,s.end_anchor_digest
         FROM runtime_source_watermarks s JOIN runtime_record_bindings b USING (binding_id)
@@ -168,7 +194,20 @@ async def require_separate_range(
           AND (s.source_identity=%s OR s.locator=%s) AND b.binding_id<>%s
         ORDER BY s.range_end DESC NULLS FIRST LIMIT 1
         """,
-        (spec.agent_id, spec.machine, main.identity, str(main.path), spec.binding_id),
+        (agent_id, machine, identity, locator, exclude_binding_id),
+    )
+
+
+async def require_separate_range(
+    conn: AsyncConnection, spec: BindingSpec, main: SourceRegistration
+) -> None:
+    prior = await prior_range(
+        conn,
+        spec.agent_id,
+        spec.machine,
+        main.identity,
+        str(main.path),
+        exclude_binding_id=spec.binding_id,
     )
     if prior is None:
         return
@@ -180,13 +219,6 @@ async def require_separate_range(
         raise StaleSourceError(
             "old prefix must be verified before opening the next source interval"
         )
-
-
-@dataclass(frozen=True)
-class _PriorRange:
-    record_revision: str
-    range_end: int | None
-    end_anchor_digest: str | None
 
 
 async def publish_binding(conn: AsyncConnection, spec: BindingSpec, state: str) -> bool:

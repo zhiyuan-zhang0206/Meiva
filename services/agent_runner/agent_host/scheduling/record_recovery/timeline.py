@@ -54,9 +54,11 @@ class RecordTimeline:
         binding = source.binding
         if (
             source.watermark.source_kind != RECORD
-            or binding.state != "active"
+            or binding.state not in ("active", "recovering")
             or lease is None
-            or lease.epoch != binding.epoch
+            or lease.epoch is None
+            or (binding.state == "active" and lease.epoch != binding.epoch)
+            or (binding.state == "recovering" and lease.epoch < binding.epoch)
             or not source.batch.candidates
         ):
             return None
@@ -65,10 +67,8 @@ class RecordTimeline:
             return None
         rows, projected = await self._project(conn, source, scope)
         origin = external_timeline_origin(binding.epoch, binding.harness, binding.session_id)
-        context = (
-            scope.context_id if scope.epoch == binding.epoch else timeline_id(origin, "context")
-        )
-        turns = await record_turn_ids(conn, source, origin, projected)
+        context = await _epoch_context_id(conn, binding.agent_id, binding.epoch, scope, origin)
+        turns = await record_turn_ids(conn, source, origin, context, projected)
         events, effects = index_record_rows(
             binding,
             source.watermark.legacy_settled_cut,
@@ -78,7 +78,15 @@ class RecordTimeline:
             rows,
             projected,
         )
-        head = await append_batches(conn, incarnation, binding.epoch, context, events, effects)
+        head = await append_batches(
+            conn,
+            incarnation,
+            binding.epoch,
+            context,
+            events,
+            effects,
+            allow_prior_epoch=binding.state == "recovering",
+        )
         await clear_external_timeline_pending(conn, binding.agent_id, projected)
         return head
 
@@ -104,6 +112,27 @@ class RecordTimeline:
             unread=self.unread,
         )
         return rows, projected
+
+
+async def _epoch_context_id(
+    conn: AsyncConnection,
+    agent_id: int,
+    epoch: int,
+    scope: TimelineScope,
+    origin: str,
+) -> UUID:
+    if scope.epoch == epoch:
+        return scope.context_id
+    row = await (
+        await conn.execute(
+            "SELECT context_id FROM agent_runtime_events "
+            "WHERE agent_id=%s AND epoch=%s ORDER BY seq DESC LIMIT 1",
+            (agent_id, epoch),
+        )
+    ).fetchone()
+    if row is not None and isinstance(row[0], UUID):
+        return row[0]
+    return timeline_id(origin, "context")
 
 
 async def project_record_rows(

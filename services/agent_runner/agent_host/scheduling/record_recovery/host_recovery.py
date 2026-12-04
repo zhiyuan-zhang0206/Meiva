@@ -10,9 +10,12 @@ from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from agent.ownership.hosted import admit_record_writer
 from agent.ownership.inbound import RuntimeOwnershipLostError
+from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Timers
+from base.db.rows import IdRow, aquery_all
+from base.db.transaction import async_write_transaction
 from base.events.live.bus import EventBus
 from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES
 from base.lm.harness.registration import SecureRandom
@@ -24,7 +27,12 @@ from base.lm.harness.session.transcript.record_file import (
 )
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
-from services.agent_runner.agent_host.runtime_timeline import seal_record_timeline
+from services.agent_runner.agent_host.runtime_timeline import (
+    close_dangling_turns,
+    seal_record_timeline,
+    timeline_schema,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.catalog import available
 from services.agent_runner.agent_host.scheduling.record_recovery.effects import (
     announce_refreshes,
     stage_refresh,
@@ -73,6 +81,8 @@ class HostRecordRecovery:
         self._machine = machine
         self._home = home
         self._runtime_owner = runtime_owner
+        self._delivery_mode = delivery_mode
+        self._publish_head = publish_head
         store = RecordStore(
             pool,
             timeline=seal_record_timeline,
@@ -117,12 +127,52 @@ class HostRecordRecovery:
         except (DatabaseError, PoolTimeout) as exc:
             logger.warning("record launch scan deferred: {}", type(exc).__name__)
             opened = []
-        for agent_id in dict.fromkeys((*changed, *opened)):
+        try:
+            dangling = await self._dangling_turn_wakes()
+        except (DatabaseError, PoolTimeout) as exc:
+            logger.warning("dangling turn scan deferred: {}", type(exc).__name__)
+            dangling = []
+        for agent_id in dict.fromkeys((*changed, *opened, *dangling)):
             await self._recover_idle(agent_id)
         try:
             await announce_refreshes(self._pool, self._bus, self._machine, _SCAN_PAGE)
         except (DatabaseError, PoolTimeout) as exc:
             logger.warning("record recovery refresh deferred: {}", type(exc).__name__)
+
+    async def _dangling_turn_wakes(self) -> list[int]:
+        async with self._pool.connection() as conn:
+            if not await available(conn) or not await timeline_schema(conn):
+                return []
+            rows = await aquery_all(
+                conn,
+                IdRow,
+                """
+                SELECT m.id
+                FROM agents_meta m
+                JOIN agent_runtime_streams s ON s.agent_id=m.id AND s.active
+                CROSS JOIN LATERAL (
+                    SELECT opened.epoch, opened.context_id, opened.turn_id, opened.seq
+                    FROM agent_runtime_events opened
+                    WHERE opened.agent_id=m.id AND opened.kind='turn_opened'
+                      AND opened.turn_id IS NOT NULL
+                    ORDER BY opened.seq DESC LIMIT 1
+                ) last_open
+                JOIN agent_harness_epochs e ON e.agent_id=m.id AND e.seq=last_open.epoch
+                WHERE m.machine=%s AND m.status='idling'
+                  AND (e.ended_at IS NOT NULL OR m.harness<>'meiva')
+                  AND NOT EXISTS (
+                      SELECT 1 FROM agent_runtime_events closed
+                      WHERE closed.agent_id=m.id
+                        AND closed.context_id=last_open.context_id
+                        AND closed.turn_id=last_open.turn_id
+                        AND closed.kind='turn_ended'
+                        AND closed.seq>last_open.seq
+                  )
+                ORDER BY m.id LIMIT %s
+                """,
+                (self._machine, _SCAN_PAGE),
+            )
+        return [row.id for row in rows]
 
     async def _recover_idle(self, agent_id: int) -> None:
         try:
@@ -133,14 +183,14 @@ class HostRecordRecovery:
             logger.warning("idle record writer deferred: {}", type(exc).__name__)
             return
         if incarnation is not None:
-            await self.recover(incarnation)
+            await self.recover(incarnation, close_current_epoch_turns=True)
 
     async def before_turn(
         self,
         incarnation: RuntimeIncarnation,
         harness: Harness,
     ) -> bool:
-        await self.recover(incarnation)
+        await self.recover(incarnation, close_current_epoch_turns=True)
         try:
             await self._launches.reserve(incarnation, self._machine, harness)
         except (
@@ -150,14 +200,29 @@ class HostRecordRecovery:
             StaleSourceError,
             StaleIncarnationError,
         ) as exc:
-            logger.warning("record launch intent deferred: {}", type(exc).__name__)
+            logger.warning(
+                "record launch intent deferred for agent {} harness {}: {}",
+                incarnation.agent_id,
+                harness.value,
+                type(exc).__name__,
+            )
             return False
         return True
 
-    async def recover(self, incarnation: RuntimeIncarnation) -> None:
+    async def recover(
+        self,
+        incarnation: RuntimeIncarnation,
+        *,
+        close_current_epoch_turns: bool = False,
+    ) -> None:
         try:
+            await self._launches.close_ended(incarnation, self._machine)
             await self._launches.attach(incarnation, self._machine)
+            await self._launches.ensure_current(incarnation, self._machine)
             await self._recovery.recover(incarnation, self._machine)
+            await self._close_dangling_turns(
+                incarnation, include_current_epoch=close_current_epoch_turns
+            )
         except (
             DatabaseError,
             PoolTimeout,
@@ -165,4 +230,29 @@ class HostRecordRecovery:
             StaleSourceError,
             StaleIncarnationError,
         ) as exc:
-            logger.warning("record recovery deferred: {}", type(exc).__name__)
+            logger.warning(
+                "record recovery deferred for agent {}: {}",
+                incarnation.agent_id,
+                type(exc).__name__,
+            )
+
+    async def _close_dangling_turns(
+        self,
+        incarnation: RuntimeIncarnation,
+        *,
+        include_current_epoch: bool,
+    ) -> None:
+        if incarnation.write_lease is None:
+            return
+        async with async_write_transaction(self._pool) as conn:
+            if not await available(conn) or not await timeline_schema(conn):
+                return
+            _ = await lock_runtime_writer(conn, incarnation)
+            head = await close_dangling_turns(
+                conn,
+                incarnation,
+                self._delivery_mode,
+                include_current_epoch=include_current_epoch,
+            )
+        if head is not None and self._publish_head is not None:
+            await self._publish_head(incarnation.agent_id, head)

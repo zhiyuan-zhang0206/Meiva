@@ -5,7 +5,7 @@ exports = ["catalog.py", "files.py", "host_recovery.py", "locators.py", "model.p
 
 [uses]
 "effects.py" = ["catalog.py", "files.py", "model.py"]
-"host_recovery.py" = ["effects.py", "files.py", "launches.py", "owner.py", "scanner.py", "store.py", "timeline.py"]
+"host_recovery.py" = ["catalog.py", "effects.py", "files.py", "launches.py", "owner.py", "scanner.py", "store.py", "timeline.py"]
 "launches.py" = ["catalog.py", "files.py", "locators.py", "model.py", "store.py"]
 "catalog.py" = ["files.py", "model.py"]
 "ledger.py" = ["model.py"]

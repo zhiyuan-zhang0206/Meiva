@@ -21,7 +21,7 @@ from base.agents.runtime_events.model import (
 from base.agents.runtime_events.store import append_seal, append_under_owner_lock
 from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance
 from base.api_contracts.user_delivery import UserDeliveryMode
-from base.db.rows import aquery_one
+from base.db.rows import aquery_all, aquery_one
 from base.db.transaction import AsyncConnectionSource
 from base.deploy.schema.forward_markers import RUNTIME_PUBLICATION_REFERENCE, RUNTIME_TIMELINE_INDEX
 from base.events.live.bus import EventBus
@@ -154,6 +154,8 @@ async def append_batches[Row](
     context: UUID,
     events: Sequence[IndexedEvent],
     effects: Sequence[EffectIntent],
+    *,
+    allow_prior_epoch: bool = False,
 ) -> int | None:
     if not events and not effects:
         return None
@@ -165,6 +167,7 @@ async def append_batches[Row](
             SealBatch(
                 epoch=epoch, context_id=context, events=tuple(events), effects=tuple(effects)
             ),
+            allow_prior_epoch=allow_prior_epoch,
         )
     for start in range(0, len(events), MAX_SEAL_EVENTS):
         head = await append_under_owner_lock(
@@ -175,6 +178,7 @@ async def append_batches[Row](
                 context_id=context,
                 events=tuple(events[start : start + MAX_SEAL_EVENTS]),
             ),
+            allow_prior_epoch=allow_prior_epoch,
         )
     for start in range(0, len(effects), MAX_SEAL_EVENTS):
         head = await append_under_owner_lock(
@@ -186,6 +190,91 @@ async def append_batches[Row](
                 events=(),
                 effects=tuple(effects[start : start + MAX_SEAL_EVENTS]),
             ),
+            allow_prior_epoch=allow_prior_epoch,
+        )
+    return head
+
+
+@dataclass(frozen=True)
+class _OpenTurn:
+    epoch: int
+    context_id: UUID
+    turn_id: UUID
+
+
+async def close_dangling_turns[Row](
+    conn: AsyncConnection[Row],
+    incarnation: RuntimeIncarnation,
+    default_mode: UserDeliveryMode,
+    *,
+    include_current_epoch: bool,
+) -> int | None:
+    lease = incarnation.write_lease
+    if lease is None or lease.epoch is None:
+        return None
+    scope = await active_scope(conn, incarnation.agent_id, default_mode)
+    if scope is None:
+        return None
+    agent_id = incarnation.agent_id
+    rows = await aquery_all(
+        conn,
+        _OpenTurn,
+        """
+        SELECT opened.epoch, opened.context_id, opened.turn_id
+        FROM agent_runtime_events opened
+        JOIN agent_harness_epochs e ON e.agent_id = opened.agent_id AND e.seq = opened.epoch
+        WHERE opened.agent_id = %s
+          AND opened.kind = 'turn_opened'
+          AND opened.turn_id IS NOT NULL
+          AND opened.epoch <= %s
+          AND NOT EXISTS (
+              SELECT 1 FROM agent_runtime_events closed
+              WHERE closed.agent_id = opened.agent_id
+                AND closed.context_id = opened.context_id
+                AND closed.turn_id = opened.turn_id
+                AND closed.kind = 'turn_ended'
+                AND closed.seq > opened.seq
+          )
+          AND (
+              (
+                  e.ended_at IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM runtime_record_bindings b
+                      LEFT JOIN runtime_source_watermarks w
+                        ON w.binding_id = b.binding_id AND w.source_kind = 'record'
+                      WHERE b.agent_id = opened.agent_id AND b.epoch = opened.epoch
+                        AND (
+                            b.state = 'active'
+                            OR (
+                                b.state = 'recovering'
+                                AND (w.range_end IS NULL OR w.complete_position < w.range_end)
+                            )
+                        )
+                  )
+              )
+              OR (%s AND opened.epoch = %s AND e.ended_at IS NULL)
+          )
+        ORDER BY opened.epoch, opened.seq
+        """,
+        (agent_id, lease.epoch, include_current_epoch, lease.epoch),
+    )
+    if not rows:
+        return None
+    grouped: dict[tuple[int, UUID], list[IndexedEvent]] = {}
+    for row in rows:
+        grouped.setdefault((row.epoch, row.context_id), []).append(
+            turn_event(agent_id, row.epoch, row.context_id, row.turn_id, boundary="ended")
+        )
+    head: int | None = None
+    for (epoch, context_id), events in grouped.items():
+        head = await append_batches(
+            conn,
+            incarnation,
+            epoch,
+            context_id,
+            events,
+            (),
+            allow_prior_epoch=epoch < lease.epoch,
         )
     return head
 

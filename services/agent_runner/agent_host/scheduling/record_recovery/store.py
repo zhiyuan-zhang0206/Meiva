@@ -142,6 +142,28 @@ class RecordStore:
             if result.rowcount != 1:
                 raise StaleSourceError("launch identity changed before confirmation")
 
+    async def retire_ended_launch(
+        self,
+        incarnation: RuntimeIncarnation,
+        spec: BindingSpec,
+    ) -> None:
+        _ = incarnation.require_agent(spec.agent_id)
+        async with async_write_transaction(self.pool) as conn:
+            if not await available(conn):
+                return
+            await require_writer(conn, incarnation, spec.machine, self._guard)
+            _ = await conn.execute(
+                """
+                UPDATE runtime_record_bindings b
+                SET state='compatibility_read_only', interest=FALSE, revision=b.revision+1
+                FROM agent_harness_epochs e
+                WHERE b.binding_id=%s AND b.agent_id=%s AND b.epoch=%s AND b.machine=%s
+                  AND b.state='launch_pending' AND e.agent_id=b.agent_id AND e.seq=b.epoch
+                  AND e.ended_at IS NOT NULL
+                """,
+                (spec.binding_id, spec.agent_id, spec.epoch, spec.machine),
+            )
+
     async def close(
         self,
         incarnation: RuntimeIncarnation,

@@ -24,6 +24,7 @@ from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleInc
 @dataclass(frozen=True)
 class _Head:
     last_seq: int
+    epoch: int
 
 
 @dataclass(frozen=True)
@@ -64,26 +65,40 @@ async def append_seal(
 
 
 async def append_under_owner_lock[Row](
-    conn: AsyncConnection[Row], incarnation: RuntimeIncarnation, batch: SealBatch
+    conn: AsyncConnection[Row],
+    incarnation: RuntimeIncarnation,
+    batch: SealBatch,
+    *,
+    allow_prior_epoch: bool = False,
 ) -> int | None:
     lease = incarnation.write_lease
-    if lease is None or lease.epoch != batch.epoch:
+    if (
+        lease is None
+        or lease.epoch is None
+        or (batch.epoch > lease.epoch if allow_prior_epoch else lease.epoch != batch.epoch)
+    ):
         raise StaleIncarnationError("Runtime timeline requires the current epoch lease")
     agent_id = incarnation.agent_id
     stream = await aquery_one(
         conn,
         _Head,
-        "SELECT last_seq FROM agent_runtime_streams WHERE agent_id=%s AND active FOR UPDATE",
+        "SELECT last_seq, epoch FROM agent_runtime_streams WHERE agent_id=%s AND active FOR UPDATE",
         (agent_id,),
     )
     if stream is None:
         return None
     head = await append_events(conn, agent_id, stream.last_seq, batch.events)
     if head != stream.last_seq:
-        await conn.execute(
-            "UPDATE agent_runtime_streams SET last_seq=%s, epoch=%s, context_id=%s WHERE agent_id=%s",
-            (head, batch.epoch, batch.context_id, agent_id),
-        )
+        if batch.epoch >= stream.epoch:
+            await conn.execute(
+                "UPDATE agent_runtime_streams SET last_seq=%s, epoch=%s, context_id=%s WHERE agent_id=%s",
+                (head, batch.epoch, batch.context_id, agent_id),
+            )
+        else:
+            await conn.execute(
+                "UPDATE agent_runtime_streams SET last_seq=%s WHERE agent_id=%s",
+                (head, agent_id),
+            )
     for kind in EffectKind:
         intents = tuple(effect for effect in batch.effects if effect.kind is kind)
         if intents:
