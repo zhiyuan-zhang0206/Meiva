@@ -10,7 +10,7 @@ import psycopg
 
 from base.agents.history.transcript_timeline.project import Projected
 from base.agents.history.transcript_timeline.record.harness import record_file
-from base.agents.runtime_events.model import IndexedEvent
+from base.agents.runtime_events.model import SealEvent
 from base.api_contracts.agent_contract import Harness
 from base.db.rows import aquery_one
 from base.deploy.schema.forward_markers import RUNTIME_PUBLICATION_REFERENCE
@@ -393,12 +393,16 @@ def prepare_external(
 def _backfill_turn_ids(
     binding: RecoveryBinding, origin: str, projected: Projected
 ) -> RecordTurnIds:
-    aliases: dict[str, UUID] = {}
+    aliases = {
+        entry.turn: timeline_id(origin, entry.turn)
+        for entry in projected.items
+        if entry.turn is not None
+    }
     if binding.harness != Harness.CODEX.value:
         for turn, input_key in projected.input_turns:
             if turn in projected.opened_turns:
-                _ = aliases.setdefault(
-                    turn, external_input_turn_id(origin, binding.process_generation, input_key)
+                aliases[turn] = external_input_turn_id(
+                    origin, binding.process_generation, input_key
                 )
     return RecordTurnIds(origin, aliases)
 
@@ -548,7 +552,7 @@ async def _project_and_index_external(
     scope: TimelineScope,
     context_id: UUID,
     unread: UnreadRows,
-) -> list[IndexedEvent]:
+) -> list[SealEvent]:
     if not prepared.rows:
         return []
     projected = await project_record_rows(

@@ -5,7 +5,6 @@ from hashlib import sha256
 from uuid import UUID, uuid4
 
 import psycopg
-import pytest
 from psycopg.rows import DictRow
 
 from base.agents.history.runtime_locators import NativeBodyBatch, source_key
@@ -511,20 +510,20 @@ def _assert_backfilled_times(
 ) -> None:
     native_times = _fetch_times(db_conn, native_agent)
     assert {seq: native_times[seq] for seq in (1, 2, 3, 4, 5, 6, 7, 9)} == {
-        1: (t0, t0),
+        1: (None, None),
         2: (t0, t0),
         3: (t0, t0 + timedelta(seconds=6)),
         4: (t0 + timedelta(seconds=6), t0 + timedelta(seconds=10)),
         5: (t0 + timedelta(seconds=10), t0 + timedelta(seconds=14)),
         6: (t0 + timedelta(seconds=14), t0 + timedelta(seconds=18)),
-        7: (t0 + timedelta(seconds=18), t0 + timedelta(seconds=18)),
+        7: (None, None),
         9: (new_start, new_end),
     }
     assert _fetch_times(db_conn, ext_online) == {
-        1: (t0 + timedelta(seconds=1), t0 + timedelta(seconds=1)),
+        1: (None, None),
         2: (t0 + timedelta(seconds=1), t0 + timedelta(seconds=1)),
         3: (t0 + timedelta(seconds=1), t0 + timedelta(seconds=5)),
-        4: (t0 + timedelta(seconds=5), t0 + timedelta(seconds=5)),
+        4: (None, None),
     }
     assert _fetch_times(db_conn, ext_offline) == {
         1: (None, None),
@@ -543,16 +542,6 @@ async def test_backfill_derives_native_and_external_times_idempotently_and_repor
     native_reader = _make_fake_native_reader(native_items)
     external_fetcher = _make_fake_external_fetcher(ext_in_key, ext_rep_key, t0)
 
-    with pytest.raises(psycopg.errors.CheckViolation), db_conn.transaction():
-        skey = source_key(native_agent, "backfill-test", "new-null-rejected", "turn_opened")
-        _ = db_conn.execute(
-            "INSERT INTO agent_runtime_events("
-            "agent_id,seq,epoch,context_id,kind,source_key,semantic_digest,"
-            "provenance,visible,quote_eligible,started_at,ended_at) "
-            "VALUES (%s,99,0,%s,'turn_opened',%s,%s,'host',false,false,NULL,NULL)",
-            (native_agent, uuid4(), key_bytes(skey), sha256(skey.encode()).digest()),
-        )
-
     dry = await backfill_all(
         db_url,
         agent_ids=(native_agent, ext_online, ext_offline),
@@ -560,11 +549,15 @@ async def test_backfill_derives_native_and_external_times_idempotently_and_repor
         native_reader=native_reader,
         external_fetcher=external_fetcher,
     )
-    assert dry.updated_rows == 11
-    assert dry.skipped_timed == 3
-    assert dry.unresolved_rows == 2
-    assert [u.agent_id for u in dry.unresolved_agents] == [ext_offline]
-    assert dry.unresolved_agents[0].by_date_reason[("2026-12-01", "offline")] == 1
+    assert (dry.updated_rows, dry.candidate_rows, dry.skipped_timed, dry.unresolved_rows) == (
+        0,
+        7,
+        3,
+        6,
+    )
+    assert {u.agent_id for u in dry.unresolved_agents} == {native_agent, ext_online, ext_offline}
+    offline = next(u for u in dry.unresolved_agents if u.agent_id == ext_offline)
+    assert offline.by_date_reason[("2026-12-01", "offline")] == 1
     assert _fetch_times(db_conn, native_agent)[2] == (None, None)
 
     committed = await backfill_all(
@@ -574,11 +567,8 @@ async def test_backfill_derives_native_and_external_times_idempotently_and_repor
         native_reader=native_reader,
         external_fetcher=external_fetcher,
     )
-    assert committed.updated_rows == 11
-    assert committed.unresolved_rows == 2
-    assert committed.unresolved_agents[0].agent_id == ext_offline
-    assert committed.unresolved_agents[0].reasons["offline"] >= 1
-    assert committed.unresolved_agents[0].by_date_reason[("2026-12-01", "offline")] == 1
+    assert (committed.updated_rows, committed.unresolved_rows) == (7, 6)
+    assert committed.unresolved_agents == dry.unresolved_agents
     _assert_backfilled_times(
         db_conn,
         native_agent=native_agent,
@@ -598,4 +588,4 @@ async def test_backfill_derives_native_and_external_times_idempotently_and_repor
         external_fetcher=external_fetcher,
     )
     assert rerun.updated_rows == 0
-    assert rerun.unresolved_rows == 2
+    assert rerun.unresolved_rows == 6

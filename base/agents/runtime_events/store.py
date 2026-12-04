@@ -6,13 +6,14 @@ from uuid import UUID
 
 from psycopg import AsyncConnection, sql
 from psycopg.rows import tuple_row
+from psycopg.types.json import Jsonb
 
 from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.agents.runtime_events.model import (
     EffectIntent,
     EffectKind,
-    IndexedEvent,
     SealBatch,
+    SealEvent,
     TimelineConflictError,
     key_bytes,
 )
@@ -92,7 +93,7 @@ async def append_under_owner_lock[Row](
 
 
 async def append_events[Row](
-    conn: AsyncConnection[Row], agent_id: int, head: int, events: Sequence[IndexedEvent]
+    conn: AsyncConnection[Row], agent_id: int, head: int, events: Sequence[SealEvent]
 ) -> int:
     if not events:
         return head
@@ -156,6 +157,7 @@ async def append_events[Row](
                 event.member_to,
                 event.started_at,
                 event.ended_at,
+                Jsonb(event.turn_anchor.model_dump(mode="json")) if event.turn_anchor else None,
             )
         )
     if bindings:
@@ -189,7 +191,7 @@ async def _insert_event_batch[Row](
                 agent_id, seq, epoch, context_id, kind, source_key, semantic_digest,
                 turn_id, block_id, provenance, visible, quote_eligible, binding_id, checkpoint_id,
                 start_pos, end_pos, block_pos, anchor_digest, fact_ref, fact_code,
-                related_key, member_from, member_to, started_at, ended_at
+                related_key, member_from, member_to, started_at, ended_at, turn_anchor
             ) VALUES {}
             """
         ).format(sql.SQL(",").join([values] * len(rows))),

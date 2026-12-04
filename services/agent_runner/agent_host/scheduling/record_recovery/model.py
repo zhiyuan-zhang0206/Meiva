@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
+from base.lm.harness.session.transcript.record_file import FileRow
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     FileBatch,
     SourceCandidate,
@@ -104,3 +105,4 @@ class PreparedSource:
     ledger_entries: tuple[SourceCandidate, ...] = ()
     timeline_input_keys: tuple[tuple[int, str], ...] = ()
     timeline_reasoning_ms: tuple[tuple[int, int], ...] = ()
+    timeline_prefix: tuple[FileRow, ...] = ()

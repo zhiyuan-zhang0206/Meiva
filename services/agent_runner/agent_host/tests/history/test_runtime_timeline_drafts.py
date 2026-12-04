@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -17,11 +18,14 @@ from base.agents.runtime_events.live_drafts import (
     MAX_SNAPSHOT_TOTAL_CHARS,
     RuntimeDraftSnapshot,
     bound_snapshot,
+    clear_live_drafts,
     read_live_drafts,
 )
 from base.api_contracts.runtime_event import ActiveDraftBlock, format_utc_ms
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
+from base.clock.tests.fakes import clock_over
+from base.clock.tests.manual_timers import ManualTimers
 from base.db import Database, create_agent
 from base.events.live.bus import EventBus
 from base.events.live.projection import (
@@ -64,10 +68,42 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
 from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts, NativeDrafts
+from services.agent_runner.agent_host.timeline.live_tracker import LiveBlockTracker
 
 
 async def _noop_stop(_verb: Literal["restart", "terminate"] | None) -> None:
     return None
+
+
+async def test_throttled_snapshot_flushes_the_last_delta_without_more_frames(
+    db_conn: psycopg.Connection, event_bus: EventBus
+) -> None:
+    agent = create_agent(db_conn)
+    timers = ManualTimers()
+    clock = clock_over(timers)
+    tracker = LiveBlockTracker(
+        agent_id=agent, epoch=0, context_id="context", turn_id="turn", turn_started_at=clock.now()
+    )
+    payloads: list[str] = []
+    try:
+        assert tracker.emit(
+            "block", "reasoning", "initial", replace=False, now=clock.now(), enqueue=payloads.append
+        )
+        await tracker.sync_snapshot(event_bus, force=True, clock=clock)
+        assert tracker.emit(
+            "block", "reasoning", " tail", replace=False, now=clock.now(), enqueue=payloads.append
+        )
+        await tracker.sync_snapshot(event_bus, force=False, clock=clock)
+        async with asyncio.timeout(2):
+            while True:
+                snapshot = await read_live_drafts(event_bus, agent)
+                if snapshot is not None and snapshot.blocks[0].delta_seq == "2":
+                    assert snapshot.blocks[0].text == "initial tail"
+                    break
+        assert timers.sleeps == [0.5]
+    finally:
+        await tracker.stop_snapshots()
+        _ = await clear_live_drafts(event_bus, agent)
 
 
 def _native_writer() -> tuple[NativeDrafts, int, str]:

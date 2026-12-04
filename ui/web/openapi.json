@@ -7364,7 +7364,8 @@
           "kind",
           "delta_seq",
           "text",
-          "started_at"
+          "started_at",
+          "ended_at"
         ],
         "title": "ActiveDraftBlock"
       },
@@ -14841,7 +14842,7 @@
               }
             ],
             "title": "Started At",
-            "description": "UTC RFC 3339 millisecond timestamp; null only for historical rows written before the runtime time protocol"
+            "description": "UTC RFC 3339 millisecond timestamp; null when timing is unknown for a historical or recovered row"
           },
           "ended_at": {
             "anyOf": [
@@ -14854,7 +14855,7 @@
               }
             ],
             "title": "Ended At",
-            "description": "UTC RFC 3339 millisecond timestamp; null only for historical rows written before the runtime time protocol"
+            "description": "UTC RFC 3339 millisecond timestamp; null when timing is unknown for a historical or recovered row"
           },
           "body_state": {
             "$ref": "#/components/schemas/RuntimeBodyState"
@@ -14942,6 +14943,8 @@
           "turn_id",
           "block_id",
           "provenance",
+          "started_at",
+          "ended_at",
           "body_state"
         ],
         "title": "RuntimeEventV2"
@@ -17700,11 +17703,6 @@
             "title": "Route",
             "default": "v2"
           },
-          "server_now": {
-            "type": "string",
-            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
-            "title": "Server Now"
-          },
           "head_seq": {
             "type": "string",
             "pattern": "^(0|[1-9][0-9]{0,18})$",
@@ -17822,11 +17820,15 @@
           "delivery_mode": {
             "$ref": "#/components/schemas/UserDeliveryMode",
             "default": "prefix"
+          },
+          "server_now": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "title": "Server Now"
           }
         },
         "type": "object",
         "required": [
-          "server_now",
           "head_seq",
           "retention_floor",
           "scanned_through",
@@ -17838,7 +17840,8 @@
           "fence",
           "fence_after_seq",
           "quote_eligible",
-          "items"
+          "items",
+          "server_now"
         ],
         "title": "TimelinePage"
       },

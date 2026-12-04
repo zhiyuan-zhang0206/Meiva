@@ -39,7 +39,17 @@ def publication_receipt_digest(business_key: str, source_key: bytes, mode: str) 
     ).digest()
 
 
-class IndexedEvent(BaseModel):
+class TurnAnchor(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    origin: str
+    process_generation: int = Field(ge=0)
+    input_keys: tuple[str, ...]
+    provider_turn_id: str | None
+    record_start: Position | None
+
+
+class _EventIndex(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     epoch: Epoch
@@ -63,6 +73,16 @@ class IndexedEvent(BaseModel):
     related_key: SourceKey | None = None
     member_from: Position | None = None
     member_to: Position | None = None
+    turn_anchor: TurnAnchor | None = None
+
+    @model_validator(mode="after")
+    def _check_turn_anchor_kind(self) -> Self:
+        if self.turn_anchor is not None and self.kind is not RuntimeEventKind.TURN_OPENED:
+            raise ValueError("Only a turn_opened event can carry a turn anchor")
+        return self
+
+
+class IndexedEvent(_EventIndex):
     started_at: datetime
     ended_at: datetime
 
@@ -76,6 +96,14 @@ class IndexedEvent(BaseModel):
         if self.ended_at < self.started_at:
             raise ValueError("IndexedEvent ended_at must not precede started_at")
         return self
+
+
+class UntimedRecoveredEvent(_EventIndex):
+    started_at: None = None
+    ended_at: None = None
+
+
+type SealEvent = IndexedEvent | UntimedRecoveredEvent
 
 
 class EffectKind(StrEnum):
@@ -121,7 +149,7 @@ class SealBatch(BaseModel):
 
     epoch: Epoch
     context_id: UUID
-    events: tuple[IndexedEvent, ...] = Field(max_length=MAX_SEAL_EVENTS)
+    events: tuple[SealEvent, ...] = Field(max_length=MAX_SEAL_EVENTS)
     effects: tuple[EffectIntent, ...] = Field(default=(), max_length=MAX_SEAL_EFFECTS)
 
     @model_validator(mode="after")

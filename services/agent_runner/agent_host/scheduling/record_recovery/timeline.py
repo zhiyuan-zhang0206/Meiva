@@ -1,6 +1,6 @@
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass, replace
+from datetime import datetime
 from uuid import UUID
 
 from psycopg import AsyncConnection
@@ -16,13 +16,18 @@ from base.agents.history.transcript_timeline.record.harness import (
 from base.agents.history.transcript_timeline.record.read import project_confirmed_rows
 from base.agents.history.transcript_timeline.sent import load_sealed_sent_rows, sent_inputs
 from base.agents.messages.inbound import EXTERNAL_TIMELINE_PENDING
-from base.agents.runtime_events.model import EffectIntent, IndexedEvent
-from base.agents.runtime_events.timing import TurnTiming
+from base.agents.runtime_events.model import (
+    EffectIntent,
+    IndexedEvent,
+    SealEvent,
+    UntimedRecoveredEvent,
+    key_bytes,
+)
+from base.agents.runtime_events.timing import BlockIdentity, ObservationLedger, TurnTiming
 from base.api_contracts.runtime_event import (
     RuntimeEventKind,
     RuntimeProvenance,
     parse_utc_ms,
-    truncate_utc_ms,
 )
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_all
@@ -37,7 +42,6 @@ from services.agent_runner.agent_host.runtime_timeline import (
     item_kind,
     publication_intent,
     timeline_id,
-    turn_event,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
@@ -111,20 +115,33 @@ async def load_existing_turn_timings(
     conn: AsyncConnection,
     agent_id: int,
     turn_ids: Sequence[UUID],
+    *,
+    context: UUID,
 ) -> dict[UUID, ExistingTurnTiming]:
     unique = list(dict.fromkeys(turn_ids))
     if not unique:
         return {}
+    keys = [
+        key_bytes(source_key(agent_id, str(context), str(turn), kind))
+        for turn in unique
+        for kind in ("turn_opened", "turn_ended")
+    ]
     rows = await aquery_all(
         conn,
         _ExistingEventTimeRow,
         """
         SELECT turn_id, kind, block_id, started_at, ended_at
-        FROM agent_runtime_events
-        WHERE agent_id=%s AND turn_id=ANY(%s)
+        FROM (
+            SELECT seq, turn_id, kind, block_id, started_at, ended_at
+            FROM agent_runtime_events WHERE agent_id=%s AND source_key=ANY(%s)
+            UNION ALL
+            SELECT seq, turn_id, kind, block_id, started_at, ended_at
+            FROM agent_runtime_events WHERE agent_id=%s AND turn_id=ANY(%s)
+              AND block_id IS NOT NULL
+        ) AS turn_events
         ORDER BY seq
         """,
-        (agent_id, unique),
+        (agent_id, keys, agent_id, unique),
     )
     by_turn: dict[UUID, list[_ExistingEventTimeRow]] = {}
     for row in rows:
@@ -136,6 +153,7 @@ async def load_existing_turn_timings(
 class RecordTimeline:
     mode: UserDeliveryMode
     unread: UnreadRows
+    observations: ObservationLedger | None = None
 
     async def __call__(
         self, conn: AsyncConnection, incarnation: RuntimeIncarnation, source: PreparedSource
@@ -158,11 +176,15 @@ class RecordTimeline:
         context = (
             scope.context_id if scope.epoch == binding.epoch else timeline_id(origin, "context")
         )
-        turns = await record_turn_ids(conn, source, origin, projected)
+        turns = await record_turn_ids(conn, source, origin, context, projected)
         turn_uuids = [
-            turns.id_for(entry.turn) for entry in projected.items if entry.turn is not None
-        ] + [turns.id_for(closed) for closed in projected.closed_turn_ids]
-        existing_turns = await load_existing_turn_timings(conn, binding.agent_id, turn_uuids)
+            turn
+            for entry in projected.items
+            if (turn := turns.id_for(entry.turn, entry.offset)) is not None
+        ]
+        existing_turns = await load_existing_turn_timings(
+            conn, binding.agent_id, turn_uuids, context=context
+        )
         events, effects = index_record_rows(
             binding,
             source.watermark.legacy_settled_cut,
@@ -172,6 +194,7 @@ class RecordTimeline:
             rows,
             projected,
             existing_turns=existing_turns,
+            observations=self.observations,
         )
         head = await append_batches(conn, incarnation, binding.epoch, context, events, effects)
         await clear_external_timeline_pending(conn, binding.agent_id, projected)
@@ -193,12 +216,18 @@ class RecordTimeline:
             conn,
             binding.agent_id,
             binding.harness,
-            rows,
+            (*source.timeline_prefix, *rows),
             input_keys=dict(source.timeline_input_keys),
             reasoning_ms=dict(source.timeline_reasoning_ms),
             mode=scope.mode,
             unread=self.unread,
         )
+        if source.timeline_prefix:
+            settled_offsets = {row.offset for row in rows}
+            projected = replace(
+                projected,
+                items=tuple(item for item in projected.items if item.offset in settled_offsets),
+            )
         return rows, projected
 
 
@@ -281,169 +310,68 @@ def _row_ts(row: FileRow) -> datetime | None:
     return None
 
 
-def _entry_ts(entry: ProjectedItem, row: FileRow, fallback: datetime) -> datetime:
+def _entry_ts(entry: ProjectedItem, row: FileRow, kind: RuntimeEventKind) -> datetime | None:
     for raw in (entry.at, entry.item.created_at):
         ts = _parse_ts(raw)
         if ts is not None:
             return ts
-    return _row_ts(row) or fallback
+    return None if kind in _CONTENT_BLOCK_KINDS else _row_ts(row)
 
 
-@dataclass(frozen=True)
-class _PrescannedEntries:
-    entries: list[tuple[ProjectedItem, FileRow, UUID | None, RuntimeEventKind]]
-    earliest_by_turn: dict[UUID, datetime]
-    last_content_idx_by_turn: dict[UUID, int]
+@dataclass
+class _RecordTimes:
+    existing: Mapping[UUID, ExistingTurnTiming]
+    observations: ObservationLedger | None
+    clocks: dict[UUID, TurnTiming]
 
-
-def _prescan_record_entries(
-    projected: Projected,
-    by_offset: Mapping[int, FileRow],
-    turns: RecordTurnIds,
-    default_now: datetime,
-) -> _PrescannedEntries:
-    resolved_entries: list[tuple[ProjectedItem, FileRow, UUID | None, RuntimeEventKind]] = []
-    earliest_by_turn: dict[UUID, datetime] = {}
-    last_content_idx_by_turn: dict[UUID, int] = {}
-    for entry in projected.items:
-        row = by_offset.get(entry.offset)
-        kind = item_kind(entry.item)
-        if row is None or kind is None:
-            continue
-        turn = turns.id_for(entry.turn) if entry.turn else None
-        idx = len(resolved_entries)
-        resolved_entries.append((entry, row, turn, kind))
-        if turn is not None:
-            ts = _entry_ts(entry, row, default_now)
-            if turn not in earliest_by_turn:
-                earliest_by_turn[turn] = ts
-            if kind in _CONTENT_BLOCK_KINDS:
-                last_content_idx_by_turn[turn] = idx
-    return _PrescannedEntries(resolved_entries, earliest_by_turn, last_content_idx_by_turn)
-
-
-def _get_or_create_turn_timing(
-    turn_clocks: dict[UUID, TurnTiming],
-    turn: UUID,
-    *,
-    known_existing: Mapping[UUID, ExistingTurnTiming],
-    earliest_by_turn: Mapping[UUID, datetime],
-    fallback_start: datetime,
-) -> TurnTiming:
-    timing = turn_clocks.get(turn)
-    if timing is not None:
-        return timing
-    existing = known_existing.get(turn)
-    start = (
-        existing.opened_at
-        if existing is not None and existing.opened_at is not None
-        else earliest_by_turn.get(turn, fallback_start)
-    )
-    timing = TurnTiming(
-        start,
-        cursor=existing.cursor if existing is not None else None,
-        call_ended=existing.call_ended if existing is not None else None,
-        last_call_ended=existing.last_call_ended if existing is not None else None,
-    )
-    turn_clocks[turn] = timing
-    return timing
-
-
-def _resolve_entry_times(
-    idx: int,
-    entry: ProjectedItem,
-    row: FileRow,
-    turn: UUID | None,
-    kind: RuntimeEventKind,
-    block_id: UUID,
-    *,
-    prescanned: _PrescannedEntries,
-    turn_clocks: dict[UUID, TurnTiming],
-    known_existing: Mapping[UUID, ExistingTurnTiming],
-    default_now: datetime,
-) -> tuple[datetime, datetime, TurnTiming | None]:
-    if turn is None:
-        at = _entry_ts(entry, row, default_now)
-        return at, at, None
-    timing = _get_or_create_turn_timing(
-        turn_clocks,
-        turn,
-        known_existing=known_existing,
-        earliest_by_turn=prescanned.earliest_by_turn,
-        fallback_start=default_now,
-    )
-    raw_end = _entry_ts(entry, row, timing.cursor)
-    existing = known_existing.get(turn)
-    if (
-        prescanned.last_content_idx_by_turn.get(turn) == idx
-        and existing is not None
-        and existing.ended_at is not None
-        and raw_end < existing.ended_at
-    ):
-        raw_end = existing.ended_at
-    call_key = (
-        str(block_id)
-        if kind in (RuntimeEventKind.TOOL_CALL, RuntimeEventKind.TOOL_RESULT)
-        else None
-    )
-    started_at, ended_at = timing.complete(kind.value, raw_end, call_key=call_key)
-    return started_at, ended_at, timing
-
-
-def _closed_turn_end_at(
-    turn: UUID,
-    row_end: datetime | None,
-    *,
-    turn_clocks: Mapping[UUID, TurnTiming],
-    known_existing: Mapping[UUID, ExistingTurnTiming],
-    default_now: datetime,
-) -> datetime:
-    timing = turn_clocks.get(turn)
-    existing = known_existing.get(turn)
-    candidates = [
-        ts
-        for ts in (
-            timing.cursor if timing is not None else None,
-            existing.ended_at if existing is not None else None,
-            existing.cursor if existing is not None else None,
-            row_end,
+    def _clock(self, turn: UUID, existing: ExistingTurnTiming) -> TurnTiming | None:
+        if (clock := self.clocks.get(turn)) is not None:
+            return clock
+        if existing.opened_at is None:
+            return None
+        clock = TurnTiming(
+            existing.opened_at,
+            cursor=existing.cursor,
+            call_ended=existing.call_ended,
+            last_call_ended=existing.last_call_ended,
         )
-        if ts is not None
-    ]
-    return max(candidates) if candidates else default_now
+        self.clocks[turn] = clock
+        return clock
 
+    def _observation(
+        self, turn: UUID | None, kind: RuntimeEventKind, key: str
+    ) -> tuple[datetime, datetime] | None:
+        if self.observations is None or turn is None:
+            return None
+        observed = self.observations.get(BlockIdentity(str(turn), kind.value, key))
+        if observed is None or observed.ended_at is None:
+            return None
+        return observed.started_at, observed.ended_at
 
-def _closed_turn_events(
-    binding: RecoveryBinding,
-    context: UUID,
-    turns: RecordTurnIds,
-    projected: Projected,
-    by_offset: Mapping[int, FileRow],
-    *,
-    turn_clocks: Mapping[UUID, TurnTiming],
-    known_existing: Mapping[UUID, ExistingTurnTiming],
-    default_now: datetime,
-) -> list[IndexedEvent]:
-    closed_offsets = projected.closed_turn_offsets
-    out: list[IndexedEvent] = []
-    for pos, closed in enumerate(projected.closed_turn_ids):
-        turn = turns.id_for(closed)
-        row_end = (
-            _row_ts(by_offset[closed_offsets[pos]])
-            if pos < len(closed_offsets) and closed_offsets[pos] in by_offset
-            else None
-        )
-        end_at = _closed_turn_end_at(
-            turn,
-            row_end,
-            turn_clocks=turn_clocks,
-            known_existing=known_existing,
-            default_now=default_now,
-        )
-        out.append(
-            turn_event(binding.agent_id, binding.epoch, context, turn, boundary="ended", at=end_at)
-        )
-    return out
+    def for_entry(
+        self,
+        entry: ProjectedItem,
+        row: FileRow,
+        turn: UUID | None,
+        kind: RuntimeEventKind,
+        block_id: UUID,
+    ) -> tuple[datetime, datetime] | None:
+        key = str(block_id)
+        existing = self.existing.get(turn) if turn is not None else None
+        clock = self._clock(turn, existing) if turn is not None and existing is not None else None
+        if (pair := self._observation(turn, kind, key)) is not None:
+            if clock is not None:
+                _ = clock.finish(kind.value, *pair, call_key=key)
+            return pair
+        end = _entry_ts(entry, row, kind)
+        if end is None:
+            return None
+        if clock is None or existing is None or existing.ended_at is None:
+            return (end, end) if kind not in _CONTENT_BLOCK_KINDS else None
+        bounded_end = min(end, existing.ended_at)
+        if clock.cursor > existing.ended_at:
+            return None
+        return clock.complete(kind.value, bounded_end, call_key=key)
 
 
 def index_record_rows(
@@ -456,52 +384,20 @@ def index_record_rows(
     projected: Projected,
     *,
     existing_turns: Mapping[UUID, ExistingTurnTiming] | None = None,
-    fallback_now: datetime | None = None,
-) -> tuple[list[IndexedEvent], list[EffectIntent]]:
+    observations: ObservationLedger | None = None,
+) -> tuple[list[SealEvent], list[EffectIntent]]:
     by_offset = {row.offset: row for row in rows}
-    known_existing = existing_turns or {}
-    default_now = (
-        truncate_utc_ms(fallback_now)
-        if fallback_now is not None
-        else datetime(1970, 1, 1, tzinfo=UTC)
-    )
-    prescanned = _prescan_record_entries(projected, by_offset, turns, default_now)
-    turn_clocks: dict[UUID, TurnTiming] = {}
-    events: list[IndexedEvent] = []
+    times = _RecordTimes(existing_turns or {}, observations, {})
+    events: list[SealEvent] = []
     effects: list[EffectIntent] = []
-    known_turns: dict[str, None] = {}
-    for idx, (entry, row, turn, kind) in enumerate(prescanned.entries):
-        block_id = timeline_id(
-            turns.origin,
-            entry.call_id
-            or entry.block
-            or f"{entry.key}/{int(entry.item.item_id.rsplit('.', 1)[-1])}",
-        )
-        started_at, ended_at, timing = _resolve_entry_times(
-            idx,
-            entry,
-            row,
-            turn,
-            kind,
-            block_id,
-            prescanned=prescanned,
-            turn_clocks=turn_clocks,
-            known_existing=known_existing,
-            default_now=default_now,
-        )
-        if turn is not None and timing is not None and entry.turn not in known_turns:
-            events.append(
-                turn_event(
-                    binding.agent_id,
-                    binding.epoch,
-                    context,
-                    turn,
-                    boundary="opened",
-                    at=timing.turn_started_at,
-                )
-            )
-            if entry.turn is not None:
-                known_turns[entry.turn] = None
+    for entry in projected.items:
+        row = by_offset.get(entry.offset)
+        kind = item_kind(entry.item)
+        if row is None or kind is None:
+            continue
+        turn = turns.id_for(entry.turn, entry.offset)
+        block = int(entry.item.item_id.rsplit(".", 1)[-1])
+        block_id = timeline_id(turns.origin, entry.call_id or entry.block or f"{entry.key}/{block}")
         event = _located_event(
             entry,
             binding,
@@ -510,8 +406,9 @@ def index_record_rows(
             row,
             turn,
             kind,
-            started_at=started_at,
-            ended_at=ended_at,
+            block=block,
+            block_id=block_id,
+            times=times.for_entry(entry, row, turn, kind, block_id),
         )
         events.append(event)
         if kind is RuntimeEventKind.REPLY and row.offset >= legacy_settled_cut:
@@ -519,19 +416,6 @@ def index_record_rows(
             intent = publication_intent(entry.item, event.source_key, business_key, scope)
             if intent is not None:
                 effects.append(intent)
-
-    events.extend(
-        _closed_turn_events(
-            binding,
-            context,
-            turns,
-            projected,
-            by_offset,
-            turn_clocks=turn_clocks,
-            known_existing=known_existing,
-            default_now=default_now,
-        )
-    )
     return events, effects
 
 
@@ -544,30 +428,32 @@ def _located_event(
     turn: UUID | None,
     kind: RuntimeEventKind,
     *,
-    started_at: datetime,
-    ended_at: datetime,
-) -> IndexedEvent:
-    block = int(entry.item.item_id.rsplit(".", 1)[-1])
+    block: int,
+    block_id: UUID,
+    times: tuple[datetime, datetime] | None,
+) -> SealEvent:
     anchor = anchor_digest(row.row)
     key = source_key(binding.agent_id, origin, f"{entry.key}/{block}", kind.value)
-    return IndexedEvent(
-        epoch=binding.epoch,
-        context_id=context,
-        kind=kind,
-        source_key=key,
-        semantic_digest=anchor,
-        provenance=RuntimeProvenance.INBOUND
+    fields = {
+        "epoch": binding.epoch,
+        "context_id": context,
+        "kind": kind,
+        "source_key": key,
+        "semantic_digest": anchor,
+        "provenance": RuntimeProvenance.INBOUND
         if kind is RuntimeEventKind.INPUT
         else RuntimeProvenance.PROVIDER,
-        turn_id=turn,
-        block_id=timeline_id(origin, entry.call_id or entry.block or f"{entry.key}/{block}"),
-        visible=True,
-        quote_eligible=not entry.item.activity_pending,
-        binding_id=binding.binding_id,
-        start_pos=row.offset,
-        end_pos=row.end,
-        block_pos=block,
-        anchor_digest=anchor,
-        started_at=started_at,
-        ended_at=ended_at,
-    )
+        "turn_id": turn,
+        "block_id": block_id,
+        "visible": True,
+        "quote_eligible": not entry.item.activity_pending,
+        "binding_id": binding.binding_id,
+        "start_pos": row.offset,
+        "end_pos": row.end,
+        "block_pos": block,
+        "anchor_digest": anchor,
+    }
+    if times is None:
+        return UntimedRecoveredEvent.model_validate(fields)
+    started_at, ended_at = times
+    return IndexedEvent.model_validate({**fields, "started_at": started_at, "ended_at": ended_at})

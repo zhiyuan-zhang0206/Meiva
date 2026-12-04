@@ -7,16 +7,13 @@ from uuid import UUID
 
 from base.agents.history.timeline_item import ResolvedTimelineBody
 from base.agents.runtime_events import reader
-from base.agents.runtime_events.timing import TurnTiming
 from base.api_contracts.runtime_event import (
     RuntimeBodyState,
     parse_utc_ms,
     truncate_utc_ms,
 )
 
-CONTENT_BLOCK_KINDS = frozenset(
-    {"input", "reasoning", "tool_call", "tool_result", "reply", "narration", "attachment"}
-)
+INTERVAL_KINDS = frozenset({"reasoning", "tool_call", "tool_result", "reply"})
 
 
 def normalize_db_ts(value: datetime) -> datetime:
@@ -68,8 +65,6 @@ def _row_date_bucket(
 
 def select_work(
     rows: Sequence[reader.EventRow],
-    *,
-    force: bool,
 ) -> tuple[
     list[list[reader.EventRow]],
     list[reader.EventRow],
@@ -94,14 +89,14 @@ def select_work(
 
     for turn_id in turn_order:
         group = turns_by_id[turn_id]
-        if not force and not any(is_missing_time(r) for r in group):
+        if not any(is_missing_time(r) for r in group):
             skipped += len(group)
             continue
         selected_turns.append(group)
-        selected_body_rows.extend(r for r in group if has_body_locator(r))
+        selected_body_rows.extend(r for r in group if is_missing_time(r) and has_body_locator(r))
 
     for row in orphan_rows:
-        if not force and not is_missing_time(row):
+        if not is_missing_time(row):
             skipped += 1
             continue
         selected_orphans.append(row)
@@ -111,170 +106,67 @@ def select_work(
     return selected_turns, selected_orphans, selected_body_rows, skipped
 
 
-def _collect_turn_timestamps(
-    turn_rows: Sequence[reader.EventRow],
-    resolved: Mapping[int, ResolvedTimelineBody],
-) -> tuple[dict[int, datetime], dict[int, str]]:
-    parsed: dict[int, datetime] = {}
-    errors: dict[int, str] = {}
-    for row in turn_rows:
-        if not has_body_locator(row):
-            continue
-        ts, err = parse_item_ts(resolved.get(row.seq))
-        if ts is not None:
-            parsed[row.seq] = ts
-        elif err is not None:
-            errors[row.seq] = err
-    return parsed, errors
-
-
-def _infer_turn_started_at(
-    turn_rows: Sequence[reader.EventRow],
-    parsed_by_seq: Mapping[int, datetime],
-    resolved: Mapping[int, ResolvedTimelineBody],
-    opened_row: reader.EventRow | None,
-) -> datetime:
-    if opened_row is not None and opened_row.started_at is not None:
-        return truncate_utc_ms(opened_row.started_at)
-    first_resolved = next(r for r in turn_rows if r.seq in parsed_by_seq)
-    first_ts = parsed_by_seq[first_resolved.seq]
-    first_body = resolved.get(first_resolved.seq)
-    first_item = first_body.item if first_body is not None else None
-    if (
-        first_resolved.kind == "reasoning"
-        and first_item is not None
-        and first_item.reasoning_ms is not None
-        and first_item.reasoning_ms > 0
-    ):
-        return truncate_utc_ms(first_ts - timedelta(milliseconds=first_item.reasoning_ms))
-    return first_ts
-
-
-def _refine_raw_end(
-    row: reader.EventRow,
-    raw_end: datetime,
-    *,
-    idx: int,
-    turn_rows: Sequence[reader.EventRow],
-    parsed_by_seq: Mapping[int, datetime],
-    resolved: Mapping[int, ResolvedTimelineBody],
-    timing: TurnTiming,
-    last_content_seq: int | None,
-    existing_turn_ended_at: datetime | None,
-) -> datetime:
-    body = resolved.get(row.seq)
-    item = body.item if body is not None else None
-    if (
-        row.checkpoint_id is not None
-        and row.kind == "reasoning"
-        and item is not None
-        and item.reasoning_ms is not None
-        and item.reasoning_ms >= 0
-        and any(
-            parsed_by_seq.get(later.seq) == raw_end
-            for later in turn_rows[idx + 1 :]
-            if later.checkpoint_id == row.checkpoint_id
-        )
-    ):
-        raw_end = min(
-            raw_end,
-            truncate_utc_ms(timing.cursor + timedelta(milliseconds=item.reasoning_ms)),
-        )
-    if (
-        row.seq == last_content_seq
-        and existing_turn_ended_at is not None
-        and raw_end < existing_turn_ended_at
-    ):
-        raw_end = existing_turn_ended_at
-    return raw_end
-
-
-def _derive_single_row(
-    idx: int,
-    row: reader.EventRow,
-    *,
-    turn_rows: Sequence[reader.EventRow],
-    parsed_by_seq: Mapping[int, datetime],
-    reason_by_seq: Mapping[int, str],
-    resolved: Mapping[int, ResolvedTimelineBody],
-    epoch_starts: Mapping[int, datetime],
-    turn_date: str,
-    timing: TurnTiming,
-    last_content_seq: int | None,
-    existing_turn_ended_at: datetime | None,
-    reasons: Counter[str],
-    date_reasons: Counter[tuple[str, str]],
-) -> tuple[datetime, datetime] | None:
-    if row.kind == "turn_opened":
-        return timing.turn_started_at, timing.turn_started_at
-    if row.kind == "turn_ended":
+def _measured_duration(row: reader.EventRow, body: ResolvedTimelineBody | None) -> timedelta | None:
+    if body is None or body.item is None:
         return None
+    item = body.item
+    if row.kind == "reasoning":
+        duration_ms = item.reasoning_ms
+    elif row.kind == "tool_result" and row.checkpoint_id is not None:
+        duration_ms = item.exec_ms
+    else:
+        return None
+    return (
+        timedelta(milliseconds=duration_ms)
+        if duration_ms is not None and duration_ms >= 0
+        else None
+    )
+
+
+def _derive_row_time(
+    row: reader.EventRow,
+    body: ResolvedTimelineBody | None,
+    *,
+    cursor: datetime | None,
+    call_end: datetime | None,
+) -> tuple[tuple[datetime, datetime] | None, str]:
     if not has_body_locator(row):
-        return timing.cursor, timing.cursor
-    raw_end = parsed_by_seq.get(row.seq)
-    if raw_end is None:
-        reason = reason_by_seq.get(row.seq, "unresolved")
-        reasons[reason] += 1
-        date_reasons[(_row_date_bucket(row, epoch_starts, turn_date=turn_date), reason)] += 1
-        return None
-    refined = _refine_raw_end(
-        row,
-        raw_end,
-        idx=idx,
-        turn_rows=turn_rows,
-        parsed_by_seq=parsed_by_seq,
-        resolved=resolved,
-        timing=timing,
-        last_content_seq=last_content_seq,
-        existing_turn_ended_at=existing_turn_ended_at,
-    )
-    call_key = (
-        str(row.block_id)
-        if row.block_id is not None and row.kind in ("tool_call", "tool_result")
-        else None
-    )
-    return timing.complete(row.kind, refined, call_key=call_key)
+        return None, "no_body_locator"
+    end, reason = parse_item_ts(body)
+    if end is None:
+        return None, reason or "unresolved"
+    if row.kind not in INTERVAL_KINDS:
+        return (end, end), ""
+    duration = _measured_duration(row, body)
+    if duration is not None and row.kind == "reasoning" and row.checkpoint_id is not None:
+        return _measured_native_reasoning(cursor, end, duration)
+    start = _block_start(row.kind, duration, end, cursor, call_end)
+    if start is None:
+        return None, "missing_block_start"
+    if start > end:
+        return None, "time_out_of_order"
+    return (start, end), ""
 
 
-def _count_unresolved_missing(
-    turn_rows: Sequence[reader.EventRow],
-    epoch_starts: Mapping[int, datetime],
-    reason_by_seq: Mapping[int, str],
-    reasons: Counter[str],
-    date_reasons: Counter[tuple[str, str]],
-) -> int:
-    unresolved = 0
-    for row in turn_rows:
-        if is_missing_time(row):
-            unresolved += 1
-            reason = reason_by_seq.get(row.seq, "no_resolved_body")
-            reasons[reason] += 1
-            date_reasons[(_row_date_bucket(row, epoch_starts), reason)] += 1
-    return unresolved
+def _measured_native_reasoning(
+    start: datetime | None, message_end: datetime, duration: timedelta
+) -> tuple[tuple[datetime, datetime] | None, str]:
+    if start is None or start + duration > message_end:
+        return None, "missing_reasoning_interval"
+    return (start, start + duration), ""
 
 
-def _turn_boundaries(
-    turn_rows: Sequence[reader.EventRow],
-    parsed_by_seq: Mapping[int, datetime],
-    resolved: Mapping[int, ResolvedTimelineBody],
-) -> tuple[datetime, reader.EventRow | None, datetime | None, int | None]:
-    opened_row = next((r for r in turn_rows if r.kind == "turn_opened"), None)
-    ended_row = next((r for r in reversed(turn_rows) if r.kind == "turn_ended"), None)
-    turn_started_at = _infer_turn_started_at(turn_rows, parsed_by_seq, resolved, opened_row)
-    existing_turn_ended_at = (
-        truncate_utc_ms(ended_row.ended_at)
-        if ended_row is not None and ended_row.ended_at is not None
-        else None
+def _block_start(
+    kind: str,
+    duration: timedelta | None,
+    end: datetime,
+    cursor: datetime | None,
+    call_end: datetime | None,
+) -> datetime | None:
+    start = call_end if kind == "tool_result" else cursor
+    return (
+        end - duration if duration is not None and (start is None or kind == "reasoning") else start
     )
-    last_content_seq = next(
-        (
-            r.seq
-            for r in reversed(turn_rows)
-            if r.kind in CONTENT_BLOCK_KINDS and r.seq in parsed_by_seq
-        ),
-        None,
-    )
-    return turn_started_at, ended_row, existing_turn_ended_at, last_content_seq
 
 
 def derive_turn_times(
@@ -284,52 +176,60 @@ def derive_turn_times(
     reasons: Counter[str],
     date_reasons: Counter[tuple[str, str]],
 ) -> tuple[dict[int, tuple[datetime, datetime]], int]:
-    parsed_by_seq, reason_by_seq = _collect_turn_timestamps(turn_rows, resolved)
-    if not parsed_by_seq:
-        return {}, _count_unresolved_missing(
-            turn_rows, epoch_starts, reason_by_seq, reasons, date_reasons
-        )
-
-    turn_started_at, ended_row, existing_turn_ended_at, last_content_seq = _turn_boundaries(
-        turn_rows, parsed_by_seq, resolved
-    )
-    turn_date = turn_started_at.astimezone(UTC).strftime("%Y-%m-%d")
-    timing = TurnTiming(turn_started_at)
+    opened = next((row.started_at for row in turn_rows if row.kind == "turn_opened"), None)
+    closed = next((row.ended_at for row in turn_rows if row.kind == "turn_ended"), None)
+    turn_date = opened.astimezone(UTC).strftime("%Y-%m-%d") if opened is not None else None
+    call_ends: dict[UUID | None, datetime] = {}
     updates: dict[int, tuple[datetime, datetime]] = {}
+    cursor: datetime | None = None
+    latest: datetime | None = opened
     unresolved = 0
-    for idx, row in enumerate(turn_rows):
-        pair = _derive_single_row(
-            idx,
-            row,
-            turn_rows=turn_rows,
-            parsed_by_seq=parsed_by_seq,
-            reason_by_seq=reason_by_seq,
-            resolved=resolved,
-            epoch_starts=epoch_starts,
-            turn_date=turn_date,
-            timing=timing,
-            last_content_seq=last_content_seq,
-            existing_turn_ended_at=existing_turn_ended_at,
-            reasons=reasons,
-            date_reasons=date_reasons,
-        )
-        if pair is not None:
-            updates[row.seq] = pair
-        elif row.kind != "turn_ended":
-            unresolved += 1
-
-    if ended_row is not None:
-        end_ts = (
-            max(timing.cursor, existing_turn_ended_at)
-            if existing_turn_ended_at is not None
-            else timing.cursor
-        )
-        updates[ended_row.seq] = (end_ts, end_ts)
+    for row in turn_rows:
+        if row.started_at is not None and row.ended_at is not None:
+            latest = cursor = truncate_utc_ms(row.ended_at)
+        else:
+            pair, reason = _derive_row_time(
+                row,
+                resolved.get(row.seq),
+                cursor=cursor,
+                call_end=call_ends.get(row.block_id),
+            )
+            if pair is not None and _fits_turn(pair, opened=opened, closed=closed, latest=latest):
+                updates[row.seq] = pair
+                latest = cursor = pair[1]
+            else:
+                unresolved += 1
+                reason = reason or "time_out_of_turn"
+                reasons[reason] += 1
+                date_reasons[
+                    (_row_date_bucket(row, epoch_starts, turn_date=turn_date), reason)
+                ] += 1
+                cursor = None
+        if (ref := _tool_call_id(row)) is not None and cursor is not None:
+            call_ends[ref] = cursor
     return updates, unresolved
 
 
+def _tool_call_id(row: reader.EventRow) -> UUID | None:
+    return row.block_id if row.kind == "tool_call" else None
+
+
+def _fits_turn(
+    pair: tuple[datetime, datetime],
+    *,
+    opened: datetime | None,
+    closed: datetime | None,
+    latest: datetime | None,
+) -> bool:
+    start, end = pair
+    return (
+        (opened is None or start >= opened)
+        and (closed is None or end <= closed)
+        and (latest is None or end >= latest)
+    )
+
+
 def derive_agent_desired_times(
-    rows: Sequence[reader.EventRow],
     selected_turns: Sequence[Sequence[reader.EventRow]],
     selected_orphans: Sequence[reader.EventRow],
     resolved: Mapping[int, ResolvedTimelineBody],
@@ -339,70 +239,9 @@ def derive_agent_desired_times(
     reasons: Counter[str] = Counter()
     date_reasons: Counter[tuple[str, str]] = Counter()
     unresolved = 0
-    for group in selected_turns:
-        turn_updates, turn_unresolved = derive_turn_times(
-            group, resolved, epoch_starts, reasons, date_reasons
-        )
-        desired.update(turn_updates)
-        unresolved += turn_unresolved
-
-    earliest_by_context = _earliest_by_context(rows, desired)
-    for row in selected_orphans:
-        if has_body_locator(row):
-            ts, err = parse_item_ts(resolved.get(row.seq))
-            if ts is not None:
-                desired[row.seq] = (ts, ts)
-            else:
-                unresolved += 1
-                reason = err or "unresolved"
-                reasons[reason] += 1
-                date_reasons[(_row_date_bucket(row, epoch_starts), reason)] += 1
-        elif row.kind == "context_membership" and row.context_id in earliest_by_context:
-            ts = earliest_by_context[row.context_id]
-            desired[row.seq] = (ts, ts)
-        else:
-            unresolved += 1
-            reasons["no_body_locator"] += 1
-            date_reasons[(_row_date_bucket(row, epoch_starts), "no_body_locator")] += 1
+    groups = (*selected_turns, *((row,) for row in selected_orphans))
+    for group in groups:
+        updates, missing = derive_turn_times(group, resolved, epoch_starts, reasons, date_reasons)
+        desired.update(updates)
+        unresolved += missing
     return desired, unresolved, reasons, date_reasons
-
-
-def _earliest_by_context(
-    rows: Sequence[reader.EventRow],
-    desired: Mapping[int, tuple[datetime, datetime]],
-) -> dict[UUID, datetime]:
-    earliest: dict[UUID, datetime] = {}
-    for row in rows:
-        pair = desired.get(row.seq)
-        candidate = (
-            pair[0]
-            if pair is not None
-            else (truncate_utc_ms(row.started_at) if row.started_at is not None else None)
-        )
-        if candidate is not None and (
-            row.context_id not in earliest or candidate < earliest[row.context_id]
-        ):
-            earliest[row.context_id] = candidate
-    return earliest
-
-
-def diff_time_updates(
-    agent_id: int,
-    rows: Sequence[reader.EventRow],
-    desired: Mapping[int, tuple[datetime, datetime]],
-) -> tuple[list[tuple[datetime, datetime, int, int]], int]:
-    row_by_seq = {row.seq: row for row in rows}
-    to_write: list[tuple[datetime, datetime, int, int]] = []
-    unchanged = 0
-    for seq, (started_at, ended_at) in sorted(desired.items()):
-        existing = row_by_seq[seq]
-        if (
-            existing.started_at is not None
-            and existing.ended_at is not None
-            and normalize_db_ts(existing.started_at) == started_at
-            and normalize_db_ts(existing.ended_at) == ended_at
-        ):
-            unchanged += 1
-        else:
-            to_write.append((started_at, ended_at, agent_id, seq))
-    return to_write, unchanged

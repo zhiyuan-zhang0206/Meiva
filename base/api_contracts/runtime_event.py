@@ -326,7 +326,7 @@ class ActiveDraftBlock(BaseModel):
     delta_seq: ConfirmedSeq
     text: str
     started_at: Timestamp
-    ended_at: Timestamp | None = None
+    ended_at: Timestamp | None
     done: bool = False
     source: str | None = Field(default=None, exclude_if=_omitted_when_none)
     inbound_id: int | None = Field(default=None, exclude_if=_omitted_when_none)
@@ -355,17 +355,15 @@ class RuntimeEventV2(BaseModel):
     block_id: OpaqueId | None
     provenance: RuntimeProvenance
     started_at: Timestamp | None = Field(
-        default=None,
         description=(
-            "UTC RFC 3339 millisecond timestamp; null only for historical rows "
-            "written before the runtime time protocol"
+            "UTC RFC 3339 millisecond timestamp; null when timing is unknown "
+            "for a historical or recovered row"
         ),
     )
     ended_at: Timestamp | None = Field(
-        default=None,
         description=(
-            "UTC RFC 3339 millisecond timestamp; null only for historical rows "
-            "written before the runtime time protocol"
+            "UTC RFC 3339 millisecond timestamp; null when timing is unknown "
+            "for a historical or recovered row"
         ),
     )
     body_state: RuntimeBodyState

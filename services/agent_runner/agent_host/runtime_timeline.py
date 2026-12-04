@@ -16,6 +16,8 @@ from base.agents.runtime_events.model import (
     EffectKind,
     IndexedEvent,
     SealBatch,
+    SealEvent,
+    TurnAnchor,
     key_bytes,
     publication_receipt_digest,
 )
@@ -109,6 +111,7 @@ def turn_event(
     *,
     boundary: Literal["opened", "ended"],
     at: datetime,
+    anchor: TurnAnchor | None = None,
 ) -> IndexedEvent:
     kind = RuntimeEventKind(f"turn_{boundary}")
     key = source_key(agent, str(context), str(turn), kind.value)
@@ -123,6 +126,7 @@ def turn_event(
         provenance=RuntimeProvenance.HOST,
         started_at=at,
         ended_at=at,
+        turn_anchor=anchor,
     )
 
 
@@ -156,7 +160,7 @@ async def append_batches[Row](
     incarnation: RuntimeIncarnation,
     epoch: int,
     context: UUID,
-    events: Sequence[IndexedEvent],
+    events: Sequence[SealEvent],
     effects: Sequence[EffectIntent],
 ) -> int | None:
     if not events and not effects:

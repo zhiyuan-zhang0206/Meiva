@@ -9,7 +9,6 @@
   "pages": {
     "initial_empty_block": {
       "route": "v2",
-      "server_now": "2026-12-04T05:00:01.000Z",
       "head_seq": "2",
       "retention_floor": "0",
       "scanned_through": "2",
@@ -49,11 +48,11 @@
         }
       ],
       "active_drafts": [],
-      "delivery_mode": "prefix"
+      "delivery_mode": "prefix",
+      "server_now": "2026-12-04T05:00:01.000Z"
     },
     "mid_reasoning": {
       "route": "v2",
-      "server_now": "2026-12-04T05:00:03.000Z",
       "head_seq": "2",
       "retention_floor": "0",
       "scanned_through": "2",
@@ -104,11 +103,11 @@
           "done": false
         }
       ],
-      "delivery_mode": "prefix"
+      "delivery_mode": "prefix",
+      "server_now": "2026-12-04T05:00:03.000Z"
     },
     "after_tool_result": {
       "route": "v2",
-      "server_now": "2026-12-04T05:00:08.000Z",
       "head_seq": "2",
       "retention_floor": "0",
       "scanned_through": "2",
@@ -180,11 +179,11 @@
           "done": true
         }
       ],
-      "delivery_mode": "prefix"
+      "delivery_mode": "prefix",
+      "server_now": "2026-12-04T05:00:08.000Z"
     },
     "after_visible_reply_empty_next_block": {
       "route": "v2",
-      "server_now": "2026-12-04T05:00:11.000Z",
       "head_seq": "6",
       "retention_floor": "0",
       "scanned_through": "6",
@@ -313,11 +312,11 @@
         }
       ],
       "active_drafts": [],
-      "delivery_mode": "prefix"
+      "delivery_mode": "prefix",
+      "server_now": "2026-12-04T05:00:11.000Z"
     },
     "continuing_after_visible_reply": {
       "route": "v2",
-      "server_now": "2026-12-04T05:00:12.000Z",
       "head_seq": "6",
       "retention_floor": "0",
       "scanned_through": "6",
@@ -457,11 +456,11 @@
           "done": false
         }
       ],
-      "delivery_mode": "prefix"
+      "delivery_mode": "prefix",
+      "server_now": "2026-12-04T05:00:12.000Z"
     },
     "mid_turn_steered_input": {
       "route": "v2",
-      "server_now": "2026-12-04T05:00:16.000Z",
       "head_seq": "6",
       "retention_floor": "0",
       "scanned_through": "6",
@@ -623,11 +622,11 @@
           "done": false
         }
       ],
-      "delivery_mode": "prefix"
+      "delivery_mode": "prefix",
+      "server_now": "2026-12-04T05:00:16.000Z"
     },
     "turn_ended_settled": {
       "route": "v2",
-      "server_now": "2026-12-04T05:00:19.000Z",
       "head_seq": "10",
       "retention_floor": "0",
       "scanned_through": "10",
@@ -824,7 +823,8 @@
         }
       ],
       "active_drafts": [],
-      "delivery_mode": "prefix"
+      "delivery_mode": "prefix",
+      "server_now": "2026-12-04T05:00:19.000Z"
     }
   },
   "sse_frames": [

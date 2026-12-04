@@ -421,6 +421,7 @@ def test_runtime_timeline_v2_hydrates_active_drafts_and_respects_fence(
                 text="running...",
                 done=False,
                 started_at="2026-12-04T05:00:01.000Z",
+                ended_at=None,
             ),
         ),
     )
@@ -546,6 +547,31 @@ def _seed_unclosed_turn_stream(
     return agent, ctx, open_turn, fenced_block, uuid4()
 
 
+def test_runtime_event_time_constraint_allows_only_pairs(db_conn: psycopg.Connection) -> None:
+    agent, *_ = _seed_unclosed_turn_stream(db_conn, status="idling")
+    with pytest.raises(psycopg.errors.CheckViolation), db_conn.transaction():
+        _ = db_conn.execute(
+            "UPDATE agent_runtime_events SET ended_at=NULL WHERE agent_id=%s AND seq=3",
+            (agent,),
+        )
+    with pytest.raises(psycopg.errors.CheckViolation), db_conn.transaction():
+        _ = db_conn.execute(
+            "UPDATE agent_runtime_events SET ended_at=started_at-'1ms'::interval "
+            "WHERE agent_id=%s AND seq=3",
+            (agent,),
+        )
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "UPDATE agent_runtime_events SET started_at=NULL, ended_at=NULL "
+            "WHERE agent_id=%s AND seq=3",
+            (agent,),
+        )
+    with gateway_test_client() as client:
+        items = client.get(f"/api/agents/{agent}/timeline/v2").json()["items"]
+        event = next(item for item in items if item["seq"] == "3")
+        assert event["started_at"] is event["ended_at"] is None
+
+
 def test_idle_agent_with_unclosed_turn_reports_idle_without_active_drafts(
     db_conn: psycopg.Connection,
     event_bus: EventBus,
@@ -576,6 +602,7 @@ def test_idle_agent_with_unclosed_turn_reports_idle_without_active_drafts(
                 text="stale draft",
                 done=False,
                 started_at="2026-12-04T05:00:01.000Z",
+                ended_at=None,
             ),
         ),
     )
@@ -636,6 +663,7 @@ def test_running_agent_with_unclosed_turn_preserves_turn_fence_and_drafts(
                 text="live draft",
                 done=False,
                 started_at="2026-12-04T05:00:01.000Z",
+                ended_at=None,
             ),
         ),
     )

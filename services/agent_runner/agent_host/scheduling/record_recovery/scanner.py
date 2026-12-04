@@ -301,6 +301,11 @@ class RecordRecovery:
             and binding.harness == "antigravity"
             else ((), ())
         )
+        timeline_prefix = (
+            self._agy_timeline_prefix(source, batch)
+            if source.source_kind == RECORD and binding.harness == "antigravity"
+            else ()
+        )
         if signature != _signature(main, source):
             raise SourceUnprovenError("the source changed before its observation was sealed")
         observation = _format_observation(batch, continuation=continuation, signature=signature)
@@ -312,7 +317,26 @@ class RecordRecovery:
             ledger_entries,
             timeline_input_keys,
             timeline_reasoning_ms,
+            timeline_prefix,
         )
+
+    def _agy_timeline_prefix(
+        self, source: SourceWatermark, batch: FileBatch
+    ) -> tuple[FileRow, ...]:
+        if not batch.candidates or batch.candidates[0].data.get("type") != "GENERIC":
+            return ()
+        offset = batch.candidates[0].main_offset
+        if offset is None or offset <= source.epoch_start:
+            return ()
+        record = AntigravityRecordFile(Path(source.locator))
+        rows = record.rows_before(offset, self._budget.max_bytes).rows
+        for index in range(len(rows) - 1, -1, -1):
+            row = rows[index]
+            if row.offset < source.epoch_start:
+                break
+            if row.row.get("type") == "PLANNER_RESPONSE":
+                return rows[index:]
+        return ()
 
     def _read_source(
         self, main: SourceWatermark, source: SourceWatermark

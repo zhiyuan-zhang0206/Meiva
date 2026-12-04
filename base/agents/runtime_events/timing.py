@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections import OrderedDict
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 
 from base.api_contracts.runtime_event import truncate_utc_ms
@@ -23,6 +25,43 @@ _INSTANT_KINDS = frozenset(
         "history_gap",
     }
 )
+
+
+@dataclass(frozen=True, slots=True)
+class BlockIdentity:
+    turn_id: str
+    kind: str
+    block_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class BlockObservation:
+    started_at: datetime
+    ended_at: datetime | None
+
+
+class ObservationLedger:
+    def __init__(self, capacity: int) -> None:
+        if capacity <= 0:
+            raise ValueError("Observation capacity must be positive")
+        self._capacity = capacity
+        self._blocks: OrderedDict[BlockIdentity, BlockObservation] = OrderedDict()
+
+    def observe(
+        self, identity: BlockIdentity, observation: BlockObservation
+    ) -> BlockIdentity | None:
+        self._blocks[identity] = observation
+        if len(self._blocks) > self._capacity:
+            oldest, _ = self._blocks.popitem(last=False)
+            return oldest
+        return None
+
+    def get(self, identity: BlockIdentity) -> BlockObservation | None:
+        return self._blocks.get(identity)
+
+    def acknowledge(self, identities: Iterable[BlockIdentity]) -> None:
+        for identity in identities:
+            _ = self._blocks.pop(identity, None)
 
 
 class TurnTiming:

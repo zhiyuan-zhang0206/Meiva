@@ -2082,7 +2082,7 @@ export interface components {
             delta_seq: string;
             text: string;
             started_at: string;
-            ended_at?: string | null;
+            ended_at: string | null;
             done: boolean;
             source?: string | null;
             inbound_id?: number | null;
@@ -3247,8 +3247,8 @@ export interface components {
             turn_id: string | null;
             block_id: string | null;
             provenance: components["schemas"]["RuntimeProvenance"];
-            started_at?: string | null;
-            ended_at?: string | null;
+            started_at: string | null;
+            ended_at: string | null;
             body_state: components["schemas"]["RuntimeBodyState"];
             body?: (components["schemas"]["RuntimeTextBody"] | components["schemas"]["RuntimeInputBody"] | components["schemas"]["RuntimeReplyBody"] | components["schemas"]["RuntimeReasoningBody"] | components["schemas"]["RuntimeToolCallBody"] | components["schemas"]["RuntimeToolResultBody"] | components["schemas"]["RuntimeAttachmentBody"] | components["schemas"]["RuntimeCompactBody"] | components["schemas"]["RuntimeInputAckBody"] | components["schemas"]["RuntimeMembershipBody"] | components["schemas"]["RuntimeTimingBody"] | components["schemas"]["RuntimeFaultBody"] | components["schemas"]["RuntimeGapBody"]) | null;
         };
@@ -3620,7 +3620,6 @@ export interface components {
         };
         TimelinePage: {
             route: "v2";
-            server_now: string;
             head_seq: string;
             retention_floor: string;
             scanned_through: string;
@@ -3636,6 +3635,7 @@ export interface components {
             items: components["schemas"]["RuntimeEventV2"][];
             active_drafts?: components["schemas"]["ActiveDraftBlock"][];
             delivery_mode: components["schemas"]["UserDeliveryMode"];
+            server_now: string;
         };
         TimelineResponse: {
             items: components["schemas"]["TimelineItem"][];

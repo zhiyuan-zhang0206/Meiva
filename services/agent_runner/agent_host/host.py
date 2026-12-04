@@ -681,20 +681,20 @@ class AgentHost:
         )
         if not await self._record_recovery.before_turn(incarnation, runtime.harness):
             return TurnOutcome(exited=False, crashed=False)
-        if runtime.harness is Harness.MEIVA:
+        try:
+            if runtime.harness is Harness.MEIVA:
 
-            async def invoke_native(aid: int, context: MeivaContext) -> TurnOutcome:
-                try:
-                    res, retained = await self._run_native(
-                        aid, context, runtime.last_reconstruction
-                    )
-                    runtime.last_reconstruction = retained
-                    return res
-                finally:
-                    live.close_open_blocks()
+                async def invoke_native(aid: int, context: MeivaContext) -> TurnOutcome:
+                    try:
+                        res, retained = await self._run_native(
+                            aid, context, runtime.last_reconstruction
+                        )
+                        runtime.last_reconstruction = retained
+                        return res
+                    finally:
+                        live.close_open_blocks()
 
-            outcome = await drive_context(agent_id, ctx, invoke_native)
-        else:
+                return await drive_context(agent_id, ctx, invoke_native)
             from services.agent_runner.agent_host.lifecycle.external_driver import drive_external
 
             async def invoke_external(aid: int, context: MeivaContext) -> TurnOutcome:
@@ -710,10 +710,10 @@ class AgentHost:
                 finally:
                     live.close_open_blocks()
 
-            outcome = await drive_context(agent_id, ctx, invoke_external)
-        await self._record_recovery.recover(incarnation)
-        await live.finish()
-        return outcome
+            return await drive_context(agent_id, ctx, invoke_external)
+        finally:
+            await live.finish()
+            await self._record_recovery.recover(incarnation)
 
     async def _get_native_factory(self) -> NativeSessionFactory:
         async with self._native_lock:
