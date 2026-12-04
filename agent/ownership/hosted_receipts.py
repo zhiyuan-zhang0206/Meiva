@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 
 from agent.ownership.lifecycle_plan import AppliedLifecycle, HarnessSwitch, lifecycle_kind
 from base.db.protocols import AsyncConnectionLike
+from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, RuntimeWriteLease
 
 
@@ -144,7 +145,20 @@ async def record_lifecycle_failure(
             incarnation.generation,
         ),
     )
-    return result.rowcount == 1
+    if result.rowcount != 1:
+        return False
+    lease = incarnation.write_lease
+    logger.warning(
+        "Harness switch failed for agent {}: {}",
+        incarnation.agent_id,
+        reason,
+        event="runtime_harness_switch_failed",
+        agent_id=incarnation.agent_id,
+        epoch=lease.epoch if lease is not None else None,
+        command_id=command_id,
+        reason=reason,
+    )
+    return True
 
 
 @dataclass(frozen=True)
