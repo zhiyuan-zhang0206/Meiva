@@ -39,7 +39,16 @@ def pending_usage(source: PreparedSource, seal_id: UUID) -> PendingRecordUsage:
     )
 
 
+async def _queue_available(conn: AsyncConnection) -> bool:
+    result = await conn.execute(
+        "SELECT to_regclass('public.runtime_record_usage_pending') IS NOT NULL"
+    )
+    return await result.fetchone() == (True,)
+
+
 async def enqueue_usage(conn: AsyncConnection, work: PendingRecordUsage) -> None:
+    if not await _queue_available(conn):
+        return
     _ = await conn.execute(
         """
         INSERT INTO runtime_record_usage_pending
@@ -60,6 +69,8 @@ async def enqueue_usage(conn: AsyncConnection, work: PendingRecordUsage) -> None
 async def claim_usage(
     conn: AsyncConnection, agent: int, machine: str, work: PendingRecordUsage
 ) -> bool:
+    if not await _queue_available(conn):
+        return False
     result = await conn.execute(
         """
         DELETE FROM runtime_record_usage_pending q USING runtime_record_bindings b
@@ -77,6 +88,8 @@ async def usage_work(
     machine: str,
     limit: int,
 ) -> list[PendingRecordUsage]:
+    if not await _queue_available(conn):
+        return []
     return await aquery_all(
         conn,
         PendingRecordUsage,
@@ -96,6 +109,8 @@ class _UsageAgent:
 
 
 async def pending_usage_agents(conn: AsyncConnection, machine: str, limit: int) -> list[int]:
+    if not await _queue_available(conn):
+        return []
     rows = await aquery_all(
         conn,
         _UsageAgent,

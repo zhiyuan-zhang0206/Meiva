@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import psycopg
+import pytest
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
@@ -49,12 +50,14 @@ from services.agent_runner.agent_host.timeline.usage import stage_external_usage
 _CLAUDE = Harness.CLAUDE_CODE
 
 
+@pytest.mark.parametrize("queue_available", [True, False])
 async def test_reserve_failure_and_usage_failure_do_not_prevent_live_delivery(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
     event_bus: EventBus,
     tmp_path: Path,
+    queue_available: bool,
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
     agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
@@ -102,30 +105,28 @@ async def test_reserve_failure_and_usage_failure_do_not_prevent_live_delivery(
             "CREATE TRIGGER fail_usage_witness BEFORE INSERT ON runtime_source_facts "
             "FOR EACH ROW EXECUTE FUNCTION fail_usage_witness()"
         )
+    if not queue_available:
+        with db_conn.transaction():
+            _ = db_conn.execute(
+                "ALTER TABLE runtime_record_usage_pending RENAME TO hidden_usage_pending"
+            )
     try:
-        observer = ExternalDrafts(
-            aops_pool,
-            owner,
-            UserDeliveryMode.NAIVE,
-            lambda _: None,
-            None,
-            clock=system_clock(),
-            ingest=partial(env.recovery.persist_live, owner),
-        )
-        _ = await observer.observe(turn, session)
-        for frame in frames:
-            if frame["kind"] == "TextDelta":
-                _ = await observer.observe(TextDelta(**frame["event"]), session)
-            if frame["kind"] == "TextBlockCompleted" and frame["event"]["kind"] == "reply":
-                _ = await observer.observe(TextBlockCompleted(**frame["event"]), session)
-        _ = await observer.flush_completed()
-        await env.settle_publications(agent)
+        await _publish_recorded_reply(env, owner, session, turn, frames)
         assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == [
             (0, recorded_reply(_CLAUDE)),
         ]
         assert db_conn.execute(
             "SELECT seal_id FROM agent_runtime_usage_receipts WHERE agent_id=%s", (agent,)
         ).fetchone() == (None,)
+        if not queue_available:
+            db_conn.commit()
+            await env.recovery.recover(owner)
+            await env.recovery.recover_once()
+            assert db_conn.execute(
+                "SELECT count(*) FROM agent_runtime_effects WHERE agent_id=%s AND kind='usage'",
+                (agent,),
+            ).fetchone() == (0,)
+            return
         assert db_conn.execute(
             "SELECT count(*) FROM runtime_record_usage_pending p "
             "JOIN runtime_record_bindings b USING (binding_id) WHERE b.agent_id=%s",
@@ -144,9 +145,39 @@ async def test_reserve_failure_and_usage_failure_do_not_prevent_live_delivery(
     finally:
         db_conn.rollback()
         with db_conn.transaction():
+            if not queue_available:
+                _ = db_conn.execute(
+                    "ALTER TABLE hidden_usage_pending RENAME TO runtime_record_usage_pending"
+                )
             _ = db_conn.execute("DROP TRIGGER fail_usage_witness ON runtime_source_facts")
             _ = db_conn.execute("DROP FUNCTION fail_usage_witness()")
             _ = db_conn.execute("DROP SEQUENCE usage_witness_failures")
+
+
+async def _publish_recorded_reply(
+    env: SwitchEnv,
+    owner: RuntimeIncarnation,
+    session: str,
+    turn: TurnStarted,
+    frames: list,
+) -> None:
+    observer = ExternalDrafts(
+        env.aops_pool,
+        owner,
+        UserDeliveryMode.NAIVE,
+        lambda _: None,
+        None,
+        clock=system_clock(),
+        ingest=partial(env.recovery.persist_live, owner),
+    )
+    _ = await observer.observe(turn, session)
+    for frame in frames:
+        if frame["kind"] == "TextDelta":
+            _ = await observer.observe(TextDelta(**frame["event"]), session)
+        if frame["kind"] == "TextBlockCompleted" and frame["event"]["kind"] == "reply":
+            _ = await observer.observe(TextBlockCompleted(**frame["event"]), session)
+    _ = await observer.flush_completed()
+    await env.settle_publications(owner.agent_id)
 
 
 async def test_slow_usage_transaction_does_not_hold_the_reply_commit(
