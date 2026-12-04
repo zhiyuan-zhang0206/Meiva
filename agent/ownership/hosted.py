@@ -258,17 +258,19 @@ async def apply_hosted_lifecycle(
                 _ = await lock_owner(conn, incarnation.agent_id)
                 receipt = await read_lifecycle_receipt(conn, command_id, incarnation)
                 if receipt is not None:
-                    return receipt
-            prepared = await _apply_lifecycle_locked(
-                conn,
-                incarnation,
-                resume_turn=resume_turn,
-                check_extents=read_extent is not None or prepare is not None,
-                sampled=sampled,
-                command_id=command_id,
-            )
-            if prepared is not None:
-                attempt.command_id = prepared[0]
+                    prepared = command_id, receipt
+            if prepared is None:
+                prepared = await _apply_lifecycle_locked(
+                    conn,
+                    incarnation,
+                    resume_turn=resume_turn,
+                    check_extents=read_extent is not None or prepare is not None,
+                    sampled=sampled,
+                    command_id=command_id,
+                )
+                if prepared is not None:
+                    attempt.command_id = prepared[0]
+                    attempt.after_commit = sampled[2].after_commit if sampled is not None else None
     except OperationalError:
         if prepared is None:
             raise
@@ -278,12 +280,11 @@ async def apply_hosted_lifecycle(
         if receipt is None:
             raise
         prepared = prepared[0], receipt
+    after_commit, attempt.after_commit = attempt.after_commit, None
     if prepared is None:
         return None
-    if sampled is not None and prepared[1].switch is not None:
-        after_commit = sampled[2].after_commit
-        if after_commit is not None:
-            after_commit()
+    if after_commit is not None and prepared[1].switch is not None:
+        after_commit()
     return prepared[1]
 
 

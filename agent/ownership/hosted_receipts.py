@@ -1,5 +1,6 @@
 # meiva:link agent/ownership/README.md
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -14,6 +15,7 @@ from base.native_process.runtime_incarnation import RuntimeIncarnation, RuntimeW
 @dataclass
 class LifecycleApplyAttempt:
     command_id: int | None = None
+    after_commit: Callable[[], None] | None = None
 
 
 def admission_receipt_payload(

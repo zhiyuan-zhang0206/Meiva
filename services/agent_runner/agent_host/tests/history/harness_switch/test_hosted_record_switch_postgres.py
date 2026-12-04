@@ -29,6 +29,7 @@ from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock.tests.fakes import system_clock
 from base.db import Database
 from base.db.protocols import AsyncConnectionLike
+from base.db.tests.lost_ack import AsyncLostAckPool
 from base.events.live.bus import EventBus
 from base.lm.harness import TurnStarted
 from base.lm.harness.antigravity.transcript.input_store import inputs_path
@@ -136,6 +137,7 @@ async def _switch(
     crash_in_transaction: bool = False,
     enqueue: bool = True,
     abandon: Callable[[int], None] | None = None,
+    lost_commit_ack: bool = False,
 ) -> int:
     if enqueue:
         with env.db_conn.transaction():
@@ -182,9 +184,10 @@ async def _switch(
 
         return PreparedHarnessSwitch(prepared.extents, crash)
 
+    faults = AsyncLostAckPool(env.aops_pool, fail_readback=True, lose_on=2)
     assert (
         await apply_lifecycle_command(
-            env.aops_pool,
+            faults if lost_commit_ack else env.aops_pool,
             owner,
             bus=env.event_bus,
             resume_turn=False,
@@ -194,6 +197,8 @@ async def _switch(
         )
         == "restart"
     )
+    if lost_commit_ack:
+        assert faults.lost and faults.readback_failed
     return command.id
 
 
@@ -243,12 +248,14 @@ async def test_switch_seals_recorded_tail_and_commits_the_new_scope(
         )
 
 
+@pytest.mark.parametrize("lost_commit_ack", [False, True])
 async def test_exit_timeout_commits_switch_and_records_gap(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
     event_bus: EventBus,
     tmp_path: Path,
+    lost_commit_ack: bool,
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
     agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
@@ -256,7 +263,14 @@ async def test_exit_timeout_commits_switch_and_records_gap(
     path, data = await _stage_recording(env, owner, _CLAUDE)
     _ = path.write_bytes(data)
     abandoned: list[int] = []
-    _ = await _switch(env, owner, _AGY, exit_timeout=True, abandon=abandoned.append)
+    _ = await _switch(
+        env,
+        owner,
+        _AGY,
+        exit_timeout=True,
+        abandon=abandoned.append,
+        lost_commit_ack=lost_commit_ack,
+    )
     assert abandoned == [agent]
     replacement = await _admit(env, agent)
     assert replacement.write_lease is not None and replacement.write_lease.epoch == 1
