@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
+from unicodedata import normalize
 
 from base.api_contracts.runtime_event import truncate_utc_ms
 from base.log import logger
@@ -46,7 +47,8 @@ class BlockObservation:
 
 
 def reply_text_digest(text: str) -> str:
-    return sha256(text.encode("utf-8")).hexdigest()
+    normalized = normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n").strip())
+    return sha256(normalized.encode("utf-8")).hexdigest()
 
 
 @dataclass(slots=True)

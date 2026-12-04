@@ -182,15 +182,14 @@ class LiveBlockTracker:
             self._clear_streaming_refs(kind, block_id)
         return True
 
-    def confirm_reply(self, block_id: str, text: str | None) -> None:
+    def confirm_reply(self, block_id: str, text: str) -> None:
         state = self._blocks.get((block_id, "reply"))
         if state is None or state.ended_at is None:
             return
-        completed_text = state.text if text is None else text
-        if state.confirmed_reply_text == completed_text:
+        if state.confirmed_reply_text == text:
             return
-        state.confirmed_reply_text = completed_text
-        self._observe(state, initial=False, reply_digest=reply_text_digest(completed_text))
+        state.confirmed_reply_text = text
+        self._observe(state, initial=False, reply_digest=reply_text_digest(text))
 
     def _observe(
         self, state: DraftState, *, initial: bool, reply_digest: str | None = None
