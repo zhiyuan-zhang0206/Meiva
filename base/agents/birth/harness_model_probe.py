@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import TypeGuard
 
@@ -19,12 +19,16 @@ from base.host.boundary.untyped import object_of
 from base.lm.harness.claude import SECRET_ENV_NAMES as CLAUDE_SECRET_ENV_NAMES
 from base.lm.harness.codex import JsonRpcError, TransportClosedError
 from base.lm.harness.codex.session import (
+    CodexAppServerProbe,
+)
+from base.lm.harness.codex.session import (
     list_models as list_codex_models,
 )
 from base.lm.harness.codex.session import (
     probe_account_and_models as probe_codex_account_and_models,
 )
 
+CodexSession = Callable[..., Awaitable[CodexAppServerProbe]]
 StdinRunner = Callable[..., "subprocess.CompletedProcess[str]"]
 ModelProber = Callable[..., CatalogProbeResult]
 
@@ -33,6 +37,18 @@ _MODEL_PROBE_TIMEOUT_S: dict[Harness, float] = {
     Harness.CODEX: 10.0,
     Harness.ANTIGRAVITY: 18.0,
 }
+
+MODEL_PROBE_RETRY_TIMEOUT_S: dict[Harness, float] = {
+    Harness.CODEX: 10.0,
+    Harness.ANTIGRAVITY: 8.0,
+}
+
+
+def retry_once_on_timeout[T](harness: Harness, attempt: Callable[[float], T]) -> T:
+    try:
+        return attempt(_MODEL_PROBE_TIMEOUT_S[harness])
+    except TimeoutError:
+        return attempt(MODEL_PROBE_RETRY_TIMEOUT_S[harness])
 
 
 def _decode_timeout_stdout(raw: str | bytes | None) -> str:
@@ -98,18 +114,25 @@ def _run_cli(
 def _probe_codex_models(
     binary: str, *, home: Path, environment: Mapping[str, str]
 ) -> CatalogProbeResult:
-    timeout = _MODEL_PROBE_TIMEOUT_S[Harness.CODEX]
     try:
-        page = asyncio.run(
-            list_codex_models(binary, cwd=home, environ=environment, timeout=timeout)
+        page = retry_once_on_timeout(
+            Harness.CODEX,
+            lambda timeout: asyncio.run(
+                list_codex_models(binary, cwd=home, environ=environment, timeout=timeout)
+            ),
         )
     except TimeoutError:
-        return CatalogProbeResult(
-            error=f"codex app-server model probe timed out after {timeout:.0f}s"
-        )
+        return CatalogProbeResult(error=_codex_timeout_error())
     except (OSError, JsonRpcError, TransportClosedError) as exc:
         return CatalogProbeResult(error=f"codex app-server model probe failed: {exc}")
     return parse_codex_model_list([page])
+
+
+def _codex_timeout_error() -> str:
+    return (
+        f"codex app-server model probe timed out after {_MODEL_PROBE_TIMEOUT_S[Harness.CODEX]:.0f}s "
+        f"and again after {MODEL_PROBE_RETRY_TIMEOUT_S[Harness.CODEX]:.0f}s"
+    )
 
 
 # meiva:note
@@ -118,17 +141,21 @@ def _probe_codex_models(
 # valid ones or spending inference quota.
 # meiva:link base/agents/docs/harness/availability.md
 def probe_codex_status(
-    binary: str, *, home: Path, environment: Mapping[str, str], timeout: float | None = None
+    binary: str,
+    *,
+    home: Path,
+    environment: Mapping[str, str],
+    session: CodexSession = probe_codex_account_and_models,
 ) -> CatalogProbeResult:
-    budget = _MODEL_PROBE_TIMEOUT_S[Harness.CODEX] if timeout is None else timeout
     try:
-        probe = asyncio.run(
-            probe_codex_account_and_models(binary, cwd=home, environ=environment, timeout=budget)
+        probe = retry_once_on_timeout(
+            Harness.CODEX,
+            lambda budget: asyncio.run(
+                session(binary, cwd=home, environ=environment, timeout=budget)
+            ),
         )
     except TimeoutError:
-        return CatalogProbeResult(
-            error=f"codex app-server model probe timed out after {budget:.0f}s"
-        )
+        return CatalogProbeResult(error=_codex_timeout_error())
     except (OSError, JsonRpcError, TransportClosedError) as exc:
         return CatalogProbeResult(error=f"codex app-server model probe failed: {exc}")
 

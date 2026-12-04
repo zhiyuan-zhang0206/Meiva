@@ -19,6 +19,7 @@ from base.agents.birth.harness_credentials import (
     read_credential_json,
 )
 from base.agents.birth.harness_model_probe import (
+    MODEL_PROBE_RETRY_TIMEOUT_S,
     ModelProber,
     probe_cli_models,
     probe_codex_status,
@@ -396,7 +397,6 @@ _CLI_TIMEOUT_S: dict[Harness, float] = {
     Harness.CODEX: 8.0,
     Harness.ANTIGRAVITY: 18.0,
 }
-_ANTIGRAVITY_RETRY_TIMEOUT_S = 8.0
 
 CliRunner = Callable[..., "subprocess.CompletedProcess[str]"]
 
@@ -590,7 +590,7 @@ def _probe_catalog_and_account(
             environment=env,
             agy_stdout=None,
             runner=cli_runner,
-            timeout=_ANTIGRAVITY_RETRY_TIMEOUT_S,
+            timeout=MODEL_PROBE_RETRY_TIMEOUT_S[Harness.ANTIGRAVITY],
         )
     if harness is Harness.CODEX and model_prober is probe_cli_models:
         return probe_codex_status(path, home=home, environment=env)

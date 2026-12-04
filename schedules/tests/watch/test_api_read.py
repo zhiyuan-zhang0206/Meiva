@@ -1,7 +1,7 @@
 # meiva:note
 # A 502 must not read as an answer. A transient failure followed by an answer returns the answer and
 # records the wait; a read that never answers raises naming the endpoint and how many attempts it
-# took; a permanent status is not retried, because the retry policy belongs to the transport and this
+# took; a dropped connection (`EOF`, `i/o timeout`, ...) is as transient as a 502; a permanent status is not retried, because the retry policy belongs to the transport and this
 # pins that the watch inherits it rather than a "retry everything" of its own.
 # meiva:link schedules/README.md
 
@@ -76,3 +76,35 @@ def test_a_permanent_answer_is_not_retried() -> None:
 
     assert "after 1 attempt(s)" in str(caught.value)
     assert timers.sleeps == []
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        'Get "https://api.github.com/repos/o/r/actions/runs/42/jobs": EOF',
+        'Get "https://api.github.com/repos/o/r": dial tcp 140.82.112.5:443: i/o timeout',
+        'Get "https://api.github.com/repos/o/r": read tcp 10.0.0.2:5555->140.82.112.5:443: '
+        "read: connection reset by peer",
+        'Get "https://api.github.com/repos/o/r": net/http: TLS handshake timeout',
+        'Get "https://api.github.com/repos/o/r": context deadline exceeded '
+        "(Client.Timeout exceeded while awaiting headers)",
+    ],
+)
+def test_a_dropped_connection_is_retried_and_the_read_answers(stderr: str) -> None:
+    gh = _Gh(_answer(stderr), _answer(stderr), _ok("{}"))
+    timers = ManualTimers()
+
+    assert read_api(_PATH, run_process=gh, timers=timers) == "{}"
+    assert len(gh.argv) == 3
+    assert timers.sleeps == [2, 4]
+
+
+def test_a_connection_that_stays_down_fails_after_the_bounded_attempts() -> None:
+    gh = _Gh(_answer('Get "https://api.github.com/x": EOF'))
+    timers = ManualTimers()
+
+    with pytest.raises(RuntimeError) as caught:
+        read_api(_PATH, run_process=gh, timers=timers)
+
+    assert "after 4 attempt(s)" in str(caught.value)
+    assert timers.sleeps == [2, 4, 6]

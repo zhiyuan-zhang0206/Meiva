@@ -34,7 +34,13 @@ directories) and under a bounded timeout, falling back to the stored credential
 only when the CLI cannot answer: a timeout, a binary that will not run, or
 output that names no login state. If `agy models` times out while a stored
 token exists (for example during an OAuth refresh), the catalogue probe retries
-once under a bounded retry budget. Once sign-in is established, the probe queries
+once under a bounded retry budget; a `codex` app-server session that times out
+is retried once the same way. Both bounds live in
+`harness_model_probe.MODEL_PROBE_RETRY_TIMEOUT_S`, so no harness has a private
+retry budget. The retry exists because the home uplink drops a dial now and then
+(2026-12-04: three spawn refusals in an afternoon from a codex probe that takes
+4-7s and met a 5s proxy dial timeout) and a second attempt on a fresh connection
+almost always lands. Once sign-in is established, the probe queries
 the CLI's live model and effort catalogue in parallel across external harnesses
 (`agy` reuses its login stdout; `codex` also reads `account/read` and app-server
 stderr to catch invalidated or already-used refresh tokens without rotating valid
