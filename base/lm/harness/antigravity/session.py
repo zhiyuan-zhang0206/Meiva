@@ -493,8 +493,9 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 self.request_timing_refresh()
                 if turn is None:
                     self._replay_idle()
-                elif self._projection is not None:
-                    self._replay(turn, self._projection, self._transcript())
+                elif (projection := self._projection) is not None:
+                    allow_unbound = turn.open_for_wait_probe
+                    self._replay(turn, projection, self._transcript(), allow_unbound=allow_unbound)
             case "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update":
                 self._queue_output(update)
             case _:
@@ -535,19 +536,19 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         projection: OutputProjection,
         transcript: TranscriptSnapshot,
         *,
-        at_poll: bool = False,
+        allow_unbound: bool = False,
     ) -> None:
         for frame, finished, block in turn.projected_frames(projection, transcript):
             self._project_update(turn, frame, finished=finished, block=block)
         for reply in projection.background_replies(transcript, self._session_id, self._subagents):
             self._finish_background_reply(reply)
         reason = turn.settle_projection(
-            projection, transcript.rows, self._monotonic, at_poll=at_poll
+            projection, transcript.rows, self._monotonic, at_poll=allow_unbound
         )
         if reason:
             for text, block in turn.restore_verified_text(projection, transcript):
                 self._project_update(turn, text_update(text), finished=True, block=block)
-        if at_poll and not turn.requires_output_attribution:
+        if allow_unbound and not turn.requires_output_attribution:
             for frame in turn.unbound_frames(projection, include_text=True):
                 self._project_update(turn, frame)
             self._flush_text(turn)
@@ -710,7 +711,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         elif projection is not None and (
             projection.pending or turn.stop_reason or (deadline is not None and deadline <= now)
         ):
-            self._replay(turn, projection, self._transcript(), at_poll=True)
+            self._replay(turn, projection, self._transcript(), allow_unbound=True)
             turn = self._prompt_turn
         if turn is not None and turn.stop_reason and mono >= turn.stop_deadline:
             return "agy ACP output attribution timed out"
