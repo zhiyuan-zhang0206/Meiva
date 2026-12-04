@@ -32,7 +32,7 @@ def repository(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _run(repo: Path, revision: str) -> dict[str, object]:
+def _run(repo: Path, revision: str, *, event: str = "workflow_dispatch") -> dict[str, object]:
     sha = _git(repo, "rev-parse", revision)
     return {
         "id": 100,
@@ -40,7 +40,7 @@ def _run(repo: Path, revision: str) -> dict[str, object]:
         "head_branch": "main",
         "path": evidence.WORKFLOW,
         "display_title": f"Verify release tree {sha}",
-        "event": "workflow_dispatch",
+        "event": event,
         "repository": {"full_name": _REPO_NAME},
         "head_repository": {"full_name": _REPO_NAME},
         "status": "completed",
@@ -136,3 +136,84 @@ def test_a_newer_matching_failure_invalidates_the_older_pass(repository: Path) -
         evidence.verified_run(repository, _REPO_NAME, sha, _NOW, {"workflow_runs": [newer, older]})
         is None
     )
+
+
+def test_a_push_verification_of_main_certifies_the_same_tree(repository: Path) -> None:
+    sha = _git(repository, "rev-parse", "HEAD")
+    run = _run(repository, sha, event="push")
+
+    assert evidence.verified_run(repository, _REPO_NAME, sha, _NOW, {"workflow_runs": [run]}) == 100
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("head_branch", "topic"),
+        ("run_attempt", 2),
+        ("conclusion", "failure"),
+        ("conclusion", "cancelled"),
+        ("run_started_at", "2026-11-06T11:59:59Z"),
+        ("display_title", "Certify release"),
+        ("head_repository", {"full_name": "fork/project"}),
+    ],
+)
+def test_an_untrusted_push_run_is_a_miss(repository: Path, field: str, value: object) -> None:
+    sha = _git(repository, "rev-parse", "HEAD")
+    run = _run(repository, sha, event="push")
+    run[field] = value
+
+    assert (
+        evidence.verified_run(repository, _REPO_NAME, sha, _NOW, {"workflow_runs": [run]}) is None
+    )
+
+
+def test_a_push_verification_of_another_tree_is_a_miss(repository: Path) -> None:
+    run = _run(repository, "HEAD", event="push")
+    _ = (repository / "uv.lock").write_text("version: 2\n", encoding="utf-8")
+    _ = _git(repository, "commit", "-qam", "Change the tree")
+    _ = _git(repository, "update-ref", "refs/remotes/origin/main", "HEAD")
+    sha = _git(repository, "rev-parse", "HEAD")
+
+    assert (
+        evidence.verified_run(repository, _REPO_NAME, sha, _NOW, {"workflow_runs": [run]}) is None
+    )
+
+
+@pytest.mark.parametrize("status", ["queued", "in_progress", "waiting", "pending"])
+def test_an_unfinished_push_verification_of_the_tree_is_reported_as_pending(
+    repository: Path, status: str
+) -> None:
+    sha = _git(repository, "rev-parse", "HEAD")
+    run = _run(repository, sha, event="push") | {"status": status, "conclusion": None}
+
+    assert evidence.pending_run(repository, _REPO_NAME, sha, {"workflow_runs": [run]}) == 100
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("status", "completed"),
+        ("event", "workflow_dispatch"),
+        ("event", "pull_request"),
+        ("head_branch", "topic"),
+        ("display_title", "Certify release"),
+    ],
+)
+def test_only_an_unfinished_push_run_of_main_is_pending(
+    repository: Path, field: str, value: object
+) -> None:
+    sha = _git(repository, "rev-parse", "HEAD")
+    run = _run(repository, sha, event="push") | {"status": "in_progress", "conclusion": None}
+    run[field] = value
+
+    assert evidence.pending_run(repository, _REPO_NAME, sha, {"workflow_runs": [run]}) is None
+
+
+def test_a_pending_run_of_another_tree_is_not_waited_for(repository: Path) -> None:
+    run = _run(repository, "HEAD", event="push") | {"status": "in_progress", "conclusion": None}
+    _ = (repository / "uv.lock").write_text("version: 2\n", encoding="utf-8")
+    _ = _git(repository, "commit", "-qam", "Change the tree")
+    _ = _git(repository, "update-ref", "refs/remotes/origin/main", "HEAD")
+    sha = _git(repository, "rev-parse", "HEAD")
+
+    assert evidence.pending_run(repository, _REPO_NAME, sha, {"workflow_runs": [run]}) is None

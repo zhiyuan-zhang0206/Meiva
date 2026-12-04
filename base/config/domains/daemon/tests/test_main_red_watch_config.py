@@ -15,7 +15,7 @@ def test_the_blindness_defaults_are_the_shipped_ones() -> None:
     fields = DaemonSettings.model_fields
 
     assert fields["main_red_watch_blind_streams"].default == 2
-    assert fields["main_red_watch_blind_stream_rounds"].default == 6
+    assert fields["main_red_watch_blind_stream_rounds"].default == 36
 
 
 def test_the_blindness_thresholds_come_from_the_environment() -> None:

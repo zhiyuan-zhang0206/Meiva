@@ -19,12 +19,12 @@ import yaml
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
 EXEMPTIONS = {
     (
-        "main-push.yml",
+        "release-gate.yml",
         "push",
-    ): "The narrow gate on `main` itself: it must run on every merge, because the red it catches "
-    "comes from the combination of two changes and no paths filter can name that. It runs two "
-    "checks (full `meizel check` and the hook-script scratch-home test), not the matrix, and it is "
-    "the only push trigger that runs tests.",
+    ): "The verification of `main` itself: it must run on every merge, because the red it catches "
+    "comes from the combination of two changes (or from a clock boundary) and no paths filter can "
+    "name that. It is read-only: it publishes nothing, and a release of the same tree reuses its "
+    "verdict.",
     (
         "ci.yml",
         "pull_request",

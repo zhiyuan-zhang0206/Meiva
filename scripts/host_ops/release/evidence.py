@@ -19,6 +19,8 @@ WORKFLOW = ".github/workflows/release-gate.yml"
 _MAIN = "refs/remotes/origin/main"
 _MAX_AGE = timedelta(hours=24)
 _SHA = re.compile(r"[0-9a-f]{40}")
+_VERIFY_EVENTS = ("workflow_dispatch", "push")
+_UNFINISHED = ("queued", "in_progress", "waiting", "pending", "requested")
 
 
 def _object(value: object) -> Mapping[str, object]:
@@ -41,7 +43,7 @@ def _source_commit(run: Mapping[str, object], repo: str) -> str | None:
     if (
         run.get("path") not in (WORKFLOW, f"{WORKFLOW}@main", f"{WORKFLOW}@refs/heads/main")
         or run.get("display_title") != f"Verify release tree {sha}"
-        or run.get("event") != "workflow_dispatch"
+        or run.get("event") not in _VERIFY_EVENTS
         or run.get("head_branch") != "main"
         or _object(run.get("repository")).get("full_name") != repo
         or _object(run.get("head_repository")).get("full_name") != repo
@@ -98,12 +100,34 @@ def verified_run(
     return None
 
 
+def pending_run(repository: Path, repo: str, target: str, response: object) -> int | None:
+    if _SHA.fullmatch(target) is None or not is_ancestor(repository, target, _MAIN):
+        return None
+    tree = _git_object(repository, f"{target}^{{tree}}")
+    if tree is None:
+        return None
+    for raw in _array(_object(response).get("workflow_runs")):
+        run = _object(raw)
+        sha = _source_commit(run, repo)
+        run_id = run.get("id")
+        if (
+            sha is not None
+            and run.get("event") == "push"
+            and run.get("status") in _UNFINISHED
+            and type(run_id) is int
+            and _git_object(repository, f"{sha}^{{tree}}") == tree
+        ):
+            return run_id
+    return None
+
+
 @dataclass(frozen=True)
 class EvidenceOptions:
     repo: Path
     github_repository: str
     target: str
     now: str
+    pending: bool
 
 
 def main(argv: Sequence[str], run_listing: TextIO) -> int:
@@ -112,11 +136,21 @@ def main(argv: Sequence[str], run_listing: TextIO) -> int:
     _ = parser.add_argument("--github-repository", required=True)
     _ = parser.add_argument("--target", required=True)
     _ = parser.add_argument("--now", required=True)
+    _ = parser.add_argument(
+        "--pending",
+        action="store_true",
+        help="Print the id of an unfinished push verification of this tree instead",
+    )
     args = options(parser.parse_args(argv), EvidenceOptions)
     try:
         response = object_of(json.load, run_listing)
     except json.JSONDecodeError:
         print("No usable verification run listing.", file=sys.stderr)
+        return 0
+    if args.pending:
+        pending = pending_run(args.repo, args.github_repository, args.target, response)
+        if pending is not None:
+            print(pending)
         return 0
     run_id = verified_run(
         args.repo,

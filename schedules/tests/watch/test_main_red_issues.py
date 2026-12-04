@@ -235,7 +235,7 @@ def test_watch_once_end_to_end_with_mocked_gh_opens_dedupes_and_closes_on_green(
         return watch_once(
             state_path=state_path,
             now=now,
-            fetch=lambda _w, _s=None, _a=None: runs,
+            fetch=lambda _w, _seen: runs,
             last_start=lambda _w: now - timedelta(hours=1),
             open_card=tracker.open_card,
             close_card=tracker.close_card,
@@ -252,6 +252,7 @@ def test_watch_once_end_to_end_with_mocked_gh_opens_dedupes_and_closes_on_green(
         "failure",
         (Failure("pkg/tests/test_a.py::test_x", FAILURE_TEST, job="Backend"),),
         html_url="https://github.com/zhiyuan-zhang0206/Meiva/actions/runs/1",
+        run_id=1,
         job_names=("Backend",),
     )
     red_2 = RunFacts(
@@ -261,6 +262,7 @@ def test_watch_once_end_to_end_with_mocked_gh_opens_dedupes_and_closes_on_green(
         "failure",
         (Failure("pkg/tests/test_a.py::test_x", FAILURE_TEST, job="Backend"),),
         html_url="https://github.com/zhiyuan-zhang0206/Meiva/actions/runs/2",
+        run_id=2,
         job_names=("Backend",),
     )
     red_3 = RunFacts(
@@ -270,9 +272,10 @@ def test_watch_once_end_to_end_with_mocked_gh_opens_dedupes_and_closes_on_green(
         "failure",
         (Failure("pkg/tests/test_a.py::test_x", FAILURE_TEST, job="Backend"),),
         html_url="https://github.com/zhiyuan-zhang0206/Meiva/actions/runs/3",
+        run_id=3,
         job_names=("Backend",),
     )
-    green = RunFacts("release-gate.yml", "sha4", t0 + timedelta(hours=18), "success", ())
+    green = RunFacts("release-gate.yml", "sha4", t0 + timedelta(hours=18), "success", (), run_id=4)
 
     run_round((red_1,), t0 + timedelta(minutes=5))
     assert gh.issues == {}
@@ -353,7 +356,7 @@ def test_legacy_state_json_with_task_id_loads_safely_without_closing_wrong_issue
     watch_once(
         state_path=state_path,
         now=datetime(2026, 11, 22, 12, tzinfo=UTC),
-        fetch=lambda _w, _s=None, _a=None: (
+        fetch=lambda _w, _seen: (
             RunFacts(
                 "release-gate.yml", "sha3", datetime(2026, 11, 22, 11, tzinfo=UTC), "success", ()
             ),

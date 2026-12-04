@@ -35,13 +35,13 @@ class MainRedWatchFields:
 
     main_red_watch_blind_stream_rounds: int = Field(
         title="Consecutive unreadable rounds before one stream is reported",
-        default=6,
+        default=36,
         ge=1,
         alias="MEIVA_MAIN_RED_WATCH_BLIND_STREAM_ROUNDS",
         description=(
             "How many consecutive rounds one stream may stay unreadable before the watch opens a "
-            "card naming it, even while every other stream reads. Six rounds is three hours at the "
-            "half-hourly cadence: short enough that a stream cannot rot through a night, long "
+            "card naming it, even while every other stream reads. 36 rounds is three hours at the "
+            "five-minute cadence: short enough that a stream cannot rot through a night, long "
             "enough that one blip is not a card. Expressed in rounds because that is what the "
             "watch observes; a cron change that halves the cadence halves this window."
         ),

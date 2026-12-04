@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from schedules.jobs.watch.release_gate_reads import read_scheduled_starts
+from schedules.jobs.watch.release_gate_reads import is_main_run, read_scheduled_starts
 
 NOW = datetime(2026, 11, 12, 5, tzinfo=UTC)
 
@@ -18,6 +18,7 @@ def row(identifier: int = 1, *, at: datetime = NOW) -> dict[str, object]:
         "path": ".github/workflows/release-gate.yml",
         "event": "schedule",
         "head_branch": "main",
+        "head_repository": {"full_name": "owner/repo"},
         "created_at": at.isoformat(),
     }
 
@@ -63,7 +64,10 @@ def test_the_window_is_paginated_using_api_total_count() -> None:
     [
         ("event", "workflow_dispatch"),
         ("event", "pull_request"),
+        ("event", "push"),
         ("head_branch", "feature"),
+        ("head_repository", {"full_name": "fork/repo"}),
+        ("head_repository", None),
         ("path", ".github/workflows/refresh-test-durations.yml"),
         ("created_at", "not-a-date"),
         ("created_at", "2026-11-12T05:00:00"),
@@ -101,3 +105,24 @@ def test_documented_path_ref_suffix_is_accepted() -> None:
     actual = {**row(), "path": ".github/workflows/release-gate.yml@main"}
     starts, _ = read_pages([response([actual]), response([actual])])
     assert starts == (NOW,)
+
+
+def test_push_verifications_never_count_as_cron_slots() -> None:
+    push = row(3, at=NOW - timedelta(minutes=10)) | {"event": "push"}
+    with pytest.raises(ValueError, match="does not belong to the requested stream"):
+        read_pages([response([row()], 100000), response([push, row()])])
+
+
+def test_main_listing_accepts_only_eligible_events_from_the_base_repository() -> None:
+    fork = {"full_name": "fork/repo"}
+    rows = [
+        {**row(1), "event": "push"},
+        row(2),
+        {**row(3), "event": "workflow_dispatch"},
+        {**row(4), "event": "pull_request", "head_repository": fork},
+        {**row(5), "event": "pull_request", "head_branch": "feature"},
+        {**row(6), "event": "pull_request"},
+        {**row(7), "event": "push", "head_repository": fork},
+        {**row(8), "event": "workflow_dispatch", "head_branch": "feature"},
+    ]
+    assert [run["id"] for run in rows if is_main_run(run, "owner/repo", "main")] == [1, 2, 3]

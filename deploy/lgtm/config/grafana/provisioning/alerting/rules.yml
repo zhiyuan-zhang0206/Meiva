@@ -2098,9 +2098,9 @@ groups:
                   query:
                     params: [C]
 
-      # ── Main-red watch silent (main_red_watch_round counter absent 1h) ──
-      # The watch runs every 30 minutes and adds 1 to meiva_main_red_watch_round_rounds_total as its
-      # last act of a round, so an hour without a sample is two missed slots: the watch stopped, and
+      # ── Main-red watch silent (main_red_watch_round counter absent 10m) ──
+      # The watch runs every 5 minutes and adds 1 to meiva_main_red_watch_round_rounds_total as its
+      # last act of a round, so ten minutes without a sample is two missed slots: the watch stopped, and
       # a red on `main` opens no card while that lasts. One slow round is tolerated, two missed
       # slots are not: tests/scripts/test_alert_rules.py pins the window to twice the cron interval
       # in schedules/manifest.json, so the two cannot drift apart.
@@ -2123,10 +2123,10 @@ groups:
           metric: main_red_watch_silence
           team: meiva-ops
         annotations:
-          summary: "The main-red watch has recorded no round for an hour"
+          summary: "The main-red watch has recorded no round for ten minutes"
           description: >-
-            No main_red_watch_round has reached Prometheus for an hour (meiva_main_red_watch_round_rounds_total
-            has no sample), two missed half-hour slots. This reports the watch, not `main`: while it is
+            No main_red_watch_round has reached Prometheus for ten minutes (meiva_main_red_watch_round_rounds_total
+            has no sample), two missed five-minute slots. This reports the watch, not `main`: while it is
             down, a red on `main` opens no card. Check, in this order, `meiva schedules runs <id>` for the
             main-red-watch schedule (is the entry running, did its last session end interrupted?),
             `meiva schedules logs <id>` (does a round print its fingerprints=... line, or raise before
@@ -2145,7 +2145,7 @@ groups:
                 uid: prometheus
               editorMode: code
               expr: >-
-                absent_over_time(meiva_main_red_watch_round_rounds_total[1h])
+                absent_over_time(meiva_main_red_watch_round_rounds_total[10m])
                 and on() (count(last_over_time(meiva_main_red_watch_round_rounds_total[6d])) > 0)
               instant: true
               range: false

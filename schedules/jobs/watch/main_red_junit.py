@@ -15,6 +15,7 @@ from datetime import datetime
 from base.clock import Deadline
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from schedules.jobs.watch.release_gate_reads import is_main_run
 from schedules.plans.watch.junit import match_artifact
 from schedules.plans.watch.junit_publications import (
     JUNIT_ARTIFACT_PREFIXES,
@@ -68,6 +69,8 @@ class JunitReader:
         facts: list[RunFacts] = []
         for row in rows:
             if not is_object_dict(row) or row.get("conclusion") not in {"success", "failure"}:
+                continue
+            if workflow in {"release-gate.yml", "ci.yml"} and not is_main_run(row, _REPO, "main"):
                 continue
             identifier, created = row.get("id"), row.get("created_at")
             sha, conclusion, attempt = (
