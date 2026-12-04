@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
-from tests.fixtures.clock_shift import resolve_clock_at
+from tests.fixtures.clock_shift import added_entries, main, resolve_clock_at
 
 _PLUGIN = ("-p", "tests.fixtures.clock_shift", "-p", "no:cacheprovider")
 _CLOCK_READING_TEST = """
@@ -142,3 +143,60 @@ def test_the_ratchet_holds_under_xdist_workers(pytester: pytest.Pytester) -> Non
 
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     result.stdout.fnmatch_lines([f"NEW {test_file.name}::test_b"])
+
+
+@pytest.mark.parametrize("workers", [[], ["-n", "2"]])
+def test_a_collection_error_is_never_hidden_by_an_empty_baseline(
+    pytester: pytest.Pytester, workers: list[str]
+) -> None:
+    pytester.makepyfile(test_ok="def test_ok(): pass\n")
+    pytester.makepyfile(test_broken="import module_that_does_not_exist\n")
+    baseline = pytester.makefile(".txt", baseline="# nothing is allowed\n")
+
+    result = pytester.runpytest_subprocess(
+        *_PLUGIN, *workers, "--clock-at=2031-06-07T08:09:10+00:00", f"--clock-baseline={baseline}"
+    )
+
+    assert result.ret != pytest.ExitCode.OK
+
+
+def test_a_renamed_or_reparametrised_test_is_a_new_failure(pytester: pytest.Pytester) -> None:
+    pytester.makepyfile(
+        test_inner="""
+        import pytest
+
+        @pytest.mark.parametrize("case", ["renamed"])
+        def test_a(case): assert False
+        """
+    )
+    baseline = pytester.makefile(".txt", baseline="test_inner.py::test_a[old]\n")
+
+    result = pytester.runpytest_subprocess(
+        *_PLUGIN, "--clock-at=2031-06-07T08:09:10+00:00", f"--clock-baseline={baseline}"
+    )
+
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    result.stdout.fnmatch_lines(["NEW test_inner.py::test_a[[]renamed[]]"])
+
+
+def test_only_added_baseline_entries_are_a_ratchet_violation() -> None:
+    base = "# header\na.py::t1\na.py::t2\n"
+
+    assert added_entries(base, "a.py::t1\n") == []
+    assert added_entries(base, "a.py::t1\na.py::t2\na.py::t3[x]\n# note\n") == ["a.py::t3[x]"]
+    assert added_entries(base, "a.py::t1\na.py::t2\n") == []
+
+
+def test_the_ratchet_command_exits_non_zero_on_an_addition(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = tmp_path / "base.txt"
+    head = tmp_path / "head.txt"
+    base.write_text("a.py::t1\n", encoding="utf-8")
+    head.write_text("a.py::t1\nb.py::t2\n", encoding="utf-8")
+
+    assert main(["ratchet", str(base), str(head)]) == 1
+    assert "ADDED b.py::t2" in capsys.readouterr().out
+    head.write_text("", encoding="utf-8")
+    assert main(["ratchet", str(base), str(head)]) == 0
+    assert main(["ratchet", str(base)]) == 2

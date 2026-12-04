@@ -26,7 +26,9 @@ tests fail only because rows stamped by the database now look older or newer tha
 "now". The failures grow with the distance between the two clocks, so the baseline is recorded at the
 largest distance the pull-request step can have (`in:24h`) and the step runs at the next Los Angeles
 00:30, which is at most 24 hours ahead. `tests/clock_shift_baseline.txt` is a ratchet: it may only
-shrink. Each entry is either a test that really depends on the current time or one that mixes the
+shrink. The `backend structure` job runs `python -m tests.fixtures.clock_shift ratchet BASE HEAD` against the
+baseline of the PR's base revision and fails on any added entry. Entries match by full node id, so a renamed
+or re-parametrised test is a new failure that has to pass or be fixed. Each entry is either a test that really depends on the current time or one that mixes the
 two clocks; both are to be rewritten to take an injected `Clock` (`base/clock`) and then deleted from
 the file.
 
@@ -39,3 +41,10 @@ request therefore gets the same selection as its normal run (the full suite or t
 and the failures of each job are uploaded as `clock-shift-failed-*` or inside `test-results-*`
 artifacts. To regenerate the baseline, run the step with `--clock-at=in:24h`, no `--clock-baseline`,
 and merge the uploaded reports (`sort -u`).
+
+## What it does not see
+
+Only the Python clock moves, in the process that runs pytest and in its xdist workers. A `fork`ed child inherits the
+shifted clock; a child started with `exec` (subprocess, a spawned interpreter) and every SQL `now()` or
+`CURRENT_TIMESTAMP` use real time. Behaviour that depends on the time of day only through those two paths is not
+caught here. Collection errors and internal errors keep a non-zero exit: the baseline only forgives test failures.

@@ -1186,6 +1186,15 @@ jobs:
           base="$(git merge-base -- HEAD refs/remotes/origin/main)"
           echo "LINT_STRUCTURE_BASELINE_BASE=$base" >> "$GITHUB_ENV"
 
+      - name: The shifted-clock baseline only shrinks
+        run: |
+          base_file="$RUNNER_TEMP/clock-shift-baseline-base.txt"
+          if ! git show "$LINT_STRUCTURE_BASELINE_BASE:tests/clock_shift_baseline.txt" > "$base_file" 2>/dev/null; then
+            echo "The base revision has no shifted-clock baseline: this change introduces it."
+            exit 0
+          fi
+          env -u VIRTUAL_ENV uv run python -m tests.fixtures.clock_shift ratchet "$base_file" tests/clock_shift_baseline.txt
+
       - name: Install Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

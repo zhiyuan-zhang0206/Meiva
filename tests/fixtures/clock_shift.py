@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
@@ -61,6 +62,10 @@ class _Judge:
     def pytest_report_header(self) -> str:
         return f"clock-shift: wall clock starts at {self.instant.isoformat()} and ticks"
 
+    def pytest_collectreport(self, report: pytest.CollectReport) -> None:
+        if report.failed:
+            self.failed.add(report.nodeid)
+
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         if report.failed:
             self.failed.add(report.nodeid)
@@ -73,6 +78,7 @@ class _Judge:
         if (
             self.baseline is not None
             and exitstatus == pytest.ExitCode.TESTS_FAILED
+            and self.failed
             and not self.unexpected()
         ):
             session.exitstatus = pytest.ExitCode.OK
@@ -89,6 +95,34 @@ class _Judge:
             terminalreporter.write_line(f"NEW {node}")
         for node in self.fixed():
             terminalreporter.write_line(f"FIXED (delete it from the baseline) {node}")
+
+
+def added_entries(base: str, head: str) -> list[str]:
+    def entries(text: str) -> frozenset[str]:
+        return frozenset(
+            line.strip()
+            for line in text.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        )
+
+    return sorted(entries(head) - entries(base))
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 3 or argv[0] != "ratchet":
+        sys.stdout.write(
+            "usage: python -m tests.fixtures.clock_shift ratchet BASE_FILE HEAD_FILE\n"
+        )
+        return 2
+    added = added_entries(
+        Path(argv[1]).read_text(encoding="utf-8"), Path(argv[2]).read_text(encoding="utf-8")
+    )
+    for node in added:
+        sys.stdout.write(f"ADDED {node}\n")
+    if added:
+        sys.stdout.write(f"{len(added)} entr(ies) added to a baseline that may only shrink\n")
+        return 1
+    return 0
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -139,3 +173,7 @@ def pytest_unconfigure(config: pytest.Config) -> None:
     traveller = config.stash.get(_TRAVELLER, None)
     if traveller is not None:
         traveller.stop()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
