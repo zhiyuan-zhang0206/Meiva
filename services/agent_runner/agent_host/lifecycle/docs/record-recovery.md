@@ -134,7 +134,10 @@ lease-backed External Host reducer.
 For an existing session's first V2 admission, the verified record end separates
 the indexed historical prefix from the suffix that recovery can still read.
 A completed host reply observation can establish ownership of a suffix row by
-its provider block identity. A submitted input key found in the source also
+its provider block identity. Sealing and later evidence use the same resolver.
+It records the first matching source offset as the one row that can use that
+observation. Another row that matches the consumed observation stays pending
+and produces a structured ambiguity warning. A submitted input key found in the source also
 establishes a publication boundary and can confirm earlier replies carrying the
 same explicit provider turn identifier.
 

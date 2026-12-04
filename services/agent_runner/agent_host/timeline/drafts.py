@@ -525,7 +525,6 @@ class ExternalDrafts:
                 self._incarnation,
                 turn.scope,
                 turn.origin,
-                turn.event_id,
                 self._observations,
                 turn_ended=turn_ended,
             )

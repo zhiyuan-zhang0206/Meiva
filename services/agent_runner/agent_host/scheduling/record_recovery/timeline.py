@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -24,8 +26,9 @@ from base.agents.runtime_events.model import (
     key_bytes,
 )
 from base.agents.runtime_events.pending_publication import (
-    pending_publications,
+    PublicationResolution,
     remember_pending_publication,
+    resolve_pending_publications,
 )
 from base.agents.runtime_events.record_publication import (
     RecordPublicationBoundary,
@@ -221,17 +224,39 @@ class RecordTimeline:
             observations=self.observations,
             settlement=settlement,
         )
-        effects.extend(await _confirmed_publications(conn, binding, scope, boundary))
         head = await append_batches(conn, incarnation, binding.epoch, context, events, effects)
-        await settlement.remember_publications(conn, binding.binding_id)
+        resolution = await self._resolve_publications(conn, binding, scope, boundary, settlement)
+        published_head = await append_batches(
+            conn, incarnation, binding.epoch, context, (), resolution.effects
+        )
         await clear_external_timeline_pending(conn, binding.agent_id, projected)
         return TimelineSeal(
-            head,
+            published_head if published_head is not None else head,
             tuple(settlement.matched),
             tuple(sorted(settlement.pending)),
             tuple(settlement.file_derived.items()),
             sum(isinstance(event, UntimedRecoveredEvent) for event in events),
-            len({row.offset for _, row, _ in settlement.unattributed}),
+            resolution.ambiguous,
+        )
+
+    async def _resolve_publications(
+        self,
+        conn: AsyncConnection,
+        binding: RecoveryBinding,
+        scope: TimelineScope,
+        boundary: RecordPublicationBoundary,
+        settlement: _RecordSettlement,
+    ) -> PublicationResolution:
+        if not boundary.admission:
+            return PublicationResolution()
+        await settlement.remember_publications(conn, binding.binding_id)
+        return await resolve_pending_publications(
+            conn,
+            binding.binding_id,
+            binding.agent_id,
+            UserDeliveryMode(scope.mode),
+            self.observations,
+            boundary=boundary,
         )
 
     async def _project(
@@ -265,23 +290,6 @@ class RecordTimeline:
                 items=tuple(item for item in projected.items if item.offset in settled_offsets),
             )
         return rows, projected
-
-
-async def _confirmed_publications(
-    conn: AsyncConnection,
-    binding: RecoveryBinding,
-    scope: TimelineScope,
-    boundary: RecordPublicationBoundary,
-) -> list[EffectIntent]:
-    mode = UserDeliveryMode(scope.mode)
-    if not boundary.admission or boundary.offset is None or mode is UserDeliveryMode.SDK:
-        return []
-    offset, turn = boundary.offset, boundary.provider_turn
-    return [
-        row.effect(mode)
-        for row in await pending_publications(conn, binding.binding_id)
-        if row.start_pos >= offset or (turn is not None and row.matches_turn(turn))
-    ]
 
 
 def _verified_inputs(
@@ -414,13 +422,11 @@ class _RecordSettlement:
     pending: set[str] = field(default_factory=set)
     file_derived: dict[str, int] = field(default_factory=dict)
     publication_floor: int | None = None
-    verified_provider_turn: str | None = None
     unattributed: list[tuple[EffectIntent, FileRow, str | None]] = field(default_factory=list)
 
     def configure_publication(self, boundary: RecordPublicationBoundary, floor: int) -> None:
         if boundary.admission:
             self.publication_floor = floor
-            self.verified_provider_turn = boundary.provider_turn
 
     async def remember_publications(self, conn: AsyncConnection, binding_id: UUID) -> None:
         for intent, row, provider_turn in self.unattributed:
@@ -441,14 +447,10 @@ class _RecordSettlement:
         row: FileRow,
         provider_turn: str | None,
         publication_start: int | None,
-        *,
-        observed: bool,
     ) -> bool:
-        if observed or _after_publication_boundary(row.offset, publication_start):
-            return True
-        if self.verified_provider_turn is not None and provider_turn == self.verified_provider_turn:
-            return True
-        if self.publication_floor is not None and row.offset >= self.publication_floor:
+        if self.publication_floor is None:
+            return _after_publication_boundary(row.offset, publication_start)
+        if row.offset >= self.publication_floor:
             self.unattributed.append((intent, row, provider_turn))
         return False
 
@@ -609,7 +611,6 @@ def index_record_rows(
             row,
             settlement,
             publication_start,
-            observed=match is not None,
         )
         if intent is not None:
             effects.append(intent)
@@ -624,8 +625,6 @@ def _reply_intent(
     row: FileRow,
     settlement: _RecordSettlement | None,
     publication_start: int | None,
-    *,
-    observed: bool,
 ) -> EffectIntent | None:
     if event.kind is not RuntimeEventKind.REPLY:
         return None
@@ -636,9 +635,7 @@ def _reply_intent(
     if settlement is None:
         return intent if _after_publication_boundary(row.offset, publication_start) else None
     return (
-        intent
-        if settlement.attribute_reply(intent, row, entry.turn, publication_start, observed=observed)
-        else None
+        intent if settlement.attribute_reply(intent, row, entry.turn, publication_start) else None
     )
 
 

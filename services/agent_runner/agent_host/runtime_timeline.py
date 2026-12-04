@@ -18,9 +18,7 @@ from base.agents.runtime_events.model import (
     publication_receipt_digest,
 )
 from base.agents.runtime_events.pending_publication import (
-    PendingPublication,
-    mark_unattributed_publications,
-    pending_publications,
+    resolve_pending_publications,
     warn_unattributed_publications,
 )
 from base.agents.runtime_events.store import append_seal, append_under_owner_lock
@@ -217,7 +215,6 @@ async def reconcile_record_publications(
     incarnation: RuntimeIncarnation,
     scope: TimelineScope,
     origin: str,
-    turn_id: UUID,
     observations: ObservationLedger,
     *,
     turn_ended: bool,
@@ -245,29 +242,14 @@ async def reconcile_record_publications(
         )
         if binding is None:
             return
-        binding_id = binding.binding_id
-        pending = await pending_publications(conn, binding_id)
-        ready: list[PendingPublication] = []
-        waiting: list[PendingPublication] = []
-        for row in pending:
-            observation = observations.get(BlockIdentity(str(turn_id), "reply", str(row.block_id)))
-            if observation is not None and observation.ended_at is not None:
-                ready.append(row)
-            else:
-                waiting.append(row)
-        if ready:
-            _ = await append_batches(
-                conn,
-                incarnation,
-                scope.epoch,
-                scope.context_id,
-                (),
-                [row.effect(mode) for row in ready],
-            )
-        reported = (
-            await mark_unattributed_publications(conn, binding_id, waiting) if turn_ended else []
+        resolution = await resolve_pending_publications(
+            conn, binding.binding_id, agent_id, mode, observations, turn_ended=turn_ended
         )
-    warn_unattributed_publications(agent_id, reported)
+        _ = await append_batches(
+            conn, incarnation, scope.epoch, scope.context_id, (), resolution.effects
+        )
+    warn_unattributed_publications(agent_id, resolution.ambiguous, reason="ambiguous_observation")
+    warn_unattributed_publications(agent_id, resolution.unresolved, reason="missing_evidence")
 
 
 class PostCommitHeads:

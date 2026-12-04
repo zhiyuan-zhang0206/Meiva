@@ -30,10 +30,13 @@ from base.clock.tests.fakes import clock_at
 from base.clock.tests.seeded_rng import seeded_rng
 from base.db import Database
 from base.events.live.bus import EventBus
+from base.host.boundary.json_values import is_object_dict
 from base.lm.harness import AssistantText, TurnOrigin, TurnStarted
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.lm.harness.session.transcript.entries import AgentText
 from base.lm.harness.session.transcript.record_file import UnreadRows
+from base.log.tests.log_records import LogRecords
+from base.log.tests.log_records import loguru_records as loguru_records
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.paths import harness_sessions_dir
 from scripts.data_plane_ops.tests.runtime_timeline_activation_support import (
@@ -117,25 +120,33 @@ def _assert_admission_watermark(db_conn: psycopg.Connection, agent: int, cutoff:
 
 
 @pytest.mark.parametrize(
-    ("verify_growth", "late_reply", "input_mode"),
+    ("harness", "verify_growth", "late_reply", "input_mode"),
     [
-        (0, None, "normal"),
-        (1, None, "normal"),
-        (3, None, "normal"),
-        (0, "after_verify", "normal"),
-        (0, "before_input", "normal"),
-        (0, None, "missing"),
-        (0, None, "rewritten"),
-        (0, None, "retry"),
-        (0, "interleaved", "missing"),
+        (harness, growth, late, mode)
+        for harness in ("antigravity", "codex", "claude_code")
+        for growth, late, mode in (
+            (0, None, "normal"),
+            (1, None, "normal"),
+            (3, None, "normal"),
+            (0, "after_verify", "normal"),
+            (0, "before_input", "normal"),
+            (0, None, "missing"),
+            (0, None, "rewritten"),
+            (0, None, "retry"),
+            (0, "interleaved", "missing"),
+        )
+    ]
+    + [
+        ("claude_code", 0, None, "collision-direct"),
+        ("claude_code", 0, None, "collision-pending"),
     ],
 )
-@pytest.mark.parametrize("harness", ["antigravity", "codex", "claude_code"])
 async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
     event_bus: EventBus,
+    loguru_records: LogRecords,
     tmp_path: Path,
     harness: Harness,
     verify_growth: int,
@@ -273,6 +284,7 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
             append_old_reply if late_reply == "interleaved" else None,
         )
         await _assert_reconciled_reply(db_conn, aops_pool, database, event_bus, agent, instant)
+        _assert_attribution_warning(loguru_records, agent, input_mode)
         return
     await _assert_matching_input_reply(
         db_conn,
@@ -287,6 +299,15 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
         stamp,
         late_reply=late_reply is not None,
     )
+
+
+def _assert_attribution_warning(records: LogRecords, agent: int, input_mode: str) -> None:
+    if input_mode.startswith("collision-"):
+        (warning,) = records.extras(event="runtime_publication_unattributed", level="WARNING")
+        assert warning["agent_id"] == agent
+        assert warning["reason"] == "ambiguous_observation"
+        assert warning["count"] == 1
+        assert int(str(warning["end_pos"])) > int(str(warning["start_pos"]))
 
 
 async def _assert_reconciled_reply(
@@ -399,29 +420,74 @@ async def _assert_observed_reply(
     reply = _write_unattributed_reply(path, session, cwd, harness, instant, new_key, input_mode)
     if append_old_reply is not None:
         append_old_reply()
-    await _seal_record(recovery, owner, machine)
-    count_sql = (
-        "SELECT count(*) FROM agent_runtime_effects WHERE agent_id=%s AND kind='publication'"
-    )
-    assert db_conn.execute(count_sql, (agent,)).fetchone() == (0,)
     event = AssistantText("host-new", "New reply", block=reply.block)
-    await observer.observe(event, session)
+    await _attribute_reply(
+        db_conn,
+        recovery,
+        owner,
+        machine,
+        observer,
+        event,
+        session,
+        input_mode,
+    )
     await observer.observe(event, session)
     await observer.finish(force=True)
-    assert db_conn.execute(count_sql, (agent,)).fetchone() == (1,)
     rows = db_conn.execute(
         "SELECT e.start_pos FROM agent_runtime_effects f JOIN agent_runtime_events e"
         " USING (agent_id,source_key) WHERE f.agent_id=%s AND f.kind='publication'",
         (agent,),
     ).fetchall()
     assert rows == [(reply.order.seq,)]
-    if append_old_reply is not None:
+    _assert_pending_attribution(
+        db_conn, agent, input_mode, interleaved=append_old_reply is not None
+    )
+
+
+def _assert_pending_attribution(
+    db_conn: psycopg.Connection, agent: int, input_mode: str, *, interleaved: bool
+) -> None:
+    if input_mode.startswith("collision-"):
+        counts = db_conn.execute(
+            "SELECT count(*) FILTER (WHERE f.fact_key LIKE 'timeline-reply-observation:%%'),"
+            " count(*) FILTER (WHERE f.fact_key LIKE 'timeline-publication-ambiguous:%%')"
+            " FROM runtime_source_facts f JOIN runtime_record_bindings b USING(binding_id)"
+            " WHERE b.agent_id=%s",
+            (agent,),
+        ).fetchone()
+        assert counts == (1, 1)
+        assert db_conn.execute(
+            "SELECT count(*) FROM agent_runtime_events WHERE agent_id=%s AND kind='reply'",
+            (agent,),
+        ).fetchone() == (2,)
+    if interleaved:
         assert db_conn.execute(
             "SELECT count(*) FROM runtime_source_facts f JOIN runtime_record_bindings b"
             " USING(binding_id) WHERE b.agent_id=%s"
             " AND f.fact_key LIKE 'timeline-publication-unattributed:%%'",
             (agent,),
         ).fetchone() == (2,)
+
+
+async def _attribute_reply(
+    db_conn: psycopg.Connection,
+    recovery: RecordRecovery,
+    owner: RuntimeIncarnation,
+    machine: str,
+    observer: ExternalDrafts,
+    event: AssistantText,
+    session: str,
+    input_mode: str,
+) -> None:
+    if input_mode == "collision-direct":
+        await observer.observe(event, session)
+    await _seal_record(recovery, owner, machine)
+    count = db_conn.execute(
+        "SELECT count(*) FROM agent_runtime_effects WHERE agent_id=%s AND kind='publication'",
+        (owner.agent_id,),
+    ).fetchone()
+    assert count == (int(input_mode == "collision-direct"),)
+    await observer.observe(event, session)
 
 
 def _write_unattributed_reply(
@@ -435,7 +501,7 @@ def _write_unattributed_reply(
 ) -> AgentText:
     start = path.stat().st_size
     wire_key = str(uuid4()) if input_mode in {"rewritten", "retry"} else new_key
-    if input_mode == "missing":
+    if input_mode == "missing" or input_mode.startswith("collision-"):
         rows = external_turn_rows(
             harness,
             session_id=session,
@@ -446,6 +512,19 @@ def _write_unattributed_reply(
             reply="New reply",
             stamp=instant,
         )
+        if input_mode.startswith("collision-"):
+            row = rows[1]
+            message = row["message"]
+            assert is_object_dict(message)
+            first: dict[str, object] = {
+                **row,
+                "uuid": str(uuid4()),
+                "message": {
+                    **message,
+                    "content": [{"type": "text", "text": "Earlier colliding reply"}],
+                },
+            }
+            rows.insert(1, first)
         write_jsonl(path, rows[1:], append=True)
     else:
         write_external_turn(
@@ -462,9 +541,14 @@ def _write_unattributed_reply(
         )
     file = record_file(harness, path)
     entries = entry_reader(harness, UnreadRows()).entries(file.rows_forward(start).rows)
-    (reply,) = [entry for entry in entries if isinstance(entry, AgentText)]
-    assert reply.block is not None
-    return reply
+    replies = [entry for entry in entries if isinstance(entry, AgentText)]
+    if input_mode.startswith("collision-"):
+        assert len(replies) == 2
+        assert replies[0].key != replies[1].key and replies[0].block == replies[1].block
+    else:
+        assert len(replies) == 1
+    assert replies[0].block is not None
+    return replies[0]
 
 
 @pytest.mark.parametrize("expects_existing", [True, False])
