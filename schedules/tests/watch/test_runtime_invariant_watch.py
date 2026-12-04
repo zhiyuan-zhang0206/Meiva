@@ -13,6 +13,7 @@ import pytest
 from base.cluster.machine import MachineIdentityReader
 from base.daemon.schedules.inputs import ScheduleInputs
 from base.db import Database
+from base.deploy.tests.db_authority_tests import AuthorityCluster
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry import EventPipeline
 from schedules.jobs.telemetry_event import EventLevel
@@ -256,6 +257,28 @@ def _add_publication(
             (agent_id, business_key, runtime_source_key, content, mode, _T0),
         )
     conn.commit()
+
+
+@pytest.mark.parametrize("role", ["meiva_gateway", "meiva_g0_gateway"])
+def test_watch_queries_run_with_gateway_privileges(
+    authority_postgres: AuthorityCluster, role: str
+) -> None:
+    cluster = authority_postgres
+    if role == "meiva_gateway":
+        with cluster.admin() as conn, conn.transaction():
+            _ = conn.execute("SET LOCAL ROLE meiva_gateway")
+            assert conn.execute("SELECT current_user").fetchone() == (role,)
+            observed = observe_invariants(
+                conn, now=_T0, idle_grace_seconds=30, acked_check_window=20
+            )
+    else:
+        with cluster.connect_class("gateway") as conn:
+            assert conn.execute("SELECT session_user, current_user").fetchone() == (role, role)
+            observed = observe_invariants(
+                conn, now=_T0, idle_grace_seconds=30, acked_check_window=20
+            )
+    assert observed.streams == ()
+    assert observed.i4 == observed.i6a == observed.i7 == ()
 
 
 def test_i4_detects_unclosed_and_mismatched_turn_ended_on_non_running_agents(

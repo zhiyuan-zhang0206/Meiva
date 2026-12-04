@@ -231,7 +231,7 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `harness_usage_log_failed` | an external harness turn finished but its usage could not be priced; the reply stands and the accounting row for that turn is missing | anomaly | — | — | events |
 | `harness_control_not_shown` | a control event of a harness whose timeline is its CLI record (an unconfirmed cancellation) has no place on that timeline and is logged instead | anomaly | — | — | events |
 | `runtime_timeline_timing_coverage` | host runtime timeline coverage for one turn, including matched observations and file-derived times | observation | — | — | events |
-| `runtime_timeline_untimed_record_rows` | sealed record rows for which neither host observations nor bounded file times are available | anomaly | — | — | events |
+| `runtime_timeline_untimed_record_rows` | count of record seal candidates without host observations or bounded file times | observation | — | — | events |
 | `runtime_harness_switch_gap` | a harness switch preserved the verified history cut and reported an unprocessed range | anomaly | — | — | events |
 | `harness_live_timeline_failed` | the live read of a harness's CLI record for the running turn failed; the next read tries again | anomaly | — | — | events |
 | `harness_record_not_found` | a harness is running but its CLI record file was not found, so nothing of the turn reaches the timeline yet | anomaly | — | — | events |

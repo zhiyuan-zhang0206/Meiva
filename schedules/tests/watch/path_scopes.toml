@@ -1,0 +1,3 @@
+"base.deploy.tests.db_authority_tests" = [
+    "test_runtime_invariant_watch.py",
+]

@@ -205,8 +205,8 @@ class RecordStore:
             self._observations.note_file_timings(dict(timeline.file_derived))
             self._observations.acknowledge(timeline.matched)
         if timeline.untimed_rows:
-            logger.warning(
-                "Sealed {} runtime rows with unknown times",
+            logger.info(
+                "Record seal had {} runtime rows with unknown times",
                 timeline.untimed_rows,
                 event="runtime_timeline_untimed_record_rows",
                 agent_id=incarnation.agent_id,

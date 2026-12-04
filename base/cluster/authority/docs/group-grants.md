@@ -24,8 +24,8 @@ The preparation journal gives the runner SELECT, INSERT, and UPDATE for leased
 attempts and hook state. Convergence grants these writes when each expansion's
 tables exist. The runtime timeline expansion lets Gateway insert new `agent_runtime_streams` rows at agent birth
 and read both the stream and event index, while keeping UPDATE/DELETE on streams and all writes on
-events revoked. Import proof, alias and effect tables have separate
-owners. Runner may insert events and advance only the seal and acknowledgement
+events revoked. Gateway has SELECT on the effect table for the runtime invariant
+watch. Import proof, alias and effect cursor tables have separate owners. Runner may insert events and advance only the seal and acknowledgement
 columns on streams and effect state. The staging group can write unpublished
 streams and cannot obtain an activated stream's row lock.
 
